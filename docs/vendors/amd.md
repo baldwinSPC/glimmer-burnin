@@ -1,83 +1,42 @@
 # AMD
 
-**No ROCm runner image is published by this project yet.** This page says what
-works today, what is planned, and how to run AMD hardware in the meantime — which
-is more than nothing, and considerably more than the coverage table alone
-suggests.
+The Kubernetes operator and bare-metal CLI select the following ROCm images
+for AMD nodes. All five are published for Linux amd64 at `v0.1.0`. Their OCI
+revision labels point to the source tested on one Strix Halo GPU (gfx1151).
+The measurements and driver details are in [the qualification commit](https://github.com/baldwinSPC/glimmer-burnin/commit/368e98649b377b49de61404fc4b02a7e46414533).
 
-## Coverage
-
-| Kind | Measures | State |
+| Kind | Measurement | GPU targets in the image |
 |---|---|---|
-| `memory-stress` | host DIMM stress | **shipped** (vendor-free) |
-| `ib-write-bw` | RDMA write bandwidth over verbs | **shipped** (vendor-free) |
-| `tcp-baseline` | plain TCP throughput and retransmits | in tree (vendor-free) |
-| `disk-io` | storage throughput and latency | in tree (vendor-free) |
-| `memory-bw` | device bandwidth | planned — TransferBench image |
-| `nccl` | collective bandwidth | planned — rccl-tests image |
-| `host-health` | amdgpu RAS counters | planned |
-| `rvs-diag` | ROCm Validation Suite wrapper | planned |
-| `gpu-burn`, `thermal-soak`, `clockprobe` | compute and thermal soak | later — RVS `gst`/`iet` wrappers |
-| `compute-smoke`, `gpudirect-rdma`, `dcgm-diag` | — | not applicable; NVIDIA-specific |
+| `compute-smoke` | Matrix-core GEMM with a host reference | gfx1151, gfx1100 |
+| `memory-bw` | Host/device copies and device memory bandwidth | gfx1151, gfx1100, gfx942 |
+| `clockprobe` | Sustained GPU clock under load | gfx1151, gfx1100, gfx942 |
+| `gpu-burn` | Sustained compute and result checks | gfx1151, gfx1100, gfx942 |
+| `thermal-soak` | Thermal, clock and power behaviour under load | gfx1151, gfx1100, gfx942 |
 
-## What works today
+The published name is `ghcr.io/baldwinspc/glimmer-burnin-<kind>-rocm:v0.1.0`.
+Qualification on gfx1100, gfx942 and multi-GPU machines is still open. AMD
+`compute-smoke` exercises a different instruction path from NVIDIA FP4 smoke.
+The RCCL implementation for `nccl` is in `runners/nccl-rocm` and requires a
+site-supplied image. AMD has no built-in `dcgm-diag` or GPU `host-health` image.
+Host memory, storage and fabric tests can also be used on AMD nodes.
 
-The four vendor-neutral kinds run on AMD nodes **now**, unmodified. That covers
-host memory, the RDMA fabric, the TCP path and storage — and a node failing any
-of those is worth pulling from service regardless of what its accelerators are.
-
-`ib-write-bw` is the one worth emphasising: it measures the wire through verbs
-and never opens a vendor context, so an AMD node's fabric is as measurable today
-as an NVIDIA node's.
-
-## Running AMD accelerators in the meantime
-
-Point a kind at your own image. The runner contract is four exit codes and
-`key=value` lines on stdout; anything obeying it works, and nothing about this
-operator is NVIDIA-specific.
+## Running a bandwidth test
 
 ```yaml
 spec:
   kind: memory-bw
-  runner:
-    imagesByVendor:
-      - vendor: nvidia
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.7.1
-      - vendor: amd
-        image: registry.example.com/our-transferbench:v1
   resources:
     limits:
       amd.com/gpu: 1
 ```
 
-**AGFHC is proprietary** and cannot be redistributed here. A site that has
-licensed it wraps it in an image and points a kind at it — the same pattern
-`dcgm-diag` uses for site-supplied DCGM.
+In Kubernetes the AMD device plugin advertises the resource and makes the
+allocated devices available to the pod. On bare metal the CLI translates the
+request into access to `/dev/kfd` and `/dev/dri`. Check the permissions of
+`/dev/kfd` and the render nodes on the target. For group-only devices, add the
+owning GIDs under `spec.runner.supplementalGroups` for the non-root runner.
+Bare-metal GPU access covers all visible GPUs of the requested vendor.
 
-The upstreams the planned images will be built from are all permissively
-licensed, and a site can use them directly today:
-
-| Tool | Licence | Would become |
-|---|---|---|
-| ROCm Validation Suite (RVS) | MIT | `rvs-diag` |
-| rccl-tests | BSD-3-Clause | the `nccl` AMD image |
-| TransferBench | MIT | the `memory-bw` AMD image |
-
-## Node requirements
-
-- A device plugin advertising `amd.com/gpu`. The fingerprint derives the vendor
-  from that resource's DNS domain even on a node with no labels at all.
-- `/dev/kfd` and `/dev/dri` reachable by the pod. Declare them through
-  `spec.runner.hostPaths` — that is the only way a runner pod reaches the node's
-  filesystem, and a test that declares nothing gets no volumes.
-
-## Thresholds
-
-Do not port NVIDIA numbers. A bandwidth floor that is right for one vendor's
-part is meaningless for the other's, and the failure mode is a healthy node
-condemned by a threshold nobody measured. Run thresholdless, look at the fleet,
-then gate.
-
-Counters are the exception and are safe from day one: `ioErrors`,
-`tcpRetransmits` and `eccErrors` are zero on a healthy part regardless of who
-made it.
+For tests that span vendors, each image entry can declare its own resource
+requirements. Start without a bandwidth threshold, then measure a baseline for
+each SKU and topology. [Mixed-fleet sample](../../config/samples/mixed-fleet.yaml)

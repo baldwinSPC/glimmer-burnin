@@ -26,12 +26,8 @@ import (
 
 // image is a default runner image and the vendor's hardware it can measure.
 //
-// THE VENDOR IS NOT DECORATION. Every image this project ships is an NVIDIA
-// image except the two that touch no accelerator at all, so "fall through to the
-// kind's default" is a claim about hardware — and on a mixed fleet, usually a
-// false one. Recording it here makes the claim checkable instead of assumed,
-// which is the same discipline pkg/contract applies by refusing a metric with an
-// Unspecified Aggregation: the answer lives beside the name.
+// The vendor distinguishes accelerator-specific defaults from runners that
+// measure host resources and can be used on any node.
 type image struct {
 	Ref string
 	// Vendor is VendorAny where the image measures no accelerator and therefore
@@ -75,9 +71,7 @@ const (
 // config/samples/segmented-soak.yaml worked example, Failed on every node
 // regardless of hardware health. Hardware-verified on this fleet: xidSource
 // went from "none" with no diagnostic to "kmsg" with a correct count. The
-// -rocm siblings carry the identical source fix but are NOT republished here
-// — no AMD hardware in this project's fleet to verify them on, consistent
-// with their own "not yet verified on real hardware" status.
+// ROCm siblings subsequently shipped separately at v0.1.0 (vendorDefaults).
 //
 // dcgm-diag, host-health and memory-bw joined them at v0.7.1 for a different
 // reason, found by #379's own guard (hack/checkpins) the moment it existed:
@@ -449,6 +443,35 @@ var defaults = map[contract.TestKind]image{
 	// any image at the contract, and inventing a default would defeat it.
 }
 
+// Published ROCm siblings for linux/amd64. The image labels identify
+// 368e986, which records the five runner measurements on gfx1151. RCCL
+// has its own build and no public pin here.
+var vendorDefaults = map[string]map[contract.TestKind]string{
+	"amd": {
+		contract.KindComputeSmoke: "ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-rocm:v0.1.0",
+		contract.KindClockProbe:   "ghcr.io/baldwinspc/glimmer-burnin-clockprobe-rocm:v0.1.0",
+		contract.KindMemoryBW:     "ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0",
+		contract.KindGPUBurn:      "ghcr.io/baldwinspc/glimmer-burnin-gpu-burn-rocm:v0.1.0",
+		contract.KindThermalSoak:  "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak-rocm:v0.1.0",
+	},
+}
+
+// PublishedRunners maps build directory names to all pinned image references.
+func PublishedRunners() map[string]string {
+	refs := make(map[string]string)
+	for kind, img := range defaults {
+		refs[string(kind)] = img.Ref
+	}
+	for _, images := range vendorDefaults {
+		for _, ref := range images {
+			name := strings.TrimPrefix(ref, "ghcr.io/baldwinspc/glimmer-burnin-")
+			dir, _, _ := strings.Cut(name, ":")
+			refs[dir] = ref
+		}
+	}
+	return refs
+}
+
 // Default returns the image that implements a kind, and whether one exists.
 //
 // The bool is the whole interface. A kind with no default is not an oversight:
@@ -569,6 +592,9 @@ func Resolve(kind contract.TestKind, runner *api.RunnerSpec, vendor string) (str
 	// fires only where the node positively declared a vendor and the image
 	// positively declared it cannot measure it. Two declarations, not an
 	// inference.
+	if ref := vendorDefaults[vendor][kind]; ref != "" {
+		return ref, nil
+	}
 	e, hasDefault := defaults[kind]
 	if hasDefault && (e.Vendor == VendorAny || vendor == "" || e.Vendor == vendor) {
 		return e.Ref, nil

@@ -136,7 +136,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	h := hostinfo.Probe(hostinfo.Options{})
 	p := localrun.Plan{
 		Node:              node,
-		Vendor:            vendorOf(h),
+		Vendors:           vendorsOf(h),
 		HostIP:            h.PrimaryIP,
 		FailFast:          profile.Spec.FailFast,
 		RetryOnErrorLimit: retries,
@@ -309,27 +309,11 @@ func unresolvableEnvWarnings(p localrun.Plan, name string, spec api.BurnInTestSp
 	return out
 }
 
-// vendorOf is this machine's accelerator vendor, read off the PCI bus.
-//
-// It decides which image a test resolves to, so the operator and this path must
-// answer the same question from equally authoritative sources: the operator asks
-// a NodeFingerprint, which derives the vendor from the DNS domain of a device
-// plugin's label or resource; here there is no apiserver, so it is read from the
-// hardware itself.
-//
-// EMPTY IS THE HONEST ANSWER when nothing is found, and it is not a mismatch —
-// pkg/runnerimages.Resolve treats an unknown vendor exactly as it did before
-// vendors existed. Only the FIRST accelerator is consulted, matching the
-// operator's own vendorOf; a host with two vendors' cards in it is a case
-// neither side handles yet and neither should pretend to.
-//
-// It takes an ALREADY-PROBED host so buildPlan can take the vendor and the
-// primary IP from one probe rather than two.
-func vendorOf(h hostinfo.Host) string {
+// vendorsOf preserves the PCI inventory so a profile can select either GPU on a hybrid host.
+func vendorsOf(h hostinfo.Host) []string {
+	var vendors []string
 	for _, a := range h.Accelerators {
-		if a.Vendor != "" {
-			return a.Vendor
-		}
+		vendors = append(vendors, a.Vendor)
 	}
-	return ""
+	return vendors
 }

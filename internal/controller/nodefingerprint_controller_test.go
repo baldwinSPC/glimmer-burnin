@@ -825,3 +825,20 @@ func TestNodeFingerprint_OrdinaryResourcesAreNotAccelerators(t *testing.T) {
 		t.Errorf("gpus = %+v, want none — no accelerator resource is present", gpus)
 	}
 }
+
+func TestFingerprintTracksDevicePluginChangesOnHybridNode(t *testing.T) {
+	before := gb10Node("hybrid")
+	before.Labels["nvidia.com/gpu.product"] = "NVIDIA GB10"
+	after := before.DeepCopy()
+	after.Status.Allocatable = corev1.ResourceList{"amd.com/gpu": resource.MustParse("2"), "nvidia.com/gpu": resource.MustParse("1")}
+	if !nodeIdentityChanged().Update(nodeUpdate(before, after)) {
+		t.Fatal("device plugin registration did not wake the fingerprint controller")
+	}
+	if !nodeIdentityChanged().Update(nodeUpdate(after, before)) {
+		t.Fatal("device plugin removal did not wake the fingerprint controller")
+	}
+	gpus := gpusFrom(after)
+	if len(gpus) != 3 || gpus[0].Vendor != "nvidia" || gpus[1].Vendor != "amd" || gpus[2].Index != 2 {
+		t.Fatalf("hybrid inventory = %+v", gpus)
+	}
+}

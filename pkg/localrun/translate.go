@@ -80,41 +80,6 @@ type Mount struct {
 	ReadOnly bool
 }
 
-// vendorResources maps an extended-resource name to the access it implies.
-//
-// A table rather than a switch on the test kind, for the reason the operator
-// keeps vendor behaviour out of its reconciler: a new accelerator should be a
-// new row, not a new branch. The resource name is what a profile already writes
-// to request a device in-cluster, so the same profile means the same thing here.
-var vendorResources = map[corev1.ResourceName]GPUAccess{
-	"nvidia.com/gpu": GPUNvidia,
-	"amd.com/gpu":    GPUAMD,
-}
-
-// vendorResourcePrefixes are count-shaped resource FAMILIES: a MIG profile is
-// requested as nvidia.com/mig-1g.5gb, and there is one name per profile. A
-// profile written for a MIG-sliced cluster must mean the same thing here as
-// there — the runner's own allow-set (device_fold.h, nvidiaResources) counts
-// these as instances, and runners/devicefold_test.go holds the two tables to
-// each other — so they are recognised by prefix rather than listed.
-var vendorResourcePrefixes = map[string]GPUAccess{
-	"nvidia.com/mig-": GPUNvidia,
-}
-
-// accessFor maps one resource name to the accelerator access it implies, or
-// GPUNone.
-func accessFor(name corev1.ResourceName) GPUAccess {
-	if access, ok := vendorResources[name]; ok {
-		return access
-	}
-	for prefix, access := range vendorResourcePrefixes {
-		if strings.HasPrefix(string(name), prefix) {
-			return access
-		}
-	}
-	return GPUNone
-}
-
 // memlockTriggers are host paths whose presence means the test does RDMA.
 //
 // Data-driven rather than a list of kinds: any test that reaches the verbs
@@ -129,14 +94,21 @@ var memlockTriggers = []string{"/dev/infiniband"}
 // a cluster must get /dev/kmsg read-only here, or the two dispatchers are
 // measuring different things.
 func Translate(p Plan, t PlannedTest) (RunSpec, error) {
-	image, err := resolveImage(t.Spec, p.Vendor)
+	vendors := p.Vendors
+	if len(vendors) == 0 && p.Vendor != "" {
+		vendors = []string{p.Vendor}
+	}
+	selection, err := runnerimages.ResolveTest(&t.Spec, vendors)
 	if err != nil {
 		return RunSpec{}, err
+	}
+	if len(selection.GPUVendors) > 1 {
+		return RunSpec{}, fmt.Errorf("one bare-metal runner cannot request both AMD and NVIDIA accelerator access")
 	}
 
 	duration := durationSeconds(t.Spec)
 	spec := RunSpec{
-		Image:       image,
+		Image:       selection.Image,
 		HostNetwork: t.Spec.HostNetwork,
 		Env: map[string]string{
 			"BURNIN_DURATION_SECONDS": fmt.Sprint(duration),
@@ -274,19 +246,8 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 
 	// Accelerator access from the resource request, so a profile written for the
 	// cluster asks for a device the same way here.
-	for name := range t.Spec.Resources.Limits {
-		if access := accessFor(name); access != GPUNone {
-			spec.GPUAccess = access
-			break
-		}
-	}
-	if spec.GPUAccess == GPUNone {
-		for name := range t.Spec.Resources.Requests {
-			if access := accessFor(name); access != GPUNone {
-				spec.GPUAccess = access
-				break
-			}
-		}
+	if len(selection.GPUVendors) == 1 {
+		spec.GPUAccess = GPUAccess(selection.GPUVendors[0])
 	}
 
 	sort.Slice(spec.Mounts, func(i, j int) bool { return spec.Mounts[i].Target < spec.Mounts[j].Target })
@@ -469,18 +430,6 @@ func durationSeconds(spec api.BurnInTestSpec) int32 {
 	return defaultDurationSeconds
 }
 
-// resolveImage picks the image, in the operator's own order.
-// resolveImage picks this test's image for THIS HOST's accelerator vendor.
-//
-// It calls the same pkg/runnerimages.Resolve the operator calls, with the same
-// arguments, because the alternative is what shipped: this function ignored
-// spec.runner.imagesByVendor entirely, so a host the operator would have sent to
-// a ROCm image ran the NVIDIA default instead. One brain, two dispatchers — and
-// image selection is part of the brain.
-func resolveImage(spec api.BurnInTestSpec, vendor string) (string, error) {
-	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
-}
-
 // setIf sets a variable only when there is a value.
 //
 // An empty BURNIN_PEER_HOST is worse than none: a runner that checks presence
@@ -498,21 +447,8 @@ func setIf(env map[string]string, k, v string) {
 // runner then refuses as unrecognised — or the reverse — is one profile meaning
 // two things across the two dispatchers.
 func VendorResourceNames() []string {
-	names := make([]string, 0, len(vendorResources))
-	for n := range vendorResources {
-		names = append(names, string(n))
-	}
-	sort.Strings(names)
-	return names
+	return runnerimages.ResourceNames()
 }
 
-// VendorResourcePrefixes lists the count-shaped resource-name prefixes this
-// package treats as an accelerator request, sorted. Same guard, same reason.
-func VendorResourcePrefixes() []string {
-	out := make([]string, 0, len(vendorResourcePrefixes))
-	for p := range vendorResourcePrefixes {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
-}
+// VendorResourcePrefixes lists the count-shaped resource families.
+func VendorResourcePrefixes() []string { return runnerimages.ResourcePrefixes() }

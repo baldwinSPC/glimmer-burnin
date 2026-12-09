@@ -109,10 +109,9 @@ multi-GPU AMD node.
 
 ## Status
 
-**Not verified on hardware** (#320). The temperature ceiling and clock floor are
-published-behaviour defaults, not fleet baselines. No published image, no
-registered default; amd64-only (#319). Covers gfx1151, gfx1100 and gfx942 — the
-load is plain fp32 with no matrix-instruction dependency.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
+Calibrate thermal and clock thresholds on the target SKU.
 
 The amdgpu fault patterns are likewise **built from the driver's published
 log-message vocabulary, not from a capture**: this project's ROCm fleet has

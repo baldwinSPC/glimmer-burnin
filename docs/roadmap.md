@@ -99,13 +99,13 @@ scarce resource, which is time on silicon.
 
 | TestKind | Measures | Scope | NVIDIA | AMD | Intel | Status |
 |---|---|---|---|---|---|---|
-| `compute-smoke` | FP4 block-scaled GEMM, exact instruction path | Node | shipped | — | — | shipped (burst-only) |
+| `compute-smoke` | NVIDIA FP4 / AMD matrix-core GEMM | Node | shipped | shipped (gfx1151) | — | shipped (burst-only) |
 | `gemm-sweep` | GEMM across FP64→FP4/INT8 | Node | shipped | later | — | shipped (image published, #350) |
-| `gpu-burn` | Sustained compute, SDC detection | Node | shipped | later | — | shipped |
-| `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | later | — | shipped |
-| `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
+| `gpu-burn` | Sustained compute, SDC detection | Node | shipped | shipped (gfx1151) | — | shipped |
+| `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | shipped (gfx1151) | — | shipped |
+| `clockprobe` | Sustained clock under load | Node | shipped | shipped (gfx1151) | — | shipped |
 | `power-swing` | Load transients, VRM/PSU behaviour | Node | planned | — | — | [#166] |
-| `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | planned | — | shipped · [#170] |
+| `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | shipped (gfx1151) | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
@@ -114,7 +114,7 @@ scarce resource, which is time on silicon.
 | `xpum-diag` | Intel vendor diagnostic suite | Node | — | — | spike | [#172] |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
-| `nccl` | Collective bandwidth | Pair, Group | shipped | planned | later | shipped · [#118] · [#170] |
+| `nccl` | Collective bandwidth | Pair, Group | shipped | in tree | later | shipped · [#118] · [#170] |
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
