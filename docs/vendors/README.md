@@ -75,7 +75,8 @@ spec:
             amd.com/gpu: 1
 ```
 
-An entry's optional `resources` replaces `spec.resources` in full for its
+Install the updated BurnInTest and BurnInProfile CRDs before applying entries
+with vendor-specific resources. An entry's optional `resources` replaces `spec.resources` in full for its
 vendor. Include shared CPU, memory and RDMA requirements in each replacement.
 A matching entry without `resources` inherits `spec.resources`. If any entry
 declares resources, a missing vendor match stops dispatch. An explicit

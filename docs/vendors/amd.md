@@ -14,7 +14,9 @@ The measurements and driver details are in [the qualification commit](https://gi
 | `thermal-soak` | Thermal, clock and power behaviour under load | gfx1151, gfx1100, gfx942 |
 
 The published name is `ghcr.io/baldwinspc/glimmer-burnin-<kind>-rocm:v0.1.0`.
-Qualification on gfx1100, gfx942 and multi-GPU machines is still open. AMD
+These pins predate the runner change that reports an Error when a positive
+GPU allocation yields zero visible devices. That change needs a new runner
+image release. Qualification on gfx1100, gfx942 and multi-GPU machines is still open. AMD
 `compute-smoke` exercises a different instruction path from NVIDIA FP4 smoke.
 The RCCL implementation for `nccl` is in `runners/nccl-rocm` and requires a
 site-supplied image. AMD has no built-in `dcgm-diag` or GPU `host-health` image.

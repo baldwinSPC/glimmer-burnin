@@ -683,9 +683,8 @@ func (f *gpuFacts) fillFrom(other *gpuFacts) {
 // name, which is the same derivation applied to a second source rather than a
 // second derivation.
 //
-// Labels WIN. They carry the model, the architecture, the driver and the memory;
-// allocatable carries a count. A fallback that overrode the richer source would
-// throw away everything a working discovery stack publishes.
+// Labels win for each identified vendor. On a hybrid node, a device plugin
+// can advertise the other vendor solely through its allocatable resources.
 func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
 	labelled := gpusFromLabels(node.Labels)
 	allocated := gpusFromAllocatable(node.Status.Allocatable)

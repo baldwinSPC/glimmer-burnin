@@ -4,6 +4,7 @@
 package runnerimages
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -62,5 +63,29 @@ func TestPublishedAMDDefaults(t *testing.T) {
 	}
 	if _, err := Resolve(api.KindNCCL, nil, "amd"); err == nil {
 		t.Fatal("RCCL requires a site-supplied image")
+	}
+}
+
+func TestExplicitImageKeepsPerVendorResources(t *testing.T) {
+	base := corev1.ResourceRequirements{Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1"), corev1.ResourceCPU: resource.MustParse("2")}}
+	amd := corev1.ResourceRequirements{Limits: corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")}}
+	spec := api.BurnInTestSpec{
+		Kind: api.KindCustom, Resources: base,
+		Runner: &api.RunnerSpec{Image: "site/custom:v1", ImagesByVendor: []api.VendorImage{
+			{Vendor: "amd", Image: "site/ignored:v1", Resources: &amd},
+			{Vendor: "nvidia", Image: "site/ignored:v2"},
+		}},
+	}
+	for _, tc := range []struct {
+		vendor string
+		limits corev1.ResourceList
+	}{{"amd", amd.Limits}, {"nvidia", base.Limits}} {
+		got, err := ResolveTest(&spec, []string{tc.vendor})
+		if err != nil || got.Image != spec.Runner.Image || !maps.EqualFunc(got.Resources.Limits, tc.limits, resource.Quantity.Equal) {
+			t.Errorf("%s: got %+v, error %v", tc.vendor, got, err)
+		}
+	}
+	if _, err := ResolveTest(&spec, []string{"intel"}); err == nil {
+		t.Fatal("explicit image bypassed the required resource selection")
 	}
 }
