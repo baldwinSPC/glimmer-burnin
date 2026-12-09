@@ -186,6 +186,9 @@ type Hooks struct {
 	// OnAttempt fires after each attempt, before the decision is made. Useful
 	// for progress; not a decision point.
 	OnAttempt func(test string, attempt int32, res runner.Result)
+	// OnExecution observes each attempt's original streams and process exit.
+	// It does not decide the verdict.
+	OnExecution func(test string, attempt int32, execution Execution)
 	// OnTestComplete fires once per test, when it settles.
 	OnTestComplete func(TestResult)
 	// OnCheckpoint fires while a test is still running, every
@@ -411,22 +414,39 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 
 		started := now()
 		exec, err := runOnce(ctx, rt, spec, t, attempt, started, runStarted, p, h, now)
+		verdictExit := exec.ExitCode
 		if err != nil {
-			// The runtime itself failed. Recorded as an Error attempt so the
-			// retry budget applies, rather than aborting the whole run: a
-			// transient docker hiccup is exactly what retries are for.
-			exec = Execution{ExitCode: -1, Stderr: err.Error()}
+			// Runtime failures are eligible for retries and carry the original
+			// output, even when the runtime returned a runner-like exit code.
+			verdictExit = -1
+			if exec.ExitCode == 0 {
+				exec.ExitCode = -1
+			}
+			if strings.TrimSpace(exec.Stderr) == "" {
+				exec.Stderr = err.Error()
+			}
+		}
+		if h.OnExecution != nil {
+			h.OnExecution(t.Name, attempt, exec)
 		}
 
-		parsed := runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode)
+		parsed := runner.Parse(string(t.Spec.Kind), exec.Stdout, verdictExit)
 		h.attempt(t.Name, attempt, parsed)
 
 		phase, message, ev := outcome(t, parsed)
-		if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
-			// Nothing on stdout explained an Error. The runtime's own words are
-			// the only account of what happened, and dropping them leaves a
-			// verdict nobody can act on.
-			message = strings.TrimSpace(message + " [" + stderrLine(exec) + "]")
+		var diagnostic string
+		switch {
+		case err != nil:
+			diagnostic = err.Error()
+		case phase == api.RunError && len(parsed.Metrics) == 0:
+			diagnostic = stderrExcerpt(exec)
+		case phase == api.RunError && parsed.Message == "":
+			diagnostic = stderrLine(exec)
+		case phase == api.RunFailed && len(parsed.Metrics) == 0:
+			diagnostic = lastStderrLines(exec.Stderr)
+		}
+		if diagnostic != "" {
+			message = strings.TrimSpace(message + " [" + diagnostic + "]")
 		}
 
 		res.Attempts = append(res.Attempts, Attempt{
@@ -742,6 +762,22 @@ func errorLine(s string) string {
 		}
 	}
 	return firstLine(s)
+}
+
+func stderrExcerpt(e Execution) string {
+	first, tail := stderrLine(e), lastStderrLines(e.Stderr)
+	if strings.Contains("\n"+tail+"\n", "\n"+first+"\n") {
+		return tail
+	}
+	return strings.TrimSpace(first + "\n" + tail)
+}
+
+func lastStderrLines(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > 3 {
+		lines = lines[len(lines)-3:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func firstLine(s string) string {
