@@ -1,0 +1,32 @@
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gemm
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  kind: gemm-sweep
+  scope: Node
+  thresholds:
+    - metric: throughputTflops
+      comparison: GreaterThanOrEqual
+      value: "100"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: precision
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  tests:
+    - testRef: gemm
+      variants:
+        - name: fp8
+          axes: {precision: fp8}
+        - name: bf16
+          axes: {precision: bf16}
+          thresholds:
+            - metric: throughputTflops
+              comparison: GreaterThanOrEqual
+              value: "2000"

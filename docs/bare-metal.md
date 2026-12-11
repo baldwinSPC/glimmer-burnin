@@ -67,6 +67,18 @@ A comparison is not a verdict. REGRESSION says a number moved; thresholds
 still decide Pass and Fail, because a baseline can itself be wrong. Only
 `--enforce` turns an enforceable regression into exit 1.
 
+**A predicted profile becomes a measured one.** Run a profile whose provenance
+annotation is `predicted` or `generated` thresholdless, five or more times on
+one node, then `burnin calibrate -f PROFILE.yaml --results-dir r1 ...
+--results-dir r5 --out calibrated.yaml`. Each floor becomes the 5th percentile
+less a margin of the larger of 3 scaled MADs and 2 % of the median, each ceiling
+the 95th percentile plus the same margin; fault counters stay `Equal 0`, and a
+run in which one was nonzero is refused. The output carries
+`provenance: calibrated` and a `burnin.glimmer.ai/calibration` annotation (run
+count, date, digest of the input envelopes). The table printed on stdout flags
+each prediction that would have failed a healthy run (WRONG) or was off by more
+than `--tolerance` (OFF). `burnin calibrate -h` has the full rule.
+
 ---
 
 ## One brain, two dispatchers

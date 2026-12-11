@@ -49,6 +49,7 @@ COMMANDS
   report     render a run's results as a document
   baseline   promote replicate runs into a baseline
   compare    compare a run against a baseline, or two nodes
+  calibrate  replace a predicted profile's thresholds with measured ones
   verify     check that a sealed results directory is unchanged
   sanitize   write a copy of a result that can leave the site
   version    print the version
@@ -78,6 +79,8 @@ func main() {
 		err = runBaseline(os.Args[2:])
 	case "compare":
 		err = runCompare(os.Args[2:])
+	case "calibrate":
+		err = runCalibrate(os.Args[2:])
 	case "verify":
 		err = runVerify(os.Args[2:])
 	case "sanitize":

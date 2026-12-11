@@ -253,12 +253,18 @@ pkg/group/           folds N ranks' reports into the ONE result a collective is
 pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).
-pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, prediction
+pkg/stats/           mean/SD/CV, type-7 quantile, MAD, bootstrap, prediction
                      interval, split-half steady-state test
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+cmd/burnin/calibrate*.go  `burnin calibrate`: predicted/generated profile + N
+                     thresholdless runs (or --repeat) -> provenance: calibrated
+                     profile, predicted-vs-measured diff, per-variant and
+                     per-model pooled bands, fixtures, catalog patch, report.
+                     Golden files in
+                     cmd/burnin/testdata/calibrate (UPDATE_GOLDEN=1 rewrites).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):

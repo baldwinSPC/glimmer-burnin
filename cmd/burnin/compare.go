@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -211,8 +214,39 @@ func printResults(rs []compare.Result) {
 // subdirectory). A sanitised directory is refused: its identity is a
 // pseudonym, so "same hardware?" cannot be answered honestly (#548).
 func loadSide(dirs []string) (*compare.Side, error) {
-	var envs []*contract.Envelope
-	for _, d := range dirs {
+	set, err := readEnvelopes(dirs)
+	if err != nil {
+		return nil, err
+	}
+	return compare.Collect(set.Envs)
+}
+
+// envelopeSet is what readEnvelopes read: the envelopes, the files they came
+// from, and a digest of those files' bytes.
+type envelopeSet struct {
+	Envs []*contract.Envelope
+	// Files are the envelope files read, in the order read. Input is the index
+	// of the argument they came under and Rel their path below it.
+	Files []envelopeFile
+	// Digest is the SHA-256 of the sorted per-file SHA-256s, so it does not
+	// depend on directory order or on what the files are called. A calibrated
+	// profile records it, which makes "which runs was this measured from?" a
+	// question with an answer.
+	Digest string
+}
+
+type envelopeFile struct {
+	Input  int
+	Path   string
+	Rel    string
+	SHA256 string
+}
+
+// readEnvelopes does loadSide's reading and keeps what it read.
+func readEnvelopes(dirs []string) (*envelopeSet, error) {
+	set := &envelopeSet{}
+	var sums []string
+	for i, d := range dirs {
 		if isSanitized(d) || isSanitized(filepath.Dir(d)) {
 			return nil, fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
 		}
@@ -234,12 +268,23 @@ func loadSide(dirs []string) (*compare.Side, error) {
 			if err := dec.Decode(&env); err != nil {
 				return fmt.Errorf("%s is not an envelope: %w", p, err)
 			}
-			envs = append(envs, &env)
+			set.Envs = append(set.Envs, &env)
+			sum := sha256.Sum256(data)
+			hexsum := hex.EncodeToString(sum[:])
+			sums = append(sums, hexsum)
+			rel, rerr := filepath.Rel(filepath.Dir(root), p)
+			if rerr != nil || root == p {
+				rel = filepath.Base(p)
+			}
+			set.Files = append(set.Files, envelopeFile{Input: i, Path: p, Rel: filepath.ToSlash(rel), SHA256: hexsum})
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	return compare.Collect(envs)
+	sort.Strings(sums)
+	h := sha256.Sum256([]byte(strings.Join(sums, "\n")))
+	set.Digest = "sha256:" + hex.EncodeToString(h[:])
+	return set, nil
 }
