@@ -1476,10 +1476,17 @@ var registry = map[string]Metric{
 	// fault, so a profile can tell the two apart.
 	"xidFatalEvents": {
 		Name: "xidFatalEvents", Unit: UnitNone,
-		Description:  "count of Xid errors during the window whose code is classed as hardware damage rather than an application fault (for example 48, 64, 74, 79, 94, 95, 119, 120, 140). A subset of xidEvents",
+		Description:  "count of Xid errors during the window whose code is classed as hardware damage rather than an application fault (for example 48, 64, 74, 79, 94, 95, 119, 120, 140). A subset of xidEvents. host-health counts every such Xid on the node; the soak family counts, over its own load window, fatal Xid and amdgpu events on the devices it exercised (and any line that names no device)",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"xidFatalOtherDevices": {
+		Name: "xidFatalOtherDevices", Unit: UnitNone,
+		Description:  "count of fatal Xid or amdgpu kernel-log events during the window on a PCI device this test was NOT exercising. Recorded, never attributed to the test's verdict; the soak family's own fatal count is xidFatalEvents",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"amdgpuFatalEvents": {
 		Name: "amdgpuFatalEvents", Unit: UnitNone,

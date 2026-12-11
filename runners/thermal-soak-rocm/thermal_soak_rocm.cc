@@ -109,6 +109,13 @@ static int runMain() {
 
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
 	if (m.skip) return soak::skip(kKeys, m.error);
+	// A fatal kernel-log line on a device this run exercised is a hardware
+	// finding and outranks an Error. A watch that read nothing cannot reach here.
+	if (m.xidFatalOnTest > 0) {
+		return soak::fail(kKeys, std::to_string(m.xidFatalOnTest) +
+		                             " fatal kernel-log event(s) on a device under test (" + m.xidFatalLabel +
+		                             "); the signature table classes these as hardware damage");
+	}
 	if (!m.ok) return soak::errored(kKeys, m.error + "; hardware unjudged");
 
 	// ── this kind's assertions ───────────────────────────────────────────────

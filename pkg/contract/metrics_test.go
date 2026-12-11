@@ -228,6 +228,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"xidEvents":                  {UnitNone, ThresholdUseAcceptance},
 		"xidFatalEvents":             {UnitNone, ThresholdUseAcceptance},
 		"amdgpuFatalEvents":          {UnitNone, ThresholdUseAcceptance},
+		"xidFatalOtherDevices":       {UnitNone, ThresholdUseEvidence},
 		"xidCodes":                   {UnitNone, ThresholdUseEvidence},
 		"amdgpuSignatures":           {UnitNone, ThresholdUseEvidence},
 		"kernelFatalDevices":         {UnitNone, ThresholdUseEvidence},

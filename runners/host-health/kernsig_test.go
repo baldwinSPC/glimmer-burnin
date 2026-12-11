@@ -39,6 +39,16 @@ const (
 	fxBadPagesNear = "amdgpu 0000:03:00.0: amdgpu: RAS records:116 exceeds 90% of threshold:128"
 	// pm/swsmu/smu_cmn.c: "SMU: No response"
 	fxSMU = "amdgpu 0000:03:00.0: amdgpu: SMU: No response msg_reg: 12 resp_reg: 0"
+	// amdgpu_ras.c amdgpu_ras_interrupt_poison_creation_handler(): RAS_EVENT_LOG "Poison is created\n"
+	fxPoisonCreated = "amdgpu 0000:03:00.0: amdgpu: {1}[Hardware Error]: Poison is created"
+	// pm/swsmu/amdgpu_smu.c smu_swctf_delayed_work_handler(): dev_emerg
+	fxSWCTF = "amdgpu 0000:03:00.0: amdgpu: ERROR: GPU over temperature range(SW CTF) detected!"
+	// pm/swsmu/smu13/smu_v13_0.c smu_v13_0_irq_process(): dev_emerg
+	fxHWCTF = "amdgpu 0000:03:00.0: amdgpu: ERROR: GPU HW Critical Temperature Fault(aka CTF) detected!"
+	// amdkfd/kfd_process.c kfd_process_evict_queues(): dev_err
+	fxKFDEvict = "amdgpu 0000:03:00.0: amdgpu: Failed to evict process queues"
+	// amdkfd/kfd_process.c evict_process_worker(): pr_err (no device prefix)
+	fxKFDEvictPid = "kfd: Failed to evict queues of process pid 4242"
 	// gmc_v9_0.c: "[%s] %s page fault (src_id:%u ring:%u vmid:%u pasid:%u)\n"
 	fxPageFault = "amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:153 vmid:8 pasid:32770)"
 )
@@ -65,6 +75,11 @@ func TestAMDGPUSignatureTable(t *testing.T) {
 		{"uncorrectable", fxUncorrectable, "ras_uncorrectable", true, "0000:03:00.0"},
 		{"bad page threshold", fxBadPages, "bad_page_threshold_exceeded", true, "0000:03:00.0"},
 		{"bad page threshold near", fxBadPagesNear, "bad_page_threshold_near", false, ""},
+		{"poison creation", fxPoisonCreated, "ras_poison_creation", true, "0000:03:00.0"},
+		{"sw thermal critical", fxSWCTF, "thermal_critical", true, "0000:03:00.0"},
+		{"hw thermal critical", fxHWCTF, "thermal_critical", true, "0000:03:00.0"},
+		{"kfd evict failed", fxKFDEvict, "kfd_eviction_failed", true, "0000:03:00.0"},
+		{"kfd evict failed without device prefix", fxKFDEvictPid, "kfd_eviction_failed", true, noDevice},
 		{"smu", fxSMU, "smu_failure", true, "0000:03:00.0"},
 		{"page fault is an application class", fxPageFault, "gpu_page_fault", false, ""},
 	}

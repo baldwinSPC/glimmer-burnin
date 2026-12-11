@@ -504,41 +504,25 @@ struct Measurement {
 	bool xidDropped = false;
 	long xidCount = 0;
 	std::string xidUnavailableReason;
+	// Signature-table findings: a fatal line on a device this run exercised is a
+	// runner-level Fail (see the mains); one on another device is recorded only.
+	long xidFatalOnTest = 0;
+	long xidFatalElsewhere = 0;
+	std::string xidFatalLabel;
 };
 
-// amdFaultPatterns is what THIS engine counts as a driver-logged GPU fault on
-// AMD hardware, via kmsg::MatchesAll — every substring in one inner list must
-// appear in a kernel-log line, case-insensitively, for it to count.
+// What THIS engine counts as a driver-logged GPU fault on AMD hardware is the
+// FATAL rows of kmsg/kernsig_table.h, the same table runners/host-health uses
+// (generated from pkg/kernsig): ring timeout, GPU reset, RAS poison creation or
+// consumption, uncorrectable RAS error, bad-page threshold, SMU failure,
+// critical temperature, KFD eviction failure. It replaces a two-pattern
+// substring list ("amdgpu"+"reset", "amdgpu"+"uncorrectable"), which counted a
+// SUCCESSFUL reset as a fault and had no word for a ring timeout or a poisoned
+// page. A line the table does not class fatal is not counted, so xid_count is
+// narrower for informational lines and wider for the fault classes.
 //
-// Deliberately NARROWER than runners/host-health's own amdgpu heuristic
-// (`(?i)amdgpu.*(gpu reset|ras)`), and that difference is a decision, not an
-// oversight. host-health's match feeds kernelHwErrors, which is registered
-// Evidence-only and never gates a node — so a false positive there costs
-// nothing but a human's attention. This match feeds xidEvents, which IS
-// registered Acceptance and is exactly the metric a profile is expected to
-// write `xidEvents Equal 0` against. host-health's bare "ras" substring would
-// match plenty of ordinary, non-fault amdgpu log lines that merely mention RAS
-// being present or configured, and turning that into a hardware verdict would
-// be the false-Fail this project's whole verdict philosophy exists to prevent
-// ("Fail is never retried"). "reset" and "uncorrectable" are what actually
-// distinguish a fault line from an informational one in AMD's own driver
-// vocabulary — a GPU reset is unambiguously a recovery event, and an
-// uncorrectable RAS error is unambiguously damage, whereas "RAS" alone can
-// appear in a line that is merely reporting the feature is enabled.
-//
-// NOT VERIFIED AGAINST REAL AMD HARDWARE. This project's ROCm fleet
-// (gfx1151/Strix Halo) has never produced a GPU reset or an uncorrectable RAS
-// event to capture the real message shape from; these patterns are built from
-// the AMDGPU kernel driver's own published log-message vocabulary rather than
-// a capture. See issue references in the ROCm README's "Not yet verified"
-// section.
-inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
-	static const std::vector<std::vector<std::string>> patterns = {
-	    {"amdgpu", "reset"},
-	    {"amdgpu", "uncorrectable"},
-	};
-	return patterns;
-}
+// NOT VERIFIED AGAINST REAL AMD HARDWARE: the rows are upstream kernel format
+// strings, not captures. See pkg/kernsig.
 
 // ── per-device state ────────────────────────────────────────────────────────
 
@@ -780,6 +764,21 @@ inline int errored(const Keys &k, const std::string &w) {
 	return emitMarker(k, "_ERROR", w, kExitError);
 }
 
+// pciAddressesOf lists the PCI addresses of the devices this run exercised. An
+// EMPTY list means some address is unknown, which Tally reads as "count
+// everything": the fail-closed direction.
+inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &devs) {
+	std::vector<std::string> out;
+	for (const DeviceCtx *d : devs) {
+		if (!d->identityRead) return {};
+		char buf[24];
+		std::snprintf(buf, sizeof(buf), "%04x:%02x:%02x.0", static_cast<unsigned>(d->props.pciDomainID),
+		              static_cast<unsigned>(d->props.pciBusID), static_cast<unsigned>(d->props.pciDeviceID));
+		out.push_back(buf);
+	}
+	return out;
+}
+
 // report prints every metric the fold actually measured, plus the
 // multi-device bookkeeping and (when more than one device reported) the
 // per-device.json artifact — the same shape as the NVIDIA engine's
@@ -851,7 +850,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// xidTally at all, so xid_source/xid_count/xid_windows_watched were never
 	// printed here — the fields existed and were fully populated on run()'s
 	// own Measurement, but nothing read them into what report() actually
-	// prints. No last_xid_code here: Tally::ObserveGeneric never extracts one
+	// prints. No last_xid_code here: Tally::ObserveAmdgpu never extracts one
 	// for AMD (see kmsg/kmsg_watch.h) — amdgpu's kernel messages carry no
 	// single canonical numeric field the way NVIDIA's "Xid: NN" does.
 	m.xidAvailable = xidWatch.Available();
@@ -867,6 +866,17 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 		std::printf("xid_log_dropped=1\n");
 	} else if (!m.xidUnavailableReason.empty()) {
 		std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+	}
+	{
+		const std::vector<std::string> under = pciAddressesOf(reportable);
+		const long onTest = xidTally.FatalOn(under);
+		const long elsewhere = xidTally.FatalElsewhere(under);
+		if (xidClean || onTest > 0 || elsewhere > 0) {
+			std::printf("xid_fatal_count=%ld\n", onTest);
+			std::printf("xid_fatal_other_devices=%ld\n", elsewhere);
+			const std::string label = xidTally.FatalLabel();
+			if (!label.empty()) std::printf("kernel_fatal_devices=%s\n", label.c_str());
+		}
 	}
 
 	const std::vector<devices::SpreadSpec> spreads = {
@@ -1040,11 +1050,19 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	}
 
 	const double finished = nowSeconds();
-	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveGeneric(line, amdFaultPatterns()); });
+	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveAmdgpu(line); });
 	m.xidAvailable = xidWatch.Available();
 	m.xidDropped = xidWatch.Dropped();
 	m.xidUnavailableReason = xidWatch.Why();
 	m.xidCount = xidTally.xidCount;
+	{
+		std::vector<DeviceCtx *> scope;
+		for (auto &d : ctxs) scope.push_back(&d);
+		const std::vector<std::string> under = pciAddressesOf(scope);
+		m.xidFatalOnTest = xidTally.FatalOn(under);
+		m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
+		m.xidFatalLabel = xidTally.FatalLabel();
+	}
 
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);

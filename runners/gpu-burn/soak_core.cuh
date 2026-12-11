@@ -682,6 +682,12 @@ struct Measurement {
   bool haveLastXidCode = false;
   long lastXidCode = 0;
   std::string xidUnavailableReason;
+  // Signature-table findings (kmsg/kernsig_table.h). A fatal line attributed to
+  // a device under test is a runner-level Fail; one on another device is
+  // recorded only. xidFatalLabel names every fatal line by PCI address.
+  long xidFatalOnTest = 0;
+  long xidFatalElsewhere = 0;
+  std::string xidFatalLabel;
 
   // Duty-cycle evidence (power-swing only). ALL of it stays at its zero value
   // for thermal-soak and gpu-burn, whose runs never pass a DutyCycle — that is
@@ -807,6 +813,14 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
   } else if (!m.xidUnavailableReason.empty()) {
     std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+  }
+  // Fatal lines by the signature table. Printed with the same discipline as
+  // xid_count: a number only from a clean watch (zero included), or when a
+  // fatal line was positively seen even through a drop, where it is a floor.
+  if (xidClean || m.xidFatalOnTest > 0 || m.xidFatalElsewhere > 0) {
+    std::printf("xid_fatal_count=%ld\n", m.xidFatalOnTest);
+    std::printf("xid_fatal_other_devices=%ld\n", m.xidFatalElsewhere);
+    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", m.xidFatalLabel.c_str());
   }
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
@@ -1247,6 +1261,19 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   if (get("swing_new_throttle_events", &v)) m->swingNewThrottleEvents = static_cast<long>(v);
 }
 
+// pciAddressesOf lists the PCI addresses of the devices this run exercised, for
+// attributing a fatal kernel-log line. It returns an EMPTY list when any device's
+// address is unknown, which Tally reads as "cannot say, count everything": the
+// fail-closed direction.
+inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &devs) {
+  std::vector<std::string> out;
+  for (const DeviceCtx *d : devs) {
+    if (!d->busIdOk) return {};
+    out.push_back(d->busId);
+  }
+  return out;
+}
+
 // emitDeviceMeasurementImpl folds `reportable` and prints the same
 // acceptance block a single-device run always has, PLUS the multi-device
 // bookkeeping (device_count, worst device, homogeneity, spreads) — then, on
@@ -1292,6 +1319,12 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
   m.xidCount = xidTally.xidCount;
   m.haveLastXidCode = xidTally.haveLastXidCode;
   m.lastXidCode = xidTally.lastXidCode;
+  {
+    const std::vector<std::string> under = pciAddressesOf(reportable);
+    m.xidFatalOnTest = xidTally.FatalOn(under);
+    m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
+    m.xidFatalLabel = xidTally.FatalLabel();
+  }
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
   if (!reportable.empty()) {
@@ -1742,6 +1775,12 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   m->xidCount = xidTally.xidCount;
   m->haveLastXidCode = xidTally.haveLastXidCode;
   m->lastXidCode = xidTally.lastXidCode;
+  std::vector<DeviceCtx *> fatalScope;
+  for (auto &d : ctxs) fatalScope.push_back(&d);
+  const std::vector<std::string> devicesUnderTest = pciAddressesOf(fatalScope);
+  m->xidFatalOnTest = xidTally.FatalOn(devicesUnderTest);
+  m->xidFatalElsewhere = xidTally.FatalElsewhere(devicesUnderTest);
+  m->xidFatalLabel = xidTally.FatalLabel();
 
   // ── final report ─────────────────────────────────────────────────────────
   bool underMig = false;
@@ -1878,6 +1917,16 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     // silently — the per-device mig_mode lines above already said which.
     return skip(k, "every allocated device is MIG-enabled; clock, temperature and power cannot be "
                    "attributed to one instance's load");
+  }
+  // A fatal kernel-log line on a device this run exercised is a hardware
+  // finding, and it outranks an Error: a GPU that fell off the bus also makes
+  // its own measurement fail, and reporting that as "could not measure" would
+  // hide the cause. A watch that read nothing cannot reach here — see
+  // kmsg/kmsg_watch.h. A fatal line on another device is only recorded.
+  if (m->xidFatalOnTest > 0) {
+    return fail(k, std::to_string(m->xidFatalOnTest) +
+                       " fatal kernel-log event(s) on a device under test (" + m->xidFatalLabel +
+                       "); the signature table classes these as hardware damage");
   }
   if (combined == kExitError) {
     std::string reasons;

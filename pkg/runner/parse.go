@@ -232,7 +232,8 @@ var aliases = map[string]map[string]string{
 		// read from the SAME source (/dev/kmsg) — this kind's own copy of it,
 		// scoped to this test's own load window rather than to a Node-scope
 		// probe's shorter one. See kmsg/kmsg_watch.h's header comment.
-		"xid_count": "xidEvents",
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	"dcgm-diag": {
@@ -306,7 +307,8 @@ var aliases = map[string]map[string]string{
 		"soak_seconds": "elapsedS",
 		// See the identical entry and comment under "gpu-burn" — the two kinds
 		// share kmsg/kmsg_watch.h and print the same raw key.
-		"xid_count": "xidEvents",
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	// power-swing shares thermal-soak's and gpu-burn's engine (soak_core.cuh)
@@ -320,11 +322,12 @@ var aliases = map[string]map[string]string{
 	// snake_case -> lowerCamelCase already lands on exactly their registered
 	// spellings.
 	"power-swing": {
-		"peak_temp_c":    "gpuTempC",
-		"peak_power_w":   "powerDrawW",
-		"throttle_count": "throttleEvents",
-		"soak_seconds":   "elapsedS",
-		"xid_count":      "xidEvents",
+		"peak_temp_c":     "gpuTempC",
+		"peak_power_w":    "powerDrawW",
+		"throttle_count":  "throttleEvents",
+		"soak_seconds":    "elapsedS",
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	"nccl": {
