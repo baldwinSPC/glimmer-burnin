@@ -339,6 +339,10 @@ disagree about the same hardware. One brain, two dispatchers.
   vendor-specific behaviour belongs in *runner images*, never in controller
   branches. Adding support for a vendor should mean adding a runner, not adding
   an `if nvidia {}`.
+- **Intel is parked** (#695; verification stays open as #474). `runners/xpu-diag`
+  is kept in tree but is unverified, has no default image and is not a supported
+  path. Do not add Intel features or publish it until real hardware exists; an
+  Intel node resolves to an Error (unjudged) for any kind lacking a default for it.
 - **Every new `TestKind`** ships with a result parser (an alias table entry in
   `pkg/runner/parse.go` where the runner's keys are not merely a different
   spelling of the canonical names) and a unit test for that parser. It gets a
