@@ -30,6 +30,9 @@ func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, t
 		}
 		return NewWebhook(s.Spec.Webhook.URL, token, s.Spec.Webhook.InsecureSkipVerify, timeout), nil
 
+	case burninv1alpha1.SinkOTLP: // see otlp.go
+		return buildOTLP(ctx, c, s, timeout)
+
 	case burninv1alpha1.SinkConfigMap:
 		if s.Spec.ConfigMap == nil {
 			return nil, Permanent(fmt.Errorf("sink %s/%s has type ConfigMap but no configMap config", s.Namespace, s.Name))
