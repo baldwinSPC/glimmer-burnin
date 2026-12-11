@@ -190,7 +190,7 @@ func TestOtherDisplayClassIsClassifiedLikeVGA(t *testing.T) {
 		"class": "0x038000", "vendor": "0x1002", "device": "0x74a1",
 	}, []string{"card1", "renderD129"}, "amdgpu")
 	writeDev(t, root, "0000:42:00.0", map[string]string{
-		"class": "0x038000", "vendor": "0x10de", "device": "0x2bb1",
+		"class": "0x038000", "vendor": "0x10de", "device": "0x1234",
 	}, []string{"card2"}, "")
 	writeDev(t, root, "0000:43:00.0", map[string]string{
 		"class": "0x038000", "vendor": "0xbeef", "device": "0x0001",

@@ -155,7 +155,7 @@ func TestTheScanIsOrderedBySlotSoTwoReadsMatch(t *testing.T) {
 func TestTheProbeAgreesWithHostinfoOnOtherDisplayClass(t *testing.T) {
 	root := t.TempDir()
 	writeDev(t, root, "0000:41:00.0", map[string]string{"class": "0x038000", "vendor": "0x1002", "device": "0x74a1"}, []string{"card1", "renderD129"}, "amdgpu")
-	writeDev(t, root, "0000:42:00.0", map[string]string{"class": "0x038000", "vendor": "0x10de", "device": "0x2bb1"}, []string{"card2"}, "")
+	writeDev(t, root, "0000:42:00.0", map[string]string{"class": "0x038000", "vendor": "0x10de", "device": "0x1234"}, []string{"card2"}, "")
 
 	mine := scanPCI(root)
 	theirs := hostinfo.Probe(hostinfo.Options{SysfsRoot: root}).Accelerators
