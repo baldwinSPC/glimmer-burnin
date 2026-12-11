@@ -24,6 +24,7 @@ USAGE
   burnin predict --device VENDOR:DEVICE [--name NAME]
                  [--reference VENDOR:DEVICE --reference-value METRIC=VALUE...
                   [--reference-source TEXT]]
+  burnin predict --kind gemm-sweep --device VENDOR:DEVICE [--name NAME]
 
   Prints a BurnInTest (kind memory-bw) whose thresholds are derived from the
   hardware catalog: device memory bandwidth from the memory specification,
@@ -36,12 +37,21 @@ USAGE
   peak, less 30%) and never tightens it. A figure the catalog does not know is
   not predicted; the output says which metrics were left ungated and why.
 
+  With --kind gemm-sweep it prints a gemm-sweep BurnInTest and a BurnInProfile
+  with one variant per precision, each predicted precision carrying an
+  achievedTflops floor. These are scaled from the built-in GB10 measurements
+  (runners/gemm-sweep/testdata), never up from them: the runner's fixed
+  1024^3 problem does not grow with a part's peak, so a larger part is held to
+  no more than the GB10 reached, less 30%, and never above half its own dense
+  peak. Only parts the image builds for (sm_120, sm_121) are predicted.
+
   Replace the predicted test with a measured one once a baseline exists; do
   not tighten a predicted value in place.
 
 FLAGS
   --device            the part's PCI IDs, e.g. 10de:2330 or 0x1002:0x74a1
-  --name              the BurnInTest's name (default predicted-VENDOR-DEVICE-memory-bw)
+  --kind              memory-bw (default) or gemm-sweep
+  --name              the BurnInTest's name (default predicted-VENDOR-DEVICE-KIND)
   --reference         a measured part's PCI IDs
   --reference-value   METRIC=VALUE measured on the reference (repeatable)
   --reference-source  where the reference values came from, for the record
@@ -55,10 +65,11 @@ func predictTo(w io.Writer, args []string) error {
 	fs := flag.NewFlagSet("predict", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, predictUsage) }
-	var device, name, refDevice, refSource string
+	var device, name, refDevice, refSource, kind string
 	var refValues multiFlag
 	fs.StringVar(&device, "device", "", "the part's PCI IDs")
 	fs.StringVar(&name, "name", "", "the BurnInTest's name")
+	fs.StringVar(&kind, "kind", string(predict.Kind), "memory-bw or gemm-sweep")
 	fs.StringVar(&refDevice, "reference", "", "a measured part's PCI IDs")
 	fs.Var(&refValues, "reference-value", "METRIC=VALUE measured on the reference (repeatable)")
 	fs.StringVar(&refSource, "reference-source", "", "where the reference values came from")
@@ -75,6 +86,16 @@ func predictTo(w io.Writer, args []string) error {
 	part, err := lookupPCI(device)
 	if err != nil {
 		return exitWith(exitError, err)
+	}
+	switch contract.TestKind(kind) {
+	case predict.Kind:
+	case predict.GEMMKind:
+		if refDevice != "" || len(refValues) > 0 {
+			return exitWith(exitError, fmt.Errorf("--kind gemm-sweep uses the built-in GB10 reference; --reference is for memory-bw"))
+		}
+		return predictGEMM(w, part, name)
+	default:
+		return exitWith(exitError, fmt.Errorf("--kind %q: want %s or %s", kind, predict.Kind, predict.GEMMKind))
 	}
 
 	var ref *predict.Reference
@@ -115,6 +136,73 @@ func predictTo(w io.Writer, args []string) error {
 		name = fmt.Sprintf("predicted-%04x-%04x-memory-bw", part.Vendor, part.Device)
 	}
 	return writePredictedTest(w, name, res)
+}
+
+func predictGEMM(w io.Writer, part hwcatalog.Entry, name string) error {
+	res := predict.ForGEMM(part, &predict.GEMMReference)
+	if len(res.Predictions) == 0 {
+		for _, sk := range res.Skipped {
+			fmt.Fprintf(os.Stderr, "not predicted: %s: %s\n", sk.Metric, sk.Reason)
+		}
+		return exitWith(exitError, fmt.Errorf("no gemm-sweep floor can be predicted for %s %s", part.Key, part.Model))
+	}
+	if name == "" {
+		name = fmt.Sprintf("predicted-%04x-%04x-gemm-sweep", part.Vendor, part.Device)
+	}
+	return writePredictedGEMM(w, name, res)
+}
+
+// writePredictedGEMM prints the test (no thresholds of its own) and a profile
+// that sweeps every precision, carrying a predicted floor on each precision
+// that has one. Variant thresholds REPLACE the parent's, which is why the
+// floors live on the variants: an FP4 floor is not an FP64 floor.
+func writePredictedGEMM(w io.Writer, name string, res predict.GEMMResult) error {
+	part := res.Part
+	by := map[string]predict.GEMMPrediction{}
+	for _, p := range res.Predictions {
+		by[p.Precision] = p
+	}
+	why := map[string]string{}
+	for _, s := range res.Skipped {
+		why[s.Metric] = s.Reason
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# PREDICTED by `burnin predict --kind gemm-sweep` for %s %s from pkg/hwcatalog\n", part.Key, part.Model)
+	b.WriteString("# and the GB10 captures in runners/gemm-sweep/testdata. Nobody has measured\n")
+	b.WriteString("# these on this part. A pass against them is reported as \"Passed (provisional\n")
+	b.WriteString("# thresholds)\". Replace with measured floors once a baseline exists.\n")
+	b.WriteString("apiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInTest\nmetadata:\n")
+	fmt.Fprintf(&b, "  name: %s\n", name)
+	b.WriteString("  annotations:\n")
+	fmt.Fprintf(&b, "    burnin.glimmer.ai/provenance: %s\n", contract.ProvenancePredicted)
+	b.WriteString("spec:\n")
+	fmt.Fprintf(&b, "  kind: %s\n  scope: Node\n  durationSeconds: 60\n", predict.GEMMKind)
+	if n, ok := part.Platform.GPUsPerNode.Value, part.Platform.GPUsPerNode.Known(); ok && n > 0 {
+		if r, ok := gpuResource[part.Vendor]; ok {
+			fmt.Fprintf(&b, "  resources:\n    limits:\n      %s: %q\n", r, strconv.Itoa(n))
+		}
+	}
+	b.WriteString("---\napiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInProfile\nmetadata:\n")
+	fmt.Fprintf(&b, "  name: %s\n", name)
+	b.WriteString("  annotations:\n")
+	fmt.Fprintf(&b, "    burnin.glimmer.ai/provenance: %s\n", contract.ProvenancePredicted)
+	fmt.Fprintf(&b, "spec:\n  tests:\n    - testRef: %s\n      variants:\n", name)
+	for _, prec := range predict.GEMMPrecisions {
+		fmt.Fprintf(&b, "        - name: %s\n          axes: {precision: %s}\n", prec, prec)
+		p, ok := by[prec]
+		if !ok {
+			fmt.Fprintf(&b, "          # NOT GATED: %s\n", why[prec])
+			continue
+		}
+		for _, line := range wrap(p.Basis, 68) {
+			fmt.Fprintf(&b, "          # %s\n", line)
+		}
+		th := p.Threshold()
+		fmt.Fprintf(&b, "          thresholds:\n            - metric: %s\n              comparison: %s\n              value: %q\n              provenance: %s\n",
+			th.Metric, th.Comparison, th.Value, th.Provenance)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func lookupPCI(s string) (hwcatalog.Entry, error) {

@@ -79,6 +79,12 @@ baselines exist yet for these precisions on any SKU in the fleet, and this
 repository has been bitten by spec-sheet thresholds before. Measure first, then
 pin — and an FP4 floor is not an edited FP64 floor.
 
+`burnin predict --kind gemm-sweep` writes `provenance: predicted` floors for
+parts nobody has measured, scaled down (never up) from this directory's GB10
+captures; a pass against them is reported as provisional. Those captures are
+therefore the reference those floors are held to (`pkg/hwcatalog/predict`
+tests read them): replace them only with another healthy GB10 capture.
+
 ## Arch targets
 
 Per-platform defaults, both "a" targets with no PTX fallback, exactly as

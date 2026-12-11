@@ -330,6 +330,23 @@ cell from the interconnect's links. The rules:
   `provenance` field. Editing a predicted number upward keeps the label on a
   bar that is no longer a prediction.
 
+**gemm-sweep floors** (`burnin predict --kind gemm-sweep`) follow the same
+rules, per precision variant, on `achievedTflops` against the catalog's dense
+peak TFLOPS, with two more. The runner's fixed 1024³ problem (64 thread blocks)
+does not grow with a part's peak: a healthy GB10 reaches only 9–18% of its dense
+peak on it, so half of peak alone would fail healthy parts. So a GEMM floor is
+always scaled from the measured GB10 captures in `runners/gemm-sweep/testdata`,
+and scaled DOWN for a smaller part but never up for a larger one (expected =
+measured × min(1, peak ratio), floor = 70% of that, and still at most half of
+peak). Only parts the image builds for (`sm_120`, `sm_121`) are predicted, and a
+precision without a citable dense peak on both parts is left ungated. Today that
+is FP4 on the RTX PRO 6000 Workstation and Max-Q editions.
+
+Nothing is predicted for `remappedRows` or the other memory-health counters:
+the catalog has no spare-row or bank figure to derive a bound from, and a count
+of retired rows is a fact to gate exactly (`Equal 0` or a measured ceiling),
+not something a spec ratio can predict.
+
 The linter reports `provenance: predicted` on `Equal`/`NotEqual` as `Unsound`:
 an exact count or a zero counter is a fact, not a prediction.
 

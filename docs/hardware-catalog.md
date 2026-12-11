@@ -19,6 +19,7 @@ yet; wiring it into the fingerprint and the runners is follow-up work.
 | `DefaultPowerW`, `MaxPowerW` | board power limit as shipped, and the highest the vendor allows |
 | `PCIeGen`, `PCIeWidth` | host link |
 | `Interconnect`, `LinkCount`, `LinkRateGBps`, `AggregateLinkGBps` | GPU-to-GPU fabric; rates are bidirectional |
+| `PeakFP64Tflops`, `PeakTF32Tflops`, `PeakBF16Tflops`, `PeakFP8Tflops`, `PeakFP4Tflops` | dense peak TFLOPS of one GPU per precision (BF16 covers FP16; FP64 is the vector rate, or the combined FP64/FP64 Tensor Core figure where that is all the source gives). A figure stated "with sparsity" is halved only under a cited 2:1 note (the product page's own, or NVIDIA's structured-sparsity blog) and is then `Derived`; a precision the source does not list is unknown, not zero |
 | `Platform` | reference system: name, GPUs per node, topology |
 | `Notes` | variants sharing an ID, and why a value is unknown |
 
@@ -68,8 +69,14 @@ every field with its provenance, for printing or checking.
 `pkg/hwcatalog/predict` and `burnin predict` derive deliberately loose,
 `provenance: predicted` floors from these facts for a part nobody has measured
 yet. That is not a datasheet value used as a threshold: each floor is at most
-half the peak, and a pass against one is reported as provisional. See
+half the peak, and a pass against one is reported as provisional. The
+gemm-sweep floors use the peak TFLOPS fields and, because that runner's fixed
+problem does not scale with peak, also need the measured GB10 reference. See
 [thresholds](./thresholds.md#before-anyone-has-measured-predicted-thresholds).
+
+AMD MI325X peak TFLOPS, and every RTX PRO 6000 Server Edition figure, are left
+unknown: the first data sheet could not be retrieved, and the second page does
+not say whether its figures are dense or sparse.
 
 ## Coverage
 

@@ -94,3 +94,62 @@ func TestPredictRefuses(t *testing.T) {
 		})
 	}
 }
+
+// --kind gemm-sweep prints a test and a profile the loader reads back, with a
+// predicted achievedTflops floor on each precision variant that has one and
+// none on the rest.
+func TestPredictGEMMPrintsALoadablePredictedSweep(t *testing.T) {
+	var out bytes.Buffer
+	if err := predictTo(&out, []string{"--kind", "gemm-sweep", "--device", "10de:2bb1"}); err != nil {
+		t.Fatal(err)
+	}
+	s := &suite{Profiles: map[string]*api.BurnInProfile{}, Tests: map[string]*api.BurnInTest{}}
+	if err := s.readAll(strings.NewReader(out.String()), "predict"); err != nil {
+		t.Fatalf("output does not load: %v\n%s", err, out.String())
+	}
+	const name = "predicted-10de-2bb1-gemm-sweep"
+	bt, ok := s.Tests[name]
+	if !ok || bt.Spec.Kind != contract.KindGemmSweep || len(bt.Spec.Thresholds) != 0 {
+		t.Fatalf("want a gemm-sweep test %s with no thresholds of its own in:\n%s", name, out.String())
+	}
+	prof, ok := s.Profiles[name]
+	if !ok || len(prof.Spec.Tests) != 1 {
+		t.Fatalf("no profile %s in:\n%s", name, out.String())
+	}
+	gated := map[string][]api.Threshold{}
+	for _, v := range prof.Spec.Tests[0].Variants {
+		if v.Axes["precision"] != v.Name {
+			t.Errorf("variant %s has precision axis %q", v.Name, v.Axes["precision"])
+		}
+		if len(v.Thresholds) > 0 {
+			gated[v.Name] = v.Thresholds
+		}
+	}
+	if len(prof.Spec.Tests[0].Variants) != 5 {
+		t.Errorf("want all five precisions swept, got %d", len(prof.Spec.Tests[0].Variants))
+	}
+	fp4 := gated["fp4"]
+	if len(gated) != 1 || len(fp4) != 1 || fp4[0].Metric != "achievedTflops" || fp4[0].Value != "63.24" ||
+		fp4[0].Provenance != contract.ProvenancePredicted {
+		t.Errorf("want only fp4 gated at achievedTflops >= 63.24 predicted, got %+v", gated)
+	}
+	if probs := verdict.ValidateThresholdsForKind(contract.KindGemmSweep, fp4); len(probs) != 0 {
+		t.Errorf("fp4 floor does not lint clean: %v", probs)
+	}
+}
+
+func TestPredictGEMMRefuses(t *testing.T) {
+	for name, args := range map[string][]string{
+		"not in the image": {"--kind", "gemm-sweep", "--device", "10de:2330"},
+		"the reference":    {"--kind", "gemm-sweep", "--device", "10de:2e12"},
+		"with a reference": {"--kind", "gemm-sweep", "--device", "10de:2bb1", "--reference", "10de:2e12", "--reference-value", "fp4=1"},
+		"unknown kind":     {"--kind", "nccl", "--device", "10de:2330"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := predictTo(&out, args); err == nil || out.Len() != 0 {
+				t.Fatalf("err %v; printed:\n%s", err, out.String())
+			}
+		})
+	}
+}

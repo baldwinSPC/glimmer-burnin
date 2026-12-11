@@ -134,6 +134,24 @@ type Entry struct {
 	// over all of its links, in GB/s.
 	AggregateLinkGBps Fact[int]
 
+	// Peak*Tflops are the DENSE peak throughputs of one GPU, in TFLOPS, by
+	// precision. Dense, because a GEMM burn-in multiplies dense matrices: a
+	// figure the vendor states "with sparsity" is twice what dense work can
+	// reach. Such a figure is halved only where a cited source states the
+	// 2:1 relationship, and the halved value is Derived with that citation;
+	// otherwise the field stays unknown. A per-GPU figure computed from a
+	// system total is Derived with the arithmetic.
+	//
+	// PeakFP64Tflops is the non-tensor (vector) FP64 rate, which is what a
+	// SIMT FP64 GEMM exercises; where the source gives one combined "FP64 /
+	// FP64 Tensor Core" figure, that figure. PeakBF16Tflops covers BF16 and
+	// FP16, which every source consulted states together.
+	PeakFP64Tflops Fact[float64]
+	PeakTF32Tflops Fact[float64]
+	PeakBF16Tflops Fact[float64]
+	PeakFP8Tflops  Fact[float64]
+	PeakFP4Tflops  Fact[float64]
+
 	Platform Platform
 
 	// Notes records anything a reader needs to interpret the entry: variants
@@ -174,6 +192,11 @@ func (e Entry) Facts() []NamedFact {
 		named("linkCount", e.LinkCount),
 		named("linkRateGBps", e.LinkRateGBps),
 		named("aggregateLinkGBps", e.AggregateLinkGBps),
+		named("peakFP64Tflops", e.PeakFP64Tflops),
+		named("peakTF32Tflops", e.PeakTF32Tflops),
+		named("peakBF16Tflops", e.PeakBF16Tflops),
+		named("peakFP8Tflops", e.PeakFP8Tflops),
+		named("peakFP4Tflops", e.PeakFP4Tflops),
 		named("platform.name", e.Platform.Name),
 		named("platform.gpusPerNode", e.Platform.GPUsPerNode),
 		named("platform.topology", e.Platform.Topology),
