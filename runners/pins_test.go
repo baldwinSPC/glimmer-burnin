@@ -922,6 +922,7 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"disk-io":           "measures storage through direct I/O against a declared path; no accelerator is involved",
 		"cpu-bench":         "measures the HOST CPU and host memory with plain threads; never opens an accelerator",
 		"tcp-baseline":      "measures the kernel TCP stack through iperf3; it is the accelerator-free half of the fabric story and runs on nodes with no GPU at all",
+		"fabric-bw":         "measures the wire through libfabric over whichever provider the node lands on; never opens an accelerator (no FI_HMEM interface is built into the image)",
 	}
 
 	// Runners whose accelerator is not NVIDIA's. The injection contract this
@@ -1243,7 +1244,7 @@ func sortedKeys(m map[string]bool) []string {
 func TestPairServerDoesNotRequireAPeerHost(t *testing.T) {
 	// Runners that speak the Pair rendezvous. A runner that refuses Pair
 	// entirely has no peer host to guard and is not listed.
-	pairRunners := []string{"ib-write-bw", "gpudirect-rdma", "nccl", "fabric-soak", "tcp-baseline"}
+	pairRunners := []string{"ib-write-bw", "gpudirect-rdma", "nccl", "fabric-soak", "tcp-baseline", "fabric-bw"}
 
 	checked := 0
 	for _, r := range pairRunners {

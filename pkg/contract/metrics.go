@@ -940,6 +940,52 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// fabric-bw (#685): libfabric's fabtests over whichever provider the node
+	// lands on. Deliberately NOT bandwidthGbps/latencyUs: those are perftest's
+	// RDMA-write figures over verbs, and this is RDM send/receive through
+	// libfabric over verbs, efa, cxi or tcp — a different measurand, which a
+	// profile running both kinds must be able to compare rather than overwrite.
+	// No baseline exists yet; the sample carries no thresholds.
+	"fabricBandwidthGbps": {
+		Name: "fabricBandwidthGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "unidirectional RDM send bandwidth between two nodes through libfabric (fabtests fi_rdm_bw, the -m row's MB/sec x 8/1000), over the provider named in fabricProvider",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricLatencyUs": {
+		Name: "fabricLatencyUs", Unit: UnitMicroseconds,
+		Description:  "one-way latency through libfabric: fabtests fi_rdm_pingpong usec/xfer, which is half the measured round trip, over the provider named in fabricProvider",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricProvider": {
+		Name: "fabricProvider", Unit: UnitNone,
+		Description:  "the libfabric provider the measurement ran over, as fi_info names it (verbs;ofi_rxm, efa, cxi, tcp, ...). A label: gate on the provider with BURNIN_FABRIC_EXPECT_PROVIDER, which fails the link when it differs, not with a threshold",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"linkRateGbps": {
+		Name: "linkRateGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "the rate the port under the measured libfabric domain NEGOTIATED, from sysfs: an RDMA port's rate line, or a netdev's speed. Not a measurement of traffic — a port that trained below its class carries less and still passes a link test, which is what this catches",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkWidth": {
+		Name: "linkWidth", Unit: UnitNone,
+		Description:  "lanes the RDMA port under the measured libfabric domain is running, from the NX in its sysfs rate line. n/a on a plain netdev (tcp, cxi), whose sysfs carries no lane count — so gate it RequiredIfMeasurable on a mixed fleet",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkState": {
+		Name: "linkState", Unit: UnitNone,
+		Description:  "state of the port under the measured libfabric domain, from sysfs: ACTIVE/DOWN/... for an RDMA port, up/down/... for a netdev. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"acceleratorCount": {
 		Name: "acceleratorCount", Unit: UnitNone,
 		Description:  "how many accelerators the node's PCI bus reports. A legitimate acceptance gate, unlike the identity strings beside it: a node that should hold eight cards and reports seven has lost one, and that is a hardware fault rather than a fact about which vendor made it",

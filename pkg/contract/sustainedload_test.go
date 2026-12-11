@@ -40,6 +40,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindDiskIO, false, "storage throughput and latency; it does not hold the accelerator or the CPU package"},
 		{contract.KindNCCL, false, "a collective bandwidth measurement over the fabric"},
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
+		{contract.KindFabricBW, false, "the same right-now link question as ib-write-bw, asked through libfabric over any provider"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
 		{contract.KindTCPBaseline, false, "a plain-TCP throughput measurement, and one that refuses the management path"},
 		{contract.KindMemoryRetention, false, "the opposite of a load: it holds a pattern UNTOUCHED for the bulk of its window, deliberately generating no traffic and no heat"},
@@ -70,6 +71,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindMemoryRetention: true,
 		contract.KindXPUDiag:         true,
 		contract.KindCPUBench:        true,
+		contract.KindFabricBW:        true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {

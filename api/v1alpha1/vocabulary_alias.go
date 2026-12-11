@@ -50,6 +50,7 @@ const (
 	KindDiskIO           = contract.KindDiskIO
 	KindCPUBench         = contract.KindCPUBench
 	KindFabricSoak       = contract.KindFabricSoak
+	KindFabricBW         = contract.KindFabricBW
 	KindGemmSweep        = contract.KindGemmSweep
 )
 

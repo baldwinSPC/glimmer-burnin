@@ -34,6 +34,7 @@ on:
           - tcp-baseline
           - disk-io
           - fabric-soak
+          - fabric-bw
           - fingerprint-probe
           - gemm-sweep
           # amd64-only (ROCm toolchain and every AMD accelerator host are

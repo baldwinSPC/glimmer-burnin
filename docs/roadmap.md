@@ -116,6 +116,7 @@ scarce resource, which is time on silicon.
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
 | `nccl` | Collective bandwidth | Pair, Group | shipped | planned | later | shipped · [#118] · [#170] |
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
+| `fabric-bw` | libfabric bandwidth and latency over any provider, plus sysfs link state | Pair | in tree | in tree | in tree | in tree (vendor-free), not yet run on hardware · [#685] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
@@ -387,6 +388,7 @@ version, never a re-push.
 [#540]: https://github.com/baldwinSPC/glimmer-burnin/issues/540
 [#541]: https://github.com/baldwinSPC/glimmer-burnin/issues/541
 [#542]: https://github.com/baldwinSPC/glimmer-burnin/issues/542
+[#685]: https://github.com/baldwinSPC/glimmer-burnin/issues/685
 [#543]: https://github.com/baldwinSPC/glimmer-burnin/issues/543
 [#544]: https://github.com/baldwinSPC/glimmer-burnin/issues/544
 [#545]: https://github.com/baldwinSPC/glimmer-burnin/issues/545

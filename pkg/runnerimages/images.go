@@ -516,6 +516,9 @@ func WithoutDefault() []contract.TestKind {
 		// #542: source and a hardware-verified build (spark-043a), no published
 		// tag yet. It joins defaults the moment one is published.
 		contract.KindCPUBench,
+		// #685: source and a CI-built image, never run on hardware. No pin
+		// until a tag has been verified on a real fabric.
+		contract.KindFabricBW,
 	}
 }
 

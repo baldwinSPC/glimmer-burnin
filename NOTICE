@@ -178,6 +178,24 @@ linux-rdma/perftest
   at build time that the fetched source still offers the BSD grant, and copy
   that licence plus an explicit statement of the choice into /licenses.
 
+ofiwg/libfabric and libfabric fabtests
+  Copyright (c) Intel Corporation and the libfabric contributors.
+  Dual-licensed: GPL-2.0 OR BSD-2-Clause, each offered "under a choice of one of
+  two licenses" in its own COPYING (libfabric's at the root, fabtests' in
+  fabtests/). Some fabtests sources are third-party MIT.
+  glimmer-burnin consumes and redistributes libfabric (libfabric.so, fi_info)
+  and fabtests (fi_rdm_bw, fi_rdm_pingpong) under the BSD option ONLY. No part
+  of either is taken under the GPL option.
+  Used by: runners/fabric-bw.
+  Version: v2.7.0 (9011331bb34bb90b38a7aad53857df4430c5db45)
+
+  Built from source with --enable-only verbs, efa, tcp, udp, rxm, rxd and shm,
+  which link only rdma-core (consumed under its BSD option, as for perftest)
+  and glibc. The build asserts both COPYING files still offer the BSD option,
+  copies them and a statement of the choice into /licenses, and fails if ldd
+  finds an accelerator library or one of the optional copyleft dependencies
+  (libnuma, liburing, lttng) linked.
+
 NVIDIA NCCL
   Copyright (c) 2015-2024, NVIDIA CORPORATION. All rights reserved.
   Copyright (c) 2015, Lawrence Berkeley National Laboratory.
