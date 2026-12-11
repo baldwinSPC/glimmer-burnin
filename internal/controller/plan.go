@@ -46,6 +46,23 @@ const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 // scheduler has already been given back.
 const cancellingAnnotation = "burnin.glimmer.ai/cancelling"
 
+// terminatingAnnotation records that the run has DECIDED its terminal phase and
+// is releasing what it holds — issue #631. Its value is that phase.
+//
+// It is the small metadata write terminate makes BEFORE it kills pods and
+// releases cordons, which is what lets those two happen before the terminal
+// status write rather than after it. The order used to be status first, and a
+// status write that kept failing — an object grown past what the apiserver
+// will store, a webhook refusing it — returned before either, so the run held
+// its nodes until somebody deleted it, on the deadline path as much as any.
+//
+// Writing it first keeps issue #84's rule intact. #84 is a run whose terminal
+// write was lost going back to Running and harvesting the pod it had just
+// killed as a hardware Error. With this mark durable, a pass that finds it never
+// executes again: step goes straight back to the terminal decision, which reads
+// only durable results, so a killed pod is never read as evidence.
+const terminatingAnnotation = "burnin.glimmer.ai/terminating"
+
 // maxPlanBytes bounds the serialized plan. Annotations share a 256KiB budget
 // per object; refusing an oversized plan at start beats an unwritable run.
 const maxPlanBytes = 128 * 1024
@@ -61,6 +78,10 @@ type plan struct {
 	Sinks []string `json:"sinks,omitempty"`
 	// FailFast is the profile's policy at start.
 	FailFast bool `json:"failFast,omitempty"`
+	// MinimumEvidence is the profile's per-node floor of required passes at
+	// start. Zero — every plan pinned before the field existed — means
+	// verdict.DefaultMinimumEvidence, which is what those runs are judged by.
+	MinimumEvidence int `json:"minimumEvidence,omitempty"`
 	// Baseline records that this run MEASURES rather than certifies. Pinned like
 	// everything else the verdict is read against, so a consumer reading a stored
 	// run months later cannot be misled by a spec that has since been edited.
@@ -71,6 +92,16 @@ type plan struct {
 	ProfileEntries int `json:"profileEntries,omitempty"`
 	// Tests are the materialised test specs, in execution order.
 	Tests []plannedTest `json:"tests"`
+}
+
+// minimumEvidence resolves spec.minimumEvidence. Unset is zero, which
+// verdict.NodesWithoutEvidence reads as its default; a value below one cannot
+// pass the CRD's own validation, and would be read the same way if it did.
+func minimumEvidence(v *int32) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
 }
 
 // variantSummary is what the profile ASKED FOR versus what the plan holds.
@@ -156,6 +187,9 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 		Sinks:    profile.Spec.Sinks,
 		FailFast: profile.Spec.FailFast,
 		Baseline: baseline,
+		// Pinned so a profile edited mid-run cannot move the bar this run's
+		// verdict is read against.
+		MinimumEvidence: minimumEvidence(profile.Spec.MinimumEvidence),
 		// Pinned like everything else here: the advisory it feeds describes the
 		// plan this run is executing, not whatever the profile says later.
 		ProfileEntries: len(profile.Spec.Tests),
@@ -585,6 +619,10 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[planAnnotation] = stored
+	// Pinned in the same write as the plan, before any pod exists, so every
+	// pod this run ever creates is named under one scheme. See
+	// podNameSchemeAnnotation.
+	run.Annotations[podNameSchemeAnnotation] = podNameSchemeWide
 	return nil
 }
 

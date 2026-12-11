@@ -734,8 +734,13 @@ disagree about the same hardware. One brain, two dispatchers.
   that knows it was taken.
 - **A pod may only be destroyed once the status justifying its destruction is
   readable from the apiserver.** The rule and its consequence in `terminate` are
-  documented at that function; what matters here is that it is now ASSERTED
-  rather than argued. `test/envtest/invariants_test.go` runs the scenario
+  documented at that function. For a terminating run the justifying record is
+  the durable `burnin.glimmer.ai/terminating` annotation, written BEFORE the
+  kill and the cordon release and before the terminal status (#631), and a run
+  carrying it never executes again, so its own kills cannot be harvested (#84).
+  Every other kill waits for the status recording that attempt's Error, on
+  every arm of `step` that writes a pass (#616). What matters here is that it
+  is now ASSERTED rather than argued. `test/envtest/invariants_test.go` runs the scenario
   against a real apiserver and makes the terminal status write lose a REAL
   resourceVersion race — the competing write is performed and the apiserver
   returns the 409 — then checks, at every pod deletion, that the run's durable

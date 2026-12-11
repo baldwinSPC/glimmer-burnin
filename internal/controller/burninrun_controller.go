@@ -3,6 +3,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -124,6 +126,14 @@ type BurnInRunReconciler struct {
 	// are dropped when the object goes away and NOT when it merely finishes —
 	// a finished run's verdict is exactly what a dashboard is there to show.
 	ForgetMetrics func(namespace, name string)
+
+	// SetStuck raises or clears burnin_run_stuck for a run. Nil uses the
+	// package-level exporter.
+	SetStuck func(namespace, name string, stuck bool)
+
+	// Recorder emits the StatusWriteFailing Event. Nil is tolerated: the
+	// metric and the terminating annotation still say the run is stuck.
+	Recorder record.EventRecorder
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -206,6 +216,7 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // Reconcile is the entrypoint: level-based, so every pass re-derives where the
 // run stands from its pinned plan, its status, its pods and the cluster's
@@ -551,6 +562,11 @@ func (r *BurnInRunReconciler) captureFingerprint(ctx context.Context, targets []
 // burns the wall clock it was budgeted. Suspend comes last, and only stops new
 // work.
 func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// Before anything else, cancel included: a run that has decided its terminal
+	// phase must never execute again. See resumeTermination.
+	if phase := run.Annotations[terminatingAnnotation]; phase != "" {
+		return r.resumeTermination(ctx, run, p, burninv1alpha1.RunPhase(phase))
+	}
 	if cancelRequested(run) || run.Annotations[cancellingAnnotation] != "" {
 		return r.cancel(ctx, run, p)
 	}
@@ -572,12 +588,7 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 		if err := r.Status().Update(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
-		// THE RECORD IS DURABLE. Only now may a pod this pass condemned be
-		// destroyed — issue #247, and the same rule terminate states at length.
-		// A failure here leaves an overdue pod running for one more pass, which
-		// the next pass's own overdue check settles; the opposite order left a
-		// destroyed pod with no record that it ever ran.
-		if err := r.killPods(ctx, pass.kill); err != nil {
+		if err := r.afterDurableWrite(ctx, pass); err != nil {
 			return ctrl.Result{}, err
 		}
 		if pass.checkpointed {
@@ -614,6 +625,9 @@ type passResult struct {
 	// kill are pods to destroy ONCE the status recording why is durable. See
 	// advanceEffect.kill for the failure this ordering prevents.
 	kill []*corev1.Pod
+	// reap are terminated segment pods to delete once status is durable. See
+	// advanceEffect.reap.
+	reap []*corev1.Pod
 	// checkpointEvery is the shortest checkpoint interval among the tests
 	// actually IN FLIGHT this pass, or 0 when none of them checkpoints.
 	//
@@ -668,6 +682,10 @@ type advanceEffect struct {
 	// responsible for the ordering, the same way completeAttempt is the one
 	// place a verdict is decided.
 	kill []*corev1.Pod
+	// reap are TERMINATED segment pods whose harvest is recorded and which no
+	// longer back an attempt kept in status (issue #765). Deleted, like kill,
+	// only once that status is durable.
+	reap []*corev1.Pod
 }
 
 // execute sweeps the plan once. launch=false harvests and checkpoints exactly
@@ -733,6 +751,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			test.dirty = test.dirty || effect.dirty
 			test.rendezvous = test.rendezvous || effect.rendezvous
 			test.kill = append(test.kill, effect.kill...)
+			test.reap = append(test.reap, effect.reap...)
 			switch state {
 			case advanceRunning:
 				test.running = true
@@ -786,6 +805,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		out.dirty = out.dirty || test.dirty
 		out.rendezvous = out.rendezvous || test.rendezvous
 		out.kill = append(out.kill, test.kill...)
+		out.reap = append(out.reap, test.reap...)
 		if test.checkpointEvery > 0 &&
 			(out.checkpointEvery == 0 || test.checkpointEvery < out.checkpointEvery) {
 			out.checkpointEvery = test.checkpointEvery
@@ -814,10 +834,19 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 
 // persistPass writes whatever the pass produced and schedules the next wake-up.
 func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, pass passResult) (ctrl.Result, error) {
-	if pass.dirty || pass.harvested || pass.checkpointed {
+	if pass.dirty || pass.harvested || pass.checkpointed || len(pass.kill) > 0 || len(pass.reap) > 0 {
 		if err := r.Status().Update(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	// Issue #616: this arm is taken whenever ANY execution is still running or
+	// pending, which on a multi-target run is nearly every pass. It used to
+	// write status and drop the kill list, so an overdue pod recorded as Error
+	// stayed alive, kept its node in the busy set and kept its cordon — and at
+	// maxConcurrentNodes 1 every other target waited behind it until the run
+	// was deleted.
+	if err := r.afterDurableWrite(ctx, pass); err != nil {
+		return ctrl.Result{}, err
 	}
 	if pass.checkpointed {
 		// Delivered after the status write, unlike a phase change: a checkpoint
@@ -922,11 +951,29 @@ func (r *BurnInRunReconciler) advance(
 		return advanceDone, none, nil
 	}
 
-	attempt, _ := nextAttempt(res)
+	attempt, opened := nextAttempt(res)
 	name := podName(run, index, node, attempt)
 
 	var pod corev1.Pod
-	err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: name}, &pod)
+	key := types.NamespacedName{Namespace: run.Namespace, Name: name}
+	err := r.Get(ctx, key, &pod)
+	if apierrors.IsNotFound(err) && opened {
+		// THE ATTEMPT IS OPEN, so this run has seen its pod start, and the pod
+		// is gone — issue #617. A drain, a taint eviction or the pod GC took it.
+		// Launching again here re-created the same pod under the same attempt:
+		// the soak restarted from zero with no Error, no retry budget spent and
+		// the original StartedAt. The informer is asked a second time through
+		// the uncached reader first, so a cache that merely lags is not mistaken
+		// for a deletion.
+		err = r.uncached().Get(ctx, key, &pod)
+		if apierrors.IsNotFound(err) {
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, name, nil, runner.Result{
+				Verdict: runner.VerdictError,
+				Message: podVanishedMessage,
+			})
+			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+	}
 	switch {
 	case apierrors.IsNotFound(err):
 		if !launch {
@@ -970,6 +1017,32 @@ func (r *BurnInRunReconciler) advance(
 		busy[node] = true
 	}
 
+	if !podOnNode(&pod, node) {
+		// Issue #627: the name resolved to some OTHER execution's pod. Nothing
+		// it reports is about this node, so it is neither harvested nor killed;
+		// this attempt is closed as an Error and the next one gets a new name.
+		r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
+			Verdict: runner.VerdictError,
+			Message: collisionMessage(&pod, node),
+		})
+		return advanceHarvested, advanceEffect{dirty: true}, nil
+	}
+
+	if interruptedByDeletion(&pod) {
+		// Deleted from outside while this attempt was running — issue #617.
+		// Whatever it says next is a runner being stopped, not a measurement.
+		// The Error spends retry budget, and a soak re-runs the same segment.
+		msg := podInterruptedMessage
+		if d := interruptionDetail(&pod); d != "" {
+			msg += " [" + d + "]"
+		}
+		r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, runner.Result{
+			Verdict: runner.VerdictError,
+			Message: msg,
+		})
+		return advanceHarvested, advanceEffect{dirty: true}, nil
+	}
+
 	_, terminated, _, _ := podOutcome(&pod)
 	if !terminated {
 		// activeDeadlineSeconds only starts once the pod is bound to a node;
@@ -1008,12 +1081,79 @@ func (r *BurnInRunReconciler) advance(
 		parsed.Verdict = runner.VerdictError
 		parsed.Message = fmt.Sprintf("runner logs unavailable (%v) — thresholds cannot be evaluated; no verdict", logErr)
 	}
+	kept := passedAttempts(resultFor(run, t.Name, node))
 	r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, parsed)
 	// After completeAttempt, which is what guarantees the result exists — and
 	// before the pod is deleted, because a container's log is the only copy of
 	// its stdout and the kubelet reclaims it with the pod.
 	r.harvestArtifacts(ctx, run, t.Name, nodes, pod.Name, parsed.Artifacts)
-	return advanceHarvested, advanceEffect{dirty: true}, nil
+	return advanceHarvested, advanceEffect{
+		dirty: true,
+		reap: segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, node), func(a int32) []string {
+			return []string{podName(run, index, node, a)}
+		}),
+	}, nil
+}
+
+// podVanishedMessage and podInterruptedMessage are the two ways issue #617
+// reaches an attempt: the pod is gone, or it is going.
+const (
+	podVanishedMessage = "PodVanished: this attempt's pod was deleted from outside the run (a drain, an eviction or pod " +
+		"garbage collection) after it started and before it reported — the execution was interrupted; no verdict"
+	podInterruptedMessage = "PodInterrupted: this attempt's pod was deleted from outside the run before its runner " +
+		"finished — the execution was interrupted; no verdict"
+)
+
+// passedAttempts is the set of PASSED attempt numbers a result lists.
+func passedAttempts(res *burninv1alpha1.TestResult) map[int32]bool {
+	out := map[int32]bool{}
+	if res == nil {
+		return out
+	}
+	for _, a := range res.Attempts {
+		if a.Phase == burninv1alpha1.RunPassed {
+			out[a.Attempt] = true
+		}
+	}
+	return out
+}
+
+// segmentPodsToReap is issue #765's rule: a passing segment's pods are deleted
+// once truncateAttempts has dropped its attempt from status. Those are the
+// uneventful windows past the last keptPassingSegments; every attempt status
+// still lists — the first one, the recent passing ones and every non-passing
+// one — keeps its pods and therefore its logs. Only attempts that were in
+// `before` qualify, so an attempt this pass never saw listed as Passed cannot
+// be named.
+//
+// podsOf names every pod of one attempt: one at Node scope, both ends at Pair,
+// every rank at Group. The names are derived, not read from the attempt,
+// because an attempt records only its initiating pod.
+func segmentPodsToReap(namespace string, before map[int32]bool, res *burninv1alpha1.TestResult,
+	podsOf func(attempt int32) []string) []*corev1.Pod {
+	if res == nil || res.SegmentsRequired <= 0 || len(before) == 0 {
+		return nil
+	}
+	after := passedAttempts(res)
+	var out []*corev1.Pod
+	for attempt := range before {
+		if after[attempt] {
+			continue
+		}
+		for _, name := range podsOf(attempt) {
+			out = append(out, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// collisionMessage is the Error for a pod found under an execution's name but
+// placed for another node — issue #627.
+func collisionMessage(pod *corev1.Pod, planned string) string {
+	return fmt.Sprintf("pod %s is labelled for node %q but this execution planned it on node %q — "+
+		"a pod name collision; its result is not this node's and no verdict was taken from it",
+		pod.Name, pod.Labels[labelNode], planned)
 }
 
 // harvestPod turns a terminated pod into a parsed runner result, plus whatever
@@ -1566,6 +1706,19 @@ func attemptOutcome(t plannedTest, parsed runner.Result) (burninv1alpha1.RunPhas
 				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
 			}
 
+		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
+			// The same absence with NO acceptance bar — a baseline or
+			// evidence-only test. With no threshold there was nothing for
+			// fail-closed evaluation to catch, so a runner killed before its
+			// first line used to settle Passed. A pass marker is enough here
+			// (there is no gate needing a number), but silence is not: it is the
+			// same "we do not know" as above, and the same retryable Error.
+			phase = burninv1alpha1.RunError
+			message = runner.SilentPassMessage
+			if parsed.Message != "" {
+				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
+			}
+
 		default:
 			// Exit 0 says the runner is content; the thresholds are the
 			// profile's own acceptance bar. A segmented soak passes none here —
@@ -1974,6 +2127,9 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 			if err := r.Status().Update(ctx, run); err != nil {
 				return ctrl.Result{}, err
 			}
+			if err := r.afterDurableWrite(ctx, pass); err != nil {
+				return ctrl.Result{}, err
+			}
 			if pass.checkpointed {
 				r.deliverCheckpoint(ctx, run, p.Sinks, r.checkpointSequence(run, p))
 			}
@@ -2059,6 +2215,13 @@ func (r *BurnInRunReconciler) settleRemaining(
 // a hardware verdict and wins outright; a required test that ERRORED leaves
 // the hardware unjudged, which must not be called Passed. Skips count toward
 // neither — a test the hardware cannot take is not evidence either way.
+//
+// AND A SKIP IS NOT A PASS EITHER. With no failure and no error left, Passed
+// still needs evidence: spec.minimumEvidence required tests settled Passed on
+// every target node (verdict.NodesWithoutEvidence). A node whose every required
+// test skipped was measured by nothing, and the run settles Error — "we do not
+// know" — with the EvidenceSufficient condition naming it, rather than certify
+// hardware no acceptance test ran on.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
@@ -2067,7 +2230,45 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 	if hasRequiredFailure(run, p) {
 		phase = burninv1alpha1.RunFailed
 	}
+	if phase == burninv1alpha1.RunPassed {
+		if short := nodesWithoutEvidence(run, p); len(short) > 0 {
+			phase = burninv1alpha1.RunError
+			floor := p.MinimumEvidence
+			if floor < 1 {
+				floor = verdict.DefaultMinimumEvidence
+			}
+			meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
+				Type:               burninv1alpha1.ConditionEvidenceSufficient,
+				Status:             metav1.ConditionFalse,
+				Reason:             burninv1alpha1.ReasonNoEvidence,
+				ObservedGeneration: run.Generation,
+				LastTransitionTime: metav1.NewTime(r.now()),
+				Message: clampConditionMessage(fmt.Sprintf(
+					"no required test failed or errored, but fewer than %d required test(s) settled Passed on %d of %d target node(s): %s. "+
+						"A skip is the runner saying the test does not apply; it is not a measurement, so these nodes are UNJUDGED, not passed.",
+					floor, len(short), len(p.Targets), strings.Join(short, ", "))),
+			})
+			log.FromContext(ctx).Info("run has no evidence on some targets", "run", run.Name, "nodes", short)
+		}
+	}
 	return r.terminate(ctx, run, p.Sinks, phase)
+}
+
+// nodesWithoutEvidence adapts the run's results to verdict.NodesWithoutEvidence,
+// the rule pkg/localrun applies too.
+func nodesWithoutEvidence(run *burninv1alpha1.BurnInRun, p *plan) []string {
+	req := p.requiredByName()
+	ev := make([]verdict.Evidence, 0, len(run.Status.Results))
+	for _, res := range run.Status.Results {
+		ev = append(ev, verdict.Evidence{
+			// A synthetic result has no test behind it and is never required
+			// evidence; its Error has already decided the phase anyway.
+			Required: !res.IsSynthetic() && req[res.Name],
+			Passed:   res.Phase == burninv1alpha1.RunPassed,
+			Nodes:    res.Nodes,
+		})
+	}
+	return verdict.NodesWithoutEvidence(p.Targets, ev, p.MinimumEvidence)
 }
 
 // finalizeError terminates a run the operator cannot execute at all.
@@ -2090,6 +2291,35 @@ func (r *BurnInRunReconciler) finalizeError(ctx context.Context, run *burninv1al
 // terminate writes the terminal phase, stops the hardware being burned,
 // releases every node the run was holding, and delivers the terminal envelope
 // with its own retry loop.
+//
+// THE ORDER, and why each step is where it is:
+//
+//  1. Intent, as METADATA: terminatingAnnotation (the decided phase) and
+//     pendingDeliveryAnnotation, in one small write. Nothing has been destroyed
+//     yet, so a failure here costs one pass and nothing else.
+//  2. Kill the live pods, then — only if that succeeded — release the cordons.
+//     Kill before release is issue #246: releasing first put a node under full
+//     load back into the scheduler with nothing saying it was loaded.
+//  3. The terminal STATUS write.
+//  4. Delivery, then the finalizer.
+//
+// Steps 2 and 3 used to be the other way round, and that was issue #631: a
+// status write that kept failing returned before the pods or the cordons were
+// touched, so the run held its nodes — including on the deadline path — until
+// somebody deleted it. Status went first because of issue #84: killing before
+// the verdict was durable let a lost write send the run back to Running, where
+// its next pass harvested the pod it had just killed and recorded `Error: exit
+// 137` against a healthy node. Step 1 is what lets the order change without
+// reopening #84: once the annotation is durable, step never executes the run
+// again (see resumeTermination) — it goes straight back to the terminal
+// decision, which reads only durable results, and lands here.
+//
+// Each of steps 2 and 3 is attempted whatever the other did, and the
+// first error is returned so the pass is retried. A kill or release that fails
+// leaves the finalizer on, and reconcileTerminal repeats both on every pass, so
+// cleanup stays level-based rather than depending on one call. A status write
+// that fails raises burnin_run_stuck and a StatusWriteFailing Warning Event for
+// the run, which a condition could not do: a condition IS status.
 func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1.BurnInRun, sinks []string, phase burninv1alpha1.RunPhase) (ctrl.Result, error) {
 	run.Status.Phase = phase
 	finished := metav1.NewTime(r.now())
@@ -2109,96 +2339,76 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	}
 	recount(run)
 
-	if err := r.Status().Update(ctx, run); err != nil {
-		return ctrl.Result{}, err
-	}
+	// A run that never got its finalizer never pinned a plan, so it never
+	// cordoned a node or created a pod: there is nothing for step 2 to do and
+	// no pass that could harvest anything, so it needs no intent mark either.
+	holds := controllerutil.ContainsFinalizer(run, burninv1alpha1.FinalizerCordonCleanup)
 
-	// THE ENVELOPE IS OWED FROM THIS POINT, so say so BEFORE risking the two
-	// calls below — deleteLivePods and releaseCordons can each fail and
-	// return early, and until #461 that meant terminate() could exit with the
-	// verdict durably terminal but pendingDeliveryAnnotation never set, so
-	// reconcileTerminal's retry loop (gated on that annotation, below) never
-	// knew a delivery was owed. The run stayed durably terminal, correct, and
-	// silently undelivered forever — the exact loss the annotation exists to
-	// prevent, reached by the one route that skipped setting it. Cleared once
-	// delivery actually succeeds, further down; a stray "pending" left behind
-	// after a real success would resend the same terminal envelope on a later
-	// pass.
+	// 1. INTENT. pendingDeliveryAnnotation rides along: the envelope is owed
+	// from this point, and until #461 a terminate that exited early could leave
+	// the verdict terminal with the annotation never set, so
+	// reconcileTerminal's retry loop never knew a delivery was owed. It is
+	// cleared once delivery succeeds, further down.
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[pendingDeliveryAnnotation] = string(phase)
+	if holds {
+		run.Annotations[terminatingAnnotation] = string(phase)
+	}
 	if err := r.updateKeepingStatus(ctx, run); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	// THE VERDICT IS DURABLE. Only now is it safe to stop the hardware being
-	// burned: fail-fast, a resolution error and an immediate cancel can all
-	// leave pods in flight, and a terminal run must not keep loading a node.
-	// Terminated pods are kept until the run's own TTL for post-mortem logs.
+	// 2. THE LOAD OFF, THEN THE NODES BACK. Fail-fast, a resolution error, an
+	// immediate cancel and the deadline can all leave pods in flight, and a
+	// terminal run must not keep loading a node. Terminated pods are kept until
+	// the run's own TTL for post-mortem logs.
 	//
-	// THE ORDER IS THE FIX FOR ISSUE #84 AND MUST NOT BE PUT BACK. Killing the
-	// pods first meant that when either write above lost the resourceVersion
-	// race — which is the conflict that appears in the report alongside the
-	// kills — the reconcile returned an error, the terminal status was
-	// discarded, and the run went back to believing it was Running with an open
-	// execution. Its next pass then found the pod IT had just killed, harvested
-	// the SIGKILL, and recorded the hardware as `Error: runner terminated
-	// abnormally (exit 137)` — the operator condemning a healthy node for its
-	// own act, 30 s into a 100 s soak. With the write first, a lost race costs
-	// one wasted pass and nothing else, because nothing has been destroyed.
-	//
-	// A failure here leaves live pods behind a terminal run; reconcileTerminal
-	// sweeps them, so the cleanup stays level-based rather than depending on
-	// this one call succeeding.
-	if err := r.deleteLivePods(ctx, run); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	// THE LOAD IS OFF. Only now is it safe to hand the nodes back, and that
-	// order is the fix for issue #246.
-	//
-	// Releasing first put a node running a full-power burn-in back into the
-	// scheduler with this run's own stamp already removed, so nothing in the
-	// cluster said it was loaded — for the length of a terminal delivery, up to
-	// the 15s delivery timeout against a slow sink. Production pods could be
-	// placed onto a machine at maximum thermal and electrical load, and because
-	// releaseCordons also drops AnnotationCordonOwner, a SECOND BurnInRun could
-	// admit, cordon and load the same node inside the window, defeating
-	// maxConcurrentNodes as a facility interlock.
-	//
-	// It was worst on the path the feature exists for: CancelImmediate is
-	// documented as the tool for a facility power or cooling event, where the
-	// load itself is the reason for stopping — and it returned the nodes to
-	// service before stopping the load.
-	//
-	// Going last costs nothing. The release is level-based: reconcileTerminal
-	// repeats it on every pass while the finalizer is on, so a deleteLivePods
-	// failure returning early above leaves the cordon HELD, which is the safe
-	// direction and converges on the next pass. reconcileTerminal has always
-	// used this order; terminate was the one place inverted.
-	released, err := r.releaseCordons(ctx, run)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if released {
-		// releaseCordons clears status.cordonedNodes, and that has to reach the
-		// apiserver or an operator watching the run still believes nodes are
-		// held. Previously the release rode along on the status write above;
-		// now that it happens after, it gets its own — the same shape
-		// reconcileTerminal uses.
-		if err := r.Status().Update(ctx, run); err != nil {
-			return ctrl.Result{}, err
+	// The release waits for the kill to have SUCCEEDED (#246). CancelImmediate
+	// is documented as the tool for a facility power or cooling event, where
+	// the load itself is the reason for stopping, and it must not hand a node
+	// back before stopping the load. A held cordon is the safe direction and
+	// converges on a later pass.
+	var sideErr error
+	released := false
+	if holds {
+		sideErr = r.deleteLivePods(ctx, run)
+		if sideErr == nil {
+			// releaseCordons clears status.cordonedNodes in memory, and the
+			// status write below carries that to the apiserver.
+			released, sideErr = r.releaseCordons(ctx, run)
+		}
+		if sideErr != nil {
+			log.FromContext(ctx).Error(sideErr, "could not release what a terminating run holds; retrying", "run", run.Name)
 		}
 	}
 
-	// Delivery LAST of the three, because it is network I/O to somebody else's
-	// endpoint and nothing about the fleet's safety may wait on it.
-	//
-	// pendingDeliveryAnnotation is ALREADY SET, from before the two calls
-	// above — this only clears it on success. reconcileTerminal's retry loop
-	// is what handles the not-delivered case from here; nothing further to
-	// write for it now that the annotation was persisted up front.
+	// 3. THE VERDICT.
+	if err := r.Status().Update(ctx, run); err != nil {
+		r.setStuck(run, true)
+		// An Event, not a condition: a condition IS status, which is the one
+		// thing that cannot be written right now.
+		if r.Recorder != nil {
+			r.Recorder.Eventf(run, corev1.EventTypeWarning, "StatusWriteFailing",
+				"terminal phase %s cannot be written to status (%v); pods killed: %t, cordons released: %t — "+
+					"retrying; the burnin.glimmer.ai/terminating annotation names the decided phase",
+				phase, err, holds && sideErr == nil, released)
+		}
+		log.FromContext(ctx).Error(err, "terminal status cannot be written; pods and cordons were released regardless",
+			"run", run.Name, "phase", phase, "released", released)
+		return ctrl.Result{}, errors.Join(err, sideErr)
+	}
+	r.setStuck(run, false)
+	if sideErr != nil {
+		// Durably terminal with something still held: the finalizer stays on,
+		// and reconcileTerminal sweeps until both converge.
+		return ctrl.Result{}, sideErr
+	}
+
+	// 4. Delivery LAST, because it is network I/O to somebody else's endpoint
+	// and nothing about the fleet's safety may wait on it. reconcileTerminal's
+	// retry loop handles the not-delivered case from here.
 	delivered := r.deliverPhase(ctx, run, sinks, phase)
 	if delivered {
 		delete(run.Annotations, pendingDeliveryAnnotation)
@@ -2209,12 +2419,13 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 
 	// The finalizer comes off LAST, because it is the standing record that this
 	// run still owes the cluster something — a cordon to give back, and a pod to
-	// stop. Removing it above, alongside the pending-delivery annotation, meant
-	// that a failed pod deletion left a runner burning a node behind a finished
-	// run with nothing left to reap it: reconcileTerminal's sweep is gated on
-	// this finalizer, so dropping it early is dropping the only thing that would
-	// have come back.
-	if controllerutil.RemoveFinalizer(run, burninv1alpha1.FinalizerCordonCleanup) {
+	// stop. reconcileTerminal's sweep is gated on it, so dropping it before a
+	// failed pod deletion would leave a runner burning a node with nothing left
+	// to reap it. The intent mark goes with it: the phase is durable now, and a
+	// terminal run is never routed to step again.
+	_, marked := run.Annotations[terminatingAnnotation]
+	delete(run.Annotations, terminatingAnnotation)
+	if controllerutil.RemoveFinalizer(run, burninv1alpha1.FinalizerCordonCleanup) || marked {
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -2223,6 +2434,44 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		return ctrl.Result{RequeueAfter: terminalDeliveryRetryInterval}, nil
 	}
 	return r.handleTTL(ctx, run)
+}
+
+// resumeTermination finishes a termination whose status write was lost after
+// its intent was recorded — issue #631.
+//
+// It NEVER EXECUTES. By the time terminatingAnnotation is durable, terminate may
+// already have killed the run's pods, and execute would harvest those as
+// interrupted or crashed attempts: issue #84, the operator condemning a node
+// for its own act. Instead it re-derives the terminal decision from durable
+// status alone, by the same function that made it the first time, and hands it
+// back to terminate.
+//
+// What is lost is only what the failed write was carrying: a cancel that had
+// just harvested a finished pod in memory settles that execution as Cancelled
+// rather than with its verdict.
+func (r *BurnInRunReconciler) resumeTermination(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, phase burninv1alpha1.RunPhase) (ctrl.Result, error) {
+	switch {
+	case phase == burninv1alpha1.RunCancelled:
+		message := "run cancelled"
+		if reason := run.Annotations[cancellingAnnotation]; reason != "" {
+			message += ": " + reason
+		}
+		r.settleRemaining(run, p, burninv1alpha1.RunCancelled, message)
+		return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunCancelled)
+	case phase == burninv1alpha1.RunError && r.deadlineExceeded(run):
+		return r.expire(ctx, run, p)
+	default:
+		return r.finalize(ctx, run, p)
+	}
+}
+
+// setStuck reflects whether a run's terminal status could not be written.
+func (r *BurnInRunReconciler) setStuck(run *burninv1alpha1.BurnInRun, stuck bool) {
+	if r.SetStuck != nil {
+		r.SetStuck(run.Namespace, run.Name, stuck)
+		return
+	}
+	metrics.Default.SetStuck(run.Namespace, run.Name, stuck)
 }
 
 // updateKeepingStatus writes an object's METADATA without letting the write
@@ -2256,8 +2505,8 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 	// from listing every node in the cluster on each poll.
 	if controllerutil.ContainsFinalizer(run, burninv1alpha1.FinalizerCordonCleanup) {
 		// A terminal run must not still be loading a node. terminate deletes
-		// its live pods AFTER the verdict is durable, so a conflict, a restart
-		// or an apiserver blip between those two steps can leave one behind;
+		// its live pods once its decision to stop is durable, and a failed
+		// delete, a restart or an apiserver blip there can leave one behind;
 		// converging here rather than trusting that one call is what keeps the
 		// cleanup level-based. It costs nothing on the ordinary path, where
 		// there is nothing live to find.
@@ -2620,6 +2869,56 @@ func clampPodDetail(s string) string {
 	// runtime produced and may be any encoding at all, and this value goes
 	// straight into a stored status and a delivered envelope.
 	return truncateAtRune(strings.Join(strings.Fields(s), " "), maxPodDetail, "… (truncated)")
+}
+
+// afterDurableWrite does what a pass deferred until the status recording WHY was
+// durable: it kills the pods the pass condemned and reaps the segment pods it
+// finished with. Every arm that writes a pass's status calls it right after the
+// write — the harvested arm, the running/pending arm (#616) and the cancel
+// drain — so no arm can drop the list.
+//
+// THE RECORD IS DURABLE before this runs: issue #247, and the same rule
+// terminate states at length. A kill failure leaves an overdue pod running for
+// one more pass, which the next pass's own overdue check settles; the opposite
+// order left a destroyed pod with no record that it ever ran.
+func (r *BurnInRunReconciler) afterDurableWrite(ctx context.Context, pass passResult) error {
+	if err := r.killPods(ctx, pass.kill); err != nil {
+		return err
+	}
+	r.reapPods(ctx, pass.reap)
+	return nil
+}
+
+// reapPods deletes terminated segment pods whose result is already durable —
+// issue #765.
+//
+// A segmented soak mints one pod per window, 672 a week per node at 15-minute
+// segments, and none of them was ever deleted until the run's TTL. On a small
+// fleet that reaches the cluster's terminated-pod GC threshold, and the pod GC
+// then deletes the OLDEST terminated pods cluster-wide — other people's
+// post-mortems included. The pods reaped here are exactly the ones whose
+// attempts truncateAttempts dropped from status: passing windows, past the
+// last keptPassingSegments. A non-passing segment's pod is never reaped, and
+// neither is the first attempt's or any attempt status still lists, so every
+// attempt a reader can see still has its logs.
+//
+// Best effort, deliberately. A failed delete costs a pod object, never
+// evidence, and the owner reference still collects it with the run; failing
+// the pass over it would make housekeeping able to stall a measurement.
+//
+// The pods arrive as names (segmentPodsToReap), not as fetched objects, so
+// there is no phase here to re-check: what makes each one safe to delete is
+// that status recorded its attempt as Passed, which only a terminated pod
+// produces.
+func (r *BurnInRunReconciler) reapPods(ctx context.Context, pods []*corev1.Pod) {
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		if err := r.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
+			log.FromContext(ctx).Error(err, "could not delete a harvested segment pod", "pod", pod.Name)
+		}
+	}
 }
 
 // killPods destroys pods whose fate is already recorded durably.

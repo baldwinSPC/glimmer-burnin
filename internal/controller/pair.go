@@ -177,6 +177,22 @@ func (r *BurnInRunReconciler) advancePair(
 		return advancePending, none, err
 	}
 
+	// Issue #627: each end must be the pod this pair planned on that node. A
+	// pod found under the name but placed for another node is some other
+	// execution's, so it is neither held, harvested nor killed.
+	for _, end := range []struct {
+		pod  *corev1.Pod
+		node string
+	}{{serverPod, serverNode}, {clientPod, clientNode}} {
+		if end.pod != nil && !podOnNode(end.pod, end.node) {
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
+				Verdict: runner.VerdictError,
+				Message: collisionMessage(end.pod, end.node),
+			})
+			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+	}
+
 	// A pair in flight holds BOTH of its nodes, even in the window where only
 	// one pod exists. That is not bookkeeping generosity: the client's node is
 	// committed from the moment the server starts, it must not be handed to
@@ -192,7 +208,18 @@ func (r *BurnInRunReconciler) advancePair(
 	case clientPod == nil:
 		return r.gateClientOnServer(ctx, run, p, index, attempt, t, nodes, serverPod, launch)
 	default:
-		return r.harvestPair(ctx, run, p, t, nodes, attempt, serverPod, clientPod)
+		kept := passedAttempts(resultFor(run, t.Name, serverNode))
+		state, effect, err := r.harvestPair(ctx, run, p, t, nodes, attempt, serverPod, clientPod)
+		if err == nil && state == advanceHarvested {
+			// Issue #765, both ends of every dropped segment.
+			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, serverNode), func(a int32) []string {
+				return []string{
+					podNameForRole(run, index, serverNode, a, pairRoleServer),
+					podNameForRole(run, index, clientNode, a, pairRoleClient),
+				}
+			})
+		}
+		return state, effect, err
 	}
 }
 
@@ -505,6 +532,9 @@ func combinePair(server, client pairSide, logErr error, spec *burninv1alpha1.Bur
 			out.Metrics[k] = v
 		}
 		invalid = append(invalid, s.result.InvalidNames...)
+		// Either end's pass marker counts, as either end's metric does: Silent
+		// is about TOTAL absence.
+		out.DeclaredPass = out.DeclaredPass || s.result.DeclaredPass
 	}
 	// A declaration of unmeasurability never overwrites a real measurement: if
 	// one end measured the quantity, it was measurable on this link.
