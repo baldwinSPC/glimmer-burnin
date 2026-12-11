@@ -28,7 +28,7 @@ func emittedNames(t *testing.T) map[string]bool {
 	}
 	stdout := os.Stdout
 	os.Stdout = w
-	emit(&s, &counterReport{delta: portCounters{"link_downed": 0}, clean: true, read: true}, false)
+	emit(&s, &counterReport{delta: portCounters{"link_downed": 0}, clean: true, read: true, complete: true, readCount: 6}, false)
 	os.Stdout = stdout
 	w.Close()
 	out, err := io.ReadAll(r)

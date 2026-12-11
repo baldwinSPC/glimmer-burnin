@@ -4,11 +4,14 @@
 package main
 
 import (
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 func TestAFailedWindowIsCountedAndNotAveragedIn(t *testing.T) {
@@ -134,11 +137,11 @@ func TestCountersAreReadAsADeltaNotALifetimeTotal(t *testing.T) {
 	// nothing about the last four hours. Reporting the raw value would make
 	// every long-lived node look faulty and every freshly booted one look clean.
 	before := readPortCounters(countersFixture(t, map[string]int64{
-		"symbol_error": 1_000_000,
+		"symbol_error": 1_000,
 		"link_downed":  4,
 	}), "mlx5_0", "1")
 	after := readPortCounters(countersFixture(t, map[string]int64{
-		"symbol_error": 1_000_003,
+		"symbol_error": 1_003,
 		"link_downed":  4,
 	}), "mlx5_0", "1")
 
@@ -263,5 +266,60 @@ func TestAnUnreadCounterIsNamedWithItsReason(t *testing.T) {
 	}
 	if _, ok := unread["link_downed"]; ok {
 		t.Error("a counter that was read was listed as unread")
+	}
+}
+
+func TestASaturatedCounterIsUnreadNotZero(t *testing.T) {
+	// A PMA counter pegged at its width's ceiling does not move, so a delta of
+	// zero would certify a link that has been erroring for a month.
+	got, unread := readPortCountersWithReasons(countersFixture(t, map[string]int64{
+		"symbol_error": 65535, "link_downed": 255, "port_rcv_errors": 65534,
+	}), "mlx5_0", "1")
+	for _, name := range []string{"symbol_error", "link_downed"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("%s at its ceiling was reported as a reading", name)
+		}
+		if unread[name] == "" {
+			t.Errorf("%s at its ceiling has no recorded reason", name)
+		}
+	}
+	if got["port_rcv_errors"] != 65534 {
+		t.Errorf("a counter one below its ceiling was refused: %v", got)
+	}
+}
+
+func emitOutput(t *testing.T, c *counterReport) map[string]string {
+	t.Helper()
+	var s soak
+	s.record(95, true)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	emit(&s, c, false)
+	os.Stdout = stdout
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner.Parse("fabric-soak", string(out), 0).Metrics
+}
+
+func TestAPartialCounterReadMakesLinkErrorEventsUnmeasurable(t *testing.T) {
+	d := portCounters{"link_downed": 0}
+	partial := emitOutput(t, &counterReport{delta: d, clean: true, read: true, complete: false, readCount: 1})
+	if v, ok := partial["linkErrorEvents"]; ok {
+		t.Errorf("linkErrorEvents = %q from a partial read, want it withheld", v)
+	}
+	if partial["linkErrorCountersRead"] != "1" {
+		t.Errorf("linkErrorCountersRead = %q, want 1", partial["linkErrorCountersRead"])
+	}
+
+	full := emitOutput(t, &counterReport{delta: d, clean: true, read: true, complete: true, readCount: 6})
+	if full["linkErrorEvents"] != "0" {
+		t.Errorf("a complete read lost its measured zero: %v", full)
 	}
 }

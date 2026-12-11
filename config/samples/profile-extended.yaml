@@ -117,6 +117,12 @@ spec:
     env:
       - name: FABRIC_SOAK_SYSFS
         value: /sys
+    # Port 18510, the runner's own control listener; see fabric-soak.yaml for why
+    # it is not ib_write_bw's 18515.
+    readinessProbe:
+      tcpSocket:
+        port: 18510
+      periodSeconds: 2
   thresholds:
     # fabric-soak reports minBandwidthGbps (its worst window), never a bare
     # bandwidthGbps, so a gate on the latter fails every pair as not reported.

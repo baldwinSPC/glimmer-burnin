@@ -80,6 +80,14 @@ func readPortCountersWithReasons(sysfsRoot, device, port string) (portCounters, 
 			unread[name] = "not an integer: " + err.Error()
 			continue
 		}
+		// A counter pinned at its width's ceiling is not a measurement: the IB
+		// PMA counters saturate rather than wrap, so a port that has been
+		// erroring for a month reads the same before and after the soak and a
+		// delta of zero would certify it. See fabricCounters (ibcounters.go).
+		if c := ibCeiling("counters", name); c > 0 && v >= c {
+			unread[name] = "saturated at its " + strconv.FormatInt(c, 10) + " ceiling, so a delta cannot be measured"
+			continue
+		}
 		out[name] = v
 	}
 	return out, unread
