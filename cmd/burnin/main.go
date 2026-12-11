@@ -51,7 +51,9 @@ COMMANDS
   compare    compare a run against a baseline, or two nodes
   verify     check that a sealed results directory is unchanged
   sanitize   write a copy of a result that can leave the site
-  integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic or Kubernetes
+  integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic, Kubernetes or Metal3
+  gate       answer pass, fail or unknown for a hardware serial, from history
+  history    keep envelopes in a local store; trends and a fleet dashboard
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -85,6 +87,10 @@ func main() {
 		err = runSanitize(os.Args[2:])
 	case "integrate":
 		err = runIntegrate(os.Args[2:])
+	case "gate":
+		err = runGate(os.Args[2:])
+	case "history":
+		err = runHistory(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

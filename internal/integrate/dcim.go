@@ -35,7 +35,8 @@ type DCIM struct {
 	// outcomes. Inconclusive and measured never touch status.
 	StatusPassed string
 	StatusFailed string
-	// Journal adds a NetBox journal entry per change.
+	// Journal adds an audit entry per change: a NetBox journal entry, or a Nautobot
+	// note on the device.
 	Journal bool
 }
 
@@ -48,9 +49,6 @@ func (d *DCIM) Name() string {
 
 // Validate checks the options before any call is made.
 func (d *DCIM) Validate() error {
-	if d.Nautobot && d.Journal {
-		return fmt.Errorf("--journal is NetBox only")
-	}
 	if !d.Nautobot {
 		for _, s := range []string{d.StatusPassed, d.StatusFailed} {
 			if s != "" && !contains(NetBoxStatuses, s) {
@@ -148,7 +146,13 @@ func (d *DCIM) Do(ctx context.Context, c *Client, v NodeVerdict) (string, error)
 		return "", err
 	}
 
-	if d.Journal {
+	if d.Journal && d.Nautobot {
+		nb, _ := json.Marshal(map[string]string{"note": fmt.Sprintf("burn-in %s (run %s, phase %s)", v.Outcome, v.RunUID, v.Phase)})
+		if _, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/api/dcim/devices/" + url.PathEscape(id) + "/notes/",
+			ContentType: "application/json", Body: nb}); err != nil {
+			return "", err
+		}
+	} else if d.Journal {
 		kind := map[Outcome]string{OutcomePassed: "success", OutcomeFailed: "danger", OutcomeInconclusive: "warning", OutcomeMeasured: "info"}[v.Outcome]
 		jb, _ := json.Marshal(map[string]any{
 			"assigned_object_type": "dcim.device",

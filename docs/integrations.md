@@ -14,7 +14,7 @@ burnin integrate netbox --url https://netbox.example.com \
 | Target | Writes | Optional |
 |---|---|---|
 | `netbox` | device custom fields `burnin_verdict`, `burnin_run_uid`, `burnin_at` | `--status-passed`/`--status-failed` (device status slug), `--journal` |
-| `nautobot` | the same custom fields | `--status-passed`/`--status-failed` (Status name, e.g. `Active`) |
+| `nautobot` | the same custom fields | `--status-passed`/`--status-failed` (Status name, e.g. `Active`), `--journal` (a device note) |
 | `maas` | exactly one tag of `burnin-passed`, `-failed`, `-inconclusive`, `-measured` | `--mark-broken` on a failed machine |
 | `ironic` | node `extra` keys `burnin_verdict`, `burnin_run_uid`, `burnin_at` | `--maintenance`: hold every node that has not Passed |
 | `kubernetes` | Node label `burnin.glimmer.ai/verdict`, annotations `…/run-uid`, `…/at` | `--taint`: `…/unverified` taint on every node that has not Passed |
@@ -51,8 +51,7 @@ The envelope carries node **names**, not serials. The name in the envelope must
 equal the name in the target system (NetBox/Nautobot device name, MAAS hostname,
 Ironic node name, Kubernetes node or BareMetalHost name). A node is written only
 if **exactly one** object matches; no match or several is an error and nothing is
-written for that node. A serial-keyed lookup needs the serial in the envelope
-first (a fingerprint change, not an integration one).
+written for that node. See the name map below if the names differ, and the serial gate for lookups by serial.
 
 ## Safety
 
@@ -82,7 +81,8 @@ v2 token (`nbt_…`) sends `Bearer`. The three custom fields must exist (type
 text) and be assigned to the device's type; the API rejects unknown fields.
 
 **Nautobot** — same endpoints; `Authorization: Token …`; a status is written as
-`{"name": "Active"}`. Journalling is not implemented.
+`{"name": "Active"}`. `--journal` adds `POST /api/dcim/devices/{id}/notes/` with
+`{"note": "…"}`.
 
 **MAAS** — `GET /MAAS/api/2.0/machines/?hostname=`; tags are created with
 `POST /tags/` if missing and moved with `POST /tags/{tag}/?op=update_nodes`
@@ -110,13 +110,45 @@ concurrent change is rejected instead of overwritten. A merge patch replaces
 informational; they do not drive Metal3 itself. Use them for a policy engine, or
 the Ironic target against the Ironic Metal3 runs, to hold a host.
 
+## Name map
+
+`--name-map FILE` renames nodes before the lookup, one `NODE TARGET` pair per
+line (`#` comments allowed):
+
+```
+gpu-01   gpu-01.dc1.example.com
+```
+
+Unlisted nodes keep their own name. A node listed twice, two nodes mapped to one
+target, or a mapped target equal to another node's own name is an error.
+
+## The serial gate
+
+`burnin gate --store DIR --serial SERIAL` answers whether the hardware with a
+serial is certified, with **no service of its own**: it reads the store written by
+`burnin history ingest`. Exit 0 `pass`, 1 `fail`, 2 `unknown`, 3 error.
+
+The envelope carries node names, not serials, and does not need to: the
+fingerprint probe already records each serial as a digest
+(`gpuSerialDigests`, `systemSerialDigest`, `boardSerialDigest`,
+`nvmeSerialDigests`, `dimmSerialDigests`: SHA-256 of the trimmed serial, first 16
+hex). The gate digests the serial you give it the same way and looks it up among
+those metrics in the stored results, so the mapping is serial, to node, to the
+node's latest verdict (the same fail-closed rules as above). No envelope field was
+added, because the stored results already hold the mapping.
+
+* The node's **newest sighting** is its current inventory, so a card moved to
+  another node is attributed to where it was last seen.
+* A serial in no ingested inventory, or in several nodes' current inventories, is
+  `unknown`, never `pass`. So is a node whose latest verdict is `inconclusive` or
+  `measured`. An empty or firmware-placeholder serial is an error.
+* It works only on results from a probe that records serial digests, and on
+  history that includes the probe's result.
+
 ## Not covered
 
-* A **gate endpoint** that answers pass/fail for a serial is not built. It would
-  be a long-running service with its own storage and auth, and the envelope has no
-  serial yet. What exists here is the input to one: `burnin integrate` records the
-  verdict where the system you already gate on can read it (a tag, a label, a
-  custom field).
+* A long-running gate **service**. `burnin gate` is a command over a store; put it
+  behind whatever your provisioning system can call (an exit-code hook).
 * No receiver. Feed `burnin integrate` from the object-store or webhook sink's
   stored envelopes (any directory of them), or pipe a delivery to stdin.
 * The `ConfigMap` and webhook sinks remain the delivery seam; nothing here

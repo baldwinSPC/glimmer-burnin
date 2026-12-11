@@ -26,7 +26,7 @@ USAGE
 
 TARGETS
   netbox       device custom fields, optionally device status and a journal entry
-  nautobot     device custom fields, optionally device status
+  nautobot     device custom fields, optionally device status and a note
   maas         one outcome tag per machine, optionally mark_broken on failure
   ironic       node "extra" fields, optionally maintenance until Passed
   kubernetes   Node labels and annotations, optionally a hold taint
@@ -61,12 +61,14 @@ COMMON FLAGS
   --url               base URL of the service (https://)
   --credential-file   file holding the credential
   --ca-file           extra PEM trust root for a private CA
+  --name-map FILE     lines "NODE TARGET": envelope node name -> object name in the
+                      target; unlisted nodes keep their own name
   --apply             make the changes
   --timeout           per-request timeout (default 30s)
 
 TARGET FLAGS
   netbox, nautobot   --field-prefix (burnin_)  --status-passed S  --status-failed S
-                     --journal (netbox)
+                     --journal (netbox journal entry; nautobot note)
                      Custom fields <prefix>verdict, <prefix>run_uid, <prefix>at must
                      exist on devices (text). Status is netbox's slug (active,
                      staged, failed, ...) or nautobot's Status name (Active).
@@ -94,7 +96,7 @@ func runIntegrate(args []string) error {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, integrateUsage) }
 
 	var (
-		url, credFile, caFile               string
+		url, credFile, caFile, nameMapFile  string
 		apply                               bool
 		timeout                             time.Duration
 		fieldPrefix, statusPass, statusFail string
@@ -109,12 +111,13 @@ func runIntegrate(args []string) error {
 	fs.StringVar(&url, "url", "", "base URL (https://)")
 	fs.StringVar(&credFile, "credential-file", "", "file holding the credential")
 	fs.StringVar(&caFile, "ca-file", "", "extra PEM trust root")
+	fs.StringVar(&nameMapFile, "name-map", "", "node name to target object name")
 	fs.BoolVar(&apply, "apply", false, "make the changes (default: dry run)")
 	fs.DurationVar(&timeout, "timeout", 30*time.Second, "per-request timeout")
 	fs.StringVar(&fieldPrefix, "field-prefix", "", "custom field prefix")
 	fs.StringVar(&statusPass, "status-passed", "", "status on Passed")
 	fs.StringVar(&statusFail, "status-failed", "", "status on failed")
-	fs.BoolVar(&journal, "journal", false, "netbox journal entry")
+	fs.BoolVar(&journal, "journal", false, "audit entry: netbox journal entry or nautobot note")
 	fs.StringVar(&tagPrefix, "tag-prefix", "", "maas tag prefix")
 	fs.BoolVar(&markBroken, "mark-broken", false, "maas mark_broken on failure")
 	fs.StringVar(&extraPrefix, "extra-prefix", "", "ironic extra key prefix")
@@ -180,6 +183,21 @@ func runIntegrate(args []string) error {
 	}
 	if len(verdicts) == 0 {
 		return exitWith(exitError, errors.New("no terminal envelope gave a verdict; nothing to do"))
+	}
+
+	if nameMapFile != "" {
+		f, err := os.Open(nameMapFile)
+		if err != nil {
+			return exitWith(exitError, err)
+		}
+		nm, err := integrate.ParseNameMap(f)
+		f.Close()
+		if err != nil {
+			return exitWith(exitError, err)
+		}
+		if verdicts, err = nm.Apply(verdicts); err != nil {
+			return exitWith(exitError, err)
+		}
 	}
 
 	cl, err := integrate.NewClient(integrate.Options{BaseURL: url, CAFile: caFile, Timeout: timeout,

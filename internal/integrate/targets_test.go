@@ -221,8 +221,20 @@ func TestNautobotNamesTheStatusAndUsesTokenAuth(t *testing.T) {
 	if !strings.Contains(f.calls[1].Body, `"status":{"name":"Failed"}`) {
 		t.Errorf("patch: %s", f.calls[1].Body)
 	}
-	if err := (&DCIM{Nautobot: true, Journal: true}).Validate(); err == nil {
-		t.Error("--journal accepted for nautobot")
+}
+
+func TestNautobotNoteOnTheDevice(t *testing.T) {
+	f, srv := newFake(t, map[string]reply{
+		"GET ":                              {200, `{"results":[{"id":"abc","name":"gpu-01","custom_fields":{}}]}`},
+		"PATCH ":                            {200, `{}`},
+		"POST /api/dcim/devices/abc/notes/": {201, `{}`},
+	})
+	if _, err := (&DCIM{Nautobot: true, Journal: true}).Do(context.Background(), client(t, srv, true, nil), verdict(OutcomePassed)); err != nil {
+		t.Fatal(err)
+	}
+	w := f.writes()
+	if len(w) != 2 || w[1].URI != "/api/dcim/devices/abc/notes/" || !strings.HasPrefix(w[1].Body, `{"note":"burn-in passed`) {
+		t.Errorf("writes %+v", w)
 	}
 }
 

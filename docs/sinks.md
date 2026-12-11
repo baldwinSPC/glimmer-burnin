@@ -170,6 +170,35 @@ What is worth reading closely:
 
 ---
 
+## S3 sink
+
+`type: S3` PUTs each envelope as `<prefix>runs/<run uid>/<deliveryId>.json` in an
+S3-compatible bucket (path-style, `https` only). The key is derived from the
+envelope, so a retry overwrites its own object. Requests are signed with AWS
+Signature V4, implemented on the standard library; credentials are read from the
+Secret named by `credentialsSecretRef`, keys `accessKeyId`, `secretAccessKey` and
+optionally `sessionToken`. The Secret must be labelled
+`burnin.glimmer.ai/sink-credential: "true"`; an unlabelled one is refused with a
+permanent error naming the label. `burnin history ingest` reads a synced copy of the
+bucket as it is.
+
+```yaml
+spec:
+  type: S3
+  s3:
+    endpoint: https://s3.eu-west-1.amazonaws.com
+    bucket: burnin-history
+    region: eu-west-1
+    prefix: fleet-a/
+    credentialsSecretRef: {name: burnin-s3}
+```
+
+```sh
+kubectl create secret generic burnin-s3 --from-literal=accessKeyId=... --from-literal=secretAccessKey=...
+kubectl label secret burnin-s3 burnin.glimmer.ai/sink-credential=true
+```
+
+
 ## The envelope, field by field
 
 ### Top level

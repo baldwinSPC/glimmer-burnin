@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/internal/integrate"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/history"
 )
 
 func writeEnv(t *testing.T, dir, file string, e contract.Envelope) {
@@ -171,4 +173,59 @@ func asExit(err error, ex **exitErr) bool {
 		*ex = e
 	}
 	return ok
+}
+
+func TestNameMapRenamesTheLookup(t *testing.T) {
+	t.Setenv("BURNIN_INTEGRATE_CREDENTIAL", "tok")
+	dir := t.TempDir()
+	writeEnv(t, dir, "e.json", passedEnvelope("gpu-01"))
+	mapFile := filepath.Join(t.TempDir(), "map")
+	if err := os.WriteFile(mapFile, []byte("gpu-01 gpu-01.dc1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var asked string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Query().Get("name")
+		_, _ = io.WriteString(w, `{"results":[{"id":3,"name":"gpu-01.dc1","custom_fields":{}}]}`)
+	}))
+	defer srv.Close()
+	integrateHTTPClient = srv.Client()
+	defer func() { integrateHTTPClient = nil }()
+	if err := runIntegrate([]string{"netbox", "--url", srv.URL, "--name-map", mapFile, dir}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != "gpu-01.dc1" {
+		t.Errorf("looked up %q", asked)
+	}
+}
+
+func TestGateExitCodes(t *testing.T) {
+	store := t.TempDir()
+	e := passedEnvelope("gpu-01")
+	e.Results = append(e.Results, contract.TestResult{Name: "fingerprint", Kind: "FingerprintProbe", Scope: "Node",
+		Phase: "Passed", Nodes: []string{"gpu-01"},
+		Metrics: map[string]string{"gpuSerialDigests": integrate.SerialDigest("GPU-A")}})
+	if _, err := history.Open(store).Append([]*contract.Envelope{&e}); err != nil {
+		t.Fatal(err)
+	}
+	code := func(serial string) int {
+		err := runGate([]string{"--store", store, "--serial", serial})
+		if err == nil {
+			return 0
+		}
+		var ex *exitErr
+		if !asExit(err, &ex) {
+			t.Fatalf("%v", err)
+		}
+		return ex.code
+	}
+	if c := code("GPU-A"); c != 0 {
+		t.Errorf("certified serial: exit %d", c)
+	}
+	if c := code("GPU-unknown"); c != exitNothingJudged {
+		t.Errorf("unseen serial: exit %d", c)
+	}
+	if c := code("Default string"); c != exitError {
+		t.Errorf("placeholder: exit %d", c)
+	}
 }
