@@ -21,6 +21,7 @@ This runner iterates the same measurement and reports what one run cannot.
 | `bandwidthStdDevGbps` | the spread |
 | `soakIterations`, `soakFailedIterations` | windows attempted, and windows that did not complete |
 | `linkErrorEvents` | port error counters that **moved during the run** |
+| `serverLinkErrorEvents` | the same, at the server end, sent to the client after its last window |
 
 A soak that averaged fine and spent ninety seconds at a third of line rate has
 found something, and the mean hides it completely. That is why the minimum is
@@ -51,13 +52,16 @@ The counters are read on **every ACTIVE RDMA port of the client node**, not only
 the one carrying the soak: a second rail that flaps while the first stays quiet
 is not a node to accept. `linkErrorEvents` is the total, `fabricRailsRead` says
 how many rails it covers, and the per-rail, per-counter deltas are in the log.
-The **server** reads its own ports the same way over its lifetime and reports
-`serverLinkErrorEvents` (evidence).
+The **server** reads its own ports the same way, from a baseline taken before
+the client connects. After its last window the client asks the server for its
+counter snapshots over the control channel and reports the server end's delta as
+`serverLinkErrorEvents` (with `serverFabricRailsRead`) on the pair's result, so
+it can be gated like `linkErrorEvents`. A server the client could not ask is
+`n/a`, never zero.
 
-**Not done yet:** the server's counters are not sent to the client, so the pair
-verdict rests on the client's readings alone, and traffic runs on one rail in one
-direction. Both need new messages on the control channel (and, for rails, a
-per-rail rendezvous), which this change deliberately leaves alone.
+**Not done yet:** traffic still runs on one rail in one direction. Per-rail
+bandwidth (minimum and spread across rails) and the reverse direction need
+per-window orchestration on the control channel, which this runner does not have.
 
 Two cases produce **`n/a`** rather than a number, and neither is a zero:
 
@@ -67,8 +71,8 @@ Two cases produce **`n/a`** rather than a number, and neither is a zero:
   the window exists. Clamping to zero would turn a link that bounced into a
   clean run.
 
-A counter that went backwards (or a rail whose counters vanished) also ends the
-run as an **Error**, not a pass: a profile with no `linkErrorEvents` gate would
+A counter that went backwards (or a rail whose counters vanished), at either
+end, also ends the run as an **Error**, not a pass: a profile with no `linkErrorEvents` gate would
 otherwise accept a node whose link bounced mid-soak. Failed windows still take
 precedence and report Fail.
 

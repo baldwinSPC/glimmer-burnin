@@ -255,15 +255,24 @@ func run() int {
 		role, peerHost, peerNode, duration, windowSeconds, humanBytes(uint64(messageBytes)), qps)
 
 	if role == pairRoleServer {
+		// The server is the receiving end of the data direction, so its own
+		// port counters are half of the evidence about the link. The baseline
+		// is taken before the listener starts answering, so the client's
+		// end-of-soak request always has one to difference against.
+		sysfs := sysfsRoot()
+		before := readRailCounters(sysfs, ports)
 		// The one real handshake is done; keep the listener answering the
-		// kubelet's readinessProbe for the rest of this pod's life without
-		// blocking the soak loop below.
-		go tolerateProbes(probeListener)
-		result := runServer(deadline, port, ports, messageBytes, qps)
+		// kubelet's readinessProbe, and the client's request for these
+		// counters, for the rest of this pod's life without blocking the soak
+		// loop below.
+		go serveControl(probeListener, func() (railCounters, railCounters) {
+			return before, readRailCounters(sysfs, ports)
+		})
+		result := runServer(deadline, port, ports, before, messageBytes, qps)
 		debugNeverExit(result)
 		return result
 	}
-	return runClient(port, ports, peerHost, peerNode, duration, windowSeconds, messageBytes, qps, soft)
+	return runClient(port, ports, peerHost, peerNode, healthPort, duration, windowSeconds, messageBytes, qps, soft)
 }
 
 // debugNeverExit is a TEST-ONLY knob, never meant to reach a real fleet's
@@ -322,16 +331,8 @@ func serverDeadline(start time.Time, durationSeconds, windowSeconds int) time.Ti
 // everywhere in this project. It restarts ib_write_bw for each window because
 // perftest's server exits when its client disconnects, and a soak is many
 // connections rather than one long one.
-func runServer(deadline time.Time, port rdmaPort, ports []rdmaPort, messageBytes, qps int) int {
+func runServer(deadline time.Time, port rdmaPort, ports []rdmaPort, before railCounters, messageBytes, qps int) int {
 	restarts := 0
-
-	// The server is the receiving end of the data direction, so its own port
-	// counters are half of the evidence about the link. They are read from this
-	// pod's own sysfs and reported as serverLinkErrorEvents; they are not
-	// shipped to the client, because that needs a new message on the control
-	// channel, so the pair verdict still rests on the client's readings alone.
-	sysfs := sysfsRoot()
-	before := readRailCounters(sysfs, ports)
 
 	for time.Now().Before(deadline) {
 		cmd := exec.Command("ib_write_bw", serverArgs(port, messageBytes, qps)...)
@@ -344,7 +345,11 @@ func runServer(deadline time.Time, port rdmaPort, ports []rdmaPort, messageBytes
 	}
 
 	metric("soakServerRestarts", strconv.Itoa(restarts))
-	emitServerCounters(before, readRailCounters(sysfs, ports))
+	// Logged here as evidence over the server's whole life. The METRIC is
+	// serverLinkErrorEvents on the client's result, from the snapshot the
+	// client fetched after its last window (serveControl): the client decides
+	// the pair, so that is where a threshold on it is evaluated.
+	logServerCounters(before, readRailCounters(sysfsRoot(), ports))
 	// "restart(s)", never "window(s)": restarts is how many times THIS LOOP
 	// re-invoked ib_write_bw, not how many windows actually completed — the
 	// server has no client-side view of that and never decides the verdict
@@ -360,7 +365,7 @@ func runServer(deadline time.Time, port rdmaPort, ports []rdmaPort, messageBytes
 }
 
 // runClient iterates the measurement and decides.
-func runClient(port rdmaPort, ports []rdmaPort, peerHost, peerNode string, duration, windowSeconds, messageBytes, qps int, memlockSoft uint64) int {
+func runClient(port rdmaPort, ports []rdmaPort, peerHost, peerNode string, healthPort, duration, windowSeconds, messageBytes, qps int, memlockSoft uint64) int {
 	deadline := time.Now().Add(time.Duration(duration) * time.Second)
 
 	// The counter baseline is taken HERE, immediately before the first window,
@@ -415,7 +420,18 @@ func runClient(port rdmaPort, ports []rdmaPort, peerHost, peerNode string, durat
 	after := readRailCounters(sysfs, ports)
 	rails, clean, read := railDelta(before, after)
 
+	// The server end's counters, over the same soak, from the server itself.
+	// Unreachable is an unread end (n/a), never a zero and never a fault in the
+	// link: the control port is this runner's own machinery.
+	server := counterReport{}
+	if sb, sa, ferr := fetchPeerCounters(peerHost, healthPort, 10*time.Second); ferr != nil {
+		logf("fabric-soak: %v; serverLinkErrorEvents is n/a", ferr)
+	} else {
+		server.rails, server.clean, server.read = railDelta(sb, sa)
+	}
+
 	emit(&s, &counterReport{rails: rails, clean: clean, read: read}, false)
+	emitServerCounters(server)
 
 	st, ok := s.stats()
 	if !ok {
@@ -434,6 +450,13 @@ func runClient(port rdmaPort, ports []rdmaPort, peerHost, peerNode string, durat
 		return fin(exitError, "a port error counter went backwards or disappeared during the soak against %s "+
 			"(node %s), so the port was reset mid-run and the error delta over the window does not exist; "+
 			"the link is unjudged", peerHost, peerNode)
+	}
+	if server.read && !server.clean {
+		// The same, at the far end: a reset at either end of a link is a
+		// reset of the link.
+		return fin(exitError, "a port error counter went backwards or disappeared on the %s end (node %s) "+
+			"during the soak, so its port was reset mid-run and the error delta over the window does not exist; "+
+			"the link is unjudged", pairRoleServer, peerNode)
 	}
 
 	logf("fabric-soak: %d windows, min %.2f / mean %.2f / max %.2f Gb/s, sd %.2f",
@@ -460,18 +483,39 @@ func sysfsRoot() string {
 	return "/sys"
 }
 
-// emitServerCounters reports the server end's port-counter delta over its whole
-// life. n/a, never zero, when nothing was read or a counter went backwards.
-func emitServerCounters(before, after railCounters) {
-	rails, clean, read := railDelta(before, after)
-	if !read || !clean {
+// emitServerCounters reports, on the CLIENT's result, the server end's
+// port-counter delta from its baseline to the client's last window. n/a, never
+// zero, when the server could not be asked, read nothing, or a counter went
+// backwards.
+func emitServerCounters(c counterReport) {
+	if !c.read || !c.clean {
 		metric("serverLinkErrorEvents", "n/a")
 		return
 	}
-	metric("serverLinkErrorEvents", strconv.FormatInt(rails.total(), 10))
-	for _, rail := range sortedRails(rails) {
-		for name, v := range rails[rail] {
+	metric("serverLinkErrorEvents", strconv.FormatInt(c.rails.total(), 10))
+	metric("serverFabricRailsRead", strconv.Itoa(len(c.rails)))
+	for _, rail := range sortedRails(c.rails) {
+		for name, v := range c.rails[rail] {
 			logf("fabric-soak: server %s %s delta %d", rail, name, v)
+		}
+	}
+}
+
+// logServerCounters is the server's own log of its delta over its whole life:
+// evidence in its pod log, not a metric (see runServer).
+func logServerCounters(before, after railCounters) {
+	rails, clean, read := railDelta(before, after)
+	switch {
+	case !read:
+		logf("fabric-soak: server read no port counters")
+	case !clean:
+		logf("fabric-soak: a server port counter went backwards or disappeared — the port was reset mid-soak")
+	default:
+		logf("fabric-soak: server port error counters moved %d over its life", rails.total())
+		for _, rail := range sortedRails(rails) {
+			for name, v := range rails[rail] {
+				logf("fabric-soak: server %s %s delta %d", rail, name, v)
+			}
 		}
 	}
 }

@@ -132,14 +132,27 @@ func TestServerEndCountersAreReportedAndNeverZeroedWhenUnreadable(t *testing.T) 
 	moved := railCounters{"mlx5_0/1": {"link_downed": 4}}
 	reset := railCounters{"mlx5_0/1": {"link_downed": 0}}
 
-	if out := captureStdout(t, func() { emitServerCounters(b, moved) }); !strings.Contains(out, "serverLinkErrorEvents=3") {
-		t.Errorf("server delta not reported: %q", out)
+	report := func(before, after railCounters) counterReport {
+		var c counterReport
+		c.rails, c.clean, c.read = railDelta(before, after)
+		return c
 	}
-	if out := captureStdout(t, func() { emitServerCounters(b, reset) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
+
+	out := captureStdout(t, func() { emitServerCounters(report(b, moved)) })
+	for _, want := range []string{"serverLinkErrorEvents=3", "serverFabricRailsRead=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+	if out := captureStdout(t, func() { emitServerCounters(report(b, reset)) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
 		t.Errorf("a reset was not n/a: %q", out)
 	}
-	if out := captureStdout(t, func() { emitServerCounters(railCounters{}, railCounters{}) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
+	if out := captureStdout(t, func() { emitServerCounters(report(railCounters{}, railCounters{})) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
 		t.Errorf("nothing read was not n/a: %q", out)
+	}
+	// A server the client could not ask is an unread end, never a zero.
+	if out := captureStdout(t, func() { emitServerCounters(counterReport{}) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
+		t.Errorf("an unreachable server was not n/a: %q", out)
 	}
 }
 

@@ -1055,8 +1055,15 @@ var registry = map[string]Metric{
 	},
 	"serverLinkErrorEvents": {
 		Name: "serverLinkErrorEvents", Unit: UnitNone,
-		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the receiving end of the data direction. Evidence rather than acceptance: it is reported by the server's own result and is not carried to the client, which decides the pair, so a threshold on it would be evaluated against a result that does not hold it. n/a when no counter could be read or one went backwards",
+		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the receiving end of the data direction. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, or one went backwards",
 		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"serverFabricRailsRead": {
+		Name: "serverFabricRailsRead", Unit: UnitNone,
+		Description:  "how many ACTIVE RDMA ports on the server node had their error counters read for serverLinkErrorEvents. Context for a zero, as fabricRailsRead is for the client. Omitted when serverLinkErrorEvents is n/a",
+		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"fabricRailsRead": {
