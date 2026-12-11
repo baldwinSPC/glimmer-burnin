@@ -98,7 +98,8 @@ func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {
 			// Only source files can be shared; a Dockerfile or README is
 			// per-runner by nature and differs legitimately everywhere.
 			if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".cuh") &&
-				!strings.HasSuffix(name, ".h") {
+				!strings.HasSuffix(name, ".h") && !strings.HasSuffix(name, ".sh") &&
+				name != "rocm_targets" {
 				continue
 			}
 

@@ -166,5 +166,7 @@ iteration, the fold, or the artifact against.
 
 The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
 
+Builds for gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list) — unlike compute-smoke-rocm this runner has
+no matrix-instruction dependency, so one image genuinely serves CDNA too.
 - **Runtime prerequisites**: `/dev/kfd` and `/dev/dri` from the device plugin
   (`amd.com/gpu: 1`). Runs as uid 65532.

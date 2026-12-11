@@ -113,6 +113,9 @@ The published Linux amd64 image at `v0.1.0` was built from the source qualified 
 
 Calibrate thermal and clock thresholds on the target SKU.
 
+Builds for gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list) — the
+load is plain fp32 with no matrix-instruction dependency.
+
 The amdgpu fault patterns are likewise **built from the driver's published
 log-message vocabulary, not from a capture**: this project's ROCm fleet has
 never produced a GPU reset or an uncorrectable RAS event to record the real

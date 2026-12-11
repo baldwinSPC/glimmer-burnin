@@ -80,3 +80,5 @@ fires if ANY device returned a wrong answer, not just device 0.
 ## Status
 
 The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
+Builds for gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list).

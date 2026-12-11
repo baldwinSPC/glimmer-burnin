@@ -75,6 +75,7 @@
 #include <vector>
 
 #include "collective_bw.h"
+#include "gfx_offload.h"
 
 // ── THE SECOND PATH: intra-node, ncclCommInitAll ─────────────────────────────
 //
@@ -614,6 +615,21 @@ int main() {
 	std::memset(&props, 0, sizeof(props));
 	HIP_CHECK(hipGetDeviceProperties(&props, 0));
 	std::printf("gpu_name=%s\ngfx_target=%s\n", props.name, props.gcnArchName);
+
+	// #564 / #662: refused BEFORE any launch or communicator init. A part with no
+	// code object in this image's RCCL and kernels does not return an error from
+	// a launch (ROCm segfaults inside it), so the answer comes from the offload
+	// list the image was built with — see gfx_offload.h. Every visible device is
+	// asked, because a collective touches all of them.
+	for (int i = 0; i < devCount; ++i) {
+		hipDeviceProp_t dp;
+		std::memset(&dp, 0, sizeof(dp));
+		HIP_CHECK(hipGetDeviceProperties(&dp, i));
+		if (const std::string why = gfxoffload::refusal(gfxoffload::kBuiltTargets, dp.gcnArchName);
+		    !why.empty()) {
+			return errored("device " + std::to_string(i) + ": " + why + "; hardware unjudged");
+		}
+	}
 
 	int major = 0, minor = 0, patch = 0;
 	{
