@@ -150,6 +150,7 @@ COPY --from=nccl-build /nccl/build/lib/     /opt/nccl/lib/
 COPY --from=nccl-build /nccl/LICENSE.txt    /opt/nccl/LICENSE.txt
 
 COPY nccl_pair.cu /src/nccl_pair.cu
+COPY device_handles.h /src/device_handles.h
 COPY collective/collective.h /src/collective/collective.h
 
 # -cudart static and -lnccl_static: everything NVIDIA travels INSIDE the binary,

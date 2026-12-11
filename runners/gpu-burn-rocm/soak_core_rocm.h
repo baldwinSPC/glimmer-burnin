@@ -109,6 +109,7 @@
 #include <vector>
 
 #include "device_fold.h"
+#include "device_handles.h"
 #include "gfx_offload.h"
 #include "kmsg/kmsg_watch.h"
 
@@ -542,6 +543,25 @@ inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
 
 // ── per-device state ────────────────────────────────────────────────────────
 
+// The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
+// this is device code and the first build is the runner-image build in CI.
+struct HipApi {
+	using Error = hipError_t;
+	using Stream = hipStream_t;
+	using Event = hipEvent_t;
+	static constexpr Error kSuccess = hipSuccess;
+	static Error allocate(void **p, size_t n) { return hipMalloc(p, n); }
+	static Error allocateManaged(void **p, size_t n) { return hipMallocManaged(p, n); }
+	static Error release(void *p) { return hipFree(p); }
+	static Error streamCreate(Stream *s) { return hipStreamCreate(s); }
+	static Error streamDestroy(Stream s) { return hipStreamDestroy(s); }
+	static Error eventCreate(Event *e) { return hipEventCreate(e); }
+	static Error eventDestroy(Event e) { return hipEventDestroy(e); }
+};
+template <class T> using DeviceBuffer = burnin::handles::Buffer<HipApi, T>;
+using DeviceStream = burnin::handles::Stream<HipApi>;
+using DeviceEvent = burnin::handles::Event<HipApi>;
+
 // DeviceCtx is everything ONE device's run needs, from setup through teardown.
 // Mirrors the NVIDIA engine's DeviceCtx; see soak_core.cuh for the fuller
 // rationale of each field's presence.
@@ -561,10 +581,10 @@ struct DeviceCtx {
 	std::size_t elems = 0;
 	std::size_t bytes = 0;
 
-	float *dA = nullptr, *dB = nullptr, *dC = nullptr, *dRef = nullptr;
-	unsigned long long *dDiffs = nullptr, *dNonfinite = nullptr;
-	hipStream_t stream = nullptr;
-	hipEvent_t evStart = nullptr, evStop = nullptr;
+	DeviceBuffer<float> dA, dB, dC, dRef;
+	DeviceBuffer<unsigned long long> dDiffs, dNonfinite;
+	DeviceStream stream;
+	DeviceEvent evStart, evStop;
 
 	// Sysfs samples, taken on the sampleIntervalMs cadence.
 	double tempSum = 0, tempMax = 0;
@@ -583,77 +603,17 @@ struct DeviceCtx {
 	bool launched = false;
 };
 
-// RAII owners for the HIP handles DeviceCtx otherwise frees by hand in
-// releaseDevice (#733). NOT COMPILED: device code needs hipcc and these were
-// written without one. Nothing below is used yet; DeviceCtx still owns its raw
-// pointers, and moving it onto these is a follow-up to do where it can be built
-// and run on a GPU. Each is move-only, and its destructor tolerates a null
-// handle, so a half-finished setupDevice cannot leak.
-class DeviceBuffer {
-public:
-	DeviceBuffer() = default;
-	~DeviceBuffer() { reset(); }
-	DeviceBuffer(const DeviceBuffer &) = delete;
-	DeviceBuffer &operator=(const DeviceBuffer &) = delete;
-	DeviceBuffer(DeviceBuffer &&o) noexcept : p_(o.p_) { o.p_ = nullptr; }
-	DeviceBuffer &operator=(DeviceBuffer &&o) noexcept {
-		if (this != &o) { reset(); p_ = o.p_; o.p_ = nullptr; }
-		return *this;
-	}
-	hipError_t alloc(size_t bytes) { reset(); return hipMalloc(&p_, bytes); }
-	void reset() { if (p_ != nullptr) { hipFree(p_); p_ = nullptr; } }
-	void *get() const { return p_; }
-private:
-	void *p_ = nullptr;
-};
-
-class Stream {
-public:
-	Stream() = default;
-	~Stream() { reset(); }
-	Stream(const Stream &) = delete;
-	Stream &operator=(const Stream &) = delete;
-	Stream(Stream &&o) noexcept : s_(o.s_) { o.s_ = nullptr; }
-	Stream &operator=(Stream &&o) noexcept {
-		if (this != &o) { reset(); s_ = o.s_; o.s_ = nullptr; }
-		return *this;
-	}
-	hipError_t create() { reset(); return hipStreamCreate(&s_); }
-	void reset() { if (s_ != nullptr) { hipStreamDestroy(s_); s_ = nullptr; } }
-	hipStream_t get() const { return s_; }
-private:
-	hipStream_t s_ = nullptr;
-};
-
-class Event {
-public:
-	Event() = default;
-	~Event() { reset(); }
-	Event(const Event &) = delete;
-	Event &operator=(const Event &) = delete;
-	Event(Event &&o) noexcept : e_(o.e_) { o.e_ = nullptr; }
-	Event &operator=(Event &&o) noexcept {
-		if (this != &o) { reset(); e_ = o.e_; o.e_ = nullptr; }
-		return *this;
-	}
-	hipError_t create() { reset(); return hipEventCreate(&e_); }
-	void reset() { if (e_ != nullptr) { hipEventDestroy(e_); e_ = nullptr; } }
-	hipEvent_t get() const { return e_; }
-private:
-	hipEvent_t e_ = nullptr;
-};
-
 inline void releaseDevice(DeviceCtx *d) {
 	hipSetDevice(d->index);
-	if (d->dA) hipFree(d->dA);
-	if (d->dB) hipFree(d->dB);
-	if (d->dC) hipFree(d->dC);
-	if (d->dRef) hipFree(d->dRef);
-	if (d->dDiffs) hipFree(d->dDiffs);
-	if (d->dNonfinite) hipFree(d->dNonfinite);
-	if (d->evStart) hipEventDestroy(d->evStart);
-	if (d->evStop) hipEventDestroy(d->evStop);
-	if (d->stream) hipStreamDestroy(d->stream);
+	d->evStart.reset();
+	d->evStop.reset();
+	d->stream.reset();
+	d->dA.reset();
+	d->dB.reset();
+	d->dC.reset();
+	d->dRef.reset();
+	d->dDiffs.reset();
+	d->dNonfinite.reset();
 }
 
 // setupDevice resolves the device's identity, its sysfs card (by PCI address —
@@ -709,36 +669,36 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 	};
 
 	hipError_t e;
-	if ((e = hipMalloc(&d->dA, d->bytes)) != hipSuccess) return fail("hipMalloc a", e);
-	if ((e = hipMalloc(&d->dB, d->bytes)) != hipSuccess) return fail("hipMalloc b", e);
-	if ((e = hipMalloc(&d->dC, d->bytes)) != hipSuccess) return fail("hipMalloc c", e);
-	if ((e = hipMalloc(&d->dRef, d->bytes)) != hipSuccess) return fail("hipMalloc ref", e);
-	if ((e = hipMalloc(&d->dDiffs, sizeof(unsigned long long))) != hipSuccess)
+	if ((e = d->dA.alloc(d->elems)) != hipSuccess) return fail("hipMalloc a", e);
+	if ((e = d->dB.alloc(d->elems)) != hipSuccess) return fail("hipMalloc b", e);
+	if ((e = d->dC.alloc(d->elems)) != hipSuccess) return fail("hipMalloc c", e);
+	if ((e = d->dRef.alloc(d->elems)) != hipSuccess) return fail("hipMalloc ref", e);
+	if ((e = d->dDiffs.alloc(1)) != hipSuccess)
 		return fail("hipMalloc diffs", e);
-	if ((e = hipMalloc(&d->dNonfinite, sizeof(unsigned long long))) != hipSuccess)
+	if ((e = d->dNonfinite.alloc(1)) != hipSuccess)
 		return fail("hipMalloc nonfinite", e);
-	if ((e = hipMemset(d->dDiffs, 0, sizeof(unsigned long long))) != hipSuccess)
+	if ((e = hipMemset(d->dDiffs.get(), 0, sizeof(unsigned long long))) != hipSuccess)
 		return fail("hipMemset diffs", e);
-	if ((e = hipMemset(d->dNonfinite, 0, sizeof(unsigned long long))) != hipSuccess)
+	if ((e = hipMemset(d->dNonfinite.get(), 0, sizeof(unsigned long long))) != hipSuccess)
 		return fail("hipMemset nonfinite", e);
-	if ((e = hipStreamCreate(&d->stream)) != hipSuccess) return fail("hipStreamCreate", e);
-	if ((e = hipEventCreate(&d->evStart)) != hipSuccess) return fail("hipEventCreate start", e);
-	if ((e = hipEventCreate(&d->evStop)) != hipSuccess) return fail("hipEventCreate stop", e);
+	if ((e = d->stream.create()) != hipSuccess) return fail("hipStreamCreate", e);
+	if ((e = d->evStart.create()) != hipSuccess) return fail("hipEventCreate start", e);
+	if ((e = d->evStop.create()) != hipSuccess) return fail("hipEventCreate stop", e);
 
 	// #564: every launch is checked where it is made. A synchronize does not
 	// report a launch that never started: on gfx1151 hipStreamSynchronize
 	// returned success after hipErrorNoBinaryForGpu.
-	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, d->dA, d->elems, 0x9E3779B9u);
+	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dA.get(), d->elems, 0x9E3779B9u);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
-	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, d->dB, d->elems, 0x85EBCA6Bu);
+	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dB.get(), d->elems, 0x85EBCA6Bu);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
-	if ((e = hipStreamSynchronize(d->stream)) != hipSuccess) return fail("fill", e);
+	if ((e = hipStreamSynchronize(d->stream.get())) != hipSuccess) return fail("fill", e);
 
 	const dim3 block(kBlockDim, kBlockDim);
 	const dim3 grid((d->n + kTileN - 1) / kTileN, (d->n + kTileM - 1) / kTileM);
-	hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, d->dA, d->dB, d->dRef, d->n);
+	hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream.get(), d->dA.get(), d->dB.get(), d->dRef.get(), d->n);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("reference gemm launch", e);
-	if ((e = hipStreamSynchronize(d->stream)) != hipSuccess) return fail("reference gemm", e);
+	if ((e = hipStreamSynchronize(d->stream.get())) != hipSuccess) return fail("reference gemm", e);
 
 	d->active = true;
 }
@@ -952,13 +912,13 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 
 	auto launchOne = [&](DeviceCtx *d) {
 		hipSetDevice(d->index);
-		hipEventRecord(d->evStart, d->stream);
+		hipEventRecord(d->evStart.get(), d->stream.get());
 		const dim3 block(kBlockDim, kBlockDim);
 		const dim3 grid((d->n + kTileN - 1) / kTileN, (d->n + kTileM - 1) / kTileM);
-		hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, d->dA, d->dB, d->dC, d->n);
-		hipEventRecord(d->evStop, d->stream);
-		hipLaunchKernelGGL(compareKernel, dim3(256), dim3(256), 0, d->stream, d->dC, d->dRef, d->elems,
-		                   d->dDiffs, d->dNonfinite);
+		hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream.get(), d->dA.get(), d->dB.get(), d->dC.get(), d->n);
+		hipEventRecord(d->evStop.get(), d->stream.get());
+		hipLaunchKernelGGL(compareKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dC.get(), d->dRef.get(), d->elems,
+		                   d->dDiffs.get(), d->dNonfinite.get());
 		const hipError_t launchErr = hipGetLastError();
 		if (launchErr != hipSuccess) {
 			d->exitCode = kExitError;
@@ -978,17 +938,17 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			anyActive = true;
 			hipSetDevice(d->index);
 			if (d->launched) {
-				const hipError_t q = hipStreamQuery(d->stream);
+				const hipError_t q = hipStreamQuery(d->stream.get());
 				if (q == hipSuccess) {
 					d->launched = false;
 					d->iterations++;
 					float ms = 0.0f;
-					if (hipEventElapsedTime(&ms, d->evStart, d->evStop) == hipSuccess && ms > 0.0f) {
+					if (hipEventElapsedTime(&ms, d->evStart.get(), d->evStop.get()) == hipSuccess && ms > 0.0f) {
 						d->totalGemmSeconds += ms / 1000.0;
 					}
 					unsigned long long diffs = 0, nonfinite = 0;
-					if (hipMemcpy(&diffs, d->dDiffs, sizeof(diffs), hipMemcpyDeviceToHost) != hipSuccess ||
-					    hipMemcpy(&nonfinite, d->dNonfinite, sizeof(nonfinite), hipMemcpyDeviceToHost) !=
+					if (hipMemcpy(&diffs, d->dDiffs.get(), sizeof(diffs), hipMemcpyDeviceToHost) != hipSuccess ||
+					    hipMemcpy(&nonfinite, d->dNonfinite.get(), sizeof(nonfinite), hipMemcpyDeviceToHost) !=
 					        hipSuccess) {
 						d->exitCode = kExitError;
 						d->detail = "could not read the device counter block";
