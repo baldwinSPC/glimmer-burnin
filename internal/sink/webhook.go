@@ -62,6 +62,7 @@ func (w *Webhook) Deliver(ctx context.Context, env *contract.Envelope) error {
 		return Permanent(fmt.Errorf("encode envelope: %w", err))
 	}
 
+	//nolint:gosec // the destination is the operator-configured BurnInSink URL; that is the feature
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
 	if err != nil {
 		return Permanent(fmt.Errorf("build request: %w", err))

@@ -384,6 +384,7 @@ func runNodeScope(gpus int) int {
 // ── server (rank 0) ──────────────────────────────────────────────────────────
 
 func runServer(ports []rdmaPort, cfg plan) int {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort))
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
@@ -878,6 +879,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// This listener re-accepts forever and reads nothing, so a probe against it
 	// is free. Every rank binds it, not just the root, because the probe is part
 	// of the shared pod spec and lands on all of them.
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	if ln, lerr := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort)); lerr != nil {
 		// Not fatal: the collective does not need it, and a port already in use
 		// is a configuration problem rather than a hardware one.

@@ -95,6 +95,7 @@ func serveGuard(guardPort int, within time.Duration) (guardResult, error) {
 // these tests run on, the same reason classifyRoute (mgmtguard.go) takes its
 // inputs rather than reading them.
 func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string, ns netnsKind) (guardResult, error) {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", guardPort))
 	if err != nil {
 		return guardResult{}, fmt.Errorf("could not bind the guard rendezvous port :%d (%v): the "+

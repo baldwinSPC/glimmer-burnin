@@ -121,6 +121,7 @@ func randReadPass(path string, fileBytes uint64, depth int, deadline time.Time) 
 			}
 			defer f.Close()
 			buf := alignedBuffer(randBlock)
+			//nolint:gosec // picks offsets to read; spread, not unpredictability
 			rng := rand.New(rand.NewPCG(uint64(w)+1, uint64(start.UnixNano())))
 			for {
 				t0 := time.Now()

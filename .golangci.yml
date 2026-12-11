@@ -30,8 +30,41 @@ linters:
     # The static analysis suite. See the exclusions below — they are narrow and
     # each says when it comes off.
     - staticcheck
+    # Security checks (#691). Enabled with the rule-level excludes below, each
+    # justified; the individual findings that remain were fixed or carry a
+    # //nolint:gosec with the reason beside it.
+    - gosec
 
   settings:
+    gosec:
+      # Rules that describe what this product DOES rather than a defect. Every
+      # one is a rule, not a finding: a runner shells out to fixed diagnostic
+      # tools and reads and writes operator-chosen paths, so these would fire on
+      # the product's purpose at every site and teach people to paste nolint.
+      excludes:
+        # G104 is "error not checked", which errcheck owns and does better.
+        - G104
+        # G115 integer conversion overflow: the conversions here narrow counts
+        # (ranks, retries, device indexes, byte totals) bounded far below the
+        # target width, so a blanket annotation adds noise, not safety. Revisit
+        # per package when one converts an unbounded external number.
+        - G115
+        # G204 subprocess with variable arguments: the runners exist to run
+        # nvidia-smi, dcgmi, ib_write_bw and friends with computed arguments.
+        - G204
+        # G301/G302/G306 file and directory permissions: result and work
+        # directories are created for the operator's own user, and a tighter
+        # mode would break the shared volume a runner pod hands to its sidecar.
+        - G301
+        - G302
+        - G306
+        # G304 file inclusion via variable: reading operator-supplied results
+        # directories, envelopes and /proc and /sys paths is the CLI's job.
+        - G304
+        # G702/G703: the taint-tracking forms of G204/G304, same reasoning.
+        - G702
+        - G703
+
     staticcheck:
       # SA* only: the bug-finding checks. ST* (style) and QF* (quickfix
       # suggestions) are opinions, and adopting a house style is a different
@@ -83,5 +116,5 @@ linters:
 #     or three that might be real. It is worth doing as its own change, with
 #     each site examined rather than blanket-suppressed.
 #
-#   gosec, revive, gocritic, errorlint — worth having, none of them free. Add
-#     one per PR, fixing what it finds.
+#   revive, gocritic, errorlint — worth having, none of them free. Add one per
+#     PR, fixing what it finds.

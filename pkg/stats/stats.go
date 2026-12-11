@@ -115,6 +115,7 @@ func BootstrapDiffCI(x, y []float64, resamples int, level float64, seed uint64) 
 	if err := checkFinite(y); err != nil {
 		return 0, 0, false, err
 	}
+	//nolint:gosec // bootstrap resampling needs a seeded, reproducible stream, not unpredictability
 	r := rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15))
 	stats := make([]float64, resamples)
 	draw := func(v []float64) float64 {

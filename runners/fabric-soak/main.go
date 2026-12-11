@@ -199,6 +199,7 @@ func run() int {
 		// The SERVER cannot resolve peerHost — see rendezvous.go's package
 		// comment for why that is not a race but a name that cannot exist yet.
 		// It learns its peer from the accepted connection instead.
+		//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", healthPort))
 		if err != nil {
 			return fin(exitError, "binding the rendezvous/readiness port %d: %v", healthPort, err)

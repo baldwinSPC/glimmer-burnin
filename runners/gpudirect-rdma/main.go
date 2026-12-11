@@ -233,6 +233,7 @@ func (p plan) latPort() int { return p.perftestPort + 1 }
 // ── server ───────────────────────────────────────────────────────────────────
 
 func runServer(ports []rdmaPort, cfg plan) int {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort))
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
