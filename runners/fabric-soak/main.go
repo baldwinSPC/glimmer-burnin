@@ -363,6 +363,7 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	before := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
 
 	var s soak
+	s.begin(time.Now())
 	lastEmit := time.Now()
 
 	for time.Now().Before(deadline) {
@@ -409,6 +410,10 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	d, clean := delta(before, after)
 
 	emit(&s, &counterReport{delta: d, clean: clean, read: len(before) > 0}, false)
+	// The per-window series, once, at the end: evidence for burnin compare
+	// --drift, never part of the verdict (pkg/runner lifts the fence out before
+	// the metric scanner sees it).
+	fmt.Print(s.telemetry(windowSeconds, telemetryBudgetBytes))
 
 	st, ok := s.stats()
 	if !ok {
@@ -463,9 +468,6 @@ func emit(s *soak, c *counterReport, partial bool) {
 		metric("peakBandwidthGbps", trim(st.max))
 		metric("bandwidthStdDevGbps", trim(st.stddev))
 		metric("p1BandwidthGbps", trim(st.p1))
-		if st.driftOK {
-			metric("bandwidthSteadyStateDeltaPct", trim(st.driftPct))
-		}
 	}
 
 	if c == nil {

@@ -1,7 +1,7 @@
 // Package stats is the arithmetic behind baselines and comparison (#536):
 // location and spread, the type-7 quantile, a percentile bootstrap, the
-// normal-theory prediction interval with a stdlib-only Student-t quantile, and
-// a split-half steady-state test and a Theil-Sen trend.
+// normal-theory prediction interval with a stdlib-only Student-t quantile, a
+// Theil-Sen trend, and a deprecated split-half steady-state test.
 //
 // It has no dependency outside the standard library, so the same numbers come
 // out of the operator, the bare-metal CLI and any consumer that imports it.
@@ -419,6 +419,11 @@ func betaCF(a, b, x float64) float64 {
 // the mean of the first half of a series and the mean of the second (the
 // middle sample of an odd count in neither). ok is false below four samples.
 // A value above a few percent says the measurement was still moving.
+//
+// Deprecated: nothing in this module uses it since the runners' split-half
+// drift metrics were retired. Fit TheilSen over window means instead (as
+// pkg/compare.Drift does), which gives a slope with an interval and a p-value
+// rather than one difference with no sense of its noise.
 func SplitHalfRelDelta(x []float64) (relDelta float64, ok bool) {
 	k := len(x)
 	if k < 4 {

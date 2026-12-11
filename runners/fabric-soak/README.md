@@ -31,6 +31,24 @@ slow one both produce a low minimum — and only the flapping one produces a wid
 spread. Telling them apart is the difference between replacing an optic and
 re-checking a cable budget.
 
+## The per-window series, and whether the link drifted
+
+At the end of the soak the runner also prints every completed window's
+bandwidth as a fenced `telemetry.jsonl` artifact, in the GPU soak runners'
+format (a header line, then one `{"device": 0, "t": ..., "warmup": false,
+"bandwidthGbps": ...}` line per window, `t` in seconds since the soak began).
+A failed window is not a point (it has no bandwidth, and a zero would be a
+measurement nobody made); the header counts `windows` and `failedWindows`. More
+windows than fit in 200 KiB are thinned evenly and the header says so.
+
+A link that slows as it warms is the optic or transceiver this soak exists to
+find, and a minimum and a spread cannot tell it from one bad window at random.
+`burnin compare --drift --telemetry <telemetry.jsonl>` can: it fits a
+Theil-Sen slope over 16 window means with its interval and a Holm-corrected
+trend test (docs/bare-metal.md). That replaced `bandwidthSteadyStateDeltaPct`,
+the split-half drift this runner used to print; images built before that still
+print it. The artifact is evidence and never part of the verdict.
+
 **A failed window contributes to the failure count and to nothing else.**
 Averaging its zero into the bandwidth would report a fabric slower than it is,
 which is the fabricated-measurement failure this project forbids everywhere.

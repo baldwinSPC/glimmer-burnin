@@ -254,8 +254,8 @@ pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).
 pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, Welch interval,
-                     Holm correction, prediction interval, split-half
-                     steady-state test, Theil-Sen trend
+                     Holm correction, prediction interval, Theil-Sen
+                     trend (the split-half test is deprecated)
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison; Theil-Sen drift across runs
                      and over a soak's telemetry windows. A comparison is NOT a verdict:

@@ -50,7 +50,8 @@ FLAGS
                     documents, exactly as a cluster would take them
   --profile         which profile, when the suite declares more than one
   --node            this machine's name in the results (default: hostname)
-  --results-dir     where to write envelopes and raw runner output; sealed
+  --results-dir     where to write envelopes and runner artifacts (as
+                    raw/<test>/<name>, listed in raw/artifacts.json); sealed
                     with SHA256SUMS last (check with "burnin verify")
   --runtime         auto|docker|podman|nerdctl (default auto); auto runs podman
                     when docker is podman-docker's shim
@@ -616,6 +617,11 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 	if err := writeJSON(filepath.Join(dir, "run.json"), runFile); err != nil {
 		return err
 	}
+	// Every role files its evidence: a server end's or a rank's artifacts are
+	// as much about the hardware as the deciding end's.
+	if err := writeArtifacts(dir, rep); err != nil {
+		return err
+	}
 
 	// EVERY RANK of a collective writes a record, and none writes an envelope.
 	//
@@ -669,6 +675,89 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 		return err
 	}
 	return writeJSON(filepath.Join(dir, "envelopes", "001-RunPhaseChanged.json"), env)
+}
+
+// artifactsIndex is the file under raw/ that lists every artifact the runners
+// returned, kept or not.
+const artifactsIndex = "artifacts.json"
+
+// artifactRecord is one line of raw/artifacts.json: the operator's ArtifactRef,
+// with Path (relative to the results directory) where it has a ConfigMap and
+// key.
+type artifactRecord struct {
+	Test      string `json:"test"`
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType,omitempty"`
+	SizeBytes int    `json:"sizeBytes"`
+	Digest    string `json:"digest,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Dropped   string `json:"dropped,omitempty"`
+}
+
+// writeArtifacts files each test's artifacts as raw/<test>/<name>, so a
+// bare-metal soak's telemetry.jsonl can be read later (burnin compare --drift
+// --telemetry DIR/raw/<test>/telemetry.jsonl), and lists all of them in
+// raw/artifacts.json. They are written before the directory is sealed, so
+// SHA256SUMS covers them like every other file the run wrote.
+//
+// An artifact is evidence ABOUT a verdict and never part of one, so nothing
+// here changes a phase. One the parser refused, or whose test or artifact name
+// is not a single safe path element, is listed with the reason and its payload
+// is not written: "produced no evidence" and "the evidence was not kept" are
+// different facts. A name is refused rather than rewritten, as the operator
+// refuses an unusable ConfigMap key, because rewriting could put two artifacts
+// at one path.
+func writeArtifacts(dir string, rep localrun.Report) error {
+	var index []artifactRecord
+	written := map[string]bool{}
+	for _, r := range rep.Results {
+		for _, a := range r.Artifacts {
+			rec := artifactRecord{Test: r.Name, Name: a.Name, MediaType: a.MediaType,
+				SizeBytes: a.SizeBytes, Digest: a.Digest, Dropped: a.Dropped}
+			rel := "raw/" + r.Name + "/" + a.Name
+			switch {
+			case rec.Dropped != "":
+			case !safePathElement(r.Name) || r.Name == artifactsIndex:
+				rec.Dropped = fmt.Sprintf("test name %q is not a usable directory name; evidence not kept", r.Name)
+			case !safePathElement(a.Name):
+				rec.Dropped = fmt.Sprintf("artifact name %q is not a safe file name; evidence not kept", a.Name)
+			case written[rel]:
+				rec.Dropped = "another artifact of this test has the same name; the first was kept"
+			default:
+				p := filepath.Join(dir, "raw", r.Name, a.Name)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(p, []byte(a.Payload), 0o644); err != nil {
+					return err
+				}
+				written[rel] = true
+				rec.Path = rel
+			}
+			index = append(index, rec)
+		}
+	}
+	if len(index) == 0 {
+		return nil
+	}
+	return writeJSON(filepath.Join(dir, "raw", artifactsIndex), index)
+}
+
+// safePathElement is the ConfigMap-key alphabet the operator holds artifact
+// names to ([-._a-zA-Z0-9]+, and not "." or ".."), which is also exactly a
+// file name that cannot leave its directory.
+func safePathElement(s string) bool {
+	if s == "" || s == "." || s == ".." || len(s) > 253 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func writeJSON(path string, v any) error {

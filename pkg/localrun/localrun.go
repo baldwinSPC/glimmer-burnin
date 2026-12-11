@@ -297,6 +297,13 @@ type TestResult struct {
 	RepeatsCompleted int32
 	ErrorRetries     int32
 	Attempts         []Attempt
+
+	// Artifacts are the fenced evidence of the attempt that settled the
+	// result, the same attempt Metrics came from. burnin run files them under
+	// the results directory's raw/; they are never part of the verdict. Kept
+	// out of JSON: a payload can be 256 KiB, and the records that serialise a
+	// TestResult (a rank's, a server end's) carry the verdict, not evidence.
+	Artifacts []runner.Artifact `json:"-"`
 }
 
 // scopeOf mirrors the CRD's defaulting: an unset scope means Node.
@@ -448,6 +455,7 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 			res.FinishedAt = now()
 			res.Message = message
 			res.Metrics = parsed.Metrics
+			res.Artifacts = parsed.Artifacts
 			// Assigned unconditionally and from the SAME attempt as Metrics, so
 			// a retry that passes cannot keep its predecessor's evidence.
 			res.Violations = ev.violations

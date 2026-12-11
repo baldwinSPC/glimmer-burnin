@@ -41,7 +41,8 @@ USAGE
       two nodes' runs of one profile against each other
   burnin compare --drift [--results-dir DIR...] [--telemetry FILE...] [flags]
       is anything trending: across one node's successive runs, or within a
-      soak (a soak runner's telemetry.jsonl artifact, or a log holding it)
+      soak (a soak runner's telemetry.jsonl artifact, or a log holding it;
+      burnin run files it as DIR/raw/<test>/telemetry.jsonl)
 
   A comparison is NOT a verdict. REGRESSION says a number moved against its
   reference by more than the tolerance and more than the reference's own
@@ -61,8 +62,9 @@ USAGE
   any rise, with no spread needed.
 
   --drift fits a Theil-Sen slope to each metric across the runs (oldest
-  first, one step per run) and to each device's post-warm-up SM clock within
-  a soak (cut into 16 window means, one step per window), and reports the
+  first, one step per run) and to each device's post-warm-up SM clock (or a
+  fabric soak's per-window bandwidth) within a soak (cut into 16 window
+  means, one step per window), and reports the
   slope with its interval. DRIFT needs at least 8 points, an interval that
   excludes zero, a Mann-Kendall p that survives the same Holm correction
   across everything in the invocation, and a change across the series beyond
@@ -239,15 +241,21 @@ func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 		}
 		out = append(out, compare.RunSeries(side)...)
 	}
+	names := map[string]string{}
 	for _, p := range telemetry {
-		if isSanitized(filepath.Dir(p)) {
+		if sanitizedAncestor(p) {
 			return nil, fmt.Errorf("%s is in a sanitised result, and a sanitised result is never compared", p)
 		}
+		name := telemetryName(p)
+		if prev, ok := names[name]; ok {
+			return nil, fmt.Errorf("%s and %s would both report as %q; compare them in separate invocations", prev, p, name)
+		}
+		names[name] = p
 		f, err := os.Open(p)
 		if err != nil {
 			return nil, err
 		}
-		s, err := compare.TelemetrySeries(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)), f)
+		s, err := compare.TelemetrySeries(name, f)
 		f.Close()
 		if err != nil {
 			return nil, err
@@ -255,6 +263,36 @@ func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 		out = append(out, s...)
 	}
 	return out, nil
+}
+
+// telemetryName is what a telemetry file's series are keyed by: the test's name
+// for an artifact burnin run filed (DIR/raw/<test>/telemetry.jsonl), since
+// every soak's artifact has the same file name, and otherwise the file's base
+// name without its extension.
+func telemetryName(p string) string {
+	dir := filepath.Dir(filepath.Clean(p))
+	if filepath.Base(filepath.Dir(dir)) == "raw" {
+		return filepath.Base(dir)
+	}
+	return strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+}
+
+// sanitizedAncestor reports whether any directory holding p is a sanitised
+// result. burnin run files a telemetry artifact two levels below the results
+// directory, which is where the marker is.
+func sanitizedAncestor(p string) bool {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = p
+	}
+	for d := filepath.Dir(abs); ; d = filepath.Dir(d) {
+		if isSanitized(d) {
+			return true
+		}
+		if parent := filepath.Dir(d); parent == d {
+			return false
+		}
+	}
 }
 
 func printResults(rs []compare.Result) {
