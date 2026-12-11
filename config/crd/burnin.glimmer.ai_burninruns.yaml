@@ -263,6 +263,31 @@ spec:
                     format: int64
                     minimum: 1
                     type: integer
+                  rampIntervalSeconds:
+                    description: 'RampIntervalSeconds: see RampNodesPer.'
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  rampNodesPer:
+                    description: |-
+                      RampNodesPer and RampIntervalSeconds stage how fast any one rack is
+                      brought to load: at most RampNodesPer nodes in a rack may go from idle to
+                      burn-in load within any RampIntervalSeconds, counting nodes loaded by
+                      every BurnInRun. A rack therefore reaches full power in steps rather than
+                      in one breaker-tripping transient, whatever the runs' own caps allow.
+
+                      Unset uses the operator's --rack-ramp-nodes and --rack-ramp-interval.
+                      Where both set a value the more careful one wins: the FEWER nodes per
+                      step and the LONGER interval. A ramp needs both halves once combined;
+                      a run left with only one of them is refused at start rather than
+                      guessing the other.
+
+                      A node counts from the moment a run cordons it for load (the node's
+                      burnin.glimmer.ai/loaded-since stamp). Work already running is never
+                      stopped, and a node a run already holds is not a new step.
+                    format: int32
+                    minimum: 1
+                    type: integer
                   topologyKey:
                     description: |-
                       TopologyKey is the node label whose value names a node's rack. Empty
@@ -557,6 +582,85 @@ spec:
                   admitted, and for a run that was never queued.
                 format: int32
                 type: integer
+              rackVerdicts:
+                description: |-
+                  RackVerdicts holds one verdict per (Rack-scope test, rack), derived
+                  from the trays' results. Absent when the profile has no Rack-scope test.
+                items:
+                  description: |-
+                    RackVerdict is one Rack-scope test's verdict over one rack.
+
+                    A Rack-scope test runs once per tray (node), exactly as a Node-scope test
+                    does, and each tray keeps its own TestResult. This is the one verdict for
+                    the rack on top of them, with the trays that disagree named, because a rack
+                    is accepted or rejected as a unit and "17 of 18 trays passed" must not be
+                    readable as a rack that passed.
+
+                    It is derived from the trays' results and never decides anything on its
+                    own: a tray that failed has already failed the run. Membership (which trays
+                    are in which rack) is pinned when the run starts.
+                  properties:
+                    message:
+                      description: Message says how many trays passed and names each
+                        dissenting tray.
+                      type: string
+                    phase:
+                      description: |-
+                        Phase is Passed only if every tray Passed. Any Failed tray makes it
+                        Failed. Otherwise any tray that Errored, was Cancelled, Skipped or never
+                        ran leaves the rack unjudged (Error, or Cancelled when that is all it
+                        was). Running while trays are still owed a result.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    rack:
+                      description: Rack is the value of the rack topology label.
+                      type: string
+                    test:
+                      description: Test is the planned test's name (with any variant
+                        suffix).
+                      type: string
+                    trays:
+                      description: Trays is every tray in the rack, in target order.
+                      items:
+                        description: RackTray is one tray's part in a RackVerdict.
+                        properties:
+                          node:
+                            description: Node is the node the tray is.
+                            type: string
+                          phase:
+                            description: Phase is the tray's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          tray:
+                            description: Tray is the node's burnin.glimmer.ai/tray
+                              label, if it has one.
+                            type: string
+                        required:
+                        - node
+                        type: object
+                      type: array
+                  required:
+                  - phase
+                  - rack
+                  - test
+                  - trays
+                  type: object
+                type: array
               results:
                 items:
                   description: |-
@@ -899,6 +1003,7 @@ spec:
                       - Node
                       - Pair
                       - Group
+                      - Rack
                       type: string
                     segmentSeconds:
                       description: |-

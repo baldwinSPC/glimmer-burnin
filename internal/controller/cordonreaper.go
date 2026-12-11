@@ -127,6 +127,7 @@ func reapOrphanedCordon(
 	// an expiry for.
 	node.Spec.Unschedulable = prior
 	delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
+	delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
 	delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 	dropHeatExpected(ctx, node, owner.uid)
 	if updErr := c.Update(ctx, node); updErr != nil {

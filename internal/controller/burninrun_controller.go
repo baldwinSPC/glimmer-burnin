@@ -309,6 +309,16 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		}
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
+	// Rack scope: every target placed in a rack, or the run refused now. The
+	// skeleton is pinned with the plan's status write in markRunning.
+	verdicts, err := r.rackVerdictSkeleton(ctx, run, p)
+	if err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
+	run.Status.RackVerdicts = verdicts
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
@@ -348,6 +358,15 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	// manager restart — cannot change what the run believes it must restore.
 	if run.Status.PriorUnschedulable == nil {
 		run.Status.PriorUnschedulable = r.capturePriorSchedulability(ctx, p.Targets)
+	}
+	// Recovery path again: a crash after pinning the plan loses the in-memory
+	// rack skeleton start built, so rebuild it before anything can run.
+	if run.Status.RackVerdicts == nil {
+		verdicts, err := r.rackVerdictSkeleton(ctx, run, p)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		run.Status.RackVerdicts = verdicts
 	}
 
 	run.Status.Phase = burninv1alpha1.RunRunning
@@ -687,6 +706,9 @@ type passResult struct {
 	// waiting for is freed by other runs, whose pods raise no event here, so
 	// it keeps the waiting poll rather than the settled one.
 	rackWait bool
+	// rackWake, when positive, is when the rack ramp next lets this run take
+	// a step; the pass wakes then rather than at the waiting poll.
+	rackWake time.Duration
 }
 
 // advanceEffect is the side effect one execution had on the run's status.
@@ -868,6 +890,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 	// which raises no event on this run's pods.
 	if racks != nil && racks.blocked != "" {
 		out.rackWait = true
+		out.rackWake = racks.rampWake()
 	}
 	if r.applyRackCondition(run, racks) {
 		out.dirty = true
@@ -944,6 +967,9 @@ func (r *BurnInRunReconciler) nextWake(run *burninv1alpha1.BurnInRun, pass passR
 	}
 	if cp := pass.checkpointEvery; cp > 0 && cp < wake {
 		wake = cp
+	}
+	if rw := pass.rackWake; rw > 0 && rw < wake {
+		wake = rw
 	}
 	if d := runDeadline(run); d > 0 && run.Status.StartedAt != nil {
 		if remaining := run.Status.StartedAt.Add(d).Sub(r.now()); remaining > 0 && remaining < wake {
@@ -1262,14 +1288,14 @@ func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod
 // does not apply to this part" is the runner's judgement, returned as exit 2,
 // and it is made after looking at the device rather than at a label.
 //
-// Node, Pair and Group all execute. What is left here is an UNRECOGNISED scope,
+// Node, Pair, Group and Rack all execute. What is left here is an UNRECOGNISED scope,
 // which is reachable because TestScope is an open string on the API: a run
 // created against a newer CRD, or simply a typo, must land as Error rather than
 // be quietly dropped — a required acceptance test the operator cannot run must
 // never let hardware pass by omission.
 func (r *BurnInRunReconciler) settleWithoutPod(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, t plannedTest) bool {
 	switch t.Spec.Scope {
-	case "", burninv1alpha1.ScopeNode, burninv1alpha1.ScopePair, burninv1alpha1.ScopeGroup:
+	case "", burninv1alpha1.ScopeNode, burninv1alpha1.ScopePair, burninv1alpha1.ScopeGroup, burninv1alpha1.ScopeRack:
 		return false
 	}
 	if resultFor(run, t.Name, "") == nil {
@@ -1280,7 +1306,7 @@ func (r *BurnInRunReconciler) settleWithoutPod(ctx context.Context, run *burninv
 			Scope:      t.Spec.Scope,
 			Phase:      burninv1alpha1.RunError,
 			FinishedAt: &now,
-			Message: fmt.Sprintf("scope %q is not a scope this operator version recognises (it runs Node, Pair and Group scope) — "+
+			Message: fmt.Sprintf("scope %q is not a scope this operator version recognises (it runs Node, Pair, Group and Rack scope) — "+
 				"the test was NOT run; treat this hardware as unjudged for it", t.Spec.Scope),
 		})
 	}
@@ -2266,6 +2292,8 @@ func (r *BurnInRunReconciler) settleRemaining(
 // know" — with the EvidenceSufficient condition naming it, rather than certify
 // hardware no acceptance test ran on.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// Settle the rack verdicts: a tray still owed a result now never ran.
+	recountRacks(run, true)
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
 		phase = burninv1alpha1.RunError
@@ -2833,6 +2861,7 @@ func recount(run *burninv1alpha1.BurnInRun) {
 	}
 	run.Status.Passed, run.Status.Failed = passed, failed
 	run.Status.Errored, run.Status.Skipped = errored, skipped
+	recountRacks(run, run.Status.Phase.IsTerminal())
 }
 
 func hasRequiredFailure(run *burninv1alpha1.BurnInRun, p *plan) bool {

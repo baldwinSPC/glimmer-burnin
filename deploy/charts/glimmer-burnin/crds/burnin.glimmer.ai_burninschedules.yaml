@@ -186,6 +186,31 @@ spec:
                         format: int64
                         minimum: 1
                         type: integer
+                      rampIntervalSeconds:
+                        description: 'RampIntervalSeconds: see RampNodesPer.'
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      rampNodesPer:
+                        description: |-
+                          RampNodesPer and RampIntervalSeconds stage how fast any one rack is
+                          brought to load: at most RampNodesPer nodes in a rack may go from idle to
+                          burn-in load within any RampIntervalSeconds, counting nodes loaded by
+                          every BurnInRun. A rack therefore reaches full power in steps rather than
+                          in one breaker-tripping transient, whatever the runs' own caps allow.
+
+                          Unset uses the operator's --rack-ramp-nodes and --rack-ramp-interval.
+                          Where both set a value the more careful one wins: the FEWER nodes per
+                          step and the LONGER interval. A ramp needs both halves once combined;
+                          a run left with only one of them is refused at start rather than
+                          guessing the other.
+
+                          A node counts from the moment a run cordons it for load (the node's
+                          burnin.glimmer.ai/loaded-since stamp). Work already running is never
+                          stopped, and a node a run already holds is not a new step.
+                        format: int32
+                        minimum: 1
+                        type: integer
                       topologyKey:
                         description: |-
                           TopologyKey is the node label whose value names a node's rack. Empty

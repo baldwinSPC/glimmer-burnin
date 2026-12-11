@@ -979,6 +979,7 @@ spec:
                           - Node
                           - Pair
                           - Group
+                          - Rack
                           type: string
                         soak:
                           description: |-

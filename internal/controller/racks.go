@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -42,6 +43,10 @@ type RackDefaults struct {
 	MaxConcurrentNodesPerRack int32
 	// PowerBudgetWatts caps summed draw per rack; 0 is no budget.
 	PowerBudgetWatts int64
+	// RampNodes and RampInterval stage a rack's load: at most RampNodes nodes
+	// per rack brought to load within any RampInterval. Zero is no ramp.
+	RampNodes    int32
+	RampInterval time.Duration
 }
 
 // wave is the gate every unit of work passes before it may add load: this
@@ -86,9 +91,16 @@ type rackPolicy struct {
 	maxNodes  int   // 0: no node cap
 	budget    int64 // 0: no power budget
 	nodeWatts int64 // 0: no default per-node draw
+	// rampNodes nodes per rampInterval may be brought to load in one rack.
+	// The ramp is in force only when both are positive; checkRackFit refuses
+	// a run left with only one of them.
+	rampNodes    int
+	rampInterval time.Duration
 }
 
-func (p rackPolicy) active() bool { return p.maxNodes > 0 || p.budget > 0 }
+func (p rackPolicy) ramps() bool { return p.rampNodes > 0 && p.rampInterval > 0 }
+
+func (p rackPolicy) active() bool { return p.maxNodes > 0 || p.budget > 0 || p.ramps() }
 
 // rackKey is the label naming a node's rack for this run.
 func (r *BurnInRunReconciler) rackKey(run *burninv1alpha1.BurnInRun) string {
@@ -116,6 +128,12 @@ func (r *BurnInRunReconciler) rackPolicyFor(run *burninv1alpha1.BurnInRun) rackP
 	if p.budget < 0 {
 		p.budget = 0
 	}
+	if r.Racks.RampNodes > 0 {
+		p.rampNodes = int(r.Racks.RampNodes)
+	}
+	if r.Racks.RampInterval > 0 {
+		p.rampInterval = r.Racks.RampInterval
+	}
 	if rp := run.Spec.Racks; rp != nil {
 		if v := rp.MaxConcurrentNodesPerRack; v != nil && *v > 0 && (p.maxNodes == 0 || int(*v) < p.maxNodes) {
 			p.maxNodes = int(*v)
@@ -126,8 +144,33 @@ func (r *BurnInRunReconciler) rackPolicyFor(run *burninv1alpha1.BurnInRun) rackP
 		if v := rp.NodePowerWatts; v != nil && *v > 0 {
 			p.nodeWatts = *v
 		}
+		// The more careful ramp wins: fewer nodes per step, a longer step.
+		if v := rp.RampNodesPer; v != nil && *v > 0 && (p.rampNodes == 0 || int(*v) < p.rampNodes) {
+			p.rampNodes = int(*v)
+		}
+		if v := rp.RampIntervalSeconds; v != nil && *v > 0 {
+			if d := time.Duration(*v) * time.Second; d > p.rampInterval {
+				p.rampInterval = d
+			}
+		}
 	}
 	return p
+}
+
+// loadedSince is when a held node was brought to load, from its
+// burnin.glimmer.ai/loaded-since stamp. ok=false when it carries none or an
+// unreadable one, which the ramp reads as "loaded long ago": the node is
+// already drawing, so it is not a step still to come.
+func loadedSince(node *corev1.Node) (time.Time, bool) {
+	raw, ok := node.Annotations[burninv1alpha1.AnnotationLoadedSince]
+	if !ok {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // nodeWatts is a node's estimated draw under burn-in: its annotation, else the
@@ -169,8 +212,20 @@ type rackGate struct {
 	// target in the same rack for a whole poll interval.
 	foreign map[string]map[string]bool
 	// blocked names the first rack that held work back this pass, for the
-	// condition. Empty when nothing was held back.
-	blocked string
+	// condition. Empty when nothing was held back. blockedByRamp says it was
+	// the ramp rather than a node cap or power budget.
+	blocked       string
+	blockedByRamp bool
+
+	// The ramp's view. now is the pass's clock. loadedAt is, for every node
+	// held by ANY run (this one included) in a listed rack, when it was
+	// brought to load. admitted is the nodes this pass has brought to load
+	// so far, which carry no stamp yet. nextStep is the earliest moment a
+	// ramp step frees in a rack that held work back; zero when none did.
+	now      time.Time
+	loadedAt map[string]time.Time
+	admitted map[string]bool
+	nextStep time.Time
 }
 
 // newRackGate reads the racks this run's targets sit in. Nil when no rack limit
@@ -189,10 +244,13 @@ func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alph
 		return nil, nil
 	}
 	g := &rackGate{
-		policy:  policy,
-		rack:    map[string]string{},
-		watts:   map[string]int64{},
-		foreign: map[string]map[string]bool{},
+		policy:   policy,
+		rack:     map[string]string{},
+		watts:    map[string]int64{},
+		foreign:  map[string]map[string]bool{},
+		now:      r.now(),
+		loadedAt: map[string]time.Time{},
+		admitted: map[string]bool{},
 	}
 	owner := cordonOwnerID(run)
 
@@ -234,8 +292,14 @@ func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alph
 			} else {
 				g.watts[n.Name] = -1
 			}
-			if o := n.Annotations[burninv1alpha1.AnnotationCordonOwner]; o != "" && o != owner {
+			o := n.Annotations[burninv1alpha1.AnnotationCordonOwner]
+			if o != "" && o != owner {
 				held[n.Name] = true
+			}
+			if o != "" {
+				if t, ok := loadedSince(n); ok {
+					g.loadedAt[n.Name] = t
+				}
 			}
 		}
 		g.foreign[rack] = held
@@ -279,8 +343,83 @@ func (g *rackGate) admits(busy map[string]bool, nodes []string) bool {
 			}
 			return false
 		}
+		if !g.rampAdmits(rack, busy, nodes) {
+			if g.blocked == "" {
+				g.blocked, g.blockedByRamp = rack, true
+			}
+			return false
+		}
+	}
+	if g.policy.ramps() {
+		if g.admitted == nil {
+			g.admitted = map[string]bool{}
+		}
+		for _, n := range nodes {
+			if !busy[n] {
+				g.admitted[n] = true
+			}
+		}
 	}
 	return true
+}
+
+// rampAdmits reports whether bringing this unit's new nodes in `rack` to load
+// keeps the rack within its ramp: no more than rampNodes nodes brought to load
+// in any rampInterval, counting every run's nodes. When it does not, it
+// records when the oldest recent step ages out, so the run wakes then rather
+// than at the next poll.
+func (g *rackGate) rampAdmits(rack string, busy map[string]bool, nodes []string) bool {
+	if !g.policy.ramps() {
+		return true
+	}
+	since := g.now.Add(-g.policy.rampInterval)
+	recent := map[string]bool{}
+	var oldest time.Time
+	for n, at := range g.loadedAt {
+		if g.rack[n] == rack && at.After(since) {
+			recent[n] = true
+			if oldest.IsZero() || at.Before(oldest) {
+				oldest = at
+			}
+		}
+	}
+	for n := range g.admitted {
+		if g.rack[n] == rack {
+			recent[n] = true
+			// Brought to load this pass: the step ages out a whole interval
+			// from now.
+			if oldest.IsZero() || g.now.Before(oldest) {
+				oldest = g.now
+			}
+		}
+	}
+	for _, n := range nodes {
+		if !busy[n] && g.rack[n] == rack {
+			recent[n] = true
+		}
+	}
+	if len(recent) <= g.policy.rampNodes {
+		return true
+	}
+	if !oldest.IsZero() {
+		next := oldest.Add(g.policy.rampInterval)
+		if g.nextStep.IsZero() || next.Before(g.nextStep) {
+			g.nextStep = next
+		}
+	}
+	return false
+}
+
+// rampWake is how long until the ramp lets the rack that held work back take
+// another step; zero when the ramp held nothing back.
+func (g *rackGate) rampWake() time.Duration {
+	if g == nil || g.nextStep.IsZero() {
+		return 0
+	}
+	if d := g.nextStep.Sub(g.now); d > 0 {
+		return d
+	}
+	return time.Second
 }
 
 // fits reports whether one rack's load is within the policy.
@@ -328,7 +467,15 @@ func (r *BurnInRunReconciler) applyRackCondition(run *burninv1alpha1.BurnInRun, 
 		ObservedGeneration: run.Generation,
 		LastTransitionTime: metav1.NewTime(r.now()),
 	}
-	if g.blocked != "" {
+	switch {
+	case g.blocked != "" && g.blockedByRamp:
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = burninv1alpha1.ReasonRackRamping
+		cond.Message = clampConditionMessage(fmt.Sprintf(
+			"waiting for rack %s to ramp: at most %d node(s) there may be brought to burn-in load per %s, "+
+				"counting nodes loaded by every BurnInRun. Work resumes when the ramp allows the next step.",
+			rackName(g.policy.key, g.blocked), g.policy.rampNodes, g.policy.rampInterval))
+	case g.blocked != "":
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = burninv1alpha1.ReasonRackSaturated
 		cond.Message = clampConditionMessage(fmt.Sprintf(
@@ -363,6 +510,12 @@ func (p rackPolicy) describe() string {
 // a misconfiguration.
 func (r *BurnInRunReconciler) checkRackFit(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) error {
 	policy := r.rackPolicyFor(run)
+	if (policy.rampNodes > 0) != (policy.rampInterval > 0) {
+		return fmt.Errorf(
+			"a rack ramp needs both a node count and an interval, but this run (with the operator's defaults) "+
+				"has only %s; set spec.racks.rampNodesPer and spec.racks.rampIntervalSeconds together",
+			map[bool]string{true: "rampNodesPer", false: "rampIntervalSeconds"}[policy.rampNodes > 0])
+	}
 	if !policy.active() {
 		return nil
 	}
@@ -422,6 +575,11 @@ func (r *BurnInRunReconciler) checkRackFit(ctx context.Context, run *burninv1alp
 			return fmt.Errorf(
 				"a Pair or Group test holds all %d of its nodes in rack %s at once, but the rack limit is %d node(s); "+
 					"it could never start", len(nodes), rackName(policy.key, rack), policy.maxNodes)
+		}
+		if policy.ramps() && len(nodes) > policy.rampNodes {
+			return fmt.Errorf(
+				"a Pair or Group test brings all %d of its nodes in rack %s to load at once, but the rack ramp allows %d "+
+					"per %s; it could never start", len(nodes), rackName(policy.key, rack), policy.rampNodes, policy.rampInterval)
 		}
 		if policy.budget > 0 {
 			var sum int64

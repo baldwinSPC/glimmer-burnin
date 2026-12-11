@@ -500,6 +500,9 @@ func (r *BurnInRunReconciler) cordonNode(
 			node.Annotations = map[string]string{}
 		}
 		node.Annotations[burninv1alpha1.AnnotationCordonOwner] = owner
+		// When this node went from idle to burn-in load, for the rack ramp.
+		// In the same update as the stamp, so a held node never lacks it.
+		node.Annotations[burninv1alpha1.AnnotationLoadedSince] = r.now().UTC().Format(time.RFC3339)
 		node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] =
 			strconv.FormatBool(priorUnschedulable(run, name, node.Spec.Unschedulable))
 		if declareHeat {
@@ -617,6 +620,7 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 		prior := restoredUnschedulable(run, &node)
 		node.Spec.Unschedulable = prior
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, &node, string(run.UID))
 		if updErr := r.Update(ctx, &node); updErr != nil && !apierrors.IsNotFound(updErr) {
@@ -704,6 +708,7 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 		// told to stand down, which is worse.
 		node.Spec.Unschedulable = prior
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, node, string(run.UID))
 		if err := r.Update(ctx, node); err != nil {
