@@ -76,13 +76,21 @@ on:
         type: choice
         options: [default, sm_121a, sm_120a, sm_120f]
 
+# Nothing is granted at the workflow level. Every job below states the exact
+# permissions it uses: a job-level block replaces this one entirely, so a job
+# that forgot to say would otherwise inherit whatever the workflow gave. Keyless
+# signing (id-token) exists only in the merge job; see publish-operator.yml for
+# why there is no private key.
 permissions:
   contents: read
-  packages: write
-  # Keyless signing; see publish-operator.yml for why there is no private key.
-  # The certificate binds the signature to this workflow, in this repository, at
-  # this ref — so the identity a consumer verifies IS the CI that built it.
-  id-token: write
+
+# One publish per runner and version at a time. The registry check in prepare
+# and merge is a read followed by a write; without this, two dispatches of the
+# same version can both read "free". Queued, never cancelled: cancelling midway
+# through a merge is how a half-tagged manifest happens.
+concurrency:
+  group: publish-runner-${{ inputs.runner }}-${{ inputs.version }}
+  cancel-in-progress: false
 
 # Three jobs, and the split is not cosmetic.
 #
@@ -112,8 +120,46 @@ permissions:
 # — kept as one list, not two, because a second copy is a second place to drift
 # (#319).
 jobs:
-  prepare:
+  # Only main and release tags may publish. workflow_dispatch offers every
+  # branch, and a signature from an arbitrary branch would carry the same
+  # identity as one from a reviewed commit. Refused before any job holds a token
+  # and before the environment asks a reviewer to approve a run that was never
+  # allowed. The ref is matched from an env: value, never interpolated into the
+  # script.
+  guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Only main and release tags may publish
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "${REF}" in
+            refs/heads/main | refs/tags/v[0-9]*) echo "publishing from ${REF}" ;;
+            *)
+              echo "::error::refusing to publish from '${REF}'. Dispatch this workflow on main or on a release tag (v*)."
+              exit 1
+              ;;
+          esac
+
+      - name: The version is a plain image tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" | grep -qE '^[A-Za-z0-9._-]+$'; then
+            echo "::error::version '${VERSION}' is not a plain image tag ([A-Za-z0-9._-]+)"
+            exit 1
+          fi
+
+  prepare:
+    needs: guard
+    runs-on: ubuntu-latest
+    # Read access to the registry, for the immutability check, and nothing else.
+    permissions:
+      packages: read
     outputs:
       package: ${{ steps.ref.outputs.package }}
       image: ${{ steps.ref.outputs.image }}
@@ -153,28 +199,39 @@ jobs:
           echo "ref=${image}:${VERSION}" >> "$GITHUB_OUTPUT"
           echo "publishing ${image}:${VERSION}"
 
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: Refuse to overwrite an existing tag
         # An image tag that a readiness gate pins must be immutable: silently
         # republishing it would change every node's verdict with no audit trail.
+        #
+        # FAILS CLOSED, against the registry itself. This used to list versions
+        # through the user-scoped packages API, which a repository token cannot
+        # read; it failed, printed a warning and published anyway — an
+        # immutability check that only ran when it was not needed. The manifest
+        # endpoint is the registry's own answer to "does this tag exist". Only an
+        # explicit "not found" counts as free; a denial, a timeout or anything
+        # unrecognised stops the run, because "could not check" must not read as
+        # "checked and clear". Repeated in the merge job, which is the one that
+        # actually creates the tag, after a build that can take hours.
         env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE: ${{ steps.ref.outputs.package }}
-          VERSION: ${{ inputs.version }}
+          REF: ${{ steps.ref.outputs.ref }}
         run: |
           set -uo pipefail
-          # GITHUB_TOKEN is repo-scoped and may not be able to read user-level
-          # packages. Distinguish "tag is absent" from "could not check": only
-          # the former is safe to treat as a green light.
-          if tags=$(gh api "user/packages/container/${PACKAGE}/versions" \
-                      --jq '.[].metadata.container.tags[]' 2>/dev/null); then
-            if grep -qx "${VERSION}" <<<"${tags}"; then
-              echo "::error::${PACKAGE}:${VERSION} already exists — pick a new version"
-              exit 1
-            fi
-            echo "tag ${VERSION} is free"
-          else
-            echo "::warning::could not list existing tags for ${PACKAGE} (token may lack package read). Proceeding without the immutability check."
+          if out=$(docker buildx imagetools inspect "${REF}" 2>&1); then
+            echo "::error::${REF} already exists — pick a new version"
+            exit 1
           fi
+          if grep -qiE 'not found|manifest unknown|name unknown' <<<"${out}"; then
+            echo "${REF} is free"
+            exit 0
+          fi
+          echo "::error::could not tell whether ${REF} exists, so refusing to publish: ${out}"
+          exit 1
 
       - name: Resolve the gencode build arg
         # `default` is the sentinel for "each Dockerfile's per-platform default",
@@ -246,8 +303,15 @@ jobs:
           esac
 
   build:
-    needs: prepare
+    needs: [guard, prepare]
     runs-on: ${{ matrix.host }}
+    environment: publish
+    permissions:
+      # Checkout.
+      contents: read
+      # Push the per-platform image by digest. No OIDC token: nothing in a build
+      # that compiles repository code needs to mint a signing certificate.
+      packages: write
     # A native build, not an emulated one. Generous rather than tight: this is a
     # backstop against a hung build, not a target.
     timeout-minutes: 120
@@ -327,6 +391,7 @@ jobs:
       - name: Export digest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           if [ -z "${DIGEST}" ]; then
@@ -337,7 +402,7 @@ jobs:
           # the documented buildx pattern and it keeps the merge step a simple
           # glob over a directory.
           touch "/tmp/digests/${DIGEST#sha256:}"
-          echo "${{ matrix.platform }} -> ${DIGEST}"
+          echo "${PLATFORM} -> ${DIGEST}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -347,8 +412,16 @@ jobs:
           retention-days: 1
 
   merge:
-    needs: [prepare, build]
+    needs: [guard, prepare, build]
     runs-on: ubuntu-latest
+    environment: publish
+    permissions:
+      # Create the tag and push the attestation. Nothing is checked out here, so
+      # no contents scope is requested.
+      packages: write
+      # Keyless signing, and the provenance attestation's certificate.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -363,6 +436,25 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+
+      - name: Tag is still free
+        # The check in prepare ran before a build that can take hours. This is
+        # the step that creates the tag, so it asks again; same rule, same
+        # fail-closed handling of anything that is not an explicit "not found".
+        env:
+          REF: ${{ needs.prepare.outputs.ref }}
+        run: |
+          set -uo pipefail
+          if out=$(docker buildx imagetools inspect "${REF}" 2>&1); then
+            echo "::error::${REF} appeared while this run was building — refusing to overwrite it"
+            exit 1
+          fi
+          if grep -qiE 'not found|manifest unknown|name unknown' <<<"${out}"; then
+            echo "${REF} is still free"
+            exit 0
+          fi
+          echo "::error::could not tell whether ${REF} exists, so refusing to tag it: ${out}"
+          exit 1
 
       - name: Create the manifest list
         env:
@@ -397,6 +489,7 @@ jobs:
           cosign-release: v2.6.6
 
       - name: Sign the manifest list and every per-architecture image
+        id: sign
         # The manifest list plus one signature per platform child — three for a
         # two-platform runner, two for an amd64-only ROCm one (see the prepare
         # job) — and each is separately pullable.
@@ -426,6 +519,7 @@ jobs:
             echo "::error::could not resolve the manifest list digest; refusing to sign nothing"
             exit 1
           fi
+          echo "list_digest=${LIST_DIGEST}" >> "$GITHUB_OUTPUT"
           cosign sign --yes "${IMAGE}@${LIST_DIGEST}"
 
           # The children, from the digest files the build jobs left behind. The
@@ -434,6 +528,16 @@ jobs:
           for f in /tmp/digests/*; do
             cosign sign --yes "${IMAGE}@sha256:$(basename "${f}")"
           done
+
+      - name: Attest build provenance
+        # A GitHub-signed SLSA attestation for the manifest list digest, stored
+        # beside the image. Verify with `gh attestation verify`; see
+        # docs/verifying-images.md.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ needs.prepare.outputs.image }}
+          subject-digest: ${{ steps.sign.outputs.list_digest }}
+          push-to-registry: true
 
       - name: Assert the tag serves exactly its declared platforms
         # The point of the whole rewrite is a tag an x86 node and a Grace node can

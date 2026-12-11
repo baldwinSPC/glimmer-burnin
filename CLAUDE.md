@@ -918,6 +918,12 @@ the invariants; the playbook is the procedure, and it does not restate them.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
+- **The publish path is gated.** Every publish workflow runs a `guard` job first
+  that refuses any ref but `main` and `v*` tags; jobs that can push, tag or sign
+  wait on the `publish` (CLI: `release`) environment; each job states its exact
+  permissions; expressions reach scripts only through `env:`. `hack/releaseworkflow`
+  enforces all of it. The tag-exists check reads the registry manifest and fails
+  closed. Do not widen these to make a publish convenient.
 - **Every upstream is pinned to a COMMIT, and the build asserts it.** An
   `<UPSTREAM>_REF` (a tag) is always accompanied by an `<UPSTREAM>_SHA`, and the
   Dockerfile refuses to build when the clone is not that commit. A tag is a
