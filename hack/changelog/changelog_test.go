@@ -267,3 +267,20 @@ func TestTheUpgradeGuideCommandsAreValid(t *testing.T) {
 			"forms and a checkout, so this guard is not reading the guide", crdApplies, checkouts)
 	}
 }
+
+// Every "###" heading is one of Keep a Changelog's, or this project's "Known
+// issues", and every bullet is a bullet: the format hack/changeloggen drafts in.
+// This is the whole of what CI asserts about the text. Whether a line is a good
+// one is a maintainer's call.
+func TestTheChangelogUsesKeepAChangelogSections(t *testing.T) {
+	allowed := map[string]bool{"Added": true, "Changed": true, "Deprecated": true,
+		"Removed": true, "Fixed": true, "Security": true, "Known issues": true}
+	for n, line := range strings.Split(read(t, "CHANGELOG.md"), "\n") {
+		if h, ok := strings.CutPrefix(line, "### "); ok && !allowed[h] {
+			t.Errorf("CHANGELOG.md:%d: %q is not a Keep a Changelog section", n+1, line)
+		}
+		if strings.HasPrefix(line, "* ") {
+			t.Errorf("CHANGELOG.md:%d: bullets are \"- \", not \"* \"", n+1)
+		}
+	}
+}

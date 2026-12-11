@@ -16,13 +16,23 @@ in [docs/compatibility.md](docs/compatibility.md). How to upgrade the CRDs is in
 
 **Maintainers:** a release is not done until its section is here. The test in
 `hack/changelog` fails CI if the version the chart pins has no heading below.
-When you cut a release, move the contents of `Unreleased` under the new heading,
-add its compare link at the bottom, and update the matrix in
-`docs/compatibility.md`.
+When you cut a release, draft the entries with `go run ./hack/changeloggen`,
+edit them into `Unreleased`, move that under the new heading, add its compare
+link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
-Nothing yet. `main` is at v0.10.4.
+### Added
+
+- CHANGELOG.md, docs/compatibility.md and docs/upgrading.md, with tests that
+  keep them current (#688).
+- `hack/changeloggen`, which drafts this section from merged pull requests and
+  their labels (#688).
+
+### Changed
+
+- CI pins the e2e kind node image to `kindest/node:v1.34.0` by digest, so the
+  Kubernetes version it runs on is recorded in `ci.yml` (#688).
 
 ## [0.10.4] - 2026-11-27
 
