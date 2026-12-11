@@ -17,7 +17,8 @@
 # contains our Apache-2.0 binary on a distroless base and NO NVIDIA-licensed
 # redistributable libraries. libcuda.so.1 is injected at runtime from the host
 # driver by the NVIDIA Container Toolkit, so it is never baked in.
-#   - our source        Apache-2.0   (power_swing.cu, soak_core.cuh, nvml_dynamic.h)
+#   - our source        Apache-2.0   (power_swing.cu, soak_core.cuh, nvml_dynamic.h,
+#                                     pulse_train.cuh, pulse_core.h)
 #   - third-party       none. The load is the same hand-written FP32 SGEMM
 #                       thermal-soak and gpu-burn use, so there is no NVIDIA
 #                       toolkit library to ship and no site mount to arrange.
@@ -61,6 +62,10 @@ COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY soak_series.h /src/soak_series.h
 COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
+# Pulse mode (BURNIN_POWER_SWING_MODE=pulse): its CUDA/NVML half and the
+# CUDA-free half runners/cxxtests_test.go unit-tests. Both Apache-2.0, ours.
+COPY pulse_train.cuh /src/pulse_train.cuh
+COPY pulse_core.h /src/pulse_core.h
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change. -static-libstdc++/-static-libgcc are host-compiler

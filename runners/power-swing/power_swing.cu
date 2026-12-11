@@ -51,6 +51,10 @@
 // what that derivation should look like.
 
 #include "soak_core.cuh"
+// Pulse mode (BURNIN_POWER_SWING_MODE=pulse): synchronised millisecond load
+// steps on every device, judged on the faults a step provokes. Its own engine;
+// see pulse_train.cuh's header comment.
+#include "pulse_train.cuh"
 
 namespace {
 
@@ -103,6 +107,27 @@ const soak::Keys kKeys = {
 } // namespace
 
 int main() {
+  // ── mode ────────────────────────────────────────────────────────────────
+  //
+  // "soak" (the default, and everything below) swings the GEMM load on a
+  // period of seconds and reports the post-ramp evidence. "pulse" steps every
+  // device between idle and full load on a millisecond grid and fails the node
+  // on the faults the steps provoke. An unknown mode is a configuration Error:
+  // running the other mode would be a different test reported as this one.
+  const char *mode = std::getenv("BURNIN_POWER_SWING_MODE");
+  if (mode != nullptr && *mode != '\0' && std::strcmp(mode, "soak") != 0) {
+    if (std::strcmp(mode, "pulse") == 0) {
+      const int prc = pulse::run();
+      // _Exit, not return: a device that hung mid-step leaves a kernel no
+      // teardown can finish, and the verdict is already on stdout.
+      std::fflush(stdout);
+      std::fflush(stderr);
+      std::_Exit(prc);
+    }
+    return soak::errored(kKeys, std::string("BURNIN_POWER_SWING_MODE=\"") + mode +
+                                    "\" is neither \"soak\" nor \"pulse\"");
+  }
+
   std::string cfgErr;
 
   // ── duty-cycle configuration ────────────────────────────────────────────
