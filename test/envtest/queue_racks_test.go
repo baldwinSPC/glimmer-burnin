@@ -438,3 +438,10 @@ func TestAPairThatCanNeverFitItsRackIsRefusedAtStart(t *testing.T) {
 		t.Error("a refused pair created pods")
 	}
 }
+
+// TODO(facility-ceiling): TestARunIsAdmittedOnlyWhenBothTheCeilingAndItsRackLimitsAllow.
+// Lands with whichever of the facility-ceiling change and this one merges
+// second. It needs a BurnInFacilityCeiling and spec.racks on the same rack
+// label, and asserts that a launch waits when EITHER is full: the ceiling full
+// with rack limits free, rack limits full with the ceiling free, and the lower
+// of the two node caps is the most ever loaded at once.

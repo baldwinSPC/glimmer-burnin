@@ -567,8 +567,10 @@ its rack.
 
 A rack is a **node label value**, not an object: the label is
 `spec.racks.topologyKey`, else the operator's `--rack-topology-key`, else
-`topology.kubernetes.io/zone`. Nodes without the label count together as one
-unnamed rack. Two limits, each settable by the operator
+`topology.kubernetes.io/zone`. This is the one place that default is defined
+(`burninv1alpha1.DefaultRackTopologyKey`), and a `BurnInFacilityCeiling` meant
+to bound the same racks should set its `topologyKey` to the same label. Nodes
+without the label count together as one unnamed rack. Two limits, each settable by the operator
 (`--max-concurrent-nodes-per-rack`, `--rack-power-budget-watts`) and by the run
 (`spec.racks.maxConcurrentNodesPerRack`, `spec.racks.powerBudgetWatts`) — where
 both are set the **lower** wins, so a run can tighten the facility's number but
@@ -580,6 +582,14 @@ never loosen it:
   `spec.racks.nodePowerWatts`. An unknown draw **fails closed**: a run whose own
   target has no figure is refused at start, and a foreign node with no figure
   counts as the whole budget.
+
+**Order of the gates.** A unit of work starts only if EVERY gate allows it:
+first the run's own `maxConcurrentNodes`, then these per-rack limits (operator
+flags and `spec.racks`, lower wins), then — where one exists — the cluster's
+`BurnInFacilityCeiling`, which is the facility-wide authority. Each gate can only
+hold work back, never let more through, so whichever bound is lowest is the one
+that applies. The per-rack limits are a stricter, per-run addition to the
+ceiling, not a replacement for it.
 
 The gate sits beside the cap — a unit starts only when both have room — and
 like the cap it is read live and never stops work already running. Work held

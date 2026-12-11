@@ -18,6 +18,10 @@ package v1alpha1
 // neither the run (spec.racks.topologyKey) nor the operator
 // (--rack-topology-key) says otherwise.
 //
+// This constant is the single definition of the default; docs/concepts.md
+// ("Per-rack limits") is the single description of it. A BurnInFacilityCeiling
+// that bounds the same racks should use the same topologyKey.
+//
 // It is the well-known Kubernetes failure-domain label. On a cluster that
 // labels zones rather than racks, set the key explicitly: a zone is a coarser
 // unit, so the interlock still holds, it is merely stricter than it needs to be.

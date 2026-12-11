@@ -47,6 +47,12 @@ type RackDefaults struct {
 // wave is the gate every unit of work passes before it may add load: this
 // run's own cap, then the racks. It is the single place a run decides to put
 // more heat in the room, whatever the scope.
+//
+// It is NOT the facility ceiling (BurnInFacilityCeiling). That gate, where it
+// exists, runs after this one on the same launch path, and a unit starts only
+// if both allow it; neither may ever admit what the other refused.
+// TODO(facility-ceiling): wire the ceiling in after w.admits at each launch
+// site; see TestARunIsAdmittedOnlyWhenBothTheCeilingAndItsRackLimitsAllow.
 type wave struct {
 	capNodes int
 	racks    *rackGate
