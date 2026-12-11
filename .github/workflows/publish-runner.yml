@@ -18,6 +18,13 @@ on:
         type: choice
         options:
           - compute-smoke
+          # The SM10x sibling of compute-smoke (B200/B300/GB200/GB300, issue
+          # #10). Both platforms. Its Dockerfile refuses any cuda_arch that is
+          # not an sm_100/sm_103 target, so the shared cuda_arch list below
+          # cannot build it for the wrong part; leave cuda_arch=default.
+          # UNVERIFIED on hardware: do not run this workflow_dispatch until it
+          # has passed on a B200 AND a B300/GB300.
+          - compute-smoke-sm10x
           - clockprobe
           - dcgm-diag
           - host-health
