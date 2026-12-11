@@ -345,6 +345,13 @@ struct WindowStats {
 // computed for (see burnin::problemScale): its operands repeat the base
 // operands, so output element (i, j) must equal reference element
 // (i % M0, j % N0). The kernel reads the reference through that modulus.
+// The kernel and its accumulator live in a NAMED namespace on purpose: nvcc's
+// generated host stub cannot name a kernel template instantiated with a type
+// from another namespace when the template sits in an anonymous one.
+}  // namespace
+
+namespace gemmverify {
+
 struct VerifyAcc {
   unsigned long long maxAbsErrBits;  // bit pattern of a non-negative double: orders as an integer
   unsigned long long nonfinite;
@@ -390,6 +397,13 @@ __global__ void verifyKernel(const T *got, const double *ref, unsigned int cols,
     if (maxErr > 0.0) atomicMax(&acc->maxAbsErrBits, static_cast<unsigned long long>(__double_as_longlong(maxErr)));
   }
 }
+
+}  // namespace gemmverify
+
+namespace {
+
+using gemmverify::VerifyAcc;
+using gemmverify::verifyKernel;
 
 // Verifier owns the device copy of the reference and two accumulators: slot 0
 // takes the first iteration alone (the all-zeros check is judged on it), slot 1
