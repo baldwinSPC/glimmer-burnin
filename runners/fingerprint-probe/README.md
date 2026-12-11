@@ -129,6 +129,15 @@ be; unreadable reads `n/a`, never 0.
   separately as `pcie<Class>LinkSpeedBelowMax` and is Evidence: an idle link
   retrains to a lower generation, so it is not a sound gate. A device that
   exposes no link files makes a zero count `n/a`.
+- **Upstream port.** The bridge a device hangs off is found from its sysfs
+  path. `pcieUpstreamLinksDegraded` counts devices whose bridge link is
+  narrower than the bridge's maximum or than the device's own width.
+- **AER, per device.** `aer_dev_{correctable,nonfatal,fatal}` totals are read
+  per device: `pcieDevicesAerFatal` and `pcieDevicesAerNonfatal` count devices
+  (gate `Equal 0`), `pcieAerCorrectableTotal` is the sum, and `pcieAerDetail`
+  names the cards. A device without AER counters makes a zero `n/a`.
+- **Per-device expectation.** `FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH` gives
+  `pcieLinksBelowExpectedWidth`.
 - **Ethernet.** Physical interfaces only (a backing device): `ethPortCount`,
   `ethPortsDown`, `ethPortSpeedMinGbps` (up ports). Management NICs are
   included.
@@ -149,6 +158,8 @@ that runs both gets two independent readings.
 |---|---|---|
 | `FINGERPRINT_PROBE_SYSFS` | `/host/sys` | where the host's sysfs is mounted |
 | `FINGERPRINT_PROBE_EXPECTED_PORT_GBPS` | unset | the rate every Ethernet and InfiniBand port should run at, set by the profile through `spec.runner.env`; unset means `portsBelowExpectedSpeed` is not emitted |
+| `FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH` | unset | per-device lane expectation from the profile: comma-separated `<PCI address prefix>=<lanes>`, longest prefix wins (`0000:3b=16,0000:5e=16`); unset or malformed means `pcieLinksBelowExpectedWidth` is not emitted |
+| `FINGERPRINT_PROBE_PORT_EXCLUDE` | unset | comma-separated globs on interface and InfiniBand device names (`eno*,mlx5_bond*`) left out of every port metric, so management NICs are not fabric ports |
 
 Host access is through `spec.runner.hostPaths` and nothing else, read-only. The
 runner requests **no accelerator** and sets no `NVIDIA_*` environment — it has

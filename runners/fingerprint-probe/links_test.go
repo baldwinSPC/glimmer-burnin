@@ -17,8 +17,13 @@ import (
 
 func links(t *testing.T, tree, expected string) map[string]string {
 	t.Helper()
+	return linksCfg(t, tree, linkConfig{expectedGbps: expected})
+}
+
+func linksCfg(t *testing.T, tree string, cfg linkConfig) map[string]string {
+	t.Helper()
 	got := map[string]string{}
-	for _, m := range readLinks(filepath.Join("testdata", "links", tree, "sys"), expected) {
+	for _, m := range readLinks(filepath.Join("testdata", "links", tree, "sys"), cfg) {
 		got[m.key] = m.val
 	}
 	return got
@@ -32,10 +37,13 @@ func TestHealthyLinksReadAsZeroDegraded(t *testing.T) {
 		"ethPortCount": "1", "ethPortsDown": "0", "ethPortSpeedMinGbps": "400",
 		"ibPortCount": "1", "ibPortsNotActive": "0", "ibPortsNotLinkUp": "0",
 		"ibPortRateMinGbps": "400", "ibPortWidthMin": "4",
-		"portsBelowExpectedSpeed": "0",
+		"portsBelowExpectedSpeed":   "0",
+		"pcieUpstreamLinksDegraded": "0", "pcieDevicesAerFatal": "0", "pcieDevicesAerNonfatal": "0",
+		"pcieAerCorrectableTotal": "0",
 	})
 	got := links(t, "healthy", "")
-	for _, k := range []string{"pcieLinkDetail", "portDetail", "portsBelowExpectedSpeed"} {
+	for _, k := range []string{"pcieLinkDetail", "portDetail", "portsBelowExpectedSpeed", "pcieUpstreamDetail",
+		"pcieAerDetail", "pcieLinksBelowExpectedWidth"} {
 		if v, ok := got[k]; ok {
 			t.Errorf("%s = %q was emitted on a healthy host with no expectation", k, v)
 		}
@@ -81,7 +89,7 @@ func TestAPortsExpectationIsTheProfilesAndNeverACompiledInDefault(t *testing.T) 
 
 func TestUnreadableLinksAreNotApplicableNeverZero(t *testing.T) {
 	got := map[string]string{}
-	for _, m := range readLinks(t.TempDir(), "400") {
+	for _, m := range readLinks(t.TempDir(), linkConfig{expectedGbps: "400", widths: widthExpectations{"0000:3b": 16}}) {
 		got[m.key] = m.val
 	}
 	for _, k := range []string{
@@ -89,7 +97,8 @@ func TestUnreadableLinksAreNotApplicableNeverZero(t *testing.T) {
 		"pcieGpuLinkSpeedBelowMax", "pcieNicLinkSpeedBelowMax", "pcieNvmeLinkSpeedBelowMax",
 		"ethPortCount", "ethPortsDown", "ethPortSpeedMinGbps",
 		"ibPortCount", "ibPortsNotActive", "ibPortsNotLinkUp", "ibPortRateMinGbps", "ibPortWidthMin",
-		"portsBelowExpectedSpeed",
+		"portsBelowExpectedSpeed", "pcieUpstreamLinksDegraded", "pcieDevicesAerFatal",
+		"pcieDevicesAerNonfatal", "pcieAerCorrectableTotal", "pcieLinksBelowExpectedWidth",
 	} {
 		if got[k] != "n/a" {
 			t.Errorf("%s = %q on an unreadable host, want n/a", k, got[k])
@@ -112,5 +121,68 @@ func TestLinkFileParsing(t *testing.T) {
 		if _, ok := parseLinkWidth(in); ok {
 			t.Errorf("parseLinkWidth(%q) was accepted", in)
 		}
+	}
+}
+
+func TestAnUpstreamPortThatTrainedNarrowIsFoundBehindAHealthyDevice(t *testing.T) {
+	got := links(t, "degraded", "")
+	// GPU 3b is at x8 itself, and its bridge 3a:00.0 is x8 of x16 as well;
+	// GPU 3c's bridge is fine.
+	if got["pcieUpstreamLinksDegraded"] != "1" {
+		t.Errorf("pcieUpstreamLinksDegraded = %q, want 1", got["pcieUpstreamLinksDegraded"])
+	}
+	if d := got["pcieUpstreamDetail"]; !strings.Contains(d, "0000:3b:00.0 gpu behind 0000:3a:00.0 x8/x16") {
+		t.Errorf("pcieUpstreamDetail = %q", d)
+	}
+	// Devices with no parent bridge address (NIC, NVMe in the fixture) are not
+	// unknown: there is no upstream port to read.
+}
+
+func TestAERIsAttributedToTheDevice(t *testing.T) {
+	got := links(t, "degraded", "")
+	expect(t, got, map[string]string{
+		"pcieDevicesAerFatal": "1",
+		// The NVMe device has no aer files, so a zero would be a guess.
+		"pcieDevicesAerNonfatal": "n/a", "pcieAerCorrectableTotal": "n/a",
+	})
+	if d := got["pcieAerDetail"]; !strings.Contains(d, "0000:3b:00.0 gpu cor=5 nonfatal=0 fatal=1") ||
+		!strings.Contains(d, "0000:3c:00.0 gpu cor=2") {
+		t.Errorf("pcieAerDetail = %q", d)
+	}
+}
+
+func TestPerDeviceWidthExpectationComesFromTheProfile(t *testing.T) {
+	w, err := parseWidthExpectations("0000:3b=16, 0000:3b:00.0=8,0000:5e=16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := linksCfg(t, "degraded", linkConfig{widths: w})
+	// 3b:00.0 is x8 and the longest prefix expects 8; 3c is covered by no
+	// entry; 5e is x16 against 16.
+	expect(t, got, map[string]string{"pcieLinksBelowExpectedWidth": "0"})
+	w, _ = parseWidthExpectations("0000:3b=16,0000:3c=16")
+	got = linksCfg(t, "degraded", linkConfig{widths: w})
+	expect(t, got, map[string]string{"pcieLinksBelowExpectedWidth": "1"})
+	if !strings.Contains(got["pcieExpectedWidthDetail"], "0000:3b:00.0 gpu x8, expected x16") {
+		t.Errorf("detail = %q", got["pcieExpectedWidthDetail"])
+	}
+	if _, ok := links(t, "degraded", "")["pcieLinksBelowExpectedWidth"]; ok {
+		t.Error("pcieLinksBelowExpectedWidth emitted with no expectation")
+	}
+	for _, bad := range []string{"", "0000:3b", "0000:3b=x", "=16", "0000:3b=0", "0000:3b=-4"} {
+		if _, err := parseWidthExpectations(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+func TestExcludedInterfacesAreNotPorts(t *testing.T) {
+	got := linksCfg(t, "degraded", linkConfig{exclude: []string{"eth1", "mlx5_0"}})
+	expect(t, got, map[string]string{
+		"ethPortCount": "1", "ethPortsDown": "0", "ibPortCount": "0", "ibPortsNotActive": "0",
+	})
+	cfg := linkConfig{exclude: []string{"eth*"}}
+	if !cfg.excluded("eth0") || cfg.excluded("ib0") {
+		t.Error("glob match is wrong")
 	}
 }

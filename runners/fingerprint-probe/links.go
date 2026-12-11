@@ -47,19 +47,30 @@ import (
 // a profile that asked for a comparison it did not supply a value for.
 const envExpectedPortGbps = "FINGERPRINT_PROBE_EXPECTED_PORT_GBPS"
 
+// envExpectedPCIeWidth is a compact per-device expectation from the profile:
+// comma-separated <PCI address prefix>=<lanes>, longest prefix wins, e.g.
+// "0000:3b=16,0000:5e=16". Unset means pcieLinksBelowExpectedWidth is not
+// emitted. A malformed list is logged and also not emitted.
+const envExpectedPCIeWidth = "FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH"
+
+// envPortExclude is an optional comma-separated list of glob patterns on
+// interface and InfiniBand device names ("eno*,mlx5_bond*") to leave out of
+// every port metric: a management NIC is not a fabric port.
+const envPortExclude = "FINGERPRINT_PROBE_PORT_EXCLUDE"
+
 // detailLimit bounds how many devices the detail labels name. metric() cuts a
 // value at 300 bytes anyway; naming the first few keeps the cut off a device.
 const detailLimit = 6
 
 func reportLinks(sysfs string) {
-	for _, m := range readLinks(sysfs, os.Getenv(envExpectedPortGbps)) {
+	for _, m := range readLinks(sysfs, loadLinkConfig()) {
 		metric(m.key, m.val)
 	}
 }
 
-func readLinks(sysfs, expectedEnv string) []kv {
-	out := pcieLinks(sysfs)
-	return append(out, portLinks(sysfs, expectedEnv)...)
+func readLinks(sysfs string, cfg linkConfig) []kv {
+	out := pcieLinks(sysfs, cfg)
+	return append(out, portLinks(sysfs, cfg)...)
 }
 
 // --- PCIe ---
@@ -88,7 +99,7 @@ type pcieLink struct {
 func (l pcieLink) widthDegraded() bool { return l.widthOK && l.curW < l.maxW }
 func (l pcieLink) speedDegraded() bool { return l.speedOK && l.curGT < l.maxGT }
 
-func pcieLinks(sysfs string) []kv {
+func pcieLinks(sysfs string, cfg linkConfig) []kv {
 	base := filepath.Join(sysfs, "bus", "pci", "devices")
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -98,12 +109,22 @@ func pcieLinks(sysfs string) []kv {
 			out = append(out, kv{"pcie" + c.infix + "LinksDegraded", notAvailable},
 				kv{"pcie" + c.infix + "LinkSpeedBelowMax", notAvailable})
 		}
-		return append(out, kv{"pcieLinksDegraded", notAvailable})
+		out = append(out, kv{"pcieLinksDegraded", notAvailable}, kv{"pcieUpstreamLinksDegraded", notAvailable},
+			kv{"pcieDevicesAerFatal", notAvailable}, kv{"pcieDevicesAerNonfatal", notAvailable},
+			kv{"pcieAerCorrectableTotal", notAvailable})
+		if cfg.widths != nil {
+			out = append(out, kv{"pcieLinksBelowExpectedWidth", notAvailable})
+		}
+		return out
 	}
 
 	var out []kv
-	var detail []string
+	var detail, upDetail, aerDetail, expDetail []string
 	totalDegraded, totalUnknown := 0, 0
+	upDegraded, upUnknown := 0, 0
+	aerFatal, aerNonfatal, aerUnknown := 0, 0, 0
+	var aerCor int64
+	expBelow, expUnknown := 0, 0
 	for _, c := range pcieClasses {
 		width, speed, widthUnknown, speedUnknown := 0, 0, 0, 0
 		for _, e := range entries {
@@ -128,6 +149,50 @@ func pcieLinks(sysfs string) []kv {
 				detail = append(detail, fmt.Sprintf("%s %s x%d/x%d %s/%s GT/s", e.Name(), c.label,
 					l.curW, l.maxW, trimFloat(l.curGT), trimFloat(l.maxGT)))
 			}
+
+			// The upstream port: the bridge this device hangs off.
+			if up, ok := upstreamBridge(dir); ok {
+				bl := readPCIeLink(up)
+				switch {
+				case !bl.widthOK:
+					upUnknown++
+				case bl.widthDegraded() || (l.widthOK && bl.curW < l.curW):
+					upDegraded++
+					upDetail = append(upDetail, fmt.Sprintf("%s %s behind %s x%d/x%d", e.Name(), c.label,
+						filepath.Base(up), bl.curW, bl.maxW))
+				}
+			}
+
+			// AER, per device. Counted per device so a fault is attributed to
+			// a card, not a node.
+			cor, fat, nonfat, aerOK := readAER(dir)
+			switch {
+			case !aerOK:
+				aerUnknown++
+			default:
+				aerCor += cor
+				if fat > 0 {
+					aerFatal++
+				}
+				if nonfat > 0 {
+					aerNonfatal++
+				}
+				if cor+fat+nonfat > 0 {
+					aerDetail = append(aerDetail, fmt.Sprintf("%s %s cor=%d nonfatal=%d fatal=%d",
+						e.Name(), c.label, cor, nonfat, fat))
+				}
+			}
+
+			// The profile's own expectation for this device, by address prefix.
+			if want, ok := cfg.widths.lookup(e.Name()); ok {
+				switch {
+				case !l.widthOK:
+					expUnknown++
+				case l.curW < want:
+					expBelow++
+					expDetail = append(expDetail, fmt.Sprintf("%s %s x%d, expected x%d", e.Name(), c.label, l.curW, want))
+				}
+			}
 		}
 		out = append(out,
 			kv{"pcie" + c.infix + "LinksDegraded", countOrNA(width, widthUnknown)},
@@ -135,12 +200,150 @@ func pcieLinks(sysfs string) []kv {
 		totalDegraded += width
 		totalUnknown += widthUnknown
 	}
-	out = append(out, kv{"pcieLinksDegraded", countOrNA(totalDegraded, totalUnknown)})
-	if len(detail) > 0 {
-		sort.Strings(detail)
-		out = append(out, kv{"pcieLinkDetail", joinLimited(detail)})
+	out = append(out, kv{"pcieLinksDegraded", countOrNA(totalDegraded, totalUnknown)},
+		kv{"pcieUpstreamLinksDegraded", countOrNA(upDegraded, upUnknown)},
+		kv{"pcieDevicesAerFatal", countOrNA(aerFatal, aerUnknown)},
+		kv{"pcieDevicesAerNonfatal", countOrNA(aerNonfatal, aerUnknown)})
+	// The correctable total is a sum, and a sum over some of the devices is not
+	// the total: any unreadable device makes it n/a.
+	if aerUnknown > 0 {
+		out = append(out, kv{"pcieAerCorrectableTotal", notAvailable})
+	} else {
+		out = append(out, kv{"pcieAerCorrectableTotal", strconv.FormatInt(aerCor, 10)})
+	}
+	if cfg.widths != nil {
+		out = append(out, kv{"pcieLinksBelowExpectedWidth", countOrNA(expBelow, expUnknown)})
+	}
+	for _, d := range []struct {
+		key   string
+		items []string
+	}{{"pcieLinkDetail", detail}, {"pcieUpstreamDetail", upDetail}, {"pcieAerDetail", aerDetail},
+		{"pcieExpectedWidthDetail", expDetail}} {
+		if len(d.items) > 0 {
+			sort.Strings(d.items)
+			out = append(out, kv{d.key, joinLimited(d.items)})
+		}
 	}
 	return out
+}
+
+var pciAddrRe = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
+
+// upstreamBridge resolves the device's sysfs symlink and returns the directory
+// of the PCI device it sits under. The topology is in the path:
+// .../0000:3a:00.0/0000:3b:00.0 is 3b:00.0 behind the bridge 3a:00.0. A device
+// directly under a root complex (pciDDDD:BB) has no upstream port, and that is
+// not an unknown: there is nothing to read.
+func upstreamBridge(dir string) (string, bool) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", false
+	}
+	parent := filepath.Dir(real)
+	if !pciAddrRe.MatchString(strings.ToLower(filepath.Base(parent))) {
+		return "", false
+	}
+	return parent, true
+}
+
+// readAER reads the TOTAL_ERR_* line of each aer_dev_* file. All three must be
+// readable: a device with some and not the others is unknown, not clean.
+func readAER(dir string) (cor, fat, nonfat int64, ok bool) {
+	var oks [3]bool
+	cor, oks[0] = aerTotal(filepath.Join(dir, "aer_dev_correctable"), "TOTAL_ERR_COR")
+	fat, oks[1] = aerTotal(filepath.Join(dir, "aer_dev_fatal"), "TOTAL_ERR_FATAL")
+	nonfat, oks[2] = aerTotal(filepath.Join(dir, "aer_dev_nonfatal"), "TOTAL_ERR_NONFATAL")
+	return cor, fat, nonfat, oks[0] && oks[1] && oks[2]
+}
+
+func aerTotal(path, key string) (int64, bool) {
+	for _, line := range strings.Split(readTrim(path), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && f[0] == key {
+			n, err := strconv.ParseInt(f[1], 10, 64)
+			return n, err == nil && n >= 0
+		}
+	}
+	return 0, false
+}
+
+// widthExpectations is the profile's per-device expectation: PCI address prefix
+// to the width a matching device must have trained at.
+type widthExpectations map[string]int
+
+// lookup uses the longest matching prefix, so "0000:3b" can set a default for a
+// bus and "0000:3b:00.0" override one device.
+func (w widthExpectations) lookup(addr string) (int, bool) {
+	best, found, bestLen := 0, false, -1
+	for p, v := range w {
+		if strings.HasPrefix(strings.ToLower(addr), p) && len(p) > bestLen {
+			best, found, bestLen = v, true, len(p)
+		}
+	}
+	return best, found
+}
+
+// parseWidthExpectations reads "0000:3b=16,0000:5e=16". Any malformed entry
+// rejects the whole list: a half-applied expectation would certify devices the
+// profile meant to check.
+func parseWidthExpectations(s string) (widthExpectations, error) {
+	out := widthExpectations{}
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		k = strings.ToLower(strings.TrimSpace(k))
+		if !ok || k == "" || err != nil || n <= 0 {
+			return nil, fmt.Errorf("%q is not <pci address prefix>=<width>", part)
+		}
+		out[k] = n
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no entries")
+	}
+	return out, nil
+}
+
+// linkConfig is everything the profile can hand this file. All of it is
+// optional and none of it has a default.
+type linkConfig struct {
+	expectedGbps string
+	widths       widthExpectations
+	exclude      []string // glob patterns on interface and InfiniBand device names
+}
+
+func loadLinkConfig() linkConfig {
+	cfg := linkConfig{expectedGbps: os.Getenv(envExpectedPortGbps)}
+	if v := strings.TrimSpace(os.Getenv(envExpectedPCIeWidth)); v != "" {
+		w, err := parseWidthExpectations(v)
+		if err != nil {
+			logf("fingerprint-probe: %s: %v; pcieLinksBelowExpectedWidth not emitted", envExpectedPCIeWidth, err)
+		} else {
+			cfg.widths = w
+		}
+	}
+	for _, p := range strings.Split(os.Getenv(envPortExclude), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			if _, err := filepath.Match(p, ""); err != nil {
+				logf("fingerprint-probe: %s: pattern %q is malformed and ignored", envPortExclude, p)
+				continue
+			}
+			cfg.exclude = append(cfg.exclude, p)
+		}
+	}
+	return cfg
+}
+
+func (c linkConfig) excluded(name string) bool {
+	for _, p := range c.exclude {
+		if ok, _ := filepath.Match(p, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // countOrNA is the one rule for every count in this file: a positive count is a
@@ -196,9 +399,9 @@ type port struct {
 	widthKnown bool
 }
 
-func portLinks(sysfs, expectedEnv string) []kv {
-	eth, ethOK := ethPorts(sysfs)
-	ib, ibOK := ibPorts(sysfs)
+func portLinks(sysfs string, cfg linkConfig) []kv {
+	eth, ethOK := ethPorts(sysfs, cfg)
+	ib, ibOK := ibPorts(sysfs, cfg)
 	var out []kv
 
 	if !ethOK {
@@ -234,7 +437,7 @@ func portLinks(sysfs, expectedEnv string) []kv {
 			kv{"ibPortWidthMin", minWidth(ib)})
 	}
 
-	if exp := strings.TrimSpace(expectedEnv); exp != "" {
+	if exp := strings.TrimSpace(cfg.expectedGbps); exp != "" {
 		want, err := strconv.ParseFloat(exp, 64)
 		if err != nil || want <= 0 || math.IsInf(want, 0) || math.IsNaN(want) {
 			logf("fingerprint-probe: %s=%q is not a positive number of Gbps; portsBelowExpectedSpeed not emitted",
@@ -323,7 +526,7 @@ func minWidth(ps []port) string {
 // ethPorts lists physical Ethernet interfaces: ARPHRD_ETHER, with a backing
 // device. Loopback, bridges, veth pairs and bonds have no device link and are
 // not ports. The bool is false when the directory could not be read at all.
-func ethPorts(sysfs string) ([]port, bool) {
+func ethPorts(sysfs string, cfg linkConfig) ([]port, bool) {
 	base := filepath.Join(sysfs, "class", "net")
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -331,6 +534,9 @@ func ethPorts(sysfs string) ([]port, bool) {
 	}
 	var out []port
 	for _, e := range entries {
+		if cfg.excluded(e.Name()) {
+			continue
+		}
 		dir := filepath.Join(base, e.Name())
 		if readTrim(filepath.Join(dir, "type")) != "1" {
 			continue
@@ -352,7 +558,7 @@ func ethPorts(sysfs string) ([]port, bool) {
 // ibPorts lists InfiniBand ports. RoCE ports (link_layer Ethernet) appear here
 // too and are skipped: the same port is already an interface under class/net,
 // and counting it twice would make every RoCE port two.
-func ibPorts(sysfs string) ([]port, bool) {
+func ibPorts(sysfs string, cfg linkConfig) ([]port, bool) {
 	base := filepath.Join(sysfs, "class", "infiniband")
 	devs, err := os.ReadDir(base)
 	if err != nil {
@@ -360,6 +566,9 @@ func ibPorts(sysfs string) ([]port, bool) {
 	}
 	var out []port
 	for _, d := range devs {
+		if cfg.excluded(d.Name()) {
+			continue
+		}
 		ports, err := os.ReadDir(filepath.Join(base, d.Name(), "ports"))
 		if err != nil {
 			continue
