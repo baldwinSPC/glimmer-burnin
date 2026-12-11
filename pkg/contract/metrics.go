@@ -1449,6 +1449,82 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// host-health's AMD window counters (#664). Each is the change over the
+	// runner's own window, so Sum across windows and ranks, and each is `n/a`
+	// on a part whose driver exposes no such interface (an APU with no ras/
+	// block, a kernel that prints no `de` line, a device with no PCIe link
+	// files) — on SOME hardware only, which is why none of them is
+	// MayBeUnmeasurable; see eccErrors.
+	"amdRasUncorrectedWindow": {
+		Name: "amdRasUncorrectedWindow", Unit: UnitNone,
+		Description:  "count of NEW uncorrectable amdgpu RAS errors during the window, summed over every block of every card (ras/<block>_err_count `ue`). The lifetime total is eccErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdRasDeferredWindow": {
+		Name: "amdRasDeferredWindow", Unit: UnitNone,
+		Description:  "count of NEW deferred amdgpu RAS errors during the window (ras/umc_err_count `de`): poisoned data not yet consumed, which becomes an uncorrectable error when it is",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdBadPagesWindow": {
+		Name: "amdBadPagesWindow", Unit: UnitNone,
+		Description:  "count of VRAM pages amdgpu added to ras/gpu_vram_bad_pages during the window, any flag (reserved, pending or unreservable)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdPcieLinkDegraded": {
+		Name: "amdPcieLinkDegraded", Unit: UnitNone,
+		Description:  "how many amdgpu cards had a PCIe link speed or width below capability (the lower of the card's and its upstream port's max_link_*) at either end of the window",
+		Aggregation:  AggMax,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdRasDeferred": {
+		Name: "amdRasDeferred", Unit: UnitNone,
+		Description:  "lifetime deferred amdgpu RAS errors across every card (`de`), as the driver reports it since load. History, not a window count, so evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdBadPagesTotal": {
+		Name: "amdBadPagesTotal", Unit: UnitNone,
+		Description:  "lifetime count of entries in every card's ras/gpu_vram_bad_pages. History, not a window count, so evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasNonzeroBlocks": {
+		Name: "amdRasNonzeroBlocks", Unit: UnitNone,
+		Description:  "every card and RAS block with a non-zero lifetime count, as \"<pci>/<block> ue:N ce:N de:N\", or \"none\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasWindowBlocks": {
+		Name: "amdRasWindowBlocks", Unit: UnitNone,
+		Description:  "every card and RAS block whose counts rose during the window, as \"<pci>/<block> ue+N ce+N de+N\", or \"none\". A LABEL naming where amdRasUncorrectedWindow and amdRasDeferredWindow came from",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdPcieLinkDegradedCards": {
+		Name: "amdPcieLinkDegradedCards", Unit: UnitNone,
+		Description:  "the cards counted by amdPcieLinkDegraded with their current and capable link, or \"none\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdVbiosVersion": {
+		Name: "amdVbiosVersion", Unit: UnitNone,
+		Description:  "the amdgpu vbios_version string, every distinct value across cards joined by \"|\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdFwVersions": {
+		Name: "amdFwVersions", Unit: UnitNone,
+		Description:  "the amdgpu fw_version/* table as \"<name>:<0xversion>\" pairs, with every distinct value across cards joined by \"|\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"xidSource": {
 		Name: "xidSource", Unit: UnitNone,
 		Description:  "where the Xid scan read from: kmsg|kernlog|none. A label naming the PROVENANCE of xidEvents, and the value that matters most is the one a gate cannot express — \"none\" means the scan did not run, and the counters it would have produced are omitted rather than zeroed, so xidEvents already fails closed on its own",

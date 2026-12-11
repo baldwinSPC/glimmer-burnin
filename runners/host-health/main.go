@@ -132,8 +132,8 @@ const (
 	closingReserveSeconds = 15
 )
 
-// gatedKeys are the counters this runner decides pass/fail on. They are exactly
-// the five the host-health TestKind is defined by (see the alias table in
+// gatedKeys are the counters this runner decides pass/fail on. The first five
+// are the ones the host-health TestKind is defined by (see the alias table in
 // pkg/runner), which is what makes the runner's own exit code agree with the
 // profile thresholds it is written for (each `Equal 0`).
 //
@@ -147,6 +147,12 @@ var gatedKeys = []string{
 	keyRowsRemapped,
 	keyPCIeReplayCount,
 	keyNICLinkDown,
+	// AMD window counters (amdras.go): new uncorrectable or deferred RAS
+	// errors, new retired pages, and a PCIe link below capability.
+	keyAMDRASUncorrectedWindow,
+	keyAMDRASDeferredWindow,
+	keyAMDBadPagesWindow,
+	keyAMDPCIeLinkDegraded,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps
@@ -282,6 +288,7 @@ func run(cfg config, w io.Writer) (code int) {
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
 	amd0 := probeAMD(cfg.sysfsRoot)
+	ras0 := probeAMDRAS(cfg.sysfsRoot)
 
 	// The window that was actually observed, which is not always the one that
 	// was asked for: the runner's own deadline can cut it short, and every
@@ -294,6 +301,7 @@ func run(cfg config, w io.Writer) (code int) {
 	aer1 := probeAER(cfg.sysfsRoot)
 	nic1 := probeNIC(cfg.sysfsRoot)
 	amd1 := probeAMD(cfg.sysfsRoot)
+	ras1 := probeAMDRAS(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
 	klog.collect()
@@ -302,6 +310,7 @@ func run(cfg config, w io.Writer) (code int) {
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
 	emitAMD(out, amd0, amd1)
+	emitAMDRAS(out, ras0, ras1)
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
