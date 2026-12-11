@@ -119,6 +119,9 @@ type Rendezvous struct {
 	NRanks   int32
 	RootHost string
 	RootNode string
+	// CollectiveID names the collective this rank belongs to. It is recorded in
+	// the rank's record for `burnin merge` and never reaches a runner.
+	CollectiveID string
 }
 
 // Roles.

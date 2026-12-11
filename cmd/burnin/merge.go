@@ -37,14 +37,18 @@ const mergeUsage = `burnin merge — fold every rank's record into the collectiv
 USAGE
   burnin merge --results-dir DIR [flags]
 
-  DIR holds every rank's record, as written by ` + "`burnin run --rank i`" + `. Copy
-  each machine's <results-dir>/ranks/rank-NN.json into one directory, or point
-  --results-dir at a shared filesystem every rank wrote to.
+  Each DIR is a rank's results directory, as written by ` + "`burnin run --rank i`" + `,
+  and must verify against its SHA256SUMS. Copy each machine's whole directory
+  (one --results-dir per rank), or point --results-dir at a shared filesystem.
+  Copying only ranks/rank-NN.json leaves nothing to verify: pass --allow-unsealed.
 
 FLAGS
   --results-dir   directory holding ranks/rank-NN.json (repeatable)
   --nranks        how many ranks the collective had. Defaults to what the
                   records themselves claim; pass it to be certain
+  --allow-unsealed  accept directories without SHA256SUMS (hand-copied rank
+                  files). By default every --results-dir must verify as the
+                  rank sealed it
   --out           where to write the merged envelope (default: --results-dir)
   --sink-url      POST the merged envelope here
   --sink-token-file  file holding the bearer token
@@ -68,13 +72,15 @@ EXIT CODES
 // silently drop a rank — which the refusal below would then report as a machine
 // that never ran.
 type rankRecord struct {
-	Rank       int                   `json:"rank"`
-	NRanks     int                   `json:"nranks"`
-	Node       string                `json:"node"`
-	Phase      string                `json:"phase"`
-	StartedAt  time.Time             `json:"startedAt"`
-	FinishedAt time.Time             `json:"finishedAt"`
-	Results    []localrun.TestResult `json:"results"`
+	Rank int `json:"rank"`
+	// CollectiveID is shared by every rank of one collective (`--collective-id`).
+	CollectiveID string                `json:"collectiveId,omitempty"`
+	NRanks       int                   `json:"nranks"`
+	Node         string                `json:"node"`
+	Phase        string                `json:"phase"`
+	StartedAt    time.Time             `json:"startedAt"`
+	FinishedAt   time.Time             `json:"finishedAt"`
+	Results      []localrun.TestResult `json:"results"`
 	// Fingerprint is THIS RANK'S hardware, keyed by its node name — the same
 	// shape the envelope carries.
 	//
@@ -104,10 +110,11 @@ type rankRecord struct {
 }
 
 type mergeFlags struct {
-	dirs   multiFlag
-	nranks int
-	out    string
-	sink   sinkFlags
+	dirs          multiFlag
+	nranks        int
+	allowUnsealed bool
+	out           string
+	sink          sinkFlags
 }
 
 func runMerge(args []string) error {
@@ -118,6 +125,7 @@ func runMerge(args []string) error {
 
 	fs.Var(&f.dirs, "results-dir", "directory holding ranks/rank-NN.json (repeatable)")
 	fs.IntVar(&f.nranks, "nranks", 0, "how many ranks the collective had")
+	fs.BoolVar(&f.allowUnsealed, "allow-unsealed", false, "accept results directories with no SHA256SUMS (hand-copied rank files)")
 	fs.StringVar(&f.out, "out", "", "where to write the merged envelope")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the merged envelope here")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
@@ -130,6 +138,12 @@ func runMerge(args []string) error {
 	if len(f.dirs) == 0 {
 		fs.Usage()
 		return exitWith(exitError, fmt.Errorf("no --results-dir: where are the rank records?"))
+	}
+
+	if !f.allowUnsealed {
+		if err := verifyRankDirs(f.dirs); err != nil {
+			return exitWith(exitError, err)
+		}
 	}
 
 	records, err := loadRankRecords(f.dirs)
@@ -155,7 +169,16 @@ func runMerge(args []string) error {
 	// The fingerprint comes from the RECORDS, never from this machine. A merge
 	// usually runs on a laptop, and probing it would attribute that laptop's
 	// kernel and PCI devices to a collective of accelerator nodes.
-	id, err := NewRunIdentityFor(report.Node, fingerprint)
+	collective, err := collectiveIDOf(records)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	var id *RunIdentity
+	if collective != "" {
+		id, err = NewCollectiveIdentity(report.Node, fingerprint, collective)
+	} else {
+		id, err = NewRunIdentityFor(report.Node, fingerprint)
+	}
 	if err != nil {
 		return exitWith(exitError, err)
 	}
@@ -188,6 +211,50 @@ func runMerge(args []string) error {
 
 	printSummary(report)
 	return exitWith(codeFor(report, requiredPlan(records)), nil)
+}
+
+// verifyRankDirs refuses a results directory whose SHA256SUMS is missing or
+// does not match: a record edited after the rank sealed it is not evidence.
+func verifyRankDirs(dirs []string) error {
+	for _, dir := range dirs {
+		problems, err := verifyDir(dir)
+		if err != nil {
+			return err
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("%s failed seal verification: %s. Merge the directories exactly as the ranks "+
+				"wrote them, or pass --allow-unsealed for hand-copied record files", dir, strings.Join(problems, "; "))
+		}
+	}
+	return nil
+}
+
+// collectiveIDOf returns the one collective id the records share, "" if none
+// carry one (written before ids existed), and refuses a mixture: records that
+// name different collectives, or only some of which name one, are not ranks of
+// the same run.
+func collectiveIDOf(records []rankRecord) (string, error) {
+	ids := map[string][]int{}
+	for _, r := range records {
+		ids[r.CollectiveID] = append(ids[r.CollectiveID], r.Rank)
+	}
+	if len(ids) > 1 {
+		var parts []string
+		for id, ranks := range ids {
+			sort.Ints(ranks)
+			if id == "" {
+				id = "(none)"
+			}
+			parts = append(parts, fmt.Sprintf("ranks %v carry collective id %s", ranks, id))
+		}
+		sort.Strings(parts)
+		return "", fmt.Errorf("the records come from different collectives (%s) — a verdict over them "+
+			"would describe a group that never ran together", strings.Join(parts, "; "))
+	}
+	for id := range ids {
+		return id, nil
+	}
+	return "", nil
 }
 
 // requiredPlan rebuilds just enough plan for codeFor to read which tests decide

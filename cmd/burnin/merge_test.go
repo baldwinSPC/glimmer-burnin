@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -415,5 +416,82 @@ func TestMergeFailsClosedOnAGatedMetricNoRankReported(t *testing.T) {
 	}
 	if rep.Results[0].Phase != api.RunFailed {
 		t.Errorf("phase = %s, want Failed", rep.Results[0].Phase)
+	}
+}
+
+func TestCollectiveIDOfRefusesMixedIDs(t *testing.T) {
+	a, b := rankRec(0, 2, "a"), rankRec(1, 2, "b")
+	a.CollectiveID, b.CollectiveID = "c1", "c2"
+	if _, err := collectiveIDOf([]rankRecord{a, b}); err == nil {
+		t.Fatal("records from different collectives merged")
+	}
+	b.CollectiveID = ""
+	if _, err := collectiveIDOf([]rankRecord{a, b}); err == nil {
+		t.Fatal("a record with no id merged with one that has an id")
+	}
+	b.CollectiveID = "c1"
+	if id, err := collectiveIDOf([]rankRecord{a, b}); err != nil || id != "c1" {
+		t.Fatalf("id = %q, err = %v", id, err)
+	}
+	a.CollectiveID, b.CollectiveID = "", ""
+	if id, err := collectiveIDOf([]rankRecord{a, b}); err != nil || id != "" {
+		t.Fatalf("legacy records: id = %q, err = %v", id, err)
+	}
+}
+
+func TestCollectiveIdentityIsDerivedFromTheID(t *testing.T) {
+	one, _ := NewCollectiveIdentity("n", nil, "c1")
+	again, _ := NewCollectiveIdentity("n", nil, "c1")
+	other, _ := NewCollectiveIdentity("n", nil, "c2")
+	if one.run.UID != again.run.UID {
+		t.Errorf("same collective, different run UIDs: %s vs %s", one.run.UID, again.run.UID)
+	}
+	if one.run.UID == other.run.UID {
+		t.Error("different collectives share a run UID")
+	}
+}
+
+func writeSealedRank(t *testing.T, rank int, tamper bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	rec := rankRec(rank, 2, "n")
+	if err := writeJSON(filepath.Join(dir, "ranks", rankRecordName(rank)), rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := sealDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if tamper {
+		p := filepath.Join(dir, "ranks", rankRecordName(rank))
+		b, _ := os.ReadFile(p)
+		if err := os.WriteFile(p, append(b, ' '), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestMergeVerifiesEachRanksSeal(t *testing.T) {
+	good := writeSealedRank(t, 0, false)
+	if err := verifyRankDirs([]string{good}); err != nil {
+		t.Fatalf("a sealed directory was refused: %v", err)
+	}
+	if err := verifyRankDirs([]string{good, writeSealedRank(t, 1, true)}); err == nil {
+		t.Error("a directory edited after sealing was accepted")
+	}
+	unsealed := t.TempDir()
+	if err := writeJSON(filepath.Join(unsealed, "ranks", "rank-01.json"), rankRec(1, 2, "n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRankDirs([]string{unsealed}); err == nil {
+		t.Error("an unsealed directory was accepted")
+	}
+}
+
+func TestRunMergeRefusesATamperedRankUnlessUnsealedIsAllowed(t *testing.T) {
+	d0, d1 := writeSealedRank(t, 0, false), writeSealedRank(t, 1, true)
+	err := runMerge([]string{"--results-dir", d0, "--results-dir", d1, "--out", t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "seal") {
+		t.Fatalf("err = %v, want a seal refusal", err)
 	}
 }
