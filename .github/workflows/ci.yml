@@ -124,11 +124,7 @@ jobs:
           BURNIN_CXX_SANITIZE: "1"
         run: go test ./runners -run TestCxxUnitTests -count=1 -v
 
-      # Advisory until it has had a clean run on main: the check set in
-      # .clang-tidy was written without a local clang-tidy to baseline it. Drop
-      # continue-on-error once this is green.
       - name: clang-tidy (host-only C++)
-        continue-on-error: true
         run: |
           sudo apt-get install -y --no-install-recommends clang-tidy
           find runners -name '*_test.cc' -print0 | while IFS= read -r -d '' f; do
