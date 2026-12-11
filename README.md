@@ -164,6 +164,10 @@ A new accelerator or NIC ships a **runner image**, not a controller change — t
 vendor-neutral; vendor specifics live in images, kept behind a single seam rather
 than scattered through the reconciler.
 
+**Intel is parked.** No Intel GPU runner is supported: the `xpu-diag` source stays
+in tree but is unverified, unpublished and has no default image. Intel nodes get
+the vendor-neutral kinds only. See [docs/vendors/intel.md](docs/vendors/intel.md).
+
 ### Host architecture is not GPU architecture
 
 Two independent axes, and conflating them is how an operator ends up unusable on
