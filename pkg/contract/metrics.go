@@ -574,6 +574,19 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"pcieLinkWidthDeficit": {
+		Name: "pcieLinkWidthDeficit", Unit: UnitNone,
+		Description:  "lanes by which the host link is narrower than the maximum width the device itself reports, worst device on the node. Zero is a link trained to its maximum; a card that trained x8 in an x16 slot reads 8 while every compute test still passes. A count, so Equal 0 is exact. n/a where the platform exposes no link (gate it RequiredIfMeasurable); omitted where it could not be read",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkGenDeficit": {
+		Name: "pcieLinkGenDeficit", Unit: UnitNone,
+		Description:  "generations (or, for a sysfs reading, GT/s) by which the host link runs below the device's reported maximum, worst device. Evidence rather than acceptance: PCIe power management retrains an IDLE link to a lower generation, so a passive read on a healthy idle node is routinely non-zero, and a gate on it fails healthy hardware. Useful when read under load",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"sustainedClockPct": {
 		Name: "sustainedClockPct", Unit: UnitPercent,
 		Description:  "achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz",
@@ -1769,6 +1782,95 @@ var registry = map[string]Metric{
 	"nodeReady": {
 		Name: "nodeReady", Unit: UnitNone,
 		Description:  "the runner's own verdict echoed as true|false, so a stored result carries it next to the evidence. It is a restatement of the exit code, not an independent measurement, and gating on it would ask a threshold to re-derive a decision the operator already has — as a word, which compares as a float64 and fails closed on both of its values",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// host-health's AMD counters (#664). The window counters are the change
+	// over the runner's own window, so Sum across windows and ranks, and each
+	// is `n/a` on a part whose driver exposes no such interface (an APU with
+	// no ras/ block, a kernel that prints no `de` line) — on SOME hardware
+	// only, which is why none of them is MayBeUnmeasurable; see eccErrors.
+	"amdRasUncorrectedWindow": {
+		Name: "amdRasUncorrectedWindow", Unit: UnitNone,
+		Description:  "count of NEW uncorrectable amdgpu RAS errors during the window, summed over every block of every card (ras/<block>_err_count `ue`). The lifetime total is eccErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdRasDeferredWindow": {
+		Name: "amdRasDeferredWindow", Unit: UnitNone,
+		Description:  "count of NEW deferred amdgpu RAS errors during the window (ras/umc_err_count `de`): poisoned data not yet consumed, which becomes an uncorrectable error when it is",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdBadPagesWindow": {
+		Name: "amdBadPagesWindow", Unit: UnitNone,
+		Description:  "count of VRAM pages amdgpu added to ras/gpu_vram_bad_pages during the window, any flag (reserved, pending or unreservable)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+
+	"amdBadPagesOverThreshold": {
+		Name: "amdBadPagesOverThreshold", Unit: UnitNone,
+		Description:  "how many amdgpu cards have retired at least the bad-page (RMA) threshold's worth of VRAM pages. The threshold is BURNIN_AMD_BAD_PAGE_THRESHOLD, else the amdgpu.bad_page_threshold module parameter where sysfs can reproduce it (a positive value, or -2: 1 page per 100 MiB of VRAM); with neither it is n/a, never a pass",
+		Aggregation:  AggMax,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdBadPageThreshold": {
+		Name: "amdBadPageThreshold", Unit: UnitNone,
+		Description:  "the bad-page threshold amdBadPagesOverThreshold compared against, lowest across cards. Configuration, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdBadPageThresholdSource": {
+		Name: "amdBadPageThresholdSource", Unit: UnitNone,
+		Description:  "where the bad-page threshold came from: env, module-param, either with \"formula\", \"none\", or the invalid environment value that left the gate omitted. A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdPcieLinkBelowMax": {
+		Name: "amdPcieLinkBelowMax", Unit: UnitNone,
+		Description:  "the amdgpu cards whose link width or speed is below the device's own maximum, as \"<pci> x8<x16 16GT/s<32GT/s\", or \"none\". A LABEL; the gate is pcieLinkWidthDeficit",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasDeferred": {
+		Name: "amdRasDeferred", Unit: UnitNone,
+		Description:  "lifetime deferred amdgpu RAS errors across every card (`de`), as the driver reports it since load. History, not a window count, so evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdBadPagesTotal": {
+		Name: "amdBadPagesTotal", Unit: UnitNone,
+		Description:  "lifetime count of entries in every card's ras/gpu_vram_bad_pages. History, not a window count, so evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasNonzeroBlocks": {
+		Name: "amdRasNonzeroBlocks", Unit: UnitNone,
+		Description:  "every card and RAS block with a non-zero lifetime count, as \"<pci>/<block> ue:N ce:N de:N\", or \"none\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasWindowBlocks": {
+		Name: "amdRasWindowBlocks", Unit: UnitNone,
+		Description:  "every card and RAS block whose counts rose during the window, as \"<pci>/<block> ue+N ce+N de+N\", or \"none\". A LABEL naming where amdRasUncorrectedWindow and amdRasDeferredWindow came from",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	"amdVbiosVersion": {
+		Name: "amdVbiosVersion", Unit: UnitNone,
+		Description:  "the amdgpu vbios_version string, every distinct value across cards joined by \"|\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdFwVersions": {
+		Name: "amdFwVersions", Unit: UnitNone,
+		Description:  "the amdgpu fw_version/* table as \"<name>:<0xversion>\" pairs, with every distinct value across cards joined by \"|\". A LABEL",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
