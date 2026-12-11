@@ -25,6 +25,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -84,6 +85,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName string
 	var enableLeaderElection bool
+	var sinkPolicy sink.TransportPolicy
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&clusterName, "cluster-name", "",
@@ -92,6 +94,14 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	// Both default off, and neither can be turned on from a BurnInSink: a sink
+	// author may ASK for plain HTTP or certificate skipping, only whoever
+	// installs the operator can GRANT it. A credential over plain HTTP is
+	// refused regardless.
+	flag.BoolVar(&sinkPolicy.AllowPlainHTTP, "sink-allow-plain-http", false,
+		"Allow Webhook sinks with an http:// URL. Never with a token or userinfo, which are refused over plain HTTP regardless.")
+	flag.BoolVar(&sinkPolicy.AllowInsecureSkipVerify, "sink-allow-insecure-skip-verify", false,
+		"Honour insecureSkipVerify on Webhook sinks. Without it such a sink is refused rather than silently verified.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -122,6 +132,15 @@ func main() {
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		// Sink delivery runs on the outbox's own workers, never inside a
+		// reconcile: a slow webhook must not delay a pod kill or a cordon
+		// release on any run. SetupWithManager starts it with the manager.
+		Outbox: &controller.DeliveryOutbox{
+			Client: mgr.GetClient(),
+			Policy: sinkPolicy,
+			Log:    ctrl.Log.WithName("sink-outbox"),
+		},
+		SinkPolicy: sinkPolicy,
 		// The same namespace the NodeFingerprint controller writes to, so a run
 		// can read a node's accelerator vendor and pick that vendor's runner
 		// image. Empty (no downward API) simply means the vendor is never read.

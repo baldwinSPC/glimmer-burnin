@@ -20,7 +20,7 @@ func TestBuildPrometheusSinkIsUsable(t *testing.T) {
 		Spec:       burninv1alpha1.BurnInSinkSpec{Type: burninv1alpha1.SinkPrometheus},
 	}
 
-	d, err := Build(context.Background(), newFakeClient(), s, time.Second)
+	d, err := Build(context.Background(), newFakeClient(), s, time.Second, TransportPolicy{})
 	if err != nil {
 		t.Fatalf("Build on a Prometheus sink = %v, want a Deliverer", err)
 	}

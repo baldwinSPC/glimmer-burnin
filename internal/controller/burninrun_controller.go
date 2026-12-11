@@ -19,10 +19,14 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
@@ -130,6 +134,18 @@ type BurnInRunReconciler struct {
 	// SetStuck raises or clears burnin_run_stuck for a run. Nil uses the
 	// package-level exporter.
 	SetStuck func(namespace, name string, stuck bool)
+
+	// Outbox, when set, takes sink delivery off the reconcile path: reconcile
+	// Submits envelopes and the outbox's own workers do the network I/O with
+	// per-delivery backoff (see DeliveryOutbox). Nil delivers inline, bounded
+	// by deliveryTimeout — what unit tests get, and what the operator did
+	// before the outbox existed.
+	Outbox *DeliveryOutbox
+
+	// SinkPolicy is the operator's transport policy for webhook sinks on the
+	// inline path. The Outbox carries its own copy; main wires both from the
+	// same flags.
+	SinkPolicy sink.TransportPolicy
 
 	// Recorder emits the StatusWriteFailing Event and the Event for a terminal
 	// delivery that was given up on. Nil is tolerated: the metric, the
@@ -2837,12 +2853,33 @@ func isTerminal(p burninv1alpha1.RunPhase) bool {
 
 // SetupWithManager wires the reconciler to BurnInRun events and to the pods
 // it owns, so a test pod terminating re-triggers the run's reconcile.
+//
+// With an Outbox, the outbox is also added to the manager (its workers run for
+// as long as the manager does) and wired to wake a run whose terminal delivery
+// settled, so the run clears its pending marker at once rather than on its next
+// timed retry.
 func (r *BurnInRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&burninv1alpha1.BurnInRun{}).
 		Owns(&corev1.Pod{}).
-		Named("burninrun").
-		Complete(r)
+		Named("burninrun")
+	if r.Outbox != nil {
+		if err := mgr.Add(r.Outbox); err != nil {
+			return err
+		}
+		wake := make(chan event.GenericEvent, 1024)
+		r.Outbox.Wake = func(nn types.NamespacedName) {
+			run := &burninv1alpha1.BurnInRun{ObjectMeta: metav1.ObjectMeta{Namespace: nn.Namespace, Name: nn.Name}}
+			select {
+			case wake <- event.GenericEvent{Object: run}:
+			default:
+				// Full: the run's own terminalDeliveryRetryInterval requeue
+				// still comes round. Never block a delivery worker on it.
+			}
+		}
+		b = b.WatchesRawSource(source.Channel(wake, &handler.EnqueueRequestForObject{}))
+	}
+	return b.Complete(r)
 }
 
 // maxPodDetail bounds the kubelet message this operator copies into a

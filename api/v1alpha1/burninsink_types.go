@@ -38,11 +38,17 @@ type BurnInSinkSpec struct {
 // WebhookSink POSTs the result document to URL. Auth is a bearer token read from
 // a Secret so no credential is stored on the CR.
 type WebhookSink struct {
+	// URL must be https:// unless the operator runs with --sink-allow-plain-http,
+	// and a URL carrying a credential (a token, or userinfo) is refused over
+	// plain HTTP regardless. Only its scheme and host ever appear in status,
+	// Events or logs.
 	// +kubebuilder:validation:Required
 	URL string `json:"url"`
 	// TokenSecretRef references a Secret key holding a bearer token (optional).
 	TokenSecretRef *corev1.SecretKeySelector `json:"tokenSecretRef,omitempty"`
-	// InsecureSkipVerify disables TLS verification (dev only).
+	// InsecureSkipVerify disables TLS verification (dev only). It is honoured
+	// only when the operator runs with --sink-allow-insecure-skip-verify;
+	// otherwise the sink is refused rather than silently verified.
 	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
 }
 

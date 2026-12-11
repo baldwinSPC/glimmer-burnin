@@ -112,7 +112,7 @@ func TestBuildWebhookResolvesToken(t *testing.T) {
 		},
 	}
 
-	d, err := Build(context.Background(), c, s, time.Second)
+	d, err := Build(context.Background(), c, s, time.Second, TransportPolicy{})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestBuildRejectsMisconfiguredSinks(t *testing.T) {
 		},
 	}
 	for what, s := range cases {
-		_, err := Build(context.Background(), c, s, time.Second)
+		_, err := Build(context.Background(), c, s, time.Second, TransportPolicy{})
 		if err == nil {
 			t.Errorf("%s: Build = nil, want an error", what)
 			continue
