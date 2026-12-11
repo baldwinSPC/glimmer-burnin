@@ -44,7 +44,7 @@ func captureLLDP(ifaces []string, timeout time.Duration) (map[string]lldpNeighbo
 		}
 		if err := syscall.Bind(fd, &syscall.SockaddrLinklayer{Protocol: htons(etherTypeLLDP), Ifindex: ifc.Index}); err != nil {
 			logf("fingerprint-probe: LLDP: bind %s: %v", name, err)
-			syscall.Close(fd)
+			_ = syscall.Close(fd) // the error being returned is the one that matters
 			continue
 		}
 		tv := syscall.NsecToTimeval(int64(time.Second))
@@ -52,7 +52,7 @@ func captureLLDP(ifaces []string, timeout time.Duration) (map[string]lldpNeighbo
 		wg.Add(1)
 		go func(name string, fd int) {
 			defer wg.Done()
-			defer syscall.Close(fd)
+			defer func() { _ = syscall.Close(fd) }() // a read-only socket
 			buf := make([]byte, 2048)
 			for time.Now().Before(deadline) {
 				n, _, err := syscall.Recvfrom(fd, buf, 0)

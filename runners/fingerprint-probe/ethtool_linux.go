@@ -53,7 +53,7 @@ func withSocket(f func(fd int) error) error {
 	if err != nil {
 		return err
 	}
-	defer syscall.Close(fd)
+	defer func() { _ = syscall.Close(fd) }() // an ioctl socket; nothing was written
 	return f(fd)
 }
 
@@ -167,7 +167,7 @@ func readDrvinfo(ifname string) (driver, firmware string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	defer syscall.Close(fd)
+	defer func() { _ = syscall.Close(fd) }() // an ioctl socket; nothing was written
 
 	info := &ethtoolDrvinfo{cmd: ethtoolGDrvinfo}
 	req := &ifreq{data: unsafe.Pointer(info)}

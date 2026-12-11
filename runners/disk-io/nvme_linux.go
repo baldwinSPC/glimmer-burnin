@@ -56,7 +56,7 @@ func readSmartLog(devPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // an ioctl handle; nothing was written
 
 	buf := make([]byte, smartLogLen)
 	cmd := nvmeAdminCmd{

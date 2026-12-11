@@ -15,7 +15,7 @@ func devlinkExchange(req []byte, dump bool) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: socket: %v", errNetlinkRefused, err)
 	}
-	defer syscall.Close(fd)
+	defer func() { _ = syscall.Close(fd) }() // a read-only socket
 	if err := syscall.Bind(fd, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
 		return nil, fmt.Errorf("%w: bind: %v", errNetlinkRefused, err)
 	}
