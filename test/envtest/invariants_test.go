@@ -19,6 +19,10 @@ import (
 //	A POD MAY ONLY BE DESTROYED ONCE THE STATUS JUSTIFYING ITS DESTRUCTION IS
 //	READABLE FROM THE APISERVER.
 //
+// For a terminating run, "the status" is the durable decision to stop — the
+// burnin.glimmer.ai/terminating annotation, written before the kill — rather
+// than the terminal phase itself (issue #631). See justifiesDestroying.
+//
 // The bug it comes from: on a resourceVersion conflict the terminal status was
 // discarded, the run believed it was still Running, and re-harvested the pod it
 // had already killed — recording exit 137 against healthy hardware. Every part
@@ -323,6 +327,14 @@ func TestATerminalRunNeverGoesBackToRunning(t *testing.T) {
 // would be unsatisfiable on any retryable timeout, which is most of them.
 func justifiesDestroying(run *burninv1alpha1.BurnInRun, pod *corev1.Pod) bool {
 	if isTerminalPhase(run.Status.Phase) {
+		return true
+	}
+	// The run has durably DECIDED its terminal phase (issue #631). A run carrying
+	// this mark never executes again, so nothing it kills can be read back as
+	// evidence — which is the whole of what this invariant protects — and it
+	// kills before the status write precisely so that a status write that keeps
+	// failing cannot hold the hardware.
+	if run.Annotations["burnin.glimmer.ai/terminating"] != "" {
 		return true
 	}
 	res := resultFor(run, pod.Labels["burnin.glimmer.ai/test"], pod.Labels["burnin.glimmer.ai/node"])

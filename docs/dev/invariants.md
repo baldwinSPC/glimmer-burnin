@@ -366,6 +366,25 @@ starts; the client is part of an already-committed unit and is not re-checked, o
 a lowered cap would strand a running server against a peer that never arrives.
 The arithmetic that implies for a long run is in [docs/soaks.md](../soaks.md).
 
+**A rack limit is counted across every run, and only ever tightened.** Per-rack
+node and power limits (`--max-concurrent-nodes-per-rack`,
+`--rack-power-budget-watts`, `spec.racks`) count every node any burn-in holds in
+the rack, read uncached, because a rack is a circuit and one run's compliance says
+nothing about its neighbour's. Where the operator and the run both set a limit the
+lower wins: the flag is the facility's number and a run may only be more careful.
+An unknown node draw fails closed. The gate sits beside the cap on the single path
+that adds load, and a unit that could never fit is refused at start rather than
+left waiting. The rack ramp (`--rack-ramp-nodes`/`--rack-ramp-interval`,
+`spec.racks.rampNodesPer`/`rampIntervalSeconds`) is the same rule in time: every
+run's nodes brought to load within the interval count, from the `loaded-since`
+stamp written with the cordon owner, and the more careful side wins. See
+[docs/concepts.md](../concepts.md#per-rack-limits). Scale-up domains, rails and
+feeds are node labels and annotations the operator reads and never invents
+(the one exception, the domain label derived from the accelerator's own
+discovery label, is written only where none is set); a Rack- or Group-scope run
+that takes part of a scale-up domain is refused at start, from membership read
+uncached.
+
 **What the run found is captured once, at start, and never re-derived.** Because
 a node is cordoned and released per wave, "was this node already cordoned when I
 got here?" would otherwise be re-asked several times per run and answered from
@@ -420,11 +439,32 @@ killed*, harvested the SIGKILL, and recorded the hardware as
 `Error: runner terminated abnormally (exit 137)` — the operator condemning a
 healthy node for its own act, thirty seconds into a hundred-second soak.
 
-With the write first, a lost race costs one wasted reconcile pass and nothing
-else, because nothing has been destroyed. The finalizer comes off last, as the
-standing record that the run still owes the cluster something — a cordon to give
-back and a pod to stop — and `reconcileTerminal` sweeps anything left, so the
-cleanup stays level-based rather than depending on one call succeeding.
+The first fix wrote the terminal status before killing anything. That traded
+one failure for another (#631): a status write that kept failing — an object
+grown past what the apiserver will store, a webhook refusing it — returned before
+the pods or cordons were touched, and the run held its nodes, on the deadline
+path too, until somebody deleted it.
+
+So for a terminating run the record that justifies the kill is the run's durable
+**decision** to stop: `terminate` first writes the
+`burnin.glimmer.ai/terminating` annotation (the decided phase), a small metadata
+write; then kills the live pods; then, only if that succeeded, releases the
+cordons; and only then writes the terminal status. A run carrying that
+annotation never executes again — `step` goes straight back to the terminal
+decision, which reads only durable results — so nothing it killed can be read
+back as evidence, which is the whole of what #84 needs. A lost race on the
+annotation costs one wasted pass and nothing else. A terminal status write that
+keeps failing raises `burnin_run_stuck` for the run and a Warning Event
+`StatusWriteFailing` on it, while its pods and cordons
+are released regardless. The finalizer comes off last, as the standing record
+that the run still owes the cluster something — a cordon to give back and a pod
+to stop — and `reconcileTerminal` sweeps anything left, so the cleanup stays
+level-based rather than depending on one call succeeding.
+
+Every other kill — an overdue pod, a rendezvous timeout — still waits for the
+status recording that attempt's Error, on every arm of `step` that writes a
+pass, including the one taken while other targets are still running or pending
+(#616).
 
 It is now **asserted rather than argued**:
 `test/envtest/invariants_test.go` →
@@ -432,13 +472,28 @@ It is now **asserted rather than argued**:
 against a real apiserver and makes the terminal status write lose a *real*
 `resourceVersion` race — the competing write is performed and the apiserver
 returns the 409 — then checks, at every pod deletion, that the run's durable
-status already justified it. Reproducing that needs a real apiserver, which is
-why the assertion did not exist while the only harness was controller-runtime's
-fake client. The condition it depends on is the shipped Deployment's own shape:
+status — a terminal phase, a finished attempt, or the terminating annotation —
+already justified it. Reproducing that needs a real apiserver, which is why the
+assertion did not exist while the only harness was controller-runtime's fake
+client. The condition it depends on is the shipped Deployment's own shape:
 `replicas: 1` under the default RollingUpdate has `maxSurge` 1, so an apply
 starts the second manager before the first is gone.
 
 Read that test before reordering any write in `terminate` or `reconcileTerminal`.
+
+**The justifying record stays in the run (#630).** A large run's per-execution
+detail lives in `BurnInResult` objects the run owns, because one status holding
+it all passes the apiserver's object limit. The rule above does not move with
+it. Every settled execution's phase is in the run's own `status.settled`, and
+every in-flight execution is in `status.results` in full, so everything that
+justifies a kill, a release or a verdict is still read from one object, and no
+decision depends on a write that spans two. A record is written *before* the
+status write that settles its execution, so status never refers to detail that
+does not exist. If a record is missing or disagrees when the verdict is
+rendered, the execution is unknown, and unknown is never a pass: a `Passed`
+execution whose detail cannot be shown settles `Error`.
+`internal/controller/results.go` holds the split, and
+`test/envtest/results_test.go` asserts it against a real apiserver.
 
 ---
 

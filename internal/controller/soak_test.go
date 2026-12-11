@@ -315,14 +315,16 @@ func TestSoak_TheAggregateStillFailsClosed(t *testing.T) {
 // ─── Acceptance: a lost segment costs one segment ─────────────────────────────
 
 // A soak whose segment pod is deleted mid-run loses that segment and no more.
-// The operator relaunches the same segment, the aggregate is untouched by the
-// interruption, and the run reaches a verdict.
+// The operator records the interruption as an Error (issue #617: it used to
+// re-create the same pod under the same attempt with no record at all), spends
+// one retry on it, relaunches the same segment under the next attempt, and the
+// aggregate is untouched by the interruption.
 func TestSoak_ADeletedSegmentPodCostsOneSegmentAndNoMore(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"),
 		soakTest("soak", 2700, 900),
 		profile("acceptance", nil, false, testRef("soak")),
-		newRun("run1", "acceptance", "spark-a"),
+		withRetryLimit(newRun("run1", "acceptance", "spark-a"), 1),
 	)
 
 	h.burnSegment("run1", 1, 0, cleanSegment())
@@ -334,6 +336,7 @@ func TestSoak_ADeletedSegmentPodCostsOneSegmentAndNoMore(t *testing.T) {
 	if err := h.c.Delete(context.Background(), pod); err != nil {
 		t.Fatalf("delete segment pod: %v", err)
 	}
+	h.reconcile("run1")
 
 	res := soakResult(t, h.run("run1"))
 	if res.SegmentsCompleted != 1 {
@@ -342,10 +345,17 @@ func TestSoak_ADeletedSegmentPodCostsOneSegmentAndNoMore(t *testing.T) {
 	if got := res.AggregatedMetrics["elapsedS"]; got != "900" {
 		t.Fatalf("aggregate elapsedS = %q, want the one segment that finished", got)
 	}
+	if res.ErrorRetries != 1 {
+		t.Errorf("errorRetries = %d, want 1: an interrupted segment is an Error and spends the retry budget", res.ErrorRetries)
+	}
+	last := res.Attempts[len(res.Attempts)-1]
+	if last.Attempt != 2 || last.Phase != burninv1alpha1.RunError || !strings.Contains(last.Message, "PodVanished") {
+		t.Errorf("attempt 2 = %d/%s %q, want Error naming PodVanished", last.Attempt, last.Phase, last.Message)
+	}
 
-	// The operator relaunches segment 2 and the soak carries on from there.
-	h.burnSegment("run1", 2, 0, cleanSegment())
+	// The operator relaunches segment 2 as attempt 3 and the soak carries on.
 	h.burnSegment("run1", 3, 0, cleanSegment())
+	h.burnSegment("run1", 4, 0, cleanSegment())
 	h.reconcileUntilSettled("run1")
 
 	run := h.run("run1")

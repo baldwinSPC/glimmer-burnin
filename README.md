@@ -100,11 +100,16 @@ full-power soaks on one machine, and each believes it is compliant.
 So a run whose targets overlap an already-active run is **refused at start**: a
 terminal `Error` (no hardware was judged — never a `Failed`), an `Admitted=False`
 condition with reason `TargetsBusy`, and a message naming the run that holds the
-node. Nothing is queued — a burn-in is scheduled maintenance, and silently
-waiting behind another run makes its duration unpredictable. Re-create the run
-when the first finishes, or set **`spec.force: true`** to accept the contention
-deliberately; a forced run records `Admitted=True` with reason `AdmittedByForce`,
-so a verdict measured under contention stays identifiable as one.
+node. By default nothing is queued — a burn-in is scheduled maintenance, and
+silently waiting behind another run makes its duration unpredictable. Re-create
+the run when the first finishes, set **`spec.admission: Queue`** to wait
+visibly (`Admitted=False`, reason `Queued`, `status.queuePosition`, bounded by
+`spec.startingDeadlineSeconds`; scheduled runs queue by default), or set
+**`spec.force: true`** to accept the contention deliberately; a forced run
+records `Admitted=True` with reason `AdmittedByForce`, so a verdict measured
+under contention stays identifiable as one. Per-rack node and power limits,
+counted across every run, are described in
+[concepts](docs/concepts.md#per-rack-limits).
 
 A cordon stamp naming a `BurnInRun` that no longer exists is **reaped** from the
 node side, restoring the schedulability the stamp records. The check is an
@@ -214,7 +219,7 @@ The GPU axis is per runner and is documented in each runner's README:
 |---|---|
 | [`docs/quickstart.md`](docs/quickstart.md) | first run: a no-GPU `kind` walkthrough, then one GPU node |
 | [`docs/design/`](docs/design/README.md) | the design in one read: CRDs, plan pinning, the verdict model, the runner contract, sinks, soaks |
-| [`docs/concepts.md`](docs/concepts.md) | the CRDs, the three scopes, and how a run actually proceeds |
+| [`docs/concepts.md`](docs/concepts.md) | the CRDs, the scopes, and how a run actually proceeds |
 | [`docs/runner-contract.md`](docs/runner-contract.md) | **the extension point** — exit codes, metrics, the `BURNIN_*` environment, host access |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
 | [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
@@ -224,6 +229,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
 | [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled |
+| [`docs/api-versioning.md`](docs/api-versioning.md) | the API versions, what each promises, conversion, the storage version, and how a version is retired |
 | [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed in every release, newest first |
 | [`docs/compatibility.md`](docs/compatibility.md) | operator version against Kubernetes tested in CI, CRD version and runner image tags |

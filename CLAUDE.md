@@ -130,9 +130,23 @@ auth bypass in `crypto/x509` that `internal/sink`'s webhook TLS path reaches,
 purely because the toolchain was stale. Bump `toolchain` freely; bump `go` only
 with a reason.
 
-After changing anything in `api/v1alpha1`, run `make generate manifests` and
+After changing anything in `api/v1alpha1` or `api/v1beta1`, run `make generate
+manifests`, copy `config/crd/*` into `deploy/charts/glimmer-burnin/crds/`, and
 **commit the results** (`zz_generated.deepcopy.go`, `config/crd/*`,
-`config/rbac/*`). CI checks for drift.
+`config/rbac/*`, the chart copies). CI checks for drift.
+
+**Both API versions have ONE schema, and that is enforced.** Every type below
+the root kinds in `api/v1beta1` is an alias of its `v1alpha1` type, so a field
+change is made once, in `api/v1alpha1`. The apiserver converts with strategy
+None (no webhook, because the chart promises none), which PRUNES any field the
+target version lacks, so the two versions must never differ:
+`api/v1beta1/schema_test.go` compares them in the generated CRDs, and
+`conversion_test.go` round-trips every kind. A change that needs them to differ
+(remove, rename, retype) is a new version plus a conversion decision, not an
+edit; `docs/api-versioning.md` says what that decision must cover. `v1alpha1`
+stays the storage version until the flip that page describes, and the root
+kind markers in `api/v1beta1/types.go` must mirror `v1alpha1`'s (with
+`+kubebuilder:storageversion` only on `v1alpha1`).
 
 CI (`.github/workflows/ci.yml`) runs build, vet, gofmt, test, the
 standalone-import guard, the CRD drift check, and the supply-chain job (licence
@@ -230,7 +244,10 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
-                     BurnInSchedule, BurnInSink, NodeFingerprint
+                     BurnInSchedule, BurnInSink, NodeFingerprint,
+                     BurnInResult
+api/v1beta1/         the same kinds at v1beta1: root types only, every other
+                     type an alias of v1alpha1's (docs/api-versioning.md)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      pods, Pair + Group rendezvous, segmented soaks, delivery),
                      BurnInSchedule, NodeFingerprint
@@ -689,6 +706,27 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
+- **A rack limit is counted across EVERY run, and only ever tightened.** The
+  per-rack node and power limits (`--max-concurrent-nodes-per-rack`,
+  `--rack-power-budget-watts`, `spec.racks`; `internal/controller/racks.go`)
+  count every node carrying any burn-in's cordon stamp in the rack, read
+  UNCACHED, because a rack is a circuit and one run's compliance says nothing
+  about its neighbour's. Where operator and run both set a limit the LOWER
+  wins — never let a run loosen the facility's number. An unknown node draw
+  fails closed. The rack gate sits in `wave.admits` beside the cap, the one
+  path that adds load; a Pair or Group that could never fit is refused at start.
+  The rack ramp (`--rack-ramp-*`, `spec.racks.ramp*`) counts nodes brought to
+  load within the interval from each held node's `loaded-since` stamp, written
+  in the same update as the cordon owner and removed with it; the more careful
+  side wins. A Rack-scope rack verdict (`status.rackVerdicts`) is derived from
+  the trays' results and must never pass what a tray did not; so are the
+  per-domain, per-rail and per-feed roll-ups (`status.topologyVerdicts`).
+  Scale-up domain (label), rails and feeds (annotations) have one
+  `burnin.glimmer.ai/` key each (`api/v1alpha1/topology.go`); a Rack or Group
+  run that takes part of a domain is refused at start, and `scaleUpDomain:
+  Same` fails closed on a target with no domain label.
+  Queueing (`spec.admission: Queue`) is admissionOrder applied to contending
+  runs, not a stored queue — keep it that way, so a restart has nothing to lose.
 - **A Node verdict describes EVERY accelerator on the node, gated on the
   WORST; a single-device measurement on a multi-device node is a bug.** Every
   CUDA/HIP runner used to take device 0, and every sample requested one GPU,
@@ -795,8 +833,13 @@ disagree about the same hardware. One brain, two dispatchers.
   that knows it was taken.
 - **A pod may only be destroyed once the status justifying its destruction is
   readable from the apiserver.** The rule and its consequence in `terminate` are
-  documented at that function; what matters here is that it is now ASSERTED
-  rather than argued. `test/envtest/invariants_test.go` runs the scenario
+  documented at that function. For a terminating run the justifying record is
+  the durable `burnin.glimmer.ai/terminating` annotation, written BEFORE the
+  kill and the cordon release and before the terminal status (#631), and a run
+  carrying it never executes again, so its own kills cannot be harvested (#84).
+  Every other kill waits for the status recording that attempt's Error, on
+  every arm of `step` that writes a pass (#616). What matters here is that it
+  is now ASSERTED rather than argued. `test/envtest/invariants_test.go` runs the scenario
   against a real apiserver and makes the terminal status write lose a REAL
   resourceVersion race — the competing write is performed and the apiserver
   returns the 409 — then checks, at every pod deletion, that the run's durable

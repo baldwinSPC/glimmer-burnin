@@ -214,6 +214,7 @@ const (
 )
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=nfp,categories=burnin
 // +kubebuilder:printcolumn:name="Node",type=string,JSONPath=`.spec.nodeName`

@@ -80,7 +80,11 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objs...).
+		WithIndex(&corev1.Pod{}, drainPodNodeField, podNodeNameIndex).
 		WithStatusSubresource(&burninv1alpha1.BurnInRun{}, &burninv1alpha1.BurnInSink{}).
+		// The manager registers it only with --admission-index; registering it
+		// always here costs nothing and lets any test turn that path on.
+		WithIndex(&burninv1alpha1.BurnInRun{}, indexRunHeldNode, runHeldNodeKeys).
 		Build()
 
 	h := &harness{
@@ -394,6 +398,9 @@ func (h *harness) assertNoStrandedCordons() {
 		}
 		if _, ok := n.Annotations[burninv1alpha1.AnnotationPriorUnschedulable]; ok {
 			h.t.Errorf("node %s still carries the prior-unschedulable record", n.Name)
+		}
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationLoadedSince]; ok {
+			h.t.Errorf("node %s still carries the rack ramp's loaded-since stamp", n.Name)
 		}
 		// The heat declaration comes off with the cordon, in the same update. A
 		// node back in the scheduler still declaring heat is one whose thermal
@@ -1175,8 +1182,9 @@ func TestRun_DeliversToConfigMapSink(t *testing.T) {
 	}
 }
 
-// A broken sink must not block the verdict: delivery is best-effort per
-// transition and the run still terminates.
+// A permanently broken sink must not block the verdict, and must not be
+// retried forever either: the give-up is recorded on the run and the pending
+// marker is cleared so TTL and cleanup proceed.
 func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	badSink := &burninv1alpha1.BurnInSink{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "bad"},
@@ -1205,11 +1213,14 @@ func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	if got := h.run("run1").Status.Phase; got != burninv1alpha1.RunPassed {
 		t.Fatalf("phase = %q, want Passed despite the broken sink", got)
 	}
-	if res.RequeueAfter != terminalDeliveryRetryInterval {
-		t.Errorf("RequeueAfter = %v, want the terminal-delivery retry interval", res.RequeueAfter)
+	if res.RequeueAfter == terminalDeliveryRetryInterval {
+		t.Errorf("a permanently failing sink is still requeued every %v", terminalDeliveryRetryInterval)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
-		t.Error("failed terminal delivery is not marked pending — the verdict envelope would be lost")
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
+		t.Error("permanently failed terminal delivery is still pending — it would be retried forever")
+	}
+	if c := meta.FindStatusCondition(h.run("run1").Status.Conditions, conditionDeliveryFailed); c == nil || c.Status != metav1.ConditionTrue {
+		t.Errorf("abandoned delivery not recorded on the run: %+v", h.run("run1").Status.Conditions)
 	}
 	var s burninv1alpha1.BurnInSink
 	if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: "burnin", Name: "bad"}, &s); err != nil {
@@ -1221,6 +1232,33 @@ func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	// The nodes must come back even when the export never lands. A run whose
 	// consumer is unreachable is still a run that is over.
 	h.assertNoStrandedCordons()
+}
+
+// A transient failure (here, a sink that does not exist yet) keeps the
+// terminal delivery pending and requeued: the verdict envelope must not be lost.
+func TestRun_TransientSinkFailureKeepsTerminalDeliveryPending(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("fp4"),
+		profile("acceptance", []string{"missing"}, false, testRef("fp4")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(h.pods("run1")["spark-a"], 0, fp4Stdout, "Completed")
+	var res ctrl.Result
+	for i := 0; i < 25; i++ {
+		res = h.reconcile("run1")
+		if h.run("run1").Status.Phase == burninv1alpha1.RunPassed {
+			break
+		}
+	}
+	if res.RequeueAfter != terminalDeliveryRetryInterval {
+		t.Errorf("RequeueAfter = %v, want the terminal-delivery retry interval", res.RequeueAfter)
+	}
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+		t.Error("transient failure dropped the pending marker")
+	}
 }
 
 // Reconciling the same states again must not duplicate pods or results —
@@ -2175,13 +2213,17 @@ func TestRun_CheckpointDeliversMidRunEvidence(t *testing.T) {
 		t.Errorf("checkpoint envelope does not carry the in-flight evidence: %+v", checkpoints[0].Results)
 	}
 
-	// A second window produces a second, distinct delivery rather than
-	// overwriting the first.
+	// A second window is delivered too, but the ConfigMap sink keeps one
+	// checkpoint per run, so it replaces the first rather than adding to it.
 	h.logs[pod.Name] = "tflops=49.8\nmax_rel_error=0.001\n"
 	h.nowVal = h.nowVal.Add(90 * time.Second)
 	h.reconcile("run1")
-	if got := len(h.envelopesWithReason("burnin-results", contract.ReasonCheckpoint)); got != 2 {
-		t.Errorf("checkpoint deliveries after a second window = %d, want 2", got)
+	second := h.envelopesWithReason("burnin-results", contract.ReasonCheckpoint)
+	if len(second) != 1 {
+		t.Fatalf("checkpoint entries after a second window = %d, want 1 (overwritten in place)", len(second))
+	}
+	if second[0].CheckpointSequence <= checkpoints[0].CheckpointSequence {
+		t.Errorf("stored checkpoint sequence %d did not advance past %d", second[0].CheckpointSequence, checkpoints[0].CheckpointSequence)
 	}
 	if got := h.run("run1").Status.Results[0].Metrics["throughputTflops"]; got != "49.8" {
 		t.Errorf("checkpoint metrics = %q, want the latest sample; checkpoints overwrite in place", got)
@@ -2706,24 +2748,44 @@ func TestRun_CordonsTargetsAndRestoresOnSuccess(t *testing.T) {
 }
 
 func TestRun_CordonRestoredOnFailure(t *testing.T) {
-	h := newHarness(t,
-		gb10Node("spark-a"),
-		smokeTest("fp4"),
-		profile("acceptance", nil, false, testRef("fp4")),
-		newRun("run1", "acceptance", "spark-a"),
-	)
-	h.reconcile("run1")
-	h.reconcile("run1")
-	h.finishPod(h.pods("run1")["spark-a"], 1, "FP4_GEMM_FAIL\n", "Error")
-	h.reconcileUntilSettled("run1")
+	// The failure policy decides this: Release gives the node back, and the
+	// default (KeepCordoned) holds it for a human — both under one test so the
+	// two answers cannot drift apart.
+	for _, tc := range []struct {
+		name   string
+		policy *burninv1alpha1.FailurePolicy
+		held   bool
+	}{
+		{"Release", &burninv1alpha1.FailurePolicy{Action: burninv1alpha1.FailureRelease}, false},
+		{"default", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newRun("run1", "acceptance", "spark-a")
+			run.Spec.OnFailure = tc.policy
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("fp4"),
+				profile("acceptance", nil, false, testRef("fp4")),
+				run,
+			)
+			h.reconcile("run1")
+			h.reconcile("run1")
+			h.finishPod(h.pods("run1")["spark-a"], 1, "FP4_GEMM_FAIL\n", "Error")
+			h.reconcileUntilSettled("run1")
 
-	if h.run("run1").Status.Phase != burninv1alpha1.RunFailed {
-		t.Fatal("setup: run did not fail")
+			if h.run("run1").Status.Phase != burninv1alpha1.RunFailed {
+				t.Fatal("setup: run did not fail")
+			}
+			node := h.node("spark-a")
+			_, hold := node.Annotations[burninv1alpha1.AnnotationFailureHold]
+			if node.Spec.Unschedulable != tc.held || hold != tc.held {
+				t.Errorf("unschedulable=%t failure-hold=%t, want both %t", node.Spec.Unschedulable, hold, tc.held)
+			}
+			// Held or not, the run's own cordon stamp is gone: a hold is not a
+			// stamp, and nothing is left for the reaper to misread.
+			h.assertNoStrandedCordons()
+		})
 	}
-	if h.node("spark-a").Spec.Unschedulable {
-		t.Error("a failing run kept the node out of the scheduler; a bad verdict is not a reason to hold capacity")
-	}
-	h.assertNoStrandedCordons()
 }
 
 // "Uncordon" is not the inverse of "cordon" when the node was already cordoned.
@@ -4135,6 +4197,7 @@ func TestPair_CordonsBothNodesAndRestoresThem(t *testing.T) {
 
 	t.Run("on failure", func(t *testing.T) {
 		h := newPairHarness(t)
+		releaseOnFailure(h, "run1")
 		server, client := runPairToStart(h)
 		h.finishPod(server, 0, ibServerStdout, "Completed")
 		h.finishPod(client, 1, "IB_WRITE_BW_FAIL\n", "Error")
@@ -5654,5 +5717,16 @@ func TestSupplementalGroupsReachThePodAndGrantNothingElse(t *testing.T) {
 	}
 	if psc.RunAsUser != nil || pod.Spec.Containers[0].SecurityContext != nil {
 		t.Error("a group grant silently changed the uid or the container's security context")
+	}
+}
+
+// releaseOnFailure opts a run into the pre-#634 behaviour, spec.onFailure
+// Release, for a test about the release path itself rather than the hold.
+func releaseOnFailure(h *harness, name string) {
+	h.t.Helper()
+	run := h.run(name)
+	run.Spec.OnFailure = &burninv1alpha1.FailurePolicy{Action: burninv1alpha1.FailureRelease}
+	if err := h.c.Update(context.Background(), run); err != nil {
+		h.t.Fatalf("set onFailure: %v", err)
 	}
 }
