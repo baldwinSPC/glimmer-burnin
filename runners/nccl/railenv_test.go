@@ -98,3 +98,31 @@ func TestNcclEnvRequestsTransportLogging(t *testing.T) {
 		}
 	}
 }
+
+// A profile that switches off the very transport it expects can never match;
+// it must be refused up front, and the PCIe cells that force P2P or SHM must
+// not be refused.
+func TestExpectationConflict(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	for _, c := range []struct {
+		name, expected string
+		env            map[string]string
+		bad            bool
+	}{
+		{"no expectation", "", map[string]string{"NCCL_P2P_DISABLE": "1"}, false},
+		{"p2p with P2P disabled", "p2p", map[string]string{"NCCL_P2P_DISABLE": "1"}, true},
+		{"nvlink with P2P disabled", "nvlink", map[string]string{"NCCL_P2P_DISABLE": "1"}, true},
+		{"p2p with level LOC", "p2p", map[string]string{"NCCL_P2P_LEVEL": "loc"}, true},
+		{"shm with SHM disabled", "shm", map[string]string{"NCCL_SHM_DISABLE": "1"}, true},
+		{"p2p over PCIe via level SYS", "p2p", map[string]string{"NCCL_P2P_LEVEL": "SYS"}, false},
+		{"shm with P2P off", "shm", map[string]string{"NCCL_P2P_DISABLE": "1"}, false},
+		{"rdma with P2P and SHM off", "rdma", map[string]string{"NCCL_P2P_DISABLE": "1", "NCCL_SHM_DISABLE": "1"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := expectationConflict(c.expected, env(c.env))
+			if (err != nil) != c.bad {
+				t.Errorf("expectationConflict(%q, %v) = %v, want error=%v", c.expected, c.env, err, c.bad)
+			}
+		})
+	}
+}

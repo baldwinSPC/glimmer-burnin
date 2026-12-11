@@ -382,3 +382,31 @@ func debugEnv() []string {
 	}
 	return []string{"NCCL_DEBUG=INFO", "NCCL_DEBUG_SUBSYS=INIT,GRAPH"}
 }
+
+// expectationConflict refuses a profile whose own NCCL switches make its
+// transport expectation unreachable: asking for p2p or nvlink while P2P is
+// switched off (NCCL_P2P_DISABLE=1, or NCCL_P2P_LEVEL=LOC, which NCCL reads as
+// "no pair is close enough"), or for shm while NCCL_SHM_DISABLE=1. Such a cell
+// can only report ncclTransportMatches=0 after a full sweep; naming the
+// contradiction up front is the cheaper and clearer failure. It reads the
+// switches through getenv so the test needs no process environment.
+func expectationConflict(expected string, getenv func(string) string) error {
+	on := func(k string) bool { return strings.TrimSpace(getenv(k)) == "1" }
+	switch expected {
+	case "p2p", "nvlink":
+		if on("NCCL_P2P_DISABLE") {
+			return fmt.Errorf("%s=%s contradicts NCCL_P2P_DISABLE=1: P2P is switched off, so that transport cannot be used",
+				expectedTransportEnv, expected)
+		}
+		if strings.EqualFold(strings.TrimSpace(getenv("NCCL_P2P_LEVEL")), "LOC") {
+			return fmt.Errorf("%s=%s contradicts NCCL_P2P_LEVEL=LOC: no GPU pair is allowed P2P at that level",
+				expectedTransportEnv, expected)
+		}
+	case "shm":
+		if on("NCCL_SHM_DISABLE") {
+			return fmt.Errorf("%s=shm contradicts NCCL_SHM_DISABLE=1: shared memory is switched off, so that transport cannot be used",
+				expectedTransportEnv)
+		}
+	}
+	return nil
+}
