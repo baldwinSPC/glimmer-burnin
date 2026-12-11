@@ -233,6 +233,10 @@ branch. Adding an accelerator should mean adding a runner, not adding an
 - [#171] `host-health` barely measures an AMD node
 - [#172] Intel is a claimed vendor with no code path
 - [#173] A mixed fleet has no documentation to follow
+- [#685] Rack-scale readiness: `fabric-bw` on libfabric, vendor-neutral metric
+  aliases ([thresholds](thresholds.md#vendor-neutral-metric-names)), a
+  NodeFingerprint GPU bound sized for rack-scale nodes, and the
+  [ROCm new-architecture checklist](vendors/rocm-new-arch.md)
 
 ### R7 — Open-source launch
 

@@ -190,7 +190,7 @@ const (
 // somebody else's measurement means — and getting it wrong silently, which is
 // the failure mode every rule in this file exists to prevent.
 func AggregationFor(name string) Aggregation {
-	if m, ok := registry[name]; ok {
+	if m, ok := registry[ResolveMetric(name)]; ok {
 		return m.Aggregation
 	}
 	return AggLast
@@ -280,7 +280,7 @@ const (
 // how a group-wide claim comes to rest on one member, which is the whole of
 // #121.
 func CombinationFor(name string) Combination {
-	if m, ok := registry[name]; ok {
+	if m, ok := registry[ResolveMetric(name)]; ok {
 		return m.Combination
 	}
 	return CombineUnclassified
@@ -1784,9 +1784,10 @@ var registry = map[string]Metric{
 	},
 }
 
-// Lookup returns the registered metric, if this is one the project owns.
+// Lookup returns the registered metric, if this is one the project owns. A
+// vendor-neutral alias (aliases.go) returns its canonical metric.
 func Lookup(name string) (Metric, bool) {
-	m, ok := registry[name]
+	m, ok := registry[ResolveMetric(name)]
 	return m, ok
 }
 
@@ -1808,7 +1809,7 @@ func Lookup(name string) (Metric, bool) {
 // suppression. A metric that is unsafe to threshold on is still worth
 // delivering, so nothing here filters what an envelope reports.
 func SafeToThresholdOn(name string) bool {
-	m, ok := registry[name]
+	m, ok := registry[ResolveMetric(name)]
 	if !ok {
 		return true
 	}
@@ -1828,7 +1829,7 @@ func SafeToThresholdOn(name string) bool {
 // peerReadBandwidthGBs and peerWriteBandwidthGBs carry the same
 // MayBeUnmeasurable=true without being spreads at all.
 func MayBeUnmeasurable(name string) bool {
-	m, ok := registry[name]
+	m, ok := registry[ResolveMetric(name)]
 	return ok && m.MayBeUnmeasurable
 }
 

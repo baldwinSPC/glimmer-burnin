@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -638,10 +639,11 @@ func pairMessage(server, client pairSide) string {
 // pkg/verdict's job to decide what it means, not this function's.
 func missingThresholdMetric(res runner.Result, thresholds []burninv1alpha1.Threshold) bool {
 	for _, th := range thresholds {
-		if _, ok := res.Metrics[th.Metric]; ok {
+		key := contract.MeasuredKey(th.Metric, res.Metrics, res.Unmeasurable)
+		if _, ok := res.Metrics[key]; ok {
 			continue
 		}
-		if res.Unmeasurable[th.Metric] {
+		if res.Unmeasurable[key] {
 			continue
 		}
 		return true

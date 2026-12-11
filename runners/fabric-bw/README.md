@@ -71,9 +71,9 @@ reading that cannot be taken is omitted, never zeroed. The sysfs root is
 | exit | when |
 |---|---|
 | 0 | measured; thresholds decide |
-| 1 | measured, and the provider differs from `BURNIN_FABRIC_EXPECT_PROVIDER`; or the link carried no traffic |
+| 1 | measured, and the provider differs from `BURNIN_FABRIC_EXPECT_PROVIDER`; or the link carried no traffic; or, with `BURNIN_FABRIC_EXPECT_PROVIDER` set, the two ends resolved different providers |
 | 2 | Node scope (no `BURNIN_ROLE`); or the only interface the domain uses is the node's default-route interface (management-path guard) |
-| 3 | Group scope; no provider (`fi_getinfo` ENODATA) or a broken `fi_info`; fabtests produced no result; memlock too small; peer never arrived |
+| 3 | Group scope; the two ends resolved different providers and no `BURNIN_FABRIC_EXPECT_PROVIDER` is set; no provider (`fi_getinfo` ENODATA) or a broken `fi_info`; fabtests produced no result; memlock too small; peer never arrived |
 
 ### `BURNIN_FABRIC_EXPECT_PROVIDER`
 
@@ -81,9 +81,15 @@ Matches the provider's full name or its **core** (the part before the first
 `;`): `verbs` matches `verbs;ofi_rxm`, `ofi_rxm` does not. It is meaningful with
 `BURNIN_FABRIC_PROVIDER` unset — the question is which provider libfabric picks
 on its own. Each end judges its own provider, and both still measure first, so
-the metrics are in the result. If the two ends resolve **different** providers
-the benchmark cannot connect and the pair is an Error: pin the provider with
-`BURNIN_FABRIC_PROVIDER`, or fix the end that fell back.
+the metrics are in the result.
+
+The two ends also compare providers before any traffic: the client sends its
+provider in its hello, and the server checks it against its own. fabtests cannot
+connect one provider to another, so if they differ nothing is measured. With
+`BURNIN_FABRIC_EXPECT_PROVIDER` set, both ends exit 1 (Fail) naming both
+providers: the expected path was not taken. With no expectation there is nothing
+to judge against, so both ends exit 3 (Error) instead. Either way, pin the
+provider with `BURNIN_FABRIC_PROVIDER` or fix the end that fell back.
 
 ### The management-path guard
 

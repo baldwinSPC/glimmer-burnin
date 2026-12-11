@@ -37,7 +37,8 @@
 //
 //	exit 0  FABRIC_BW_PASS            the link was measured; thresholds decide acceptance
 //	exit 1  FABRIC_BW_FAIL: <reason>  measured, and the node is not on the expected provider,
-//	                                  or the link carried no traffic
+//	                                  or the link carried no traffic; or, with an expected
+//	                                  provider set, the two ends landed on different providers
 //	exit 2  FABRIC_BW_SKIP: <reason>  not half of a Pair, or the only fabric
 //	                                  interface is the management path (mgmtguard.go)
 //	exit 3  FABRIC_BW_ERROR: <reason> the runner could not measure the link
@@ -74,6 +75,16 @@ const (
 	pairRoleServer = "server"
 	pairRoleClient = "client"
 )
+
+// kindProviders is this runner's own control message, sent by the server
+// before any phase when the two ends resolved different providers. Its Reason
+// carries the server's provider. rendezvous.go is a byte-identical copy shared
+// with ib-write-bw, so the message is defined here rather than there; a client
+// that does not know it skips it, as it skips any unknown kind.
+//
+// The client's provider travels the other way in its hello's Reason field, for
+// the same reason: the shared hello has no field of its own for it.
+const kindProviders = "providers"
 
 const (
 	// defaultHealthPort is the runner's own control/readiness listener. It is
@@ -392,6 +403,33 @@ func expectationFailure(cfg config, prov providerInfo) string {
 		"this node is not on the fabric path the profile expects", prov.Provider, prov.Domain, cfg.expect)
 }
 
+// providerAgreement judges the two ends' providers before any traffic: -1 to
+// go on, or the exit code and reason to stop with. fabtests cannot connect an
+// endpoint of one provider to an endpoint of another, so a pair that resolved
+// different providers has no link to measure, and running it anyway would
+// only turn the difference into a connection error that names neither.
+//
+// With BURNIN_FABRIC_EXPECT_PROVIDER set that difference is a Fail: the profile
+// said which path the link must take, and at least one end is not on it, or the
+// two ends are not on the same one. With no expectation there is nothing to hold
+// either end to, so the pair is unjudged: an Error naming both providers.
+//
+// An empty peer provider is a peer that did not say (an older image): go on,
+// and let the measurement and the per-end expectation check decide.
+func providerAgreement(cfg config, mine, peer string) (int, string) {
+	if peer == "" || strings.EqualFold(mine, peer) {
+		return -1, ""
+	}
+	if cfg.expect != "" {
+		return exitFail, fmt.Sprintf("the two ends resolved different libfabric providers (this end %q, its peer %q) "+
+			"while BURNIN_FABRIC_EXPECT_PROVIDER=%q — the link is not on the fabric path the profile expects",
+			mine, peer, cfg.expect)
+	}
+	return exitError, fmt.Sprintf("the two ends resolved different libfabric providers (this end %q, its peer %q), "+
+		"and fabtests cannot connect one to the other; set BURNIN_FABRIC_PROVIDER to pin one, or "+
+		"BURNIN_FABRIC_EXPECT_PROVIDER to judge the difference as a Fail", mine, peer)
+}
+
 // ── server ──────────────────────────────────────────────────────────────────
 
 func runServer(cfg config) int {
@@ -416,6 +454,11 @@ func runServer(cfg config) int {
 		return fin(code, "%s", why)
 	}
 	prov := pre.prov
+
+	if code, why := providerAgreement(cfg, prov.Provider, ch.peerHello.Reason); code >= 0 {
+		_ = ch.send(message{Kind: kindProviders, Reason: prov.Provider})
+		return fin(code, "%s", why)
+	}
 
 	// Size the registration for the smaller of the two ends' limits.
 	budget := budgetFor(cfg.memlock)
@@ -584,7 +627,7 @@ func runClient(cfg config, peerHost string) int {
 	}
 	prov := pre.prov
 
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock, Reason: prov.Provider}, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
@@ -604,6 +647,14 @@ phases:
 			break phases
 		case kindAbort:
 			return fin(exitError, "the %s endpoint aborted: %s", pairRoleServer, m.Reason)
+		case kindProviders:
+			code, why := providerAgreement(cfg, prov.Provider, m.Reason)
+			if code < 0 {
+				// The server saw a difference this end does not: fail closed.
+				code, why = exitError, fmt.Sprintf("the %s endpoint reported provider %q, which it judged "+
+					"different from this end's %q", pairRoleServer, m.Reason, prov.Provider)
+			}
+			return fin(code, "%s", why)
 		case kindPhase:
 		default:
 			continue

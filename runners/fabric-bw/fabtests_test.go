@@ -6,10 +6,12 @@ package main
 import (
 	"errors"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // PROVENANCE OF testdata/. None of these files is a capture from hardware —
@@ -110,6 +112,61 @@ func TestExpectationFailureOnlyWhenSetAndUnmet(t *testing.T) {
 	why := expectationFailure(config{expect: "cxi"}, tcp)
 	if !strings.Contains(why, `"tcp"`) || !strings.Contains(why, `"cxi"`) {
 		t.Errorf("the reason must name both the provider found and the one expected: %q", why)
+	}
+}
+
+func TestProviderAgreement(t *testing.T) {
+	for _, tc := range []struct {
+		name, expect, mine, peer string
+		want                     int
+	}{
+		{"same provider", "", "verbs;ofi_rxm", "verbs;ofi_rxm", -1},
+		{"same provider, case differs", "verbs", "verbs;ofi_rxm", "Verbs;ofi_rxm", -1},
+		{"older peer that did not say", "verbs", "verbs;ofi_rxm", "", -1},
+		{"differ with no expectation: unjudged", "", "verbs;ofi_rxm", "tcp;ofi_rxm", exitError},
+		{"differ, one end off the expected path", "verbs", "verbs;ofi_rxm", "tcp;ofi_rxm", exitFail},
+		{"differ, the other end off the expected path", "verbs", "tcp;ofi_rxm", "verbs;ofi_rxm", exitFail},
+		{"differ, both match the expected core", "verbs", "verbs;ofi_rxm", "verbs;ofi_rxd", exitFail},
+	} {
+		code, why := providerAgreement(config{expect: tc.expect}, tc.mine, tc.peer)
+		if code != tc.want {
+			t.Errorf("%s: code = %d, want %d (%s)", tc.name, code, tc.want, why)
+			continue
+		}
+		if code >= 0 && (!strings.Contains(why, tc.mine) || !strings.Contains(why, tc.peer)) {
+			t.Errorf("%s: the reason must name both providers: %q", tc.name, why)
+		}
+	}
+}
+
+// The client's provider reaches the server in the hello, through the shared
+// rendezvous code, unchanged.
+func TestHelloCarriesTheClientsProvider(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	quiet := func(string, ...any) {}
+	done := make(chan error, 1)
+	go func() {
+		ch, err := dialPeer("127.0.0.1", port, message{Reason: "tcp;ofi_rxm"}, 5*time.Second, quiet)
+		if err == nil {
+			ch.Close()
+		}
+		done <- err
+	}()
+	ch, err := acceptPeer(ln, 5*time.Second, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := ch.peerHello.Reason; got != "tcp;ofi_rxm" {
+		t.Errorf("server saw the client's provider as %q, want tcp;ofi_rxm", got)
 	}
 }
 

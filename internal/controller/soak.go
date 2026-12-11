@@ -293,7 +293,7 @@ func monotoneBreach(agg map[string]string, th burninv1alpha1.Threshold) bool {
 			// Only once the sum is PAST the value. Short of it, the next segment
 			// can still land on it exactly — which is the ordinary case for
 			// `Equal 0`, where any sum above zero is already unreachable.
-			got, gotOK := finiteValue(agg[th.Metric])
+			got, gotOK := finiteValue(agg[contract.MeasuredKey(th.Metric, agg, nil)])
 			want, wantOK := finiteValue(th.Value)
 			return gotOK && wantOK && got > want
 		}

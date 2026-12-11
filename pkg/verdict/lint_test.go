@@ -608,3 +608,17 @@ func TestValidateThresholds_DoesNotFlagECCOrRemappedRowsAsUnmeasurable(t *testin
 		})
 	}
 }
+
+// A gate written on a vendor-neutral alias lints exactly as one on its
+// canonical name: accepted where the canonical is, refused where it is.
+func TestLintTreatsAnAliasAsItsCanonicalName(t *testing.T) {
+	ok := []contract.Threshold{{Metric: "coreClockMHz", Comparison: contract.GTE, Value: "1400"}}
+	if got := ValidateThresholdsForKind(contract.KindClockProbe, ok); len(got) != 0 {
+		t.Errorf("gate on coreClockMHz: %v, want none (smClockMHz is registered and gateable)", got)
+	}
+	evidence := []contract.Threshold{{Metric: "acceleratorName", Comparison: contract.EQ, Value: "1"}}
+	got := ValidateThresholdsForKind(contract.KindClockProbe, evidence)
+	if len(got) == 0 || !strings.Contains(got[0].Reason, "evidence") {
+		t.Errorf("gate on acceleratorName (alias of the evidence label gpuName): %v, want the evidence finding", got)
+	}
+}
