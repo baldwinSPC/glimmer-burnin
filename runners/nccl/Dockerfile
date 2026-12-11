@@ -124,6 +124,7 @@ RUN set -eu; \
     fi; \
     echo "nccl: TARGETARCH=${TARGETARCH} -> NVCC_GENCODE=${gencode}"; \
     make -j"$(nproc)" src.build NVCC_GENCODE="${gencode}" \
+    && printf '%s' "${gencode}" > /nccl/build/lib/gencode.txt \
     && ls -l /nccl/build/lib/
 
 # ── the harness: nccl_pair ────────────────────────────────────────────────────
@@ -178,6 +179,16 @@ RUN set -eu; \
       /opt/nccl/lib/libnccl_static.a \
       -lrt -ldl -lpthread \
     && ls -l /out/nccl_pair
+
+# nccl_pair carries NCCL's device code (linked in statically), so cuobjdump on it
+# reports what a node can actually run.  It must contain every target NCCL was
+# built for; the catalog parts that gencode leaves out are listed in the log, not
+# failed on, because a single gencode is this runner's documented default.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN set -eu; \
+    targets="$(grep -oE 'code=sm_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt | sed 's/^code=//' | tr '\n' ' ')"; \
+    test -n "${targets}" || { echo "nccl: no code=sm_XX in NCCL_GENCODE '$(cat /opt/nccl/lib/gencode.txt)'" >&2; exit 1; }; \
+    sh /assert-cuda-arch.sh /out/nccl_pair ${targets}
 
 # The binary must actually contain NCCL and must NOT depend on an NVIDIA shared
 # object other than the driver.  ldd is the check; libcuda.so.1 is expected.

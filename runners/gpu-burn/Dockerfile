@@ -113,6 +113,12 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
       -I /src \
       -o /out/gpu_burn /src/gpu_burn.cu
 
+# The image must carry device code for every part in the catalog; which sm_*
+# targets a build really has is otherwise checked by nobody.  The target list
+# lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/gpu_burn
+
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
 # libcublas is in the pattern on purpose: it is the one library a future edit of
 # this runner is most likely to reach for, and this line is what stops that edit

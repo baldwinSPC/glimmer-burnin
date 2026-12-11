@@ -75,6 +75,21 @@ on:
         default: default
         type: choice
         options: [default, sm_121a, sm_120a, sm_120f]
+      nccl_gencode:
+        description: >-
+          GPU gencode for the nccl runner only (NCCL_GENCODE build arg); every
+          other runner ignores it. `default` keeps the Dockerfile's single
+          per-platform gencode (arm64 sm_121 / amd64 sm_90). A single smNN
+          builds NCCL for that part alone (sm_89 L40S, sm_103 B300/GB300,
+          sm_120 RTX PRO 6000, ...). `catalog` builds sm_80, sm_89, sm_90,
+          sm_100, sm_103, sm_120 and sm_121 into ONE image, which is larger
+          to pull on every node; the build asserts the finished binary carries
+          every target requested here. Applied to BOTH platforms, so an
+          arm64-only part such as sm_121 on an amd64 image is wasted.
+        required: true
+        default: default
+        type: choice
+        options: [default, sm_80, sm_89, sm_90, sm_100, sm_103, sm_120, sm_121, catalog]
 
 permissions:
   contents: read
@@ -119,6 +134,7 @@ jobs:
       image: ${{ steps.ref.outputs.image }}
       ref: ${{ steps.ref.outputs.ref }}
       arch: ${{ steps.arch.outputs.value }}
+      nccl_gencode: ${{ steps.nccl_gencode.outputs.value }}
       platform_matrix: ${{ steps.platforms.outputs.matrix }}
       want_platforms: ${{ steps.platforms.outputs.want }}
       platform_count: ${{ steps.platforms.outputs.count }}
@@ -194,6 +210,28 @@ jobs:
             echo "value=${IN}" >> "$GITHUB_OUTPUT"
             echo "::warning::cuda_arch=${IN} is applied to BOTH linux/amd64 and linux/arm64. Check it is a gencode that exists on both, or publish one platform at a time."
           fi
+
+      - name: Resolve the NCCL gencode build arg
+        # Same sentinel convention as the step above: `default` is an EMPTY
+        # NCCL_GENCODE, which the nccl Dockerfile reads as "this platform's
+        # default". Spelled out here so the choice list stays short and no free
+        # text reaches a build arg.
+        id: nccl_gencode
+        env:
+          IN: ${{ inputs.nccl_gencode }}
+        run: |
+          set -euo pipefail
+          one() { printf -- '-gencode=arch=compute_%s,code=sm_%s' "$1" "$1"; }
+          case "${IN}" in
+            default) out="" ;;
+            sm_80|sm_89|sm_90|sm_100|sm_103|sm_120|sm_121) out="$(one "${IN#sm_}")" ;;
+            catalog)
+              out=""
+              for n in 80 89 90 100 103 120 121; do out="${out:+${out} }$(one "${n}")"; done ;;
+            *) echo "::error::unknown nccl_gencode '${IN}'"; exit 1 ;;
+          esac
+          echo "value=${out}" >> "$GITHUB_OUTPUT"
+          echo "nccl_gencode=${IN} -> NCCL_GENCODE='${out}'"
 
       - name: Determine which platforms this runner builds
         # Every runner here is two-platform EXCEPT the ROCm ones: AMD publishes
@@ -312,6 +350,7 @@ jobs:
           sbom: true
           build-args: |
             CUDA_ARCH=${{ needs.prepare.outputs.arch }}
+            NCCL_GENCODE=${{ needs.prepare.outputs.nccl_gencode }}
           # `labels:` is a literal block scalar — every line in it becomes a
           # label, so no comments may go INSIDE it. Note on cuda-arch: it records
           # the INPUT, which for `default` means "each platform's own". The
@@ -323,6 +362,7 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.revision=${{ github.sha }}
             ai.glimmer.burnin.cuda-arch=${{ inputs.cuda_arch }}
+            ai.glimmer.burnin.nccl-gencode=${{ inputs.nccl_gencode }}
 
       - name: Export digest
         env:
