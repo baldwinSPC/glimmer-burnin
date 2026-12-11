@@ -179,10 +179,10 @@ RUN set -eu; \
     got="$(git -C build/mxDataGenerator-src rev-parse HEAD)"; \
     [ "${got}" = "${MXDATAGENERATOR_SHA}" ] || { \
       echo "refusing to build: mxDataGenerator is ${got}, expected ${MXDATAGENERATOR_SHA}" >&2; exit 1; }; \
-    head -n 1 build/mxDataGenerator-src/LICENSE | grep -q 'MIT' || { \
-      echo "LICENCE ASSERTION FAILED: mxDataGenerator's LICENSE is no longer MIT. Update NOTICE." >&2; \
+    head -n 1 build/mxDataGenerator-src/LICENSE.md | grep -qx 'MIT License' || { \
+      echo "LICENCE ASSERTION FAILED: mxDataGenerator's LICENSE.md is missing or no longer MIT. Update NOTICE." >&2; \
       exit 1; }; \
-    cp build/mxDataGenerator-src/LICENSE /out/licenses/LICENSE-mxDataGenerator-MIT.txt; \
+    cp build/mxDataGenerator-src/LICENSE.md /out/licenses/LICENSE-mxDataGenerator-MIT.txt; \
     make -C build -j"$(nproc)"; \
     DESTDIR=/rvs-install cmake --install build
 
