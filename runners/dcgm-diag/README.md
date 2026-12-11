@@ -285,9 +285,9 @@ Three things that verification turned up, none of which were expected:
   is **not** explained here.
 
 That last point has a direct consequence for the budget. `levelBudgets[2]` is
-2 minutes, which is DCGM's nominal figure for a supported SKU with these plugins
+2m30s, which is DCGM's published figure for a supported SKU with these plugins
 gated OFF. Enabling them invalidates it: a profile that lets the level be
-derived from a 2-minute duration gets a derived `-t` of 105s, and a `memory`
+derived from a 150s duration gets a derived `-t` of 135s, and a `memory`
 plugin that wanted 300s is cut short. **`BURNIN_DURATION_SECONDS` must be set
 explicitly to 600s or more whenever a plugin is enabled past its default
 allowlist** — via `BURNIN_DCGM_ALLOW` or a raw `<plugin>.is_allowed=true` in
