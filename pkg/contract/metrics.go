@@ -1654,6 +1654,84 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"fmaAvx512SingleCoreGflops": {
+		Name: "fmaAvx512SingleCoreGflops", Unit: UnitGigaflops,
+		Description:  "double FMA over 512-bit vectors on ONE core, same chains as fmaSingleCoreGflops; reported only where cpuid reports AVX-512F, so absent (not n/a) on parts without it",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaAvx512AllCoreGflops": {
+		Name: "fmaAvx512AllCoreGflops", Unit: UnitGigaflops,
+		Description:  "the AVX-512 kernel on every allowed core at once; absent on parts without AVX-512F",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuBenchIsa": {
+		Name: "cpuBenchIsa", Unit: UnitNone,
+		Description:  "the widest vector ISA cpu-bench ran: avx512, avx2 or baseline (non-x86). A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"numaNodes": {
+		Name: "numaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes with at least one CPU the pod may use; the per-node figures exist only when this is 2 or more",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fmaNodeMinGflops": {
+		Name: "fmaNodeMinGflops", Unit: UnitGigaflops,
+		Description:       "lowest per-NUMA-node all-core FMA figure; one worker set pinned to each node in turn. n/a on a single-node part",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"fmaNodeMaxGflops": {
+		Name: "fmaNodeMaxGflops", Unit: UnitGigaflops,
+		Description:       "highest per-NUMA-node all-core FMA figure; n/a on a single-node part",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"fmaNodeSpreadPct": {
+		Name: "fmaNodeSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest NUMA node trails the fastest in all-core FMA, (max-min)/max; a node with a degraded core or a clock limit shows here. n/a on a single-node part, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeMinGBs": {
+		Name: "hostStreamTriadNodeMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "lowest per-NUMA-node STREAM triad, each node running its own pinned threads on first-touch local memory. n/a on a single-node part",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeMaxGBs": {
+		Name: "hostStreamTriadNodeMaxGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "highest per-NUMA-node STREAM triad; n/a on a single-node part",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeSpreadPct": {
+		Name: "hostStreamTriadNodeSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest NUMA node trails the fastest in local STREAM triad; a node with an unpopulated or degraded memory channel shows here. n/a on a single-node part, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuPackagePowerW": {
+		Name: "cpuPackagePowerW", Unit: UnitWatts,
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPackageTempPeakC": {
+		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp. n/a where none is readable",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"cpuBenchThreads": {
 		Name: "cpuBenchThreads", Unit: UnitNone,
 		Description:  "how many CPUs the pod's affinity mask allowed, and so how many threads the all-core phases ran",
@@ -1827,6 +1905,8 @@ var SpreadMetrics = []string{
 	"gemmThroughputSpreadPct",
 	"fmaThroughputSpreadPct",
 	"hostToDeviceBandwidthSpreadPct",
+	"fmaNodeSpreadPct",
+	"hostStreamTriadNodeSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.
