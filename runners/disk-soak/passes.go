@@ -111,7 +111,7 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 			fillPattern(wbuf, pass, b)
 			if _, err := f.Write(wbuf); err != nil {
 				res.ioErrors++
-				f.Close()
+				_ = f.Close() // the write error being returned is the one that matters
 				res.err = fmt.Errorf("writing block %d: %w", b, err)
 				return res
 			}
@@ -120,13 +120,13 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 		if !cut {
 			if err := f.Sync(); err != nil {
 				res.ioErrors++
-				f.Close()
+				_ = f.Close() // the sync error being returned is the one that matters
 				res.err = fmt.Errorf("flushing: %w", err)
 				return res
 			}
 		}
 		wElapsed := time.Since(wStart)
-		f.Close()
+		_ = f.Close() // synced above; the read-back below is what judges the data
 		if cut {
 			return res
 		}
@@ -149,7 +149,7 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 				if !errors.Is(err, io.EOF) {
 					res.ioErrors++
 				}
-				r.Close()
+				_ = r.Close() // read side; the read error being returned is the one that matters
 				res.err = fmt.Errorf("reading block %d: %w", b, err)
 				return res
 			}
@@ -162,7 +162,7 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 			}
 		}
 		rElapsed := time.Since(rStart)
-		r.Close()
+		_ = r.Close() // read side
 		if cut {
 			return res
 		}
