@@ -288,7 +288,7 @@ func TestEmittedKeysObeyTheContract(t *testing.T) {
 	}{
 		{"thermal-soak", thermalSoakDir, []string{"thermal_soak.cu", "soak_core.cuh", "nvml_dynamic.h"}},
 		{"gpu-burn", gpuBurnDir, []string{"gpu_burn.cu", "soak_core.cuh", "nvml_dynamic.h"}},
-		{"power-swing", powerSwingDir, []string{"power_swing.cu", "soak_core.cuh", "nvml_dynamic.h"}},
+		{"power-swing", powerSwingDir, []string{"power_swing.cu", "soak_core.cuh", "nvml_dynamic.h", "pulse_train.cuh"}},
 	}
 
 	for _, c := range cases {
@@ -330,6 +330,62 @@ func TestEmittedKeysObeyTheContract(t *testing.T) {
 					"support a sustained-clock gate", c.kind, name)
 			}
 		}
+	}
+}
+
+// TestPulseModeVocabularyIsRegistered pins power-swing's pulse mode
+// (runners/power-swing/pulse_train.cuh) to pkg/contract. Every key it emits
+// must land on a REGISTERED name — a built-in kind's unregistered gate is
+// reported Unsound, and the fault counters the runner fails on are the ones a
+// profile is invited to gate — and the counters it may declare unmeasurable
+// must arrive as n/a, never as a number.
+func TestPulseModeVocabularyIsRegistered(t *testing.T) {
+	byRaw := canonicalise(t, "power-swing", emittedKeys(t, powerSwingDir, "pulse_train.cuh"))
+	pulseKeys := 0
+	for raw, name := range byRaw {
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("pulse mode emits %q -> %q, which pkg/contract does not register", raw, name)
+		}
+		if len(raw) > 6 && raw[:6] == "pulse_" {
+			pulseKeys++
+		}
+	}
+	if pulseKeys < 15 {
+		t.Fatalf("found only %d pulse_ keys in pulse_train.cuh; the extraction no longer matches the source", pulseKeys)
+	}
+
+	for _, name := range []string{
+		"pulseLostDevices", "pulseXidEvents", "pulseEccUncorrected", "pulsePowerCapDrops",
+		"pulseHwSlowdownEvents", "miscompares", "nonfiniteCount",
+	} {
+		if !containsValue(byRaw, name) {
+			t.Errorf("pulse mode does not emit %q, a fault it fails the node on", name)
+		}
+		if !contract.SafeToThresholdOn(name) {
+			t.Errorf("%q is a fault counter pulse mode fails on, but pkg/contract marks it unsafe to gate", name)
+		}
+	}
+	// The power figures are NVML-averaged and cannot resolve a millisecond
+	// edge; none may be offered as a gate.
+	for _, name := range []string{"pulsePowerDeltaW", "pulsePowerOnW", "pulseMinClockPct", "pulseStepLagMaxMs"} {
+		if contract.SafeToThresholdOn(name) {
+			t.Errorf("%q is evidence only; pkg/contract must not mark it safe to gate", name)
+		}
+	}
+
+	out := "pulse_power_cap_drops=n/a\npulse_ecc_uncorrected=n/a\npulse_hw_slowdown_events=n/a\n" +
+		"pulse_power_delta_w=n/a\npulse_lost_devices=0\nPOWER_SWING_PASS\n"
+	res := runner.Parse("power-swing", out, 0)
+	for _, name := range []string{"pulsePowerCapDrops", "pulseEccUncorrected", "pulseHwSlowdownEvents", "pulsePowerDeltaW"} {
+		if !res.IsUnmeasurable(name) {
+			t.Errorf("%s=n/a was not recorded as unmeasurable: %v", name, res.Unmeasurable)
+		}
+		if v, stored := res.Metrics[name]; stored {
+			t.Errorf("%s=%q leaked into Metrics; the sentinel denies a measurement", name, v)
+		}
+	}
+	if res.Metrics["pulseLostDevices"] != "0" {
+		t.Errorf("pulseLostDevices = %v, want a stored 0", res.Metrics)
 	}
 }
 

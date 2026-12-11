@@ -17,7 +17,8 @@
 # contains our Apache-2.0 binary on a distroless base and NO NVIDIA-licensed
 # redistributable libraries. libcuda.so.1 is injected at runtime from the host
 # driver by the NVIDIA Container Toolkit, so it is never baked in.
-#   - our source        Apache-2.0   (power_swing.cu, soak_core.cuh, nvml_dynamic.h)
+#   - our source        Apache-2.0   (power_swing.cu, soak_core.cuh, nvml_dynamic.h,
+#                                     pulse_train.cuh, pulse_core.h)
 #   - third-party       none. The load is the same hand-written FP32 SGEMM
 #                       thermal-soak and gpu-burn use, so there is no NVIDIA
 #                       toolkit library to ship and no site mount to arrange.
@@ -55,6 +56,10 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=sm_121 \
 -gencode arch=compute_121,code=compute_121"
 
+# Pulse mode (BURNIN_POWER_SWING_MODE=pulse): its CUDA/NVML half and the
+# CUDA-free half runners/cxxtests_test.go unit-tests. Both Apache-2.0, ours.
+COPY pulse_train.cuh /src/pulse_train.cuh
+COPY pulse_core.h /src/pulse_core.h
 COPY power_swing.cu /src/power_swing.cu
 COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
