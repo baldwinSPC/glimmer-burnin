@@ -35,7 +35,7 @@ FROM ${ROCM_IMAGE} AS build
 # runner, held by runners/sharedsource_test.go).
 ARG GPU_TARGETS=""
 
-COPY rocm_targets check_offload.sh /src/
+COPY rocm_targets /src/
 
 # Assert the toolchain, and then assert THE PROPERTY THIS RUNNER DEPENDS ON:
 # that the RCCL in this image actually carries device code for every target we
@@ -83,15 +83,17 @@ RUN set -eu; \
     done
 
 COPY rccl_pair.cc collective_bw.h gfx_offload.h /src/
+# rccl_pair is host code: it launches no kernel of its own, so there is no
+# offload list to compile or check here (no --offload-arch, no check_offload.sh).
+# The device code that matters is RCCL's, asserted per target above;
+# BURNIN_BUILT_TARGETS stays the RCCL-checked list for the arch refusal.
 RUN set -eu; \
     mkdir -p /out; cd /src; \
     targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
     /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
-      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
       -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
-      -o /out/rccl_pair rccl_pair.cc -lrccl; \
-    sh check_offload.sh /out/rccl_pair ${targets}
+      -o /out/rccl_pair rccl_pair.cc -lrccl
 
 # LD_LIBRARY_PATH is REQUIRED here, not decoration. The devel image does not
 # put /opt/rocm/lib on the default search path, so a bare `ldd` reports

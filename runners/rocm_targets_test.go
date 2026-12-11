@@ -86,12 +86,18 @@ func TestRocmDockerfilesShareOneReleaseAndOneList(t *testing.T) {
 		if regexp.MustCompile(`(?m)^ARG GPU_TARGETS="[^"]`).MatchString(df) {
 			t.Errorf("%s: GPU_TARGETS must default to empty (the shared rocm_targets list), not a literal", d)
 		}
-		for _, want := range []string{"rocm_targets", "check_offload.sh"} {
+		wants := []string{"rocm_targets", "check_offload.sh"}
+		if d == "nccl-rocm" {
+			wants = wants[:1]
+		}
+		for _, want := range wants {
 			if !strings.Contains(df, "COPY ") || !strings.Contains(df, want) {
 				t.Errorf("%s: Dockerfile never copies %s into the build", d, want)
 			}
 		}
-		if !strings.Contains(df, "sh check_offload.sh ") {
+		// nccl-rocm's binary is host code calling RCCL, with no device code of its
+		// own to check; its Dockerfile asserts RCCL's code objects instead.
+		if d != "nccl-rocm" && !strings.Contains(df, "sh check_offload.sh ") {
 			t.Errorf("%s: the build never checks the code objects it produced", d)
 		}
 		if strings.Contains(df, "repo.radeon.com/rocm/apt") {
