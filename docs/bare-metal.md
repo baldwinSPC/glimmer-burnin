@@ -76,6 +76,28 @@ any rise is a REGRESSION and staying at zero is a MATCH, with no spread needed.
 A differing kernel, OS or accelerator between the sides is reported as
 NOT_COMPARABLE with the fields named, which doubles as a version-symmetry check.
 
+`burnin compare --drift` asks whether anything is trending instead. Given
+`--results-dir` for one node's successive runs, it fits a Theil-Sen slope to
+each metric across them, oldest first (by the terminal envelope's send time),
+one step per run. Given `--telemetry` with a soak runner's `telemetry.jsonl`
+artifact (thermal-soak, gpu-burn, power-swing, clockprobe and the ROCm forms
+emit it; a runner log holding the fenced block also works), it cuts each
+device's post-warm-up SM clock into 16 window means and fits the slope over the
+windows: the same question the runners' split-half `smClockSteadyStateDeltaPct`
+answers, with a slope and an interval. Window means rather than raw samples,
+because neighbouring samples are correlated and a trend test on them flags
+noise. A metric is DRIFT only with at least 8 points, a Sen interval that
+excludes zero, a Mann-Kendall p that survives the same Holm correction over
+everything in the invocation, and a change across the series beyond
+`--tolerance`; otherwise STEADY. Runs whose fingerprints differ are
+NOT_COMPARABLE, since a trend across a kernel change is the change. Simulated
+with no trend, one series is flagged 3 to 5 % of the time and a family of 24
+at most about 5 %; a soak with strongly correlated samples about 6 %. Drift is
+evidence and is never enforced. On a cluster the artifact is in the ConfigMap
+the result's `artifacts` entry names. `burnin run` does not yet keep runner
+artifacts in its results directory, so a bare-host soak's telemetry cannot be
+given to `--drift` until it does.
+
 A comparison is not a verdict. REGRESSION says a number moved; thresholds
 still decide Pass and Fail, because a baseline can itself be wrong. Only
 `--enforce` turns an enforceable regression into exit 1.

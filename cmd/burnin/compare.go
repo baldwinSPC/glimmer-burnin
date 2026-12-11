@@ -39,6 +39,9 @@ USAGE
       one run against a promoted baseline
   burnin compare --results-dir DIR... --peer-results-dir DIR... [flags]
       two nodes' runs of one profile against each other
+  burnin compare --drift [--results-dir DIR...] [--telemetry FILE...] [flags]
+      is anything trending: across one node's successive runs, or within a
+      soak (a soak runner's telemetry.jsonl artifact, or a log holding it)
 
   A comparison is NOT a verdict. REGRESSION says a number moved against its
   reference by more than the tolerance and more than the reference's own
@@ -56,6 +59,14 @@ USAGE
   INSUFFICIENT_PRECISION. The same runs always give the same results. A fault
   counter (ECC, Xid, miscompares) against a zero reference is a REGRESSION on
   any rise, with no spread needed.
+
+  --drift fits a Theil-Sen slope to each metric across the runs (oldest
+  first, one step per run) and to each device's post-warm-up SM clock within
+  a soak (cut into 16 window means, one step per window), and reports the
+  slope with its interval. DRIFT needs at least 8 points, an interval that
+  excludes zero, a Mann-Kendall p that survives the same Holm correction
+  across everything in the invocation, and a change across the series beyond
+  the tolerance; anything else is STEADY. Drift is never enforced.
 
 FLAGS
   --tolerance       relative change that always counts as a MATCH (default 0.05)
@@ -121,10 +132,10 @@ func runCompare(args []string) error {
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, compareUsage) }
-	var dirs, peers, tolFor multiFlag
+	var dirs, peers, tolFor, telemetry multiFlag
 	var baselineFile string
 	var tol float64
-	var enforce, asJSON bool
+	var enforce, asJSON, drift bool
 	fs.Var(&dirs, "results-dir", "the run(s) being compared (repeatable)")
 	fs.Var(&peers, "peer-results-dir", "the other node's run(s) (repeatable)")
 	fs.StringVar(&baselineFile, "baseline", "", "a promoted baseline file")
@@ -132,13 +143,25 @@ func runCompare(args []string) error {
 	fs.Var(&tolFor, "tolerance-for", "metric=fraction (repeatable)")
 	fs.BoolVar(&enforce, "enforce", false, "exit 1 on an enforceable regression")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	fs.BoolVar(&drift, "drift", false, "report trends across runs and within soaks")
+	fs.Var(&telemetry, "telemetry", "a soak's telemetry.jsonl or runner log, with --drift (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return exitWith(exitError, err)
 	}
-	if len(dirs) == 0 || (baselineFile == "") == (len(peers) == 0) {
+	switch {
+	case drift && (baselineFile != "" || len(peers) > 0 || enforce):
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--drift takes no --baseline, --peer-results-dir or --enforce"))
+	case drift && len(dirs) == 0 && len(telemetry) == 0:
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--drift needs --results-dir or --telemetry"))
+	case !drift && len(telemetry) > 0:
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--telemetry is read only with --drift"))
+	case !drift && (len(dirs) == 0 || (baselineFile == "") == (len(peers) == 0)):
 		fs.Usage()
 		return exitWith(exitError, fmt.Errorf("give --results-dir and exactly one of --baseline or --peer-results-dir"))
 	}
@@ -150,6 +173,15 @@ func runCompare(args []string) error {
 			return exitWith(exitError, fmt.Errorf("--tolerance-for %q: want metric=fraction", kv))
 		}
 		o.Tolerance[k] = f
+	}
+
+	if drift {
+		series, err := driftSeries(dirs, telemetry)
+		if err != nil {
+			return exitWith(exitError, err)
+		}
+		emit(compare.Drift(series, o), asJSON)
+		return nil
 	}
 
 	cur, err := loadSide(dirs)
@@ -177,18 +209,52 @@ func runCompare(args []string) error {
 		results = compare.Symmetry(cur, peer, o)
 	}
 
-	if asJSON {
-		b, _ := json.MarshalIndent(results, "", "  ")
-		fmt.Println(string(b))
-	} else {
-		printResults(results)
-	}
+	emit(results, asJSON)
 	for _, r := range results {
 		if r.Enforced {
 			return exitWith(exitFail, fmt.Errorf("an enforceable metric regressed: %s", r.Key))
 		}
 	}
 	return nil
+}
+
+func emit(results []compare.Result, asJSON bool) {
+	if asJSON {
+		b, _ := json.MarshalIndent(results, "", "  ")
+		fmt.Println(string(b))
+	} else {
+		printResults(results)
+	}
+}
+
+// driftSeries is everything one --drift invocation tests, so that it is one
+// Holm family: each metric across the runs in dirs, and each device's clock
+// within each telemetry file, keyed by the file's base name.
+func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
+	var out []compare.Series
+	if len(dirs) > 0 {
+		side, err := loadSide(dirs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, compare.RunSeries(side)...)
+	}
+	for _, p := range telemetry {
+		if isSanitized(filepath.Dir(p)) {
+			return nil, fmt.Errorf("%s is in a sanitised result, and a sanitised result is never compared", p)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		s, err := compare.TelemetrySeries(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)), f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s...)
+	}
+	return out, nil
 }
 
 func printResults(rs []compare.Result) {
@@ -206,12 +272,24 @@ func printResults(rs []compare.Result) {
 			change = fmt.Sprintf("%+.1f%%", 100**r.RelDelta)
 		}
 		detail := r.Cause
-		if detail == "" && len(r.Interval) == 2 {
+		switch {
+		case r.Slope != nil && len(r.Interval) == 2:
+			// A drift row: the slope is the finding, and the cause (which
+			// way, and whether that is worse) follows it.
+			detail = fmt.Sprintf("%s slope %.4g/%s [%.4g, %.4g] over %d", r.Method, *r.Slope, r.Step,
+				r.Interval[0], r.Interval[1], r.Points)
+			if r.AdjustedP != nil {
+				detail += fmt.Sprintf(" adjusted p=%.3g", *r.AdjustedP)
+			}
+			if r.Cause != "" {
+				detail += "; " + r.Cause
+			}
+		case detail == "" && len(r.Interval) == 2:
 			detail = fmt.Sprintf("%s [%.4g, %.4g]", r.Method, r.Interval[0], r.Interval[1])
 			if r.AdjustedP != nil {
 				detail += fmt.Sprintf(" adjusted p=%.3g", *r.AdjustedP)
 			}
-		} else if detail == "" && r.Method != "" {
+		case detail == "" && r.Method != "":
 			detail = r.Method
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, r.Outcome, num(r.Current), num(r.Reference), change, detail)

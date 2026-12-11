@@ -106,8 +106,13 @@ type Side struct {
 
 // Collect reads the terminal verdict envelopes of runs on ONE node. Metric
 // values that are not finite numbers are skipped: labels and identity strings
-// are evidence, not quantities.
+// are evidence, not quantities. The runs are taken in the order their terminal
+// envelopes were sent, so each Observation's Values are oldest first and the
+// last is the latest run (envelopes with equal or absent send times keep the
+// order given).
 func Collect(envs []*contract.Envelope) (*Side, error) {
+	envs = append([]*contract.Envelope(nil), envs...)
+	sort.SliceStable(envs, func(i, j int) bool { return envs[i].SentAt.Before(envs[j].SentAt) })
 	s := &Side{Metrics: map[string]*Observation{}, Identity: map[string]string{}}
 	for _, e := range envs {
 		if e.Reason != contract.ReasonPhaseChanged || !terminal(e.Phase) {
@@ -244,6 +249,12 @@ type Result struct {
 	P         *float64 `json:"p,omitempty"`
 	AdjustedP *float64 `json:"adjustedP,omitempty"`
 	Enforced  bool     `json:"enforced,omitempty"`
+	// Slope, Step and Points are set by Drift only: the Theil-Sen slope per
+	// Step ("run" or "window") over Points points. Interval is then the
+	// slope's Sen interval.
+	Slope  *float64 `json:"slope,omitempty"`
+	Step   string   `json:"step,omitempty"`
+	Points int      `json:"points,omitempty"`
 }
 
 // Options tune a comparison.

@@ -71,3 +71,41 @@ func TestCompareRefusesASanitisedResult(t *testing.T) {
 		t.Error("compared a sanitised result")
 	}
 }
+
+func TestCompareDriftFromTheCommandLine(t *testing.T) {
+	var args []string
+	for i := 0; i < 10; i++ {
+		args = append(args, "--results-dir", writeRunDir(t, "spark-043a", 52-0.3*float64(i), i))
+	}
+	if err := runCompare(append([]string{"--drift", "--json"}, args...)); err != nil {
+		t.Errorf("--drift across ten runs: %v", err)
+	}
+	log := "-----BEGIN BURNIN ARTIFACT telemetry.jsonl application/x-ndjson-----\n" +
+		"{\"sampleIntervalS\": 1.000, \"devices\": 1, \"linesPerDeviceMax\": 40}\n"
+	for i := 0; i < 40; i++ {
+		log += "{\"device\": 0, \"t\": " + strconv.Itoa(i) + ", \"warmup\": false, \"smMHz\": " + strconv.Itoa(2400-i) + "}\n"
+	}
+	log += "-----END BURNIN ARTIFACT-----\n"
+	tel := filepath.Join(t.TempDir(), "thermal-soak.log")
+	if err := os.WriteFile(tel, []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	series, err := driftSeries([]string{args[1]}, []string{tel})
+	if err != nil || len(series) != 2 || series[1].Key != "thermal-soak/smMHz[device=0]" {
+		t.Fatalf("one family over runs and a soak: %+v, %v", series, err)
+	}
+	if err := runCompare([]string{"--drift", "--telemetry", tel}); err != nil {
+		t.Errorf("--drift --telemetry: %v", err)
+	}
+	for _, bad := range [][]string{
+		{"--drift"},
+		{"--drift", "--telemetry", tel, "--enforce"},
+		{"--drift", "--results-dir", args[1], "--peer-results-dir", args[3]},
+		{"--telemetry", tel, "--results-dir", args[1], "--peer-results-dir", args[3]},
+	} {
+		var ex *exitErr
+		if err := runCompare(bad); err == nil || !errors.As(err, &ex) || ex.code != exitError {
+			t.Errorf("%v: err=%v, want a usage error", bad, err)
+		}
+	}
+}
