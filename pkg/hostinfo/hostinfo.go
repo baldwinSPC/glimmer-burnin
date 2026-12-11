@@ -268,7 +268,7 @@ func Probe(opts Options) Host {
 // host with exactly one global address has no ambiguity to get wrong.
 func PrimaryIP() string {
 	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP != nil && !a.IP.IsUnspecified() {
 			return a.IP.String()
 		}
@@ -306,7 +306,7 @@ func osPrettyName(etcRoot string) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	s := bufio.NewScanner(f)
 	for s.Scan() {
@@ -336,7 +336,7 @@ func totalMemory(procRoot string) int64 {
 	if err != nil {
 		return 0
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	s := bufio.NewScanner(f)
 	for s.Scan() {

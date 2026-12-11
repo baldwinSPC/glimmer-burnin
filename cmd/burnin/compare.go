@@ -204,7 +204,7 @@ func printResults(rs []compare.Result) {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, r.Outcome, num(r.Current), num(r.Reference), change, detail)
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 // loadSide reads every envelope in each results directory (or its envelopes/

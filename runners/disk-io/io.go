@@ -89,7 +89,7 @@ func writePass(path string, totalBytes uint64, block int, deadline time.Time) (r
 	if err != nil {
 		return result{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	buf := alignedBuffer(block)
 	// A repeating but non-zero pattern. All-zeroes would let a
@@ -139,7 +139,7 @@ func readPass(path string, block int, deadline time.Time) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	buf := alignedBuffer(block)
 	var res result

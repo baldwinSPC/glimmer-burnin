@@ -281,7 +281,7 @@ func ifaceForAddr(peer string, ifaces []hostIface) (string, string) {
 	if err != nil {
 		return "", fmt.Sprintf("could not resolve or route to %q: %v", peer, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	local, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok || local.IP == nil {
