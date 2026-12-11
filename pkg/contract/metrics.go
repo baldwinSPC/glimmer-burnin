@@ -826,6 +826,34 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// The worst single DIMM, from the per-DIMM EDAC counters
+	// (mc<N>/dimm<M>/dimm_{ce,ue}_count). A summed count hides which slot is
+	// failing and dilutes one bad DIMM across a whole host, so the
+	// uncorrected gate and the corrected-rate ceiling are written per DIMM.
+	// n/a when the driver publishes controller totals only; omitted when the
+	// per-DIMM counters could not be compared.
+	"dimmUncorrectedDelta": {
+		Name: "dimmUncorrectedDelta", Unit: UnitNone,
+		Description: "largest growth of any one DIMM's uncorrected-error count (EDAC dimm_ue_count) during the run; gate Equal 0",
+		// Sum over windows is an upper bound on any one DIMM's total, which
+		// is the safe direction for an Equal 0 gate.
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"dimmCorrectedPerHour": {
+		Name: "dimmCorrectedPerHour", Unit: UnitNone,
+		Description:  "largest corrected-error rate of any one DIMM during the run (EDAC dimm_ce_count growth per hour of the window between the two readings); a ceiling on it catches a DIMM correcting its way towards an uncorrected error",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacDimms": {
+		Name: "edacDimms", Unit: UnitNone,
+		Description:  "number of DIMMs whose EDAC counters were compared; context for dimmUncorrectedDelta and dimmCorrectedPerHour",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 
 	// --- memory-retention -----------------------------------------------------
 	//

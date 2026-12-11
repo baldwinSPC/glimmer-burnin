@@ -4,6 +4,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -147,6 +149,27 @@ func TestAcceptanceMetricsAreThresholdable(t *testing.T) {
 	for _, name := range []string{"memoryErrors", "miscompares", "sdcDetections", "readBandwidthMBs", "elapsedS"} {
 		if !contract.SafeToThresholdOn(name) {
 			t.Errorf("%q is registered as unsafe to threshold on, but this runner's acceptance depends on it", name)
+		}
+	}
+}
+
+// The per-DIMM EDAC keys land on the registered names a sample gates on.
+func TestEDACKeysLandOnRegisteredNames(t *testing.T) {
+	root := copyFixture(t, "edac-epyc")
+	if err := os.MkdirAll(filepath.Join(root, "proc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte(meminfo128G), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stdout, _ := runExecuteAt(t, root, cleanRun, 0)
+	res := canonicalNames(t, stdout, code)
+	for _, name := range []string{"edacCeDelta", "edacUeDelta", "edacControllers", "dimmUncorrectedDelta", "dimmCorrectedPerHour", "edacDimms"} {
+		if _, ok := res.Metrics[name]; !ok {
+			t.Errorf("canonical metric %q was not produced; parsed set was %v", name, res.Metrics)
+		}
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("%q is emitted by a shipped runner but not registered", name)
 		}
 	}
 }

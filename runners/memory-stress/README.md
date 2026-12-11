@@ -60,6 +60,9 @@ decision**, so a failing, interrupted or erroring run still yields its evidence.
 | `edac_ce_delta` | `edacCeDelta` | corrected errors the host memory controllers counted during the run (EDAC `ce_count`, summed). `n/a` when the node has no EDAC controllers or the counters could not be compared. |
 | `edac_ue_delta` | `edacUeDelta` | uncorrected errors counted during the run (EDAC `ue_count`, summed); same `n/a` rule |
 | `edac_controllers` | `edacControllers` | how many `mc*` controllers were sampled |
+| `dimm_uncorrected_delta` | `dimmUncorrectedDelta` | largest growth of any ONE DIMM's `dimm_ue_count`; gate `Equal 0`. `n/a` when the driver publishes controller totals only; omitted when the per-DIMM counters could not be compared |
+| `dimm_corrected_per_hour` | `dimmCorrectedPerHour` | largest corrected-error rate of any one DIMM over the window between the two readings; a `LessThanOrEqual` ceiling set from your fleet's baseline. Same `n/a`/omission rule |
+| `edac_dimms` | `edacDimms` | how many DIMMs were compared |
 | `threads` | `threads` | memory copy threads used |
 | `tool`, `tool_version` | `tool`, `toolVersion` | `stressapptest` and the exact upstream ref the image was built from |
 | `sat_status` | `satStatus` | the tool's own final status: `pass`, `fail-hardware` or `fail-procedural` |
@@ -333,7 +336,19 @@ of single-bit errors passes it, so the runner also samples the kernel's EDAC
 counters under `/sys/devices/system/edac/mc` before and after the run
 (layout: kernel ABI document `Documentation/ABI/testing/sysfs-devices-edac`;
 `amd64_edac` on EPYC and `skx_edac`/`i10nm_edac` on Xeon publish it) and emits
-the growth. Per-DIMM deltas, where the driver exposes them, go to the log with
-the DIMM label. The deltas are `n/a`, never `0`, when there is nothing to read
-or a counter went backwards mid-run. They are evidence a profile can gate on
-(`edacUeDelta Equal 0`); the runner does not fail a run on them by itself.
+the growth. `ghes_edac` (firmware-first platforms, including Arm servers such
+as Grace) publishes the same layout; that path has not yet been run on Grace.
+Where the driver exposes per-DIMM counters, the worst DIMM is reported
+(`dimmUncorrectedDelta`, `dimmCorrectedPerHour`) and every DIMM that moved is
+logged with its label. The deltas are `n/a`, never `0`, when there is nothing
+to read or a counter went backwards mid-run. They are evidence a profile gates
+on (`dimmUncorrectedDelta Equal 0`); the runner does not fail a run on them by
+itself, with one exception:
+
+**SIGBUS.** On an ECC host an uncorrectable error usually ends the tool before
+it can compare anything: the machine check poisons the page and the kernel
+kills the process with SIGBUS. When stressapptest dies of SIGBUS AND the
+controllers counted an uncorrected error during the same run, the run is a
+Fail. SIGBUS without that record stays an Error (a bus error has other causes,
+and a node without EDAC cannot corroborate it). The kernel log's
+machine-check line is not read here yet.

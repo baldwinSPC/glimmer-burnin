@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // EDAC is the kernel's memory-controller error reporting. stressapptest finds
@@ -28,9 +29,17 @@ import (
 //	/sys/devices/system/edac/mc/mc<N>/dimm<M>/dimm_ue_count
 //	/sys/devices/system/edac/mc/mc<N>/dimm<M>/dimm_label
 //
-// amd64_edac (EPYC) and skx_edac/i10nm_edac (Xeon) both publish this layout.
-// The controller totals are what is reported as metrics; per-DIMM deltas are
-// logged to stderr, because a DIMM slot is a label and not a metric name.
+// amd64_edac (EPYC) and skx_edac/i10nm_edac (Xeon) both publish this layout,
+// and so does ghes_edac (firmware-first platforms, Arm servers such as Grace),
+// which registers one controller and a dimm<M> per SMBIOS memory device.
+// The controller totals are reported as metrics, and so is the WORST DIMM
+// (dimm_uncorrected_delta, dimm_corrected_per_hour), because a summed count
+// hides which slot is failing and a corrected-error ceiling is a per-DIMM
+// question. Every DIMM that moved is logged with its label, because a DIMM
+// slot is a label and not a metric name.
+//
+// This file is shared, byte for byte, by memory-stress and memory-retention
+// (runners/sharedsource_test.go holds the copies together).
 
 const edacMCDir = "sys/devices/system/edac/mc"
 
@@ -43,6 +52,9 @@ type edacSnapshot struct {
 	dimms map[string]edacCounts
 	// labels maps the same key to dimm_label, for the log line only.
 	labels map[string]string
+	// at is when the snapshot was taken; two of them bound the window a
+	// corrected-error rate is computed over.
+	at time.Time
 }
 
 type edacCounts struct{ ce, ue uint64 }
@@ -65,6 +77,7 @@ func readEDAC(root string) (edacSnapshot, bool, error) {
 		controllers: map[string]edacCounts{},
 		dimms:       map[string]edacCounts{},
 		labels:      map[string]string{},
+		at:          time.Now(),
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -141,6 +154,15 @@ type edacDelta struct {
 	controllers int
 	// perDIMM lists the DIMMs whose counters moved, for the log.
 	perDIMM []string
+	// dimmsTrusted is true when per-DIMM counters exist and the same set of
+	// DIMMs was read before and after with no counter going backwards. Only
+	// then do the fields below mean anything.
+	dimmsTrusted bool
+	dimms        int
+	// dimmUEMax and dimmCEMax are the largest growth on any ONE DIMM.
+	dimmUEMax, dimmCEMax uint64
+	// window is the time between the two snapshots.
+	window time.Duration
 }
 
 // diffEDAC returns the growth between two snapshots. ok is false when the
@@ -161,16 +183,26 @@ func diffEDAC(before, after edacSnapshot) (edacDelta, bool) {
 		d.ce += a.ce - b.ce
 		d.ue += a.ue - b.ue
 	}
+	d.window = after.at.Sub(before.at)
+	// Per-DIMM numbers are only trusted when they cover the same DIMMs on both
+	// sides. A DIMM that appeared, vanished or went backwards makes "the worst
+	// DIMM" a guess, so the per-DIMM metrics are then not reported at all.
+	d.dimmsTrusted = len(after.dimms) > 0 && len(after.dimms) == len(before.dimms)
+	d.dimms = len(after.dimms)
 	keys := make([]string, 0, len(after.dimms))
 	for k := range after.dimms {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		a, b := after.dimms[k], before.dimms[k]
-		if a.ce < b.ce || a.ue < b.ue {
+		a := after.dimms[k]
+		b, seen := before.dimms[k]
+		if !seen || a.ce < b.ce || a.ue < b.ue {
+			d.dimmsTrusted = false
 			continue
 		}
+		d.dimmUEMax = max(d.dimmUEMax, a.ue-b.ue)
+		d.dimmCEMax = max(d.dimmCEMax, a.ce-b.ce)
 		if a.ce > b.ce || a.ue > b.ue {
 			label := after.labels[k]
 			if label == "" {
@@ -180,4 +212,77 @@ func diffEDAC(before, after edacSnapshot) (edacDelta, bool) {
 		}
 	}
 	return d, true
+}
+
+// edacReport is what emitEDAC established, for the runner's decision.
+type edacReport struct {
+	// measured is true only when both snapshots were read and compared.
+	measured bool
+	// ue is the uncorrected-error growth over every controller.
+	ue uint64
+}
+
+// startEDAC takes the before-snapshot. ok is false when there is nothing to
+// compare against afterwards, for whatever reason (logged).
+func startEDAC(root string, logf func(format string, a ...any)) (edacSnapshot, bool) {
+	snap, present, err := readEDAC(root)
+	if err != nil {
+		logf("EDAC counters unreadable before the run: %v", err)
+		return edacSnapshot{}, false
+	}
+	return snap, present
+}
+
+// emitEDAC reports what the memory controllers counted during the run. A node
+// without EDAC, or whose counters could not be compared, reports the reserved
+// n/a value rather than 0: "the controller counted nothing" and "nobody looked"
+// must not read the same to a threshold.
+//
+// The per-DIMM metrics follow the same rule one level down. A driver that
+// publishes controller totals only (no dimm<M> directories) positively has no
+// per-DIMM answer, which is n/a. Per-DIMM counters that exist but could not be
+// compared (a DIMM appeared or vanished, a counter went backwards) are
+// omitted: nothing was established, and a gate on them fails closed.
+func emitEDAC(put func(name, value string), logf func(format string, a ...any), root string, before edacSnapshot, haveBefore bool) edacReport {
+	unmeasurable := func() edacReport {
+		put("edac_ce_delta", "n/a")
+		put("edac_ue_delta", "n/a")
+		put("dimm_uncorrected_delta", "n/a")
+		put("dimm_corrected_per_hour", "n/a")
+		return edacReport{}
+	}
+	if !haveBefore {
+		return unmeasurable()
+	}
+	after, ok, err := readEDAC(root)
+	if err != nil || !ok {
+		logf("EDAC counters unreadable after the run (present=%v, err=%v)", ok, err)
+		return unmeasurable()
+	}
+	d, ok := diffEDAC(before, after)
+	if !ok {
+		logf("EDAC counters moved backwards or a controller changed during the run; delta not trusted")
+		return unmeasurable()
+	}
+	put("edac_controllers", strconv.Itoa(d.controllers))
+	put("edac_ce_delta", strconv.FormatUint(d.ce, 10))
+	put("edac_ue_delta", strconv.FormatUint(d.ue, 10))
+	switch {
+	case d.dimms == 0:
+		logf("EDAC driver publishes controller totals only; no per-DIMM counters")
+		put("dimm_uncorrected_delta", "n/a")
+		put("dimm_corrected_per_hour", "n/a")
+	case !d.dimmsTrusted:
+		logf("EDAC per-DIMM counters changed shape or moved backwards during the run; per-DIMM metrics not reported")
+	default:
+		put("edac_dimms", strconv.Itoa(d.dimms))
+		put("dimm_uncorrected_delta", strconv.FormatUint(d.dimmUEMax, 10))
+		if hours := d.window.Hours(); hours > 0 {
+			put("dimm_corrected_per_hour", strconv.FormatFloat(float64(d.dimmCEMax)/hours, 'f', 2, 64))
+		}
+	}
+	for _, line := range d.perDIMM {
+		logf("EDAC %s", line)
+	}
+	return edacReport{measured: true, ue: d.ue}
 }

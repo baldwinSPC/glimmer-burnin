@@ -147,7 +147,15 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	stop, cleanup := newStopSignal(cfg.durationSeconds)
 	defer cleanup()
 
-	res, runErr := runTest(buf, p, stop, em, func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) })
+	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) }
+	// The memory controllers' own counters bracket the run. A cell that
+	// decays during the hold but is CORRECTED on the read-back never shows
+	// up as a bit flip here; ECC hid it, and only ce_count saw it.
+	edacBefore, edacOK := startEDAC(root, logf)
+
+	res, runErr := runTest(buf, p, stop, em, logf)
+
+	emitEDAC(em.metric, logf, root, edacBefore, edacOK)
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))
 	em.int("retention_bit_flips", res.bitFlips)

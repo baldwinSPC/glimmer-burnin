@@ -133,6 +133,17 @@ how long is "long enough" on any of its own hardware — see
 | `retention_memory_locked` | `retentionMemoryLocked` | `"true"` if the region was `mlock`ed for the whole hold (pinned against swap/reclaim), `"false"` on a best-effort failure — see below |
 | `region_mb`, `patterns_planned`, `hold_seconds`, `duration_requested_s` | *(unregistered; generic normalisation)* | the resolved configuration, echoed before the run so a pod killed at its deadline still records what it was going to be judged against |
 
+### Host memory-controller counters (EDAC)
+
+A cell that decays during the hold but is corrected by ECC on the read-back
+never shows up as a bit flip. The runner therefore reads the EDAC counters
+under `/sys/devices/system/edac/mc` before and after the run, with the same
+code and keys as `memory-stress` (`edac.go` is shared byte for byte):
+`edac_ce_delta`, `edac_ue_delta`, `edac_controllers`, and the worst DIMM's
+`dimm_uncorrected_delta` and `dimm_corrected_per_hour` (with `edac_dimms`).
+They are `n/a`, never `0`, without EDAC; a profile gates on them
+(`dimmUncorrectedDelta Equal 0`), the runner's own verdict does not change.
+
 ### Why `retentionMemoryLocked` can honestly be `false`
 
 `mlock` needs `CAP_IPC_LOCK` or a raised `RLIMIT_MEMLOCK` that most clusters
