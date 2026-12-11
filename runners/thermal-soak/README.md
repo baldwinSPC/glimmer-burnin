@@ -650,8 +650,9 @@ handed one card fails instead of certifying it), `devicesVisible`,
 `deviceHomogeneous`, and `sustainedClockSpreadPct` (n/a on a single-device
 node, under MIG, or on a heterogeneous board — gate it `RequiredIfMeasurable`).
 When more than one device reported, a `per-device.json` artifact carries every
-device's own reading — the only sound attribution across a segmented soak's
-windows, since `worstDeviceIndex` names only the last window's worst device.
+device's own reading. Across a segmented soak, `worstDeviceIndex` and
+`worstDevicePciBusId` travel with `sustainedClockPct`: they name the slowest
+device of the window whose reading the aggregate kept, not of the last window.
 
 ## Requirements on the node
 

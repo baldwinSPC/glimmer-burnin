@@ -7,6 +7,10 @@ image:
   # Empty means the chart's appVersion, so "which chart" and "which operator"
   # stay one question. Pin it explicitly to run a different build.
   tag: ""
+  # Optional sha256 digest ("sha256:<64 hex>"). When set the image renders as
+  # repository:tag@digest, so the node pulls exactly that content even if the
+  # tag is later moved. Empty leaves the reference as repository:tag.
+  digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
@@ -85,6 +89,33 @@ metrics:
 
 health:
   port: 8081
+
+# The operator's namespace, labelled for Pod Security Admission (restricted).
+# Off by default because `helm install --create-namespace` creates the namespace
+# without labels. Set create: true to have the chart own it instead, and then
+# drop --create-namespace from the install command (Helm refuses to create a
+# namespace it is also asked to create). The namespace is annotated
+# helm.sh/resource-policy: keep, so `helm uninstall` never deletes it: deleting
+# a namespace deletes every BurnInRun in it, and a verdict is worth more than a
+# tidy uninstall.
+namespace:
+  create: false
+
+# NetworkPolicy for the manager Pod only (runner Pods are not selected). Off by
+# default: it is only enforced by a CNI that implements NetworkPolicy, and a
+# wrong rule cuts the manager off from the API server, which fails quietly.
+#
+# Egress allows DNS and TCP 443/6443 to any destination, which is how the
+# apiserver and https webhook sinks are reached when their IPs are not known to
+# the chart. Anything else (a sink on another port, an apiserver on another
+# port) goes in extraEgress. Ingress allows the health port from any source,
+# because kubelet probes do not always come from a selectable source, and the
+# metrics port from metricsFrom (empty means any source).
+networkPolicy:
+  enabled: false
+  metricsFrom: []
+  extraIngress: []
+  extraEgress: []
 
 # Extra args appended to the manager. --cluster-name is the common one: it names
 # the fleet in every delivered envelope, so a consumer aggregating several

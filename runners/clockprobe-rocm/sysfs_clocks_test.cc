@@ -89,6 +89,9 @@ void testDiscoveryAndReaders() {
 	write(root / "class/drm/card1/device/gpu_busy_percent", "97\n");
 	write(root / "class/drm/card1/device/hwmon/hwmon3/temp1_input", "91000\n");
 	write(root / "class/drm/card1/device/hwmon/hwmon3/power1_average", "119000000\n");
+	write(root / "class/drm/card1/device/hwmon/hwmon3/power1_cap", "300000000\n");
+	write(root / "class/drm/card1/device/hwmon/hwmon3/power1_cap_default", "750000000\n");
+	write(root / "class/drm/card1/device/pp_dpm_mclk", "0: 400Mhz\n1: 1300Mhz *\n");
 
 	auto card = FindAmdgpuCard(root);
 	check(card.has_value(), "discovery finds the AMD card");
@@ -100,6 +103,13 @@ void testDiscoveryAndReaders() {
 		check(temp.has_value() && *temp == 91.0, "millidegree temperature scaled to C");
 		const auto power = ReadPowerW(*card);
 		check(power.has_value() && *power == 119.0, "microwatt power scaled to W");
+		const auto cap = ReadPowerCapW(*card);
+		const auto capDef = ReadPowerCapDefaultW(*card);
+		check(cap.has_value() && *cap == 300.0, "power1_cap microwatt scaled to W");
+		check(capDef.has_value() && *capDef == 750.0, "power1_cap_default microwatt scaled to W");
+		const auto mclk = ReadMclkTopMHz(*card);
+		check(mclk.has_value() && *mclk == 1300.0, "pp_dpm_mclk top state read");
+		check(ReadPowerCapW(Card{card->device, fs::path(), ""}) == std::nullopt, "no hwmon, no power cap");
 		const auto busy = ReadBusyPct(*card);
 		check(busy.has_value() && *busy == 97.0, "gpu_busy_percent read");
 	}

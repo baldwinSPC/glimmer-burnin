@@ -70,6 +70,7 @@
 //
 //   eccErrors       amdgpu's RAS counters (device/ras/<block>_err_count) are
 //   eccCorrected    read at the start and end of each device's window and the
+//   eccUncorrected  (eccErrors is corrected + uncorrected, as on NVIDIA)
 //                   delta reported. A card with no `ras/` directory (gfx1151's
 //                   LPDDR5X has no ECC) is `n/a`; a counter that could not be
 //                   read is omitted.
@@ -1131,11 +1132,15 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// ECC and throttle: a number when read, `n/a` only when the kernel
 	// interface is positively absent, omitted when it could not be read.
 	const NodeHealth health = foldNodeHealth(reportable);
+	// The registry's split (#752): ecc_errors is corrected PLUS uncorrected,
+	// with the halves beside it. health.eccErrors is ue + de, the uncorrected
+	// half; a profile gates that half as eccUncorrected.
 	if (health.ecc == amdhealth::State::Value) {
-		std::printf("ecc_errors=%llu\n", health.eccErrors);
+		std::printf("ecc_errors=%llu\n", health.eccErrors + health.eccCorrected);
 		std::printf("ecc_corrected=%llu\n", health.eccCorrected);
+		std::printf("ecc_uncorrected=%llu\n", health.eccErrors);
 	} else if (health.ecc == amdhealth::State::Absent) {
-		std::printf("ecc_errors=n/a\necc_corrected=n/a\n");
+		std::printf("ecc_errors=n/a\necc_corrected=n/a\necc_uncorrected=n/a\n");
 	} else if (!reports.empty()) {
 		noteUnsupported("eccCounters");
 	}

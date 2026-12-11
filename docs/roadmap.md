@@ -393,5 +393,7 @@ version, never a re-push.
 [#546]: https://github.com/baldwinSPC/glimmer-burnin/issues/546
 [#547]: https://github.com/baldwinSPC/glimmer-burnin/issues/547
 [#548]: https://github.com/baldwinSPC/glimmer-burnin/issues/548
+[#474]: https://github.com/baldwinSPC/glimmer-burnin/issues/474
+[#695]: https://github.com/baldwinSPC/glimmer-burnin/issues/695
 [#302]: https://github.com/baldwinSPC/glimmer-burnin/issues/302
 [docs/dev/new-testkind-playbook.md]: dev/new-testkind-playbook.md

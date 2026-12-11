@@ -88,7 +88,8 @@ Identical causes to [`thermal-soak`'s own list](../thermal-soak/README.md#skip-e
 no accelerator visible or MIG enabled (Skip); the CUDA driver unusable from
 the container, `libnvidia-ml.so.1` absent while an accelerator is visible,
 allocation or launch failures, no iterations completed, mean utilization
-under load below 50%, or a malformed environment variable (Error).
+under load below 50% (averaged over the load-on phases only, so the off time
+does not count against it), or a malformed environment variable (Error).
 
 **One error is specific to this kind**: `BURNIN_DURATION_SECONDS` too short to
 complete two full on+off cycles. See

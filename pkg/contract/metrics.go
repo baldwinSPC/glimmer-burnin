@@ -168,6 +168,12 @@ const (
 //	Last  a nameplate, an identity, or a LIFETIME total the runner already
 //	      reports absolutely. Summing a lifetime total across windows
 //	      multiplies it by the number of windows.
+//	Attribution  the identity of the device behind the kind's attributed
+//	      figure (see AttributionSubject). It is carried from the SAME window
+//	      whose reading of that figure the aggregate kept, so a soak whose
+//	      slowest window was the third names the third window's slowest
+//	      device, not the last window's. Where the kind has no subject, or
+//	      the subject is not a Min or Max, it behaves as Last.
 type Aggregation string
 
 const (
@@ -180,6 +186,7 @@ const (
 	AggMin         Aggregation = "Min"
 	AggMax         Aggregation = "Max"
 	AggLast        Aggregation = "Last"
+	AggAttribution Aggregation = "Attribution"
 )
 
 // AggregationFor returns how a metric combines across windows.
@@ -188,7 +195,11 @@ const (
 // world and a third-party runner's name is legitimate, but inventing Sum or Min
 // semantics for a name nothing has declared would be this operator deciding what
 // somebody else's measurement means — and getting it wrong silently, which is
-// the failure mode every rule in this file exists to prevent.
+// the failure mode every rule in this file exists to prevent. Last is not a
+// SAFE answer for a gate, though: a per-window count folded by Last shows only
+// the final window. So a segmented soak may not GATE on an unregistered name at
+// all — the operator refuses it at plan time — and Last only ever decides what
+// such a name looks like as evidence.
 func AggregationFor(name string) Aggregation {
 	if m, ok := registry[name]; ok {
 		return m.Aggregation
@@ -245,7 +256,7 @@ type Metric struct {
 // disagree in exactly the cases that matter. gpuTempC aggregates Max across
 // windows and Max is also right across ranks; miscompares is Sum on both. But
 // elapsedS is Sum across windows and Max across ranks — eight ranks running 300s
-// took 300s, not 2400s — and eccErrors is Last across windows, which across
+// took 300s, not 2400s — and remappedRows is Last across windows, which across
 // ranks means "whatever rank 0 said", the precise defect this type was added to
 // fix (#121).
 //
@@ -286,12 +297,69 @@ func CombinationFor(name string) Combination {
 	return CombineUnclassified
 }
 
+// attributionSubjects names, per kind, the canonical metric whose WORST device
+// worstDeviceIndex and worstDevicePciBusId identify: the primaryKey the
+// kind's runner passes to devices::fold (runners/*/device_fold.h). It is the
+// kind's property, not the metric's — gemm-sweep attributes its worst error
+// and the soak family its slowest clock — which is why it is a table keyed by
+// kind rather than a field on Metric. runners/devicefold_test.go reads every
+// runner's fold call and refuses a disagreement with this table.
+var attributionSubjects = map[TestKind]string{
+	KindThermalSoak:  "sustainedClockPct",
+	KindGPUBurn:      "sustainedClockPct",
+	KindPowerSwing:   "sustainedClockPct",
+	KindClockProbe:   "sustainedClockPct",
+	KindGemmSweep:    "maxRelativeError",
+	KindMemoryBW:     "memoryBandwidthGBs",
+	KindComputeSmoke: "nonfiniteCount",
+	KindVRAMPattern:  "vramCoveragePct",
+}
+
+// AttributionSubject returns the metric a kind's Attribution-aggregated names
+// (worstDeviceIndex, worstDevicePciBusId) explain, and whether there is one.
+//
+// A segmented soak folds those names by following this metric: when a window's
+// reading of the subject becomes the aggregate (a new Min for a floor, a new
+// Max for a ceiling), that window's attribution comes with it, and otherwise
+// the attribution already held stays. An index and the value it explains that
+// came from two different windows would name a device that was never the
+// worst, which is worse than naming none.
+func AttributionSubject(kind TestKind) (string, bool) {
+	name, ok := attributionSubjects[kind]
+	return name, ok
+}
+
+// retiredNames maps, per kind, a metric name the kind's runner NO LONGER
+// reports to the name it reports the same measurand under now. It exists for
+// the authoring-time linter, which tells a profile author still gating on the
+// old name what to write instead — a gate on a name the runner never emits is
+// not satisfied by anything and fails closed on every node.
+var retiredNames = map[TestKind]map[string]string{
+	// #628: host-health's lifetime uncorrected ECC total was published as
+	// eccErrors, the name the soak family uses for a per-window delta.
+	KindHostHealth: {"eccErrors": "eccUncorrectedLifetime"},
+}
+
+// ReplacementFor returns the name a kind now reports a retired metric under,
+// and whether name is retired for that kind.
+func ReplacementFor(kind TestKind, name string) (string, bool) {
+	r, ok := retiredNames[kind][name]
+	return r, ok
+}
+
 // SafeToThresholdOn reports whether a threshold against this metric decides
 // something real. An unclassified entry answers false: the registry not having
 // an opinion is not the same as the metric being sound to gate a fleet on.
 func (m Metric) SafeToThresholdOn() bool {
 	return m.ThresholdUse == ThresholdUseAcceptance
 }
+
+// ECCModeUnsupported is the eccMode value a runner emits when the part has NO
+// ECC subsystem at all: every GPU on the node answered N/A for its ECC mode.
+// It is the only state in which an ECC counter may be declared unmeasurable
+// rather than omitted. Runners print it verbatim; a consumer should compare
+// against this constant rather than copy the literal.
+const ECCModeUnsupported = "unsupported"
 
 // registry holds the metrics the project itself emits. It is intentionally not
 // a closed world: a runner may emit a metric that is not registered, and that
@@ -305,6 +373,30 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"messageBytes": {
+		Name: "messageBytes", Unit: UnitNone,
+		Description:  "the RDMA message size, in bytes, the bandwidth phase actually ran. It differs from the requested size when the runner reduced the plan to fit RLIMIT_MEMLOCK (see memlockReduced). Evidence: the figure beside it is only as meaningful as the plan that produced it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"queuePairs": {
+		Name: "queuePairs", Unit: UnitNone,
+		Description:  "the number of RDMA queue pairs the bandwidth phase actually ran, after any reduction to fit RLIMIT_MEMLOCK. Evidence, not a gate",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"bandwidthWindowS": {
+		Name: "bandwidthWindowS", Unit: UnitSeconds,
+		Description:  "the seconds the bandwidth phase actually ran, which is the run's duration less the slice reserved for the latency phase. Evidence: elapsedS and durationRequestedS describe the whole execution, this one the bandwidth window",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memlockReduced": {
+		Name: "memlockReduced", Unit: UnitNone,
+		Description:  "1 when the runner shrank the message size or queue-pair count to fit the container's RLIMIT_MEMLOCK, 0 when the requested plan ran. A reduced run still measures a healthy bandwidthGbps, so this is the only machine-readable sign that the node's memlock ceiling will make a real RDMA workload fail. Evidence: a flag has no ordering a threshold could use",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"tcpThroughputGbps": {
 		Name: "tcpThroughputGbps", Unit: UnitGigabitsPerSecond,
@@ -648,6 +740,36 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"powerLimitCatalogPct": {
+		Name: "powerLimitCatalogPct", Unit: UnitPercent,
+		Description:  "enforcedPowerLimitW as a percentage of the default power limit the hardware catalog (pkg/hwcatalog) records for this PCI device ID — the check that a 600 W card is not quietly capped at 300 W, which powerLimitRatioPct cannot make where the driver reports no default. The runner itself fails the device below CLOCKPROBE_MIN_SPEC_PCT (default 95). n/a when the catalog has no default for this part (most parts: datasheets give only a maximum); omitted when the PCI ID or the enforced limit could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"smClockCatalogPct": {
+		Name: "smClockCatalogPct", Unit: UnitPercent,
+		Description:  "ratedBoostClockMHz — the maximum SM clock the driver reports — as a percentage of the maximum SM clock the hardware catalog records for this PCI device ID. It checks the identity and configuration of the part, not its behaviour under load (that is sustainedClockPct); well under 100 means the driver describes a slower part than the one the node is meant to have. n/a when the catalog has no value for this part; omitted when it could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memClockCatalogPct": {
+		Name: "memClockCatalogPct", Unit: UnitPercent,
+		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained; memClockPct remains Evidence until someone has watched a wedged part's memory clock (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"smAppClockDefaultPct": {
+		Name: "smAppClockDefaultPct", Unit: UnitPercent,
+		Description:  "the SM applications clock currently set on the device (nvmlDeviceGetApplicationsClock) as a percentage of its default (nvmlDeviceGetDefaultApplicationsClock): below 100 means an operator or a tool lowered the clock ceiling. It needs no catalog entry, so it covers every part. Those two NVML calls are deprecated since NVML 13.0, so it is omitted — never fabricated — where the driver lacks them or does not answer. The runner fails a device below CLOCKPROBE_MIN_SPEC_PCT (default 95)",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memAppClockDefaultPct": {
+		Name: "memAppClockDefaultPct", Unit: UnitPercent,
+		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement: memClockPct remains Evidence (#301)",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"clockFloorPct": {
 		Name: "clockFloorPct", Unit: UnitPercent,
 		Description:  "the sustained-clock floor the runner was configured with, echoed back so a verdict can be read against the bar it was judged by; a configured input, not a measurement",
@@ -804,10 +926,20 @@ var registry = map[string]Metric{
 	},
 
 	// --- Hardware fault counters --------------------------------------------
+	//
+	// eccErrors and eccUncorrectedLifetime are TWO measurands, and they used
+	// to share the first name (#628). The soak family (thermal-soak, gpu-burn,
+	// power-swing) differences NVML's volatile corrected + uncorrected
+	// counters across its own load window and prints the delta; host-health
+	// reads NVML's (or amdgpu's) uncorrected aggregate since the counter was
+	// last reset. One is a count of what happened during THIS window and sums
+	// across a segmented soak's windows; the other is the part's history and
+	// must never be summed — so they cannot share an Aggregation, and a name
+	// that cannot share an Aggregation cannot share a meaning either.
 	"eccErrors": {
 		Name: "eccErrors", Unit: UnitNone,
-		Description:  "count of ECC errors observed during the test",
-		Aggregation:  AggLast,
+		Description:  "count of ECC errors, corrected PLUS uncorrected (eccCorrected + eccUncorrected), that occurred during the test's own load window — the difference of the device's volatile counters across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The lifetime uncorrected total host-health reads is eccUncorrectedLifetime, not this",
+		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 		// NOT MayBeUnmeasurable, deliberately: unlike the spreads and the peer
@@ -817,6 +949,32 @@ var registry = map[string]Metric{
 		// writes `eccErrors Equal 0` with the default Required applicability,
 		// and that gate is exactly right for them — flagging it here would be
 		// noise on the common case rather than advice about a real trap (#405).
+	},
+	// The two halves of eccErrors, so a profile can decide which one it gates:
+	// corrected errors are ECC doing its job and are expected at a low rate on
+	// healthy HBM; an uncorrected one is data the part could not protect.
+	"eccCorrected": {
+		Name: "eccCorrected", Unit: UnitNone,
+		Description:  "count of CORRECTED ECC errors that occurred during the test's own load window — the difference of the device's volatile corrected counter across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. eccErrors is this plus eccUncorrected",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrected": {
+		Name: "eccUncorrected", Unit: UnitNone,
+		Description:  "count of UNCORRECTED ECC errors that occurred during the test's own load window — the difference of the device's volatile uncorrected counter across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The part's lifetime uncorrected total is eccUncorrectedLifetime, not this",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrectedLifetime": {
+		Name: "eccUncorrectedLifetime", Unit: UnitNone,
+		Description:  "count of UNCORRECTED ECC errors the device has accumulated since its counter was last reset (NVML's aggregate, or amdgpu's ue count), summed over every GPU on the node — the part's history, not this test's window. A LIFETIME total: a segmented soak keeps the last reading, because summing it would multiply the history by the number of windows. host-health reports it; what used to arrive from host-health as eccErrors. The count of errors during a load window is eccErrors",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+		// NOT MayBeUnmeasurable, for eccErrors' reason just above: n/a only on
+		// a part with no ECC subsystem, not on every single-device node.
 	},
 	"memoryErrors": {
 		Name: "memoryErrors", Unit: UnitNone,
@@ -1032,6 +1190,26 @@ var registry = map[string]Metric{
 		// only on the specific SKUs that have no ECC subsystem, not on every
 		// single-device node. See that comment.
 	},
+	// The row remapper's two ACTIONABLE states, as opposed to remappedRows'
+	// lifetime history. Both are CURRENT state read from the driver, so AggLast:
+	// summing them across the windows of a soak would count one outstanding
+	// remap once per window. A part with no ECC subsystem, or AMD (no remapper),
+	// declares them n/a; that is why a gate on them is normally written
+	// RequiredIfMeasurable, but not MayBeUnmeasurable (see remappedRows).
+	"remappedRowsFailure": {
+		Name: "remappedRowsFailure", Unit: UnitNone,
+		Description:  "count of GPUs reporting a row remap that FAILED, meaning the part has no spare rows left to repair itself; non-zero is a part to replace, not a historical count",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"remappedRowsPending": {
+		Name: "remappedRowsPending", Unit: UnitNone,
+		Description:  "count of GPUs with a row remap recorded but not yet applied; a reset is needed to complete it, so a node reporting one is not yet in its repaired state",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
@@ -1168,8 +1346,8 @@ var registry = map[string]Metric{
 	// name: a per-device table is an artifact, never a suffix.
 	"deviceCount": {
 		Name: "deviceCount", Unit: UnitNone,
-		Description:  "how many accelerator devices the runner MEASURED — iterated over and folded into the gated figures. An acceptance gate: a fleet writes deviceCount Equal 8 so a pod handed one card of eight FAILS instead of certifying that card as the node. Under MIG it counts instances, not parts. Distinct from acceleratorCount, which is what the node's PCI bus HAS, and from devicesVisible, which is what the runtime showed the pod; supersedes the unregistered gpuCount, which is not aliased to it",
-		Aggregation:  AggLast,
+		Description:  "how many accelerator devices the runner MEASURED — iterated over and folded into the gated figures. An acceptance gate: a fleet writes deviceCount Equal 8 so a pod handed one card of eight FAILS instead of certifying that card as the node. Under MIG it counts instances, not parts. Distinct from acceleratorCount, which is what the node's PCI bus HAS, and from devicesVisible, which is what the runtime showed the pod; supersedes the unregistered gpuCount, which is not aliased to it. Min across a segmented soak's windows: a device missing from ANY window is a device the soak did not burn in for its whole length, and the fewest-devices window is what the aggregate must show",
+		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"devicesVisible": {
@@ -1186,14 +1364,14 @@ var registry = map[string]Metric{
 	},
 	"worstDeviceIndex": {
 		Name: "worstDeviceIndex", Unit: UnitNone,
-		Description:  "the runtime index of the device behind the gated figure of THIS window — the one whose reading the fold kept. Under Last across a segmented soak, or across an error-retry that re-runs a window, it names the LAST window's worst device, not the device behind a multi-window aggregate; per-device.json is the only sound attribution across windows. No ArgMin aggregation exists to change that and none should be added. Evidence: an index has no ordering a threshold could use",
-		Aggregation:  AggLast,
+		Description:  "the runtime index of the device behind the kind's attributed figure (AttributionSubject: sustainedClockPct for the soak family) — the device whose reading the device fold kept. Across a segmented soak it travels WITH that figure: it names the worst device of the window whose reading the aggregate kept, not of the last window. An error-retry re-runs a window and the retry's reading is the window's. per-device.json remains the full per-device table. Evidence: an index has no ordering a threshold could use",
+		Aggregation:  AggAttribution,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"worstDevicePciBusId": {
 		Name: "worstDevicePciBusId", Unit: UnitNone,
-		Description:  "the PCI bus address of the device worstDeviceIndex names, so a consumer reading only metrics can dispatch an engineer to a slot. Same window caveat as worstDeviceIndex. pciBusId beside it keeps its existing meaning — the first device's — so its wire meaning on a single-device fleet does not move",
-		Aggregation:  AggLast,
+		Description:  "the PCI bus address of the device worstDeviceIndex names, so a consumer reading only metrics can dispatch an engineer to a slot. Travels with worstDeviceIndex across a segmented soak — both come from the same window, or the address would name a different slot from the index. pciBusId beside it keeps its existing meaning — the first device's — so its wire meaning on a single-device fleet does not move",
+		Aggregation:  AggAttribution,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"deviceHomogeneous": {
@@ -1763,13 +1941,13 @@ var registry = map[string]Metric{
 	},
 	"eccMode": {
 		Name: "eccMode", Unit: UnitNone,
-		Description:  "whether ECC is enabled on the device, as the driver reports it (\"Enabled\"/\"Disabled\"). A LABEL: a threshold is compared as a float64, so gating on it fails closed on every node forever and reads as a hardware verdict. It is what tells \"this part has no ECC\" from \"ECC was switched off\", and only the first is declarable as unmeasurable",
+		Description:  "the node's ECC mode, as runners report it: \"enabled\", \"disabled\", \"mixed\" (its GPUs disagree) or \"unsupported\" (every GPU answered N/A, so the part has no ECC subsystem; see ECCModeUnsupported). A LABEL: a threshold is compared as a float64, so gating on it fails closed on every node forever and reads as a hardware verdict. It is what tells \"this part has no ECC\" from \"ECC was switched off\", and only the first is declarable as unmeasurable",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"eccSource": {
 		Name: "eccSource", Unit: UnitNone,
-		Description:  "where the ECC counters came from (\"amdgpu-sysfs\"). A LABEL, recorded because eccErrors means the same thing across vendors only if a reader can see which subsystem produced it",
+		Description:  "where the ECC counters came from (\"amdgpu-sysfs\"). A LABEL, recorded because eccUncorrectedLifetime means the same thing across vendors only if a reader can see which subsystem produced it",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1781,7 +1959,7 @@ var registry = map[string]Metric{
 	},
 	"amdRasUnreadableFiles": {
 		Name: "amdRasUnreadableFiles", Unit: UnitNone,
-		Description:  "the amdgpu RAS counter files that could not be read, comma-joined. A LABEL, and the reason eccErrors is absent rather than zero: without it an omitted counter looks identical to one nobody implemented, and the fail-closed verdict has no reason attached",
+		Description:  "the amdgpu RAS counter files that could not be read, comma-joined. A LABEL, and the reason eccUncorrectedLifetime is absent rather than zero: without it an omitted counter looks identical to one nobody implemented, and the fail-closed verdict has no reason attached",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

@@ -12,8 +12,8 @@
 #   arm64  armv8.2-a. FMA is baseline in AArch64, and GB10's Cortex-X925 and
 #          Cortex-A725 both implement it; nothing here needs SVE.
 # Never -march=native: that would describe the BUILD machine, not the fleet.
-ARG BUILD_IMAGE=debian:trixie-slim
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13
+ARG BUILD_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 FROM ${BUILD_IMAGE} AS build
 ARG TARGETARCH

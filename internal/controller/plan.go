@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +62,10 @@ type plan struct {
 	Sinks []string `json:"sinks,omitempty"`
 	// FailFast is the profile's policy at start.
 	FailFast bool `json:"failFast,omitempty"`
+	// MinimumEvidence is the profile's per-node floor of required passes at
+	// start. Zero — every plan pinned before the field existed — means
+	// verdict.DefaultMinimumEvidence, which is what those runs are judged by.
+	MinimumEvidence int `json:"minimumEvidence,omitempty"`
 	// Baseline records that this run MEASURES rather than certifies. Pinned like
 	// everything else the verdict is read against, so a consumer reading a stored
 	// run months later cannot be misled by a spec that has since been edited.
@@ -71,6 +76,16 @@ type plan struct {
 	ProfileEntries int `json:"profileEntries,omitempty"`
 	// Tests are the materialised test specs, in execution order.
 	Tests []plannedTest `json:"tests"`
+}
+
+// minimumEvidence resolves spec.minimumEvidence. Unset is zero, which
+// verdict.NodesWithoutEvidence reads as its default; a value below one cannot
+// pass the CRD's own validation, and would be read the same way if it did.
+func minimumEvidence(v *int32) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
 }
 
 // variantSummary is what the profile ASKED FOR versus what the plan holds.
@@ -156,6 +171,9 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 		Sinks:    profile.Spec.Sinks,
 		FailFast: profile.Spec.FailFast,
 		Baseline: baseline,
+		// Pinned so a profile edited mid-run cannot move the bar this run's
+		// verdict is read against.
+		MinimumEvidence: minimumEvidence(profile.Spec.MinimumEvidence),
 		// Pinned like everything else here: the advisory it feeds describes the
 		// plan this run is executing, not whatever the profile says later.
 		ProfileEntries: len(profile.Spec.Tests),
@@ -178,7 +196,7 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			return nil, err
 		}
 		p.Tests = append(p.Tests, plannedTest{
-			Name: t.Name, Required: t.Required, Spec: t.Spec,
+			Name: t.Name, Required: t.Required, Spec: withSoakElapsedFloor(t.Spec),
 			// COPIED, not shared. The plan is pinned precisely so that editing
 			// the profile mid-run changes nothing in flight, and a map handed
 			// over by reference would leave a live pointer back into the thing
@@ -590,7 +608,50 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[planAnnotation] = stored
+	run.Status.Estimate = estimateFor(run, p)
 	return nil
+}
+
+// nodePowerAnnotation optionally gives an average per-node draw in watts, which
+// adds an energy figure to status.estimate.
+const nodePowerAnnotation = "burnin.glimmer.ai/node-power-watts"
+
+// maxEstimateTests bounds status.estimate.tests; a plan with more cells is
+// summarised by its totals alone.
+const maxEstimateTests = 16
+
+// estimateFor computes status.estimate from the plan being pinned. It returns
+// nil rather than failing the run when the arithmetic cannot be done: an
+// estimate is advice, and must never be a reason a run does not start.
+func estimateFor(run *burninv1alpha1.BurnInRun, p *plan) *burninv1alpha1.RunEstimate {
+	watts, _ := strconv.ParseFloat(run.Annotations[nodePowerAnnotation], 64)
+	if watts < 0 {
+		watts = 0
+	}
+	e, err := burninplan.EstimateRun(burninplan.EstimateInput{
+		Tests: p.Tests, Targets: len(p.Targets), TargetNames: p.Targets,
+		MaxConcurrentNodes: maxConcurrentNodes(run), RetryOnErrorLimit: int(retryOnErrorLimit(run)),
+		NodePowerWatts: watts,
+	})
+	if err != nil {
+		return nil
+	}
+	out := &burninv1alpha1.RunEstimate{
+		TotalSeconds:     int64(e.Wall.Seconds()),
+		WorstCaseSeconds: int64(e.WorstWall.Seconds()),
+		NodeHours:        strconv.FormatFloat(e.NodeHours, 'f', 1, 64),
+	}
+	if watts > 0 {
+		out.EnergyKWh = strconv.FormatFloat(e.KWh, 'f', 1, 64)
+	}
+	if len(e.Tests) <= maxEstimateTests {
+		for _, t := range e.Tests {
+			out.Tests = append(out.Tests, burninv1alpha1.TestEstimate{
+				Name: t.Name, Waves: int32(t.Waves), Seconds: int64(t.Wall.Seconds()),
+			})
+		}
+	}
+	return out
 }
 
 // loadPlan reads the pinned plan. Absent means the run has not started.

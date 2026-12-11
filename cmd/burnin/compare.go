@@ -174,7 +174,9 @@ func runCompare(args []string) error {
 		b, _ := json.MarshalIndent(results, "", "  ")
 		fmt.Println(string(b))
 	} else {
-		printResults(results)
+		if err := printResults(results); err != nil {
+			return fmt.Errorf("writing the comparison table: %w", err)
+		}
 	}
 	for _, r := range results {
 		if r.Enforced {
@@ -184,7 +186,7 @@ func runCompare(args []string) error {
 	return nil
 }
 
-func printResults(rs []compare.Result) {
+func printResults(rs []compare.Result) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(w, "METRIC\tOUTCOME\tCURRENT\tREFERENCE\tCHANGE\tDETAIL")
 	num := func(p *float64) string {
@@ -204,7 +206,7 @@ func printResults(rs []compare.Result) {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, r.Outcome, num(r.Current), num(r.Reference), change, detail)
 	}
-	w.Flush()
+	return w.Flush()
 }
 
 // loadSide reads every envelope in each results directory (or its envelopes/
@@ -229,10 +231,12 @@ func loadSide(dirs []string) (*compare.Side, error) {
 				return err
 			}
 			var env contract.Envelope
-			dec := json.NewDecoder(strings.NewReader(string(data)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&env); err != nil {
+			// Unknown fields are ignored; a newer schema major is refused.
+			if err := json.Unmarshal(data, &env); err != nil {
 				return fmt.Errorf("%s is not an envelope: %w", p, err)
+			}
+			if err := env.CheckReadable(); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
 			}
 			envs = append(envs, &env)
 			return nil

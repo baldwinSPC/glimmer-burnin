@@ -30,9 +30,11 @@
 //                             errors that were poisoned rather than consumed)
 //
 // The counts are lifetime counters, so the soak reports the DELTA over its own
-// window. ecc_errors = ue + de (every uncorrectable event, because
-// `eccErrors Equal 0` must not pass on a part that logged a deferred one);
-// ecc_corrected = ce, which is wear evidence rather than a fault. A part
+// window. The uncorrected count is ue + de (every uncorrectable event, because
+// `eccUncorrected Equal 0` must not pass on a part that logged a deferred one);
+// the corrected count is ce, which is wear evidence rather than a fault. The
+// soak prints them as ecc_uncorrected and ecc_corrected, and their sum as
+// ecc_errors, the registry's meaning of eccErrors (#752). A part
 // without RAS has no `ras/` directory at all, which is Absent. LIMITATION: a
 // RAS-capable ASIC booted with RAS disabled (amdgpu.ras_enable=0) also has no
 // `ras/` directory and reads as Absent; the driver offers nothing to tell the
