@@ -93,10 +93,11 @@ int main() {
     // Moves transfer ownership exactly once.
     CHECK(b.allocManaged(4) == 0, "managed alloc");
     Buf moved(std::move(b));
-    CHECK(b.get() == nullptr && moved.get() != nullptr, "move must empty the source");
+    // Moved-from state is what is under test, so the use-after-move is the point.
+    CHECK(b.get() == nullptr && moved.get() != nullptr, "move must empty the source"); // NOLINT(bugprone-use-after-move)
     Buf assigned;
     assigned = std::move(moved);
-    CHECK(moved.get() == nullptr && assigned.get() != nullptr, "move-assign");
+    CHECK(moved.get() == nullptr && assigned.get() != nullptr, "move-assign"); // NOLINT(bugprone-use-after-move)
     assigned.reset();
     assigned.reset(); // idempotent
     CHECK(FakeApi::live == 0, "live=%d", FakeApi::live);
