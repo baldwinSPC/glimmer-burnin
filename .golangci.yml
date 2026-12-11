@@ -73,6 +73,12 @@ linters:
       - path: runners/fabric-soak/perftest\.go
         linters: [unused]
 
+      # runners/*/devlog.go is the same kind of shared copy (#755): devlogf is
+      # used by memory-retention's pattern events and by no other runner yet.
+      - path: runners/(fabric-soak|memory-stress)/devlog\.go
+        text: "func devlogf is unused"
+        linters: [unused]
+
 # NOT ENABLED YET, and why — so the next person does not have to re-derive it:
 #
 #   errcheck — 22 findings today, and every one is either fmt.Fprintf to a
