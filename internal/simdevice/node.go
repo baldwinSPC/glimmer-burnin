@@ -14,8 +14,10 @@ type Fault string
 
 const (
 	// LostDevice is an accelerator that has fallen off the bus: GPU 1 (GPU 0
-	// on a one-GPU node) is absent from sysfs, NVML cannot get a handle to it,
-	// and a device runner sees one device fewer than the node has.
+	// on a one-GPU node). sysfs still lists it — its IDs and class are the
+	// kernel's cached enumeration — but nothing behind it answers: NVML cannot
+	// get a handle to it, amdgpu exposes no RAS counters for it, and a device
+	// runner sees one device fewer than the bus lists.
 	LostDevice Fault = "lost-device"
 	// ECCUncorrected is a lifetime uncorrected ECC count of 2 on GPU 0: NVML's
 	// aggregate counter on NVIDIA, the UMC block's "ue" in amdgpu's RAS sysfs
@@ -189,9 +191,7 @@ func (n *Node) writeGPUs() error {
 		return err
 	}
 	for i, bus := range n.buses {
-		if i == n.lostIndex() {
-			continue // fell off the bus: the kernel no longer lists it
-		}
+		lost := i == n.lostIndex()
 		dev := filepath.Join(sys, "bus", "pci", "devices", bus)
 		files := map[string]string{
 			filepath.Join(dev, "vendor"):              fmt.Sprintf("0x%04x\n", n.Part.VendorID),
@@ -206,7 +206,7 @@ func (n *Node) writeGPUs() error {
 			filepath.Join(dev, "aer_dev_nonfatal"):    aerUncorrectable,
 			filepath.Join(dev, "aer_dev_fatal"):       aerUncorrectable,
 		}
-		if n.Part.VendorID == VendorAMD {
+		if n.Part.VendorID == VendorAMD && !lost {
 			ue := 0
 			if i == 0 && n.Has(ECCUncorrected) && n.Part.ECC {
 				ue = 2

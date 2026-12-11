@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
@@ -55,10 +57,14 @@ func TestHostinfoSeesEverySimulatedPart(t *testing.T) {
 				t.Errorf("NICs = %+v, want %d with an RDMA device of %d", h.NICs, max(p.IBPorts, 1), wantRDMA)
 			}
 
+			// A device that fell off the bus is still on it: sysfs is the
+			// kernel's enumeration, which is exactly the evidence that turns a
+			// runner's "none here" into a Fail.
 			lost := build(t, p, LostDevice)
 			h = hostinfo.Probe(hostinfo.Options{SysfsRoot: lost.SysfsRoot()})
-			if len(h.Accelerators) != p.GPUs-1 {
-				t.Errorf("with a lost device hostinfo found %d accelerators, want %d", len(h.Accelerators), p.GPUs-1)
+			if len(h.Accelerators) != p.GPUs || lost.Visible() != p.GPUs-1 {
+				t.Errorf("with a lost device hostinfo found %d accelerators and a runner sees %d; want %d and %d",
+					len(h.Accelerators), lost.Visible(), p.GPUs, p.GPUs-1)
 			}
 		})
 	}
@@ -138,60 +144,140 @@ func TestADegradedLinkGoesDownOnlyWhenTheWindowAdvances(t *testing.T) {
 	}
 }
 
-// captureFixture is the first-contact capture of thermal-soak on a GB10, which
-// pkg/runner's own tests already hold.
-const captureFixture = "../../pkg/runner/testdata/thermal-soak-gb10-telemetry.txt"
-
-// rocmOnly are names the ROCm soak prints that a CUDA capture cannot hold.
-// Each leaves this list when a ROCm first-contact capture becomes a fixture.
-var rocmOnly = map[string]string{
-	"gfxTarget": "thermal_soak_rocm.cc prints gfx_target where the CUDA soak prints compute_cap",
+// captures are the first-contact captures pkg/runner's own tests hold, per
+// kind. Each was taken on a GB10, so it anchors the CUDA image's vocabulary.
+var captures = map[contract.TestKind]string{
+	contract.KindThermalSoak: "../../pkg/runner/testdata/thermal-soak-gb10-telemetry.txt",
+	contract.KindClockProbe:  "../../pkg/runner/testdata/clockprobe-gb10-telemetry.txt",
+	contract.KindGemmSweep:   "../../pkg/runner/testdata/gemm-sweep-gb10-bf16-envelope.txt",
 }
 
-// The synthesised stdout speaks the runner's vocabulary, and that is held to a
-// REAL capture rather than to this file's idea of it: every canonical name a
-// simulated part produces is one the GB10 capture produced, or is named above
-// with the reason it cannot be. A runner renaming a key breaks this test, not
-// a fleet.
-func TestSynthesisedSoakOutputSpeaksTheCapturedVocabulary(t *testing.T) {
-	raw, err := os.ReadFile(captureFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	captured := runner.Parse("thermal-soak", string(raw), 0)
-	known := map[string]bool{}
-	for k := range captured.Metrics {
-		known[k] = true
-	}
-	for k := range captured.Unmeasurable {
-		known[k] = true
-	}
+// notInCapture are names a runner prints only where the part answers for
+// them, which GB10 did not; each leaves this list when a capture from a part
+// that does becomes a fixture.
+var notInCapture = map[string]string{
+	"enforcedPowerLimitW": "gemm_sweep.cu prints it only when NVML reports an enforced power limit; GB10's did not",
+}
 
-	for _, p := range Parts {
-		for _, faults := range [][]Fault{nil, {Throttle}, {ECCUncorrected}} {
-			stdout, code, err := build(t, p, faults...).Stdout("thermal-soak")
-			if err != nil {
-				t.Fatal(err)
+// identityKeys are printed for a human and gate nothing.
+var identityKeys = map[string]bool{"gpuName": true, "driverVersion": true, "computeCap": true,
+	"gfxTarget": true, "pciBusId": true, "worstDevicePciBusId": true, "deviceConcurrency": true}
+
+// The synthesised stdout speaks each runner's real vocabulary, and that is held
+// to things outside this package: every fold key is in the runner's source
+// (TestFoldTablesMatchTheRunnersSource), every canonical name it produces is
+// REGISTERED in pkg/contract, and where a first-contact capture exists, every
+// name the CUDA image produces is one the capture produced.
+func TestSynthesisedOutputSpeaksEachRunnersVocabulary(t *testing.T) {
+	for _, k := range DeviceKinds {
+		t.Run(string(k.Kind), func(t *testing.T) {
+			t.Parallel()
+			known := map[string]bool{}
+			if path, ok := captures[k.Kind]; ok {
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res := runner.Parse(string(k.Kind), string(raw), 0)
+				for n := range res.Metrics {
+					known[n] = true
+				}
+				for n := range res.Unmeasurable {
+					known[n] = true
+				}
 			}
-			res := runner.Parse("thermal-soak", stdout, code)
-			if len(res.InvalidNames) > 0 {
-				t.Errorf("%s %v: invalid metric names %v", p.Name, faults, res.InvalidNames)
-			}
-			var unknown []string
-			for _, m := range []map[string]bool{keys(res.Metrics), res.Unmeasurable} {
-				for k := range m {
-					if !known[k] && rocmOnly[k] == "" {
-						unknown = append(unknown, k)
+			for _, p := range Parts {
+				if k.RunnerFor(p) == nil {
+					continue
+				}
+				for _, faults := range [][]Fault{nil, {Throttle}, {ECCUncorrected}} {
+					stdout, code, err := build(t, p, faults...).Stdout(string(k.Kind))
+					if err != nil {
+						t.Fatal(err)
+					}
+					res := runner.Parse(string(k.Kind), stdout, code)
+					if len(res.InvalidNames) > 0 {
+						t.Errorf("%s on %s %v: invalid metric names %v", k.Kind, p.Name, faults, res.InvalidNames)
+					}
+					var bad []string
+					for _, m := range []map[string]bool{keys(res.Metrics), res.Unmeasurable} {
+						for name := range m {
+							if identityKeys[name] {
+								continue
+							}
+							if _, ok := contract.Lookup(name); !ok {
+								bad = append(bad, name+" (not registered in pkg/contract)")
+							}
+							if len(known) > 0 && p.VendorID == VendorNVIDIA && !known[name] && notInCapture[name] == "" {
+								bad = append(bad, name+" (not in the GB10 capture)")
+							}
+						}
+					}
+					sort.Strings(bad)
+					if len(bad) > 0 {
+						t.Errorf("%s on %s %v: %v", k.Kind, p.Name, faults, bad)
+					}
+					if got := res.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
+						t.Errorf("%s on %s %v: deviceCount = %q, want %d", k.Kind, p.Name, faults, got, p.GPUs)
 					}
 				}
 			}
-			sort.Strings(unknown)
-			if len(unknown) > 0 {
-				t.Errorf("%s %v: %v are not in the GB10 capture's vocabulary", p.Name, faults, unknown)
+		})
+	}
+}
+
+var foldEntry = regexp.MustCompile(`\{"([a-z_0-9]+)",\s*devices::Fold::`)
+
+// Fold is the runner's kDeviceFold table, key for key and in order — read
+// from the runner's own source, so a runner that adds or renames a folded key
+// fails here until the simulation speaks it too.
+func TestFoldTablesMatchTheRunnersSource(t *testing.T) {
+	for _, k := range DeviceKinds {
+		for _, r := range []*Runner{k.NVIDIA, k.AMD} {
+			if r == nil || r.Source == "" {
+				continue
 			}
-			if got := res.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
-				t.Errorf("%s %v: deviceCount = %q, want %d", p.Name, faults, got, p.GPUs)
+			src, err := os.ReadFile(filepath.Join("..", "..", "runners", r.Dir, r.Source))
+			if err != nil {
+				t.Fatal(err)
 			}
+			body := string(src)
+			i := strings.Index(body, "kDeviceFold = {")
+			if i < 0 {
+				t.Fatalf("%s/%s: no kDeviceFold table", r.Dir, r.Source)
+			}
+			body = body[i:]
+			body = body[:strings.Index(body, "};")]
+			var want []string
+			for _, m := range foldEntry.FindAllStringSubmatch(body, -1) {
+				want = append(want, m[1])
+			}
+			if strings.Join(want, ",") != strings.Join(r.Fold, ",") {
+				t.Errorf("%s: simulated fold %v, source folds %v", r.Dir, r.Fold, want)
+			}
+		}
+	}
+}
+
+// Every device-runner directory the multi-device guard calls CONVERTED is
+// simulated, so a new device runner cannot join without its simulation.
+func TestEveryDeviceRunnerIsSimulated(t *testing.T) {
+	have := map[string]bool{}
+	for _, k := range DeviceKinds {
+		for _, r := range []*Runner{k.NVIDIA, k.AMD} {
+			if r != nil {
+				have[r.Dir] = true
+			}
+		}
+	}
+	matches, err := filepath.Glob("../../runners/*/device_fold.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range matches {
+		dir := filepath.Base(filepath.Dir(m))
+		if !have[dir] {
+			t.Errorf("runners/%s folds devices and has no simulated output here", dir)
 		}
 	}
 }

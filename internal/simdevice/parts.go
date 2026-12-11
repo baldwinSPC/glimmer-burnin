@@ -15,14 +15,17 @@
 // window.
 //
 // WHAT THIS IS NOT. Nothing here runs a kernel. Device runners (the CUDA and
-// HIP soak, smoke and bandwidth kernels) are out of scope: their stdout is
-// SYNTHESISED in their vocabulary, which is pinned to a real capture by a test,
-// but no number in it was measured. A simulated pass says the orchestration,
+// HIP soak, smoke and bandwidth kernels) are out of scope, and so is a fake
+// NVML shared library for the C++ host harnesses: device-runner stdout is
+// SYNTHESISED in each runner's own vocabulary, which tests pin to the runner's
+// source, to pkg/contract and to the real captures, but no number in it was
+// measured. A simulated pass says the orchestration,
 // plan resolution, thresholds, fold rules and envelope handle that part's
 // shape; it says nothing about the part itself.
 //
-// Test support only. Nothing outside a _test.go file may import it, and its
-// non-test sources use the standard library only so a runner's tests can use
+// Test support only: nothing outside a _test.go file may import it (a test
+// enforces that). Beyond the standard library it uses only pkg/contract and
+// pkg/runner, which carry no Kubernetes dependency, so a runner's tests can use
 // it too.
 package simdevice
 

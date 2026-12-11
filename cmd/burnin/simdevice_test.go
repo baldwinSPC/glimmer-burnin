@@ -8,73 +8,84 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/simdevice"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 )
 
-// The images a simulated suite names, one per vendor. Resolving the right one
-// for the simulated host is plan resolution; which one ran is in the argv log.
-const (
-	simImageNVIDIA = "sim.invalid/thermal-soak:nvidia"
-	simImageAMD    = "sim.invalid/thermal-soak:amd"
-)
+// simImage is the image a simulated suite names for one kind and vendor.
+// Which one ran is in the runtime stand-in's argv log, so plan resolution is
+// observable.
+func simImage(kind contract.TestKind, vendor string) string {
+	return "sim.invalid/" + string(kind) + ":" + vendor
+}
 
-// simSuite is one profile, the same for every part except the board it asks
-// for: the vendor's accelerator resource and the count its deviceCount gate
-// expects — which is what a fleet writes per SKU (docs/dev/multi-device.md).
+// simKinds are the device-runner kinds with an image for part p.
+func simKinds(p simdevice.Part) []simdevice.DeviceKind {
+	var out []simdevice.DeviceKind
+	for _, k := range simdevice.DeviceKinds {
+		if k.RunnerFor(p) != nil {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// simSuite is one profile with every device-runner kind the part's vendor has
+// an image for, each asking for the whole board and gating on its size — what
+// a fleet writes per SKU (docs/dev/multi-device.md) — plus eccErrors where the
+// runner reports it.
 func simSuite(p simdevice.Part) string {
-	return fmt.Sprintf(`
+	var b strings.Builder
+	var refs []string
+	for _, k := range simKinds(p) {
+		r := k.RunnerFor(p)
+		fmt.Fprintf(&b, `---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
-  name: soak
+  name: %[1]s
 spec:
-  kind: thermal-soak
-  durationSeconds: 60
+  kind: %[1]s
   runner:
     imagesByVendor:
       - vendor: nvidia
-        image: %s
+        image: %[2]s
       - vendor: amd
-        image: %s
+        image: %[3]s
   resources:
     limits:
-      %s.com/gpu: "%d"
+      %[4]s: "%[5]d"
   thresholds:
     - metric: deviceCount
       comparison: Equal
-      value: "%d"
-    - metric: miscompares
-      comparison: Equal
-      value: "0"
-    - metric: nonfiniteCount
-      comparison: Equal
-      value: "0"
-    - metric: sustainedClockPct
-      comparison: GreaterThanOrEqual
-      value: "60"
-    - metric: throttleEvents
+      value: "%[5]d"
+`, k.Kind, simImage(k.Kind, "nvidia"), simImage(k.Kind, "amd"), p.Resource(), p.GPUs)
+		if slices.Contains(r.Fold, "ecc_errors") {
+			b.WriteString(`    - metric: eccErrors
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: eccErrors
-      comparison: Equal
-      value: "0"
-      applicability: RequiredIfMeasurable
----
+`)
+		}
+		refs = append(refs, "    - testRef: "+string(k.Kind))
+	}
+	fmt.Fprintf(&b, `---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile
 metadata:
   name: acceptance
 spec:
   tests:
-    - testRef: soak
-`, simImageNVIDIA, simImageAMD, p.Vendor(), p.GPUs, p.GPUs)
+%s
+`, strings.Join(refs, "\n"))
+	return b.String()
 }
 
 // simRun is `burnin run` on a simulated node: the host probe reads the node's
@@ -83,12 +94,11 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 	t.Helper()
 	bin := t.TempDir()
 	docker := filepath.Join(bin, "docker")
-	// The kind's default image too: a host with no accelerator left to probe
-	// has no vendor, and an unknown vendor resolves to the default.
-	def, _ := runnerimages.Default(contract.KindThermalSoak)
-	if err := n.WriteRuntime(docker, map[string]string{
-		simImageNVIDIA: "thermal-soak", simImageAMD: "thermal-soak", def: "thermal-soak",
-	}); err != nil {
+	images := map[string]string{}
+	for _, k := range simKinds(n.Part) {
+		images[simImage(k.Kind, n.Part.Vendor())] = string(k.Kind)
+	}
+	if err := n.WriteRuntime(docker, images); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -123,86 +133,75 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 	return code, env, string(a)
 }
 
-// #771: `burnin run` from plan to verdict on every supported part. The plan
-// resolves the vendor's image from the simulated PCI tree, the runner's output
-// is the part's board size, the thresholds and the fold's deviceCount judge
-// it, and the envelope names the hardware it judged.
+// #771: `burnin run` from plan to verdict on every supported part, for every
+// device-runner kind its vendor has an image for. The plan resolves the
+// vendor's image from the simulated PCI tree, each runner's output is the
+// part's board, the thresholds and the fold's deviceCount judge it, and the
+// envelope names the hardware it judged.
 func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 	for _, p := range simdevice.Parts {
 		t.Run(p.Name, func(t *testing.T) {
-			nvidia := p.VendorID == simdevice.VendorNVIDIA
-			wantImage, wantGPUFlag := simImageAMD, "--device /dev/kfd --device /dev/dri"
-			if nvidia {
-				wantImage, wantGPUFlag = simImageNVIDIA, "--gpus all"
+			gpuFlag := "--device /dev/kfd --device /dev/dri"
+			if p.VendorID == simdevice.VendorNVIDIA {
+				gpuFlag = "--gpus all"
 			}
-
-			cases := []struct {
-				fault simdevice.Fault
-				// want is the run's exit code: 0 pass, 1 fail, 2 nothing judged.
-				want int
-				why  string
-			}{
-				{"", 0, "a healthy board passes every gate"},
-				{simdevice.Throttle, 1, "the soak fails itself on a throttled board"},
-				{simdevice.ECCUncorrected, map[bool]int{true: 1, false: 0}[nvidia && p.ECC],
-					"an uncorrected ECC count fails eccErrors where the soak can read one, and is n/a where it cannot"},
-				{simdevice.LostDevice, map[bool]int{true: 1, false: 2}[p.GPUs > 1],
-					"a board one device short fails deviceCount; a one-device node with its only device gone has nothing to soak"},
-			}
-			for _, c := range cases {
-				name := string(c.fault)
+			for _, fault := range []simdevice.Fault{"", simdevice.Throttle, simdevice.ECCUncorrected, simdevice.LostDevice} {
+				name := string(fault)
 				if name == "" {
 					name = "healthy"
 				}
 				t.Run(name, func(t *testing.T) {
 					var faults []simdevice.Fault
-					if c.fault != "" {
-						faults = append(faults, c.fault)
+					if fault != "" {
+						faults = append(faults, fault)
 					}
 					n, err := simdevice.Build(t.TempDir(), p, faults...)
 					if err != nil {
 						t.Fatal(err)
 					}
 					code, env, argv := simRun(t, n)
-					if code != c.want {
-						t.Errorf("exit %d, want %d — %s; results: %+v", code, c.want, c.why, env.Results)
-					}
-					if n.Visible() == 0 {
-						// Nothing left on the bus to name a vendor, so the plan has
-						// none and resolves the kind's default image; the device
-						// flags still follow the resource the test asked for.
-						def, _ := runnerimages.Default(contract.KindThermalSoak)
-						if !strings.Contains(argv, def) || !strings.Contains(argv, wantGPUFlag+" ") {
-							t.Errorf("with no accelerator visible the plan should run the default image with %s:\n%s", wantGPUFlag, argv)
-						}
-					} else if !strings.Contains(argv, wantGPUFlag+" ") || !strings.Contains(argv, wantImage) {
-						t.Errorf("the plan did not resolve the %s image with its device flags:\n%s", p.Vendor(), argv)
-					}
 
 					fp := env.Fingerprint["sim-"+p.Name]
 					wantAcc := fmt.Sprintf("accelerator=%s:0x%04x", p.Vendor(), p.DeviceID)
-					if got := strings.Count(fp, wantAcc); got != n.Visible() {
-						t.Errorf("fingerprint names %d x %s, want %d: %q", got, wantAcc, n.Visible(), fp)
+					if got := strings.Count(fp, wantAcc); got != p.GPUs {
+						t.Errorf("fingerprint names %d x %s, want %d — the bus still lists a lost device: %q", got, wantAcc, p.GPUs, fp)
 					}
 
-					if len(env.Results) != 1 {
-						t.Fatalf("results = %+v, want one", env.Results)
+					results := map[string]contract.TestResult{}
+					for _, r := range env.Results {
+						results[r.Name] = r
 					}
-					r := env.Results[0]
-					if c.want == 2 {
-						return // skipped: no metrics to look at
+					wantCode := 0
+					for _, k := range simKinds(p) {
+						r, ok := results[string(k.Kind)]
+						if !ok {
+							t.Errorf("%s: no result", k.Kind)
+							continue
+						}
+						if !strings.Contains(argv, gpuFlag+" ") || !strings.Contains(argv, simImage(k.Kind, p.Vendor())) {
+							t.Errorf("%s: the plan did not resolve the %s image with its device flags:\n%s", k.Kind, p.Vendor(), argv)
+						}
+						want := expectedPhase(p, k, fault)
+						if want == string(api.RunFailed) {
+							wantCode = 1
+						}
+						if r.Phase != want {
+							t.Errorf("%s: phase %s, want %s: %s %+v", k.Kind, r.Phase, want, r.Message, r.Violations)
+						}
+						switch fault {
+						case simdevice.LostDevice:
+							if !strings.HasPrefix(r.Message, localrun.ReasonExpectedHardwareAbsent+":") {
+								t.Errorf("%s: a device that fell off the bus must be named as %s: %q",
+									k.Kind, localrun.ReasonExpectedHardwareAbsent, r.Message)
+							}
+						case "":
+							if got := r.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
+								t.Errorf("%s: deviceCount = %q, want %d", k.Kind, got, p.GPUs)
+							}
+						}
 					}
-					if got := r.Metrics["deviceCount"]; got != fmt.Sprint(n.Visible()) {
-						t.Errorf("deviceCount = %q, want %d", got, n.Visible())
-					}
-					if c.fault == simdevice.LostDevice && !violated(r, "deviceCount") {
-						t.Errorf("a lost device did not violate deviceCount: %+v", r.Violations)
-					}
-					if c.fault == simdevice.ECCUncorrected && c.want == 1 && !violated(r, "eccErrors") {
-						t.Errorf("an ECC error did not violate eccErrors: %+v", r.Violations)
-					}
-					if c.fault == "" && len(r.Violations) != 0 {
-						t.Errorf("a healthy board violated %+v", r.Violations)
+					if code != wantCode {
+						t.Errorf("exit %d, want %d", code, wantCode)
 					}
 				})
 			}
@@ -210,11 +209,22 @@ func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 	}
 }
 
-func violated(r contract.TestResult, metric string) bool {
-	for _, v := range r.Violations {
-		if v.Metric == metric {
-			return true
+// expectedPhase is what a kind's result must be on part p with fault f.
+func expectedPhase(p simdevice.Part, k simdevice.DeviceKind, f simdevice.Fault) string {
+	r := k.RunnerFor(p)
+	switch f {
+	case simdevice.LostDevice:
+		// A board one device short (or with none left) while the bus still
+		// lists the device is a Fail — never "nothing judged" (#771).
+		return string(api.RunFailed)
+	case simdevice.Throttle:
+		if r.FailsOnThrottle {
+			return string(api.RunFailed)
+		}
+	case simdevice.ECCUncorrected:
+		if p.ECC && slices.Contains(r.Fold, "ecc_errors") {
+			return string(api.RunFailed) // the eccErrors gate, or the runner's own
 		}
 	}
-	return false
+	return string(api.RunPassed)
 }

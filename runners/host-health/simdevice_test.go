@@ -124,25 +124,21 @@ func TestHostHealthOnEverySimulatedPart(t *testing.T) {
 					t.Fatal(err)
 				}
 				res, out := runOnSimulatedNode(t, n)
-				// The runner passes on what it COULD read — the gate on the part
-				// it could not is the profile's, and it must fail closed.
-				var gate contract.Threshold
+				// The runner passes on what it COULD read. The ECC counter it
+				// could not read for every GPU is OMITTED, never zero, so the
+				// profile's gate on it fails closed.
 				if nvidia {
-					// NVML errored, so every NVML counter is OMITTED, never zero.
 					if got := res.Metrics["nvmlStatus"]; got != "error" {
 						t.Errorf("nvmlStatus = %q, want error", got)
 					}
-					if v, ok := res.Metrics["eccErrors"]; ok || res.Unmeasurable["eccErrors"] {
-						t.Errorf("eccErrors = %q with NVML unable to reach a GPU; it must be omitted:\n%s", v, out)
-					}
-					gate = contract.Threshold{Metric: "eccErrors", Comparison: contract.EQ, Value: "0",
-						Applicability: contract.RequiredIfMeasurable}
-				} else {
-					if got := res.Metrics["amdGpus"]; got != fmt.Sprint(p.GPUs-1) {
-						t.Errorf("amdGpus = %q, want %d", got, p.GPUs-1)
-					}
-					gate = contract.Threshold{Metric: "amdGpus", Comparison: contract.EQ, Value: fmt.Sprint(p.GPUs)}
+				} else if got := res.Metrics["amdGpus"]; got != fmt.Sprint(p.GPUs) {
+					t.Errorf("amdGpus = %q, want %d: the card is still on the bus", got, p.GPUs)
 				}
+				if v, ok := res.Metrics["eccErrors"]; ok || res.Unmeasurable["eccErrors"] {
+					t.Errorf("eccErrors = %q with a GPU unreachable; it must be omitted:\n%s", v, out)
+				}
+				gate := contract.Threshold{Metric: "eccErrors", Comparison: contract.EQ, Value: "0",
+					Applicability: contract.RequiredIfMeasurable}
 				if o := verdict.Evaluate(res.Metrics, res.Unmeasurable, []contract.Threshold{gate}); o.Passed {
 					t.Errorf("a node with a lost device passed %s %s %s:\n%s", gate.Metric, gate.Comparison, gate.Value, out)
 				}

@@ -235,8 +235,9 @@ config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
 internal/simdevice/  simulated nodes of every supported part for TESTS only:
                      sysfs/procfs trees, an NVML-shaped nvidia-smi stand-in,
-                     injected faults, synthesised device-runner stdout and a
-                     container-runtime stand-in (#771). No kernel runs.
+                     injected faults, synthesised stdout for every
+                     device-runner kind and a container-runtime stand-in
+                     (#771). No kernel runs; no fake NVML library.
 test/envtest/        controller invariants against a real apiserver + etcd
 test/e2e/            the shipped manifests on a real kind cluster (tag `e2e`)
 ```

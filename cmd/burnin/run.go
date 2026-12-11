@@ -77,6 +77,11 @@ ACCELERATOR VISIBILITY
   (device_fold.h's budget check) never fires here, because "all" genuinely IS
   the allocation on bare metal.
 
+  For the same reason, a runner that reaches fewer devices than the PCI bus
+  lists for its vendor (or none, and skips) is a FAIL with the reason
+  ExpectedHardwareAbsent: a device the bus lists and the runtime cannot reach
+  has fallen off the bus or lost its driver.
+
 PROGRESS
 
   A test that sets checkpointIntervalSeconds publishes the metrics it has

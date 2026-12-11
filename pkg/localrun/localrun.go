@@ -76,6 +76,15 @@ type Plan struct {
 	// function of the plan — the same reason Node and Vendor are not probed
 	// here either.
 	HostIP string
+	// PCIAccelerators is how many accelerators of each vendor this machine's
+	// PCI bus lists, as pkg/hostinfo reads it. Nil or a missing vendor means
+	// nothing is known, and no result is changed because of it.
+	//
+	// It is what turns a device that fell off the bus into a Fail: the bus
+	// still lists a device the runtime can no longer reach, so a runner that
+	// saw none (and skipped) or fewer (and measured the rest) is contradicted
+	// by the machine itself. See expectedHardwareAbsent.
+	PCIAccelerators map[string]int
 	// Tests run in order. A profile is an ordered list, and the order is part of
 	// what it means: a smoke test that gates a soak has to run first.
 	Tests []PlannedTest
@@ -422,6 +431,9 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 		h.attempt(t.Name, attempt, parsed)
 
 		phase, message, ev := outcome(t, parsed)
+		if msg, absent := expectedHardwareAbsent(p, spec, phase, parsed, message); absent {
+			phase, message = api.RunFailed, msg
+		}
 		if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
 			// Nothing on stdout explained an Error. The runtime's own words are
 			// the only account of what happened, and dropping them leaves a
@@ -605,6 +617,71 @@ type evidence struct {
 	notEvaluated []api.NotEvaluated
 	applied      []api.AppliedGate
 	unmeasurable []string
+}
+
+// ReasonExpectedHardwareAbsent prefixes the message of a result settled as a
+// Fail because the machine's own PCI bus lists accelerators the runner could
+// not reach. The same word the operator uses when a node's fingerprint
+// contradicts a runner's skip.
+const ReasonExpectedHardwareAbsent = "ExpectedHardwareAbsent"
+
+// expectedHardwareAbsent decides whether an attempt that asked for
+// accelerators is contradicted by the PCI bus, and returns the Fail message.
+//
+// On bare metal every accelerator runner gets --gpus all (or every AMD device
+// node), so "all" IS the allocation: a runner that sees fewer devices than the
+// bus lists for its vendor is looking at a device that fell off the bus or lost
+// its driver. Its Skip ("no accelerator here") is false by the machine's own
+// evidence, and its Pass over the devices that remain certifies a partial
+// board. Both settle as Fail, which is never retried.
+//
+// BARE METAL ONLY. In a cluster the pod's allocation is its limits, not the
+// board, so a smaller count is not a contradiction there; the operator's
+// analogue reads the node's fingerprint instead. An Error stays an Error: the
+// runner measured nothing, and that is not a hardware verdict.
+func expectedHardwareAbsent(p Plan, spec RunSpec, phase api.RunPhase, parsed runner.Result, message string) (string, bool) {
+	if spec.GPUAccess == GPUNone {
+		return "", false
+	}
+	vendor := string(spec.GPUAccess)
+	onBus := p.PCIAccelerators[vendor]
+	if onBus <= 0 {
+		return "", false
+	}
+	var saw string
+	switch phase {
+	case api.RunSkipped:
+		saw = "the runner found none and declared the test not applicable"
+	case api.RunPassed, api.RunFailed:
+		n, ok := devicesSeen(parsed.Metrics)
+		if !ok || n >= onBus {
+			return "", false
+		}
+		saw = fmt.Sprintf("the runner could reach only %d", n)
+	default:
+		return "", false
+	}
+	msg := fmt.Sprintf("%s: the PCI bus lists %d %s accelerator(s) and %s — a device the bus lists and the "+
+		"runtime cannot reach has fallen off the bus or lost its driver, which is a hardware fault, not a test "+
+		"that does not apply", ReasonExpectedHardwareAbsent, onBus, vendor, saw)
+	if m := strings.TrimSpace(message); m != "" {
+		msg += " [runner said: " + m + "]"
+	}
+	return msg, true
+}
+
+// devicesSeen is how many devices the runner reported the runtime showed it:
+// devicesVisible where the runner reports it, else deviceCount.
+func devicesSeen(m map[string]string) (int, bool) {
+	for _, k := range []string{"devicesVisible", "deviceCount"} {
+		if v, ok := m[k]; ok {
+			var n int
+			if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil {
+				return n, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // outcome decides one attempt's phase, mirroring attemptOutcome.

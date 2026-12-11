@@ -145,6 +145,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		Node:              node,
 		Vendor:            vendorOf(h),
 		HostIP:            h.PrimaryIP,
+		PCIAccelerators:   acceleratorsByVendor(h),
 		FailFast:          profile.Spec.FailFast,
 		RetryOnErrorLimit: retries,
 		Rendezvous:        rz,
@@ -332,6 +333,18 @@ func unresolvableEnvWarnings(p localrun.Plan, name string, spec api.BurnInTestSp
 //
 // It takes an ALREADY-PROBED host so buildPlan can take the vendor and the
 // primary IP from one probe rather than two.
+// acceleratorsByVendor counts the accelerators the PCI bus lists, per vendor.
+func acceleratorsByVendor(h hostinfo.Host) map[string]int {
+	if len(h.Accelerators) == 0 {
+		return nil
+	}
+	out := map[string]int{}
+	for _, a := range h.Accelerators {
+		out[a.Vendor]++
+	}
+	return out
+}
+
 func vendorOf(h hostinfo.Host) string {
 	for _, a := range h.Accelerators {
 		if a.Vendor != "" {
