@@ -13,6 +13,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -281,9 +282,15 @@ func TestASkippingRunnerIsNotAFailure(t *testing.T) {
 	)
 
 	run := awaitTerminal(t, ns, "run", 5*time.Minute)
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Fatalf("phase = %q, want Passed — a skip is not evidence either way: %s",
+	// Not Failed: a skip is not a hardware verdict. Not Passed either: the only
+	// required test skipped, so nothing was measured, and the run is Error with
+	// reason NoEvidence rather than an acceptance of an unmeasured node.
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error — a skip is not evidence either way: %s",
 			run.Status.Phase, summarise(run))
+	}
+	if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionEvidenceSufficient); c == nil || c.Reason != burninv1alpha1.ReasonNoEvidence {
+		t.Errorf("condition %s = %+v, want reason %s", burninv1alpha1.ConditionEvidenceSufficient, c, burninv1alpha1.ReasonNoEvidence)
 	}
 	if run.Status.Skipped != 1 || run.Status.Failed != 0 {
 		t.Errorf("counters skipped=%d failed=%d, want 1 and 0", run.Status.Skipped, run.Status.Failed)

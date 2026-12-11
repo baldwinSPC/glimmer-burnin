@@ -109,6 +109,18 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   CPU-load kind never overlaps this runner within one run; the contention the
   APU rule above detects comes from other workloads on the socket, which is
   why it is measured at run time rather than planned away.
+- **Spec checks (#655)**: `power_limit_ratio_pct` is hwmon `power1_cap` over
+  `power1_cap_default` (the cap the driver enforces against the one it ships
+  with), so an operator-lowered cap is caught on any part. The top states of
+  `pp_dpm_sclk` and `pp_dpm_mclk` become `sm_clock_catalog_pct` and
+  `mem_clock_catalog_pct` against the [hardware
+  catalog](../../docs/hardware-catalog.md) by PCI ID, and `power1_cap` becomes
+  `power_limit_catalog_pct`; the catalog has no AMD clock or default-power
+  values yet, so those report `n/a`. A device below `CLOCKPROBE_MIN_SPEC_PCT`
+  (default **95**; 0 reports without failing) fails, judged against
+  `CLOCKPROBE_EXPECT_POWER_LIMIT_W` instead when a low cap is deliberate. The
+  catalog is compiled in as `hwcatalog_gen.h` and the check as `spec_check.h`,
+  both byte-identical to clockprobe's. Not compiled or run on hardware here.
 - No readable `pp_dpm_sclk` ladder → **skip** (exit 2): a part with no rated
   clock is unjudged, not slow. An amdgpu device visible in sysfs that HIP
   cannot use → **error** (exit 3): hardware present, unjudged.

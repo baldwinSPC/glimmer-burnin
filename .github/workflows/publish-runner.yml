@@ -310,7 +310,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.platform_matrix) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Before anything pulls a layer. A hosted runner has roughly 14 GB free and
       # ships 20-30 GB of preinstalled toolchains nothing here uses; nccl and
@@ -337,9 +337,9 @@ jobs:
       # NO setup-qemu: this job builds only its host's architecture. Its absence
       # is load-bearing — with QEMU installed, a mis-specified platform would
       # build slowly and succeed instead of failing loudly.
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -347,7 +347,7 @@ jobs:
 
       - name: Build and push by digest (${{ matrix.platform }}, native)
         id: push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: runners/${{ inputs.runner }}
           platforms: ${{ matrix.platform }}
@@ -388,7 +388,7 @@ jobs:
           touch "/tmp/digests/${DIGEST#sha256:}"
           echo "${{ matrix.platform }} -> ${DIGEST}"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.arch }}
           path: /tmp/digests/*
@@ -399,15 +399,15 @@ jobs:
     needs: [prepare, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
           pattern: digest-*
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -441,7 +441,9 @@ jobs:
           docker buildx imagetools create --prefer-index=true -t "${REF}" \
             $(printf "${IMAGE}@sha256:%s " *)
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.6
 
       - name: Sign the manifest list and every per-architecture image
         # The manifest list plus one signature per platform child — three for a

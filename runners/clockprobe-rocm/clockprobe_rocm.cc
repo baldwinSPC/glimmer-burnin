@@ -88,11 +88,17 @@
 
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "spec_check.h"
 #include "sysfs_clocks.h"
 
 namespace {
 
 namespace devices = burnin::devices;
+
+// CLOCKPROBE_MIN_SPEC_PCT and CLOCKPROBE_EXPECT_POWER_LIMIT_W (#655), set in
+// main before any device thread starts and only read afterwards.
+double gSpecFloorPct = 95.0;
+double gExpectedPowerW = 0.0;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -225,6 +231,9 @@ struct DeviceResult {
 	double contendedClockPct = 0;
 	double floorAppliedPct = 0;
 	const char *floorBasis = "general";
+	// #655: the enforced cap against the driver's default and the catalog, and
+	// the DPM ladder tops against the catalog.
+	speccheck::Result spec;
 
 	std::string configWarnings; // merged into the process-global after this device finishes
 };
@@ -505,6 +514,35 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	                       static_cast<double>(iters) * 4.0) /
 	                      out->elapsedS / 1e12;
 
+	{
+		speccheck::Inputs in;
+		in.haveIds = speccheck::readPciIdsAtDir(card->device.string(), &in.vendor, &in.device);
+		if (const auto cap = sysfsclocks::ReadPowerCapW(*card)) {
+			in.haveEnforcedW = true;
+			in.enforcedW = *cap;
+		}
+		if (const auto def = sysfsclocks::ReadPowerCapDefaultW(*card)) {
+			in.haveDefaultW = true;
+			in.defaultW = *def;
+		}
+		in.haveRatedSm = true;
+		in.ratedSmMHz = static_cast<unsigned>(ratedMHz + 0.5);
+		if (const auto m = sysfsclocks::ReadMclkTopMHz(*card)) {
+			in.haveRatedMem = true;
+			in.ratedMemMHz = static_cast<unsigned>(*m + 0.5);
+		}
+		in.expectedPowerW = gExpectedPowerW;
+		out->spec = speccheck::check(in, hwcatalog::kSpecs, gSpecFloorPct);
+		if (out->spec.power.state == speccheck::State::Measured)
+			out->values["power_limit_catalog_pct"] = out->spec.power.pct;
+		if (out->spec.sm.state == speccheck::State::Measured)
+			out->values["sm_clock_catalog_pct"] = out->spec.sm.pct;
+		if (out->spec.mem.state == speccheck::State::Measured)
+			out->values["mem_clock_catalog_pct"] = out->spec.mem.pct;
+		if (out->spec.driverPower.state == speccheck::State::Measured)
+			out->values["power_limit_ratio_pct"] = out->spec.driverPower.pct;
+	}
+
 	const auto j = sysfsclocks::Judge(sustainedPct, out->tempKnown, s.tempMax, out->busyKnown,
 	                                  out->meanBusy, clockFloorPct, thermalClockFloorPct, thermalTempC,
 	                                  out->apu, out->cpuKnown, out->meanCpu);
@@ -514,6 +552,11 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	out->floorBasis = j.floorBasis;
 
 	if (j.pass) {
+		if (out->spec.mismatch) {
+			out->exitCode = kExitFail;
+			out->reason = "device " + std::to_string(index) + ": " + out->spec.reason;
+			return;
+		}
 		out->exitCode = kExitPass;
 		return;
 	}
@@ -552,6 +595,7 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	              index, sustainedPct, ratedMHz, j.floorBasis, j.floorAppliedPct, j.idleClockLock);
 	out->exitCode = kExitFail;
 	out->reason = reason;
+	if (out->spec.mismatch) out->reason += "; " + out->spec.reason;
 }
 
 devices::DeviceReport toDeviceReport(const DeviceResult &r) {
@@ -578,7 +622,9 @@ static int runMain() {
 	    // 90 C, not clockprobe's 80: the gfx1151 parts this variant exists for
 	    // run 87-91 C edge under ordinary sustained inference by design, and an
 	    // 80 C threshold would classify a healthy part as thermally throttled.
-	    !envDouble("CLOCKPROBE_THERMAL_TEMP_C", 90.0, &thermalTempC, &cfgErr)) {
+	    !envDouble("CLOCKPROBE_THERMAL_TEMP_C", 90.0, &thermalTempC, &cfgErr) ||
+	    !envDouble("CLOCKPROBE_MIN_SPEC_PCT", 95.0, &gSpecFloorPct, &cfgErr) ||
+	    !envDouble("CLOCKPROBE_EXPECT_POWER_LIMIT_W", 0.0, &gExpectedPowerW, &cfgErr)) {
 		return errored(cfgErr);
 	}
 	if (durationSeconds < kMinDurationSeconds) {
@@ -669,6 +715,10 @@ static int runMain() {
 	    {"sustained_clock_pct", devices::Fold::Min},
 	    {"min_sm_clock_pct", devices::Fold::Min},
 	    {"gpu_temp_c", devices::Fold::Max},
+	    {"power_limit_catalog_pct", devices::Fold::Min},
+	    {"sm_clock_catalog_pct", devices::Fold::Min},
+	    {"mem_clock_catalog_pct", devices::Fold::Min},
+	    {"power_limit_ratio_pct", devices::Fold::Min},
 	};
 	const devices::Folded folded = devices::fold(reports, kDeviceFold, "sustained_clock_pct");
 
@@ -680,6 +730,31 @@ static int runMain() {
 	}
 	if (auto it = folded.values.find("gpu_temp_c"); it != folded.values.end()) {
 		std::printf("gpu_temp_c=%.2f\n", it->second);
+	}
+	// #655: the worst device's ratios. power_limit_ratio_pct is the cap against
+	// the driver's own default (power1_cap / power1_cap_default); the catalog
+	// ratios are "n/a" where the runner looked and the catalog has no value for
+	// this part, and absent where it could not look (see spec_check.h).
+	if (auto it = folded.values.find("power_limit_ratio_pct"); it != folded.values.end()) {
+		std::printf("power_limit_ratio_pct=%.2f\n", it->second);
+	}
+	if (!results.empty()) {
+		const speccheck::Result &sp = results.front().spec;
+		const struct {
+			const char *key;
+			const speccheck::Ratio *first;
+		} catalogKeys[] = {
+		    {"power_limit_catalog_pct", &sp.power},
+		    {"sm_clock_catalog_pct", &sp.sm},
+		    {"mem_clock_catalog_pct", &sp.mem},
+		};
+		for (const auto &k : catalogKeys) {
+			if (auto it = folded.values.find(k.key); it != folded.values.end()) {
+				std::printf("%s=%.2f\n", k.key, it->second);
+			} else if (k.first->state == speccheck::State::NotApplicable) {
+				std::printf("%s=n/a\n", k.key);
+			}
+		}
 	}
 
 	if (!results.empty()) {

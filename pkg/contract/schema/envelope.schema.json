@@ -1,0 +1,449 @@
+{
+  "$defs": {
+    "ClusterRef": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Delta": {
+      "properties": {
+        "results": {
+          "items": {
+            "properties": {
+              "metrics": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "nodes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "metrics"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sinceSequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sinceSequence",
+        "results"
+      ],
+      "type": "object"
+    },
+    "Producer": {
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Progress": {
+      "properties": {
+        "currentNodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plannedExecutions": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "plannedExecutions"
+      ],
+      "type": "object"
+    },
+    "RunRef": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "namespace",
+        "name",
+        "uid"
+      ],
+      "type": "object"
+    },
+    "SegmentSummary": {
+      "properties": {
+        "completed": {
+          "type": "integer"
+        },
+        "required": {
+          "type": "integer"
+        },
+        "segmentSeconds": {
+          "type": "integer"
+        },
+        "truncatedAttempts": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "completed",
+        "required"
+      ],
+      "type": "object"
+    },
+    "Summary": {
+      "properties": {
+        "errored": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "integer"
+        },
+        "skipped": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passed",
+        "failed"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "burnin.glimmer.ai/v1alpha1/envelope",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The document delivered to a BurnInSink. Additive within a version: readers must ignore unknown properties.",
+  "properties": {
+    "baseline": {
+      "type": "boolean"
+    },
+    "cancelReason": {
+      "type": "string"
+    },
+    "checkpointSequence": {
+      "type": "integer"
+    },
+    "cluster": {
+      "$ref": "#/$defs/ClusterRef"
+    },
+    "deliveryId": {
+      "type": "string"
+    },
+    "delta": {
+      "$ref": "#/$defs/Delta"
+    },
+    "fingerprint": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "phase": {
+      "type": "string"
+    },
+    "producer": {
+      "$ref": "#/$defs/Producer"
+    },
+    "progress": {
+      "$ref": "#/$defs/Progress"
+    },
+    "reason": {
+      "enum": [
+        "RunPhaseChanged",
+        "TestCompleted",
+        "Checkpoint"
+      ]
+    },
+    "results": {
+      "items": {
+        "properties": {
+          "applied": {
+            "items": {
+              "properties": {
+                "comparison": {
+                  "type": "string"
+                },
+                "index": {
+                  "type": "integer"
+                },
+                "metric": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "metric",
+                "comparison",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "artifacts": {
+            "items": {
+              "properties": {
+                "configMap": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string"
+                },
+                "dropped": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "mediaType": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notEvaluated": {
+            "items": {
+              "properties": {
+                "metric": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "metric",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "segments": {
+            "$ref": "#/$defs/SegmentSummary"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "unmeasurable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "variantAxes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "violations": {
+            "items": {
+              "properties": {
+                "cause": {
+                  "type": "string"
+                },
+                "index": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "metric": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "metric",
+                "cause",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "run": {
+      "$ref": "#/$defs/RunRef"
+    },
+    "schemaVersionMajor": {
+      "type": "integer"
+    },
+    "sentAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "stages": {
+      "items": {
+        "properties": {
+          "finishedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "overlapEndedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "overlapSeconds": {
+            "type": "integer"
+          },
+          "overlapStartedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "tests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "windowSeconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "node",
+          "phase",
+          "tests",
+          "overlapSeconds"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "version": {
+      "const": "burnin.glimmer.ai/v1alpha1"
+    }
+  },
+  "required": [
+    "version",
+    "deliveryId",
+    "reason",
+    "sentAt",
+    "run",
+    "phase",
+    "summary"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

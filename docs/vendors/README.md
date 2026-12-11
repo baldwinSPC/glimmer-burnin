@@ -64,7 +64,7 @@ spec:
   runner:
     imagesByVendor:
       - vendor: nvidia
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.8.0
+        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.8.0@sha256:50a61ace77dbb2f8db7837e284a5a29016c77e6bae4edf063cd411667a468e01
         resources:
           limits:
             nvidia.com/gpu: 1

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // healthyGPU is one GPU with every queried field present and clean.
@@ -269,8 +271,10 @@ func TestEmitGPUDeclaresECCUnmeasurableWhereThePartHasNone(t *testing.T) {
 			t.Errorf("%s = %q, want %q — a fabricated number would be a lie about an unmeasured counter", key, got, unmeasurableValue)
 		}
 	}
-	if got, _ := out.get("ecc_mode"); got != "unsupported" {
-		t.Errorf("ecc_mode = %q, want unsupported", got)
+	// The emitted value is the exported constant, so a consumer that imports
+	// it and a runner that prints it cannot disagree without a failing test.
+	if got, _ := out.get("ecc_mode"); got != contract.ECCModeUnsupported {
+		t.Errorf("ecc_mode = %q, want %q (contract.ECCModeUnsupported)", got, contract.ECCModeUnsupported)
 	}
 	// Everything the part CAN report still reports.
 	if got, _ := out.get("gpu_temp_c"); got != "41" {
@@ -417,4 +421,52 @@ func TestDeltaClampsAReset(t *testing.T) {
 func withField(g map[string]string, field, value string) map[string]string {
 	g[field] = value
 	return g
+}
+
+// #624: each nvidia-smi call has its own timeout, and a slow field loses that
+// field rather than the whole probe.
+func TestAHungFieldCostsOnlyThatField(t *testing.T) {
+	g := healthyGPU()
+	full := fakeSMI(g)
+	run := func(ctx context.Context, name string, args []string) (string, error) {
+		q := args[0]
+		if strings.Contains(q, fPower) && !strings.Contains(q, fTemp) {
+			<-ctx.Done() // the power field hangs
+			return "", ctx.Err()
+		}
+		if strings.Count(q, ",") > 3 {
+			return "", errors.New("invalid field") // force the per-field path
+		}
+		return full(ctx, name, args)
+	}
+	cfg := testConfig(run)
+	cfg.probeTimeout = 50 * time.Millisecond
+	s := probeGPU(cfg)
+	if s.status != "ok" {
+		t.Fatalf("status = %q, want ok — one hung field must not lose the probe", s.status)
+	}
+	if _, ok := s.tbl.col[fPower]; ok {
+		t.Error("the hung field must be absent")
+	}
+	if _, ok := s.tbl.col[fECCUncAgg]; !ok {
+		t.Error("the other fields must survive")
+	}
+}
+
+func TestCallTimeoutScalesWithGPUCountAndIsBounded(t *testing.T) {
+	root := t.TempDir()
+	cfg := config{probeTimeout: probeTimeoutSeconds * time.Second, sysfsRoot: root}
+	base := callTimeout(cfg)
+	for i := 0; i < 8; i++ {
+		addNVIDIAPCI(t, root, fmt.Sprintf("0000:%02x:00.0", i+1), "0x030200")
+	}
+	if got := callTimeout(cfg); got <= base {
+		t.Errorf("8 GPUs got %v, no more than none (%v)", got, base)
+	}
+	for i := 8; i < 200; i++ {
+		addNVIDIAPCI(t, root, fmt.Sprintf("0000:%02x:01.0", i), "0x030200")
+	}
+	if got := callTimeout(cfg); got > sampleBudget(cfg) {
+		t.Errorf("timeout %v exceeds the sample budget %v", got, sampleBudget(cfg))
+	}
 }

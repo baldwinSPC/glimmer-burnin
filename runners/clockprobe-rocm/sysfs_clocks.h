@@ -25,7 +25,8 @@
 //   class/drm/card*/device/vendor           PCI vendor id; 0x1002 is AMD
 //   class/drm/card*/device/pp_dpm_sclk      DPM levels, "N: <mhz>Mhz [*]"
 //   class/drm/card*/device/gpu_busy_percent utilization, integer percent
-//   .../device/hwmon/hwmon*/temp1_input     edge temperature, millidegree C
+//   .../device/hwmon/hwmon*/temp*_input     temperature by tempN_label (junction,
+//                                           edge, mem), else temp1_input; milli-C
 //   .../device/hwmon/hwmon*/power1_average  board/package power, microwatt
 //   .../device/hwmon/hwmon*/power1_input    fallback for power1_average
 //   <procRoot>/stat                         aggregate CPU jiffies, APU contention
@@ -40,6 +41,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include "hwmon_temp.h"
 
 namespace sysfsclocks {
 
@@ -234,13 +237,9 @@ inline std::optional<double> ReadNumber(const std::filesystem::path &p) {
 	}
 }
 
-// ReadTempC reads hwmon temp1_input, which is millidegrees Celsius.
-inline std::optional<double> ReadTempC(const Card &c) {
-	if (c.hwmon.empty()) return std::nullopt;
-	const auto v = ReadNumber(c.hwmon / "temp1_input");
-	if (!v) return std::nullopt;
-	return *v / 1000.0;
-}
+// ReadTempC reads the part's temperature by hwmon label (junction, edge, mem),
+// falling back to temp1_input; see hwmon_temp.h.
+inline std::optional<double> ReadTempC(const Card &c) { return hwmontemp::ReadTempC(c.hwmon); }
 
 // ReadPowerW reads hwmon power1_average (microwatt), falling back to
 // power1_input — the same order Glimmer's own sysfs probe uses.
@@ -249,6 +248,37 @@ inline std::optional<double> ReadPowerW(const Card &c) {
 	if (const auto v = ReadNumber(c.hwmon / "power1_average")) return *v / 1e6;
 	if (const auto v = ReadNumber(c.hwmon / "power1_input")) return *v / 1e6;
 	return std::nullopt;
+}
+
+// ReadPowerCapW and ReadPowerCapDefaultW read hwmon power1_cap (the limit the
+// driver is enforcing) and power1_cap_default (the limit it ships with), both
+// microwatt. A part that does not expose them answers nothing, and the caller
+// reports the ratio as omitted rather than inventing a limit (#655).
+inline std::optional<double> ReadPowerCapW(const Card &c) {
+	if (c.hwmon.empty()) return std::nullopt;
+	const auto v = ReadNumber(c.hwmon / "power1_cap");
+	if (!v || *v <= 0) return std::nullopt;
+	return *v / 1e6;
+}
+inline std::optional<double> ReadPowerCapDefaultW(const Card &c) {
+	if (c.hwmon.empty()) return std::nullopt;
+	const auto v = ReadNumber(c.hwmon / "power1_cap_default");
+	if (!v || *v <= 0) return std::nullopt;
+	return *v / 1e6;
+}
+
+// ReadMclkTopMHz is the top state of pp_dpm_mclk, the memory clock ladder, in
+// the same grammar as pp_dpm_sclk. Nullopt where there is no memory ladder
+// (an APU shares system memory) or it does not parse.
+inline std::optional<double> ReadMclkTopMHz(const Card &c) {
+	const auto text = ReadFileTrim(c.device / "pp_dpm_mclk");
+	if (!text) return std::nullopt;
+	DpmTable t;
+	std::string err;
+	if (!ParseDpmSclk(*text, &t, &err)) return std::nullopt;
+	const double top = t.ratedMHz();
+	if (top <= 0) return std::nullopt;
+	return top;
 }
 
 inline std::optional<double> ReadBusyPct(const Card &c) {

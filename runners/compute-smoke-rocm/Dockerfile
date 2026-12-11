@@ -26,7 +26,7 @@
 # and clockprobe-rocm's first two CI builds are the record of what the other
 # way costs: Ubuntu's universe hipcc shadowed AMD's, and the hand-picked
 # package set could not link device code.  See that runner's README.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
 # The offload targets this image carries device code for.
@@ -94,7 +94,7 @@ RUN set -eu; \
     fi
 
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
 # No ROCm apt repository is configured: see the collection step above.

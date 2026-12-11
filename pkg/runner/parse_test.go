@@ -601,16 +601,16 @@ HOST_HEALTH_OK
 			wantVerdict: VerdictPass,
 			wantMessage: "HOST_HEALTH_OK",
 			wantMetrics: map[string]string{
-				"nodeReady":         "true",
-				"gpuCount":          "1",
-				"driverVersion":     "580.82.09",
-				"xidEvents":         "0",
-				"remappedRows":      "0",
-				"pcieReplayErrors":  "0",
-				"nicLinkDownEvents": "0",
-				"eccErrors":         "0",
-				"gpuTempC":          "41",
-				"powerDrawW":        "38.2",
+				"nodeReady":              "true",
+				"gpuCount":               "1",
+				"driverVersion":          "580.82.09",
+				"xidEvents":              "0",
+				"remappedRows":           "0",
+				"pcieReplayErrors":       "0",
+				"nicLinkDownEvents":      "0",
+				"eccUncorrectedLifetime": "0",
+				"gpuTempC":               "41",
+				"powerDrawW":             "38.2",
 			},
 		},
 		{
@@ -991,7 +991,7 @@ func TestParse_AllKindsProduceContractValidNames(t *testing.T) {
 func TestParse_UnmeasurableSentinelIsDeclaredNotMeasured(t *testing.T) {
 	got := Parse("host-health", "xid_count=0\necc_errors=n/a\nrows_remapped=n/a\nHOST_HEALTH_OK\n", 0)
 
-	for _, name := range []string{"eccErrors", "remappedRows"} {
+	for _, name := range []string{"eccUncorrectedLifetime", "remappedRows"} {
 		if !got.IsUnmeasurable(name) {
 			t.Errorf("%s was not recorded as unmeasurable: %v", name, got.Unmeasurable)
 		}
@@ -1018,7 +1018,7 @@ func TestParse_UnmeasurableSentinelIsDeclaredNotMeasured(t *testing.T) {
 func TestParse_UnmeasurableSentinelIsCaseInsensitive(t *testing.T) {
 	for _, spelling := range []string{"n/a", "N/A", "N/a", " n/a "} {
 		got := Parse("host-health", "ecc_errors="+spelling, 0)
-		if !got.IsUnmeasurable("eccErrors") {
+		if !got.IsUnmeasurable("eccUncorrectedLifetime") {
 			t.Errorf("%q was not recognised as the sentinel", spelling)
 		}
 	}
@@ -1029,11 +1029,11 @@ func TestParse_UnmeasurableSentinelIsCaseInsensitive(t *testing.T) {
 func TestParse_OnlyTheExactSentinelDeclaresUnmeasurable(t *testing.T) {
 	for _, value := range []string{"unknown", "none", "null", "NA", "-", "0"} {
 		got := Parse("host-health", "ecc_errors="+value, 0)
-		if got.IsUnmeasurable("eccErrors") {
+		if got.IsUnmeasurable("eccUncorrectedLifetime") {
 			t.Errorf("%q was treated as a declaration of unmeasurability", value)
 		}
-		if got.Metrics["eccErrors"] != value {
-			t.Errorf("eccErrors = %q, want the value kept as reported", got.Metrics["eccErrors"])
+		if got.Metrics["eccUncorrectedLifetime"] != value {
+			t.Errorf("eccUncorrectedLifetime = %q, want the value kept as reported", got.Metrics["eccUncorrectedLifetime"])
 		}
 	}
 }
@@ -1043,18 +1043,18 @@ func TestParse_OnlyTheExactSentinelDeclaresUnmeasurable(t *testing.T) {
 // has measured it, and one that declares after reporting has retracted it.
 func TestParse_UnmeasurableIsLastOccurrenceWins(t *testing.T) {
 	declaredThenMeasured := Parse("host-health", "ecc_errors=n/a\necc_errors=2", 0)
-	if declaredThenMeasured.IsUnmeasurable("eccErrors") {
+	if declaredThenMeasured.IsUnmeasurable("eccUncorrectedLifetime") {
 		t.Error("a later real reading did not retract the sentinel")
 	}
-	if declaredThenMeasured.Metrics["eccErrors"] != "2" {
-		t.Errorf("eccErrors = %q, want 2", declaredThenMeasured.Metrics["eccErrors"])
+	if declaredThenMeasured.Metrics["eccUncorrectedLifetime"] != "2" {
+		t.Errorf("eccUncorrectedLifetime = %q, want 2", declaredThenMeasured.Metrics["eccUncorrectedLifetime"])
 	}
 
 	measuredThenDeclared := Parse("host-health", "ecc_errors=2\necc_errors=n/a", 0)
-	if !measuredThenDeclared.IsUnmeasurable("eccErrors") {
+	if !measuredThenDeclared.IsUnmeasurable("eccUncorrectedLifetime") {
 		t.Error("a later sentinel did not retract the reading")
 	}
-	if _, stored := measuredThenDeclared.Metrics["eccErrors"]; stored {
+	if _, stored := measuredThenDeclared.Metrics["eccUncorrectedLifetime"]; stored {
 		t.Error("the retracted reading was left in Metrics; the two sets must stay disjoint")
 	}
 }
@@ -1210,5 +1210,99 @@ func TestDeclaresSkipIsNotFooledByProse(t *testing.T) {
 	}
 	if !DeclaresSkip("first line\nHOST_HEALTH_SKIP: reason\nlast line") {
 		t.Error("a marker on a middle line was not found; stdout and stderr are merged, so it can be anywhere")
+	}
+}
+
+// #628: one raw key, two measurands. The soak family's ecc_errors is a delta
+// over its own load window and keeps eccErrors; host-health's is the lifetime
+// uncorrected total and must land somewhere else, or a segmented soak cannot
+// fold the name one way without folding the other wrong.
+func TestParse_ECCRawKeyMeansWhatItsKindMeasures(t *testing.T) {
+	for kind, want := range map[string]string{
+		"thermal-soak": "eccErrors",
+		"gpu-burn":     "eccErrors",
+		"power-swing":  "eccErrors",
+		"host-health":  "eccUncorrectedLifetime",
+	} {
+		got := Parse(kind, "ecc_errors=3\n", 0)
+		if want == "eccErrors" {
+			halves := Parse(kind, "ecc_corrected=2\necc_uncorrected=1\n", 0)
+			if halves.Metrics["eccCorrected"] != "2" || halves.Metrics["eccUncorrected"] != "1" {
+				t.Errorf("%s: the ECC halves parsed to %v, want eccCorrected=2 eccUncorrected=1", kind, halves.Metrics)
+			}
+		}
+		if got.Metrics[want] != "3" {
+			t.Errorf("%s: ecc_errors=3 parsed to %v, want %s=3", kind, got.Metrics, want)
+		}
+		if want != "eccErrors" {
+			if _, leaked := got.Metrics["eccErrors"]; leaked {
+				t.Errorf("%s still publishes eccErrors, which now means a per-window delta it does not measure", kind)
+			}
+		}
+	}
+}
+
+// TestSkipMarkerInsideArtifactPayloadDeclaresNothing: a fenced payload is
+// evidence the runner carried, not something it said. A captured log excerpt
+// that starts a line with FOO_SKIP must not turn a crash's exit 2 into a Skip.
+func TestSkipMarkerInsideArtifactPayloadDeclaresNothing(t *testing.T) {
+	fenced := "-----BEGIN BURNIN ARTIFACT report text/plain-----\n" +
+		"NCCL_SKIP: quoted from a captured tool log\n" +
+		"-----END BURNIN ARTIFACT-----\n"
+	for name, out := range map[string]string{
+		"closed fence":     fenced + "goroutine 1 [running]:\n",
+		"unclosed fence":   "-----BEGIN BURNIN ARTIFACT report text/plain-----\nNCCL_SKIP: swallowed\n",
+		"marker in fence":  "pre\n" + fenced,
+		"marker only here": fenced,
+	} {
+		if DeclaresSkip(out) {
+			t.Errorf("%s: DeclaresSkip = true for a marker inside an artifact payload", name)
+		}
+		got := Parse("nccl", out, 2)
+		if got.Verdict != VerdictError || !got.UndeclaredSkip {
+			t.Errorf("%s: exit 2 parsed as %s (UndeclaredSkip=%v), want Error/true", name, got.Verdict, got.UndeclaredSkip)
+		}
+	}
+
+	// A marker the runner printed itself, outside any fence, still counts, and
+	// its position relative to the fence does not matter.
+	for name, out := range map[string]string{
+		"before": "NCCL_SKIP: no device\n" + fenced,
+		"after":  fenced + "NCCL_SKIP: no device\n",
+	} {
+		if !DeclaresSkip(out) {
+			t.Errorf("%s: a real marker beside an artifact was not recognised", name)
+		}
+		if got := Parse("nccl", out, 2); got.Verdict != VerdictSkip || got.UndeclaredSkip {
+			t.Errorf("%s: parsed as %s (UndeclaredSkip=%v), want Skip/false", name, got.Verdict, got.UndeclaredSkip)
+		}
+	}
+}
+
+// TestSkipMustUseAMarkerTheKindCanPrint: for a built-in kind, a marker outside
+// that kind's registered set is not a skip declaration.
+func TestSkipMustUseAMarkerTheKindCanPrint(t *testing.T) {
+	cases := []struct {
+		name, kind, out string
+		want            Verdict
+	}{
+		{"own marker", "nccl", "NCCL_SKIP: no device\n", VerdictSkip},
+		{"other image's marker", "nccl", "NCCL_PAIR_SKIP: no device\n", VerdictSkip},
+		{"another kind's marker", "nccl", "DISK_IO_SKIP: quoted\n", VerdictError},
+		{"made-up marker", "disk-io", "FOO_SKIP: x\ngoroutine 1 [running]:\n", VerdictError},
+		{"kind with no skip", "host-health", "HOST_HEALTH_SKIP: x\n", VerdictError},
+		{"custom kind, any marker", "custom", "WHATEVER_SKIP: x\n", VerdictSkip},
+		{"unknown kind, any marker", "acme-probe", "WHATEVER_SKIP: x\n", VerdictSkip},
+		{"one registered among several", "nccl", "FOO_SKIP: x\nNCCL_SKIP: y\n", VerdictSkip},
+	}
+	for _, c := range cases {
+		got := Parse(c.kind, c.out, 2)
+		if got.Verdict != c.want {
+			t.Errorf("%s: Parse(%q, %q, 2) = %s, want %s", c.name, c.kind, c.out, got.Verdict, c.want)
+		}
+		if c.want == VerdictError && !strings.Contains(got.Message, "not a skip marker") &&
+			!strings.Contains(got.Message, "no skip at all") {
+			t.Errorf("%s: Error message does not explain the rejected marker: %q", c.name, got.Message)
+		}
 	}
 }

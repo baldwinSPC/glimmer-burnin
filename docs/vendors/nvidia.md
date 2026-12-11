@@ -141,7 +141,7 @@ runners.
   `ecc.errors.corrected.volatile.total` or
   `ecc.errors.uncorrected.volatile.total`; they are null on every sample.
   Consistent with this project's own finding that GB10 exposes no ECC to NVML,
-  which is why `host-health` declares `eccErrors=n/a`.
+  which is why `host-health` declares `eccUncorrectedLifetime=n/a`.
 - There is no `nvpmodel`-style discrete power mode to look up. The power and
   clock state a number was measured under can only be READ, at the time, which
   is what [#544] is for.
@@ -211,8 +211,9 @@ verdict.
 
 Two NVIDIA-specific traps:
 
-- **`eccErrors` may be genuinely unmeasurable.** GB10 exposes no ECC to NVML.
-  `host-health` reports `eccErrors=n/a` there — a positive declaration that the
+- **ECC may be genuinely unmeasurable.** GB10 exposes no ECC to NVML.
+  `host-health` reports `eccUncorrectedLifetime=n/a` there (and the soak
+  family `eccErrors=n/a`) — a positive declaration that the
   part has nothing to report, distinct from a probe that failed. Gate it with
   `applicability: RequiredIfMeasurable` and the threshold is reported as NOT
   EVALUATED rather than failing every node in the fleet.

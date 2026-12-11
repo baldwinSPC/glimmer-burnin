@@ -18,6 +18,21 @@ type BurnInProfileSpec struct {
 	// acceptance sweep usually wants every result even after one failure).
 	FailFast bool `json:"failFast,omitempty"`
 
+	// MinimumEvidence is how many REQUIRED test executions must settle Passed
+	// on EACH target node before the run may be Passed (default 1).
+	//
+	// A skipped test is neither a failure nor a pass, so without a floor a run
+	// whose every required test skipped on a node — or a profile with no
+	// required tests at all — would settle Passed having measured nothing
+	// there. A run that has no required failure or error but falls short of
+	// this floor on any node settles Error, with condition EvidenceSufficient
+	// False, reason NoEvidence, and the short nodes named. Optional tests never
+	// count towards it. Raise it to demand more than one required pass per
+	// node; it cannot be lowered below one.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MinimumEvidence *int32 `json:"minimumEvidence,omitempty"`
+
 	// Sinks names BurnInSinks (same namespace) that results are exported to.
 	Sinks []string `json:"sinks,omitempty"`
 

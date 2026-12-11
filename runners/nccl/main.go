@@ -407,14 +407,14 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
 
 	ch, err := acceptPeer(ln, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
@@ -466,10 +466,41 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	}
 	_ = ch.send(message{Kind: kindEnd})
 
+	// Rank 0 judges its OWN buffers: the client cannot see a miscompare on this
+	// node, so a verdict that ignored it would certify corrupt data.
+	if code, msg := serverVerdict(buf.String(), waitErr, peerIP); code != exitPass {
+		return fin(code, "%s", msg)
+	}
+
 	// NOT a pass on its own: the operator treats a server that exited cleanly
 	// with no client report as an Error, because no collective completed.
-	return fin(exitPass, "rank 0 completed the collective with %s; "+
+	return fin(exitPass, "rank 0 completed the collective with %s and no miscompares; "+
 		"the %s endpoint's measurement is the pair's verdict", peerIP, pairRoleClient)
+}
+
+// serverVerdict decides whether rank 0's own harness run was clean. Anything
+// short of a completed sweep that reported RESULT_WRONG 0 is not a pass: a
+// failed harness or unparseable output is an Error (nothing was established),
+// and a nonzero miscompare count is a Fail (the hardware returned wrong data).
+func serverVerdict(out string, waitErr error, peerIP net.IP) (int, string) {
+	s, err := parseSweep(out)
+	if err != nil {
+		if waitErr != nil {
+			return exitError, fmt.Sprintf("the rank-0 harness failed against %s: %v", peerIP, waitErr)
+		}
+		return exitError, fmt.Sprintf("reading the rank-0 harness output: %v", err)
+	}
+	if s.WrongReported && s.Wrong > 0 {
+		return exitFail, fmt.Sprintf("rank 0: the all-reduce returned %d incorrect element(s) on THIS "+
+			"node across the sweep — the collective completed and the data is wrong", s.Wrong)
+	}
+	if waitErr != nil {
+		return exitError, fmt.Sprintf("the rank-0 harness exited with %v after printing results", waitErr)
+	}
+	if !s.WrongReported {
+		return exitError, "the rank-0 harness never reported its miscompare count, so its data was not verified"
+	}
+	return exitPass, ""
 }
 
 // ── client (rank 1) ──────────────────────────────────────────────────────────
@@ -479,7 +510,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	m, err := ch.recv(cfg.peerWait)
@@ -906,7 +937,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		logf("could not bind the readiness port %d (%v); a tcpSocket probe against it will fail, "+
 			"and a probe against the bootstrap port would consume a rank's slot", cfg.healthPort, lerr)
 	} else {
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		logf("listening on :%d for readiness probes (NOT the bootstrap port %d)",
 			cfg.healthPort, cfg.bootstrapPort)
 		go func() {

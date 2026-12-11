@@ -70,7 +70,9 @@ spec:
     - metric: miscompares
       comparison: Equal
       value: "0"
-    - metric: eccErrors
+    # Uncorrected only, matching the runner's own exit rule: a corrected ECC
+    # error is ECC doing its job. Gate eccCorrected too for a stricter fleet.
+    - metric: eccUncorrected
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable

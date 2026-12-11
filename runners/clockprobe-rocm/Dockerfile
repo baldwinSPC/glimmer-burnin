@@ -38,7 +38,7 @@
 # (HSA_STATUS_ERROR_OUT_OF_RESOURCES). 7.2.x is the userland other workloads
 # already run on that host. The five apt-installed -rocm runners share this
 # pin; nccl-rocm needs 7.12+ for RCCL and copies its runtime instead.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
 # The offload targets this image carries device code for.  HIP has no PTX-style
@@ -72,7 +72,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY clockprobe_rocm.cc sysfs_clocks.h device_fold.h gfx_offload.h rocm_targets check_offload.sh /src/
+COPY clockprobe_rocm.cc sysfs_clocks.h device_fold.h gfx_offload.h rocm_targets check_offload.sh spec_check.h hwcatalog_gen.h hwmon_temp.h /src/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.
@@ -122,7 +122,7 @@ RUN set -eu; \
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
 # NOT the devel image: it carries the whole toolchain and the math libraries,
 # none of which a probe needs on a node.
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
 # No ROCm apt repository is configured: see the collection step above.

@@ -651,7 +651,7 @@ func TestRun_ThresholdFailureFailsTheRun(t *testing.T) {
 // why, all the way out to the delivered envelope.
 func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	eccIfMeasurable := burninv1alpha1.Threshold{
-		Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0",
+		Metric: "eccUncorrectedLifetime", Comparison: burninv1alpha1.EQ, Value: "0",
 		Applicability: burninv1alpha1.RequiredIfMeasurable,
 	}
 	h := newHarness(t,
@@ -680,7 +680,7 @@ func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	}
 
 	// The gate that did not run has to be visible, by name and with its reason.
-	for _, want := range []string{"not evaluated", "eccErrors", "unmeasurable on this hardware"} {
+	for _, want := range []string{"not evaluated", "eccUncorrectedLifetime", "unmeasurable on this hardware"} {
 		if !strings.Contains(res.Message, want) {
 			t.Errorf("result message %q does not mention %q; an un-evaluated gate that shows up nowhere reads as a satisfied one",
 				res.Message, want)
@@ -691,8 +691,8 @@ func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	if res.Metrics["xidEvents"] != "0" {
 		t.Errorf("metrics = %v, want the measured counters recorded", res.Metrics)
 	}
-	if v, ok := res.Metrics["eccErrors"]; ok {
-		t.Errorf("eccErrors = %q was recorded as a metric; the runner declared it unmeasurable", v)
+	if v, ok := res.Metrics["eccUncorrectedLifetime"]; ok {
+		t.Errorf("eccUncorrectedLifetime = %q was recorded as a metric; the runner declared it unmeasurable", v)
 	}
 
 	// And it reaches the consumer, which is the only place acceptance is
@@ -714,7 +714,7 @@ func TestRun_UnmeasurableUnderRequiredFailsTheTest(t *testing.T) {
 		gb10Node("spark-a"),
 		healthTest("host-fault-counters",
 			// No applicability set at all: Required is the default.
-			burninv1alpha1.Threshold{Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0"},
+			burninv1alpha1.Threshold{Metric: "eccUncorrectedLifetime", Comparison: burninv1alpha1.EQ, Value: "0"},
 		),
 		profile("acceptance", nil, false, testRef("host-fault-counters")),
 		newRun("run1", "acceptance", "spark-a"),
@@ -729,7 +729,7 @@ func TestRun_UnmeasurableUnderRequiredFailsTheTest(t *testing.T) {
 		t.Fatalf("phase = %q, want Failed — a Required gate on an unmeasurable metric must fail closed", run.Status.Phase)
 	}
 	msg := run.Status.Results[0].Message
-	if !strings.Contains(msg, "eccErrors") || !strings.Contains(msg, "unmeasurable") {
+	if !strings.Contains(msg, "eccUncorrectedLifetime") || !strings.Contains(msg, "unmeasurable") {
 		t.Errorf("message = %q, want it to name the metric and say the hardware cannot measure it", msg)
 	}
 	if strings.Contains(msg, "not evaluated") {
@@ -755,9 +755,9 @@ func TestRun_SkipDoesNotFail(t *testing.T) {
 	if run.Status.Results[0].Phase != burninv1alpha1.RunSkipped {
 		t.Fatalf("result phase = %q, want Skipped", run.Status.Results[0].Phase)
 	}
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Errorf("run phase = %q, want Passed — Skip must never count as Fail", run.Status.Phase)
-	}
+	// Never Failed: a skip is not a hardware verdict. And never Passed either:
+	// the only required test skipped, so nothing was measured (#611).
+	assertNoEvidence(t, run, "spark-a")
 	if run.Status.Passed != 0 || run.Status.Failed != 0 {
 		t.Errorf("a skip was counted as evidence: %d/%d", run.Status.Passed, run.Status.Failed)
 	}
@@ -798,9 +798,10 @@ func TestRun_ComputeSmokeSkipFixtureIsSkippedNotFailed(t *testing.T) {
 	if res.Phase == burninv1alpha1.RunFailed {
 		t.Fatal("a skip became a hardware verdict; a Fail is never retried and permanently indicts the node")
 	}
-	if run.Status.Phase != burninv1alpha1.RunPassed || run.Status.Skipped != 1 {
-		t.Errorf("run phase = %q, skipped = %d, want Passed and 1", run.Status.Phase, run.Status.Skipped)
+	if run.Status.Skipped != 1 {
+		t.Errorf("skipped = %d, want 1", run.Status.Skipped)
 	}
+	assertNoEvidence(t, run, "spark-a")
 	if run.Status.Failed != 0 || run.Status.Errored != 0 {
 		t.Errorf("a clean skip was counted as failed=%d errored=%d", run.Status.Failed, run.Status.Errored)
 	}
@@ -845,21 +846,71 @@ func TestRun_RunnerCrashIsErrorNotFail(t *testing.T) {
 	}
 }
 
+// The run-level precedence is Failed beats Error beats Passed (finalize). Two
+// REQUIRED tests on one node: the first measures a failure, the second errors.
+// The run must settle Failed, because a measured failure is a hardware verdict
+// and an errored sibling does not undo it. Pins the rule docs/sinks.md states.
+func TestRun_RequiredFailureBeatsRequiredErrorInTheRunPhase(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("first"),
+		smokeTest("second"),
+		profile("acceptance", nil, false, testRef("first"), testRef("second")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	podFor := func(testName string) *corev1.Pod {
+		t.Helper()
+		for _, pod := range h.allPods("run1") {
+			if pod.Labels[labelTest] == testName {
+				return pod
+			}
+		}
+		t.Fatalf("no pod for test %q", testName)
+		return nil
+	}
+
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(podFor("first"), 1, "FP4_GEMM_FAIL\n", "Error")
+	for i := 0; i < 10 && len(h.allPods("run1")) < 2; i++ {
+		h.reconcile("run1")
+	}
+	h.finishPod(podFor("second"), 137, "", "OOMKilled")
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	phases := map[string]burninv1alpha1.RunPhase{}
+	for _, res := range run.Status.Results {
+		phases[res.Name] = res.Phase
+	}
+	if phases["first"] != burninv1alpha1.RunFailed || phases["second"] != burninv1alpha1.RunError {
+		t.Fatalf("results = %v, want first=Failed second=Error", phases)
+	}
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Errorf("run phase = %q, want Failed: a required Failed must beat a required Error", run.Status.Phase)
+	}
+}
+
 func TestRun_OptionalFailureStillPasses(t *testing.T) {
 	notRequired := false
 	h := newHarness(t,
 		gb10Node("spark-a"),
+		smokeTest("gate"),
 		smokeTest("fp4"),
 		profile("acceptance", nil, false,
+			// A required test that passes is the run's evidence (#611); without
+			// one, an all-optional profile measured nothing it requires and
+			// settles Error, which TestEvidence_* covers.
+			testRef("gate"),
 			burninv1alpha1.ProfileTest{TestRef: "fp4", Required: &notRequired}),
 		newRun("run1", "acceptance", "spark-a"),
 	)
-	h.reconcile("run1")
-	h.reconcile("run1")
-	h.finishPod(h.pods("run1")["spark-a"], 1, "FP4_GEMM_FAIL\n", "Error")
-	h.reconcileUntilSettled("run1")
-
-	run := h.run("run1")
+	run := driveRun(t, h, func(test, _ string) (int, string) {
+		if test == "fp4" {
+			return 1, "FP4_GEMM_FAIL\n"
+		}
+		return 0, fp4Stdout
+	})
 	if run.Status.Phase != burninv1alpha1.RunPassed {
 		t.Errorf("run phase = %q, want Passed — the failing test is marked Required=false", run.Status.Phase)
 	}
@@ -1367,9 +1418,7 @@ func TestRun_RunnerExitTwoIsTheOnlySkip(t *testing.T) {
 	if run.Status.Results[0].Phase != burninv1alpha1.RunSkipped {
 		t.Fatalf("exit 2 = %q, want Skipped", run.Status.Results[0].Phase)
 	}
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Errorf("run phase = %q, want Passed — a skip is not a failure", run.Status.Phase)
-	}
+	assertNoEvidence(t, run, "spark-a")
 }
 
 // ─── Facility interlock: maxConcurrentNodes ───────────────────────────────────
@@ -3113,6 +3162,43 @@ func TestRun_LogFetchFailureIsErrorNotThresholdFail(t *testing.T) {
 	}
 }
 
+// A log longer than the harvest window comes back truncated (#625, #742). When
+// the metric a threshold needs is not in what survived, that is the machinery's
+// limit, not a measurement: Error, never a threshold Fail. When it IS in the
+// surviving end, the run is judged on it as usual.
+func TestRun_TruncatedLogMissingMetricIsErrorNotFail(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		want      burninv1alpha1.RunPhase
+	}{
+		{"metric lost with the head", "tick\n", burninv1alpha1.RunError},
+		{"metric in the kept end", "nonfiniteCount=0\n", burninv1alpha1.RunPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("fp4", burninv1alpha1.Threshold{Metric: "nonfiniteCount", Comparison: burninv1alpha1.EQ, Value: "0"}),
+				profile("acceptance", nil, false, testRef("fp4")),
+				newRun("run1", "acceptance", "spark-a"),
+			)
+			h.r.PodLogs = func(context.Context, string, string) (string, error) {
+				return tc.out, ErrLogTruncated
+			}
+			h.reconcile("run1")
+			h.reconcile("run1")
+			h.finishPod(h.pods("run1")["spark-a"], 0, "", "Completed")
+			h.reconcileUntilSettled("run1")
+			res := h.run("run1").Status.Results[0]
+			if res.Phase != tc.want {
+				t.Fatalf("result = %q, want %q: %q", res.Phase, tc.want, res.Message)
+			}
+			if tc.want == burninv1alpha1.RunError && !strings.Contains(res.Message, "logs unavailable") {
+				t.Errorf("message %q should say logs unavailable", res.Message)
+			}
+		})
+	}
+}
+
 // The incident from #66, reproduced: the runner pod is SIGTERMed, its trap
 // exits 0, and the log fetch SUCCEEDS and returns nothing. The log-fetch guard
 // cannot fire (no error) and the deadline guard cannot fire (no
@@ -3185,9 +3271,10 @@ func TestRun_PartialMetricsStillFailClosedOnTheGatedMetric(t *testing.T) {
 	}
 }
 
-// A test with no acceptance bar is unaffected: exit 0 alone is the whole gate,
-// and there is no threshold evaluation to protect from an empty map.
-func TestRun_EmptyHarvestWithoutThresholdsIsUnchanged(t *testing.T) {
+// A test with no acceptance bar is NOT unaffected any more (#618): exit 0 with
+// nothing printed — no metric, no n/a, no pass marker — is a runner that
+// measured nothing, and for a built-in kind that is an Error, gate or no gate.
+func TestRun_EmptyHarvestWithoutThresholdsIsAnError(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"),
 		smokeTest("fp4"), // no thresholds
@@ -3200,12 +3287,16 @@ func TestRun_EmptyHarvestWithoutThresholdsIsUnchanged(t *testing.T) {
 	h.reconcileUntilSettled("run1")
 
 	run := h.run("run1")
-	if run.Status.Results[0].Phase != burninv1alpha1.RunPassed {
-		t.Fatalf("result = %q, want Passed — with no thresholds, exit 0 is the gate: %q",
-			run.Status.Results[0].Phase, run.Status.Results[0].Message)
+	res := run.Status.Results[0]
+	if res.Phase != burninv1alpha1.RunError {
+		t.Fatalf("result = %q, want Error — a thresholdless built-in test that printed nothing measured nothing: %q",
+			res.Phase, res.Message)
 	}
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Errorf("run phase = %q, want Passed", run.Status.Phase)
+	if res.Message != runner.SilentPassMessage {
+		t.Errorf("message = %q, want the silent-pass explanation", res.Message)
+	}
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Errorf("run phase = %q, want Error", run.Status.Phase)
 	}
 }
 
@@ -3840,9 +3931,8 @@ func TestPair_ServerSkipSettlesThePairAsSkipped(t *testing.T) {
 	if h.pairPod("run1", pairRoleClient) != nil {
 		t.Error("a client was launched against a server that had already skipped")
 	}
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Errorf("run phase = %q, want Passed — a skip is not a failure", run.Status.Phase)
-	}
+	// A skipped link is not a failed link, and it is not a tested one either.
+	assertNoEvidence(t, run, "spark-a", "spark-b")
 }
 
 // The subtle one. A server that exits 0 before the client ever ran has measured

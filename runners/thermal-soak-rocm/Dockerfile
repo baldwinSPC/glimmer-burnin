@@ -21,7 +21,7 @@
 # Build from AMD's devel image rather than assembling ROCm from apt — the
 # convention every NVIDIA runner here follows with nvcr.io/nvidia/cuda:*-devel,
 # and the thing clockprobe-rocm's first two CI builds paid to learn.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
 # The offload targets this image carries device code for.  HIP has no JIT
@@ -48,7 +48,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h rocm_targets check_offload.sh /src/
+COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h rocm_targets check_offload.sh hwmon_temp.h /src/
 COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
@@ -92,7 +92,7 @@ RUN set -eu; \
     fi
 
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
 # No ROCm apt repository is configured: see the collection step above.

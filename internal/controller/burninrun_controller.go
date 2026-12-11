@@ -3,6 +3,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -1144,6 +1145,10 @@ func (r *BurnInRunReconciler) fetchLogs(ctx context.Context, pod *corev1.Pod) (s
 		return "", nil
 	}
 	out, err := r.PodLogs(ctx, pod.Namespace, pod.Name)
+	if errors.Is(err, ErrLogTruncated) {
+		// The end of the log is intact; callers decide what a dropped head costs.
+		return out, err
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "could not read runner logs", "pod", pod.Name)
 		return "", err
@@ -1418,7 +1423,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 // attempt truncation and a controller restart mid-soak safe.
 func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
 	res.SegmentsCompleted++
-	res.AggregatedMetrics = foldMetrics(res.AggregatedMetrics, parsed.Metrics)
+	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	res.Unmeasurable = foldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, res.AggregatedMetrics)
 	// A reader mid-soak wants the accumulated numbers, not the last window's:
 	// the soak is the thing being measured, and the window is an implementation
@@ -1600,6 +1605,19 @@ func attemptOutcome(t plannedTest, parsed runner.Result) (burninv1alpha1.RunPhas
 				// The last non-metric line, when there was one. A runner that
 				// died saying "CUDA driver version is insufficient" has told us
 				// the actual cause, and it must not be dropped on the floor.
+				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
+			}
+
+		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
+			// The same absence with NO acceptance bar — a baseline or
+			// evidence-only test. With no threshold there was nothing for
+			// fail-closed evaluation to catch, so a runner killed before its
+			// first line used to settle Passed. A pass marker is enough here
+			// (there is no gate needing a number), but silence is not: it is the
+			// same "we do not know" as above, and the same retryable Error.
+			phase = burninv1alpha1.RunError
+			message = runner.SilentPassMessage
+			if parsed.Message != "" {
 				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
 			}
 
@@ -1881,7 +1899,7 @@ func (r *BurnInRunReconciler) checkpoint(
 	}
 
 	stdout, err := r.fetchLogs(ctx, pod)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrLogTruncated) {
 		return false
 	}
 	// The exit code is deliberately not consulted: the pod has not exited, and
@@ -1923,7 +1941,7 @@ func (r *BurnInRunReconciler) checkpoint(
 	// pins.
 	published := parsed.Metrics
 	if res.SegmentsRequired > 0 && len(res.AggregatedMetrics) > 0 {
-		published = foldMetrics(res.AggregatedMetrics, parsed.Metrics)
+		published = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	}
 	res.Metrics = published
 	res.LastCheckpointAt = &now
@@ -2097,6 +2115,13 @@ func (r *BurnInRunReconciler) settleRemaining(
 // a hardware verdict and wins outright; a required test that ERRORED leaves
 // the hardware unjudged, which must not be called Passed. Skips count toward
 // neither — a test the hardware cannot take is not evidence either way.
+//
+// AND A SKIP IS NOT A PASS EITHER. With no failure and no error left, Passed
+// still needs evidence: spec.minimumEvidence required tests settled Passed on
+// every target node (verdict.NodesWithoutEvidence). A node whose every required
+// test skipped was measured by nothing, and the run settles Error — "we do not
+// know" — with the EvidenceSufficient condition naming it, rather than certify
+// hardware no acceptance test ran on.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
@@ -2105,7 +2130,45 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 	if hasRequiredFailure(run, p) {
 		phase = burninv1alpha1.RunFailed
 	}
+	if phase == burninv1alpha1.RunPassed {
+		if short := nodesWithoutEvidence(run, p); len(short) > 0 {
+			phase = burninv1alpha1.RunError
+			floor := p.MinimumEvidence
+			if floor < 1 {
+				floor = verdict.DefaultMinimumEvidence
+			}
+			meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
+				Type:               burninv1alpha1.ConditionEvidenceSufficient,
+				Status:             metav1.ConditionFalse,
+				Reason:             burninv1alpha1.ReasonNoEvidence,
+				ObservedGeneration: run.Generation,
+				LastTransitionTime: metav1.NewTime(r.now()),
+				Message: clampConditionMessage(fmt.Sprintf(
+					"no required test failed or errored, but fewer than %d required test(s) settled Passed on %d of %d target node(s): %s. "+
+						"A skip is the runner saying the test does not apply; it is not a measurement, so these nodes are UNJUDGED, not passed.",
+					floor, len(short), len(p.Targets), strings.Join(short, ", "))),
+			})
+			log.FromContext(ctx).Info("run has no evidence on some targets", "run", run.Name, "nodes", short)
+		}
+	}
 	return r.terminate(ctx, run, p.Sinks, phase)
+}
+
+// nodesWithoutEvidence adapts the run's results to verdict.NodesWithoutEvidence,
+// the rule pkg/localrun applies too.
+func nodesWithoutEvidence(run *burninv1alpha1.BurnInRun, p *plan) []string {
+	req := p.requiredByName()
+	ev := make([]verdict.Evidence, 0, len(run.Status.Results))
+	for _, res := range run.Status.Results {
+		ev = append(ev, verdict.Evidence{
+			// A synthetic result has no test behind it and is never required
+			// evidence; its Error has already decided the phase anyway.
+			Required: !res.IsSynthetic() && req[res.Name],
+			Passed:   res.Phase == burninv1alpha1.RunPassed,
+			Nodes:    res.Nodes,
+		})
+	}
+	return verdict.NodesWithoutEvidence(p.Targets, ev, p.MinimumEvidence)
 }
 
 // finalizeError terminates a run the operator cannot execute at all.

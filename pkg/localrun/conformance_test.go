@@ -1000,3 +1000,34 @@ func TestConformance_ANodeScopeTestNeverReceivesTheRankVariables(t *testing.T) {
 		}
 	}
 }
+
+// spec.soak is not segmented on this path, but it is refused and judged as the
+// operator does: a kind that does not sustain load is an error before anything
+// runs, and the implicit elapsedS floor fails a runner that exited early.
+func TestConformance_SoakRefusesBurstKindsAndAppliesTheElapsedFloor(t *testing.T) {
+	soak := func(kind api.TestKind) PlannedTest {
+		spec := testSpec()
+		spec.Kind = kind
+		spec.DurationSeconds = 1000
+		spec.Soak = &api.SoakSpec{SegmentSeconds: 500}
+		return PlannedTest{Name: "s", Required: true, Spec: spec}
+	}
+
+	rt := &fakeRuntime{}
+	_, err := Run(context.Background(), onePlan(soak(api.KindHostHealth), 0), rt, Hooks{})
+	if err == nil || !strings.Contains(err.Error(), "does not sustain load") {
+		t.Fatalf("host-health soak: err = %v, want a refusal", err)
+	}
+	if rt.calls != 0 {
+		t.Errorf("a refused soak ran %d container(s)", rt.calls)
+	}
+
+	short := runOne(t, onePlan(soak(api.KindCustom), 0), &fakeRuntime{steps: []Execution{exits(0, "elapsedS=10\n")}})
+	if short.Phase != api.RunFailed {
+		t.Errorf("a soak that ran 10s of 1000s: phase = %s, want Failed", short.Phase)
+	}
+	full := runOne(t, onePlan(soak(api.KindCustom), 0), &fakeRuntime{steps: []Execution{exits(0, "elapsedS=960\n")}})
+	if full.Phase != api.RunPassed {
+		t.Errorf("a soak that ran 960s of 1000s: phase = %s, want Passed", full.Phase)
+	}
+}

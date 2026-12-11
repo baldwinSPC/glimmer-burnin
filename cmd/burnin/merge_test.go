@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +175,7 @@ func TestMergeAFailingRankFailsTheCollective(t *testing.T) {
 func TestRankRecordRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	want := rankRec(1, 2, "spark-b", passed("nccl", map[string]string{"busBandwidthGBs": "40.1"}))
+	want.MinimumEvidence = 2
 	if err := writeJSON(dir+"/ranks/"+rankRecordName(1), want); err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +186,9 @@ func TestRankRecordRoundTrips(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Rank != 1 || got[0].Node != "spark-b" || got[0].NRanks != 2 {
 		t.Fatalf("round-trip lost something: %+v", got)
+	}
+	if got[0].MinimumEvidence != 2 {
+		t.Errorf("minimumEvidence did not survive: %d", got[0].MinimumEvidence)
 	}
 	if got[0].Results[0].Metrics["busBandwidthGBs"] != "40.1" {
 		t.Errorf("metrics did not survive: %+v", got[0].Results)
@@ -359,5 +364,138 @@ func TestMergeDropsOneRanksOwnJudgement(t *testing.T) {
 	}
 	if len(rep.Results[0].NotEvaluated) != 0 {
 		t.Errorf("rank 0's notEvaluated survived: %+v", rep.Results[0].NotEvaluated)
+	}
+}
+
+// A bare-metal Group run must be able to fail on bandwidth. Every rank exits 0
+// and the merged metric is below the floor, so only the gate can fail it.
+func TestMergeAppliesTheRecordedThresholdsToTheMergedMetrics(t *testing.T) {
+	gate := map[string][]api.Threshold{"nccl": {{
+		Metric: "busBandwidthGBs", Comparison: api.GTE, Value: "90",
+	}}}
+	for _, tc := range []struct {
+		name  string
+		bw    string
+		phase api.RunPhase
+	}{
+		{"below the floor fails", "40.1", api.RunFailed},
+		{"above the floor passes", "97.2", api.RunPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r0 := rankRec(0, 2, "a", passed("nccl", map[string]string{"busBandwidthGBs": tc.bw}))
+			r1 := rankRec(1, 2, "b", passed("nccl", map[string]string{"busBandwidthGBs": tc.bw}))
+			r0.Thresholds, r1.Thresholds = gate, gate
+			rep, _, err := mergeRanks([]rankRecord{r0, r1}, 2)
+			if err != nil {
+				t.Fatalf("mergeRanks: %v", err)
+			}
+			res := rep.Results[0]
+			if res.Phase != tc.phase {
+				t.Fatalf("phase = %s, want %s (message %q)", res.Phase, tc.phase, res.Message)
+			}
+			if tc.phase == api.RunFailed && (len(res.Violations) != 1 || res.Violations[0].Metric != "busBandwidthGBs") {
+				t.Errorf("violations = %+v", res.Violations)
+			}
+			if tc.phase == api.RunPassed && len(res.Applied) != 1 {
+				t.Errorf("applied = %+v", res.Applied)
+			}
+			if rep.Phase != tc.phase {
+				t.Errorf("report phase = %s, want %s", rep.Phase, tc.phase)
+			}
+		})
+	}
+}
+
+// A gated metric no rank reported fails closed, same as in a single-node run.
+func TestMergeFailsClosedOnAGatedMetricNoRankReported(t *testing.T) {
+	gate := map[string][]api.Threshold{"nccl": {{
+		Metric: "busBandwidthGBs", Comparison: api.GTE, Value: "90",
+	}}}
+	r0 := rankRec(0, 2, "a", passed("nccl", map[string]string{"other": "1"}))
+	r1 := rankRec(1, 2, "b", passed("nccl", map[string]string{"other": "1"}))
+	r0.Thresholds = gate
+	rep, _, err := mergeRanks([]rankRecord{r0, r1}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Results[0].Phase != api.RunFailed {
+		t.Errorf("phase = %s, want Failed", rep.Results[0].Phase)
+	}
+}
+
+func TestCollectiveIDOfRefusesMixedIDs(t *testing.T) {
+	a, b := rankRec(0, 2, "a"), rankRec(1, 2, "b")
+	a.CollectiveID, b.CollectiveID = "c1", "c2"
+	if _, err := collectiveIDOf([]rankRecord{a, b}); err == nil {
+		t.Fatal("records from different collectives merged")
+	}
+	b.CollectiveID = ""
+	if _, err := collectiveIDOf([]rankRecord{a, b}); err == nil {
+		t.Fatal("a record with no id merged with one that has an id")
+	}
+	b.CollectiveID = "c1"
+	if id, err := collectiveIDOf([]rankRecord{a, b}); err != nil || id != "c1" {
+		t.Fatalf("id = %q, err = %v", id, err)
+	}
+	a.CollectiveID, b.CollectiveID = "", ""
+	if id, err := collectiveIDOf([]rankRecord{a, b}); err != nil || id != "" {
+		t.Fatalf("legacy records: id = %q, err = %v", id, err)
+	}
+}
+
+func TestCollectiveIdentityIsDerivedFromTheID(t *testing.T) {
+	one, _ := NewCollectiveIdentity("n", nil, "c1")
+	again, _ := NewCollectiveIdentity("n", nil, "c1")
+	other, _ := NewCollectiveIdentity("n", nil, "c2")
+	if one.run.UID != again.run.UID {
+		t.Errorf("same collective, different run UIDs: %s vs %s", one.run.UID, again.run.UID)
+	}
+	if one.run.UID == other.run.UID {
+		t.Error("different collectives share a run UID")
+	}
+}
+
+func writeSealedRank(t *testing.T, rank int, tamper bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	rec := rankRec(rank, 2, "n")
+	if err := writeJSON(filepath.Join(dir, "ranks", rankRecordName(rank)), rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := sealDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if tamper {
+		p := filepath.Join(dir, "ranks", rankRecordName(rank))
+		b, _ := os.ReadFile(p)
+		if err := os.WriteFile(p, append(b, ' '), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestMergeVerifiesEachRanksSeal(t *testing.T) {
+	good := writeSealedRank(t, 0, false)
+	if err := verifyRankDirs([]string{good}); err != nil {
+		t.Fatalf("a sealed directory was refused: %v", err)
+	}
+	if err := verifyRankDirs([]string{good, writeSealedRank(t, 1, true)}); err == nil {
+		t.Error("a directory edited after sealing was accepted")
+	}
+	unsealed := t.TempDir()
+	if err := writeJSON(filepath.Join(unsealed, "ranks", "rank-01.json"), rankRec(1, 2, "n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRankDirs([]string{unsealed}); err == nil {
+		t.Error("an unsealed directory was accepted")
+	}
+}
+
+func TestRunMergeRefusesATamperedRankUnlessUnsealedIsAllowed(t *testing.T) {
+	d0, d1 := writeSealedRank(t, 0, false), writeSealedRank(t, 1, true)
+	err := runMerge([]string{"--results-dir", d0, "--results-dir", d1, "--out", t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "seal") {
+		t.Fatalf("err = %v, want a seal refusal", err)
 	}
 }

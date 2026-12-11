@@ -171,8 +171,9 @@ suffix-bearing name must never hold a non-float, and a dimension in
    `Max` for a ceiling (`gpuTempC`, `powerDrawW`), `Sum` for a windowed counter
    (`miscompares`, `xidEvents`). A `Last` metric is the class where
    `Aggregation` says nothing about direction, and there the shared header
-   carries an explicit ALLOWLIST: lifetime counters (`eccErrors`,
-   `remappedRows`) sum across devices; wall-clock metrics (`elapsedS`,
+   carries an explicit ALLOWLIST: lifetime counters (`remappedRows`) sum
+   across devices (the soak family's `eccErrors` is a per-window delta and
+   `Sum` in both dimensions, so it needs no allowlist); wall-clock metrics (`elapsedS`,
    `warmupS`, `durationRequestedS`, `deviceWindowS`) describe the pod or the
    window and are NOT folded — emitted once; identity labels (`gpuName`,
    `computeCap`, `pciBusId`, `driverVersion`) keep today's meaning, the FIRST
@@ -182,15 +183,20 @@ suffix-bearing name must never hold a non-float, and a dimension in
    sequential; and classifying the ~10 unclassified floors this touches would
    silently change what a GROUP run certifies, in a PR about devices. This
    note touches no `Combination`.)
-2. **Attribution is explicit, not overloaded.** `worstDeviceIndex` (Evidence,
-   `Last`) and `worstDevicePciBusId` (label, Evidence) name the device behind
-   the gated figure of THIS window. Under `Last` across a segmented soak, and
-   equally across an error-retry that re-runs a window, they name the LAST
-   window's worst device, not the device behind a multi-window aggregate — the
-   descriptions say so, and **no ArgMin aggregation class is added to fix
-   that**; refuse the request if it comes. `per-device.json` is the only sound
-   attribution across windows. There is no `bestDevice…` name: the spread
-   carries the same information and the artifact carries the table. (Refused:
+2. **Attribution is explicit, not overloaded.** `worstDeviceIndex` (Evidence)
+   and `worstDevicePciBusId` (label, Evidence) name the device behind the
+   kind's attributed figure — the `primaryKey` its runner passes to
+   `devices::fold`, declared per kind by `contract.AttributionSubject` and
+   checked against every runner's fold call by
+   `runners/aggregation_test.go`. They aggregate `Attribution` (#752): across a
+   segmented soak they travel, as a set, with the window whose reading of that
+   figure the aggregate kept, so a soak whose slowest window was the third names
+   the third window's slowest device. They used to be `Last`, which named the
+   last window's device beside a minimum some other window set — a slot that
+   was never the worst. An error-retry re-runs a window and its reading is the
+   window's. `per-device.json` remains the full table. There is no
+   `bestDevice…` name: the spread carries the same information and the
+   artifact carries the table. (Refused:
    a `<metric>Max<Unit>` infix. It collides with `maxSmClockPct` and
    `peakFmaThroughputTflops`, which mean best WINDOW, and a device extremum
    made to look like a window extremum is exactly the "two differently-obtained
@@ -214,7 +220,9 @@ suffix-bearing name must never hold a non-float, and a dimension in
    break.) The spread names are exported as `contract.SpreadMetrics`, and a
    registry test asserts every member is registered, `Acceptance`, `Max` and
    `Pct`, so the set and the registry cannot drift.
-4. **`deviceCount`** — dimensionless counter, `Last`, **`Acceptance`** — is
+4. **`deviceCount`** — dimensionless counter, `Min` across windows (#752: a
+   device missing from any segment is a device the soak did not burn in),
+   **`Acceptance`** — is
    how many devices the runner MEASURED. A fleet gates `deviceCount Equal 8`,
    so a pod handed one of eight FAILS instead of certifying one card. Under
    MIG it counts INSTANCES, not parts (56 on an 8-GPU node sliced `1g.5gb`),
