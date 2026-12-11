@@ -56,6 +56,19 @@ func TestEveryDefaultIsPinnedAndNamedByConvention(t *testing.T) {
 	}
 }
 
+// TestNoDefaultIsAnUnverifiedTag — publish-runner.yml's unverified mode
+// publishes <version>-unverified tags of images nobody has run on hardware. They
+// exist for a site to opt into with spec.runner.image. A default is a
+// hardware-verification claim, so no default may ever point at one.
+func TestNoDefaultIsAnUnverifiedTag(t *testing.T) {
+	for kind, img := range All() {
+		if strings.Contains(img, "unverified") {
+			t.Errorf("%s: default %q is an unverified-on-hardware tag. Defaults are pinned only to "+
+				"hardware-verified images; publish a verified tag and pin that instead.", kind, img)
+		}
+	}
+}
+
 // TestAllReturnsACopy — a mutable package-level map shared by two dispatchers is
 // a way for one of them to change what the other runs.
 func TestAllReturnsACopy(t *testing.T) {

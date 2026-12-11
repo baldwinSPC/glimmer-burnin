@@ -120,6 +120,14 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
+**Some runner images are also published unverified**, as
+`<runner>:<version>-unverified`, annotated
+`ai.glimmer.burnin.hardware-verification=unverified-on-hardware`: signed and
+attested like every other image, but never run on real hardware by this
+project. No default ever points at one. Use one only by naming it in
+`spec.runner.image`; [`docs/verifying-images.md`](docs/verifying-images.md#unverified-images)
+lists which runners are verified, which are not, and how to opt in.
+
 | Kind | Scope | What it gates | Built on |
 |------|-------|---------------|----------|
 | `compute-smoke` | Node | Arch-correct FP4 block-scaled GEMM against a host reference; `nonfiniteCount` | NVIDIA CUTLASS (BSD-3, header-only) |
@@ -206,7 +214,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
-| [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled |
+| [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled, and which images are published unverified |
 | [`docs/dev/invariants.md`](docs/dev/invariants.md) | **the design rationale** — the rules and the failures each prevents |
 | [`docs/dev/new-testkind-playbook.md`](docs/dev/new-testkind-playbook.md) | adding a TestKind, step by step, with the guard for each |
 
