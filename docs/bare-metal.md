@@ -26,7 +26,26 @@ through a symlink, nothing present that the run did not write. A run
 interrupted before it finished filing has no `SHA256SUMS`, and `verify` says
 the directory is unsealed rather than trusting it. This proves the evidence is
 intact, not who produced it; anyone able to edit a file can rewrite the sums
-too, which is what signing (#175) is for.
+too.
+
+**A sealed result can be signed.** `burnin attest sign --key KEY.pem DIR`
+writes `DIR/ATTESTATION.dsse.json`: a [DSSE][dsse] envelope holding an
+[in-toto Statement v1][intoto] whose subject is the digest of `SHA256SUMS`
+(and so, transitively, of every file the run wrote) and whose predicate
+(`https://github.com/baldwinSPC/glimmer-burnin/attestation/burnin/v1`) carries
+the run, the reason and phase of its terminal envelope, the baseline flag, the
+nodes, the hardware fingerprint and the producer. `burnin attest verify --key
+PUB.pem DIR` checks the signature, re-runs `burnin verify`, compares the
+digest, and re-derives the predicate from the directory, refusing one that
+disagrees. A single envelope file is signed the same way, over its exact
+bytes, into `FILE.dsse.json`. Keys are Ed25519 PEM (`burnin attest keygen
+--out PREFIX`, or `openssl genpkey -algorithm ed25519`). The attestation is
+not listed in `SHA256SUMS`, which it signs; a directory resealed after signing
+fails `attest verify`, which is the point. Keyless (Sigstore) or KMS signing,
+operator-side signing and signed webhook deliveries are not here yet (#703).
+
+[dsse]: https://github.com/secure-systems-lab/dsse
+[intoto]: https://github.com/in-toto/attestation
 
 **A sealed result can be sanitised for sharing.** `burnin sanitize
 --results-dir IN --out OUT` writes a copy for an RMA desk, a vendor or another

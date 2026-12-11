@@ -259,6 +259,11 @@ pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+pkg/attest/          DSSE envelope + in-toto Statement v1 over a sealed
+                     results directory (its SHA256SUMS) or one envelope's
+                     bytes; Ed25519 PEM keys; standard library only. The
+                     predicate is DERIVED from the subject and re-derived on
+                     verify. NO Kubernetes dependency (hack/invariants).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):

@@ -72,6 +72,10 @@ var kubernetesFree = []string{
 	// baseline without linking the operator (#536).
 	"pkg/stats",
 	"pkg/compare",
+	// Kubernetes-free because whoever checks a signed result — a consumer
+	// gating admission, an auditor with a results directory — should not link
+	// a cluster client to verify a signature (#703).
+	"pkg/attest",
 }
 
 // kubernetesCoupled are the packages that DO cost a consumer Kubernetes, each
