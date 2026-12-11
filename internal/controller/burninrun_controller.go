@@ -287,6 +287,12 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
+	// A rack-synchronised power step needs a declared budget; see rackpulse.go.
+	if refusal, transient := r.refuseUnbudgetedRackPulse(ctx, run, p); transient != nil {
+		return ctrl.Result{}, transient
+	} else if refusal != nil {
+		return r.finalizeError(ctx, run, p.Sinks, refusal)
+	}
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}

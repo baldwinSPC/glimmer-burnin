@@ -292,6 +292,11 @@ func validateGroupTopology(t plannedTest, targets []string, nodeCap int) error {
 // the operator, and the operator and its default images ship together.
 var groupCapableKinds = map[burninv1alpha1.TestKind]bool{
 	burninv1alpha1.KindNCCL: true,
+	// Pulse mode's start barrier (runners/power-swing/rack_barrier.h) reads
+	// BURNIN_RANK, BURNIN_NRANKS and BURNIN_ROOT_HOST. power-swing has no
+	// published default image yet, so today this only stops the plan-time
+	// refusal from naming the wrong fix; rackpulse.go is what gates the run.
+	burninv1alpha1.KindPowerSwing: true,
 }
 
 // firstDuplicate returns the first node name that appears twice, or "".

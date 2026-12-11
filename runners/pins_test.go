@@ -1020,7 +1020,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 	// the kind, and every vendor's image for a group-capable kind has to speak
 	// the rendezvous for that gate to be honest — so a variant directory is held
 	// to exactly the same requirement as the base one.
-	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true}
+	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true, burninv1alpha1.KindPowerSwing: true}
 
 	// BURNIN_ROOT_HOST is the discriminator, and picking the right one mattered:
 	// a first attempt keyed on BURNIN_RANK/BURNIN_NRANKS and failed, because
