@@ -23,6 +23,9 @@ type EstimateInput struct {
 	Tests []Test
 	// Targets is how many nodes the run is aimed at.
 	Targets int
+	// TargetNames optionally names them, in order, for the timeline. When
+	// shorter than Targets the rest are called node-<n>.
+	TargetNames []string
 	// MaxConcurrentNodes is the run's concurrency cap. Below 1 reads as the
 	// default of 1, which is what the operator does.
 	MaxConcurrentNodes int
@@ -32,6 +35,14 @@ type EstimateInput struct {
 	// NodePowerWatts is an optional average per-node draw under load. Zero
 	// omits the energy figures.
 	NodePowerWatts float64
+}
+
+// Wave is one round of one test: when it starts and ends (best case, from the
+// start of the run) and which nodes it holds.
+type Wave struct {
+	Start time.Duration
+	End   time.Duration
+	Nodes []string
 }
 
 // TestEstimate is one expanded test's share of the total.
@@ -52,6 +63,9 @@ type TestEstimate struct {
 	Wall      time.Duration
 	WorstWall time.Duration
 	NodeHours float64
+	// Timeline is one entry per wave, in order. It is as long as Waves, which
+	// can be hundreds; callers that persist an estimate should not keep it.
+	Timeline []Wave
 }
 
 // Estimate is the result. Wall is the best case (no retries); Worst spends the
@@ -102,6 +116,14 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 	out := Estimate{Targets: in.Targets, Cap: cap}
 	var wall, worst float64 // seconds
 	var nodeSecs, worstNodeSecs float64
+	names := make([]string, in.Targets)
+	for i := range names {
+		if i < len(in.TargetNames) {
+			names[i] = in.TargetNames[i]
+		} else {
+			names[i] = fmt.Sprintf("node-%d", i+1)
+		}
+	}
 
 	for _, t := range in.Tests {
 		te := TestEstimate{Name: t.Name, Scope: t.Spec.Scope, ExecutionsPerNode: 1}
@@ -139,6 +161,25 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 
 		per := float64(d) * float64(te.ExecutionsPerNode)
 		perWorst := float64(d) * float64(te.ExecutionsPerNode+in.RetryOnErrorLimit)
+		// Nodes per wave: cap for Node scope, 2*(cap/2) for Pair, everyone for Group.
+		width := cap
+		switch t.Spec.Scope {
+		case api.ScopePair:
+			width = 2 * (cap / 2)
+		case api.ScopeGroup:
+			width = in.Targets
+		}
+		for w := 0; w < te.Waves; w++ {
+			lo, hi := w*width, (w+1)*width
+			if hi > in.Targets {
+				hi = in.Targets
+			}
+			te.Timeline = append(te.Timeline, Wave{
+				Start: secs(wall + per*float64(w)),
+				End:   secs(wall + per*float64(w+1)),
+				Nodes: append([]string(nil), names[lo:hi]...),
+			})
+		}
 		te.Wall = secs(per * float64(te.Waves))
 		te.WorstWall = secs(perWorst * float64(te.Waves))
 		te.NodeHours = per * float64(in.Targets) / 3600

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
@@ -24,6 +25,7 @@ FLAGS
   --nodes                 how many target nodes the run would cover (required)
   --max-concurrent-nodes  the run's cap (default 1, as the operator defaults it)
   --retry-on-error        retry budget per test; widens the "worst" column only
+  --waves                 also print the per-wave timeline (which nodes, when)
   --node-watts            average per-node draw under load, for an energy figure
 
 The arithmetic is docs/soaks.md's, per test: ceil(nodes / cap) waves of
@@ -36,6 +38,7 @@ func runEstimate(args []string, out io.Writer) error {
 	var profile string
 	var nodes, cap, retries int
 	var watts float64
+	var waves bool
 	fs := flag.NewFlagSet("plan estimate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, estimateUsage) }
@@ -46,6 +49,7 @@ func runEstimate(args []string, out io.Writer) error {
 	fs.IntVar(&cap, "max-concurrent-nodes", 1, "concurrency cap")
 	fs.IntVar(&retries, "retry-on-error", 0, "retry budget per test")
 	fs.Float64Var(&watts, "node-watts", 0, "average per-node watts under load")
+	fs.BoolVar(&waves, "waves", false, "also print which nodes run in each wave")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -80,6 +84,9 @@ func runEstimate(args []string, out io.Writer) error {
 		return exitWith(exitError, err)
 	}
 	printEstimate(out, p.Name, e, retries > 0, watts > 0)
+	if waves {
+		printWaves(out, e)
+	}
 	return nil
 }
 
@@ -119,4 +126,13 @@ func human(d time.Duration) string {
 		return fmt.Sprintf("%.1f d", d.Hours()/24)
 	}
 	return d.String()
+}
+
+func printWaves(w io.Writer, e plan.Estimate) {
+	for _, t := range e.Tests {
+		fmt.Fprintf(w, "\n%s\n", t.Name)
+		for i, wv := range t.Timeline {
+			fmt.Fprintf(w, "  wave %-3d %10s -> %-10s %s\n", i+1, human(wv.Start), human(wv.End), strings.Join(wv.Nodes, ","))
+		}
+	}
 }

@@ -122,3 +122,22 @@ func TestEstimateRefusesNonsense(t *testing.T) {
 		t.Error("no tests")
 	}
 }
+
+func TestTimelineSaysWhichNodesRunWhen(t *testing.T) {
+	e, err := EstimateRun(EstimateInput{
+		Tests:   []Test{soak("a", 2), soak("b", 1)},
+		Targets: 5, TargetNames: []string{"n1", "n2", "n3", "n4"}, MaxConcurrentNodes: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := e.Tests[0].Timeline
+	if len(a) != 3 || strings.Join(a[0].Nodes, ",") != "n1,n2" || strings.Join(a[2].Nodes, ",") != "node-5" ||
+		a[1].Start != 2*time.Hour || a[2].End != 6*time.Hour {
+		t.Errorf("test a timeline: %+v", a)
+	}
+	// The second test starts when the first ends.
+	if b := e.Tests[1].Timeline; b[0].Start != 6*time.Hour || b[2].End != 9*time.Hour {
+		t.Errorf("test b timeline: %+v", b)
+	}
+}
