@@ -651,7 +651,7 @@ func TestRun_ThresholdFailureFailsTheRun(t *testing.T) {
 // why, all the way out to the delivered envelope.
 func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	eccIfMeasurable := burninv1alpha1.Threshold{
-		Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0",
+		Metric: "eccUncorrectedLifetime", Comparison: burninv1alpha1.EQ, Value: "0",
 		Applicability: burninv1alpha1.RequiredIfMeasurable,
 	}
 	h := newHarness(t,
@@ -680,7 +680,7 @@ func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	}
 
 	// The gate that did not run has to be visible, by name and with its reason.
-	for _, want := range []string{"not evaluated", "eccErrors", "unmeasurable on this hardware"} {
+	for _, want := range []string{"not evaluated", "eccUncorrectedLifetime", "unmeasurable on this hardware"} {
 		if !strings.Contains(res.Message, want) {
 			t.Errorf("result message %q does not mention %q; an un-evaluated gate that shows up nowhere reads as a satisfied one",
 				res.Message, want)
@@ -691,8 +691,8 @@ func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	if res.Metrics["xidEvents"] != "0" {
 		t.Errorf("metrics = %v, want the measured counters recorded", res.Metrics)
 	}
-	if v, ok := res.Metrics["eccErrors"]; ok {
-		t.Errorf("eccErrors = %q was recorded as a metric; the runner declared it unmeasurable", v)
+	if v, ok := res.Metrics["eccUncorrectedLifetime"]; ok {
+		t.Errorf("eccUncorrectedLifetime = %q was recorded as a metric; the runner declared it unmeasurable", v)
 	}
 
 	// And it reaches the consumer, which is the only place acceptance is
@@ -714,7 +714,7 @@ func TestRun_UnmeasurableUnderRequiredFailsTheTest(t *testing.T) {
 		gb10Node("spark-a"),
 		healthTest("host-fault-counters",
 			// No applicability set at all: Required is the default.
-			burninv1alpha1.Threshold{Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0"},
+			burninv1alpha1.Threshold{Metric: "eccUncorrectedLifetime", Comparison: burninv1alpha1.EQ, Value: "0"},
 		),
 		profile("acceptance", nil, false, testRef("host-fault-counters")),
 		newRun("run1", "acceptance", "spark-a"),
@@ -729,7 +729,7 @@ func TestRun_UnmeasurableUnderRequiredFailsTheTest(t *testing.T) {
 		t.Fatalf("phase = %q, want Failed — a Required gate on an unmeasurable metric must fail closed", run.Status.Phase)
 	}
 	msg := run.Status.Results[0].Message
-	if !strings.Contains(msg, "eccErrors") || !strings.Contains(msg, "unmeasurable") {
+	if !strings.Contains(msg, "eccUncorrectedLifetime") || !strings.Contains(msg, "unmeasurable") {
 		t.Errorf("message = %q, want it to name the metric and say the hardware cannot measure it", msg)
 	}
 	if strings.Contains(msg, "not evaluated") {

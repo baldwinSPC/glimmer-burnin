@@ -330,8 +330,8 @@ Two consequences a runner author should know:
 Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`)
 saying how the number combines when a test runs in segments. Nothing consumes it
 yet. The distinction that bites is lifetime versus windowed: `xidEvents` is
-differenced over the window and sums, while `eccErrors` and `remappedRows` are
-NVML aggregates since reset and take `Last` — summing those would report a node
+differenced over the window and sums, while `eccUncorrectedLifetime` and
+`remappedRows` are NVML aggregates since reset and take `Last` — summing those would report a node
 with four remapped rows as having twelve after a three-segment soak.
 
 ---

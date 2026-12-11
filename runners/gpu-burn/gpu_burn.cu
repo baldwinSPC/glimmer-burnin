@@ -67,8 +67,8 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"throttle_events", devices::Fold::Sum},
     {"errors", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
-    // ecc_errors is Last across windows in the registry (an NVML lifetime
-    // total) but Sum across DEVICES, per device_fold.h's Last allowlist.
+    // ecc_errors is a per-window delta: Sum across devices and across windows
+    // — see thermal_soak.cu's identical comment.
     {"ecc_errors", devices::Fold::Sum},
 };
 

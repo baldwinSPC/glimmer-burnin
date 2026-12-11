@@ -102,15 +102,15 @@ the block.
       "startedAt": "2026-08-08T04:07:35Z",
       "finishedAt": "2026-08-08T04:08:02Z",
       "metrics": { "xidEvents": "0", "pcieReplayErrors": "0" },
-      "message": "ECC is not exposed by NVML on this part [not evaluated: eccErrors is unmeasurable on this hardware]",
+      "message": "ECC is not exposed by NVML on this part [not evaluated: eccUncorrectedLifetime is unmeasurable on this hardware]",
       "notEvaluated": [
-        { "metric": "eccErrors", "reason": "unmeasurable on this hardware" }
+        { "metric": "eccUncorrectedLifetime", "reason": "unmeasurable on this hardware" }
       ],
       "applied": [
         { "index": 0, "metric": "xidEvents", "comparison": "Equal", "value": "0" },
         { "index": 1, "metric": "pcieReplayErrors", "comparison": "Equal", "value": "0" }
       ],
-      "unmeasurable": ["eccErrors"]
+      "unmeasurable": ["eccUncorrectedLifetime"]
     },
     {
       "name": "dcgm-diagnostics",
@@ -152,7 +152,7 @@ What is worth reading closely:
   only the first violation and is frozen at that behaviour; `violations` is the
   complete list. A test that missed three different gates delivers one sentence
   about the first. Never parse `message`.
-- **`host-fault-counters` passed with a gate that never ran.** `eccErrors` is in
+- **`host-fault-counters` passed with a gate that never ran.** `eccUncorrectedLifetime` is in
   `unmeasurable` because the runner positively declared it cannot measure ECC on
   this part, so the profile's `RequiredIfMeasurable` gate on it appears in
   `notEvaluated` instead of being applied. That is *not* the same as a passing

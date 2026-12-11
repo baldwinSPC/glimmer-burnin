@@ -601,16 +601,16 @@ HOST_HEALTH_OK
 			wantVerdict: VerdictPass,
 			wantMessage: "HOST_HEALTH_OK",
 			wantMetrics: map[string]string{
-				"nodeReady":         "true",
-				"gpuCount":          "1",
-				"driverVersion":     "580.82.09",
-				"xidEvents":         "0",
-				"remappedRows":      "0",
-				"pcieReplayErrors":  "0",
-				"nicLinkDownEvents": "0",
-				"eccErrors":         "0",
-				"gpuTempC":          "41",
-				"powerDrawW":        "38.2",
+				"nodeReady":              "true",
+				"gpuCount":               "1",
+				"driverVersion":          "580.82.09",
+				"xidEvents":              "0",
+				"remappedRows":           "0",
+				"pcieReplayErrors":       "0",
+				"nicLinkDownEvents":      "0",
+				"eccUncorrectedLifetime": "0",
+				"gpuTempC":               "41",
+				"powerDrawW":             "38.2",
 			},
 		},
 		{
@@ -991,7 +991,7 @@ func TestParse_AllKindsProduceContractValidNames(t *testing.T) {
 func TestParse_UnmeasurableSentinelIsDeclaredNotMeasured(t *testing.T) {
 	got := Parse("host-health", "xid_count=0\necc_errors=n/a\nrows_remapped=n/a\nHOST_HEALTH_OK\n", 0)
 
-	for _, name := range []string{"eccErrors", "remappedRows"} {
+	for _, name := range []string{"eccUncorrectedLifetime", "remappedRows"} {
 		if !got.IsUnmeasurable(name) {
 			t.Errorf("%s was not recorded as unmeasurable: %v", name, got.Unmeasurable)
 		}
@@ -1018,7 +1018,7 @@ func TestParse_UnmeasurableSentinelIsDeclaredNotMeasured(t *testing.T) {
 func TestParse_UnmeasurableSentinelIsCaseInsensitive(t *testing.T) {
 	for _, spelling := range []string{"n/a", "N/A", "N/a", " n/a "} {
 		got := Parse("host-health", "ecc_errors="+spelling, 0)
-		if !got.IsUnmeasurable("eccErrors") {
+		if !got.IsUnmeasurable("eccUncorrectedLifetime") {
 			t.Errorf("%q was not recognised as the sentinel", spelling)
 		}
 	}
@@ -1029,11 +1029,11 @@ func TestParse_UnmeasurableSentinelIsCaseInsensitive(t *testing.T) {
 func TestParse_OnlyTheExactSentinelDeclaresUnmeasurable(t *testing.T) {
 	for _, value := range []string{"unknown", "none", "null", "NA", "-", "0"} {
 		got := Parse("host-health", "ecc_errors="+value, 0)
-		if got.IsUnmeasurable("eccErrors") {
+		if got.IsUnmeasurable("eccUncorrectedLifetime") {
 			t.Errorf("%q was treated as a declaration of unmeasurability", value)
 		}
-		if got.Metrics["eccErrors"] != value {
-			t.Errorf("eccErrors = %q, want the value kept as reported", got.Metrics["eccErrors"])
+		if got.Metrics["eccUncorrectedLifetime"] != value {
+			t.Errorf("eccUncorrectedLifetime = %q, want the value kept as reported", got.Metrics["eccUncorrectedLifetime"])
 		}
 	}
 }
@@ -1043,18 +1043,18 @@ func TestParse_OnlyTheExactSentinelDeclaresUnmeasurable(t *testing.T) {
 // has measured it, and one that declares after reporting has retracted it.
 func TestParse_UnmeasurableIsLastOccurrenceWins(t *testing.T) {
 	declaredThenMeasured := Parse("host-health", "ecc_errors=n/a\necc_errors=2", 0)
-	if declaredThenMeasured.IsUnmeasurable("eccErrors") {
+	if declaredThenMeasured.IsUnmeasurable("eccUncorrectedLifetime") {
 		t.Error("a later real reading did not retract the sentinel")
 	}
-	if declaredThenMeasured.Metrics["eccErrors"] != "2" {
-		t.Errorf("eccErrors = %q, want 2", declaredThenMeasured.Metrics["eccErrors"])
+	if declaredThenMeasured.Metrics["eccUncorrectedLifetime"] != "2" {
+		t.Errorf("eccUncorrectedLifetime = %q, want 2", declaredThenMeasured.Metrics["eccUncorrectedLifetime"])
 	}
 
 	measuredThenDeclared := Parse("host-health", "ecc_errors=2\necc_errors=n/a", 0)
-	if !measuredThenDeclared.IsUnmeasurable("eccErrors") {
+	if !measuredThenDeclared.IsUnmeasurable("eccUncorrectedLifetime") {
 		t.Error("a later sentinel did not retract the reading")
 	}
-	if _, stored := measuredThenDeclared.Metrics["eccErrors"]; stored {
+	if _, stored := measuredThenDeclared.Metrics["eccUncorrectedLifetime"]; stored {
 		t.Error("the retracted reading was left in Metrics; the two sets must stay disjoint")
 	}
 }
@@ -1210,5 +1210,28 @@ func TestDeclaresSkipIsNotFooledByProse(t *testing.T) {
 	}
 	if !DeclaresSkip("first line\nHOST_HEALTH_SKIP: reason\nlast line") {
 		t.Error("a marker on a middle line was not found; stdout and stderr are merged, so it can be anywhere")
+	}
+}
+
+// #628: one raw key, two measurands. The soak family's ecc_errors is a delta
+// over its own load window and keeps eccErrors; host-health's is the lifetime
+// uncorrected total and must land somewhere else, or a segmented soak cannot
+// fold the name one way without folding the other wrong.
+func TestParse_ECCRawKeyMeansWhatItsKindMeasures(t *testing.T) {
+	for kind, want := range map[string]string{
+		"thermal-soak": "eccErrors",
+		"gpu-burn":     "eccErrors",
+		"power-swing":  "eccErrors",
+		"host-health":  "eccUncorrectedLifetime",
+	} {
+		got := Parse(kind, "ecc_errors=3\n", 0)
+		if got.Metrics[want] != "3" {
+			t.Errorf("%s: ecc_errors=3 parsed to %v, want %s=3", kind, got.Metrics, want)
+		}
+		if want != "eccErrors" {
+			if _, leaked := got.Metrics["eccErrors"]; leaked {
+				t.Errorf("%s still publishes eccErrors, which now means a per-window delta it does not measure", kind)
+			}
+		}
 	}
 }

@@ -74,11 +74,11 @@ func TestEmittedMetricNamesObeyTheContract(t *testing.T) {
 	// The five counters the host-health TestKind is defined by must reach the
 	// operator under their registered names.
 	wantCanonical := map[string]string{
-		"xidEvents":         "1",
-		"eccErrors":         "2",
-		"remappedRows":      "0",
-		"pcieReplayErrors":  "0",
-		"nicLinkDownEvents": "0",
+		"xidEvents":              "1",
+		"eccUncorrectedLifetime": "2",
+		"remappedRows":           "0",
+		"pcieReplayErrors":       "0",
+		"nicLinkDownEvents":      "0",
 	}
 	for name, want := range wantCanonical {
 		got, ok := res.Metrics[name]
@@ -130,7 +130,7 @@ func TestUnmeasurableCountersReachTheParserAsDeclarations(t *testing.T) {
 	if res.Verdict != runner.VerdictPass {
 		t.Fatalf("verdict = %q, want Pass for a healthy Spark:\n%s", res.Verdict, buf.String())
 	}
-	for _, name := range []string{"eccErrors", "remappedRows"} {
+	for _, name := range []string{"eccUncorrectedLifetime", "remappedRows"} {
 		if !res.IsUnmeasurable(name) {
 			t.Errorf("%q did not reach the parser as unmeasurable: %v", name, res.Unmeasurable)
 		}

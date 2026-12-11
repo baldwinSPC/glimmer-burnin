@@ -143,17 +143,25 @@ the profile:
 
 | Rule | Meaning | Examples |
 |---|---|---|
-| `Sum` | a per-window count | `elapsedS`, `xidEvents`, `pcieReplayErrors`, `throttleEvents` |
-| `Min` | a floor: the WORST window is the verdict | `sustainedClockPct`, `busBandwidthGBs` |
+| `Sum` | a per-window count | `elapsedS`, `xidEvents`, `pcieReplayErrors`, `throttleEvents`, `eccErrors` |
+| `Min` | a floor: the WORST window is the verdict | `sustainedClockPct`, `busBandwidthGBs`, `deviceCount` |
 | `Max` | a ceiling: the peak across the whole soak | `gpuTempC`, `powerDrawW`, `p99LatencyUs` |
-| `Last` | a nameplate, or a lifetime total the runner already reports absolutely | `eccErrors`, `remappedRows`, `driverVersion` |
+| `Last` | a nameplate, or a lifetime total the runner already reports absolutely | `eccUncorrectedLifetime`, `remappedRows`, `driverVersion` |
+| `Attribution` | the device behind the kind's attributed figure, kept from the window whose reading the aggregate kept | `worstDeviceIndex`, `worstDevicePciBusId` |
 
-The `Last` row is the one that bites. `eccErrors` and `remappedRows` are NVML
-aggregates *since reset*: summing them would multiply them by the number of
-windows, and a node with four remapped rows would read as 1,152 after a
-288-segment soak. An **unregistered** metric combines `Last`, because inventing
-`Sum` semantics for somebody else's measurement would be this operator deciding
-what it means.
+The `Last` row is the one that bites. `eccUncorrectedLifetime` and
+`remappedRows` are NVML aggregates *since reset*: summing them would multiply
+them by the number of windows, and a node with four remapped rows would read as
+1,152 after a 288-segment soak. `eccErrors` is the opposite case: the soak
+family differences the ECC counters across each window, so it sums, and an error
+in the second hour reaches a gate evaluated after the seventh.
+
+An **unregistered** metric combines `Last`, because inventing `Sum` semantics
+for somebody else's measurement would be this operator deciding what it means.
+`Last` is not safe for a gate, though — it shows the gate only the final
+window — so a segmented soak that **gates** on an unregistered metric is refused
+at plan time. Register the metric with its `Aggregation`, or gate it in an
+unsegmented test.
 
 ### `abortEarly`
 

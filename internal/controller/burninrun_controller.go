@@ -1381,7 +1381,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 // attempt truncation and a controller restart mid-soak safe.
 func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
 	res.SegmentsCompleted++
-	res.AggregatedMetrics = foldMetrics(res.AggregatedMetrics, parsed.Metrics)
+	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	res.Unmeasurable = foldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, res.AggregatedMetrics)
 	// A reader mid-soak wants the accumulated numbers, not the last window's:
 	// the soak is the thing being measured, and the window is an implementation
@@ -1886,7 +1886,7 @@ func (r *BurnInRunReconciler) checkpoint(
 	// pins.
 	published := parsed.Metrics
 	if res.SegmentsRequired > 0 && len(res.AggregatedMetrics) > 0 {
-		published = foldMetrics(res.AggregatedMetrics, parsed.Metrics)
+		published = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	}
 	res.Metrics = published
 	res.LastCheckpointAt = &now

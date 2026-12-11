@@ -70,8 +70,8 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"throttle_count", devices::Fold::Sum},
     {"miscompares", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
-    // ecc_errors is Last across windows in the registry (an NVML lifetime
-    // total) but Sum across DEVICES — see thermal_soak.cu's identical comment.
+    // ecc_errors is a per-window delta: Sum across devices and across windows
+    // — see thermal_soak.cu's identical comment.
     {"ecc_errors", devices::Fold::Sum},
     // The duty-cycle evidence. swing_transitions is identical across devices
     // by construction (every device follows the same wall-clock schedule), so

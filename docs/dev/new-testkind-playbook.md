@@ -159,8 +159,8 @@ the rule that is wrong in a way nothing else catches is LIFETIME versus WINDOWED
 
 | | |
 |---|---|
-| `Sum` | a windowed count — `xidEvents`, `pcieReplayErrors` differenced over the window |
-| `Last` | a **lifetime** aggregate since reset — `eccErrors`, `remappedRows` from NVML. Summing these multiplies them by the number of windows, so a node with four remapped rows reads as twelve after a three-segment soak and is condemned for damage it does not have |
+| `Sum` | a windowed count — `xidEvents`, `pcieReplayErrors`, the soak family's `eccErrors` differenced over the window |
+| `Last` | a **lifetime** aggregate since reset — `eccUncorrectedLifetime`, `remappedRows` from NVML. A delta and a lifetime total of the same counter are two names, never one (#628). Summing these multiplies them by the number of windows, so a node with four remapped rows reads as twelve after a three-segment soak and is condemned for damage it does not have |
 | `Min` | a **floor**: the worst window describes the part. A soak holding 83% of rated clock for eleven hours and 40% for one is a part that dropped to 40% |
 | `Max` | a **ceiling**, for the same reason inverted |
 
