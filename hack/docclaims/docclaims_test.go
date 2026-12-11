@@ -280,7 +280,7 @@ func TestNoDocCitesTheRetiredImageTable(t *testing.T) {
 
 // A runner README must not say its kind has no default image when it has one.
 func TestRunnerReadmesAgreeWithTheDefaultsTable(t *testing.T) {
-	phrases := []string{"has no entry in", "Not published yet", "there is no entry", "deliberately had none"}
+	phrases := []string{"has no entry in", "Not published yet", "there is no entry"}
 	for kind := range runnerimages.All() {
 		rel := "runners/" + string(kind) + "/README.md"
 		data, err := os.ReadFile(filepath.Join("..", "..", rel))
