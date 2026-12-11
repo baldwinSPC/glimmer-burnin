@@ -468,9 +468,8 @@ struct Samples {
   double powerSum = 0.0;
   double powerMax = 0.0;
 
-  long utilN = 0;
-  double utilSum = 0.0;
-  double memUtilSum = 0.0;
+  // On-phase samples only; see soakseries::UtilTally.
+  soakseries::UtilTally util;
 
   long reasonsN = 0;
   unsigned long long reasonMask = 0;
@@ -519,7 +518,7 @@ struct SamplerState {
 };
 
 inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples *s,
-                       SamplerState *ok) {
+                       SamplerState *ok, bool loadOn = true) {
   unsigned int sm = 0;
   if (nvml.deviceGetClockInfo(dev, nvmlrt::kClockSM, &sm) != nvmlrt::kSuccess) return;
 
@@ -573,9 +572,7 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
   if (ok->util && nvml.deviceGetUtilizationRates != nullptr) {
     nvmlrt::Utilization u{0, 0};
     if (nvml.deviceGetUtilizationRates(dev, &u) == nvmlrt::kSuccess) {
-      s->utilN++;
-      s->utilSum += u.gpu;
-      s->memUtilSum += u.memory;
+      s->util.add(u.gpu, u.memory, loadOn);
     } else {
       ok->util = false;
       noteUnsupported("utilization");
@@ -1315,9 +1312,9 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
       m.powerCapEvents = first->s.powerCapEvents;
       m.reasonMask = first->s.reasonMask;
     }
-    if (first->s.utilN > 0) {
+    if (first->s.util.known()) {
       m.utilKnown = true;
-      m.meanUtilPct = first->s.mean(first->s.utilSum, first->s.utilN);
+      m.meanUtilPct = first->s.util.meanGpu();
     }
   }
 
@@ -1494,7 +1491,9 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
         // real clock dip, or fabricating a false one, exactly during the
         // event this kind exists to catch.
         const long nBefore = d->s.n;
-        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk);
+        // Utilization is judged over ON-phase samples only: an OFF-phase
+        // sample reads idle by design, not because the load failed to land.
+        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk, duty == nullptr || d->dutyOn);
         d->lastSampleAt = now;
         const bool sampleLanded = d->s.n > nBefore;
         if (sampleLanded) {
@@ -1788,9 +1787,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     m->reasonMask = ctxs.front().s.reasonMask;
     m->powerCapEvents = ctxs.front().s.powerCapEvents;
   }
-  if (!ctxs.empty() && ctxs.front().s.utilN > 0) {
+  if (!ctxs.empty() && ctxs.front().s.util.known()) {
     m->utilKnown = true;
-    m->meanUtilPct = ctxs.front().s.mean(ctxs.front().s.utilSum, ctxs.front().s.utilN);
+    m->meanUtilPct = ctxs.front().s.util.meanGpu();
   }
   if (!ctxs.empty() && ctxs.front().s.tempN > 0) {
     m->tempKnown = m->tempKnown || ctxs.front().s.tempN > 0;
@@ -1820,9 +1819,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       }
       if (d0.s.memN > 0) std::printf("memClockMHz=%.0f\n", d0.s.memSum / d0.s.memN);
       if (d0.s.powerN > 0) std::printf("mean_power_w=%.2f\n", d0.s.mean(d0.s.powerSum, d0.s.powerN));
-      if (d0.s.utilN > 0) {
-        std::printf("gpu_utilization_pct=%.2f\n", d0.s.mean(d0.s.utilSum, d0.s.utilN));
-        std::printf("mem_utilization_pct=%.2f\n", d0.s.mean(d0.s.memUtilSum, d0.s.utilN));
+      if (d0.s.util.known()) {
+        std::printf("gpu_utilization_pct=%.2f\n", d0.s.util.meanGpu());
+        std::printf("mem_utilization_pct=%.2f\n", d0.s.util.meanMem());
       }
       if (d0.s.reasonsN > 0) {
         std::printf("throttled_samples=%ld\n", d0.s.protectedSamples);
