@@ -106,6 +106,37 @@ each metric:
 `results_test.go` asserts this against the real parser, including the negative
 case that the last row must *not* win.
 
+### …and the curve, under names that carry the size (#352)
+
+The peak hides the one thing a sweep is best at finding: a link that is fine at
+256 MiB and slow at 64 KiB. So every swept size is **also** reported under its
+own name, plus the curve's shape:
+
+| Metric | Meaning |
+|---|---|
+| `busBandwidthAt<size>GBs` | bus bandwidth at that size, e.g. `busBandwidthAt64KiBGBs` |
+| `latencyAt<size>Us` | per-collective time at that size, e.g. `latencyAt8BUs` |
+| `busBandwidthPlateauGBs` | mean of the points within 10% of the best (3+ sizes only) |
+| `busBandwidthKneeBytes` | smallest size reaching half the plateau (3+ sizes only) |
+
+This is not option (a) above. Those names carried a benchmark **parameter** —
+which sizes this image happens to sweep. These carry the **size**, which means the
+same thing in every image: `busBandwidthAt64KiBGBs` is 64 KiB's number forever.
+Changing the sweep changes only which names a run emits, and a gate on a size the
+run did not sweep names an absent metric, which fails closed. `pkg/contract`
+registers them as bounded families (`<size>` is a power of two from `1B` to
+`4GiB`, spelled one way), so every one is gateable and the set is finite. A size
+from `BURNIN_NCCL_SIZES` with no family name (say 1000) stays in the log and in
+the shape, and gets no per-size metric.
+
+The sizes come from the `messageBytes` variant axis (`BURNIN_VARIANT_MESSAGEBYTES`,
+a comma-separated byte list of at most eight powers of two, at least 4 bytes) when
+a profile sets one, else from `BURNIN_NCCL_SIZES`, else the default sweep. Both
+the axis and `BURNIN_NCCL_SIZES` at once is an Error: the cell's label and its
+measurement could disagree. See `fabric-message-size-sweep` in
+`config/samples/variant-sweep.yaml`. No floor ships for any per-size metric — no
+size has a measured baseline yet (#353).
+
 ### `busBandwidthGBs == algBandwidthGBs` at two ranks, and that is correct
 
 Bus bandwidth is algorithm bandwidth scaled by `2*(n-1)/n`, the factor

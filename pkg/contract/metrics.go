@@ -190,7 +190,7 @@ const (
 // somebody else's measurement means — and getting it wrong silently, which is
 // the failure mode every rule in this file exists to prevent.
 func AggregationFor(name string) Aggregation {
-	if m, ok := registry[name]; ok {
+	if m, ok := lookup(name); ok {
 		return m.Aggregation
 	}
 	return AggLast
@@ -280,7 +280,7 @@ const (
 // how a group-wide claim comes to rest on one member, which is the whole of
 // #121.
 func CombinationFor(name string) Combination {
-	if m, ok := registry[name]; ok {
+	if m, ok := lookup(name); ok {
 		return m.Combination
 	}
 	return CombineUnclassified
@@ -342,6 +342,49 @@ var registry = map[string]Metric{
 		Name: "peakBandwidthGbps", Unit: UnitGigabitsPerSecond,
 		Description:  "best single-iteration RDMA write throughput on a link; the average (bandwidthGbps) is the figure a link is accepted on, since one good iteration does not survive a marginal cable",
 		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The shape of a message-size sweep, summarised. The per-size points are
+	// the bounded families in sweep.go; these two say where the curve flattens
+	// and what it flattens at. Emitted only when a sweep has at least three
+	// sizes — with fewer there is no curve to find a knee on, and the runner
+	// omits them rather than report a knee that is just the smallest size.
+	"bandwidthPlateauGbps": {
+		Name: "bandwidthPlateauGbps", Unit: UnitGigabitsPerSecond,
+		Description: "the flat top of an ib-write-bw message-size sweep: the mean RDMA write bandwidth of every " +
+			"swept size within 10% of the sweep's best. Steadier than the single best point, which one lucky " +
+			"size can set; emitted only for a sweep of three or more sizes",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"bandwidthKneeBytes": {
+		Name: "bandwidthKneeBytes", Unit: UnitNone,
+		Description: "the knee of an ib-write-bw message-size sweep: the SMALLEST swept size whose bandwidth " +
+			"reached half of bandwidthPlateauGbps (the half-performance message length). A link whose small " +
+			"messages degrade moves its knee to larger sizes while its plateau, and bandwidthGbps, stay " +
+			"healthy — the shape a single-size gate cannot see. Quantised to the sizes swept; gate it " +
+			"LessThanOrEqual. Emitted only for a sweep of three or more sizes",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"busBandwidthPlateauGBs": {
+		Name: "busBandwidthPlateauGBs", Unit: UnitGigabytesPerSecond,
+		Description: "the flat top of an nccl message-size sweep: the mean bus bandwidth of every swept size " +
+			"within 10% of the sweep's best (busBandwidthGBs). Emitted only for a sweep of three or more sizes",
+		Aggregation:  AggMin,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"busBandwidthKneeBytes": {
+		Name: "busBandwidthKneeBytes", Unit: UnitNone,
+		Description: "the knee of an nccl message-size sweep: the SMALLEST swept size whose bus bandwidth reached " +
+			"half of busBandwidthPlateauGBs. Moves right when small-message collectives degrade while the " +
+			"peak stays healthy. Quantised to the sizes swept; gate it LessThanOrEqual. Emitted only for a " +
+			"sweep of three or more sizes",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"busBandwidthGBs": {
@@ -1749,9 +1792,11 @@ var registry = map[string]Metric{
 	},
 }
 
-// Lookup returns the registered metric, if this is one the project owns.
+// Lookup returns the registered metric, if this is one the project owns —
+// either a name in the registry or a member of one of the bounded message-size
+// families (see sweep.go).
 func Lookup(name string) (Metric, bool) {
-	m, ok := registry[name]
+	m, ok := lookup(name)
 	return m, ok
 }
 
@@ -1773,7 +1818,7 @@ func Lookup(name string) (Metric, bool) {
 // suppression. A metric that is unsafe to threshold on is still worth
 // delivering, so nothing here filters what an envelope reports.
 func SafeToThresholdOn(name string) bool {
-	m, ok := registry[name]
+	m, ok := lookup(name)
 	if !ok {
 		return true
 	}
@@ -1793,7 +1838,7 @@ func SafeToThresholdOn(name string) bool {
 // peerReadBandwidthGBs and peerWriteBandwidthGBs carry the same
 // MayBeUnmeasurable=true without being spreads at all.
 func MayBeUnmeasurable(name string) bool {
-	m, ok := registry[name]
+	m, ok := lookup(name)
 	return ok && m.MayBeUnmeasurable
 }
 
@@ -1825,6 +1870,11 @@ func IsSpreadMetric(name string) bool {
 
 // Registered lists every registered metric name, sorted. Useful for generating
 // documentation and for a consumer to discover what it should expect.
+//
+// It lists the FIXED names only. The per-message-size families are registered
+// too — Lookup answers for every member — and are listed by Families, because
+// spelling out 33 sizes per family here would bury the names a reader is
+// looking for.
 func Registered() []string {
 	names := make([]string, 0, len(registry))
 	for n := range registry {
@@ -1872,7 +1922,7 @@ func ValidateMetricName(name string) error {
 	// If the project owns this name, the registered unit is authoritative and
 	// the caller must not have invented a variant that reads the same but means
 	// something else.
-	if m, ok := registry[name]; ok {
+	if m, ok := lookup(name); ok {
 		if got := UnitOf(name); got != m.Unit {
 			return fmt.Errorf("metric %q is registered with unit %q but its name declares %q", name, m.Unit, got)
 		}

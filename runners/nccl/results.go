@@ -47,6 +47,22 @@ import (
 // The peak is the right summary for a bandwidth gate because the small sizes in
 // the sweep are latency-bound by construction: averaging them in would produce a
 // number that is not the link's bandwidth and that moves when the sweep changes.
+//
+// ── AND THE CURVE, UNDER NAMES THAT CARRY THE SIZE ITSELF (#352) ─────────────
+//
+// The peak hides the one thing the sweep is best at finding: a link that is
+// fine at 256 MiB and slow at 64 KiB. So every swept size is ALSO reported
+// under its own name — busBandwidthAt64KiBGBs, latencyAt8BUs — plus the
+// curve's shape (busBandwidthPlateauGBs, busBandwidthKneeBytes). This is not
+// option (a) above. Those names were rejected because they would carry a
+// benchmark PARAMETER — which sizes this image happens to sweep. These carry
+// the SIZE, which means the same thing in every image: busBandwidthAt64KiBGBs
+// is 64 KiB's number forever. Changing the sweep changes only which of them a
+// run emits, and a gate on a size the run did not sweep names a metric that
+// is absent, which fails closed instead of comparing against a different
+// size. pkg/contract registers them as bounded families (powers of two, one
+// spelling each), so the set of names is finite and every one is gateable.
+// Each name is still printed exactly once, so last-occurrence-wins is safe.
 
 // busBandwidthFactor is nccl-tests' all-reduce scaling factor, 2*(n-1)/n.
 //
@@ -199,6 +215,64 @@ func parseSweep(out string) (sweep, error) {
 		return s, fmt.Errorf("nccl_pair produced no RESULT lines")
 	}
 	return s, nil
+}
+
+// sweepMetrics renders the per-size metrics and the curve's shape as ordered
+// key/value pairs. A size with no family name (BURNIN_NCCL_SIZES accepts any
+// byte count) is in the log as evidence but gets no per-size metric — there is
+// no registered name to put it under. It still counts towards the shape.
+func sweepMetrics(s sweep) [][2]string {
+	var out [][2]string
+	var shape []sweepPoint
+	for _, x := range s.Samples {
+		shape = append(shape, sweepPoint{x.Bytes, x.BusGBs})
+		tok, ok := sizeToken(x.Bytes)
+		if !ok {
+			continue
+		}
+		out = append(out,
+			[2]string{"busBandwidthAt" + tok + "GBs", strconv.FormatFloat(x.BusGBs, 'f', 2, 64)},
+			[2]string{"latencyAt" + tok + "Us", strconv.FormatFloat(x.TimeUs, 'f', 2, 64)})
+	}
+	if plateau, knee, ok := sweepShape(shape); ok {
+		out = append(out,
+			[2]string{"busBandwidthPlateauGBs", strconv.FormatFloat(plateau, 'f', 2, 64)},
+			[2]string{"busBandwidthKneeBytes", strconv.FormatInt(knee, 10)})
+	}
+	return out
+}
+
+// harnessSizes resolves the --sizes list nccl_pair is given: the messageBytes
+// variant axis when the profile set one, else BURNIN_NCCL_SIZES, else "" (the
+// harness's own default sweep). Both at once is refused — two sources for one
+// cell's sizes is a label that can disagree with its measurement.
+//
+// The axis is held to two more rules than BURNIN_NCCL_SIZES: every size must
+// have a family name (parseSweepSizes), and at least 4 bytes, because the
+// harness reduces float32 elements and rounds a 1- or 2-byte request down to
+// zero elements — a point labelled 2 B that moved nothing.
+func harnessSizes(axis, legacy string) (string, error) {
+	sizes, err := parseSweepSizes(axis)
+	if err != nil {
+		return "", err
+	}
+	legacy = strings.TrimSpace(legacy)
+	if len(sizes) == 0 {
+		return legacy, nil
+	}
+	if legacy != "" {
+		return "", fmt.Errorf("both %s and BURNIN_NCCL_SIZES are set; the sweep axis decides the message "+
+			"sizes, so drop BURNIN_NCCL_SIZES from this cell", sweepAxisEnv)
+	}
+	parts := make([]string, len(sizes))
+	for i, n := range sizes {
+		if n < 4 {
+			return "", fmt.Errorf("%s: %d bytes is smaller than one float32 element, which the harness "+
+				"reduces; the smallest size it can measure is 4", sweepAxisEnv, n)
+		}
+		parts[i] = strconv.FormatInt(n, 10)
+	}
+	return strings.Join(parts, ","), nil
 }
 
 // humanBytes formats a size for the log. The sweep is evidence a human reads, so

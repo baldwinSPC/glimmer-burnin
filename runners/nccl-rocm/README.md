@@ -180,3 +180,14 @@ Strix Halo box, one iGPU each.
   that figure as an order-of-magnitude reference, not a baseline.
 - **No published image, no registered default**; amd64-only (issue #319).
 - Licences: RCCL and rccl-tests are BSD-3-Clause; the HIP runtime is MIT.
+
+## Message-size sweep (#352)
+
+The `messageBytes` variant axis (`BURNIN_VARIANT_MESSAGEBYTES`) replaces the
+fixed geometric sweep with the listed sizes, under the same rules and refusals
+as the NVIDIA runner (powers of two from 4 B to 4 GiB, at most eight, no
+repeats, never together with `BURNIN_NCCL_SIZES`). Every timed size is printed as
+`busBandwidthAt<size>GBs` and `latencyAt<size>Us`, plus `busBandwidthPlateauGBs`
+and `busBandwidthKneeBytes` for three or more sizes, at Node, Pair and Group
+scope. The arithmetic is in `collective_bw.h` and unit-tested; the HIP wiring is
+compile-checked only by the image build and has not run on AMD hardware.

@@ -431,3 +431,37 @@ An unrecognised measurand is **refused** (exit 3), never defaulted. Guessing
 "both" would hand an author the measurement they did not ask for while applying
 the thresholds they wrote for the one they did — a latency gate on a bandwidth
 run fails every link forever and reads as a fabric verdict on healthy hardware.
+
+## Measuring a curve of message sizes
+
+One bandwidth figure at 1 MiB is the part of a link's curve most likely to look
+healthy (#352). The `messageBytes` variant axis (`BURNIN_VARIANT_MESSAGEBYTES`)
+sweeps sizes instead: one byte count, or a comma-separated list of at most
+eight, each a power of two from 1 B to 4 GiB. Every size gets its own bandwidth
+phase (the bandwidth window divided across the points, at least 5 s each) and
+its own latency phase at that size, and is reported under a name that carries
+the size:
+
+| Metric | Meaning |
+|---|---|
+| `bandwidthAt<size>Gbps` | average RDMA write bandwidth at that size, e.g. `bandwidthAt64KiBGbps` |
+| `latencyAt<size>Us` | `ib_write_lat` mean at that size |
+| `bandwidthPlateauGbps` | mean of the points within 10% of the best (3+ sizes only) |
+| `bandwidthKneeBytes` | smallest size reaching half the plateau (3+ sizes only) |
+
+On a sweep, `bandwidthGbps` (and `messageRateMpps`) are the best point's, and
+`latencyUs` and its tail are the **smallest** size's — the same choices `nccl`
+makes. The names are registered in `pkg/contract` as bounded families, so each
+point is gateable; a gate on a size the cell did not sweep fails closed.
+
+Three refusals, each an Error rather than a guess:
+
+- a size that is not a power of two in range, a repeat, or more than eight sizes;
+- the axis together with `BURNIN_MESSAGE_BYTES` (two sources for one label);
+- an `RLIMIT_MEMLOCK` too small for the **largest** swept size at one queue
+  pair. A single-size run shrinks its message to fit; a sweep gives up queue
+  pairs but never size, because a shrunk point would be reported under the size
+  it was labelled with.
+
+See `fabric-message-size-sweep` in `config/samples/variant-sweep.yaml`. No floor
+ships for any per-size metric: none has a measured baseline yet (#353).
