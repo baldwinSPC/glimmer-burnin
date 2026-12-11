@@ -378,6 +378,12 @@ var aliases = map[string]map[string]string{
 		// own load window; the per-class kmsg_*_events keys need no alias.
 		"xid_count": "xidEvents",
 	},
+	// The three below carry the shared kernel-log watch (hack/runnerlib) over
+	// their own load window; only xid_count needs an alias, the per-class
+	// kmsg_*_events keys normalise on their own.
+	"disk-io":          {"xid_count": "xidEvents"},
+	"fabric-soak":      {"xid_count": "xidEvents"},
+	"memory-retention": {"xid_count": "xidEvents"},
 }
 
 // Parse turns a runner's stdout and exit code into a Result.

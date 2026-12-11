@@ -504,41 +504,19 @@ struct Measurement {
 	bool xidDropped = false;
 	long xidCount = 0;
 	std::string xidUnavailableReason;
+	// Per-class counters and resume point from the shared table; see the NVIDIA
+	// engine's Measurement and kmsg::EvidenceLines.
+	std::string kmsgEvidence;
 };
 
-// amdFaultPatterns is what THIS engine counts as a driver-logged GPU fault on
-// AMD hardware, via kmsg::MatchesAll — every substring in one inner list must
-// appear in a kernel-log line, case-insensitively, for it to count.
-//
-// Deliberately NARROWER than runners/host-health's own amdgpu heuristic
-// (`(?i)amdgpu.*(gpu reset|ras)`), and that difference is a decision, not an
-// oversight. host-health's match feeds kernelHwErrors, which is registered
-// Evidence-only and never gates a node — so a false positive there costs
-// nothing but a human's attention. This match feeds xidEvents, which IS
-// registered Acceptance and is exactly the metric a profile is expected to
-// write `xidEvents Equal 0` against. host-health's bare "ras" substring would
-// match plenty of ordinary, non-fault amdgpu log lines that merely mention RAS
-// being present or configured, and turning that into a hardware verdict would
-// be the false-Fail this project's whole verdict philosophy exists to prevent
-// ("Fail is never retried"). "reset" and "uncorrectable" are what actually
-// distinguish a fault line from an informational one in AMD's own driver
-// vocabulary — a GPU reset is unambiguously a recovery event, and an
-// uncorrectable RAS error is unambiguously damage, whereas "RAS" alone can
-// appear in a line that is merely reporting the feature is enabled.
-//
-// NOT VERIFIED AGAINST REAL AMD HARDWARE. This project's ROCm fleet
-// (gfx1151/Strix Halo) has never produced a GPU reset or an uncorrectable RAS
-// event to capture the real message shape from; these patterns are built from
-// the AMDGPU kernel driver's own published log-message vocabulary rather than
-// a capture. See issue references in the ROCm README's "Not yet verified"
-// section.
-inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
-	static const std::vector<std::vector<std::string>> patterns = {
-	    {"amdgpu", "reset"},
-	    {"amdgpu", "uncorrectable"},
-	};
-	return patterns;
-}
+// What this engine counts as a driver-logged GPU fault on AMD hardware is the
+// shared table's amdgpu_reset and amdgpu_ras_ue rows (kmsg/kmsg_watch.h,
+// Tally::ObserveAmd) — "GPU reset" and RAS uncorrectable/fatal/poison lines,
+// narrower than host-health's evidence-only `amdgpu.*(gpu reset|ras)`
+// heuristic on purpose, because this count reaches an Acceptance gate and a
+// false positive here is a fabricated hardware verdict. NOT VERIFIED AGAINST
+// REAL AMD HARDWARE: the rows are built from the driver's published message
+// vocabulary, not a capture (see the ROCm README's "Not yet verified").
 
 // ── per-device state ────────────────────────────────────────────────────────
 
@@ -858,11 +836,13 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	m.xidDropped = xidWatch.Dropped();
 	m.xidUnavailableReason = xidWatch.Why();
 	m.xidCount = xidTally.xidCount;
+	m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 	std::printf("xid_source=%s\n", m.xidAvailable ? "kmsg" : "none");
 	const bool xidClean = m.xidAvailable && !m.xidDropped;
 	std::printf("xid_windows_watched=%d\n", xidClean ? 1 : 0);
 	if (xidClean) {
 		std::printf("xid_count=%ld\n", m.xidCount);
+		std::fputs(m.kmsgEvidence.c_str(), stdout);
 	} else if (m.xidAvailable) {
 		std::printf("xid_log_dropped=1\n");
 	} else if (!m.xidUnavailableReason.empty()) {
@@ -1040,11 +1020,12 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	}
 
 	const double finished = nowSeconds();
-	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveGeneric(line, amdFaultPatterns()); });
+	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveAmd(line); });
 	m.xidAvailable = xidWatch.Available();
 	m.xidDropped = xidWatch.Dropped();
 	m.xidUnavailableReason = xidWatch.Why();
 	m.xidCount = xidTally.xidCount;
+	m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);

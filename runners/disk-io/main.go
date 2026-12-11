@@ -105,6 +105,12 @@ func run() int {
 	metric("diskIoPath", dir)
 	logf("disk-io: %s, %d MiB in %d KiB blocks, %s free", target, sizeMB, blockKB, humanBytes(free))
 
+	// The kernel-log watch spans the whole load (write, read, random read) and
+	// is published on every exit below, so an NVMe timeout or controller reset
+	// during THIS test's window is attributed to it and nothing earlier is. The
+	// reader and pattern table are the shared ones in zz_runnerlib.go.
+	defer watchKernelLog()()
+
 	writeDeadline, deadline := passDeadlines(time.Now(), time.Duration(duration)*time.Second)
 
 	write, werr := writePass(target, totalBytes, block, writeDeadline)
@@ -271,3 +277,20 @@ func isExistErr(err error) bool {
 }
 
 func trim(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
+
+// watchKernelLog opens the shared kernel-log watch at the tail of
+// BURNIN_KMSG_PATH (default /dev/kmsg) and returns the function that drains it
+// and publishes the window's counters. When the log cannot be read the counters
+// are absent and xid_source says why, which fails a gate on them closed.
+func watchKernelLog() func() {
+	path := envOr("BURNIN_KMSG_PATH", "/dev/kmsg")
+	w, openErr := kmwStart(path, kmwOptionsFromEnv())
+	return func() {
+		var drainErr error
+		if w != nil {
+			drainErr = w.Drain()
+			defer w.Close()
+		}
+		kmwEmit(metric, path, w, openErr, drainErr)
+	}
+}

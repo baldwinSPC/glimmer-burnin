@@ -111,6 +111,13 @@
 // runner's own hard verdict must never depend on whether that grant happened to
 // be remembered. See runners/thermal-soak/README.md's "What the pod needs".
 //
+// ONE PATTERN TABLE FOR EVERY RUNNER (#762). kPatterns below is a row-for-row
+// copy of kmwPatterns in hack/runnerlib/runnerlib.go.src, which host-health and
+// the Go load runners match with; runners/kmsgtable_test.go fails when the two
+// drift, and kmsg_watch_test.cc asserts testdata/kmsg/expected.tsv against it,
+// so the same captured log yields the same counters in both languages. The
+// vendor-specific xid_count below is derived FROM that table.
+//
 // PATTERNS ARE VENDOR-SPECIFIC; THE MECHANISM IS NOT. This file supplies the
 // NVIDIA Xid pattern and code extraction, used identically by both NVIDIA soak
 // kinds. runners/thermal-soak-rocm/soak_core_rocm.h supplies its OWN,
@@ -128,6 +135,9 @@
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
+#include <map>
+#include <regex>
+#include <set>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -298,6 +308,48 @@ inline std::string ParseKmsgRecord(const std::string &rec) {
   return msg;
 }
 
+// Record is a parsed /dev/kmsg record: the text plus, when the header parsed,
+// the sequence number the next segment resumes after.
+struct Record {
+  std::string msg;
+  bool stamped = false;
+  unsigned long long seq = 0;
+};
+
+inline Record ParseKmsgRecordFull(const std::string &rec) {
+  Record r;
+  r.msg = ParseKmsgRecord(rec);
+  size_t semi = rec.find(';');
+  if (semi == std::string::npos) return r;
+  // "<prio>,<seq>,<usec>,<flags>" — the second field is the sequence number.
+  const std::string head = rec.substr(0, semi);
+  size_t c1 = head.find(',');
+  if (c1 == std::string::npos) return r;
+  size_t c2 = head.find(',', c1 + 1);
+  if (c2 == std::string::npos) return r;
+  const std::string seq = head.substr(c1 + 1, c2 - c1 - 1);
+  if (seq.empty()) return r;
+  for (char c : seq) {
+    if (!IsDigitAscii(c)) return r;
+  }
+  r.seq = std::strtoull(seq.c_str(), nullptr, 10);
+  r.stamped = true;
+  return r;
+}
+
+// VisitKmsgChunkRecords is VisitKmsgChunk with the parsed record.
+inline std::string VisitKmsgChunkRecords(const std::string &chunk, const std::function<void(const Record &)> &visit) {
+  size_t start = 0;
+  for (;;) {
+    size_t nl = chunk.find('\n', start);
+    if (nl == std::string::npos) return chunk.substr(start);
+    std::string line = chunk.substr(start, nl - start);
+    start = nl + 1;
+    if (line.empty() || line[0] == ' ' || line[0] == '\t') continue;
+    visit(ParseKmsgRecordFull(line));
+  }
+}
+
 // VisitKmsgChunk hands one read's records to visit and returns any trailing
 // partial line to prepend to the next chunk. A read of the real /dev/kmsg
 // returns exactly one record, so this usually runs once — but it must not
@@ -318,6 +370,111 @@ inline std::string VisitKmsgChunk(const std::string &chunk, const std::function<
   }
 }
 
+// ── the shared pattern table ────────────────────────────────────────────────
+
+// One row of kPatterns: a line matching `re` bumps every counter named in the
+// comma-separated `counters` once. A leading "(?i)" means case-insensitive and
+// is stripped for std::regex, which spells it as a flag. KEEP ROW-FOR-ROW WITH
+// kmwPatterns IN hack/runnerlib/runnerlib.go.src — runners/kmsgtable_test.go
+// compares the two literally, so edit them together and nothing else.
+struct Pattern {
+  const char *cls;
+  const char *severity;
+  const char *counters;
+  const char *re;
+};
+
+inline const std::vector<Pattern> &Patterns() {
+  static const std::vector<Pattern> table = {
+    {"nvidia-xid", "fault", "xid", R"RE((?i)NVRM:\s*Xid)RE"},
+    {"nvidia-xid-fatal", "fatal", "xid_fatal,fatal", R"RE((?i)NVRM:\s*Xid\s*\([^)]*\):\s*(48|74|79|95|119|120)\b)RE"},
+    {"nvidia-xid-critical", "fatal", "fatal", R"RE((?i)\bXid\b.*\bcritical\b)RE"},
+    {"nvidia-sxid", "fault", "sxid,hw", R"RE((?i)\bSXid\b)RE"},
+    {"nvidia-sxid-fatal", "fatal", "fatal", R"RE((?i)\bSXid\b[^,]*:\s*\d+,\s*fatal\b)RE"},
+    {"amdgpu-any", "evidence", "hw", R"RE((?i)amdgpu.*(gpu reset|ras))RE"},
+    {"amdgpu-reset", "fault", "amdgpu_reset", R"RE((?i)amdgpu\b.*\bgpu reset\b)RE"},
+    {"amdgpu-ras-ue", "uncorrected", "amdgpu_ras_ue,fatal", R"RE((?i)amdgpu\b.*\bras\b.*\b(uncorrectable|fatal|poison))RE"},
+    {"pcie-aer-report", "evidence", "hw", R"RE((?i)pcieport.*\bAER:.*\berror\b)RE"},
+    {"pcie-aer-uncorrected", "uncorrected", "aer_uncorrected,hw", R"RE((?i)\bAER:\s*(multiple\s+)?uncorrected\s*\((non-)?fatal\)|PCIe Bus Error:.*severity=uncorrected)RE"},
+    {"pcie-aer-fatal", "fatal", "fatal", R"RE((?i)\bAER:\s*(multiple\s+)?uncorrected\s*\(fatal\)|PCIe Bus Error:.*severity=uncorrected\s*\(fatal\))RE"},
+    {"pcie-aer-corrected", "corrected", "aer_corrected", R"RE((?i)\bAER:\s*(multiple\s+)?corrected\s+error|PCIe Bus Error:.*severity=corrected)RE"},
+    {"mce", "evidence", "hw", R"RE((?i)machine check)RE"},
+    {"mce-uncorrected", "fatal", "mce_uncorrected,fatal", R"RE((?i)\bmachine check exception\b|\bfatal machine check\b|\b(mce|hardware error\]):.*\buncorrected\b)RE"},
+    {"mce-event", "fault", "mce", R"RE((?i)\bmce:|\bmachine check (exception|error))RE"},
+    {"hardware-error-prefix", "evidence", "hw", R"RE((?i)\[hardware error\])RE"},
+    {"uncorrectable-generic", "evidence", "hw", R"RE((?i)uncorrectable error)RE"},
+    {"ghes-severity", "fatal", "fatal", R"RE((?i)event severity:\s*(fatal|recoverable))RE"},
+    {"uncorrected-error", "fatal", "fatal", R"RE((?i)\buncorrected error\b)RE"},
+    {"mce-hardware-event", "fatal", "fatal", R"RE((?i)\bMCE:.*hardware event\b)RE"},
+    {"kernel-panic", "fatal", "fatal", R"RE((?i)\bkernel panic\b)RE"},
+    {"edac-ue", "uncorrected", "edac_ue,hw", R"RE(\bEDAC\b.*\bUE\b)RE"},
+    {"edac-ce", "corrected", "edac_ce", R"RE(\bEDAC\b.*\bCE\b)RE"},
+    {"mlx5-health", "fault", "mlx5_health,hw", R"RE((?i)\bmlx5_core\b.*(health compromised|fatal error|assert_var|firmware internal error|health poll failed|fw_fatal))RE"},
+    {"soft-lockup", "fault", "soft_lockup", R"RE((?i)\bBUG: soft lockup\b)RE"},
+    {"hung-task", "fault", "hung_task", R"RE((?i)\bINFO: task .* blocked for more than \d+ seconds)RE"},
+    {"rcu-stall", "fault", "rcu_stall", R"RE((?i)\brcu\b.*\b(self-detected stall|detected stalls)\b)RE"},
+    {"oom-kill", "fault", "oom_kill", R"RE((?i)\bout of memory: kill(ed)? process\b|\boom-kill:)RE"},
+    {"thermal-trip", "fault", "thermal_trip", R"RE((?i)\bcritical temperature reached\b|\btemperature above threshold\b)RE"},
+    {"nvme-timeout", "fault", "nvme_timeout,hw", R"RE((?i)\bnvme\d*\b.*(\btimeout\b|controller is down|resetting controller))RE"},
+  };
+  return table;
+}
+
+// kCounters is every counter the table can produce, in emission order; the
+// first three are the legacy host-health set (xid, hw, fatal).
+inline const std::vector<std::string> &CounterNames() {
+  static const std::vector<std::string> names = {"xid","hw","fatal","sxid","amdgpu_reset","amdgpu_ras_ue","aer_uncorrected","aer_corrected","mce","edac_ue","edac_ce","nvme_timeout","xid_fatal","mce_uncorrected","mlx5_health","soft_lockup","hung_task","rcu_stall","oom_kill","thermal_trip"};
+  return names;
+}
+
+inline const std::vector<std::regex> &CompiledPatterns() {
+  static const std::vector<std::regex> compiled = [] {
+    std::vector<std::regex> out;
+    for (const Pattern &p : Patterns()) {
+      std::string re = p.re;
+      auto flags = std::regex::ECMAScript;
+      if (re.compare(0, 4, "(?i)") == 0) {
+        re = re.substr(4);
+        flags |= std::regex::icase;
+      }
+      out.emplace_back(re, flags);
+    }
+    return out;
+  }();
+  return compiled;
+}
+
+inline std::vector<std::string> SplitCounters(const char *csv) {
+  std::vector<std::string> out;
+  std::string cur;
+  for (const char *c = csv; *c; ++c) {
+    if (*c == ',') {
+      out.push_back(cur);
+      cur.clear();
+    } else {
+      cur += *c;
+    }
+  }
+  if (!cur.empty()) out.push_back(cur);
+  return out;
+}
+
+// Classify returns the indexes of every row `line` matches, in table order.
+inline std::vector<size_t> Classify(const std::string &line) {
+  std::vector<size_t> hits;
+  const auto &compiled = CompiledPatterns();
+  for (size_t i = 0; i < compiled.size(); ++i) {
+    if (std::regex_search(line, compiled[i])) hits.push_back(i);
+  }
+  return hits;
+}
+
+// One matched record kept as evidence.
+struct Event {
+  std::string severity;
+  std::string line;
+};
+
 // Tally accumulates matches across however many drains the caller makes —
 // CUMULATIVELY, across the whole soak, not reset between calls. That is what
 // lets it be updated on the same periodic cadence soak_core.cuh already uses
@@ -335,9 +492,59 @@ struct Tally {
   bool haveLastXidCode = false;
   long lastXidCode = 0;
 
+  // Every counter of the shared table, by name. Cumulative like xidCount.
+  std::map<std::string, long> counts;
+  std::vector<Event> events; // the first kMaxEvents matched lines, raw
+  long eventsDropped = 0;
+  static constexpr size_t kMaxEvents = 256;
+
+  long Count(const std::string &name) const {
+    auto it = counts.find(name);
+    return it == counts.end() ? 0 : it->second;
+  }
+
+  // Observe folds one line into every counter of the shared table; a line
+  // bumps a counter at most once however many rows name it.
+  void Observe(const std::string &line) {
+    const std::vector<size_t> hits = Classify(line);
+    if (hits.empty()) return;
+    std::set<std::string> seen;
+    int rank = -1;
+    std::string severity;
+    for (size_t i : hits) {
+      const Pattern &p = Patterns()[i];
+      static const char *order[] = {"evidence", "corrected", "fault", "uncorrected", "fatal"};
+      int r = 0;
+      for (int k = 0; k < 5; ++k) {
+        if (std::string(p.severity) == order[k]) r = k;
+      }
+      if (r > rank) {
+        rank = r;
+        severity = p.severity;
+      }
+      for (const std::string &c : SplitCounters(p.counters)) seen.insert(c);
+    }
+    for (const std::string &c : seen) counts[c]++;
+    if (events.size() < kMaxEvents) {
+      events.push_back({severity, line});
+    } else {
+      eventsDropped++;
+    }
+  }
+
+  // ObserveAmd is what the ROCm soak kinds drive: the shared table, with the
+  // vendor-neutral xid_count meaning "an amdgpu reset or uncorrectable-RAS
+  // line" exactly as before, now derived from the table's amdgpu rows.
+  void ObserveAmd(const std::string &line) {
+    const long before = Count("amdgpu_reset") + Count("amdgpu_ras_ue");
+    Observe(line);
+    if (Count("amdgpu_reset") + Count("amdgpu_ras_ue") != before) xidCount++; // once per line
+  }
+
   // ObserveNvidia is what kmsg_watch.h's own OS-facing reader calls for the
   // NVIDIA soak kinds.
   void ObserveNvidia(const std::string &line) {
+    Observe(line);
     if (!LineHasXid(line)) return;
     xidCount++;
     long code = 0;
@@ -438,6 +645,17 @@ class Watch {
   // NVIDIA soak kinds, or ObserveGeneric with an amdgpu pattern list from
   // soak_core_rocm.h — so this class stays vendor-neutral.
   void Collect(const std::function<void(const std::string &)> &onMessage) {
+    CollectRecords([&](const Record &r) { onMessage(r.msg); });
+  }
+
+  // LastSeq is the newest sequence number consumed, for the next segment to
+  // resume after. Meaningful only when HaveLastSeq().
+  bool HaveLastSeq() const { return haveLastSeq_; }
+  unsigned long long LastSeq() const { return lastSeq_; }
+
+  // CollectRecords is Collect with the parsed record, which is how the
+  // sequence number is tracked.
+  void CollectRecords(const std::function<void(const Record &)> &onRecord) {
     if (!available_) return;
     char buf[16384];
     for (int reads = 0; reads < kMaxReadsPerDrain; ++reads) {
@@ -466,7 +684,13 @@ class Watch {
       // records per read and never hits this; a regular file (a captured log
       // via BURNIN_KMSG_PATH, or a test fixture) hits it at every buffer
       // boundary and at a writer's mid-line EOF.
-      pending_ = VisitKmsgChunk(pending_ + std::string(buf, static_cast<size_t>(n)), onMessage);
+      pending_ = VisitKmsgChunkRecords(pending_ + std::string(buf, static_cast<size_t>(n)), [&](const Record &r) {
+        if (r.stamped && (!haveLastSeq_ || r.seq > lastSeq_)) {
+          lastSeq_ = r.seq;
+          haveLastSeq_ = true;
+        }
+        onRecord(r);
+      });
       if (pending_.size() > kMaxPendingBytes) {
         // Nothing /dev/kmsg-shaped produces a record this long — the kernel
         // caps one record well under 16 KiB — so a pending buffer past this
@@ -502,11 +726,43 @@ class Watch {
   bool available_ = false;
   bool dropped_ = false;
   bool errnoWasPermission_ = false;
+  bool haveLastSeq_ = false;
+  unsigned long long lastSeq_ = 0;
   std::string why_;
   // A trailing partial record, carried across reads AND across Collect calls —
   // see the comment at its use in Collect.
   std::string pending_;
 };
+
+// EvidenceLines renders the shared table's per-class counters, the first events
+// and the resume point as key=value lines, in the same spelling host-health and
+// the Go load runners emit. Called only for a window that was watched START TO
+// FINISH with no dropped drain — the caller's xidClean — because a count that
+// could not be taken is absent, never zero.
+inline std::string EvidenceLines(const Tally &t, const Watch &w) {
+  std::string out;
+  out += "kernel_hw_errors=" + std::to_string(t.Count("hw")) + "\n";
+  out += "kernel_fatal_errors=" + std::to_string(t.Count("fatal")) + "\n";
+  const auto &names = CounterNames();
+  for (size_t i = 3; i < names.size(); ++i) {
+    out += "kmsg_" + names[i] + "_events=" + std::to_string(t.Count(names[i])) + "\n";
+  }
+  if (!t.events.empty()) {
+    std::string detail;
+    for (size_t i = 0; i < t.events.size() && i < 3; ++i) {
+      if (i) detail += " | ";
+      detail += "[" + t.events[i].severity + "] " + t.events[i].line;
+    }
+    if (t.events.size() > 3) detail += " | (+" + std::to_string(t.events.size() - 3) + " more)";
+    // One line: a value carrying a newline would split into a bogus key.
+    for (char &c : detail) {
+      if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+    }
+    out += "kmsg_event_detail=" + detail + "\n";
+  }
+  if (w.HaveLastSeq()) out += "kmsg_last_seq=" + std::to_string(w.LastSeq()) + "\n";
+  return out;
+}
 
 } // namespace kmsg
 } // namespace burnin

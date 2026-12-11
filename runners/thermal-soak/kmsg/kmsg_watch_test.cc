@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <unistd.h>
 
@@ -355,6 +356,92 @@ void testCollectOnAnUnavailableWatchIsANoOp() {
   unsetenv("BURNIN_KMSG_PATH");
 }
 
+// ── the shared pattern table, against the cross-language fixtures ───────────
+//
+// testdata/kmsg/expected.tsv is asserted by runners/host-health/kmw_test.go
+// against the Go matcher and here against this one. A driver generation that
+// changes a line shape is then fixed once, in the table, in both languages.
+
+std::string readFile(const std::string &path) {
+  std::ifstream f(path, std::ios::binary);
+  std::string out((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  return out;
+}
+
+const char *kFixtures = "../../../testdata/kmsg/";
+
+Tally tallyFixture(const std::string &name, bool amd = false) {
+  Tally t;
+  const std::string content = readFile(std::string(kFixtures) + name);
+  VisitKmsgChunkRecords(content, [&](const Record &r) {
+    if (amd) {
+      t.ObserveAmd(r.msg);
+    } else {
+      t.ObserveNvidia(r.msg);
+    }
+  });
+  return t;
+}
+
+void testSharedFixturesMatchTheCrossLanguageContract() {
+  const std::string expected = readFile(std::string(kFixtures) + "expected.tsv");
+  check(!expected.empty(), "expected.tsv was found (the test runs from runners/<kind>/kmsg)");
+  int rows = 0;
+  size_t pos = 0;
+  while (pos < expected.size()) {
+    size_t nl = expected.find('\n', pos);
+    if (nl == std::string::npos) nl = expected.size();
+    const std::string line = expected.substr(pos, nl - pos);
+    pos = nl + 1;
+    if (line.empty() || line[0] == '#') continue;
+    const size_t t1 = line.find('\t');
+    const size_t t2 = line.find('\t', t1 + 1);
+    if (t1 == std::string::npos || t2 == std::string::npos) {
+      check(false, "expected.tsv row has three fields");
+      continue;
+    }
+    const std::string fixture = line.substr(0, t1);
+    const std::string counter = line.substr(t1 + 1, t2 - t1 - 1);
+    const long want = std::strtol(line.substr(t2 + 1).c_str(), nullptr, 10);
+    Tally t = tallyFixture(fixture);
+    const std::string what = fixture + ": " + counter + " == " + std::to_string(want) +
+                             " (got " + std::to_string(t.Count(counter)) + ")";
+    check(t.Count(counter) == want, what.c_str());
+    ++rows;
+  }
+  check(rows > 0, "expected.tsv held rows; the contract checked something");
+}
+
+void testXidCountIsDerivedFromTheTableForBothVendors() {
+  Tally n = tallyFixture("nvidia.log");
+  check(n.xidCount == n.Count("xid") && n.xidCount == 2, "NVIDIA xid_count is the table's xid counter");
+  check(n.haveLastXidCode && n.lastXidCode == 79, "the last Xid code is extracted (79)");
+  Tally a = tallyFixture("amd.log", /*amd=*/true);
+  // Two reset lines and one uncorrectable-RAS line, each counted once.
+  check(a.xidCount == 3, "AMD xid_count counts reset and uncorrectable-RAS lines once each");
+  Tally h = tallyFixture("healthy.log");
+  check(h.xidCount == 0 && h.Count("fatal") == 0, "a healthy boot counts nothing");
+}
+
+void testEvidenceLinesNameTheClassesAndTheResumePoint() {
+  const std::string path = tempPath();
+  mustWrite(path, "3,1,10,-;history\n");
+  setenv("BURNIN_KMSG_PATH", path.c_str(), 1);
+  Watch w;
+  check(w.Available(), "the probe opened the fixture file");
+  appendTo(path, "3,7,20,-;NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus.\n");
+  Tally t;
+  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  check(w.HaveLastSeq() && w.LastSeq() == 7, "LastSeq is the newest sequence number consumed (7)");
+  const std::string ev = EvidenceLines(t, w);
+  check(ev.find("kmsg_xid_fatal_events=1\n") != std::string::npos, "the fatal-Xid class is counted");
+  check(ev.find("kernel_fatal_errors=1\n") != std::string::npos, "a fell-off-the-bus Xid is a fatal error");
+  check(ev.find("kmsg_last_seq=7\n") != std::string::npos, "the resume point is emitted");
+  check(ev.find("kmsg_event_detail=[fatal]") != std::string::npos, "the raw line is kept as evidence");
+  unlink(path.c_str());
+  unsetenv("BURNIN_KMSG_PATH");
+}
+
 } // namespace
 
 int main() {
@@ -374,6 +461,9 @@ int main() {
   testANewlineFreeSourceIsDroppedNotGroundForever();
   testAMissingPathIsUnavailableWithAReason();
   testCollectOnAnUnavailableWatchIsANoOp();
+  testSharedFixturesMatchTheCrossLanguageContract();
+  testXidCountIsDerivedFromTheTableForBothVendors();
+  testEvidenceLinesNameTheClassesAndTheResumePoint();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

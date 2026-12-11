@@ -147,7 +147,23 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	stop, cleanup := newStopSignal(cfg.durationSeconds)
 	defer cleanup()
 
+	// The kernel-log watch opens at the tail immediately before the hold and is
+	// read immediately after it, so a fault is attributed to THIS test's window.
+	// The reader and pattern table are the shared ones in zz_runnerlib.go.
+	kmsgPath := "/dev/kmsg"
+	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
+		kmsgPath = v
+	}
+	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
+
 	res, runErr := runTest(buf, p, stop, em, func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) })
+
+	var drainErr error
+	if watch != nil {
+		drainErr = watch.Drain()
+		defer watch.Close()
+	}
+	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))
 	em.int("retention_bit_flips", res.bitFlips)

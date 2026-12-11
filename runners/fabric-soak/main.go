@@ -253,6 +253,11 @@ func run() int {
 	logf("fabric-soak: %s, peer %s (node %s), %ds in %ds windows, %s x %d QP",
 		role, peerHost, peerNode, duration, windowSeconds, humanBytes(uint64(messageBytes)), qps)
 
+	// The kernel-log watch spans this endpoint's whole soak and is published on
+	// every exit, so a driver or link fault during THIS test's window is
+	// attributed to it and nothing earlier is. Both ends watch their own node.
+	defer watchKernelLog()()
+
 	if role == pairRoleServer {
 		// The one real handshake is done; keep the listener answering the
 		// kubelet's readinessProbe for the rest of this pod's life without
@@ -606,4 +611,21 @@ func clientArgs(p rdmaPort, peerHost string, seconds, messageBytes, qps int) []s
 		a = append(a, "-x", strconv.Itoa(p.GIDIndex))
 	}
 	return append(a, peerHost)
+}
+
+// watchKernelLog opens the shared kernel-log watch at the tail of
+// BURNIN_KMSG_PATH (default /dev/kmsg) and returns the function that drains it
+// and publishes the window's counters. When the log cannot be read the counters
+// are absent and xid_source says why, which fails a gate on them closed.
+func watchKernelLog() func() {
+	path := envOr("BURNIN_KMSG_PATH", "/dev/kmsg")
+	w, openErr := kmwStart(path, kmwOptionsFromEnv())
+	return func() {
+		var drainErr error
+		if w != nil {
+			drainErr = w.Drain()
+			defer w.Close()
+		}
+		kmwEmit(metric, path, w, openErr, drainErr)
+	}
 }

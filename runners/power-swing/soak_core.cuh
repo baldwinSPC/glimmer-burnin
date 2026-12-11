@@ -682,6 +682,11 @@ struct Measurement {
   bool haveLastXidCode = false;
   long lastXidCode = 0;
   std::string xidUnavailableReason;
+  // The shared table's per-class counters, the first matched lines and the
+  // resume point, pre-rendered by kmsg::EvidenceLines (kmsg/kmsg_watch.h) in the
+  // key=value spelling host-health emits. Printed only for a window that was
+  // watched start to finish, exactly like xid_count.
+  std::string kmsgEvidence;
 
   // Duty-cycle evidence (power-swing only). ALL of it stays at its zero value
   // for thermal-soak and gpu-burn, whose runs never pass a DutyCycle — that is
@@ -796,6 +801,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     // counted Xid whose line shape defeated extraction, where 0 would
     // positively claim "none" about an event the same result counts.
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
+    std::fputs(m.kmsgEvidence.c_str(), stdout);
   } else if (m.xidAvailable) {
     // The watch ran but a drain wrapped (EPIPE), errored, or was cut at its
     // bound: the tally is a FLOOR over a window with unread gaps, which is
@@ -1292,6 +1298,7 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
   m.xidCount = xidTally.xidCount;
   m.haveLastXidCode = xidTally.haveLastXidCode;
   m.lastXidCode = xidTally.lastXidCode;
+  m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
   if (!reportable.empty()) {
@@ -1742,6 +1749,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   m->xidCount = xidTally.xidCount;
   m->haveLastXidCode = xidTally.haveLastXidCode;
   m->lastXidCode = xidTally.lastXidCode;
+  m->kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
   // ── final report ─────────────────────────────────────────────────────────
   bool underMig = false;

@@ -195,6 +195,10 @@ func kmwRow(class, severity, re string, counters ...string) kmwPattern {
 var kmwPatterns = []kmwPattern{
 	// NVIDIA.
 	kmwRow("nvidia-xid", "fault", `(?i)NVRM:\s*Xid`, "xid"),
+	// The Xids that mean the part is gone or damaged, not merely that a context
+	// died: 48 double-bit ECC, 74 NVLink, 79 fell off the bus, 95 uncontained
+	// ECC, 119/120 GSP timeout. A line that is also an "xid" counts in both.
+	kmwRow("nvidia-xid-fatal", "fatal", `(?i)NVRM:\s*Xid\s*\([^)]*\):\s*(48|74|79|95|119|120)\b`, "xid_fatal", "fatal"),
 	kmwRow("nvidia-xid-critical", "fatal", `(?i)\bXid\b.*\bcritical\b`, "fatal"),
 	kmwRow("nvidia-sxid", "fault", `(?i)\bSXid\b`, "sxid", "hw"),
 	// ", Non-fatal," must not match: the comma-space-fatal anchor excludes it.
@@ -210,6 +214,7 @@ var kmwPatterns = []kmwPattern{
 	kmwRow("pcie-aer-corrected", "corrected", `(?i)\bAER:\s*(multiple\s+)?corrected\s+error|PCIe Bus Error:.*severity=corrected`, "aer_corrected"),
 	// CPU and memory.
 	kmwRow("mce", "evidence", `(?i)machine check`, "hw"),
+	kmwRow("mce-uncorrected", "fatal", `(?i)\bmachine check exception\b|\bfatal machine check\b|\b(mce|hardware error\]):.*\buncorrected\b`, "mce_uncorrected", "fatal"),
 	kmwRow("mce-event", "fault", `(?i)\bmce:|\bmachine check (exception|error)`, "mce"),
 	kmwRow("hardware-error-prefix", "evidence", `(?i)\[hardware error\]`, "hw"),
 	kmwRow("uncorrectable-generic", "evidence", `(?i)uncorrectable error`, "hw"),
@@ -219,6 +224,14 @@ var kmwPatterns = []kmwPattern{
 	kmwRow("kernel-panic", "fatal", `(?i)\bkernel panic\b`, "fatal"),
 	kmwRow("edac-ue", "uncorrected", `\bEDAC\b.*\bUE\b`, "edac_ue", "hw"),
 	kmwRow("edac-ce", "corrected", `\bEDAC\b.*\bCE\b`, "edac_ce"),
+	// Host and fabric health. Evidence: each is as likely to be a symptom of
+	// the load (memory pressure, a hot room) as of a failing part.
+	kmwRow("mlx5-health", "fault", `(?i)\bmlx5_core\b.*(health compromised|fatal error|assert_var|firmware internal error|health poll failed|fw_fatal)`, "mlx5_health", "hw"),
+	kmwRow("soft-lockup", "fault", `(?i)\bBUG: soft lockup\b`, "soft_lockup"),
+	kmwRow("hung-task", "fault", `(?i)\bINFO: task .* blocked for more than \d+ seconds`, "hung_task"),
+	kmwRow("rcu-stall", "fault", `(?i)\brcu\b.*\b(self-detected stall|detected stalls)\b`, "rcu_stall"),
+	kmwRow("oom-kill", "fault", `(?i)\bout of memory: kill(ed)? process\b|\boom-kill:`, "oom_kill"),
+	kmwRow("thermal-trip", "fault", `(?i)\bcritical temperature reached\b|\btemperature above threshold\b`, "thermal_trip"),
 	// NVMe.
 	kmwRow("nvme-timeout", "fault", `(?i)\bnvme\d*\b.*(\btimeout\b|controller is down|resetting controller)`, "nvme_timeout", "hw"),
 }
@@ -229,6 +242,8 @@ var kmwCounters = []string{
 	"xid", "hw", "fatal",
 	"sxid", "amdgpu_reset", "amdgpu_ras_ue", "aer_uncorrected", "aer_corrected",
 	"mce", "edac_ue", "edac_ce", "nvme_timeout",
+	"xid_fatal", "mce_uncorrected", "mlx5_health", "soft_lockup", "hung_task", "rcu_stall",
+	"oom_kill", "thermal_trip",
 }
 
 var (
