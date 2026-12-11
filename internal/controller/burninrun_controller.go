@@ -567,6 +567,11 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// #686: the rack-level fold of a synchronised power-swing test's per-node
+	// alignment, as evidence. See powersync.go.
+	if r.applyPowerSyncAlignment(run, p) {
+		pass.dirty = true
+	}
 
 	switch {
 	case pass.running || pass.pending:

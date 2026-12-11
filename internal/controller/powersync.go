@@ -57,6 +57,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -89,6 +91,12 @@ const powerSyncGuard = time.Second
 // waiting as instructed would be reaped as overdue.
 const powerSyncMaxWait = 240 * time.Second
 
+// defaultAlignToleranceMs is the rack fold's default tolerance: a step within
+// 50 ms of the shared edge, clock error included, counts as aligned. A shelf's
+// hold-up and a VRM's slew live in milliseconds to tens of milliseconds, so two
+// trays further apart than this are not one edge.
+const defaultAlignToleranceMs = 50
+
 type powerSyncSpec struct {
 	// PeriodMs is one on+off cycle.
 	PeriodMs int64 `json:"periodMs"`
@@ -100,10 +108,15 @@ type powerSyncSpec struct {
 	// MaxHighNodes is the facility ceiling: how many nodes may be in the high
 	// phase at once.
 	MaxHighNodes int64 `json:"maxHighNodes"`
+	// AlignToleranceMs is how far a node's step may be from the shared edge —
+	// its worst host-side lag plus its clock's published error bound — and
+	// still count as aligned in the rack-level fold. Evidence only: it decides
+	// no verdict.
+	AlignToleranceMs int64 `json:"alignToleranceMs"`
 }
 
 func defaultPowerSync() powerSyncSpec {
-	return powerSyncSpec{PeriodMs: 20000, DutyPct: 50, LeadSeconds: 90, MaxHighNodes: 1}
+	return powerSyncSpec{PeriodMs: 20000, DutyPct: 50, LeadSeconds: 90, MaxHighNodes: 1, AlignToleranceMs: defaultAlignToleranceMs}
 }
 
 func (s powerSyncSpec) onMs() int64 { return s.PeriodMs * s.DutyPct / 100 }
@@ -160,6 +173,8 @@ func validatePowerSync(s powerSyncSpec, p *plan, nodeCap int) error {
 		return bad("leadSeconds=%d is under 30 — too little for every pod to be scheduled and started", s.LeadSeconds)
 	case s.MaxHighNodes < 1:
 		return bad("maxHighNodes=%d must be at least 1", s.MaxHighNodes)
+	case s.AlignToleranceMs < 1:
+		return bad("alignToleranceMs=%d must be at least 1", s.AlignToleranceMs)
 	}
 	if wait := time.Duration(s.LeadSeconds)*time.Second + time.Duration(s.PeriodMs)*time.Millisecond; wait > powerSyncMaxWait {
 		return bad("leadSeconds + periodMs is %s; a pod may wait at most %s for its start before the operator "+
@@ -236,6 +251,9 @@ func pinnedPowerSync(run *burninv1alpha1.BurnInRun) (powerSyncSpec, bool, error)
 	var s powerSyncSpec
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
 		return s, false, fmt.Errorf("pinned power-sync annotation does not decode: %w", err)
+	}
+	if s.AlignToleranceMs == 0 {
+		s.AlignToleranceMs = defaultAlignToleranceMs
 	}
 	return s, true, nil
 }
@@ -335,4 +353,153 @@ func (r *BurnInRunReconciler) stampPowerSync(ctx context.Context, run *burninv1a
 		pod.Spec.ActiveDeadlineSeconds = &d
 	}
 	return nil
+}
+
+// ─── The rack-level fold ──────────────────────────────────────────────────────
+//
+// Each node reports how late its own steps were and what its clock claims about
+// itself. Neither says whether the RACK stepped as one; that is a property of
+// the set, so it is folded here, from the per-node results, once every node of
+// a synchronised test has settled. It is published as a run condition and is
+// EVIDENCE: it never changes a phase, for the same reason the per-node figures
+// gate nothing — nobody has yet run a rack and calibrated a bound.
+
+// conditionPowerSyncAligned is the run condition carrying the fold. Defined
+// here rather than in api/v1alpha1 while the feature is annotation-driven.
+const conditionPowerSyncAligned = "PowerSyncAligned"
+
+// rackAlignment is the fold over one synchronised test's nodes.
+type rackAlignment struct {
+	Nodes int
+	// Reported is how many nodes produced a step lag at all.
+	Reported int
+	// SkewMaxMs bounds how far apart any two nodes' steps can have been. A
+	// step is never EARLY on its own clock (lag >= 0), so on true time the
+	// latest any node stepped is max(lag + clockBound) after the edge and the
+	// earliest is max(clockBound) before it; the skew is their sum. A node
+	// whose clock bound is unknown contributes its lag alone — so this is then
+	// a lower estimate — and is never counted aligned.
+	SkewMaxMs float64
+	// Aligned is how many nodes stepped within tolerance with a KNOWN clock
+	// bound. Absence is not a declaration: a node with no lag, no clock bound,
+	// a clock declared unsynchronised, no steps, or a non-passing result is not
+	// aligned.
+	Aligned int
+}
+
+func (a rackAlignment) fraction() float64 {
+	if a.Nodes == 0 {
+		return 0
+	}
+	return float64(a.Aligned) / float64(a.Nodes)
+}
+
+// resultFigures prefers the segment aggregate, which is what a segmented
+// test's verdict reads, and falls back to the deciding attempt's metrics.
+func resultFigures(res *burninv1alpha1.TestResult) map[string]string {
+	if len(res.AggregatedMetrics) > 0 {
+		return res.AggregatedMetrics
+	}
+	return res.Metrics
+}
+
+func metricFloat(m map[string]string, name string) (float64, bool) {
+	v, ok := m[name]
+	if !ok {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f != f || f < 0 {
+		return 0, false
+	}
+	return f, true
+}
+
+// foldRackAlignment folds one test's per-node results. results holds the
+// settled result for each node that has one; a target with none counts
+// against alignment.
+func foldRackAlignment(targets []string, results map[string]*burninv1alpha1.TestResult, toleranceMs int64) rackAlignment {
+	a := rackAlignment{Nodes: len(targets)}
+	var latest, earliest float64
+	for _, node := range targets {
+		res := results[node]
+		if res == nil {
+			continue
+		}
+		m := resultFigures(res)
+		lag, haveLag := metricFloat(m, "syncStepLagMaxMs")
+		if !haveLag {
+			continue
+		}
+		a.Reported++
+		clk, haveClk := metricFloat(m, "syncClockMaxErrorMs")
+		spread := lag
+		if haveClk {
+			spread += clk
+			earliest = max(earliest, clk)
+		}
+		latest = max(latest, spread)
+		steps, _ := metricFloat(m, "syncSteps")
+		if haveClk && steps > 0 && res.Phase == burninv1alpha1.RunPassed && spread <= float64(toleranceMs) {
+			a.Aligned++
+		}
+	}
+	if a.Reported > 0 {
+		a.SkewMaxMs = latest + earliest
+	}
+	return a
+}
+
+// applyPowerSyncAlignment sets the run's PowerSyncAligned condition from its
+// settled results. It returns whether the condition changed, so the caller
+// knows a status write is owed. A run without a pinned schedule is untouched.
+func (r *BurnInRunReconciler) applyPowerSyncAlignment(run *burninv1alpha1.BurnInRun, p *plan) bool {
+	s, ok, err := pinnedPowerSync(run)
+	if err != nil || !ok {
+		return false
+	}
+	status := metav1.ConditionTrue
+	reason := "Aligned"
+	var parts []string
+	for _, t := range p.Tests {
+		if !syncedTest(t) {
+			continue
+		}
+		results := map[string]*burninv1alpha1.TestResult{}
+		settled := 0
+		for _, node := range p.Targets {
+			if res := resultFor(run, t.Name, node); res != nil && res.Phase.IsTerminal() {
+				results[node] = res
+				settled++
+			}
+		}
+		if settled < len(p.Targets) {
+			if status == metav1.ConditionTrue {
+				status, reason = metav1.ConditionUnknown, "Incomplete"
+			}
+			parts = append(parts, fmt.Sprintf("%s: %d of %d nodes settled", t.Name, settled, len(p.Targets)))
+			continue
+		}
+		a := foldRackAlignment(p.Targets, results, s.AlignToleranceMs)
+		if a.Aligned < a.Nodes {
+			status, reason = metav1.ConditionFalse, "NotAligned"
+		}
+		parts = append(parts, fmt.Sprintf("%s: %d of %d nodes (%.0f%%) stepped within %d ms of the shared edge, "+
+			"clock bound included; step skew across the cohort at most %.3f ms over %d reporting nodes",
+			t.Name, a.Aligned, a.Nodes, 100*a.fraction(), s.AlignToleranceMs, a.SkewMaxMs, a.Reported))
+	}
+	cond := metav1.Condition{
+		Type:               conditionPowerSyncAligned,
+		Status:             status,
+		Reason:             reason,
+		ObservedGeneration: run.Generation,
+		LastTransitionTime: metav1.NewTime(r.now()),
+		Message:            clampConditionMessage("evidence, not a verdict — " + strings.Join(parts, "; ")),
+	}
+	if prev := apimeta.FindStatusCondition(run.Status.Conditions, cond.Type); prev != nil &&
+		prev.Status == cond.Status && prev.Reason == cond.Reason && prev.Message == cond.Message {
+		return false
+	}
+	apimeta.SetStatusCondition(&run.Status.Conditions, cond)
+	return true
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -228,5 +229,103 @@ func TestPowerSyncCeilingHoldsForEveryAcceptedSchedule(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func passed(metrics map[string]string) *burninv1alpha1.TestResult {
+	return &burninv1alpha1.TestResult{Phase: burninv1alpha1.RunPassed, Metrics: metrics}
+}
+
+func TestFoldRackAlignment(t *testing.T) {
+	targets := []string{"a", "b", "c", "d"}
+	results := map[string]*burninv1alpha1.TestResult{
+		// Aligned: 4 + 1 <= 10.
+		"a": passed(map[string]string{"syncSteps": "40", "syncStepLagMaxMs": "4", "syncClockMaxErrorMs": "1"}),
+		// Late: 12 + 0.5 > 10.
+		"b": passed(map[string]string{"syncSteps": "40", "syncStepLagMaxMs": "12", "syncClockMaxErrorMs": "0.5"}),
+		// No clock bound (declared n/a, so absent from Metrics): never aligned,
+		// however small its lag.
+		"c": passed(map[string]string{"syncSteps": "40", "syncStepLagMaxMs": "1"}),
+		// d never reported at all.
+	}
+	a := foldRackAlignment(targets, results, 10)
+	if a.Nodes != 4 || a.Reported != 3 || a.Aligned != 1 {
+		t.Fatalf("fold = %+v, want 4 nodes, 3 reporting, 1 aligned", a)
+	}
+	if a.fraction() != 0.25 {
+		t.Errorf("aligned fraction = %v, want 0.25", a.fraction())
+	}
+	// Latest: b at 12.5 ms late on true time; earliest: a's clock could be 1 ms
+	// fast. Two steps can be at most 13.5 ms apart.
+	if a.SkewMaxMs != 13.5 {
+		t.Errorf("skew = %v, want 13.5", a.SkewMaxMs)
+	}
+
+	// A failed or errored node is not aligned, whatever its figures say.
+	results["a"].Phase = burninv1alpha1.RunError
+	if got := foldRackAlignment(targets, results, 10).Aligned; got != 0 {
+		t.Errorf("an errored node counted as aligned (%d)", got)
+	}
+
+	// The segment aggregate wins over the last attempt's metrics.
+	seg := passed(map[string]string{"syncSteps": "1", "syncStepLagMaxMs": "1", "syncClockMaxErrorMs": "0"})
+	seg.AggregatedMetrics = map[string]string{"syncSteps": "9", "syncStepLagMaxMs": "30", "syncClockMaxErrorMs": "0"}
+	if got := foldRackAlignment([]string{"a"}, map[string]*burninv1alpha1.TestResult{"a": seg}, 10); got.Aligned != 0 || got.SkewMaxMs != 30 {
+		t.Errorf("segmented fold = %+v, want the aggregate's 30 ms and not aligned", got)
+	}
+
+	// Nothing reported: no skew is claimed.
+	if got := foldRackAlignment(targets, nil, 10); got.SkewMaxMs != 0 || got.Reported != 0 || got.Aligned != 0 {
+		t.Errorf("empty fold = %+v", got)
+	}
+}
+
+func swingStdout(lagMs, clkMs string) string {
+	out := "sync_steps=40\nsync_step_lag_max_ms=" + lagMs + "\nsync_step_lag_mean_ms=1\n"
+	if clkMs != "" {
+		out += "sync_clock_max_error_ms=" + clkMs + "\nsync_clock_est_error_ms=0.1\n"
+	}
+	return out + "miscompares=0\nPOWER_SWING_PASS\n"
+}
+
+// End to end: the condition is Unknown while nodes are still stepping, and
+// settles to True or False from the per-node results — never touching a phase.
+func TestPowerSyncAlignedCondition(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		bLag, bClk string
+		want       metav1.ConditionStatus
+	}{
+		{"every node within tolerance", "3", "0.5", metav1.ConditionTrue},
+		{"one node late", "80", "0.5", metav1.ConditionFalse},
+		{"one node with an unsynchronised clock", "3", "", metav1.ConditionFalse},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := syncRun("r", `{"periodMs":30000,"dutyPct":20,"maxHighNodes":2,"alignToleranceMs":20}`, 2, "a", "b")
+			h := syncHarness(t, run, swingTest("swing"))
+			h.reconcile("r")
+			h.reconcile("r")
+			pods := h.pods("r")
+			for _, p := range pods {
+				h.startPod(p)
+			}
+			h.finishPod(pods["a"], 0, swingStdout("2", "1"), "Completed")
+			h.reconcile("r")
+			if cond := apimeta.FindStatusCondition(h.run("r").Status.Conditions, conditionPowerSyncAligned); cond == nil ||
+				cond.Status != metav1.ConditionUnknown {
+				t.Fatalf("with b still stepping the condition is %+v, want Unknown", cond)
+			}
+
+			h.finishPod(pods["b"], 0, swingStdout(c.bLag, c.bClk), "Completed")
+			h.reconcileUntilSettled("r")
+			got := h.run("r")
+			cond := apimeta.FindStatusCondition(got.Status.Conditions, conditionPowerSyncAligned)
+			if cond == nil || cond.Status != c.want {
+				t.Fatalf("condition = %+v, want %s", cond, c.want)
+			}
+			if got.Status.Phase != burninv1alpha1.RunPassed {
+				t.Errorf("phase = %s: alignment is evidence and must never decide the verdict", got.Status.Phase)
+			}
+		})
 	}
 }
