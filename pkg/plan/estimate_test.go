@@ -96,17 +96,24 @@ func TestUnsetDurationIsFlagged(t *testing.T) {
 
 func TestPairAndGroupTopology(t *testing.T) {
 	pair := Test{Name: "link", Spec: api.BurnInTestSpec{Scope: api.ScopePair, DurationSeconds: 3600}}
-	e, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 8, MaxConcurrentNodes: 4})
-	if err != nil || e.Wall != 2*time.Hour { // 4 pairs, 2 at a time
+	e, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 2, MaxConcurrentNodes: 2})
+	if err != nil || e.Wall != time.Hour || e.NodeHours != 2 {
 		t.Errorf("pair: %v %v", e.Wall, err)
 	}
-	if _, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 8, MaxConcurrentNodes: 1}); err == nil ||
+	if _, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 8, MaxConcurrentNodes: 8}); err == nil ||
+		!strings.Contains(err.Error(), "exactly two") {
+		t.Errorf("pair over 8 targets should be refused, got %v", err)
+	}
+	if _, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 2, MaxConcurrentNodes: 1}); err == nil ||
 		!strings.Contains(err.Error(), "Pair") {
 		t.Errorf("pair at cap 1 should be refused, got %v", err)
 	}
 	group := Test{Name: "nccl", Spec: api.BurnInTestSpec{Scope: api.ScopeGroup, DurationSeconds: 3600}}
 	if _, err := EstimateRun(EstimateInput{Tests: []Test{group}, Targets: 8, MaxConcurrentNodes: 4}); err == nil {
 		t.Error("group below its target count should be refused")
+	}
+	if _, err := EstimateRun(EstimateInput{Tests: []Test{group}, Targets: 1, MaxConcurrentNodes: 1}); err == nil {
+		t.Error("group of one should be refused")
 	}
 	e, err = EstimateRun(EstimateInput{Tests: []Test{group}, Targets: 8, MaxConcurrentNodes: 8})
 	if err != nil || e.Wall != time.Hour || e.NodeHours != 8 {

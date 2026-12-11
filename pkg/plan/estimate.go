@@ -90,9 +90,9 @@ func ceilDiv(a, b int) int { return (a + b - 1) / b }
 //
 //	wall-clock = ceil(targets / maxConcurrentNodes) x testsPerNode x duration
 //
-// per test: a Node test runs in ceil(targets/cap) waves; a Pair holds two
-// slots and runs ceil(targets/2) pairs, floor(cap/2) at a time; a Group runs
-// once and needs cap >= targets. An execution is the test's durationSeconds,
+// per test: a Node test runs in ceil(targets/cap) waves; a Pair needs exactly two
+// targets and cap >= 2 and runs once; a Group needs at least two targets and
+// cap >= targets and runs once (the operator refuses both otherwise). An execution is the test's durationSeconds,
 // or whole segments of soak.segmentSeconds (a soak overruns by < 1 segment),
 // times repeatCount. Node-hours count every targeted node for every execution.
 //
@@ -144,12 +144,22 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 
 		switch t.Spec.Scope {
 		case api.ScopePair:
+			// The operator's rule (validatePairTopology): exactly two targets, one
+			// indivisible unit holding two slots.
+			if in.Targets != 2 {
+				return Estimate{}, fmt.Errorf(
+					"test %q is Pair scope and needs exactly two target nodes, got %d", t.Name, in.Targets)
+			}
 			if cap < 2 {
 				return Estimate{}, fmt.Errorf(
 					"test %q is a Pair and holds two slots, so maxConcurrentNodes %d can never admit it", t.Name, cap)
 			}
-			te.Waves = ceilDiv(ceilDiv(in.Targets, 2), cap/2)
+			te.Waves = 1
 		case api.ScopeGroup:
+			if in.Targets < 2 {
+				return Estimate{}, fmt.Errorf(
+					"test %q is Group scope and needs at least two target nodes, got %d", t.Name, in.Targets)
+			}
 			if cap < in.Targets {
 				return Estimate{}, fmt.Errorf(
 					"test %q is a Group and needs maxConcurrentNodes >= its %d targets, got %d", t.Name, in.Targets, cap)
@@ -165,7 +175,7 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 		width := cap
 		switch t.Spec.Scope {
 		case api.ScopePair:
-			width = 2 * (cap / 2)
+			width = 2
 		case api.ScopeGroup:
 			width = in.Targets
 		}
