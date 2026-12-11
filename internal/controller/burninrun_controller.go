@@ -288,6 +288,13 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		return res, err
 	}
 
+	// A rack-synchronised power step needs a declared budget; see rackpulse.go.
+	if refusal, transient := r.refuseUnbudgetedRackPulse(ctx, run, tests, targets); transient != nil {
+		return ctrl.Result{}, transient
+	} else if refusal != nil {
+		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
+	}
+
 	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)

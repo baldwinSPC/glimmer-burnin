@@ -50,6 +50,12 @@
 // the grid is node-local on CLOCK_MONOTONIC. Cross-node alignment is only as
 // good as the nodes' clock agreement, which must be well under the period.
 //
+// At GROUP scope (BURNIN_NRANKS set) the ranks do not trust the clocks: they
+// meet at a start barrier (rack_barrier.h) once their devices are idle and
+// ready, the root measures every rank's clock against its own, and releases
+// them all at one instant expressed on each rank's own clock. The residual
+// skew is bounded by measurement and reported (sync_barrier_skew_bound_ms).
+//
 // WHAT IT CANNOT SEE
 // ------------------
 // NVML's board power is averaged by the driver over a window that is longer
@@ -79,6 +85,7 @@
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
 #include "pulse_core.h"
+#include "rack_barrier.h"
 
 namespace pulse {
 
@@ -730,9 +737,25 @@ inline int run() {
 
   const char *syncStart = std::getenv("BURNIN_SYNC_START_UNIX_NS");
   long long sharedAnchor = 0;
-  const bool shared = syncStart != nullptr && *syncStart != '\0';
+  bool shared = syncStart != nullptr && *syncStart != '\0';
   if (shared && !parseUnixNs(syncStart, &sharedAnchor)) {
     return errored(std::string("BURNIN_SYNC_START_UNIX_NS=\"") + syncStart + "\" is not a positive nanosecond epoch");
+  }
+
+  // Group scope: every rank meets at a start barrier (rack_barrier.h) after its
+  // devices are set up, and the root releases them all at one instant. The
+  // root's listener opens NOW, before device setup, so a worker scheduled first
+  // finds a backlog to wait in rather than a refused connection.
+  rackbarrier::Config barrier;
+  if (!rackbarrier::resolveConfig([](const char *k) { return std::getenv(k); }, &barrier, &err)) return errored(err);
+  if (barrier.enabled && shared) {
+    return errored("BURNIN_SYNC_START_UNIX_NS is set on a Group-scope rank; the group's start barrier picks the start, "
+                   "and two anchors would put the ranks on different grids");
+  }
+  int barrierFd = -1;
+  if (barrier.enabled && barrier.rank == 0) {
+    barrierFd = rackbarrier::listenOn(barrier.port, &err);
+    if (barrierFd < 0) return errored("group start barrier: " + err);
   }
 
   // Echoed before anything can fail, so a run killed at its deadline still
@@ -740,7 +763,7 @@ inline int run() {
   std::printf("power_swing_mode=pulse\n");
   std::printf("pulse_period_ms=%ld\n", s.cfg.periodMs);
   std::printf("pulse_duty_pct=%ld\n", s.cfg.dutyPct);
-  std::printf("pulse_sync=%s\n", shared ? "shared-clock" : "node");
+  std::printf("pulse_sync=%s\n", barrier.enabled ? "group-barrier" : shared ? "shared-clock" : "node");
   std::fflush(stdout);
   if (!xid.available) {
     // pulse_xid_events is then OMITTED, not zeroed: a gate on it fails closed.
@@ -778,6 +801,26 @@ inline int run() {
   s.args.a = kFmaA;
   s.args.b = kFmaB;
   for (int j = 0; j < kChains; ++j) s.args.ref[j] = chainReference(chainStart(j), kFmaA, kFmaB);
+
+  // The barrier. Every device is set up and idle; nothing has stepped. A rank
+  // that cannot rendezvous has measured nothing, so it is an Error.
+  if (barrier.enabled) {
+    rackbarrier::Outcome bo;
+    const bool ok = barrier.rank == 0
+                        ? rackbarrier::runRoot(barrierFd, barrier, rackbarrier::realtimeNs, &bo, &err)
+                        : rackbarrier::runWorker(barrier, rackbarrier::realtimeNs, &bo, &err);
+    if (!ok) return errored("group start barrier: " + err);
+    sharedAnchor = bo.startNs;
+    shared = true;
+    std::printf("sync_barrier_wait_ms=%.3f\n", bo.waitNs / 1e6);
+    if (barrier.rank == 0) {
+      // The group's own figures, from the one rank that measured every clock.
+      std::printf("sync_barrier_ranks=%d\n", bo.ranks);
+      std::printf("sync_barrier_skew_bound_ms=%.3f\n", bo.skewBoundNs / 1e6);
+      std::printf("sync_barrier_clock_offset_max_ms=%.3f\n", bo.offsetMaxNs / 1e6);
+    }
+    std::fflush(stdout);
+  }
 
   // The grid. The duration is the wall-time budget, counted from now, or from
   // the shared start when that is still ahead: the operator that set it also

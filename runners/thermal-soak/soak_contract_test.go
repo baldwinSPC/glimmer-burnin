@@ -365,6 +365,17 @@ func TestPulseModeVocabularyIsRegistered(t *testing.T) {
 			t.Errorf("%q is a fault counter pulse mode fails on, but pkg/contract marks it unsafe to gate", name)
 		}
 	}
+	// The Group start barrier's figures (rack_barrier.h, printed by
+	// pulse_train.cuh) are registered with a Combination, so a Group fold keeps
+	// them instead of dropping a key the ranks disagree on.
+	for _, name := range []string{"syncBarrierRanks", "syncBarrierSkewBoundMs", "syncBarrierClockOffsetMaxMs", "syncBarrierWaitMs"} {
+		if !containsValue(byRaw, name) {
+			t.Errorf("pulse mode does not emit %q", name)
+		}
+		if contract.CombinationFor(name) == contract.CombineUnclassified {
+			t.Errorf("%q has no Combination; a Group fold would drop it", name)
+		}
+	}
 	// The power figures are NVML-averaged and cannot resolve a millisecond
 	// edge; none may be offered as a gate.
 	for _, name := range []string{"pulsePowerDeltaW", "pulsePowerOnW", "pulseMinClockPct", "pulseStepLagMaxMs"} {

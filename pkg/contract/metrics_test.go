@@ -327,6 +327,11 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pulseEccUncorrected":       {UnitNone, ThresholdUseAcceptance},
 		"pulsePowerCapDrops":        {UnitNone, ThresholdUseAcceptance},
 		"pulseHwSlowdownEvents":     {UnitNone, ThresholdUseAcceptance},
+		// power-swing pulse mode, Group start barrier.
+		"syncBarrierRanks":            {UnitNone, ThresholdUseEvidence},
+		"syncBarrierSkewBoundMs":      {UnitMilliseconds, ThresholdUseEvidence},
+		"syncBarrierClockOffsetMaxMs": {UnitMilliseconds, ThresholdUseEvidence},
+		"syncBarrierWaitMs":           {UnitMilliseconds, ThresholdUseEvidence},
 		// power-swing.
 		"swingTransitions":             {UnitNone, ThresholdUseEvidence},
 		"swingWorstPostRampClockPct":   {UnitPercent, ThresholdUseEvidence},

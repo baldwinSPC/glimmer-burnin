@@ -424,6 +424,9 @@ be well under the period. Without the variable the grid is node-local
 | `BURNIN_POWER_PULSE_SAMPLE_INTERVAL_MS` | 20 | NVML is read at most this often, once late in an on-phase and once late in the following off-phase |
 | `BURNIN_DURATION_SECONDS` | 900 | wall-time budget, counted from start, or from the shared start when it is still ahead |
 | `BURNIN_SYNC_START_UNIX_NS` | unset | shared grid anchor (see above) |
+| `BURNIN_SYNC_BARRIER_PORT` | 29411 | Group scope: the port rank 0's start barrier listens on |
+| `BURNIN_SYNC_BARRIER_TIMEOUT_S` | 240 | Group scope: how long a rank waits at the barrier for the rest; 10 to 280 |
+| `BURNIN_SYNC_BARRIER_LEAD_MS` | 2000 | Group scope: how far ahead of the release the shared start is set; 500 to 15000 |
 
 Out-of-range values are **refused** (Error), not clamped: the period and duty
 are the test. Both phases must be at least 1 ms, and the duration must fit at
@@ -475,6 +478,8 @@ mode.
 | `pulse_min_clock_pct` | `pulseMinClockPct` | evidence | lowest on-phase SM clock, % of rated boost |
 | `pulse_cuda_errors`, `pulse_xid_unattributed` | `pulseCudaErrors`, `pulseXidUnattributed` | evidence | |
 | `power_swing_mode`, `pulse_sync`, `pulse_period_ms`, `pulse_duty_pct` | | evidence | configuration, echoed before the run |
+| `sync_barrier_ranks`, `sync_barrier_skew_bound_ms`, `sync_barrier_clock_offset_max_ms` | `syncBarrierRanks`, `syncBarrierSkewBoundMs`, `syncBarrierClockOffsetMaxMs` | evidence | Group scope, rank 0 only: ranks that met, the worst start skew between any two, and the largest clock offset the barrier corrected |
+| `sync_barrier_wait_ms` | `syncBarrierWaitMs` | evidence | Group scope: time this rank waited at the barrier |
 
 **`pulsePowerDeltaW` is a lower bound.** NVML averages board power over a
 window longer than a millisecond phase on most parts, so the delta shrinks
@@ -485,6 +490,46 @@ Metrics are re-emitted every `BURNIN_SOAK_PROGRESS_INTERVAL_S` (default 15 s)
 and at the end, so a log cut off partway through still parses into a
 snapshot. Pulse mode reports node-level folds only. It does not write the soak
 engine's per-device artifact or telemetry series.
+
+### Across a rack: Group scope
+
+At `scope: Group` every target node is one rank, and the ranks start the grid
+together. Each rank sets its devices up and holds them idle, then checks in
+with rank 0 over TCP (`BURNIN_ROOT_HOST`, port `BURNIN_SYNC_BARRIER_PORT`).
+Rank 0 pings each rank eight times and keeps the exchange with the smallest
+round trip, which gives that rank's clock offset to within half the round
+trip. Once **every** rank has checked in, rank 0 picks a start
+`BURNIN_SYNC_BARRIER_LEAD_MS` ahead and sends each rank that instant on the
+rank's own clock. So no rank steps until all are present, and the alignment
+does not depend on NTP: `syncBarrierSkewBoundMs` is the measured worst start
+skew between any two ranks (the two largest per-rank bounds added). Host-side
+step lateness (`pulseStepLagMaxMs`) comes on top.
+
+`BURNIN_SYNC_START_UNIX_NS` set on a Group rank is an Error: the barrier picks
+the start, and two anchors would split the grid. A rank that cannot reach rank
+0, or a rank 0 that does not see every rank within
+`BURNIN_SYNC_BARRIER_TIMEOUT_S`, exits Error and names the missing ranks.
+
+The operator refuses a Group-scope power-swing at start, before any cordon or
+pod, unless:
+
+- the runner is in pulse mode (the soak mode has no barrier);
+- the BurnInRun carries `burnin.glimmer.ai/rack-power-budget-watts`, a positive
+  whole number of watts;
+- every target Node carries `burnin.glimmer.ai/power-watts`, whole watts, and
+  the targets' draws sum to no more than the budget.
+
+Stage the amplitude through the target list: two nodes first, then more, run by
+run, while the budget allows. `config/samples/power-pulse-rack.yaml` is a
+worked example.
+
+**Verdict.** Each rank judges its own devices exactly as at Node scope (the
+Fail list above). The Group fold is the rack's result: Fail if any rank failed,
+with a message naming each rank's node and verdict, and the metrics combined
+across ranks. The fault counters and the power figures are summed, so
+`pulsePowerDeltaW` is the rack's step as NVML saw it, lateness takes the
+maximum, and clocks and step counts the minimum. The result names every node,
+as every Group result does.
 
 ### What needs hardware
 
@@ -505,8 +550,9 @@ grid, attribution, self-check reference and verdict order are unit-tested in
 - **MI355**: this mode is NVIDIA-only. The ROCm port (#882's power-swing-rocm)
   has the seconds-scale swing only. A pulse port needs the same grid, an amdgpu
   power-cap and RAS read, and its own hardware pass.
-- Cross-node: with #861 merged, check alignment across a rack against BMC
-  timestamps, and the clock agreement that alignment depends on.
+- Cross-node: check a Group-scope run's alignment across a rack against BMC
+  or power-shelf timestamps, and that `syncBarrierSkewBoundMs` holds against
+  them. The barrier is tested on loopback only (`rack_barrier_test.cc`).
 
 ## Telemetry series and clock drift
 

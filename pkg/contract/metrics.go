@@ -1476,7 +1476,7 @@ var registry = map[string]Metric{
 	},
 	"pulseSync": {
 		Name: "pulseSync", Unit: UnitNone,
-		Description:  "where pulse mode's step grid was anchored: node (CLOCK_MONOTONIC, this node alone) or shared-clock (BURNIN_SYNC_START_UNIX_NS on CLOCK_REALTIME, in phase with every node given the same start). A label",
+		Description:  "where pulse mode's step grid was anchored: node (CLOCK_MONOTONIC, this node alone) shared-clock (BURNIN_SYNC_START_UNIX_NS on CLOCK_REALTIME, in phase with every node given the same start), or group-barrier (a Group-scope rank released by the group's start barrier, see syncBarrierSkewBoundMs). A label",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1497,102 +1497,157 @@ var registry = map[string]Metric{
 		Description:  "load steps completed by EVERY device (the minimum over devices; all devices step on one grid). A windowed count, summed across segments",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
 	},
 	"pulseMissedSteps": {
 		Name: "pulseMissedSteps", Unit: UnitNone,
 		Description:  "grid steps skipped because the host reached the edge more than half an on-phase late, summed over devices; nonzero means the achieved edge rate is below the configured one",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
 	},
 	"pulseEdgesPerSecond": {
 		Name: "pulseEdgesPerSecond", Unit: UnitNone,
 		Description:  "achieved load edges per second (two per completed step) from the first grid edge to the end of the last completed step — the configured rate less missed steps",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
 	},
 	"pulseStepLagMaxMs": {
 		Name: "pulseStepLagMaxMs", Unit: UnitMilliseconds,
 		Description:  "the latest any device launched a step after its grid edge, host-side. Every device targets the same edges, so this also bounds the skew between devices. Includes the step after each NVML sample, whose reads can delay the next edge at short periods",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
 	},
 	"pulseStepLagMeanMs": {
 		Name: "pulseStepLagMeanMs", Unit: UnitMilliseconds,
 		Description:  "mean host-side launch lateness against the grid edge, over every device's completed steps",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
 	},
 	"pulsePowerOnW": {
 		Name: "pulsePowerOnW", Unit: UnitWatts,
 		Description:  "node board power late in the on-phase, summed over devices, as NVML reports it. NVML averages over a window longer than a millisecond phase on most parts, so this understates the on-phase draw at short periods",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
 	},
 	"pulsePowerOffW": {
 		Name: "pulsePowerOffW", Unit: UnitWatts,
 		Description:  "node board power late in the off-phase, summed over devices, as NVML reports it; the same averaging caveat as pulsePowerOnW",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
 	},
 	"pulsePowerDeltaW": {
 		Name: "pulsePowerDeltaW", Unit: UnitWatts,
 		Description:  "pulsePowerOnW minus pulsePowerOffW: the node's power step as NVML sees it. A LOWER BOUND on the real step, shrinking toward zero as the period falls below the driver's averaging window; the real edge needs a PSU or BMC power log. n/a where the part reports no power",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
 	},
 	"pulsePowerDeltaMinDeviceW": {
 		Name: "pulsePowerDeltaMinDeviceW", Unit: UnitWatts,
 		Description:  "the smallest single-device on-minus-off power. Near zero on one device while others swing means that device is not taking the step",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
 	},
 	"pulseMinClockPct": {
 		Name: "pulseMinClockPct", Unit: UnitPercent,
 		Description:  "the lowest SM clock sampled during an on-phase on any device, as a percentage of rated boost",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
 	},
 	"pulseLostDevices": {
 		Name: "pulseLostDevices", Unit: UnitNone,
 		Description:  "devices that NVML reported lost or needing a reset during the load steps. The runner fails on any; Equal 0",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
 	},
 	"pulseCudaErrors": {
 		Name: "pulseCudaErrors", Unit: UnitNone,
 		Description:  "CUDA errors that stopped a device's steps with nothing corroborating a hardware fault (no lost device, no attributed Xid). The runner reports these as Error, never Fail: a driver or runtime fault looks the same from inside the process",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
 	},
 	"pulseXidEvents": {
 		Name: "pulseXidEvents", Unit: UnitNone,
 		Description:  "kernel-log Xid events whose PCI address names a device under test, from process start to the end of the steps. Omitted when /dev/kmsg is not readable. The runner fails on any; Equal 0",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
 	},
 	"pulseXidUnattributed": {
 		Name: "pulseXidUnattributed", Unit: UnitNone,
 		Description:  "kernel-log Xid events in the same window that name no device under test, or no device at all; another tenant's fault is not this node's verdict",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
 	},
 	"pulseEccUncorrected": {
 		Name: "pulseEccUncorrected", Unit: UnitNone,
 		Description:  "uncorrectable volatile ECC errors counted during the load steps, summed over devices. n/a on a part with no ECC subsystem (GB10); omitted where ECC is switched off or unreadable. The runner fails on any; Equal 0",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
 	},
 	"pulsePowerCapDrops": {
 		Name: "pulsePowerCapDrops", Unit: UnitNone,
 		Description:  "times a device's enforced power limit fell below its idle value during the steps: the platform (BMC, PSU policy) capping the board in response. n/a where the part reports no power limit (GB10). The runner fails on any; Equal 0",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
 	},
 	"pulseHwSlowdownEvents": {
 		Name: "pulseHwSlowdownEvents", Unit: UnitNone,
 		Description:  "times a hardware-slowdown or hardware-power-brake throttle bit asserted during the steps that was not asserted at idle before them, counted on each rising edge. Software power capping is not counted: a healthy part sits at its cap. n/a where throttle reasons are unsupported. The runner fails on any; Equal 0",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
+	},
+
+	// --- Group start barrier (power-swing pulse mode at Group scope) --------
+	//
+	// Every rank of a Group-scope pulse run meets at a start barrier once its
+	// devices are idle, the root measures each rank's clock against its own,
+	// and releases them all at one instant on each rank's own clock. These
+	// say how well that worked. EVIDENCE: the bound depends on the network
+	// between the nodes, not on the hardware under test. The group-wide
+	// figures come from the root alone (Collective); the wait is every rank's
+	// (Max). See runners/power-swing/rack_barrier.h.
+	"syncBarrierRanks": {
+		Name: "syncBarrierRanks", Unit: UnitNone,
+		Description:  "ranks that met at the Group start barrier, the root included; reported by the root, which released none until all had arrived",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"syncBarrierSkewBoundMs": {
+		Name: "syncBarrierSkewBoundMs", Unit: UnitMilliseconds,
+		Description:  "upper bound on the start skew between ANY two ranks of the group: the two largest per-rank clock-offset bounds (half the best ping round trip each) added together. Measured, not assumed from the time daemon. Host-side step lateness (pulseStepLagMaxMs) comes on top",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"syncBarrierClockOffsetMaxMs": {
+		Name: "syncBarrierClockOffsetMaxMs", Unit: UnitMilliseconds,
+		Description:  "the largest wall-clock offset the root measured between itself and any rank: the misalignment a stamped epoch would have had, which the barrier corrected",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"syncBarrierWaitMs": {
+		Name: "syncBarrierWaitMs", Unit: UnitMilliseconds,
+		Description:  "time a rank spent at the start barrier waiting for the rest of the group (scheduling, image pulls, device setup on the slowest rank)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
 	},
 
 	// --- Duty cycle (power-swing) -------------------------------------------
