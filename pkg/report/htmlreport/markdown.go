@@ -45,6 +45,9 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 	addTimeSections(&p, in)
 	var b strings.Builder
 
+	if p.StatusBanner != "" {
+		fmt.Fprintf(&b, "> **%s.**\n\n", p.StatusBanner)
+	}
 	fmt.Fprintf(&b, "# Burn-in report — `%s/%s`\n\n", p.Run.Namespace, p.Run.Name)
 
 	// The banner. Every qualifier that changes what the phase MEANS goes on the

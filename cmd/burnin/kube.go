@@ -64,7 +64,8 @@ func loadWith(ctx context.Context, c client.Client, namespace, name string) (rep
 	if err != nil {
 		return report.Input{}, err
 	}
-	if len(envelopes) == 0 {
+	fromStatus := len(envelopes) == 0
+	if fromStatus {
 		// No sink delivered anything: render the run's current status instead,
 		// as a single delivery with no history.
 		warn("run %s/%s has delivered nothing to a ConfigMap sink; rendering its current status as one delivery, with no checkpoint history or charts", namespace, name)
@@ -75,6 +76,7 @@ func loadWith(ctx context.Context, c client.Client, namespace, name string) (rep
 	if err != nil {
 		return report.Input{}, err
 	}
+	in.FromStatus = fromStatus
 	in.Nodes = fingerprintsFor(ctx, c, &run)
 	in.Artifacts = artifactsFor(ctx, c, namespace, in.Envelopes)
 	return in, nil

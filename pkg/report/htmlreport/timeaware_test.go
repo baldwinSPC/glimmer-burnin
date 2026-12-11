@@ -170,3 +170,15 @@ func TestMarkdownCarriesTheSameTimeSections(t *testing.T) {
 		t.Error("markdown contains SVG")
 	}
 }
+
+func TestAStatusBuiltRunCarriesTheBannerInBothFormats(t *testing.T) {
+	i := timeAwareInput()
+	i.FromStatus = true
+	if !strings.Contains(html(t, i), report.StatusBanner) || !strings.Contains(md(t, i), report.StatusBanner) {
+		t.Error("banner missing from a status-built document")
+	}
+	i.FromStatus = false
+	if strings.Contains(html(t, i), report.StatusBanner) || strings.Contains(md(t, i), report.StatusBanner) {
+		t.Error("banner shown for a delivered record")
+	}
+}

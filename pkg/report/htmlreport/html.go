@@ -94,7 +94,9 @@ type page struct {
 	Devices   []deviceBlock
 	Faults    []faultRow
 	Warnings  []string
-	Meta      metaBlock
+	// StatusBanner is non-empty when the run was built from live status.
+	StatusBanner string
+	Meta         metaBlock
 }
 
 type runBlock struct {

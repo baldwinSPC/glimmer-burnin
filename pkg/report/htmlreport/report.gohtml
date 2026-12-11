@@ -130,6 +130,7 @@ tr.worst td{font-weight:650}
 <body>
 <div class="wrap">
 
+{{with .StatusBanner}}<div class="note" role="alert" style="border-left-width:8px;font-size:15px"><b>{{.}}.</b></div>{{end}}
 <header>
   <h1>Burn-in report</h1>
   <div class="sub mono">{{with .Run.Namespace}}{{.}}/{{end}}{{.Run.Name}}{{with .Run.Profile}} · profile {{.}}{{end}}</div>

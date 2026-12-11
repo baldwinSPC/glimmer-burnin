@@ -14,6 +14,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/report"
 )
 
 func TestRunWithNoSinkDeliveryRendersFromStatus(t *testing.T) {
@@ -69,4 +70,24 @@ func e1(e *contract.Envelope) []*contract.Envelope { return []*contract.Envelope
 func resultWithArtifact(node, test, cm, key, digest string) contract.TestResult {
 	return contract.TestResult{Name: test, Kind: test, Phase: "Passed", Nodes: []string{node},
 		Artifacts: []contract.ArtifactRef{{Name: "per-device.json", ConfigMap: cm, Key: key, Digest: digest}}}
+}
+
+func TestMachineFormatsRefuseStatusFallbackUnlessAllowed(t *testing.T) {
+	in := report.Input{FromStatus: true}
+	for _, format := range []string{"nvvs-json", "junit"} {
+		if checkStatusFallback(in, reportFlags{format: format}) == nil {
+			t.Errorf("%s rendered a status-built run without --allow-status-fallback", format)
+		}
+		if err := checkStatusFallback(in, reportFlags{format: format, allowStatusFallback: true}); err != nil {
+			t.Errorf("%s with the flag: %v", format, err)
+		}
+	}
+	for _, format := range []string{"html", "markdown"} {
+		if err := checkStatusFallback(in, reportFlags{format: format}); err != nil {
+			t.Errorf("%s carries a banner and must render: %v", format, err)
+		}
+	}
+	if err := checkStatusFallback(report.Input{}, reportFlags{format: "junit"}); err != nil {
+		t.Errorf("a delivered record must be unaffected: %v", err)
+	}
 }
