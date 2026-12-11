@@ -991,17 +991,28 @@ inline bool loadAllowed(const DeviceCtx *d, double now) {
 }
 
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
-// (any pointer may still be null).
+// (any pointer may still be null) and repeated calls. Each handle is cleared as
+// it is released: setupDevice's failure path releases, and the run's teardown
+// releases every context again, so without clearing a setup failure freed the
+// same buffers twice.
 inline void releaseDevice(DeviceCtx *d) {
   cudaSetDevice(d->index);
   cudaFree(d->dA);
+  d->dA = nullptr;
   cudaFree(d->dB);
+  d->dB = nullptr;
   cudaFree(d->dC);
+  d->dC = nullptr;
   cudaFree(d->dRef);
+  d->dRef = nullptr;
   cudaFree(d->dCounters);
+  d->dCounters = nullptr;
   if (d->evStart != nullptr) cudaEventDestroy(d->evStart);
+  d->evStart = nullptr;
   if (d->evStop != nullptr) cudaEventDestroy(d->evStop);
+  d->evStop = nullptr;
   if (d->stream != nullptr) cudaStreamDestroy(d->stream);
+  d->stream = nullptr;
 }
 
 // setupDevice resolves the device's identity, its NVML handle, its ECC start

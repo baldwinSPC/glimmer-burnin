@@ -133,13 +133,32 @@ static int runMain() {
 	// soak::run() already refuses to return m.ok when NO device produced any
 	// iteration at all.
 
-	if (m.tempKnown && m.peakTempC > maxTempC) {
+	// An unread sensor is an unjudged part, not a cool one. The ceiling and the
+	// floor below used to apply only when a value existed, so a missing or
+	// renamed hwmon node removed the gate instead of failing it. m.tempUnread /
+	// m.clockUnread name every device that ran but delivered no sample, so one
+	// device reading fine cannot vouch for another that did not.
+	if (!m.tempKnown || !m.tempUnread.empty()) {
+		return soak::errored(
+		    kKeys, "no temperature could be read (hwmon junction/edge/mem label or temp1_input) for device " +
+		               (m.tempUnread.empty() ? std::string("0") : m.tempUnread) +
+		               "; the " + std::to_string(static_cast<int>(maxTempC)) +
+		               "C ceiling was not judged; hardware unjudged");
+	}
+	if (!m.clockKnown || !m.clockUnread.empty()) {
+		return soak::errored(
+		    kKeys, "no clock could be read from pp_dpm_sclk for device " +
+		               (m.clockUnread.empty() ? std::string("0") : m.clockUnread) + "; the " +
+		               std::to_string(static_cast<int>(minClockPct)) +
+		               "% clock floor was not judged; hardware unjudged");
+	}
+	if (m.peakTempC > maxTempC) {
 		char reason[192];
 		std::snprintf(reason, sizeof(reason), "peak temperature %.0fC exceeded the %.0fC ceiling",
 		              m.peakTempC, maxTempC);
 		return soak::fail(kKeys, reason);
 	}
-	if (m.clockKnown && m.sustainedClockPct < minClockPct) {
+	if (m.sustainedClockPct < minClockPct) {
 		char reason[192];
 		std::snprintf(reason, sizeof(reason),
 		              "sustained clock %.1f%% of the ladder top fell below the %.1f%% floor",
