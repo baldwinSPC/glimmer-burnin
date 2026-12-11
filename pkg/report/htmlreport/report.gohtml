@@ -90,6 +90,30 @@ td.node{font-family:ui-monospace,Menlo,monospace;white-space:nowrap}
 .endpoints{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--soft)}
 footer{margin-top:44px;border-top:1px solid var(--rule);padding-top:14px;font-size:12px;color:var(--soft)}
 
+/* Series charts. Identity is colour AND marker shape; the slots are the
+   validated categorical palette, dark values stepped for the dark surface. */
+:root{--s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600;--s4:#ee7fac;--s5:#008a17;--s6:#6a4ce2;--s7:#ec4647}
+@media (prefers-color-scheme:dark){
+  :root{--s0:#338ced;--s1:#e76624;--s2:#00a888;--s3:#d28e05;--s4:#e24d8b;--s5:#0aac23;--s6:#9887ef;--s7:#eb6263}
+}
+svg.chart{width:100%;height:auto;max-width:640px;display:block}
+svg.chart .grid{stroke:var(--rule);stroke-width:1}
+svg.chart .axis{stroke:var(--soft);stroke-width:1}
+svg.chart .tick{fill:var(--soft);font-size:11px}
+.line{fill:none;stroke-width:2}
+.pt{stroke:var(--bg);stroke-width:1.5}
+.pt.x{fill:none;stroke-width:2.5}
+.s0{stroke:var(--s0);fill:var(--s0)}.s1{stroke:var(--s1);fill:var(--s1)}.s2{stroke:var(--s2);fill:var(--s2)}
+.s3{stroke:var(--s3);fill:var(--s3)}.s4{stroke:var(--s4);fill:var(--s4)}.s5{stroke:var(--s5);fill:var(--s5)}
+.s6{stroke:var(--s6);fill:var(--s6)}.s7{stroke:var(--s7);fill:var(--s7)}
+.line.s0,.line.s1,.line.s2,.line.s3,.line.s4,.line.s5,.line.s6,.line.s7{fill:none}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;margin:6px 0 0;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px}
+details.data{margin-top:6px;font-size:12.5px}
+details.data summary{cursor:pointer;color:var(--soft)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.worst td{font-weight:650}
+
 /* Print: this document gets printed and attached to claims. Force light,
    keep the pills readable, and never break a card across a page. */
 @media print{
@@ -222,6 +246,67 @@ footer{margin-top:44px;border-top:1px solid var(--rule);padding-top:14px;font-si
         {{end}}
         {{if .Notes}}<ul class="notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
       </div>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+</section>
+{{end}}
+
+{{if .History}}
+<section>
+  <div class="head"><h2>Checkpoint history</h2><span class="sub">Progress as delivered, in sequence order</span></div>
+  <div class="scroll">
+    <table>
+      <caption class="sub" style="text-align:left;padding-bottom:6px">Each row is one delivery the run made; the counts are cumulative.</caption>
+      <thead><tr><th>Checkpoint</th><th>Sent</th><th>Phase</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Errored</th><th class="num">Skipped</th><th>Progress</th></tr></thead>
+      <tbody>
+        {{range .History}}
+        <tr><td>{{.Seq}}</td><td class="mono">{{.SentAt}}</td><td><span class="pill {{.Class}}">{{.Word}}</span></td>
+        <td class="num">{{.Passed}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Errored}}</td><td class="num">{{.Skipped}}</td><td>{{.Progress}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}
+
+{{if .Charts}}
+<section>
+  <div class="head"><h2>Metrics over time</h2><span class="sub">Folded value at each checkpoint, not raw samples</span></div>
+  {{range .Charts}}
+  <div class="card">
+    <div class="t"><h3 style="margin:0">{{.Title}}</h3></div>
+    <div class="b">
+      {{.SVG}}
+      <ul class="legend">{{range .Legend}}<li>{{.Swatch}}<span class="mono">{{.Label}}</span></li>{{end}}</ul>
+      <details class="data"><summary>Data table</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Checkpoint</th>{{range .Columns}}<th class="num">{{.}}</th>{{end}}</tr></thead>
+          <tbody>{{range .Rows}}<tr><td class="mono">{{.Label}}</td>{{range .Cells}}<td class="num">{{.}}</td>{{end}}</tr>{{end}}</tbody>
+        </table></div>
+      </details>
+    </div>
+  </div>
+  {{end}}
+</section>
+{{end}}
+
+{{if .Devices}}
+<section>
+  <div class="head"><h2>Per-GPU breakdown</h2><span class="sub">A node verdict is gated on its worst device</span></div>
+  {{range .Devices}}
+  <div class="card">
+    <div class="t"><h3 class="mono" style="margin:0">{{.Node}}</h3><span class="sub">{{.Test}}</span></div>
+    <div class="b">
+      {{if .Folded}}<div class="kv">{{range .Folded}}<span><b>{{.Key}}</b> {{.Value}}</span>{{end}}</div>{{end}}
+      {{with .Note}}<p class="sub" style="margin:8px 0 0">{{.}}</p>{{end}}
+      {{range .Tables}}
+      <div class="scroll" style="margin-top:10px"><table>
+        <caption class="sub" style="text-align:left;padding-bottom:4px">{{.Title}}</caption>
+        <thead><tr><th>GPU</th><th>Bus</th><th>Model</th>{{range .Columns}}<th class="num">{{.}}</th>{{end}}</tr></thead>
+        <tbody>{{range .Rows}}<tr{{if .Worst}} class="worst"{{end}}><td>{{.Index}}{{if .Worst}} (worst){{end}}</td><td class="mono">{{.Bus}}</td><td>{{.Name}}</td>{{range .Cells}}<td class="num">{{.}}</td>{{end}}</tr>{{end}}</tbody>
+      </table></div>
       {{end}}
     </div>
   </div>
