@@ -192,6 +192,17 @@ func TestResolve(t *testing.T) {
 		{name: "an unknown vendor falls through as before", kind: contract.KindMemoryBW,
 			vendor: "", want: nvidiaDefault},
 
+		// Intel is PARKED (#695): an Intel node is an unjudged Error, never a
+		// Fail or a Skip, and xpu-diag says outright that it is parked.
+		{name: "an NVIDIA-only default on an Intel node", kind: contract.KindMemoryBW,
+			vendor: "intel", wantErr: "intel"},
+		{name: "the parked Intel kind", kind: contract.KindXPUDiag, vendor: "intel",
+			wantErr: "parked"},
+		{name: "the parked Intel kind with a vendor map that omits Intel", kind: contract.KindXPUDiag,
+			runner: byVendor(rocm), vendor: "intel", wantErr: "parked"},
+		{name: "the parked Intel kind runs when an image is named", kind: contract.KindXPUDiag,
+			runner: img("example.invalid/xpu:v1"), vendor: "intel", want: "example.invalid/xpu:v1"},
+
 		{name: "no default at all", kind: contract.KindCustom, vendor: "nvidia",
 			wantErr: "spec.runner.image"},
 	} {
