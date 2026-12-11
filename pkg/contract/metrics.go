@@ -888,6 +888,20 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// deviceLost counts accelerators that stopped responding AFTER completing
+	// an iteration: a kernel, launch or counter read that failed on a device
+	// the same work had already succeeded on. The soak engines exit 1 when it
+	// is non-zero and print it the moment it happens, so a gate on it holds
+	// even when the pod is ended before its final report. A failure before
+	// the first iteration is not counted; that is an Error (exit 3).
+	// Windowed, hence Sum; across ranks the worst rank describes the group.
+	"deviceLost": {
+		Name: "deviceLost", Unit: UnitNone,
+		Description:  "count of accelerators that stopped responding during the test window after completing at least one iteration — off the bus, an uncorrectable ECC error, a kernel that died mid-soak",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	// The CODE, which is a different quantity from the COUNT above and must not
 	// be confused with it. DCGM's DCGM_FI_DEV_XID_ERRORS holds "the specific
 	// XID error" rather than a running total, so it answers "which" and never

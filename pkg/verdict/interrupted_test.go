@@ -12,6 +12,7 @@ func TestIsWindowedCount(t *testing.T) {
 		"nonfiniteCount":    true,
 		"xidEvents":         true,
 		"kernelFatalErrors": true,
+		"deviceLost":        true,
 		// A lifetime total: a partial reading is not a lower bound on anything.
 		"eccErrors": contract.AggregationFor("eccErrors") == contract.AggSum,
 		// Dimensional, or a floor/ceiling gauge.
@@ -42,6 +43,10 @@ func TestInterruptedFaults(t *testing.T) {
 			map[string]string{"xidEvents": "2"},
 			[]contract.Threshold{th("xidEvents", contract.LTE, "1")},
 			[]string{"xidEvents"}},
+		{"a lost device is proven against deviceLost Equal 0",
+			map[string]string{"deviceLost": "1"},
+			[]contract.Threshold{th("deviceLost", contract.EQ, "0")},
+			[]string{"deviceLost"}},
 		{"a count past an Equal is proven",
 			map[string]string{"miscompares": "3"},
 			[]contract.Threshold{th("miscompares", contract.EQ, "0")},

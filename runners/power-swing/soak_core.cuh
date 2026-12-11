@@ -857,6 +857,7 @@ struct DeviceCtx {
   bool active = false;   // still iterating; false once finished, skipped, or errored
   int exitCode = kExitPass; // this device's own outcome: 0 ran cleanly, 1 fault, 2 skip, 3 error
   std::string detail;    // why, for combineExitCodes' caller to explain
+  bool lost = false;     // stopped responding after completing an iteration (device_lost=)
 
   cudaDeviceProp props{};
   std::string busId;
@@ -1367,11 +1368,21 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   // A device that never completed an iteration is NOT latched: a kernel that
   // fails on its first launch is a runner or driver problem until proven
   // otherwise, and stays exit 3.
-  auto latchFault = [&](DeviceCtx *d, const std::string &what) {
+  //
+  // A LOST device is also counted in device_lost=, printed here at once (the
+  // sticky copy; parsing is last-occurrence-wins) and again in the final
+  // report, so a gate on deviceLost sees it even if the pod never gets there.
+  auto latchFault = [&](DeviceCtx *d, const std::string &what, bool lost) {
     d->exitCode = kExitFail;
     d->detail = what;
     d->active = false;
+    d->lost = lost;
     std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+    if (lost) {
+      int n = 0;
+      for (DeviceCtx *o : active) n += o->lost ? 1 : 0;
+      std::printf("device_lost=%d\n", n);
+    }
     std::fflush(stdout);
     const double now = nowSeconds();
     for (DeviceCtx *o : active) {
@@ -1397,7 +1408,8 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
         // The same launch succeeded before. A sticky error surfacing here is
         // the device going away under load, not a bad launch configuration.
         latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
-                          " iteration(s): " + cudaGetErrorString(launchErr));
+                          " iteration(s): " + cudaGetErrorString(launchErr),
+                   /*lost=*/true);
         return;
       }
       d->exitCode = kExitError;
@@ -1469,7 +1481,8 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             if (d->iterations > 1) {
               latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations - 1) +
                                 " iteration(s): could not read the device counter block: " +
-                                cudaGetErrorString(readErr));
+                                cudaGetErrorString(readErr),
+                         /*lost=*/true);
               continue;
             }
             d->exitCode = kExitError;
@@ -1485,7 +1498,8 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             latchFault(d, std::to_string(d->hostCounters[kCounterMiscompares]) + " wrong and " +
                               std::to_string(d->hostCounters[kCounterNonfinite]) +
                               " non-finite element(s) in iteration " + std::to_string(d->iterations) +
-                              " — the part returned a different answer to identical arithmetic");
+                              " — the part returned a different answer to identical arithmetic",
+                       /*lost=*/false);
             continue;
           }
           if (nowSeconds() >= d->deadline) {
@@ -1501,7 +1515,8 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             // bus, an uncorrectable ECC error, an Xid. That is a fact about the
             // part, and exit 3 would let the operator retry it into a pass.
             latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
-                              " iteration(s): " + cudaGetErrorString(q));
+                              " iteration(s): " + cudaGetErrorString(q),
+                       /*lost=*/true);
           } else {
             d->exitCode = kExitError;
             d->detail = std::string("soak kernel failed: ") + cudaGetErrorString(q);
@@ -1821,6 +1836,14 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
   emitDeviceMeasurementImpl(k, allPtrs, foldRules, nvml, &seq, finished - runStart, visible, windowS, conc.mode,
                            underMig, /*final=*/true, xidWatch, xidTally, duty);
+  // How many devices stopped responding after completing an iteration. Always
+  // printed: 0 is a positive fact, since every device's stream was polled to
+  // the end of its window or to the fault that ended the soak.
+  {
+    int lost = 0;
+    for (auto &d : ctxs) lost += d.lost ? 1 : 0;
+    std::printf("device_lost=%d\n", lost);
+  }
 
   // Re-fold once more into *m for the caller's own assertions, from exactly
   // the same reports the final emission just printed.

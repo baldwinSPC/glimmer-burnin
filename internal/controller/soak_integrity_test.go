@@ -264,3 +264,32 @@ func TestShortSegment_TheFloor(t *testing.T) {
 		t.Error("an unsegmented test was judged by the segment floor")
 	}
 }
+
+// A device that was lost mid-segment, in a pod that never reached its final
+// report (the runner printed device_lost=1 the moment it happened, then the pod
+// was killed), still fails a `deviceLost Equal 0` gate with no retry.
+func TestSoak_ALostDeviceInAnErroredSegmentFailsTheSoak(t *testing.T) {
+	run := newRun("run1", "acceptance", "spark-a")
+	run.Spec.RetryOnErrorLimit = int32p(3)
+	gate := burninv1alpha1.Threshold{Metric: "deviceLost", Comparison: burninv1alpha1.EQ, Value: "0"}
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		soakTest("soak", 2700, 900, gate),
+		profile("acceptance", nil, false, testRef("soak")),
+		run,
+	)
+
+	h.burnSegment("run1", 1, 0, cleanSegment()+"device_lost=0\n")
+	h.burnSegment("run1", 2, 137,
+		"fault: device 0: device lost mid-soak after 812 iteration(s): unspecified launch failure; the soak stops at the first fault\ndevice_lost=1\n")
+	h.reconcileUntilSettled("run1")
+
+	got := h.run("run1")
+	if got.Status.Phase != burninv1alpha1.RunFailed {
+		t.Fatalf("run phase = %q, want Failed (results: %+v)", got.Status.Phase, got.Status.Results)
+	}
+	res := soakResult(t, got)
+	if res.ErrorRetries != 0 || len(res.Violations) != 1 || res.Violations[0].Metric != "deviceLost" {
+		t.Errorf("retries %d, violations %+v — want no retry and the deviceLost gate", res.ErrorRetries, res.Violations)
+	}
+}
