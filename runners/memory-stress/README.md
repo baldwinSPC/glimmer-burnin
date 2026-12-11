@@ -322,3 +322,16 @@ upstream's `COPYING` stops being Apache-2.0.
   runner list. Both are deliberate: an entry pointing at a tag nobody has pushed
   is an ImagePullBackOff on every node. Add them when this image has been built,
   verified on real hardware, and published.
+
+## Kernel-log watch
+
+The test window is watched through the shared kernel-log matcher stamped into
+`zz_runnerlib.go` (the same reader and pattern table host-health uses). It
+opens `/dev/kmsg` (`BURNIN_KMSG_PATH`) at the tail just before the load and
+reads it just after, so a fault is attributed to this test and nothing earlier
+is charged to it. It emits `xid_source` always; `xid_count`, `last_xid_code`,
+`kernel_hw_errors`, `kernel_fatal_errors` and the per-class `kmsg_*_events`
+counters only when the drain completed; `xid_source_detail` when the log could
+not be opened (it needs the same grant as host-health); `xid_log_dropped=1`
+when records were lost. `BURNIN_KMSG_AFTER_SEQ` makes it resume from a prior
+segment's `kmsg_last_seq` instead of the tail.

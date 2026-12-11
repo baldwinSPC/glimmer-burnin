@@ -608,3 +608,12 @@ throwing symbol errors or dropping subnet-management packets.
 namespace mode. That reports `fabricCounterStatus=absent` and emits **no**
 counter at all, so a threshold on one fails closed rather than certifying a
 fabric nobody looked at.
+
+## Shared kernel-log matcher
+
+The `/dev/kmsg` reader and the pattern table (NVIDIA Xid and SXid, amdgpu
+reset and RAS, PCIe AER, MCE, EDAC, NVMe) live in `hack/runnerlib` and are
+stamped into every Go runner. This probe adds the per-class windowed counters
+`kmsg_*_events` and `kmsg_event_detail` to what it already emitted. The
+fixtures in `testdata/kmsg` and the counts in `testdata/kmsg/expected.tsv` are
+the contract any other implementation of the matcher is asserted against.

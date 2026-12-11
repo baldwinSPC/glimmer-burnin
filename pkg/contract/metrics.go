@@ -1533,6 +1533,87 @@ var registry = map[string]Metric{
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The per-class kernel-log counters of the shared matcher (the kmw* table
+	// in hack/runnerlib), windowed like xidEvents and therefore Sum. Acceptance
+	// is reserved for classes whose wording itself states an uncorrected or
+	// reset event; the rest are Evidence because their lines are emitted for
+	// corrected or informational events as well. A counter is ABSENT, never
+	// zero, when the kernel log could not be read (see xidSource).
+	"kmsgAmdgpuResetEvents": {
+		Name: "kmsgAmdgpuResetEvents", Unit: UnitNone,
+		Description:  "count of amdgpu GPU reset lines (\"GPU reset begin\" / \"GPU reset succeeded\") in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgAmdgpuRasUeEvents": {
+		Name: "kmsgAmdgpuRasUeEvents", Unit: UnitNone,
+		Description:  "count of amdgpu RAS lines reporting an uncorrectable, fatal or poisoned error in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgAerUncorrectedEvents": {
+		Name: "kmsgAerUncorrectedEvents", Unit: UnitNone,
+		Description:  "count of PCIe AER uncorrected (fatal or non-fatal) error reports in the kernel log during the test window, including the 'PCIe Bus Error: severity=Uncorrected' form",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgEdacUeEvents": {
+		Name: "kmsgEdacUeEvents", Unit: UnitNone,
+		Description:  "count of EDAC uncorrectable (UE) memory error lines in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgAerCorrectedEvents": {
+		Name: "kmsgAerCorrectedEvents", Unit: UnitNone,
+		Description:  "count of PCIe AER corrected error reports in the kernel log during the test window. Corrected errors are the link coping, not failing: worth trending, never a verdict on their own",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgEdacCeEvents": {
+		Name: "kmsgEdacCeEvents", Unit: UnitNone,
+		Description:  "count of EDAC corrected (CE) memory error lines in the kernel log during the test window. Trend it; one is a working part",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgMceEvents": {
+		Name: "kmsgMceEvents", Unit: UnitNone,
+		Description:  "count of machine check lines in the kernel log during the test window. Evidence only: the mcelog 'Machine check events logged' notice is printed for corrected events too. The gateable fatal class is kernelFatalErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgSxidEvents": {
+		Name: "kmsgSxidEvents", Unit: UnitNone,
+		Description:  "count of NVIDIA NVSwitch SXid lines in the kernel log during the test window, of every severity. The fatal ones also count toward kernelFatalErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgNvmeTimeoutEvents": {
+		Name: "kmsgNvmeTimeoutEvents", Unit: UnitNone,
+		Description:  "count of NVMe I/O timeouts and controller resets in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgEventDetail": {
+		Name: "kmsgEventDetail", Unit: UnitNone,
+		Description:  "the first matched kernel-log events of the window, one line each: severity, sequence number, PCI address and the raw line. Free text for a human; never a number, never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgLastSeq": {
+		Name: "kmsgLastSeq", Unit: UnitNone,
+		Description:  "the newest /dev/kmsg sequence number this test consumed: where the next segment of a soak resumes so the gap between segments is watched, not skipped",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// Host identity from fingerprint-probe (#541). The counts and capacities are
 	// Acceptance — a node that should have 20 CPUs and reports 10 has lost a
 	// cluster — and the strings are Evidence, like the PCI identity strings.

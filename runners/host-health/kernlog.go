@@ -2,13 +2,9 @@ package main
 
 import (
 	"bufio"
-	"errors"
-	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"strings"
-	"syscall"
 )
 
 // Kernel-log probe: the Xid scan.
@@ -33,65 +29,21 @@ import (
 // passing it on a zero nobody measured. See the README for what the pod needs
 // in order for /dev/kmsg to be readable at all.
 
-// xidPattern matches the driver's Xid line, e.g.
+// The patterns themselves live in the shared kernel-log table (kmwPatterns, in
+// zz_runnerlib.go), which every load runner reads too, so that two sources of
+// one metric cannot disagree about identical hardware. Three counters keep the
+// meaning this probe always gave them:
 //
-//	NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception
-//
-// Deliberately loose about what follows "Xid": the message body has changed
-// shape across driver generations, and a scan that silently stops matching
-// after a driver upgrade is worse than one that occasionally over-matches.
-var xidPattern = regexp.MustCompile(`(?i)NVRM:\s*Xid`)
-
-// hwErrorPatterns are vendor-neutral kernel hardware-fault markers. The Xid
-// scan above is NVIDIA-specific by construction — an Xid is an NVIDIA concept —
-// so this second, coarser scan is what gives the probe something to say on a
-// node whose accelerator is not NVIDIA, and on host-side faults (MCE, EDAC)
-// that no accelerator counter would ever show.
-//
-// It is heuristic, so it is EVIDENCE ONLY and never gated: a false positive
-// here must not condemn a node. A non-zero kernelHwErrors is a "go read the
-// kernel log" signal for a human.
-//
-// It is also noisier than it looks, and that is measured rather than assumed:
-// on a DGX Spark the GHES firmware-first driver prints the "[Hardware Error]:"
-// prefix on EVERY line of EVERY record it reports, CORRECTED ones included,
-// so one corrected event the platform handled can add several to this count.
-// The count that can be gated is kernelFatalErrors, below (#538).
-var hwErrorPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)machine check`),           // x86 MCE
-	regexp.MustCompile(`(?i)\[hardware error\]`),      // mce/EDAC printk prefix
-	regexp.MustCompile(`(?i)uncorrectable error`),     // EDAC, NVMe, PCIe
-	regexp.MustCompile(`(?i)amdgpu.*(gpu reset|ras)`), // AMD accelerator fault
-	// An AER ERROR report, not the subsystem prefix: every root port prints
-	// "pcieport ...: AER: enabled with IRQ N" at boot, which read as eight
-	// hardware errors on every healthy DGX Spark (#551).
-	regexp.MustCompile(`(?i)pcieport.*\bAER:.*\berror\b`),
-}
-
-// fatalErrorPatterns are kernel lines that report an UNCORRECTED or fatal
-// hardware event, matched one line at a time. Unlike hwErrorPatterns they key
-// on the field that states severity rather than on a prefix, which is what
-// makes the count safe to gate: kernelFatalErrors Equal 0.
-//
-//   - "event severity: fatal|recoverable" is the GHES record's own severity
-//     field (none / corrected / recoverable / fatal). "recoverable" is counted
-//     because it means uncorrected-but-handled: the data was lost, the kernel
-//     survived. A "corrected" record never matches.
-//   - "Uncorrected error", "MCE: ... Hardware event" and "Kernel panic" are
-//     the kernel's own wording for the same class on other paths.
-//   - "Xid ... critical" is NVIDIA's own escalation of an Xid, narrower than
-//     xidEvents, which counts every Xid.
-//
-// Patterns and severity split are ported from an independent GB10 acceptance
-// toolkit, whose authors confirmed the GHES behaviour against a real DGX Spark
-// boot log. A line is counted once however many patterns it matches.
-var fatalErrorPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)event severity:\s*(fatal|recoverable)`),
-	regexp.MustCompile(`(?i)\buncorrected error\b`),
-	regexp.MustCompile(`(?i)\bMCE:.*hardware event\b`),
-	regexp.MustCompile(`(?i)\bXid\b.*\bcritical\b`),
-	regexp.MustCompile(`(?i)\bkernel panic\b`),
-}
+//   - xid: the driver's own Xid line, matched loosely ("NVRM: Xid") because the
+//     body has changed shape across driver generations and a scan that
+//     silently stops matching after an upgrade is worse than one that
+//     over-matches.
+//   - hw: vendor-neutral hardware-fault markers (MCE, EDAC, amdgpu reset/RAS,
+//     AER error reports). Heuristic, so EVIDENCE ONLY and never gated; noisy on
+//     firmware-first platforms (a DGX Spark prints "[Hardware Error]:" on every
+//     line of every GHES record, corrected ones included, #538).
+//   - fatal: lines that state an UNCORRECTED or fatal event by the severity
+//     field itself, which is what makes kernelFatalErrors safe to gate.
 
 // kernelLog is a differenceable source of kernel messages.
 type kernelLog interface {
@@ -193,39 +145,19 @@ func (k *kernelLogProbe) why() string {
 	parts := make([]string, 0, len(k.tried))
 	permission := false
 	for _, a := range k.tried {
-		reason := "cannot open"
-		switch {
-		case errors.Is(a.err, os.ErrNotExist), errors.Is(a.err, syscall.ENOENT):
-			reason = "not present in this container (mount it with spec.runner.hostPaths)"
-		case errors.Is(a.err, os.ErrPermission), errors.Is(a.err, syscall.EACCES), errors.Is(a.err, syscall.EPERM):
-			reason = "present but not readable by this process"
-			permission = true
+		w := kmwWhy(a.path, a.err)
+		// kmwWhy appends the shared three-part-grant remedy; it is said once
+		// below for the whole list instead of once per candidate.
+		if base, _, ok := strings.Cut(w, kmwGrantRemedy); ok {
+			w, permission = base, true
 		}
-		parts = append(parts, a.path+": "+reason)
+		parts = append(parts, w)
 	}
 	out := strings.Join(parts, "; ")
 	if permission {
-		// The remedy nobody can guess from an errno. A privileged pod does NOT
-		// supply CAP_SYSLOG to a container running as a non-root uid, because
-		// the effective set is dropped on the switch away from root — so
-		// "privileged: true" looks like it should be enough and is not.
-		out += ". This image runs as uid 65532 by design, and reading /dev/kmsg needs THREE " +
-			"things at once — measured on GB10, issues #134 and #302: (1) a DEVICE-CGROUP " +
-			"GRANT, because the runtime denies a character device that was never granted; " +
-			"(2) uid 0, because a capability added to the bounding set does nothing for a " +
-			"non-root uid; and (3) CAP_SYSLOG wherever kernel.dmesg_restrict=1. Any two of " +
-			"the three still report none. HOW TO GET (1) DEPENDS ON WHO STARTED THIS POD. " +
-			"In Kubernetes it is privileged: true, and ONLY that: a hostPath volume grants " +
-			"no device cgroup even with type: CharDevice, which makes the kubelet assert " +
-			"the path is a character device and nothing more — measured, with CAP_SYSLOG " +
-			"effective and klogctl working while this open still returned EPERM. So " +
-			"in-cluster the one working recipe is privileged: true WITH runAsUser: 0, and " +
-			"privileged alone buys nothing because it grants everything to root and nothing " +
-			"to uid 65532. Under the burnin CLI the least-privilege form does work, because " +
-			"hostPaths type: CharDevice becomes --device there, which really is a grant. " +
-			"Alternatively mount a text kernel log this uid can read and point " +
-			"BURNIN_KERN_LOG_PATHS at it, though one is usually mode -rw-r----- syslog:adm " +
-			"and unreadable for the same reason"
+		out += kmwGrantRemedy + ". Alternatively mount a text kernel log this uid can read and point " +
+			"BURNIN_KERN_LOG_PATHS at it, though one is usually mode -rw-r----- syslog:adm and unreadable " +
+			"for the same reason"
 	}
 	return out
 }
@@ -299,14 +231,25 @@ func (k *kernelLogProbe) emit(out *emitter) {
 		return
 	}
 	if k.baselineOK && k.windowOK {
-		out.setInt(keyXidCount, k.win.xid)
-		out.setInt("kernel_hw_errors", k.win.hw)
-		out.setInt("kernel_fatal_errors", k.win.fatal)
+		out.setInt(keyXidCount, k.win.n("xid"))
+		out.setInt("kernel_hw_errors", k.win.n("hw"))
+		out.setInt("kernel_fatal_errors", k.win.n("fatal"))
+		// The per-class counters of the shared table, windowed like the three
+		// above and under the same both-samples rule.
+		for _, name := range kmwCounters[3:] {
+			out.setInt("kmsg_"+name+"_events", k.win.n(name))
+		}
+		if len(k.win.t.Events) > 0 {
+			out.set("kmsg_event_detail", kmwDescribe(k.win.t.Events, 3))
+		}
+		if k.win.t.LastXid > 0 {
+			out.setInt("last_xid_code", int64(k.win.t.LastXid))
+		}
 	}
 	if k.baselineOK {
-		out.setInt("xid_preexisting", k.pre.xid)
-		out.setInt("kernel_hw_errors_preexisting", k.pre.hw)
-		out.setInt("kernel_fatal_errors_preexisting", k.pre.fatal)
+		out.setInt("xid_preexisting", k.pre.n("xid"))
+		out.setInt("kernel_hw_errors_preexisting", k.pre.n("hw"))
+		out.setInt("kernel_fatal_errors_preexisting", k.pre.n("fatal"))
 	}
 	if k.dropped {
 		// The ring buffer wrapped, the reader fell behind, or a scan failed
@@ -317,152 +260,43 @@ func (k *kernelLogProbe) emit(out *emitter) {
 	}
 }
 
-// messageCounter is the entire reason the scan ever produced messages: three
-// tallies. It is a struct with a visit method rather than a closure so the same
+// messageCounter is the entire reason the scan ever produced messages: the
+// shared table's tallies. It is a struct with a visit method rather than a closure so the same
 // counting rule is reachable from a test without re-stating it.
 //
 // The tallies are independent, not a partition: a fatal GHES line also carries
 // the "[Hardware Error]" prefix and is counted by both hw and fatal.
-type messageCounter struct{ xid, hw, fatal int64 }
+type messageCounter struct{ t kmwTally }
 
-func (c *messageCounter) visit(m string) {
-	if xidPattern.MatchString(m) {
-		c.xid++
-	}
-	if matchesAny(fatalErrorPatterns, m) {
-		c.fatal++
-	}
-	if matchesAny(hwErrorPatterns, m) {
-		c.hw++
-	}
-}
+func (c *messageCounter) visit(m string) { c.t.Add(kmwRecord{Level: -1, Msg: m}) }
 
-func matchesAny(ps []*regexp.Regexp, m string) bool {
-	for _, p := range ps {
-		if p.MatchString(m) {
-			return true
-		}
-	}
-	return false
-}
+// n is one counter from the shared table, by name.
+func (c *messageCounter) n(name string) int64 { return c.t.Counts[name] }
 
 // ---------------------------------------------------------------------------
 // /dev/kmsg
 // ---------------------------------------------------------------------------
 
-// kmsgSource reads /dev/kmsg through a raw file descriptor.
-//
-// The raw descriptor is not incidental. os.File registers a pollable character
-// device with the Go runtime poller, and a Read on an empty /dev/kmsg would
-// then BLOCK waiting for the next kernel message instead of returning EAGAIN —
-// the runner would hang until the pod's deadline killed it. syscall.Read on a
-// descriptor the runtime never adopted returns EAGAIN as the kernel intended.
-type kmsgSource struct {
-	fd int
-	// maxReads bounds one drain. It is a field rather than a bare use of the
-	// constant so a test can lower it: with a 16 KiB buffer a regular file
-	// reaches EOF long before 200000 reads, so the exhaustion path is otherwise
-	// unreachable from a test and would be a guard nobody had ever executed.
-	maxReads int
-	// pending holds a trailing partial line. A read of the real /dev/kmsg
-	// always returns whole records, but BURNIN_KMSG_PATH may point at a
-	// captured log, where one read returns many records and can stop
-	// mid-record at the buffer boundary.
-	pending string
-}
-
-// maxRecordsPerScan bounds one drain. The ring buffer is finite, but a source
-// that never returns EAGAIN (a misconfigured BURNIN_KMSG_PATH, say) must not
-// spin forever.
-const maxRecordsPerScan = 200000
-
-// kmsgBufSize exceeds the kernel's maximum record size; a short buffer makes
-// read() fail with EINVAL rather than truncate.
-const kmsgBufSize = 16384
+// kmsgSource adapts the shared reader (kmwSource, zz_runnerlib.go: raw-fd
+// reads, EAGAIN/EPIPE and read-bound handling) to this probe's string visitor.
+// host-health differences two full drains, so it opens at the START of the ring
+// and counts what was already there as preexisting; a load runner opens at the
+// tail instead.
+type kmsgSource struct{ *kmwSource }
 
 func openKmsg(path string) (*kmsgSource, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	src, err := kmwOpen(path, false)
 	if err != nil {
 		return nil, err
 	}
-	return &kmsgSource{fd: fd, maxReads: maxRecordsPerScan}, nil
+	return &kmsgSource{src}, nil
 }
 
 func (k *kmsgSource) scan(visit func(string)) error {
-	buf := make([]byte, kmsgBufSize)
-	var dropped error
-	for i := 0; i < k.maxReads; i++ {
-		n, err := syscall.Read(k.fd, buf)
-		switch {
-		case errors.Is(err, syscall.EINTR):
-			continue
-		case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EWOULDBLOCK):
-			// Nothing more to read right now: the window is drained.
-			return dropped
-		case errors.Is(err, syscall.EPIPE):
-			// Records were overwritten before we read them. The descriptor has
-			// already been repositioned at the next valid record, so keep
-			// going — but remember that the count is now a floor.
-			dropped = err
-			continue
-		case err != nil:
-			return err
-		case n == 0:
-			// EOF. Only a regular file (a test fixture, or an operator pointing
-			// BURNIN_KMSG_PATH at a captured log) can produce this.
-			return dropped
-		}
-		k.pending = visitKmsgChunk(k.pending+string(buf[:n]), visit)
-	}
-	// The bound was exhausted, so the drain did NOT complete. Reporting success
-	// here would hand the caller a truncated baseline that looks like a whole
-	// one: the source is left positioned somewhere arbitrary, and everything past
-	// the cut is counted as a window event by the next scan. Same wrong verdict
-	// as a failed baseline, reached by a different route.
-	return fmt.Errorf("kmsg drain stopped after %d reads without reaching the end of the log", k.maxReads)
+	return k.Scan(func(r kmwRecord) { visit(r.Msg) })
 }
 
-// visitKmsgChunk hands one read's messages to visit and returns any trailing
-// partial line to carry into the next read.
-//
-// A read of /dev/kmsg returns exactly one record, so this loop usually runs
-// once — but it must not ASSUME that, because a single read of a regular file
-// returns as many records as fit in the buffer and dropping all but the first
-// would silently lose Xids.
-func visitKmsgChunk(chunk string, visit func(string)) string {
-	for {
-		line, rest, ok := strings.Cut(chunk, "\n")
-		if !ok {
-			return chunk
-		}
-		chunk = rest
-		// Continuation lines carry the record's key=value dictionary
-		// (SUBSYSTEM=, DEVICE=), not text a fault would appear in.
-		if line == "" || line[0] == ' ' || line[0] == '\t' {
-			continue
-		}
-		visit(parseKmsgRecord(line))
-	}
-}
-
-func (k *kmsgSource) close() {
-	_ = syscall.Close(k.fd)
-}
-
-// parseKmsgRecord extracts the human-readable text of one /dev/kmsg record.
-//
-// A record is "<prio>,<seq>,<usec>,<flags>[,<k>=<v>...];<message>" optionally
-// followed by continuation lines that start with a space. Anything that is not
-// shaped like that is returned as-is rather than dropped: an unparsed line that
-// contains "Xid" should still be counted.
-func parseKmsgRecord(rec string) string {
-	_, rest, ok := strings.Cut(rec, ";")
-	if !ok {
-		return strings.TrimRight(rec, "\n")
-	}
-	msg, _, _ := strings.Cut(rest, "\n")
-	return msg
-}
+func (k *kmsgSource) close() { k.Close() }
 
 // ---------------------------------------------------------------------------
 // text kernel log

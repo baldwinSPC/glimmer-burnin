@@ -152,7 +152,27 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		sizing, p.testMB, p.coveredPct, sys.memTotalBytes/mib, p.threads, p.satSeconds,
 		cfg.durationSeconds, sys.limitBytes/mib, sys.memAvailableBytes/mib)
 
+	// The kernel-log watch opens at the TAIL immediately before the load and is
+	// read immediately after it, so a driver or memory fault is attributed to
+	// THIS test's window and nothing from before it is charged to it. The
+	// mechanism and the pattern table are the shared ones in zz_runnerlib.go;
+	// when /dev/kmsg is unreadable the counters are absent and xid_source says
+	// why, which fails a gate on them closed.
+	kmsgPath := "/dev/kmsg"
+	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
+		kmsgPath = v
+	}
+	kmsgOpts := kmwOptionsFromEnv()
+	watch, kmsgErr := kmwStart(kmsgPath, kmsgOpts)
+
 	res, wall, runErr := runStressapptest(cfg, p, em, stderr)
+
+	var drainErr error
+	if watch != nil {
+		drainErr = watch.Drain()
+		defer watch.Close()
+	}
+	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
 
 	// Every measurement first, decision second.
 	em.float("elapsed_s", wall.Seconds())

@@ -374,6 +374,9 @@ var aliases = map[string]map[string]string{
 		"sdc_count":           "sdcDetections",
 		"read_bandwidth_mbs":  "readBandwidthMBs",
 		"write_bandwidth_mbs": "writeBandwidthMBs",
+		// The shared kernel-log watch (hack/runnerlib), scoped to this test's
+		// own load window; the per-class kmsg_*_events keys need no alias.
+		"xid_count": "xidEvents",
 	},
 }
 

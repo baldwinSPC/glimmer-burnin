@@ -1,0 +1,23 @@
+# fixture	counter	count — asserted by runners/host-health/kmw_test.go. A second implementation
+# of the matcher (the C++ soak watch) is expected to be asserted against this same file.
+nvidia.log	xid	2
+nvidia.log	sxid	2
+nvidia.log	fatal	1
+nvidia.log	hw	2
+amd.log	amdgpu_reset	2
+amd.log	amdgpu_ras_ue	1
+amd.log	fatal	1
+amd.log	xid	0
+host.log	aer_corrected	2
+host.log	aer_uncorrected	2
+host.log	fatal	1
+host.log	mce	1
+host.log	edac_ce	1
+host.log	edac_ue	1
+host.log	nvme_timeout	2
+host.log	xid	0
+healthy.log	xid	0
+healthy.log	fatal	0
+healthy.log	sxid	1
+healthy.log	aer_corrected	0
+healthy.log	aer_uncorrected	0

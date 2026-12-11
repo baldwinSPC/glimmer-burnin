@@ -29,7 +29,7 @@ func countMessages(msgs []string) (xid, hw int64) {
 	for _, m := range msgs {
 		c.visit(m)
 	}
-	return c.xid, c.hw
+	return c.n("xid"), c.n("hw")
 }
 
 func TestParseKmsgRecord(t *testing.T) {
@@ -63,7 +63,7 @@ func TestParseKmsgRecord(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := parseKmsgRecord(tc.rec); got != tc.want {
+			if got := kmwParseRecord(tc.rec).Msg; got != tc.want {
 				t.Errorf("parseKmsgRecord() = %q, want %q", got, tc.want)
 			}
 		})
@@ -244,7 +244,7 @@ func TestKmsgSourceReadsEveryRecordInOneRead(t *testing.T) {
 func TestVisitKmsgChunkHoldsBackPartialRecord(t *testing.T) {
 	visited := func(chunk string) ([]string, string) {
 		var out []string
-		rest := visitKmsgChunk(chunk, func(m string) { out = append(out, m) })
+		rest := kmwVisitChunk(chunk, func(r kmwRecord) { out = append(out, r.Msg) })
 		return out, rest
 	}
 
@@ -695,10 +695,10 @@ func TestFatalCounterIgnoresCorrectedGHESRecords(t *testing.T) {
 	for _, m := range corrected {
 		c.visit(m)
 	}
-	if c.fatal != 0 {
-		t.Errorf("a corrected GHES record counted %d fatal errors, want 0", c.fatal)
+	if c.n("fatal") != 0 {
+		t.Errorf("a corrected GHES record counted %d fatal errors, want 0", c.n("fatal"))
 	}
-	if c.hw == 0 {
+	if c.n("hw") == 0 {
 		t.Errorf("the prefix heuristic stopped matching; kernelHwErrors is evidence and must keep counting")
 	}
 
@@ -712,8 +712,8 @@ func TestFatalCounterIgnoresCorrectedGHESRecords(t *testing.T) {
 	} {
 		var f messageCounter
 		f.visit(m)
-		if f.fatal != 1 {
-			t.Errorf("%q: fatal=%d, want exactly 1 (a line counts once however many patterns match)", m, f.fatal)
+		if f.n("fatal") != 1 {
+			t.Errorf("%q: fatal=%d, want exactly 1 (a line counts once however many patterns match)", m, f.n("fatal"))
 		}
 	}
 }
@@ -729,8 +729,8 @@ func TestAERDriverEnablementIsNotAHardwareError(t *testing.T) {
 	} {
 		c.visit(m)
 	}
-	if c.hw != 0 {
-		t.Errorf("boot-time AER enablement counted %d hardware errors, want 0", c.hw)
+	if c.n("hw") != 0 {
+		t.Errorf("boot-time AER enablement counted %d hardware errors, want 0", c.n("hw"))
 	}
 	for _, m := range []string{
 		"pcieport 0000:00:01.0: AER: Corrected error received: 0000:01:00.0",
@@ -738,8 +738,8 @@ func TestAERDriverEnablementIsNotAHardwareError(t *testing.T) {
 	} {
 		var e messageCounter
 		e.visit(m)
-		if e.hw != 1 {
-			t.Errorf("%q: hw=%d, want 1", m, e.hw)
+		if e.n("hw") != 1 {
+			t.Errorf("%q: hw=%d, want 1", m, e.n("hw"))
 		}
 	}
 }
