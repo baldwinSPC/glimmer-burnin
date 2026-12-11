@@ -217,6 +217,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"totalKernelMs":              {UnitMilliseconds, ThresholdUseEvidence},
 		"eccErrors":                  {UnitNone, ThresholdUseAcceptance},
 		"eccUncorrectedLifetime":     {UnitNone, ThresholdUseAcceptance},
+		"eccCorrected":               {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrected":             {UnitNone, ThresholdUseAcceptance},
 		"memoryErrors":               {UnitNone, ThresholdUseAcceptance},
 		"retentionBitFlips":          {UnitNone, ThresholdUseAcceptance},
 		"retentionBytesFlipped":      {UnitNone, ThresholdUseAcceptance},
@@ -476,7 +478,9 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		// The soak family's eccErrors is the OTHER measurand: the difference of
 		// the volatile counters across its own load window (#628, #752). Last
 		// would show a segmented soak only its final window's errors.
-		"eccErrors": {AggSum, "a per-window delta, so segments add"},
+		"eccErrors":      {AggSum, "a per-window delta, so segments add"},
+		"eccCorrected":   {AggSum, "its corrected half, a delta too"},
+		"eccUncorrected": {AggSum, "its uncorrected half, a delta too"},
 
 		// WINDOWED events from the same runner, which DO sum.
 		"xidEvents":            {AggSum, "counted from the kernel log over the window"},

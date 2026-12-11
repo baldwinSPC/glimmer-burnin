@@ -206,10 +206,9 @@ func amdState(s amdSample) counterState {
 // emitAMD writes the AMD counters into the same canonical names the NVIDIA path
 // uses, plus the evidence that explains them.
 //
-// ecc_errors (eccUncorrectedLifetime once parsed) carries the UNCORRECTED
-// total, which is the same measurand the NVIDIA path puts there
-// (ecc.errors.uncorrected.aggregate.total) rather than merely a similarly-named
-// one. Corrected errors go to their own evidence key:
+// eccErrors carries the UNCORRECTED total, which is the same measurand the
+// NVIDIA path puts there (ecc.errors.uncorrected.aggregate.total) rather than
+// merely a similarly-named one. Corrected errors go to their own evidence key:
 // they are a wear signal, not a fault, and folding them into a gated counter
 // would fail nodes for doing exactly what ECC is for.
 func emitAMD(out *emitter, before, after amdSample) {
@@ -220,7 +219,7 @@ func emitAMD(out *emitter, before, after amdSample) {
 	// A node holding BOTH vendors' accelerators is not a case this project
 	// supports — one pod gets one image, which is why the imagesByVendor model
 	// keys on a single vendor per node — and it is not one to paper over here.
-	// If the NVIDIA path already claimed ecc_errors, its value stands and the
+	// If the NVIDIA path already claimed eccErrors, its value stands and the
 	// situation is RECORDED, because silently overwriting would report one
 	// vendor's errors as the node's total and silently summing would combine
 	// two counters nobody has established mean the same thing on one machine.

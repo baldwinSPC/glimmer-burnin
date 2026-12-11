@@ -67,6 +67,8 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     // window (soak_core.cuh), so it is a per-window delta: Sum across devices
     // and Sum across a segmented soak's windows (eccErrors in the registry).
     {"ecc_errors", devices::Fold::Sum},
+    {"ecc_corrected", devices::Fold::Sum},
+    {"ecc_uncorrected", devices::Fold::Sum},
 };
 
 // The stdout vocabulary for this kind. These spellings are not free: the

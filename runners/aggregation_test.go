@@ -42,13 +42,21 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 	type row struct {
 		dir, file, raw, evidence string
 	}
-	const soakECCDelta = `r.values["ecc_errors"] = static_cast<double>(now > d.eccStart ? now - d.eccStart : 0);`
+	const soakECCDelta = `r.values["ecc_errors"] = static_cast<double>(dc + du);`
+	const soakECCCorrected = `r.values["ecc_corrected"] = static_cast<double>(dc);`
+	const soakECCUncorrected = `r.values["ecc_uncorrected"] = static_cast<double>(du);`
 	deltas := []row{
 		// The soak family: volatile corrected + uncorrected, read at window
 		// start and again at the end (#628).
 		{"gpu-burn", "soak_core.cuh", "ecc_errors", soakECCDelta},
 		{"thermal-soak", "soak_core.cuh", "ecc_errors", soakECCDelta},
 		{"power-swing", "soak_core.cuh", "ecc_errors", soakECCDelta},
+		{"gpu-burn", "soak_core.cuh", "ecc_corrected", soakECCCorrected},
+		{"gpu-burn", "soak_core.cuh", "ecc_uncorrected", soakECCUncorrected},
+		{"thermal-soak", "soak_core.cuh", "ecc_corrected", soakECCCorrected},
+		{"thermal-soak", "soak_core.cuh", "ecc_uncorrected", soakECCUncorrected},
+		{"power-swing", "soak_core.cuh", "ecc_corrected", soakECCCorrected},
+		{"power-swing", "soak_core.cuh", "ecc_uncorrected", soakECCUncorrected},
 		// Xids counted from /dev/kmsg over the test's own load window.
 		{"gpu-burn", "soak_core.cuh", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		{"thermal-soak", "soak_core.cuh", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},

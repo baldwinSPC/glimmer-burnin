@@ -96,7 +96,7 @@ func TestAHealthyAMDNodeReportsCountersThatWereActuallyRead(t *testing.T) {
 func TestUncorrectedErrorsReachTheGatedCounter(t *testing.T) {
 	// The point of the whole change: on an AMD node this metric was absent, so
 	// nothing was gated. `ue` is the same measurand the NVIDIA path puts in
-	// eccUncorrectedLifetime — uncorrected, aggregate — not merely a similarly-named one.
+	// eccErrors — uncorrected, aggregate — not merely a similarly-named one.
 	root := amdFixture(t, []amdCard{{name: "card0", driver: "amdgpu", ras: clean("7", "12")}})
 
 	out := newEmitter()

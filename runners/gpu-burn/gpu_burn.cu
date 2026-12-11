@@ -70,6 +70,8 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     // ecc_errors is a per-window delta: Sum across devices and across windows
     // — see thermal_soak.cu's identical comment.
     {"ecc_errors", devices::Fold::Sum},
+    {"ecc_corrected", devices::Fold::Sum},
+    {"ecc_uncorrected", devices::Fold::Sum},
 };
 
 // The stdout vocabulary for this kind. These spellings are not free: the

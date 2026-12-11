@@ -1225,6 +1225,12 @@ func TestParse_ECCRawKeyMeansWhatItsKindMeasures(t *testing.T) {
 		"host-health":  "eccUncorrectedLifetime",
 	} {
 		got := Parse(kind, "ecc_errors=3\n", 0)
+		if want == "eccErrors" {
+			halves := Parse(kind, "ecc_corrected=2\necc_uncorrected=1\n", 0)
+			if halves.Metrics["eccCorrected"] != "2" || halves.Metrics["eccUncorrected"] != "1" {
+				t.Errorf("%s: the ECC halves parsed to %v, want eccCorrected=2 eccUncorrected=1", kind, halves.Metrics)
+			}
+		}
 		if got.Metrics[want] != "3" {
 			t.Errorf("%s: ecc_errors=3 parsed to %v, want %s=3", kind, got.Metrics, want)
 		}

@@ -143,7 +143,7 @@ the profile:
 
 | Rule | Meaning | Examples |
 |---|---|---|
-| `Sum` | a per-window count | `elapsedS`, `xidEvents`, `pcieReplayErrors`, `throttleEvents`, `eccErrors` |
+| `Sum` | a per-window count | `elapsedS`, `xidEvents`, `pcieReplayErrors`, `throttleEvents`, `eccErrors` (= `eccCorrected` + `eccUncorrected`) |
 | `Min` | a floor: the WORST window is the verdict | `sustainedClockPct`, `busBandwidthGBs`, `deviceCount` |
 | `Max` | a ceiling: the peak across the whole soak | `gpuTempC`, `powerDrawW`, `p99LatencyUs` |
 | `Last` | a nameplate, or a lifetime total the runner already reports absolutely | `eccUncorrectedLifetime`, `remappedRows`, `driverVersion` |

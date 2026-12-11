@@ -850,7 +850,7 @@ var registry = map[string]Metric{
 	// that cannot share an Aggregation cannot share a meaning either.
 	"eccErrors": {
 		Name: "eccErrors", Unit: UnitNone,
-		Description:  "count of ECC errors, corrected PLUS uncorrected, that occurred during the test's own load window — the difference of the device's volatile counters across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The lifetime uncorrected total host-health reads is eccUncorrectedLifetime, not this",
+		Description:  "count of ECC errors, corrected PLUS uncorrected (eccCorrected + eccUncorrected), that occurred during the test's own load window — the difference of the device's volatile counters across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The lifetime uncorrected total host-health reads is eccUncorrectedLifetime, not this",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -861,6 +861,23 @@ var registry = map[string]Metric{
 		// writes `eccErrors Equal 0` with the default Required applicability,
 		// and that gate is exactly right for them — flagging it here would be
 		// noise on the common case rather than advice about a real trap (#405).
+	},
+	// The two halves of eccErrors, so a profile can decide which one it gates:
+	// corrected errors are ECC doing its job and are expected at a low rate on
+	// healthy HBM; an uncorrected one is data the part could not protect.
+	"eccCorrected": {
+		Name: "eccCorrected", Unit: UnitNone,
+		Description:  "count of CORRECTED ECC errors that occurred during the test's own load window — the difference of the device's volatile corrected counter across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. eccErrors is this plus eccUncorrected",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrected": {
+		Name: "eccUncorrected", Unit: UnitNone,
+		Description:  "count of UNCORRECTED ECC errors that occurred during the test's own load window — the difference of the device's volatile uncorrected counter across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The part's lifetime uncorrected total is eccUncorrectedLifetime, not this",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"eccUncorrectedLifetime": {
 		Name: "eccUncorrectedLifetime", Unit: UnitNone,
