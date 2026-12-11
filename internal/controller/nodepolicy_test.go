@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -104,15 +105,15 @@ func TestUnallocatableDevices(t *testing.T) {
 
 func TestFailurePolicyDefaults(t *testing.T) {
 	var unset *burninv1alpha1.FailurePolicy
-	if unset.EffectiveAction() != burninv1alpha1.FailureRelease {
-		t.Error("an absent spec.onFailure must keep the old behaviour, Release")
+	if unset.EffectiveAction() != burninv1alpha1.FailureKeepCordoned {
+		t.Error("an absent spec.onFailure must hold a failed node: KeepCordoned")
 	}
 	if (&burninv1alpha1.FailurePolicy{}).EffectiveAction() != burninv1alpha1.FailureKeepCordoned {
 		t.Error("spec.onFailure: {} must hold, KeepCordoned")
 	}
 	var d *burninv1alpha1.DrainSpec
-	if d.EffectiveMode() != burninv1alpha1.DrainNone {
-		t.Error("an absent spec.target.drain must be None")
+	if d.EffectiveMode() != burninv1alpha1.DrainRefuse {
+		t.Error("an absent spec.target.drain must be Refuse")
 	}
 	var p *burninv1alpha1.PreflightSpec
 	if p.Enabled(burninv1alpha1.PreflightNodeExists) {
@@ -180,10 +181,11 @@ func TestAFailureHoldIsUndoneExactly(t *testing.T) {
 	}
 }
 
-// TestNoPreflightMeansNoRefusal: a run without spec.preflight is not refused
-// for a target that does not exist — the behaviour every existing run has.
+// TestNoPreflightMeansNoRefusal: a run without spec.preflight (and with the
+// drain opted out of) is not refused for a target that does not exist.
 func TestNoPreflightMeansNoRefusal(t *testing.T) {
 	run := &burninv1alpha1.BurnInRun{}
+	run.Spec.Target.Drain = &burninv1alpha1.DrainSpec{Mode: burninv1alpha1.DrainNone}
 	h := newHarness(t)
 	failures, ran, err := h.r.preflight(context.Background(), run, &plan{Targets: []string{"no-such-node"}})
 	if err != nil || failures != nil || ran != nil {
@@ -194,4 +196,10 @@ func TestNoPreflightMeansNoRefusal(t *testing.T) {
 	if err != nil || len(failures) != 1 || !strings.Contains(failures[0], "NodeExists") {
 		t.Errorf("preflight = %v, %v; want one NodeExists failure", failures, err)
 	}
+}
+
+// podNodeNameIndex lets the fake client serve the spec.nodeName field selector
+// the drain lists by, which a real apiserver serves natively.
+func podNodeNameIndex(obj client.Object) []string {
+	return []string{obj.(*corev1.Pod).Spec.NodeName}
 }

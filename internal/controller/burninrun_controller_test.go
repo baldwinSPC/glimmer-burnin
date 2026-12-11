@@ -80,6 +80,7 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objs...).
+		WithIndex(&corev1.Pod{}, drainPodNodeField, podNodeNameIndex).
 		WithStatusSubresource(&burninv1alpha1.BurnInRun{}, &burninv1alpha1.BurnInSink{}).
 		Build()
 
@@ -2574,24 +2575,44 @@ func TestRun_CordonsTargetsAndRestoresOnSuccess(t *testing.T) {
 }
 
 func TestRun_CordonRestoredOnFailure(t *testing.T) {
-	h := newHarness(t,
-		gb10Node("spark-a"),
-		smokeTest("fp4"),
-		profile("acceptance", nil, false, testRef("fp4")),
-		newRun("run1", "acceptance", "spark-a"),
-	)
-	h.reconcile("run1")
-	h.reconcile("run1")
-	h.finishPod(h.pods("run1")["spark-a"], 1, "FP4_GEMM_FAIL\n", "Error")
-	h.reconcileUntilSettled("run1")
+	// The failure policy decides this: Release gives the node back, and the
+	// default (KeepCordoned) holds it for a human — both under one test so the
+	// two answers cannot drift apart.
+	for _, tc := range []struct {
+		name   string
+		policy *burninv1alpha1.FailurePolicy
+		held   bool
+	}{
+		{"Release", &burninv1alpha1.FailurePolicy{Action: burninv1alpha1.FailureRelease}, false},
+		{"default", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newRun("run1", "acceptance", "spark-a")
+			run.Spec.OnFailure = tc.policy
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("fp4"),
+				profile("acceptance", nil, false, testRef("fp4")),
+				run,
+			)
+			h.reconcile("run1")
+			h.reconcile("run1")
+			h.finishPod(h.pods("run1")["spark-a"], 1, "FP4_GEMM_FAIL\n", "Error")
+			h.reconcileUntilSettled("run1")
 
-	if h.run("run1").Status.Phase != burninv1alpha1.RunFailed {
-		t.Fatal("setup: run did not fail")
+			if h.run("run1").Status.Phase != burninv1alpha1.RunFailed {
+				t.Fatal("setup: run did not fail")
+			}
+			node := h.node("spark-a")
+			_, hold := node.Annotations[burninv1alpha1.AnnotationFailureHold]
+			if node.Spec.Unschedulable != tc.held || hold != tc.held {
+				t.Errorf("unschedulable=%t failure-hold=%t, want both %t", node.Spec.Unschedulable, hold, tc.held)
+			}
+			// Held or not, the run's own cordon stamp is gone: a hold is not a
+			// stamp, and nothing is left for the reaper to misread.
+			h.assertNoStrandedCordons()
+		})
 	}
-	if h.node("spark-a").Spec.Unschedulable {
-		t.Error("a failing run kept the node out of the scheduler; a bad verdict is not a reason to hold capacity")
-	}
-	h.assertNoStrandedCordons()
 }
 
 // "Uncordon" is not the inverse of "cordon" when the node was already cordoned.
@@ -3966,6 +3987,7 @@ func TestPair_CordonsBothNodesAndRestoresThem(t *testing.T) {
 
 	t.Run("on failure", func(t *testing.T) {
 		h := newPairHarness(t)
+		releaseOnFailure(h, "run1")
 		server, client := runPairToStart(h)
 		h.finishPod(server, 0, ibServerStdout, "Completed")
 		h.finishPod(client, 1, "IB_WRITE_BW_FAIL\n", "Error")
@@ -5485,5 +5507,16 @@ func TestSupplementalGroupsReachThePodAndGrantNothingElse(t *testing.T) {
 	}
 	if psc.RunAsUser != nil || pod.Spec.Containers[0].SecurityContext != nil {
 		t.Error("a group grant silently changed the uid or the container's security context")
+	}
+}
+
+// releaseOnFailure opts a run into the pre-#634 behaviour, spec.onFailure
+// Release, for a test about the release path itself rather than the hold.
+func releaseOnFailure(h *harness, name string) {
+	h.t.Helper()
+	run := h.run(name)
+	run.Spec.OnFailure = &burninv1alpha1.FailurePolicy{Action: burninv1alpha1.FailureRelease}
+	if err := h.c.Update(context.Background(), run); err != nil {
+		h.t.Fatalf("set onFailure: %v", err)
 	}
 }

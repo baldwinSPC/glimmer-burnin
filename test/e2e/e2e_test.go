@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -228,7 +229,53 @@ func TestAThresholdViolationIsAHardwareFailAndNotAnError(t *testing.T) {
 				"the report has to say so", v.Metric, v.Cause)
 		}
 	}
+
+	// spec.onFailure defaults to KeepCordoned (#634): the node that failed stays
+	// out of service, carrying a failure hold and NOT the run's cordon stamp,
+	// until a human releases it.
+	t.Cleanup(func() { requestHoldRelease(t, node) })
+	eventually(t, 2*time.Minute, "the failed node to be held for a human", func() error {
+		n := getNode(t, node)
+		if !n.Spec.Unschedulable {
+			return fmt.Errorf("node %s is schedulable — a node that failed acceptance went back to the scheduler", node)
+		}
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+			return fmt.Errorf("node %s carries no failure hold", node)
+		}
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationCordonOwner]; ok {
+			return fmt.Errorf("node %s still carries the run's cordon stamp", node)
+		}
+		return nil
+	})
+
+	// The documented release (what `burnin release` sets), acted on by the
+	// running operator.
+	requestHoldRelease(t, node)
+	eventually(t, 2*time.Minute, "the release to clear the hold", func() error {
+		if _, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHold]; ok {
+			return fmt.Errorf("node %s is still held", node)
+		}
+		return nil
+	})
 	assertNoStrandedCordon(t, ns, "run", node)
+}
+
+// requestHoldRelease sets the release annotation `burnin release` sets, on a
+// node that carries a failure hold.
+func requestHoldRelease(t *testing.T, node string) {
+	t.Helper()
+	n := getNode(t, node)
+	if _, held := n.Annotations[burninv1alpha1.AnnotationFailureHold]; !held {
+		return
+	}
+	patch := client.MergeFrom(n.DeepCopy())
+	if n.Annotations == nil {
+		n.Annotations = map[string]string{}
+	}
+	n.Annotations[burninv1alpha1.AnnotationReleaseHold] = time.Now().UTC().Format(time.RFC3339)
+	if err := k8s.Patch(context.Background(), n, patch); err != nil {
+		t.Errorf("request release of %s: %v", node, err)
+	}
 }
 
 // TestAnUndeclaredExitTwoIsAnErrorNotASkip is the cluster-level proof for #103.

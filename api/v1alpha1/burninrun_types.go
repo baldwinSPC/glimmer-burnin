@@ -302,7 +302,9 @@ type BurnInRunSpec struct {
 	Preflight *PreflightSpec `json:"preflight,omitempty"`
 
 	// OnFailure decides what a run that settles Failed does with the nodes it
-	// failed. Unset releases them, as for any other verdict. See FailurePolicy.
+	// failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+	// `onFailure: {action: Release}` restores the old behaviour. See
+	// FailurePolicy.
 	// +optional
 	OnFailure *FailurePolicy `json:"onFailure,omitempty"`
 }

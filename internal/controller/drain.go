@@ -25,8 +25,8 @@ import (
 // The cordon keeps NEW workload off a node under burn-in; it does nothing about
 // workload that was already there, which then shares the hardware with a test
 // that saturates it on purpose — the tenant is starved and the measurement is
-// contaminated. The drain policy is the opt-in answer: refuse such a node, or
-// evict what is on it before the runner pod exists.
+// contaminated. The drain policy is the answer: refuse such a node (the
+// default), or evict what is on it before the runner pod exists (opt-in).
 //
 // Eviction goes through the Eviction API and never through a delete, because
 // the Eviction API is what honours a PodDisruptionBudget. A budget that forbids

@@ -34,6 +34,7 @@ func newHarnessWithInterceptor(t *testing.T, mk func(client.Client) interceptor.
 		return fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(objs...).
+			WithIndex(&corev1.Pod{}, drainPodNodeField, podNodeNameIndex).
 			WithStatusSubresource(&burninv1alpha1.BurnInRun{}, &burninv1alpha1.BurnInSink{}).
 			WithInterceptorFuncs(funcs).
 			Build()

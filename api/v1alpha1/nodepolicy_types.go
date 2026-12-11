@@ -8,11 +8,13 @@ import (
 // Node policy: what a run checks before it takes a node, what it does about the
 // workload already on that node, and what it leaves behind when the node fails.
 //
-// All three are OPT-IN and every default reproduces the behaviour that existed
-// before them: no pre-flight, no drain, and a release that restores the node's
-// prior schedulability whatever the verdict. A field the apiserver never
-// defaulted (an object written before the field existed) reads exactly like the
-// default, because each one is a pointer whose nil is the old behaviour.
+// Pre-flight is opt-in. The other two have SAFE defaults, and both are
+// behaviour changes from the versions before them: an omitted drain is Refuse
+// (a node with a device-holding pod on it is not loaded), and an omitted
+// failure policy is KeepCordoned (a node that failed stays out of service until
+// `burnin release`). A field the apiserver never defaulted — an object written
+// before the field existed — reads exactly like the default, because each is a
+// pointer whose nil is resolved by EffectiveMode / EffectiveAction.
 
 // ─── Pre-flight ───────────────────────────────────────────────────────────────
 
@@ -99,9 +101,11 @@ type DrainMode string
 
 const (
 	// DrainNone leaves other pods where they are. The burn-in runs beside them.
-	// The default, and the behaviour before the drain policy existed.
+	// The behaviour before the drain policy existed; now opt-in.
 	DrainNone DrainMode = "None"
-	// DrainRefuse does not run on a node that has a selected pod on it: the run
+	// DrainRefuse does not run on a node that has a selected pod on it — the
+	// DEFAULT, because a burn-in beside a tenant both starves the tenant and
+	// measures the contention instead of the hardware: the run
 	// is refused at pre-flight, and a wave that finds one later (it landed
 	// after admission) closes its attempt as an Error naming the pods.
 	DrainRefuse DrainMode = "Refuse"
@@ -119,8 +123,8 @@ const DefaultDrainTimeoutSeconds = 600
 
 // DrainSpec is spec.target.drain.
 type DrainSpec struct {
-	// Mode is None (default), Refuse or Evict.
-	// +kubebuilder:default=None
+	// Mode is Refuse (default), Evict or None.
+	// +kubebuilder:default=Refuse
 	// +optional
 	Mode DrainMode `json:"mode,omitempty"`
 
@@ -155,7 +159,7 @@ type DrainSpec struct {
 // EffectiveMode is the mode with the default applied.
 func (d *DrainSpec) EffectiveMode() DrainMode {
 	if d == nil || d.Mode == "" {
-		return DrainNone
+		return DrainRefuse
 	}
 	return d.Mode
 }
@@ -168,10 +172,13 @@ type FailureAction string
 
 const (
 	// FailureRelease restores every node's prior schedulability, as for any
-	// other verdict. The behaviour when spec.onFailure is unset.
+	// other verdict. The behaviour before the failure policy existed; now
+	// opt-in.
 	FailureRelease FailureAction = "Release"
 	// FailureKeepCordoned leaves each failed node unschedulable and records a
-	// failure hold on it (AnnotationFailureHold) for a human to clear.
+	// failure hold on it (AnnotationFailureHold) for a human to clear. The
+	// DEFAULT: a node that failed acceptance must not go back to the scheduler
+	// on the strength of nobody having acted yet.
 	FailureKeepCordoned FailureAction = "KeepCordoned"
 	// FailureTaint restores the node's prior schedulability but adds a taint
 	// (spec.onFailure.taint) and records the failure hold. Use it where a
@@ -209,8 +216,7 @@ type FailureTaintSpec struct {
 // the schedulability the run found, removing the taint and label it added,
 // and removing both annotations.
 type FailurePolicy struct {
-	// Action is Release, KeepCordoned or Taint. When spec.onFailure is set and
-	// Action is not, KeepCordoned.
+	// Action is KeepCordoned (default), Taint or Release.
 	// +kubebuilder:default=KeepCordoned
 	// +optional
 	Action FailureAction `json:"action,omitempty"`
@@ -226,13 +232,9 @@ type FailurePolicy struct {
 	Label string `json:"label,omitempty"`
 }
 
-// EffectiveAction is the action with the defaults applied: Release when the
-// policy is absent, KeepCordoned when it is present without an action.
+// EffectiveAction is the action with the default, KeepCordoned, applied.
 func (f *FailurePolicy) EffectiveAction() FailureAction {
-	if f == nil {
-		return FailureRelease
-	}
-	if f.Action == "" {
+	if f == nil || f.Action == "" {
 		return FailureKeepCordoned
 	}
 	return f.Action

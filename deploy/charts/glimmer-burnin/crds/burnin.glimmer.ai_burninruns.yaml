@@ -212,13 +212,13 @@ spec:
               onFailure:
                 description: |-
                   OnFailure decides what a run that settles Failed does with the nodes it
-                  failed. Unset releases them, as for any other verdict. See FailurePolicy.
+                  failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+                  `onFailure: {action: Release}` restores the old behaviour. See
+                  FailurePolicy.
                 properties:
                   action:
                     default: KeepCordoned
-                    description: |-
-                      Action is Release, KeepCordoned or Taint. When spec.onFailure is set and
-                      Action is not, KeepCordoned.
+                    description: Action is KeepCordoned (default), Taint or Release.
                     enum:
                     - Release
                     - KeepCordoned
@@ -324,8 +324,8 @@ spec:
                   drain:
                     description: |-
                       Drain decides what the run does about pods already on a node before it
-                      puts load there: nothing (default), refuse, or evict them through the
-                      Eviction API, honouring PodDisruptionBudgets. See DrainSpec.
+                      puts load there: refuse the node (default), evict them through the
+                      Eviction API honouring PodDisruptionBudgets, or nothing. See DrainSpec.
                     properties:
                       ignoreDaemonSets:
                         description: |-
@@ -335,8 +335,8 @@ spec:
                           (Refuse) or evicts them (Evict).
                         type: boolean
                       mode:
-                        default: None
-                        description: Mode is None (default), Refuse or Evict.
+                        default: Refuse
+                        description: Mode is Refuse (default), Evict or None.
                         enum:
                         - None
                         - Refuse

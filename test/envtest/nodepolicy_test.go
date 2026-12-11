@@ -412,3 +412,37 @@ func TestAFailedNodeStaysHeldUntilReleased(t *testing.T) {
 		})
 	}
 }
+
+// TestByDefaultAnOccupiedNodeIsRefused: with spec.target.drain omitted the mode
+// is Refuse, so a node with a device-holding tenant on it refuses the run at
+// pre-flight — before anything is cordoned — and the tenant is untouched.
+func TestByDefaultAnOccupiedNodeIsRefused(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "occupied")
+	newNode(t, node)
+	tenantPod(t, ns, "tenant", node)
+
+	create(t,
+		customTest(ns, "smoke", nil),
+		profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "smoke"}),
+		runFor(ns, "run", "acceptance", []string{node}, nil),
+	)
+	d := newDriver(t, ns)
+	d.reconcilerOver(asShippedServiceAccount(t))
+	run := d.run("run", 10)
+
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error: %s", run.Status.Phase, summarise(run))
+	}
+	c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted)
+	if c == nil || c.Reason != burninv1alpha1.ReasonPreflightFailed || !strings.Contains(c.Message, node+": NodeOccupied") {
+		t.Fatalf("Admitted condition = %+v, want PreflightFailed naming %s: NodeOccupied", c, node)
+	}
+	if pods := d.pods("run"); len(pods) != 0 {
+		t.Errorf("a runner pod was created beside the tenant")
+	}
+	if pod, ok := getPod(t, ns, "tenant"); !ok || pod.DeletionTimestamp != nil {
+		t.Error("Refuse touched the tenant")
+	}
+	assertFullyReleased(t, run, node)
+}

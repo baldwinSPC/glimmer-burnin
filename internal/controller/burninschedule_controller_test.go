@@ -666,6 +666,8 @@ func TestSchedule_StampsTemplateOntoCreatedRun(t *testing.T) {
 		DeadlineSeconds:         &deadline,
 		MaxConcurrentNodes:      &maxNodes,
 		RetryOnErrorLimit:       &retries,
+		Preflight:               &burninv1alpha1.PreflightSpec{Skip: []burninv1alpha1.PreflightCheck{burninv1alpha1.PreflightNodeReady}},
+		OnFailure:               &burninv1alpha1.FailurePolicy{Action: burninv1alpha1.FailureTaint, Label: "verdict"},
 	}))
 	h := newSchedHarness(t, s)
 	h.at(schedBase.Add(3 * time.Hour)).reconcile("weekly")
@@ -696,6 +698,12 @@ func TestSchedule_StampsTemplateOntoCreatedRun(t *testing.T) {
 	}
 	if int32OrDefault(run.Spec.RetryOnErrorLimit, -1) != retries {
 		t.Errorf("RetryOnErrorLimit = %v, want %d", run.Spec.RetryOnErrorLimit, retries)
+	}
+	if p := run.Spec.Preflight; p == nil || len(p.Skip) != 1 || p.Skip[0] != burninv1alpha1.PreflightNodeReady {
+		t.Errorf("Preflight = %+v, want the template's", p)
+	}
+	if f := run.Spec.OnFailure; f == nil || f.Action != burninv1alpha1.FailureTaint || f.Label != "verdict" {
+		t.Errorf("OnFailure = %+v, want the template's", f)
 	}
 	if run.Labels[labelSchedule] != "weekly" {
 		t.Errorf("schedule label = %q, want weekly", run.Labels[labelSchedule])

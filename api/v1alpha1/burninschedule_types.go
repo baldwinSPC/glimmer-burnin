@@ -100,6 +100,15 @@ type BurnInRunTemplate struct {
 	// runs against an acceptance profile.
 	// +kubebuilder:default=false
 	Baseline *bool `json:"baseline,omitempty"`
+
+	// Preflight is copied onto every created run. See BurnInRunSpec.Preflight.
+	// +optional
+	Preflight *PreflightSpec `json:"preflight,omitempty"`
+
+	// OnFailure is copied onto every created run. Unset leaves the run's own
+	// default, KeepCordoned. See BurnInRunSpec.OnFailure.
+	// +optional
+	OnFailure *FailurePolicy `json:"onFailure,omitempty"`
 }
 
 // BurnInScheduleSpec runs a BurnInProfile against a target on a cron schedule.
