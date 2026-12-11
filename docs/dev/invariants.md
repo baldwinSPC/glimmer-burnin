@@ -378,7 +378,12 @@ left waiting. The rack ramp (`--rack-ramp-nodes`/`--rack-ramp-interval`,
 `spec.racks.rampNodesPer`/`rampIntervalSeconds`) is the same rule in time: every
 run's nodes brought to load within the interval count, from the `loaded-since`
 stamp written with the cordon owner, and the more careful side wins. See
-[docs/concepts.md](../concepts.md#per-rack-limits).
+[docs/concepts.md](../concepts.md#per-rack-limits). Scale-up domains, rails and
+feeds are node labels and annotations the operator reads and never invents
+(the one exception, the domain label derived from the accelerator's own
+discovery label, is written only where none is set); a Rack- or Group-scope run
+that takes part of a scale-up domain is refused at start, from membership read
+uncached.
 
 **What the run found is captured once, at start, and never re-derived.** Because
 a node is cordoned and released per wave, "was this node already cordoned when I

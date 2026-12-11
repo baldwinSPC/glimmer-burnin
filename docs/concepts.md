@@ -218,6 +218,38 @@ let the rack pass without it. Use `spec.target.rack` to target a whole rack.
 Bare-metal `burnin run` runs a Rack-scope test on its one machine and warns that
 no rack verdict is formed.
 
+**Below the rack: scale-up domains, fabric rails, power feeds.** Each is a fact
+about a node, written on the node and read (never invented) by the operator, one
+key each:
+
+| Key | Kind | Value |
+|---|---|---|
+| `burnin.glimmer.ai/scale-up-domain` | label | the NVLink/XGMI domain the node's accelerators share a fabric with (e.g. one NVL72 rack's 18 compute trays) |
+| `burnin.glimmer.ai/fabric-rails` | annotation | comma-separated scale-out rails the node's NICs are cabled to, e.g. `rail0,rail1` |
+| `burnin.glimmer.ai/power-feeds` | annotation | comma-separated feeds (PDU or bus-bar circuits) the node draws from, e.g. `A,B` |
+
+The domain is a label so it can be selected on; rails and feeds are annotations
+because a node sits on several. The NodeFingerprint controller writes the domain
+label on a node that has none when the accelerator's own discovery label already
+names one (`<vendor>/gpu.clique`, e.g. from GPU feature discovery); it never
+overwrites a value that is there, so to re-derive it after recabling, remove it.
+
+They are used three ways:
+
+- A Rack-scope test's trays also roll up into `status.topologyVerdicts`, one per
+  (test, kind, name) for kinds `ScaleUpDomain`, `FabricRail` and `PowerFeed`, by
+  the rack verdict's fail-closed rule. A tray on two rails or feeds counts in
+  each; a tray with no domain, rail or feed is in no verdict of that kind (its
+  rack verdict still covers it). Membership is pinned at start.
+- `scaleUpDomain: Same` on a Pair or Group test refuses the run at start unless
+  every target carries the domain label with one value. Choose which domain with
+  `spec.target.nodeSelector` on the same label.
+- A run with a Rack- or Group-scope test whose targets take only **part** of a
+  scale-up domain is refused at start, naming the members left out: a domain's
+  trays share one fabric, so testing part of it shares that fabric with whatever
+  runs on the rest, and judges the domain without them. Membership is listed
+  uncached. Node and Pair scope may take part of a domain.
+
 A scope this operator version does not recognise (the enum is open at the API
 level) is recorded as a terminal `Error` for that test, never skipped: a
 required acceptance test the operator cannot run must never let hardware pass by

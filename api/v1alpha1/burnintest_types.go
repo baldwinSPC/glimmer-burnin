@@ -137,6 +137,17 @@ type BurnInTestSpec struct {
 	// +kubebuilder:default=Node
 	Scope TestScope `json:"scope,omitempty"`
 
+	// ScaleUpDomain constrains a Pair- or Group-scope test to the nodes of ONE
+	// scale-up domain (the NVLink/XGMI domain named by each node's
+	// burnin.glimmer.ai/scale-up-domain label). Same refuses the run at start
+	// unless every target carries the label with one value, so a test written
+	// to measure a scale-up fabric never quietly measures the scale-out one
+	// between two domains instead. Any, the default, constrains nothing. To
+	// pick WHICH domain, select it in spec.target.nodeSelector on the same
+	// label. Ignored at Node and Rack scope.
+	// +optional
+	ScaleUpDomain ScaleUpDomainPolicy `json:"scaleUpDomain,omitempty"`
+
 	// DurationSeconds bounds a single execution (0 = the kind's default).
 	//
 	// At Group scope it also buys margin for the RENDEZVOUS. Every rank's pod

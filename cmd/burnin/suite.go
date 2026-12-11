@@ -285,6 +285,11 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 			"%s is Rack-scope: here it runs on this machine as one tray, and no rack verdict is formed — "+
 				"that needs the operator, which places every tray in its rack", name))
 	}
+	if spec.ScaleUpDomain == api.ScaleUpDomainSame && (spec.Scope == api.ScopePair || spec.Scope == api.ScopeGroup) {
+		out = append(out, fmt.Sprintf(
+			"%s sets scaleUpDomain: Same, which nothing here checks — make sure the machines you pair or "+
+				"group share one scale-up domain", name))
+	}
 
 	if spec.Runner != nil && spec.Runner.ReadinessProbe != nil && spec.Scope != api.ScopePair {
 		// A probe on a Pair test is honoured here — the server end watches it to

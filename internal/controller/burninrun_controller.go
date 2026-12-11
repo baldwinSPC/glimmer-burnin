@@ -309,9 +309,17 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		}
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
+	// Scale-up domains: a Same-domain Pair or Group inside one domain, and no
+	// Rack or Group run taking only part of a domain.
+	if err := r.checkScaleUpDomains(ctx, p); err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
 	// Rack scope: every target placed in a rack, or the run refused now. The
 	// skeleton is pinned with the plan's status write in markRunning.
-	verdicts, err := r.rackVerdictSkeleton(ctx, run, p)
+	verdicts, topology, err := r.rackVerdictSkeleton(ctx, run, p)
 	if err != nil {
 		if !isConfigError(err) {
 			return ctrl.Result{}, err
@@ -319,6 +327,7 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
 	run.Status.RackVerdicts = verdicts
+	run.Status.TopologyVerdicts = topology
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
@@ -362,11 +371,12 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	// Recovery path again: a crash after pinning the plan loses the in-memory
 	// rack skeleton start built, so rebuild it before anything can run.
 	if run.Status.RackVerdicts == nil {
-		verdicts, err := r.rackVerdictSkeleton(ctx, run, p)
+		verdicts, topology, err := r.rackVerdictSkeleton(ctx, run, p)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		run.Status.RackVerdicts = verdicts
+		run.Status.TopologyVerdicts = topology
 	}
 
 	run.Status.Phase = burninv1alpha1.RunRunning

@@ -42,7 +42,7 @@ func (r *BurnInRunReconciler) rackVerdictSkeleton(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
 	p *plan,
-) ([]burninv1alpha1.RackVerdict, error) {
+) ([]burninv1alpha1.RackVerdict, []burninv1alpha1.TopologyVerdict, error) {
 	var tests []string
 	for _, t := range p.Tests {
 		if t.Spec.Scope == burninv1alpha1.ScopeRack {
@@ -50,19 +50,20 @@ func (r *BurnInRunReconciler) rackVerdictSkeleton(
 		}
 	}
 	if len(tests) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	key := r.rackKey(run)
 	rackOf := map[string]string{}
 	trays := map[string][]burninv1alpha1.RackTray{}
+	topo := topologyGroups{}
 	for _, name := range p.Targets {
 		var node corev1.Node
 		if err := r.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
-			return nil, fmt.Errorf("read target node %s to place it in a rack for a Rack-scope test: %w", name, err)
+			return nil, nil, fmt.Errorf("read target node %s to place it in a rack for a Rack-scope test: %w", name, err)
 		}
 		rack := node.Labels[key]
 		if rack == "" {
-			return nil, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"a Rack-scope test needs every target in a rack, but node %s has no %s label; label it, "+
 					"or set spec.racks.topologyKey to the label that names its rack", name, key)
 		}
@@ -70,10 +71,9 @@ func (r *BurnInRunReconciler) rackVerdictSkeleton(
 			continue
 		}
 		rackOf[name] = rack
-		trays[rack] = append(trays[rack], burninv1alpha1.RackTray{
-			Node: name,
-			Tray: node.Labels[burninv1alpha1.LabelTray],
-		})
+		tray := burninv1alpha1.RackTray{Node: name, Tray: node.Labels[burninv1alpha1.LabelTray]}
+		trays[rack] = append(trays[rack], tray)
+		topo.place(&node, tray)
 	}
 	racks := make([]string, 0, len(trays))
 	for rack := range trays {
@@ -92,7 +92,7 @@ func (r *BurnInRunReconciler) rackVerdictSkeleton(
 			})
 		}
 	}
-	return out, nil
+	return out, topo.verdicts(tests), nil
 }
 
 // recountRacks rederives every rack verdict from its trays' results. final
@@ -101,6 +101,17 @@ func (r *BurnInRunReconciler) rackVerdictSkeleton(
 func recountRacks(run *burninv1alpha1.BurnInRun, final bool) {
 	for i := range run.Status.RackVerdicts {
 		v := &run.Status.RackVerdicts[i]
+		for j := range v.Trays {
+			tray := &v.Trays[j]
+			tray.Phase = ""
+			if res := resultFor(run, v.Test, tray.Node); res != nil {
+				tray.Phase = res.Phase
+			}
+		}
+		v.Phase, v.Message = rackVerdict(v.Trays, final)
+	}
+	for i := range run.Status.TopologyVerdicts {
+		v := &run.Status.TopologyVerdicts[i]
 		for j := range v.Trays {
 			tray := &v.Trays[j]
 			tray.Phase = ""

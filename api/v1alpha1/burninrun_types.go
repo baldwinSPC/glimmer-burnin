@@ -866,6 +866,13 @@ type BurnInRunStatus struct {
 	// +optional
 	RackVerdicts []RackVerdict `json:"rackVerdicts,omitempty"`
 
+	// TopologyVerdicts rolls the same Rack-scope trays up by scale-up domain,
+	// fabric rail and power feed: one verdict per (test, kind, name), over
+	// the targeted trays that node labels and annotations place there.
+	// Absent when no target names any of them.
+	// +optional
+	TopologyVerdicts []TopologyVerdict `json:"topologyVerdicts,omitempty"`
+
 	// SinkStatus records the last export attempt per sink.
 	SinkStatus         map[string]string  `json:"sinkStatus,omitempty"`
 	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
