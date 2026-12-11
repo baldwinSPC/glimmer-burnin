@@ -10,7 +10,7 @@
 //	MISSING                 one side has the metric and the other does not
 //	NOT_COMPARABLE(cause)   the two numbers cannot be placed side by side
 //	UNUSABLE_INPUT          one side's number is not a clean measurement
-//	INSUFFICIENT_PRECISION  the baseline has too little spread information
+//	INSUFFICIENT_PRECISION  too few replicates to tell a change from noise
 //	MATCH / NO_SIGNIFICANT_DIFFERENCE / REGRESSION / IMPROVEMENT
 //
 // First match wins. NOT_COMPARABLE and INSUFFICIENT_PRECISION are statements
@@ -252,9 +252,11 @@ type Options struct {
 	// the statistics say, per metric name; Default applies otherwise.
 	Tolerance        map[string]float64
 	DefaultTolerance float64
-	Alpha            float64 // prediction-interval / bootstrap significance, 0.05
+	Alpha            float64 // family-wise significance after the Holm correction, 0.05
 	Enforce          bool
-	Seed             uint64
+	// Seed is ignored. It seeded the node-versus-node bootstrap, which no
+	// longer decides anything; every method now in use is deterministic.
+	Seed uint64
 }
 
 func (o Options) tolFor(key string) float64 {
@@ -315,6 +317,12 @@ func counterFromZero(r *Result, x float64) {
 // the family does not depend on the outcome it is meant to protect. Holm's
 // step-down correction then bounds the chance of ANY false regression or
 // improvement across the comparison at Alpha.
+//
+// Holm rather than Benjamini-Hochberg: BH bounds the expected FRACTION of
+// flagged metrics that are false, which still lets a clean comparison of many
+// metrics flag one by chance, and with --enforce a single false REGRESSION
+// fails the gate. Holm bounds the chance of even one, under any dependence
+// between metrics (and the metrics of one run are far from independent).
 type family struct{ tests []familyTest }
 
 type familyTest struct {
@@ -414,14 +422,29 @@ func AgainstBaseline(cur *Side, b *Baseline, o Options) ([]Result, error) {
 	return sortResults(out), nil
 }
 
-// Symmetry compares two nodes' runs of one profile. The method follows the
-// replicates each side has: five or more per side get a seeded bootstrap of the
-// difference, two to four get a Welch t interval (a bootstrap of three values
-// cannot spread wider than those three values, and so over-reports), and fewer
-// fall back to a point comparison against the tolerance alone. The p-values of
-// the tested metrics are Holm-corrected together. A fault counter against a
-// zero reference is judged absolutely instead. It is never enforced: two nodes
-// disagreeing does not say which one is wrong.
+// MinRunsPerSide is the fewest runs each node needs before a node-versus-node
+// comparison says anything about a metric. One run has no run-to-run spread,
+// so a difference of any size cannot be told from noise: below this the
+// outcome is INSUFFICIENT_PRECISION, never a MATCH or a REGRESSION. (A fault
+// counter against a zero reference is exact and is judged from one run.)
+const MinRunsPerSide = 2
+
+// Symmetry compares two nodes' runs of one profile. Every metric with at least
+// MinRunsPerSide runs on each node is tested with a Welch t interval and
+// p-value for the difference of the means, whatever the number of runs. The
+// Welch test makes no equal-spread assumption; simulated on normal, skewed and
+// heavy-tailed noise with equal runs per node its false-positive rate stays at
+// or near alpha (see the property tests). Strongly skewed noise with very
+// unequal run counts (3 against 9) runs somewhat above it, about 0.07. It
+// replaced the percentile bootstrap, which flags about one null comparison in
+// ten even at five runs a side, and was chosen over an exact permutation test
+// because five against five has only 252 relabellings: the smallest possible
+// p is 2/252, and after a Holm correction over a few dozen metrics nothing
+// could ever be flagged. Fewer than MinRunsPerSide is INSUFFICIENT_PRECISION.
+// The p-values of the tested metrics are Holm-corrected together. A fault
+// counter against a zero reference is judged absolutely instead. There is no
+// randomness: the same runs always give the same results. It is never
+// enforced: two nodes disagreeing does not say which one is wrong.
 func Symmetry(left, right *Side, o Options) []Result {
 	var out []Result
 	var fam family
@@ -456,24 +479,20 @@ func Symmetry(left, right *Side, o Options) []Result {
 			}
 			tol, dir := o.tolFor(key), DirectionOf(metricOf(key))
 			nl, nr := len(l.Values), len(r.Values)
-			res.Method = "point_only"
-			switch {
-			case min(nl, nr) >= stats.BootstrapMinN:
-				lo, hi, p, err := stats.BootstrapDiffTest(l.Values, r.Values, 10000, 1-o.Alpha, o.Seed)
-				if err == nil {
-					res.Method, res.Interval = "bootstrap_diff", []float64{lo, hi}
-					fam.add(familyTest{idx: len(out), p: p, x: x, ref: ref, tol: tol, dir: dir})
-				}
-			case min(nl, nr) >= 2:
-				lo, hi, p, err := stats.WelchDiff(l.Values, r.Values, 1-o.Alpha)
-				if err == nil {
-					res.Method, res.Interval = "welch_diff", []float64{lo, hi}
-					fam.add(familyTest{idx: len(out), p: p, x: x, ref: ref, tol: tol, dir: dir})
-				}
+			if min(nl, nr) < MinRunsPerSide {
+				res.Outcome, res.Cause = InsufficientPrecision, fmt.Sprintf(
+					"%d and %d run(s): a difference needs at least %d runs per node to be told from run-to-run noise",
+					nl, nr, MinRunsPerSide)
+				break
 			}
-			if res.Interval == nil {
-				decide(&res, x, ref, tol, dir, true)
+			res.Method = "welch_diff"
+			lo, hi, p, err := stats.WelchDiff(l.Values, r.Values, 1-o.Alpha)
+			if err != nil {
+				res.Outcome, res.Cause = UnusableInput, err.Error()
+				break
 			}
+			res.Interval = []float64{lo, hi}
+			fam.add(familyTest{idx: len(out), p: p, x: x, ref: ref, tol: tol, dir: dir})
 		}
 		out = append(out, res)
 	}

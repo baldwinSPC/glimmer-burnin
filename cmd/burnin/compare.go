@@ -50,10 +50,12 @@ USAGE
   INSUFFICIENT_PRECISION (too few replicates), then MATCH,
   NO_SIGNIFICANT_DIFFERENCE, REGRESSION or IMPROVEMENT.
 
-  Significance is Holm-corrected across the metrics in one comparison. Between
-  nodes, five runs a side get a seeded bootstrap, two to four a Welch t
-  interval, one a point comparison. A fault counter (ECC, Xid, miscompares)
-  against a zero reference is a REGRESSION on any rise, with no spread needed.
+  Significance is Holm-corrected across the metrics in one comparison, so a
+  comparison of many metrics does not flag one by chance. Between nodes, each
+  metric needs at least 2 runs per node and gets a Welch t test; with 1 it is
+  INSUFFICIENT_PRECISION. The same runs always give the same results. A fault
+  counter (ECC, Xid, miscompares) against a zero reference is a REGRESSION on
+  any rise, with no spread needed.
 
 FLAGS
   --tolerance       relative change that always counts as a MATCH (default 0.05)

@@ -60,9 +60,17 @@ change is a REGRESSION or IMPROVEMENT only if the value is also significant
 against the baseline's prediction interval after a Holm correction across every
 metric tested in that comparison (the JSON carries `p` and `adjustedP`).
 `burnin compare --results-dir A... --peer-results-dir B...` compares two nodes'
-runs of one profile: a seeded bootstrap of the difference once each side has
-five runs, a Welch t interval with two to four, and a point comparison against
-the tolerance alone with one. A fault counter (ECC, Xid, miscompares and the
+runs of one profile with a Welch t test of the difference. Each node needs at
+least two runs: with one, a metric is INSUFFICIENT_PRECISION rather than a
+MATCH or a REGRESSION, because one run has no spread to tell a difference from
+noise. (A percentile bootstrap was used before; in simulation it flagged about
+one null comparison in ten even at five runs a side.) Holm rather than
+Benjamini-Hochberg: with `--enforce`, a single false REGRESSION fails the gate,
+so the chance of even one across the comparison is what must stay at 5 %.
+Simulated null comparisons of 24 metrics flag anything about 1.5 % of the time
+at two runs a side and 3.5 to 5 % from five; a 5-SD drop in one metric at five
+runs a side is found about 97 % of the time. Nothing is random, so the same
+runs always give the same results. A fault counter (ECC, Xid, miscompares and the
 other registry-marked counters) is judged absolutely against a zero reference:
 any rise is a REGRESSION and staying at zero is a MATCH, with no spread needed.
 A differing kernel, OS or accelerator between the sides is reported as

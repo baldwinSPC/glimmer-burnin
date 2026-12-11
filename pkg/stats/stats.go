@@ -107,17 +107,14 @@ func TrimmedMean(x []float64, trim float64) float64 {
 // seed alone. conclusive is whether the interval excludes zero.
 //
 // A percentile bootstrap is anticonservative on few samples: the resamples
-// cannot spread wider than the handful of values drawn from. Callers should
-// use WelchDiff below BootstrapMinN per side.
+// cannot spread wider than the handful of values drawn from. Under the null
+// its test flags about 0.33 of comparisons at two runs a side, 0.10 at five
+// and still about 0.07 at ten (alpha 0.05), so compare decides on WelchDiff
+// instead; see TestThePercentileBootstrapIsAnticonservativeAtFive.
 func BootstrapDiffCI(x, y []float64, resamples int, level float64, seed uint64) (lo, hi float64, conclusive bool, err error) {
 	lo, hi, _, err = BootstrapDiffTest(x, y, resamples, level, seed)
 	return lo, hi, lo > 0 || hi < 0, err
 }
-
-// BootstrapMinN is the smallest sample per side on which the percentile
-// bootstrap is trusted. It matches the replicate count a baseline needs to be
-// enforceable.
-const BootstrapMinN = 5
 
 // BootstrapDiffTest is BootstrapDiffCI plus a two-sided p-value for "the
 // difference is zero", read off the same resamples: twice the smaller tail of
