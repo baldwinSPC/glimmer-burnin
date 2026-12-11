@@ -14,7 +14,7 @@
 # per-runner platform awareness before this is ever published (issue #319).
 #
 # Licensing:
-#   - our source        Apache-2.0   (memory_bw_rocm.cc, bw_stats.h)
+#   - our source        Apache-2.0   (memory_bw_rocm.cc, bw_stats.h, peer_matrix.h)
 #   - third-party       none linked beyond the HIP runtime
 #   - shipped runtime   MIT          (ROCm HIP runtime and its ROCm deps)
 #
@@ -47,7 +47,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY memory_bw_rocm.cc bw_stats.h device_fold.h gfx_offload.h /src/
+COPY memory_bw_rocm.cc bw_stats.h device_fold.h gfx_offload.h peer_matrix.h /src/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \

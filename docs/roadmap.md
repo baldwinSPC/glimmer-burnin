@@ -106,7 +106,7 @@ scarce resource, which is time on silicon.
 | `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
 | `power-swing` | Load transients, VRM/PSU behaviour | Node | planned | — | — | [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | planned | — | shipped · [#170] |
-| *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
+| *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | in tree (unverified) | — | in `memory-bw` · verify [#279] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
