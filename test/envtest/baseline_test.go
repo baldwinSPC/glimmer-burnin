@@ -110,9 +110,9 @@ func TestApiserverRejectsMalformedBaselinesAndFleetGates(t *testing.T) {
 		t.Errorf("a malformed digest: %v", err)
 	}
 	for name, gate := range map[string]map[string]any{
-		"tail":     {"metric": "linkGbps", "tail": "Sideways"},
-		"minPeers": {"metric": "linkGbps", "tail": "Low", "minPeers": int64(2)},
-		"maxZ":     {"metric": "linkGbps", "tail": "Low", "maxRobustZ": "NaN"},
+		"tail":       {"metric": "linkGbps", "tail": "Sideways"},
+		"minPeers":   {"metric": "linkGbps", "tail": "Low", "minPeers": int64(2)},
+		"maxRobustZ": {"metric": "linkGbps", "tail": "Low", "maxRobustZ": "NaN"},
 	} {
 		u := rawTest(ns, "fg-"+strings.ToLower(name), map[string]any{"fleetGates": []any{gate}})
 		if err := admin.Create(ctx, u); err == nil || !strings.Contains(err.Error(), name) {
