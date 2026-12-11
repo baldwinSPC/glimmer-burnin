@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            debootstrap cpio zstd xorriso mtools grub-pc-bin grub-efi-amd64-bin \
+            debootstrap debian-archive-keyring cpio zstd xorriso mtools grub-pc-bin grub-efi-amd64-bin \
             grub-common bubblewrap python3-pip python3-jinja2 systemd-container
           # mkosi is pinned: a new release renames options, which is the one
           # failure this job exists to surface on OUR schedule.
