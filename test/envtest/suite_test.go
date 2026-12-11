@@ -258,7 +258,8 @@ type driver struct {
 	// deliberately NOT the client the driver uses to move pods along.
 	r  *controller.BurnInRunReconciler
 	ns string
-	// scripts is keyed by the pod's test label; "" is the fallback.
+	// scripts is keyed by the pod's test label, or "test@node" for one node's
+	// pods only; "" is the fallback.
 	scripts map[string]script
 	// started records pods already moved to Running, so the controller observes
 	// Running before it observes a terminal phase.
@@ -287,6 +288,10 @@ func (d *driver) script(testName string, s script) *driver {
 }
 
 func (d *driver) scriptFor(pod *corev1.Pod) script {
+	// "test@node" beats "test": a run whose nodes must answer differently.
+	if s, ok := d.scripts[pod.Labels["burnin.glimmer.ai/test"]+"@"+pod.Labels["burnin.glimmer.ai/node"]]; ok {
+		return s
+	}
 	if s, ok := d.scripts[pod.Labels["burnin.glimmer.ai/test"]]; ok {
 		return s
 	}

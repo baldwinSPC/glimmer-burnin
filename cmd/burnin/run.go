@@ -348,7 +348,7 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		required[t.Name] = t.Required
 	}
 
-	var sawFail, sawError, sawPass bool
+	var sawFail, sawError bool
 	for _, r := range rep.Results {
 		if !required[r.Name] {
 			// An optional test is recorded and does not decide the run.
@@ -359,8 +359,6 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 			sawFail = true
 		case api.RunError:
 			sawError = true
-		case api.RunPassed:
-			sawPass = true
 		}
 	}
 	switch {
@@ -368,10 +366,13 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		return exitFail
 	case sawError:
 		return exitError
-	case sawPass:
-		return exitPass
-	default:
+	case localrun.MissingEvidence(p, rep.Results):
+		// Fewer required passes than spec.minimumEvidence — every required
+		// test skipped, in the default case. The operator's rule, by the
+		// same function.
 		return exitNothingJudged
+	default:
+		return exitPass
 	}
 }
 

@@ -105,6 +105,18 @@ var skipMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_SKIP\b`)
 // reads as nothing in particular.
 func DeclaresSkip(stdout string) bool { return skipMarker.MatchString(stdout) }
 
+// passMarker matches a runner's positive declaration that it passed: an
+// upper-case token ending in _PASS at the start of a line — FP4_GEMM_PASS,
+// NCCL_PASS, CPU_BENCH_PASS. The pass-side twin of skipMarker.
+var passMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_PASS\b`)
+
+// DeclaresPass reports whether the runner's output positively declares a pass.
+//
+// It is what lets a runner with nothing to MEASURE still say it looked: a pass
+// marker is a statement the runner chose to print, which a process killed
+// before its first line never makes. See Result.Silent.
+func DeclaresPass(stdout string) bool { return passMarker.MatchString(stdout) }
+
 // Unmeasurable is the reserved metric VALUE with which a runner declares that
 // this hardware cannot produce a measurement at all. Matched
 // case-insensitively, after trimming.
@@ -143,6 +155,10 @@ type Result struct {
 	// died and the node is unjudged". A consumer reporting the verdict should
 	// say which it is looking at.
 	UndeclaredSkip bool
+	// DeclaredPass records that stdout carried a pass marker (DeclaresPass).
+	// It is the only non-metric output that counts as the runner having said
+	// something; see Silent.
+	DeclaredPass bool
 }
 
 // IsUnmeasurable reports whether the runner declared this metric unmeasurable
@@ -169,6 +185,37 @@ func (r Result) IsUnmeasurable(name string) bool { return r.Unmeasurable[name] }
 // disagreeing about whether a node is broken.
 func (r Result) ReportedNothing() bool {
 	return len(r.Metrics) == 0 && len(r.Unmeasurable) == 0 && len(r.InvalidNames) == 0
+}
+
+// Silent reports whether the runner reported nothing AND declared no pass: no
+// key=value line, no "n/a", and no `*_PASS` marker. An exit 0 in this shape is
+// not a pass a dispatcher may record when OutputRequired says the kind owes
+// output — the runner may as well have been killed before it printed, which is
+// exactly what a SIGTERM, an eviction or an OOM-killed child looks like.
+//
+// ReportedNothing alone is the test for a gated test, whose thresholds need
+// METRICS and are not satisfied by a marker. This is the test for a
+// thresholdless one — a baseline or evidence-only test — where the absence of
+// a gate used to mean the absence of any check at all, so a runner that printed
+// nothing passed.
+func (r Result) Silent() bool { return r.ReportedNothing() && !r.DeclaredPass }
+
+// SilentPassMessage is what both dispatchers record for an exit 0 that was
+// Silent on a kind that owes output.
+const SilentPassMessage = "runner exited 0 but reported nothing — no key=value line, no n/a declaration " +
+	"and no *_PASS marker — so it measured nothing; no verdict (a runner killed or evicted before it " +
+	"printed looks like this)"
+
+// OutputRequired reports whether an exit 0 of this kind must come with output
+// (see Silent) to count as a pass.
+//
+// Every built-in kind does: this project ships those runners and every one of
+// them prints its measurements, so silence is a runner that died, not one that
+// had nothing to say. A custom or unrecognised kind is somebody else's image,
+// which may legitimately report by exit code alone, and keeps that behaviour
+// unless its spec sets requireOutput.
+func OutputRequired(kind contract.TestKind, requireOutput bool) bool {
+	return requireOutput || kind.IsBuiltIn()
 }
 
 // aliases maps a runner's own key to the canonical metric name, for the cases
@@ -404,6 +451,7 @@ func Parse(kind, stdout string, exitCode int) Result {
 		res.Verdict = VerdictError
 		res.UndeclaredSkip = true
 	}
+	res.DeclaredPass = DeclaresPass(stdout)
 	kindAliases := aliases[kind]
 
 	// Fenced artifacts are lifted out FIRST, and their payload lines never reach
