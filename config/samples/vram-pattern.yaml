@@ -1,0 +1,36 @@
+# Full device-memory pattern test (#649): walking ones and zeros,
+# checkerboard, address-in-address, seeded random and a held retention pattern
+# over about 90% of each accelerator's free memory, verified on the device.
+#
+# Both gates are safe on day one. vramMiscompares is a counter a healthy part
+# holds at 0. vramCoveragePct is the floor that stops a run from passing as a
+# full-memory test while testing a sliver: at the default fraction a healthy
+# discrete part reads about 85-90% (runners/vram-pattern/README.md has the
+# arithmetic), so 80 fails only a run whose allocation was refused or whose
+# fraction was turned down.
+#
+# An integrated part (GB10) has no device memory of its own and declares a
+# skip; memory-stress and memory-retention test its host RAM.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: vram-pattern
+spec:
+  kind: vram-pattern
+  scope: Node
+  durationSeconds: 300
+  runner:
+    # No image is published yet; build runners/vram-pattern and name it here.
+    image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:REPLACE-ME
+  thresholds:
+    - metric: vramMiscompares
+      comparison: Equal
+      value: "0"
+    - metric: vramCoveragePct
+      comparison: GreaterThanOrEqual
+      value: "80"
+  resources:
+    limits:
+      # Request the whole board: the runner tests every device it is handed,
+      # and only those. Set this to the node's accelerator count.
+      nvidia.com/gpu: "8"

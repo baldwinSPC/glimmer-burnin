@@ -24,6 +24,7 @@ on:
           - memory-bw
           - memory-stress
           - memory-retention
+          - vram-pattern
           - cpu-bench
           - thermal-soak
           - gpu-burn

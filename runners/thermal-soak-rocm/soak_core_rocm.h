@@ -82,6 +82,14 @@
 // Everything else is emitted only when sysfs actually answered. Omitting a key
 // makes a threshold on it fail closed, which is the correct direction.
 //
+// OPERAND SETS (#649)
+// -------------------
+// BURNIN_SOAK_MEMORY_FRACTION (default 0: off, one set as always) fills the
+// device's free memory at start, budgeted by vram_budget.h exactly as the
+// NVIDIA engine and vram-pattern do, with independent A/B/reference sets that
+// share one result buffer; iterations rotate through them. See soak_core.cuh's
+// "OPERAND SETS" for the full reasoning.
+//
 // OUTPUT CONTRACT
 //   metrics as key=value lines, emitted PERIODICALLY during the run and always
 //   before the decision, then one of
@@ -111,6 +119,7 @@
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "kmsg/kmsg_watch.h"
+#include "vram_budget.h"
 
 namespace soak {
 
@@ -121,6 +130,8 @@ namespace soak {
 namespace kmsg = burnin::kmsg;
 // Same reason, same fix, for the device-fold header.
 namespace devices = burnin::devices;
+// And for the memory budget shared with the NVIDIA engine and vram-pattern.
+namespace vram = burnin::vram;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -542,6 +553,11 @@ inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
 
 // ── per-device state ────────────────────────────────────────────────────────
 
+// One independent A/B/reference triple; see "OPERAND SETS" above.
+struct OperandSet {
+	float *a = nullptr, *b = nullptr, *ref = nullptr;
+};
+
 // DeviceCtx is everything ONE device's run needs, from setup through teardown.
 // Mirrors the NVIDIA engine's DeviceCtx; see soak_core.cuh for the fuller
 // rationale of each field's presence.
@@ -562,6 +578,9 @@ struct DeviceCtx {
 	std::size_t bytes = 0;
 
 	float *dA = nullptr, *dB = nullptr, *dC = nullptr, *dRef = nullptr;
+	// sets[0] is {dA, dB, dRef}; any further sets are the memory-fraction fill.
+	std::vector<OperandSet> sets;
+	std::size_t nextSet = 0;
 	unsigned long long *dDiffs = nullptr, *dNonfinite = nullptr;
 	hipStream_t stream = nullptr;
 	hipEvent_t evStart = nullptr, evStop = nullptr;
@@ -589,6 +608,12 @@ inline void releaseDevice(DeviceCtx *d) {
 	if (d->dB) hipFree(d->dB);
 	if (d->dC) hipFree(d->dC);
 	if (d->dRef) hipFree(d->dRef);
+	for (std::size_t i = 1; i < d->sets.size(); ++i) {  // sets[0] aliases dA/dB/dRef, freed above
+		if (d->sets[i].a) hipFree(d->sets[i].a);
+		if (d->sets[i].b) hipFree(d->sets[i].b);
+		if (d->sets[i].ref) hipFree(d->sets[i].ref);
+	}
+	d->sets.clear();
 	if (d->dDiffs) hipFree(d->dDiffs);
 	if (d->dNonfinite) hipFree(d->dNonfinite);
 	if (d->evStart) hipEventDestroy(d->evStart);
@@ -601,7 +626,7 @@ inline void releaseDevice(DeviceCtx *d) {
 // self-verifying the reference GEMM. On any failure it sets
 // d->exitCode/detail and returns; the caller excludes this device from the
 // load loop.
-inline void setupDevice(DeviceCtx *d, int matrixN) {
+inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction) {
 	if (hipSetDevice(d->index) != hipSuccess) {
 		d->exitCode = kExitError;
 		d->detail = "hipSetDevice failed";
@@ -648,6 +673,12 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 		releaseDevice(d);
 	};
 
+	// Free memory BEFORE this engine allocates anything: the budget for the
+	// memory-fraction fill (#649) is a fraction of what was free at start, the
+	// same figure the NVIDIA engine and vram-pattern use.
+	std::size_t freeAtStart = 0, totalAtStart = 0;
+	const bool freeKnown = memoryFraction > 0.0 && hipMemGetInfo(&freeAtStart, &totalAtStart) == hipSuccess;
+
 	hipError_t e;
 	if ((e = hipMalloc(&d->dA, d->bytes)) != hipSuccess) return fail("hipMalloc a", e);
 	if ((e = hipMalloc(&d->dB, d->bytes)) != hipSuccess) return fail("hipMalloc b", e);
@@ -679,6 +710,47 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 	hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, d->dA, d->dB, d->dRef, d->n);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("reference gemm launch", e);
 	if ((e = hipStreamSynchronize(d->stream)) != hipSuccess) return fail("reference gemm", e);
+	d->sets.push_back({d->dA, d->dB, d->dRef});
+
+	// The memory-fraction fill (#649): further independent sets, sized from what
+	// was free at start. A set the allocator refuses ends the fill; fewer sets
+	// is reported, not an error.
+	if (memoryFraction > 0.0) {
+		if (freeKnown) {
+			const long want = vram::operandSets(vram::budgetBytes(freeAtStart, memoryFraction), d->bytes);
+			for (long s = 1; s < want; ++s) {
+				OperandSet os;
+				if (hipMalloc(&os.a, d->bytes) != hipSuccess || hipMalloc(&os.b, d->bytes) != hipSuccess ||
+				    hipMalloc(&os.ref, d->bytes) != hipSuccess) {
+					if (os.a) hipFree(os.a);
+					if (os.b) hipFree(os.b);
+					if (os.ref) hipFree(os.ref);
+					(void)hipGetLastError();  // an allocation failure is not sticky; clear it
+					warn("device " + std::to_string(d->index) + ": memory fill stopped at " +
+					     std::to_string(s) + " of " + std::to_string(want) + " operand sets");
+					break;
+				}
+				d->sets.push_back(os);  // owned from here, so fail() below frees it
+				const unsigned int salt = static_cast<unsigned int>(s) * 0x632BE5ABu;
+				hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, os.a, d->elems,
+				                   0x9E3779B9u + salt);
+				if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
+				hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, os.b, d->elems,
+				                   0x85EBCA6Bu + salt);
+				if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
+				hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, os.a, os.b, os.ref, d->n);
+				if ((e = hipGetLastError()) != hipSuccess) return fail("operand set gemm launch", e);
+				if ((e = hipStreamSynchronize(d->stream)) != hipSuccess) return fail("operand set reference", e);
+			}
+		} else {
+			warn("device " + std::to_string(d->index) + ": hipMemGetInfo failed; memory fill skipped");
+		}
+	}
+	if (d->index == 0) {  // informational, device 0 only, like matrix_n
+		std::printf("soak_operand_sets=%zu\n", d->sets.size());
+		std::printf("soakWorkingSetGB=%.2f\n",
+		            static_cast<double>(1 + 3 * d->sets.size()) * static_cast<double>(d->bytes) / 1e9);
+	}
 
 	d->active = true;
 }
@@ -892,12 +964,16 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 
 	auto launchOne = [&](DeviceCtx *d) {
 		hipSetDevice(d->index);
+		// One operand set per iteration, in rotation; with the fill off this is
+		// the historical dA/dB/dRef.
+		const OperandSet &set = d->sets[d->nextSet];
+		d->nextSet = (d->nextSet + 1) % d->sets.size();
 		hipEventRecord(d->evStart, d->stream);
 		const dim3 block(kBlockDim, kBlockDim);
 		const dim3 grid((d->n + kTileN - 1) / kTileN, (d->n + kTileM - 1) / kTileM);
-		hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, d->dA, d->dB, d->dC, d->n);
+		hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, set.a, set.b, d->dC, d->n);
 		hipEventRecord(d->evStop, d->stream);
-		hipLaunchKernelGGL(compareKernel, dim3(256), dim3(256), 0, d->stream, d->dC, d->dRef, d->elems,
+		hipLaunchKernelGGL(compareKernel, dim3(256), dim3(256), 0, d->stream, d->dC, set.ref, d->elems,
 		                   d->dDiffs, d->dNonfinite);
 		const hipError_t launchErr = hipGetLastError();
 		if (launchErr != hipSuccess) {
@@ -1012,10 +1088,20 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	long sampleIntervalMs = 250;  // fixed; this engine has no env override today
 
+	// #649: 0 (the default) is the soak's historical single operand set.
+	const vram::FractionChoice memFrac = vram::parseFraction(
+	    "BURNIN_SOAK_MEMORY_FRACTION", std::getenv("BURNIN_SOAK_MEMORY_FRACTION"), 0.0, /*zeroMeansOff=*/true);
+	if (!memFrac.ok) {
+		m.error = memFrac.message;
+		return m;
+	}
+	if (!memFrac.message.empty()) warn(memFrac.message);
+	std::printf("soak_memory_fraction=%.2f\n", memFrac.value);
+
 	std::vector<DeviceCtx> ctxs(planCount);
 	for (int i = 0; i < planCount; ++i) {
 		ctxs[i].index = i;
-		setupDevice(&ctxs[i], matrixNStart);
+		setupDevice(&ctxs[i], matrixNStart, memFrac.value);
 	}
 
 	const double runStart = nowSeconds();

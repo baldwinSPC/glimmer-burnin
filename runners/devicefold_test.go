@@ -68,6 +68,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		// got the full per-device conversion, mirroring clockprobe-rocm.
 		"memory-bw":      true,
 		"memory-bw-rocm": true,
+		"vram-pattern":   true,
 	}
 
 	exempt := map[string]string{
