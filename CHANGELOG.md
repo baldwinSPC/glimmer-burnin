@@ -20,7 +20,9 @@
 ### Added
 
 - `spec.preflight`: opt-in checks before a run takes its targets (node exists,
-  Ready, hostname label, not held, devices allocatable).
+  Ready, hostname label, not held, devices allocatable, fabric prerequisites of
+  Pair/Group tests, device count against the NodeFingerprint, runner images
+  resolve). Each check that ran is its own `Preflight<Check>` condition.
 - `spec.target.drain` (`mode`, `timeoutSeconds`, `ignoreDaemonSets`,
   `podSelector`) and `spec.onFailure` (`action`, `taint`, `label`).
 - `burnin release <node>`.

@@ -735,15 +735,10 @@ func gpusFromAllocatable(allocatable corev1.ResourceList) []burninv1alpha1.GPUIn
 	}
 	var groups []found
 	for name, qty := range allocatable {
-		domain, res := splitLabelKey(string(name))
-		if domain == "" || isNonVendorDomain(domain) {
-			// A core resource (cpu, memory, pods) carries no domain at all, and
-			// kubernetes.io is not a silicon vendor.
+		if !isAcceleratorResource(name) {
 			continue
 		}
-		if !acceleratorResourceNames[strings.ToLower(res)] && !isAcceleratorDomain(domain) {
-			continue
-		}
+		domain, _ := splitLabelKey(string(name))
 		n, ok := qty.AsInt64()
 		if !ok || n <= 0 || n > maxGPUsPerFingerprint {
 			continue
@@ -768,6 +763,19 @@ func gpusFromAllocatable(allocatable corev1.ResourceList) []burninv1alpha1.GPUIn
 		}
 	}
 	return out
+}
+
+// isAcceleratorResource reports whether an extended resource is an
+// accelerator, by the rule gpusFromAllocatable documents. Shared with the
+// pre-flight, so "how many accelerators can this node allocate" has one answer.
+func isAcceleratorResource(name corev1.ResourceName) bool {
+	domain, res := splitLabelKey(string(name))
+	if domain == "" || isNonVendorDomain(domain) {
+		// A core resource (cpu, memory, pods) carries no domain at all, and
+		// kubernetes.io is not a silicon vendor.
+		return false
+	}
+	return acceleratorResourceNames[strings.ToLower(res)] || isAcceleratorDomain(domain)
 }
 
 // isAcceleratorDomain reports whether a resource domain is itself a declaration

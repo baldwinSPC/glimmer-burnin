@@ -264,6 +264,9 @@ spec:
                       - HostnameLabel
                       - NotHeld
                       - DevicesAllocatable
+                      - FabricPrerequisites
+                      - DeviceCount
+                      - ImagesResolve
                       type: string
                     type: array
                 type: object
