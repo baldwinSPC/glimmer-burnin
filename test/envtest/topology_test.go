@@ -77,7 +77,14 @@ func TestRackScopeRollsUpByDomainRailAndFeed(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got[k], p)
 		}
 	}
-	assertFullyReleased(t, run, a, b)
+	// The failing node is held out of service under the default onFailure
+	// (KeepCordoned, #896); the passing one is given back.
+	assertFullyReleased(t, run, a)
+	if held := getNode(t, b); !held.Spec.Unschedulable {
+		t.Errorf("node %s failed and was released; the default onFailure keeps it cordoned", b)
+	} else if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+		t.Errorf("node %s is cordoned without the failure-hold record", b)
+	}
 }
 
 // A Rack-scope run over part of a domain is refused at start, naming the
