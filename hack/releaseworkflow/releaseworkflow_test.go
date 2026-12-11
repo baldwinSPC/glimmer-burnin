@@ -193,6 +193,7 @@ var wantPermissions = map[string]map[string]map[string]string{
 		"guard":   {},
 		"prepare": {"packages": "read"},
 		"build":   {"contents": "read", "packages": "write"},
+		"scan":    {"packages": "read"},
 		"merge":   {"packages": "write", "id-token": "write", "attestations": "write"},
 	},
 	"release-cli.yml": {
@@ -479,5 +480,51 @@ func TestOperatorIsScannedBeforeAnythingIsPushed(t *testing.T) {
 	}
 	if !hasGovulncheck {
 		t.Error("scan job does not run govulncheck")
+	}
+}
+
+// A runner tag must not exist until every pushed digest has been scanned: the
+// build jobs push by digest only, scan needs build, and merge (the only job that
+// creates the tag and signs) needs scan.
+func TestRunnerIsScannedBeforeAnyTagIsCreated(t *testing.T) {
+	w := loadFile(t, "publish-runner.yml")
+	has := func(j job, n string) bool {
+		for _, x := range needs(j) {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(w.Jobs["scan"], "build") {
+		t.Error("scan does not need build")
+	}
+	if !has(w.Jobs["merge"], "scan") {
+		t.Error("merge (which creates the tag) does not need scan")
+	}
+	govuln := false
+	for _, s := range w.Jobs["scan"].Steps {
+		if strings.Contains(s.Run, "govulncheck") {
+			govuln = true
+		}
+	}
+	if !govuln {
+		t.Error("scan job does not run govulncheck")
+	}
+	for name, j := range w.Jobs {
+		for _, s := range j.Steps {
+			creates := strings.Contains(s.Run, "imagetools create")
+			if creates && name != "merge" {
+				t.Errorf("job %q creates a tag; only merge may, after scan", name)
+			}
+			if name == "build" && strings.Contains(s.Run, "-t ") && strings.Contains(s.Run, "imagetools") {
+				t.Errorf("build job tags an image")
+			}
+		}
+	}
+	for _, s := range w.Jobs["merge"].Steps {
+		if strings.Contains(s.Run, "govulncheck") {
+			t.Error("merge still scans after creating the tag; the scan belongs before it")
+		}
 	}
 }
