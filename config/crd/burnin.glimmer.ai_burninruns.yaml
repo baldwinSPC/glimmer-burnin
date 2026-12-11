@@ -1432,6 +1432,10 @@ spec:
     - jsonPath: .status.nodeCount
       name: Nodes
       type: integer
+    - jsonPath: .status.queuePosition
+      name: Queue
+      priority: 1
+      type: integer
     - jsonPath: .status.passed
       name: Passed
       type: integer

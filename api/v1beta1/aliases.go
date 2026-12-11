@@ -60,6 +60,16 @@ type (
 	VendorImage               = v1alpha1.VendorImage
 	Violation                 = v1alpha1.Violation
 	WebhookSink               = v1alpha1.WebhookSink
+	AdmissionPolicy           = v1alpha1.AdmissionPolicy
+	DrainMode                 = v1alpha1.DrainMode
+	DrainSpec                 = v1alpha1.DrainSpec
+	FailureAction             = v1alpha1.FailureAction
+	FailureHoldRecord         = v1alpha1.FailureHoldRecord
+	FailurePolicy             = v1alpha1.FailurePolicy
+	FailureTaintSpec          = v1alpha1.FailureTaintSpec
+	PreflightCheck            = v1alpha1.PreflightCheck
+	PreflightSpec             = v1alpha1.PreflightSpec
+	RackPolicy                = v1alpha1.RackPolicy
 )
 
 const (
@@ -137,4 +147,29 @@ const (
 	SinkWebhook                       = v1alpha1.SinkWebhook
 	SyntheticResultAdmission          = v1alpha1.SyntheticResultAdmission
 	SyntheticResultResolve            = v1alpha1.SyntheticResultResolve
+	AdmissionQueue                    = v1alpha1.AdmissionQueue
+	AdmissionRefuse                   = v1alpha1.AdmissionRefuse
+	AnnotationFailureHold             = v1alpha1.AnnotationFailureHold
+	AnnotationNodePowerWatts          = v1alpha1.AnnotationNodePowerWatts
+	AnnotationReleaseHold             = v1alpha1.AnnotationReleaseHold
+	ConditionRackCapacity             = v1alpha1.ConditionRackCapacity
+	DefaultDrainTimeoutSeconds        = v1alpha1.DefaultDrainTimeoutSeconds
+	DefaultFailureTaintKey            = v1alpha1.DefaultFailureTaintKey
+	DefaultRackTopologyKey            = v1alpha1.DefaultRackTopologyKey
+	DrainEvict                        = v1alpha1.DrainEvict
+	DrainNone                         = v1alpha1.DrainNone
+	DrainRefuse                       = v1alpha1.DrainRefuse
+	FailureKeepCordoned               = v1alpha1.FailureKeepCordoned
+	FailureRelease                    = v1alpha1.FailureRelease
+	FailureTaint                      = v1alpha1.FailureTaint
+	PreflightDevicesAllocatable       = v1alpha1.PreflightDevicesAllocatable
+	PreflightHostnameLabel            = v1alpha1.PreflightHostnameLabel
+	PreflightNodeExists               = v1alpha1.PreflightNodeExists
+	PreflightNodeReady                = v1alpha1.PreflightNodeReady
+	PreflightNotHeld                  = v1alpha1.PreflightNotHeld
+	ReasonPreflightFailed             = v1alpha1.ReasonPreflightFailed
+	ReasonQueued                      = v1alpha1.ReasonQueued
+	ReasonRackSaturated               = v1alpha1.ReasonRackSaturated
+	ReasonRackWithinLimits            = v1alpha1.ReasonRackWithinLimits
+	ReasonStartingDeadlineExceeded    = v1alpha1.ReasonStartingDeadlineExceeded
 )
