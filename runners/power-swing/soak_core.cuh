@@ -116,6 +116,7 @@
 #include <string>
 #include <vector>
 
+#include "cuda_arch_gate.h"
 #include "device_fold.h"
 #include "soak_series.h"
 #include "kmsg/kmsg_watch.h"
@@ -949,6 +950,16 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   std::snprintf(cc, sizeof(cc), "%d.%d", d->props.major, d->props.minor);
   d->computeCap = cc;
   d->identityRead = d->busIdOk; // gpu_name is always readable from props; bus id is the gate
+
+  // Refused before anything is allocated or launched: a part this image has no
+  // device code for would otherwise fail inside the first kernel launch.
+  if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, d->props.major, d->props.minor,
+                                                d->props.name, "CUDA_ARCH_FLAGS");
+      !why.empty()) {
+    d->exitCode = kExitError;
+    d->detail = "device " + std::to_string(d->index) + ": " + why;
+    return;
+  }
 
   // Identity keys keep TODAY's meaning — the FIRST device's — per
   // docs/dev/multi-device.md's verdict semantics: a bracket-indexed pseudo-key

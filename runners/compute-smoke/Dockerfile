@@ -159,6 +159,12 @@ RUN set -eu; \
 RUN ldd /out/fp4_smoke | tee /out/ldd.txt \
     && ! grep -qiE 'libcud(art|a)|libnv' /out/ldd.txt
 
+# These two pin ONE arch-specific target on purpose, so the check is that the
+# binary carries exactly that target; the catalog parts it does not cover are
+# printed, and the runtime gate turns them into an Error naming the target.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/fp4_smoke "$(cat /out/cuda_arch)"
+
 # ── both sides of the block-scaled-MMA guard get compiled, every build ────────
 #
 # fp4_smoke.cu's kernel is wrapped in

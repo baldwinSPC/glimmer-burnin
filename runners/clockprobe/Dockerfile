@@ -68,6 +68,13 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=compute_121"
 
 COPY clockprobe.cu /src/clockprobe.cu
+
+# The gencode this binary is built with, recorded for its own startup check
+# (cuda_arch_gate.h): the list is read back out of the same string nvcc gets.
+COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLAGS}" \
+      | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
+      > /src/built_targets.h && cat /src/built_targets.h
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY soak_series.h /src/soak_series.h
@@ -84,6 +91,12 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
       -cudart static -Xcompiler -static-libstdc++ -Xcompiler -static-libgcc \
       -I /src \
       -o /out/clockprobe /src/clockprobe.cu
+
+# The image must carry device code for every part in the catalog; which sm_*
+# targets a build really has is otherwise checked by nobody.  The target list
+# lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/clockprobe
 
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
 # For this runner the assertion also proves the dlopen design held: an accidental

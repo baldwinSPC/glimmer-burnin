@@ -974,6 +974,17 @@ the invariants; the playbook is the procedure, and it does not restate them.
   an x86 B200 fleet must rebuild with `--build-arg NCCL_GENCODE=…`. Make that
   parameter obvious in the Dockerfile, the README and the workflow input rather
   than papering over it with a default that silently measures nothing.
+- **Every CUDA runner image asserts its architecture coverage at build time.**
+  `assert-cuda-arch.sh` (byte-identical in each CUDA runner directory, enforced
+  by `runners/cudaarch_test.go`) runs `cuobjdump` on the finished binary and
+  fails the build when a catalog part (sm_89, 90, 100, 103, 120, 121; minor
+  version compatibility and PTX counted) has no device code. The list lives in
+  that script alone. `compute-smoke`, `gemm-sweep` and `nccl` pass the narrower
+  target they were built for instead, and the log names what they do not cover.
+  At runtime `clockprobe`, the soak family and `nccl` compare the device's
+  compute capability with the same built list (`cuda_arch_gate.h`, host-only,
+  unit-tested) and exit 3 naming the device and the list before launching
+  anything; `compute-smoke` and `gemm-sweep` already do so from `CUDA_ARCH`.
 - **A wrong arch does not reliably announce itself, so do not wait for the
   launch to tell you.** `cudaErrorNoKernelImageForDevice` fires only when the
   loader refuses outright — an `sm_121a` cubin on a CC 12.0 part. The other

@@ -172,6 +172,19 @@ RUN set -eu; \
         -Xcompiler -static-libstdc++ -Xcompiler -static-libgcc \
         -o /out/managed_triad /src/managed_triad.cu
 
+# Both CUDA binaries must carry device code for the whole catalog by default
+# (all-major resolves to a cubin per major architecture, which covers the minor
+# versions between them).  An explicit CUDA_ARCH narrows the requirement to that
+# target; all/all-major/native keep the catalog.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN set -eu; \
+    case "${CUDA_ARCH:-}" in \
+      ""|all|all-major|native) want="" ;; \
+      *) want="${CUDA_ARCH}" ;; \
+    esac; \
+    sh /assert-cuda-arch.sh /out/nvbandwidth ${want}; \
+    sh /assert-cuda-arch.sh /out/managed_triad ${want}
+
 # The wrapper's two build-time constants are generated into a header rather than
 # passed as quoted -D arguments: the value has to survive the Dockerfile parser
 # and the shell intact, and a mangled quote here would silently ship an image
