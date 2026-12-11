@@ -1,0 +1,52 @@
+{{- if .Values.networkPolicy.enabled }}
+{{/*
+Selects the manager Pod only. Runner Pods carry no selectorLabels, so this policy
+does not constrain them. See values.yaml for why the rules are this broad.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "glimmer-burnin.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "glimmer-burnin.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "glimmer-burnin.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Health probes. Kubelet is not always a selectable source, so this is open.
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.health.port }}
+    {{- if .Values.metrics.enabled }}
+    - {{- with .Values.networkPolicy.metricsFrom }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.metrics.port }}
+    {{- end }}
+    {{- with .Values.networkPolicy.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  egress:
+    # DNS, for resolving the apiserver and webhook sink hostnames.
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The apiserver (443 on managed clusters, 6443 on most others) and https
+    # webhook sinks. The chart cannot know their addresses, so this is any
+    # destination on these ports.
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
