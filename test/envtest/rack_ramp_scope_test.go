@@ -128,7 +128,14 @@ func TestARackScopeTestFormsOneVerdictPerRack(t *testing.T) {
 		!strings.Contains(v[0].Message, "1 of 2 tray(s) passed") {
 		t.Errorf("rack verdict = %s %q, want Failed naming tray 02", v[0].Phase, v[0].Message)
 	}
-	assertFullyReleased(t, run, a, b)
+	// The passing tray is given back; the failing one is held out of service
+	// under the default spec.onFailure (KeepCordoned, #896).
+	assertFullyReleased(t, run, a)
+	if held := getNode(t, b); !held.Spec.Unschedulable {
+		t.Errorf("node %s failed its tray and was released; the default onFailure keeps it cordoned", b)
+	} else if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+		t.Errorf("node %s is cordoned without the failure-hold record", b)
+	}
 
 	create(t, runFor(ns, "unracked", "rack", []string{a, loose}, racked))
 	unracked := d.run("unracked", 6)
