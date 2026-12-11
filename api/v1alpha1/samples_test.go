@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer/json"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
@@ -239,6 +241,53 @@ func TestSamplesOfAnUndefaultedKindNameAnImage(t *testing.T) {
 				filepath.Base(file), i, spec.Kind)
 		}
 	})
+}
+
+// sampleKindLine matches an indented `kind: <value>` line, which in a sample is
+// always a TestKind (spec.kind). The API kind of each document sits at column 0
+// and is not matched.
+var sampleKindLine = regexp.MustCompile(`^\s+(?:-\s+)?kind:\s*["']?([A-Za-z0-9_-]+)["']?\s*(?:#.*)?$`)
+
+// TestSamplesNameOnlyKindsThatExist holds every uncommented TestKind in
+// config/samples to the vocabulary (#425).
+//
+// TestKind is an open string, so the apiserver and TestSamplesDecodeStrictly
+// accept a kind nothing can run, and a sample naming one would fail only when
+// applied. A kind this repository has not built yet belongs in a comment, where
+// profile-inference-readiness.yaml keeps its planned cells.
+//
+// It reads the text rather than the decoded objects so a document that stops
+// decoding cannot also stop being checked.
+func TestSamplesNameOnlyKindsThatExist(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "config", "samples", "*.yaml"))
+	if err != nil {
+		t.Fatalf("glob samples: %v", err)
+	}
+	seen := 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		for n, line := range strings.Split(string(raw), "\n") {
+			m := sampleKindLine.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			seen++
+			k := contract.TestKind(m[1])
+			if !k.IsBuiltIn() && k != contract.KindCustom {
+				t.Errorf("%s:%d: kind %q is not in the TestKind vocabulary (pkg/contract.BuiltInKinds); "+
+					"move it into a commented \"planned\" block until it exists",
+					filepath.Base(file), n+1, k)
+			}
+		}
+	}
+	// A regexp that quietly stopped matching would leave this passing while
+	// checking nothing.
+	if seen == 0 {
+		t.Fatal("no `kind:` lines found in config/samples; this guard is checking nothing")
+	}
 }
 
 // forEachSampleTest decodes every BurnInTest document in config/samples and
