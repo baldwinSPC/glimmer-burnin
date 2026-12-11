@@ -196,6 +196,11 @@ func run() int {
 		iters:         envInt("BURNIN_NCCL_ITERS", defaultTimedIters),
 		sizes:         strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")),
 	}
+	sizes, sizesErr := harnessSizes(os.Getenv(sweepAxisEnv), cfg.sizes)
+	if sizesErr != nil {
+		return fin(exitError, "%v", sizesErr)
+	}
+	cfg.sizes = sizes
 	cfg.peerWait = time.Duration(duration) * time.Second
 	if cfg.peerWait < 2*time.Minute {
 		cfg.peerWait = 2 * time.Minute
@@ -334,8 +339,12 @@ func runNodeScope(gpus int) int {
 		logf("raised the RLIMIT_MEMLOCK soft limit to the hard limit (%s)", humanLimit(soft))
 	}
 
+	sizes, err := harnessSizes(os.Getenv(sweepAxisEnv), os.Getenv("BURNIN_NCCL_SIZES"))
+	if err != nil {
+		return fin(exitError, "%v", err)
+	}
 	args := nodeScopeArgs(collective, envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
-		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")))
+		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), sizes)
 
 	// NCCL_DEBUG=INFO is requested for THIS run only, never for the cross-node
 	// path: ncclTransport (below) exists specifically to answer the question an
@@ -556,6 +565,10 @@ func reportCollective(s sweep, nranks int, peers string, collective string) int 
 	}
 	if s.WrongReported {
 		metric("wrong_count", strconv.FormatInt(s.Wrong, 10))
+	}
+	// The curve itself, one name per swept size, and its shape. See results.go.
+	for _, kv := range sweepMetrics(s) {
+		metric(kv[0], kv[1])
 	}
 	// A miscompare count that was never produced is NOT emitted as 0: the run
 	// did not establish it, and "never emit a 0 you did not measure" is the rule.
@@ -858,6 +871,11 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		iters:         envInt("BURNIN_NCCL_ITERS", defaultTimedIters),
 		sizes:         strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")),
 	}
+	sizes, sizesErr := harnessSizes(os.Getenv(sweepAxisEnv), cfg.sizes)
+	if sizesErr != nil {
+		return fin(exitError, "%v", sizesErr)
+	}
+	cfg.sizes = sizes
 
 	if err := checkPorts(cfg); err != nil {
 		return fin(exitError, "%v", err)
