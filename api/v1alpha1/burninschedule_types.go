@@ -46,12 +46,14 @@ const (
 	//
 	// It is no longer the last line of defence, and that is worth knowing
 	// before choosing it: a created run whose targets DO overlap an active one
-	// is now refused at its own admission, terminally, naming the run that
-	// holds the node. So the failure mode of getting this wrong changed from
-	// "two soaks on one machine and a wrong verdict" to "a tick that produces a
-	// refused run". The refusal is loud and costs no hardware, but a schedule
-	// that keeps producing them is still misconfigured — Forbid is the answer,
-	// not spec.force on the template.
+	// is stopped at its own admission. By default a scheduled run QUEUES there
+	// (runTemplate.admission) until the run holding the node finishes, or is
+	// refused once the starting deadline passes; with admission Refuse it is
+	// refused at once, naming the run that holds the node. Either way the
+	// failure mode of getting this wrong is no longer "two soaks on one machine
+	// and a wrong verdict". A schedule whose runs keep queueing behind each
+	// other is still misconfigured — Forbid is the answer, not spec.force on
+	// the template.
 	ConcurrencyAllow ScheduleConcurrencyPolicy = "Allow"
 )
 
@@ -110,6 +112,18 @@ type BurnInRunTemplate struct {
 	// default, KeepCordoned. See BurnInRunSpec.OnFailure.
 	// +optional
 	OnFailure *FailurePolicy `json:"onFailure,omitempty"`
+	// Admission is stamped onto each created run. Empty means Queue for a
+	// scheduled run — unlike a hand-made run, which defaults to Refuse — so a
+	// tick that lands while another run holds a node waits its turn instead
+	// of producing a refusal somebody has to re-create by hand. The wait is
+	// bounded by the schedule's startingDeadlineSeconds, which is stamped onto
+	// the run as its own starting deadline.
+	// +optional
+	Admission AdmissionPolicy `json:"admission,omitempty"`
+
+	// Racks is stamped onto each created run. See RackPolicy.
+	// +optional
+	Racks *RackPolicy `json:"racks,omitempty"`
 }
 
 // BurnInScheduleSpec runs a BurnInProfile against a target on a cron schedule.

@@ -32,6 +32,10 @@ spec:
     - jsonPath: .status.nodeCount
       name: Nodes
       type: integer
+    - jsonPath: .status.queuePosition
+      name: Queue
+      priority: 1
+      type: integer
     - jsonPath: .status.passed
       name: Passed
       type: integer
@@ -73,6 +77,17 @@ spec:
             description: BurnInRunSpec is one execution of a BurnInProfile against
               a target.
             properties:
+              admission:
+                description: |-
+                  Admission is what this run does when another active run already holds
+                  one of its targets: Refuse (the default when empty) ends it at once in
+                  Error; Queue leaves it Pending, with status.queuePosition, and admits it
+                  first-come first-served per node as the runs ahead of it finish. Force
+                  still wins over both.
+                enum:
+                - Refuse
+                - Queue
+                type: string
               baseline:
                 default: false
                 description: |-
@@ -292,6 +307,51 @@ spec:
                 maxLength: 253
                 minLength: 1
                 type: string
+              racks:
+                description: |-
+                  Racks bounds burn-in load per rack, across every run. See RackPolicy.
+                  Unset uses the operator's defaults, which by default bound nothing.
+                properties:
+                  maxConcurrentNodesPerRack:
+                    description: |-
+                      MaxConcurrentNodesPerRack caps how many nodes in any one rack may be
+                      under burn-in load at once, counting nodes held by every run. Unset uses
+                      the operator's --max-concurrent-nodes-per-rack; when both are set the
+                      LOWER wins, so a run can tighten the facility limit but never loosen it.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  nodePowerWatts:
+                    description: |-
+                      NodePowerWatts is the estimated draw of one node under burn-in, used for
+                      any node without a burnin.glimmer.ai/power-watts annotation. Only
+                      consulted when a power budget is in force.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  powerBudgetWatts:
+                    description: |-
+                      PowerBudgetWatts caps the summed estimated draw of the nodes under
+                      burn-in load in any one rack. Unset uses the operator's
+                      --rack-power-budget-watts; when both are set the lower wins.
+
+                      A node's draw comes from its burnin.glimmer.ai/power-watts annotation,
+                      else NodePowerWatts. A node whose draw is unknown FAILS CLOSED: this run
+                      is refused at start if one of its own targets has no figure, and a
+                      foreign node held in the rack with no figure is counted as the whole
+                      budget.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  topologyKey:
+                    description: |-
+                      TopologyKey is the node label whose value names a node's rack. Empty
+                      uses the operator's --rack-topology-key, and then
+                      topology.kubernetes.io/zone. Nodes WITHOUT the label are counted together
+                      as one unnamed rack, which is the conservative reading: an unlabelled
+                      node cannot be shown to be on a different circuit from another.
+                    type: string
+                type: object
               retryOnErrorLimit:
                 default: 0
                 description: |-
@@ -322,6 +382,16 @@ spec:
                   indistinguishable from one that passed first time.
                 format: int32
                 minimum: 0
+                type: integer
+              startingDeadlineSeconds:
+                description: |-
+                  StartingDeadlineSeconds bounds how long a queued run may wait, measured
+                  from its creation. Past it the run is refused in Error exactly as Refuse
+                  would have refused it, so a queue can never hold a run indefinitely
+                  behind a wedged one. Unset waits as long as it takes. Ignored unless
+                  Admission is Queue.
+                format: int32
+                minimum: 1
                 type: integer
               suspend:
                 default: false
@@ -458,6 +528,14 @@ spec:
                       The same exactly-two rule applies to what it resolves to.
                     maxProperties: 64
                     type: object
+                  rack:
+                    description: |-
+                      Rack selects every node whose rack label (the run's racks.topologyKey,
+                      else the operator's --rack-topology-key, else
+                      topology.kubernetes.io/zone) has this value. It is ANDed with
+                      NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+                      when NodeNames is set.
+                    type: string
                   tolerations:
                     description: Tolerations applied to every test pod so it can land
                       on tainted GPU nodes.
@@ -755,6 +833,13 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              queuePosition:
+                description: |-
+                  QueuePosition is, while the run is queued, how many active runs are
+                  ahead of it on its targets: 1 means it is next. Zero (absent) once it is
+                  admitted, and for a run that was never queued.
+                format: int32
+                type: integer
               results:
                 description: |-
                   Results is per-execution detail, one entry per test per node (per link

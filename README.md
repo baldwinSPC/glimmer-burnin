@@ -100,11 +100,16 @@ full-power soaks on one machine, and each believes it is compliant.
 So a run whose targets overlap an already-active run is **refused at start**: a
 terminal `Error` (no hardware was judged — never a `Failed`), an `Admitted=False`
 condition with reason `TargetsBusy`, and a message naming the run that holds the
-node. Nothing is queued — a burn-in is scheduled maintenance, and silently
-waiting behind another run makes its duration unpredictable. Re-create the run
-when the first finishes, or set **`spec.force: true`** to accept the contention
-deliberately; a forced run records `Admitted=True` with reason `AdmittedByForce`,
-so a verdict measured under contention stays identifiable as one.
+node. By default nothing is queued — a burn-in is scheduled maintenance, and
+silently waiting behind another run makes its duration unpredictable. Re-create
+the run when the first finishes, set **`spec.admission: Queue`** to wait
+visibly (`Admitted=False`, reason `Queued`, `status.queuePosition`, bounded by
+`spec.startingDeadlineSeconds`; scheduled runs queue by default), or set
+**`spec.force: true`** to accept the contention deliberately; a forced run
+records `Admitted=True` with reason `AdmittedByForce`, so a verdict measured
+under contention stays identifiable as one. Per-rack node and power limits,
+counted across every run, are described in
+[concepts](docs/concepts.md#per-rack-limits).
 
 A cordon stamp naming a `BurnInRun` that no longer exists is **reaped** from the
 node side, restoring the schedulability the stamp records. The check is an

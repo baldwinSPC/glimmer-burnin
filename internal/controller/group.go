@@ -159,7 +159,7 @@ func (r *BurnInRunReconciler) advanceGroup(
 	t plannedTest,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
@@ -208,7 +208,7 @@ func (r *BurnInRunReconciler) advanceGroup(
 
 	switch {
 	case pods[groupRootRank] == nil:
-		return r.startGroup(ctx, run, p, index, attempt, t, nodes, launch, busy, capNodes)
+		return r.startGroup(ctx, run, p, index, attempt, t, nodes, launch, busy, w)
 	case anyNil(pods[1:]):
 		return r.gateWorkersOnRoot(ctx, run, p, index, attempt, t, nodes, pods, launch)
 	default:
@@ -267,7 +267,7 @@ func (r *BurnInRunReconciler) startGroup(
 	nodes []string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
@@ -275,13 +275,7 @@ func (r *BurnInRunReconciler) startGroup(
 		return advancePending, none, nil
 	}
 
-	need := 0
-	for _, n := range nodes {
-		if !busy[n] {
-			need++
-		}
-	}
-	if len(busy)+need > capNodes {
+	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
 	}
 

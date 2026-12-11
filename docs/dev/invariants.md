@@ -366,6 +366,16 @@ starts; the client is part of an already-committed unit and is not re-checked, o
 a lowered cap would strand a running server against a peer that never arrives.
 The arithmetic that implies for a long run is in [docs/soaks.md](../soaks.md).
 
+**A rack limit is counted across every run, and only ever tightened.** Per-rack
+node and power limits (`--max-concurrent-nodes-per-rack`,
+`--rack-power-budget-watts`, `spec.racks`) count every node any burn-in holds in
+the rack, read uncached, because a rack is a circuit and one run's compliance says
+nothing about its neighbour's. Where the operator and the run both set a limit the
+lower wins: the flag is the facility's number and a run may only be more careful.
+An unknown node draw fails closed. The gate sits beside the cap on the single path
+that adds load, and a unit that could never fit is refused at start rather than
+left waiting. See [docs/concepts.md](../concepts.md#per-rack-limits).
+
 **What the run found is captured once, at start, and never re-derived.** Because
 a node is cordoned and released per wave, "was this node already cordoned when I
 got here?" would otherwise be re-asked several times per run and answered from

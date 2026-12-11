@@ -172,6 +172,10 @@ type BurnInRunReconciler struct {
 	// (--reap-rendezvous); off keeps every Service and pod until the run is
 	// collected. Issue #645.
 	ReapRendezvous bool
+	// Racks are the operator-wide rack limits from the manager's flags. The
+	// zero value bounds nothing, which is the behaviour before rack limits
+	// existed. See racks.go.
+	Racks RackDefaults
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -314,7 +318,7 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	profile, tests, resolveErr := r.resolveProfile(ctx, run)
 	var targets []string
 	if resolveErr == nil {
-		targets, resolveErr = r.resolveTargets(ctx, run.Spec.Target)
+		targets, resolveErr = r.resolveTargets(ctx, run)
 	}
 	if resolveErr != nil {
 		if !isConfigError(resolveErr) {
@@ -360,6 +364,12 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted); c != nil {
 			r.setAdmitted(run, c.Status, c.Reason, c.Message+"; pre-flight passed ("+strings.Join(ran, ", ")+")")
 		}
+	}
+	if err := r.checkRackFit(ctx, run, p); err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
@@ -562,19 +572,34 @@ func expandVariants(
 
 func copyAxes(in map[string]string) map[string]string { return burninplan.CopyAxes(in) }
 
-func (r *BurnInRunReconciler) resolveTargets(ctx context.Context, sel burninv1alpha1.TargetSelector) ([]string, error) {
+func (r *BurnInRunReconciler) resolveTargets(ctx context.Context, run *burninv1alpha1.BurnInRun) ([]string, error) {
+	sel := run.Spec.Target
 	if len(sel.NodeNames) > 0 {
 		return sel.NodeNames, nil
 	}
-	if len(sel.NodeSelector) == 0 {
-		return nil, fmt.Errorf("target selects no nodes: set nodeNames or nodeSelector")
+	if len(sel.NodeSelector) == 0 && sel.Rack == "" {
+		return nil, fmt.Errorf("target selects no nodes: set nodeNames, nodeSelector or rack")
+	}
+	// target.rack is one more label term, on the run's rack key, ANDed with
+	// the selector. A run naming a rack and a selector that disagrees about
+	// the key would be selecting a rack it does not count load in.
+	match := client.MatchingLabels{}
+	for k, v := range sel.NodeSelector {
+		match[k] = v
+	}
+	if sel.Rack != "" {
+		key := r.rackKey(run)
+		if v, ok := match[key]; ok && v != sel.Rack {
+			return nil, fmt.Errorf("target.rack %q and target.nodeSelector %s=%q name different racks", sel.Rack, key, v)
+		}
+		match[key] = sel.Rack
 	}
 	var nodes corev1.NodeList
-	if err := r.List(ctx, &nodes, client.MatchingLabels(sel.NodeSelector)); err != nil {
+	if err := r.List(ctx, &nodes, match); err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
 	if len(nodes.Items) == 0 {
-		return nil, fmt.Errorf("nodeSelector %v matches no nodes", sel.NodeSelector)
+		return nil, fmt.Errorf("target %v matches no nodes", map[string]string(match))
 	}
 	names := make([]string, 0, len(nodes.Items))
 	for _, n := range nodes.Items {
@@ -723,6 +748,10 @@ type passResult struct {
 	// is already holding, so it is worth a tighter backstop than the general
 	// waiting poll.
 	rendezvous bool
+	// rackWait means a rack limit held back work this pass. The capacity it is
+	// waiting for is freed by other runs, whose pods raise no event here, so
+	// it keeps the waiting poll rather than the settled one.
+	rackWait bool
 }
 
 // advanceEffect is the side effect one execution had on the run's status.
@@ -804,7 +833,11 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 	// window where scheduling problems appear — unschedulable, ImagePullBackOff,
 	// a node that went away — and where a fast reaction is worth the traffic.
 	out.awaitingStart = awaitingStart
-	capNodes := maxConcurrentNodes(run)
+	racks, err := r.newRackGate(ctx, run, p.Targets)
+	if err != nil {
+		return out, err
+	}
+	w := &wave{capNodes: maxConcurrentNodes(run), racks: racks}
 
 	for i := range p.Tests {
 		t := p.Tests[i]
@@ -850,7 +883,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			// One execution over two nodes, not two executions. advancePair
 			// owns the whole unit — both pods, the rendezvous Service, the
 			// ready gate and the single combined verdict.
-			state, effect, err := r.advancePair(ctx, run, p, i, t, launch, busy, capNodes)
+			state, effect, err := r.advancePair(ctx, run, p, i, t, launch, busy, w)
 			if err != nil {
 				return out, err
 			}
@@ -859,14 +892,14 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			// One execution over EVERY target node. advanceGroup owns the whole
 			// unit — every rank's pod, the rendezvous Service, the root ready
 			// gate and the single combined verdict.
-			state, effect, err := r.advanceGroup(ctx, run, p, i, t, launch, busy, capNodes)
+			state, effect, err := r.advanceGroup(ctx, run, p, i, t, launch, busy, w)
 			if err != nil {
 				return out, err
 			}
 			apply(state, effect)
 		default:
 			for _, node := range p.Targets {
-				state, effect, err := r.advance(ctx, run, p, i, t, node, launch, busy, capNodes)
+				state, effect, err := r.advance(ctx, run, p, i, t, node, launch, busy, w)
 				if err != nil {
 					return out, err
 				}
@@ -906,6 +939,15 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		return out, err
 	}
 	out.dirty = out.dirty || released
+	// Say when a rack limit is what is holding work back, and keep the fast
+	// cadence while it is: the capacity frees up when ANOTHER run lets go,
+	// which raises no event on this run's pods.
+	if racks != nil && racks.blocked != "" {
+		out.rackWait = true
+	}
+	if r.applyRackCondition(run, racks) {
+		out.dirty = true
+	}
 	return out, nil
 }
 
@@ -973,7 +1015,7 @@ func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alph
 // mid-flight would break idempotency for every consumer.
 func (r *BurnInRunReconciler) nextWake(run *burninv1alpha1.BurnInRun, pass passResult) time.Duration {
 	wake := settledPollInterval
-	if pass.awaitingStart {
+	if pass.awaitingStart || pass.rackWait {
 		wake = waitingPollInterval
 	}
 	if cp := pass.checkpointEvery; cp > 0 && cp < wake {
@@ -1018,7 +1060,7 @@ func (r *BurnInRunReconciler) advance(
 	node string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 	nodes := []string{node}
@@ -1061,7 +1103,7 @@ func (r *BurnInRunReconciler) advance(
 		// target list up front so that it is honoured across tests, across
 		// repeats, and across a controller restart — the count comes from the
 		// pods that actually exist, not from a wave index nobody persisted.
-		if !busy[node] && len(busy) >= capNodes {
+		if !w.admits(busy, nodes) {
 			return advancePending, none, nil
 		}
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)

@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -158,9 +160,26 @@ func main() {
 	flag.DurationVar(&scheduleRunTTL, "schedule-run-ttl", defaultScheduleRunTTL,
 		"ttlSecondsAfterFinished for runs a BurnInSchedule creates when its runTemplate sets none. "+
 			"0 sets none, and the schedule's history limits are then what removes old runs.")
+	var racks controller.RackDefaults
+	var rackNodes int
+	flag.StringVar(&racks.TopologyKey, "rack-topology-key", "",
+		"Node label whose value names a node's rack, for per-rack burn-in limits and target.rack. "+
+			"Empty means topology.kubernetes.io/zone. A run's spec.racks.topologyKey overrides it.")
+	flag.IntVar(&rackNodes, "max-concurrent-nodes-per-rack", 0,
+		"Facility limit on nodes under burn-in load in any one rack, counted across every BurnInRun. "+
+			"0 sets no limit. A run may set a lower one, never a higher one.")
+	flag.Int64Var(&racks.PowerBudgetWatts, "rack-power-budget-watts", 0,
+		"Facility limit on the summed estimated draw of nodes under burn-in in any one rack, counted "+
+			"across every BurnInRun. 0 sets no budget. Node draw comes from the burnin.glimmer.ai/power-watts "+
+			"node annotation or the run's spec.racks.nodePowerWatts; an unknown draw fails closed.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	if rackNodes < 0 || rackNodes > math.MaxInt32 || racks.PowerBudgetWatts < 0 {
+		fmt.Fprintln(os.Stderr, "--max-concurrent-nodes-per-rack and --rack-power-budget-watts must be >= 0")
+		os.Exit(2)
+	}
+	racks.MaxConcurrentNodesPerRack = int32(rackNodes)
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
@@ -210,6 +229,8 @@ func main() {
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 		AdmissionIndex:          admissionIndex,
 		ReapRendezvous:          reapRendezvous,
+		// Operator-wide rack limits. The zero value bounds nothing.
+		Racks: racks,
 		PodLogs: func(ctx context.Context, namespace, name string) (string, error) {
 			// Keep the TAIL, not the head: runners report progressively and
 			// the parser's contract is last-occurrence-wins, so the settled
