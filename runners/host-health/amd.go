@@ -72,6 +72,9 @@ type amdSample struct {
 	read bool
 	// failures records what could not be read, so an omission is explainable.
 	failures []string
+
+	// The baseline-free figures, one slot per card; see amdLimits.
+	margin, widthDef, genDef, powerRatio []limitReading
 }
 
 // isAMDNode reports whether this node has any amdgpu device at all.
@@ -101,6 +104,12 @@ func probeAMD(sysfsRoot string) amdSample {
 			continue
 		}
 		s.cards++
+
+		m, w, g := readAMDLimits(device)
+		s.powerRatio = append(s.powerRatio, readAMDPowerRatio(device))
+		s.margin = append(s.margin, m)
+		s.widthDef = append(s.widthDef, w)
+		s.genDef = append(s.genDef, g)
 
 		rasDir := filepath.Join(device, "ras")
 		entries, err := os.ReadDir(rasDir)
@@ -181,6 +190,140 @@ func driverOfDevice(deviceDir string) string {
 	return filepath.Base(target)
 }
 
+// limitReading is one card's answer for one baseline-free figure, in the same
+// three states the counters use: a number, "the driver does not expose this"
+// (no file at all), and "we could not read what is there".
+type limitReading struct {
+	state counterState
+	value float64
+}
+
+// readAMDLimits reads, from one card's sysfs directory:
+//
+//   - the margin to the DEVICE-REPORTED critical temperature: for every hwmon
+//     tempN_crit with a tempN_input, (crit - input) in degrees C, smallest wins.
+//     The edge, junction and memory sensors each carry their own limit, and the
+//     one closest to it is the one that matters.
+//   - the PCIe link deficit against the device's own maximum, from
+//     current_link_width/max_link_width and current_link_speed/max_link_speed.
+func readAMDLimits(device string) (margin, width, gen limitReading) {
+	margin = readAMDMargin(device)
+	width = linkDeficitSysfs(device, "current_link_width", "max_link_width", parseLinkWidth)
+	gen = linkDeficitSysfs(device, "current_link_speed", "max_link_speed", parseLinkSpeed)
+	return
+}
+
+func readAMDMargin(device string) limitReading {
+	crits, _ := filepath.Glob(filepath.Join(device, "hwmon", "hwmon*", "temp*_crit"))
+	if len(crits) == 0 {
+		return limitReading{state: counterUnmeasurable}
+	}
+	best, have := 0.0, false
+	for _, c := range crits {
+		crit, ok := readSysfsInt(c)
+		in, ok2 := readSysfsInt(strings.TrimSuffix(c, "_crit") + "_input")
+		if !ok || !ok2 {
+			return limitReading{state: counterUnknown}
+		}
+		m := float64(crit-in) / 1000
+		if !have || m < best {
+			best, have = m, true
+		}
+	}
+	return limitReading{state: counterOK, value: best}
+}
+
+// readAMDPowerRatio is the enforced power cap as a percentage of the card's
+// default cap (hwmon powerN_cap / powerN_cap_default, both in microwatts). A
+// card exposing neither file does not expose its limits; one exposing a cap with
+// no default, or an unreadable pair, is a gap.
+func readAMDPowerRatio(device string) limitReading {
+	caps, _ := filepath.Glob(filepath.Join(device, "hwmon", "hwmon*", "power*_cap"))
+	if len(caps) == 0 {
+		return limitReading{state: counterUnmeasurable}
+	}
+	worst, have := 0.0, false
+	for _, c := range caps {
+		cur, ok := readSysfsInt(c)
+		def, ok2 := readSysfsInt(c + "_default")
+		if !ok || !ok2 || def <= 0 {
+			return limitReading{state: counterUnknown}
+		}
+		r := 100 * float64(cur) / float64(def)
+		if !have || r < worst {
+			worst, have = r, true
+		}
+	}
+	return limitReading{state: counterOK, value: float64(int64(worst*100+0.5)) / 100}
+}
+
+func parseLinkWidth(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return f, err == nil && f > 0
+}
+
+// parseLinkSpeed reads "16.0 GT/s PCIe" as 16.0 GT/s. Speed is compared
+// within one device, so the unit never matters, only that both files use it.
+func parseLinkSpeed(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.Fields(s + " ")[0], 64)
+	return f, err == nil && f > 0
+}
+
+func linkDeficitSysfs(device, curName, maxName string, parse func(string) (float64, bool)) limitReading {
+	curS, curOK := readSysfsString(filepath.Join(device, curName))
+	maxS, maxOK := readSysfsString(filepath.Join(device, maxName))
+	_, curErr := os.Stat(filepath.Join(device, curName))
+	_, maxErr := os.Stat(filepath.Join(device, maxName))
+	if os.IsNotExist(curErr) && os.IsNotExist(maxErr) {
+		return limitReading{state: counterUnmeasurable}
+	}
+	if !curOK || !maxOK {
+		return limitReading{state: counterUnknown}
+	}
+	cur, ok1 := parse(curS)
+	mx, ok2 := parse(maxS)
+	if !ok1 || !ok2 {
+		return limitReading{state: counterUnknown}
+	}
+	d := mx - cur
+	if d < 0 {
+		d = 0
+	}
+	return limitReading{state: counterOK, value: d}
+}
+
+// foldLimits folds one reading per card into the node's. Every card must be
+// numeric for a number, every card must say "not exposed" for n/a, and anything
+// else is omitted: a node figure built from a subset of its cards is wrong.
+// worstHigh selects max (a deficit) over min (a margin).
+func foldLimits(rs []limitReading, worstHigh bool) (float64, counterState) {
+	if len(rs) == 0 {
+		return 0, counterUnknown
+	}
+	ok, na := 0, 0
+	var v float64
+	for _, r := range rs {
+		switch r.state {
+		case counterOK:
+			if ok == 0 || (worstHigh && r.value > v) || (!worstHigh && r.value < v) {
+				v = r.value
+			}
+			ok++
+		case counterUnmeasurable:
+			na++
+		default:
+			return 0, counterUnknown
+		}
+	}
+	switch {
+	case ok == len(rs):
+		return v, counterOK
+	case na == len(rs):
+		return 0, counterUnmeasurable
+	}
+	return 0, counterUnknown
+}
+
 // amdState maps a sample onto the same counterState vocabulary the NVIDIA path
 // uses, so both feed setCounter and neither invents a fourth answer.
 //
@@ -227,6 +370,17 @@ func emitAMD(out *emitter, before, after amdSample) {
 		out.set("ecc_vendor_conflict", "nvidia+amd")
 		out.setInt("amd_gpus", int64(after.cards))
 		return
+	}
+
+	if _, taken := out.get("thermal_margin_c"); !taken {
+		v, st := foldLimits(after.margin, false)
+		out.setFloat("thermal_margin_c", v, st)
+		v, st = foldLimits(after.widthDef, true)
+		out.setFloat("pcie_link_width_deficit", v, st)
+		v, st = foldLimits(after.genDef, true)
+		out.setFloat("pcie_link_gen_deficit", v, st)
+		v, st = foldLimits(after.powerRatio, false)
+		out.setFloat("power_limit_ratio_pct", v, st)
 	}
 
 	out.setInt("amd_gpus", int64(after.cards))

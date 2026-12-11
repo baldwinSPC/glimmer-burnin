@@ -1,0 +1,98 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+
+	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
+)
+
+// Golden files hold the generator's exact output, one per platform. They are
+// checked in so a change to the catalog, the baseline-free gates or the
+// generator shows up as a diff in review. Regenerate with UPDATE_GOLDEN=1.
+func TestGeneratedProfilesMatchGolden(t *testing.T) {
+	for _, name := range platformNames() {
+		t.Run(name, func(t *testing.T) {
+			got, err := generateProfiles(name, "", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join("testdata", "profiles", name+".yaml")
+			if os.Getenv("UPDATE_GOLDEN") != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("%v (run with UPDATE_GOLDEN=1)", err)
+			}
+			if string(want) != string(got) {
+				t.Errorf("%s differs from the generator's output; regenerate with UPDATE_GOLDEN=1 and review the diff", path)
+			}
+		})
+	}
+}
+
+func TestGeneratedProfilesAreSoundAndMarked(t *testing.T) {
+	for _, name := range platformNames() {
+		out, err := generateProfiles(name, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs := strings.Split(string(out), "---\n")
+		if len(docs) != 3 {
+			t.Fatalf("%s: %d documents, want acceptance, extended, soak", name, len(docs))
+		}
+		for _, d := range docs {
+			var p burninv1alpha1.BurnInProfile
+			if err := yaml.UnmarshalStrict([]byte(d), &p); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if p.Annotations[annProvenance] != "generated" {
+				t.Errorf("%s/%s: provenance annotation missing", name, p.Name)
+			}
+			for _, pt := range p.Spec.Tests {
+				if problems := verdict.ValidateThresholdsForKind(pt.Inline.Kind, pt.Inline.Thresholds); len(problems) != 0 {
+					t.Errorf("%s/%s %s: %v", name, p.Name, pt.Inline.Kind, problems)
+				}
+			}
+		}
+	}
+}
+
+func TestGenerateDeviceCountsAndResources(t *testing.T) {
+	check := func(name string, wantGPUs, res string) {
+		t.Helper()
+		out, err := generateProfiles(name, "acceptance", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), res+": \""+wantGPUs+"\"") || !strings.Contains(string(out), "value: \""+wantGPUs+"\"") {
+			t.Errorf("%s: want %s %s and deviceCount %s in\n%s", name, res, wantGPUs, wantGPUs, out)
+		}
+	}
+	check("hgx-h100", "8", "nvidia.com/gpu")
+	check("gb200-nvl72", "4", "nvidia.com/gpu") // a compute tray, not the rack
+	check("rtx-6000-ada", "1", "nvidia.com/gpu")
+	check("mi300x-8", "8", "amd.com/gpu")
+}
+
+func TestGenerateRefusesWhatItCannotBack(t *testing.T) {
+	for _, name := range []string{"", "helios", "nope"} {
+		if _, err := generateProfiles(name, "", 0); err == nil {
+			t.Errorf("%q: want an error", name)
+		}
+	}
+	if _, err := generateProfiles("hgx-h100", "bogus", 0); err == nil {
+		t.Error("bogus --profile accepted")
+	}
+}

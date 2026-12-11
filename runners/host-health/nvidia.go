@@ -56,6 +56,16 @@ const (
 	fPCIeReplay     = "pcie.replay.counter"
 	fTemp           = "temperature.gpu"
 	fPower          = "power.draw"
+	// fTLimit is the degrees BELOW the driver's slowdown threshold, which is
+	// NVML_TEMPERATURE_THRESHOLD_SLOWDOWN minus the current temperature. The
+	// threshold is the device's own, so no per-SKU figure is needed to read it.
+	fTLimit       = "temperature.gpu.tlimit"
+	fLinkWidthCur = "pcie.link.width.current"
+	fLinkWidthMax = "pcie.link.width.max"
+	fLinkGenCur   = "pcie.link.gen.current"
+	fLinkGenMax   = "pcie.link.gen.max"
+	fPowerLimit   = "power.limit"
+	fPowerDefault = "power.default_limit"
 )
 
 // gpuFields is queried in one call, then field by field if that call fails.
@@ -72,6 +82,8 @@ var gpuFields = []string{
 	fRetiredSBE, fRetiredDBE, fRetiredPending,
 	fRemapCorr, fRemapUnc, fRemapPending, fRemapFailure,
 	fPCIeReplay, fTemp, fPower,
+	fTLimit, fLinkWidthCur, fLinkWidthMax, fLinkGenCur, fLinkGenMax,
+	fPowerLimit, fPowerDefault,
 }
 
 // errCommandNotFound distinguishes "there is no nvidia-smi on this node" (a
@@ -551,6 +563,148 @@ func emitGPU(out *emitter, before, after gpuSample) {
 	pwr1, pok1 := t1.max(fPower)
 	if peak, ok := peakOf(pwr0, pok0, pwr1, pok1); ok {
 		out.set("power_draw_w", strconv.FormatFloat(peak, 'f', -1, 64))
+	}
+
+	emitDeviceLimits(out, t0, t1)
+}
+
+// perGPU reads one numeric value per GPU. It answers counterOK only when EVERY
+// GPU produced a number, counterUnmeasurable only when every GPU said N/A (the
+// driver declaring it does not expose the property), and counterUnknown for
+// anything else, including a mix: a node-level figure built from a subset of its
+// GPUs is a wrong one, because the GPU that did not answer is the likeliest to
+// be the broken one.
+func (t *gpuTable) perGPU(field string) ([]float64, counterState) {
+	if t == nil {
+		return nil, counterUnknown
+	}
+	vals, ok := t.col[field]
+	if !ok || t.rows == 0 || len(vals) != t.rows {
+		return nil, counterUnknown
+	}
+	out := make([]float64, 0, len(vals))
+	unavail := 0
+	for _, v := range vals {
+		if f, ok := parseFloat(v); ok {
+			out = append(out, f)
+			continue
+		}
+		if _, isUnavailable := unavailable(v); !isUnavailable {
+			return nil, counterUnknown
+		}
+		unavail++
+	}
+	switch {
+	case unavail == len(vals):
+		return nil, counterUnmeasurable
+	case unavail > 0:
+		return nil, counterUnknown
+	}
+	return out, counterOK
+}
+
+// setFloat is setCounter for a continuous figure.
+func (e *emitter) setFloat(key string, v float64, state counterState) {
+	switch state {
+	case counterOK:
+		e.set(key, strconv.FormatFloat(v, 'f', -1, 64))
+	case counterUnmeasurable:
+		e.set(key, unmeasurableValue)
+	}
+}
+
+func minOf(v []float64) float64 {
+	m := v[0]
+	for _, x := range v[1:] {
+		if x < m {
+			m = x
+		}
+	}
+	return m
+}
+
+func maxOf(v []float64) float64 {
+	m := v[0]
+	for _, x := range v[1:] {
+		if x > m {
+			m = x
+		}
+	}
+	return m
+}
+
+// linkDeficit is the worst (max - current) across the node's GPUs. Zero means
+// every device trained to the maximum its own silicon reports.
+func (t *gpuTable) linkDeficit(curField, maxField string) (float64, counterState) {
+	cur, cs := t.perGPU(curField)
+	mx, ms := t.perGPU(maxField)
+	switch {
+	case cs == counterOK && ms == counterOK && len(cur) == len(mx):
+		worst := 0.0
+		for i := range cur {
+			if d := mx[i] - cur[i]; d > worst {
+				worst = d
+			}
+		}
+		return worst, counterOK
+	case cs == counterUnmeasurable && ms == counterUnmeasurable:
+		return 0, counterUnmeasurable
+	}
+	return 0, counterUnknown
+}
+
+// emitDeviceLimits writes the three baseline-free figures: the margin to the
+// device's own slowdown threshold, the PCIe link deficit against the device's
+// own maximum, and the enforced power limit as a percentage of the device's own
+// default. None needs a per-SKU number, so a gate on any of them works on a part
+// nobody has measured. Each follows the package's three states: a number, the
+// n/a sentinel where every GPU said the driver does not expose it, and omission
+// where we could not read it.
+//
+// The link figures are read while the node is idle. Width is stable at idle on
+// the parts this has been designed against; speed (generation) is NOT, because
+// PCIe power management retrains idle links to a lower generation. Both are
+// emitted, and only width is gated by default.
+func emitDeviceLimits(out *emitter, t0, t1 *gpuTable) {
+	m1, s1 := t1.perGPU(fTLimit)
+	if s1 == counterOK {
+		margin := minOf(m1)
+		if m0, s0 := t0.perGPU(fTLimit); s0 == counterOK && minOf(m0) < margin {
+			margin = minOf(m0)
+		}
+		out.setFloat("thermal_margin_c", margin, counterOK)
+	} else {
+		out.setFloat("thermal_margin_c", 0, s1)
+	}
+
+	w, ws := t1.linkDeficit(fLinkWidthCur, fLinkWidthMax)
+	out.setFloat("pcie_link_width_deficit", w, ws)
+	g, gs := t1.linkDeficit(fLinkGenCur, fLinkGenMax)
+	out.setFloat("pcie_link_gen_deficit", g, gs)
+
+	lim, ls := t1.perGPU(fPowerLimit)
+	def, ds := t1.perGPU(fPowerDefault)
+	switch {
+	case ls == counterOK && ds == counterOK && len(lim) == len(def):
+		ratio, ok := 0.0, true
+		for i := range lim {
+			if def[i] <= 0 {
+				ok = false
+				break
+			}
+			if r := 100 * lim[i] / def[i]; i == 0 || r < ratio {
+				ratio = r
+			}
+		}
+		if ok {
+			out.setFloat("power_limit_ratio_pct", float64(int64(ratio*100+0.5))/100, counterOK)
+		}
+	case ls == counterUnmeasurable || ds == counterUnmeasurable:
+		// GB10 answers [N/A] for the power limit: the driver says this part
+		// exposes no limit to compare.
+		if ls != counterUnknown && ds != counterUnknown {
+			out.setFloat("power_limit_ratio_pct", 0, counterUnmeasurable)
+		}
 	}
 }
 

@@ -13,6 +13,12 @@ import "github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 // fleet should pin a tighter figure (docs/thresholds.md, "Measure, then pin").
 const PeerSpreadCeilingPct = "10"
 
+// ThermalMarginFloorC is the default floor on thermalMarginC: degrees below the
+// device's own slowdown threshold. host-health samples a node that is not under
+// load, so a part within this margin at idle is already at its limit. Like the
+// spread ceiling it is a loose judgement, not a measurement.
+const ThermalMarginFloorC = "5"
+
 // spreadGateKinds says which built-in kinds print which spread. It is the set
 // of runners that actually emit the metric — a gate on a metric no runner of the
 // kind prints fails closed on every node, so this is an allow-list and not a
@@ -36,6 +42,11 @@ var spreadGateKinds = map[contract.TestKind][]string{
 //   - Fault counters: xidEvents Equal 0 for host-health, whose runner exists to
 //     read it. The default applicability is kept, so a node whose kernel log
 //     could not be read FAILS rather than being certified by an absent zero.
+//   - Device-reported limits (host-health): temperature margin to the device's
+//     own slowdown threshold, PCIe link width equal to the device maximum, and
+//     enforced power limit at least the device default. All RequiredIfMeasurable.
+//     Link GENERATION is emitted (pcieLinkGenDeficit) but not gated: an idle link
+//     retrains to a lower generation, so a gate would fail healthy nodes.
 //
 // Unknown and custom kinds get nil: this project cannot say what somebody
 // else's runner emits, and a gate on a metric it never prints fails every node.
@@ -46,11 +57,8 @@ var spreadGateKinds = map[contract.TestKind][]string{
 // its ROCm image prints it, the kind is shared across vendors, and an absent
 // metric fails closed even under RequiredIfMeasurable.
 //
-// NOT YET COVERED (they need metrics no runner prints today): temperature
-// margin against the device-reported slowdown threshold, and link width and
-// speed against the device maximum. Enforced-versus-default power limit exists
-// as powerLimitRatioPct but is omitted, not n/a, on a driver that hides the
-// limits, so a default gate on it would fail those parts forever.
+// Nothing here needs a baseline, but the soak and clockprobe kinds are not given
+// the device-limit gates: host-health is the runner that reads them.
 func BaselineFreeGates(kind contract.TestKind) []contract.Threshold {
 	var out []contract.Threshold
 	for _, m := range spreadGateKinds[kind] {
@@ -62,7 +70,15 @@ func BaselineFreeGates(kind contract.TestKind) []contract.Threshold {
 		})
 	}
 	if kind == contract.KindHostHealth {
-		out = append(out, contract.Threshold{Metric: "xidEvents", Comparison: contract.EQ, Value: "0"})
+		out = append(out,
+			contract.Threshold{Metric: "xidEvents", Comparison: contract.EQ, Value: "0"},
+			// Device-reported limits. Each is n/a, declared by the runner, where
+			// the driver does not expose the figure, so RequiredIfMeasurable
+			// skips it there instead of failing the part forever.
+			contract.Threshold{Metric: "thermalMarginC", Comparison: contract.GTE, Value: ThermalMarginFloorC, Applicability: contract.RequiredIfMeasurable},
+			contract.Threshold{Metric: "pcieLinkWidthDeficit", Comparison: contract.EQ, Value: "0", Applicability: contract.RequiredIfMeasurable},
+			contract.Threshold{Metric: "powerLimitRatioPct", Comparison: contract.GTE, Value: "100", Applicability: contract.RequiredIfMeasurable},
+		)
 	}
 	return out
 }

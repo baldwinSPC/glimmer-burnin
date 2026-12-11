@@ -574,6 +574,26 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"thermalMarginC": {
+		Name: "thermalMarginC", Unit: UnitCelsius,
+		Description:  "degrees below the temperature at which the DEVICE ITSELF says it slows down or trips (NVML's slowdown threshold; amdgpu's hwmon tempN_crit), smallest across the node's devices. Needs no per-SKU figure, so it gates a part nobody has measured: a floor on it is 'not already at its own limit'. n/a where the driver does not expose the threshold (a positive claim, so gate it RequiredIfMeasurable); omitted where it could not be read",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkWidthDeficit": {
+		Name: "pcieLinkWidthDeficit", Unit: UnitNone,
+		Description:  "lanes by which the host link is narrower than the maximum width the device itself reports, worst device on the node. Zero is a link trained to its maximum; a card that trained x8 in an x16 slot reads 8 while every compute test still passes. A count, so Equal 0 is exact. n/a where the platform exposes no link (gate it RequiredIfMeasurable); omitted where it could not be read",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkGenDeficit": {
+		Name: "pcieLinkGenDeficit", Unit: UnitNone,
+		Description:  "generations (or, for a sysfs reading, GT/s) by which the host link runs below the device's reported maximum, worst device. Evidence rather than acceptance: PCIe power management retrains an IDLE link to a lower generation, so a passive read on a healthy idle node is routinely non-zero, and a gate on it fails healthy hardware. Useful when read under load",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"sustainedClockPct": {
 		Name: "sustainedClockPct", Unit: UnitPercent,
 		Description:  "achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz",

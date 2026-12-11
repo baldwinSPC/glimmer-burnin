@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 // Every default must be one the authoring linter accepts for its own kind;
@@ -79,8 +80,25 @@ func TestBaselineFreeGatesEvaluate(t *testing.T) {
 	if out := Evaluate(map[string]string{"xidEvents": "1"}, nil, hh); out.Passed {
 		t.Error("an Xid must fail")
 	}
-	if out := Evaluate(map[string]string{"xidEvents": "0"}, nil, hh); !out.Passed {
+	healthy := map[string]string{"xidEvents": "0", "thermalMarginC": "30", "pcieLinkWidthDeficit": "0", "powerLimitRatioPct": "100"}
+	if out := Evaluate(healthy, nil, hh); !out.Passed {
 		t.Errorf("clean host-health: %+v", out)
+	}
+	// Drivers that hide the limits: declared n/a is skipped, not failed.
+	hidden := map[string]bool{"thermalMarginC": true, "pcieLinkWidthDeficit": true, "powerLimitRatioPct": true}
+	if out := Evaluate(map[string]string{"xidEvents": "0"}, hidden, hh); !out.Passed || len(out.NotEvaluated) != 3 {
+		t.Errorf("hidden limits: %+v", out)
+	}
+	for _, bad := range []map[string]string{
+		{"thermalMarginC": "2"}, {"pcieLinkWidthDeficit": "8"}, {"powerLimitRatioPct": "75"},
+	} {
+		m := map[string]string{"xidEvents": "0", "thermalMarginC": "30", "pcieLinkWidthDeficit": "0", "powerLimitRatioPct": "100"}
+		for k, v := range bad {
+			m[k] = v
+		}
+		if out := Evaluate(m, nil, hh); out.Passed {
+			t.Errorf("%v must fail", bad)
+		}
 	}
 }
 
@@ -89,5 +107,17 @@ func TestBaselineFreeGatesReturnsFreshSlice(t *testing.T) {
 	a[0].Value = "1"
 	if b := BaselineFreeGates(contract.KindClockProbe); b[0].Value != PeerSpreadCeilingPct {
 		t.Fatal("mutating a result leaked into the next call")
+	}
+}
+
+func TestHostHealthDeviceLimitKeysParseToTheRegisteredNames(t *testing.T) {
+	res := runner.Parse("host-health", "thermal_margin_c=12\npcie_link_width_deficit=n/a\npower_limit_ratio_pct=100\nxid_count=0\n", 0)
+	for _, m := range []string{"thermalMarginC", "powerLimitRatioPct", "xidEvents"} {
+		if _, ok := res.Metrics[m]; !ok {
+			t.Errorf("%s missing from %v", m, res.Metrics)
+		}
+	}
+	if !res.Unmeasurable["pcieLinkWidthDeficit"] {
+		t.Errorf("pcieLinkWidthDeficit not declared unmeasurable: %+v", res)
 	}
 }
