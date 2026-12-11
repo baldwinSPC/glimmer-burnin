@@ -11,7 +11,7 @@ Two kinds, two assertion sets, one implementation — so both kinds'
 `sustainedThroughputTflops` is the same quantity, on both vendors, and a fleet
 charts them as one series.
 
-## The temperature ceiling is APU-calibrated, and it is not the NVIDIA number
+## The temperature ceiling is per device class, and Halo is not Instinct
 
 **Strix Halo runs hot by design.** Community measurement puts ordinary sustained
 inference at **87–91 °C** edge, and a Framework board has been observed holding
@@ -27,6 +27,34 @@ Issue #320 is where it gets replaced by a number this fleet actually observed.
 Do not tighten it on intuition: the intuitive value is the discrete-GPU one, and
 it is wrong here. This is the same calibration question GEP-0753 raises for the
 thermal watchdog itself.
+
+**The 100 °C is the Halo (gfx1151) row, not a global.** It is far too lenient for
+an Instinct part, which is already throttling by then, so `thermal_ceiling.h`
+carries a row per class and the runner judges edge, junction and memory against the row
+for the devices it runs on (`temp_ceiling_class` and `temp_ceiling_source` are
+echoed with `temp_ceiling_c`):
+
+| arch | part | edge | junction | memory |
+|---|---|---|---|---|
+| gfx90a | MI200 | 90 | 100 | 95 |
+| gfx942 | MI300X/MI325X | 90 | 100 | 95 |
+| gfx950 | MI350X/MI355X | 90 | 100 | 95 |
+| gfx1151 | Strix Halo | 100 | n/a | n/a |
+
+Every figure is **predicted, not measured**: the CDNA rows follow the MI300X
+sample slowdown limits (hotspot 100, memory 95; edge is reported N/A there), and
+the datasheets publish no per-sensor limit. The card's own value is
+`amd-smi static --limit` or the hwmon `tempN_crit` files, and the Instinct
+campaign's measured junction baselines replace these rows. A mixed pod is judged
+against its strictest class; an arch with no row (gfx1100) keeps the old 100 °C
+and says `temp_ceiling_source=fallback`. `THERMAL_SOAK_MAX_TEMP_C` overrides all
+of it. Sensors are read **by hwmon label**
+(`hwmon_labels.h`: `edge`, `junction`, `mem`), because an MI300-class part may
+expose no edge sensor at all. The run reports `temp_junction_max_c` and
+`temp_mem_max_c` (`tempJunctionMaxC`, `tempMemMaxC`) beside `peak_temp_c`, and
+fails if ANY readable sensor is over its ceiling. A CDNA part with no readable
+sensor is SKIP (n/a), never a pass; a Halo with nothing readable behaves as
+before.
 
 ## The clock floor is looser than clockprobe's, deliberately
 
