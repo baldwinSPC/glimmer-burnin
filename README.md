@@ -207,6 +207,9 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled |
+| [`CHANGELOG.md`](CHANGELOG.md) | what changed in every release, newest first |
+| [`docs/compatibility.md`](docs/compatibility.md) | operator version against Kubernetes tested in CI, CRD version and runner image tags |
+| [`docs/upgrading.md`](docs/upgrading.md) | upgrading the operator and its CRDs without losing a stored verdict |
 | [`docs/dev/invariants.md`](docs/dev/invariants.md) | **the design rationale** — the rules and the failures each prevents |
 | [`docs/dev/new-testkind-playbook.md`](docs/dev/new-testkind-playbook.md) | adding a TestKind, step by step, with the guard for each |
 
