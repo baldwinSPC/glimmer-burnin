@@ -874,6 +874,16 @@ func TestSoak_PlanRefusals(t *testing.T) {
 			want: "burst-only",
 		},
 		{
+			name: "a measurement kind that ends in seconds is not a soak",
+			spec: func(s *burninv1alpha1.BurnInTestSpec) { s.Kind = burninv1alpha1.KindHostHealth },
+			want: "does not sustain load",
+		},
+		{
+			name: "a diagnostic whose length is a level is not a soak",
+			spec: func(s *burninv1alpha1.BurnInTestSpec) { s.Kind = burninv1alpha1.KindDCGMDiag },
+			want: "does not sustain load",
+		},
+		{
 			name: "a segment below the floor spends its time changing pods",
 			spec: func(s *burninv1alpha1.BurnInTestSpec) { s.Soak.SegmentSeconds = 60 },
 			want: "below the 300-second floor",
@@ -1314,5 +1324,43 @@ func TestSoak_ACheckpointDoesNotPublishOverTheFold(t *testing.T) {
 	// The aggregate itself was never at risk; it is the published view that was.
 	if got := res.AggregatedMetrics["elapsedS"]; got != "1800" {
 		t.Errorf("the checkpoint corrupted the aggregate itself: elapsedS = %q", got)
+	}
+}
+
+// Every soak carries an implicit elapsedS floor so a runner that exits 0 early
+// cannot count a full segment. It lands in the pinned plan, on a copy.
+func TestSoak_PlanAddsTheImplicitElapsedFloor(t *testing.T) {
+	bt := soakTest("soak", 2700, 900)
+	own := burninv1alpha1.Threshold{Metric: "gpuTempC", Comparison: burninv1alpha1.LTE, Value: "90"}
+	bt.Spec.Thresholds = []burninv1alpha1.Threshold{own}
+
+	p, err := buildPlan(&burninv1alpha1.BurnInProfile{},
+		[]plannedTest{{Name: "soak", Spec: bt.Spec, Required: true}}, []string{"spark-a"}, 1, false)
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+	got := p.Tests[0].Spec.Thresholds
+	if len(got) != 2 || got[0] != own {
+		t.Fatalf("thresholds = %+v, want the author's gate kept and one appended", got)
+	}
+	// 3 segments x 900s x 95% = 2565.
+	if f := got[1]; f.Metric != "elapsedS" || f.Comparison != burninv1alpha1.GTE || f.Value != "2565" {
+		t.Errorf("implicit floor = %+v, want elapsedS GreaterThanOrEqual 2565", f)
+	}
+	if len(bt.Spec.Thresholds) != 1 {
+		t.Errorf("the profile's own thresholds were written to: %+v", bt.Spec.Thresholds)
+	}
+}
+
+func TestSoak_AnUnsegmentedTestGetsNoImplicitFloor(t *testing.T) {
+	spec := soakTest("soak", 2700, 900).Spec
+	spec.Soak = nil
+	p, err := buildPlan(&burninv1alpha1.BurnInProfile{},
+		[]plannedTest{{Name: "soak", Spec: spec, Required: true}}, []string{"spark-a"}, 1, false)
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+	if n := len(p.Tests[0].Spec.Thresholds); n != 0 {
+		t.Errorf("an unsegmented test gained %d thresholds", n)
 	}
 }

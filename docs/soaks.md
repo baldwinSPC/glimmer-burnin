@@ -126,8 +126,12 @@ the operator relaunches it and the soak carries on.
 **It is opt-in per test, and it has to be.** Whether a duration means anything is
 the *runner's* property: `host-health` clamps its window to 30 seconds and
 `compute-smoke` is declared burst-only, so segmenting either would run the same
-short measurement over and over and report it as a week. A burst kind is refused
-at plan time; the rest is your judgement about your runner.
+short measurement over and over and report it as a week. Only kinds that fill the
+window they are given may be segmented (`thermal-soak`, `gpu-burn`, `power-swing`,
+`clockprobe`, `fabric-soak`, `memory-stress`, `cpu-bench`, and `custom`); any other
+kind is refused at plan time, in the operator and in `burnin run`. Every soak also
+carries an implicit `elapsedS >= 0.95 x` (segments x segmentSeconds) gate, so a
+runner that exits 0 early fails the soak instead of counting full segments.
 
 ### The verdict is rendered once, over the aggregate
 
