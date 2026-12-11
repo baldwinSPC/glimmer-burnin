@@ -120,6 +120,7 @@ how long is "long enough" on any of its own hardware — see
 
 | raw key | canonical | |
 |---|---|---|
+| `retention_covered_pct` | `retentionCoveredPct` | the region as a percentage of `MemAvailable`; on a large host with a short duration the auto-sized region is reduced (see *Large hosts*) and this is what says by how much |
 | `retention_bit_flips` | `retentionBitFlips` | count of bits that read back wrong after being held untouched — a byte with two wrong bits counts as two |
 | `retention_bytes_flipped` | `retentionBytesFlipped` | count of BYTES containing at least one wrong bit — the coarser companion, the way `miscompares`/`sdcDetections` answer different questions elsewhere in this project |
 
@@ -132,6 +133,21 @@ how long is "long enough" on any of its own hardware — see
 | `retention_first_flip_pattern` | `retentionFirstFlipPattern` | which pattern (`0xFF` or `0x00`) was being verified when the first flip was found; omitted when `retentionBitFlips` is 0 |
 | `retention_memory_locked` | `retentionMemoryLocked` | `"true"` if the region was `mlock`ed for the whole hold (pinned against swap/reclaim), `"false"` on a best-effort failure — see below |
 | `region_mb`, `patterns_planned`, `hold_seconds`, `duration_requested_s` | *(unregistered; generic normalisation)* | the resolved configuration, echoed before the run so a pod killed at its deadline still records what it was going to be judged against |
+
+### Large hosts
+
+Filling and verifying the region is part of the duration, not free time. Fill
+and verify now run on every CPU the process may use, comparing eight bytes at a
+time, and the time reserved for them is derived from the region size (a
+pessimistic 1 GiB/s per worker, at most 32 workers) instead of being capped at
+120 s. When the auto-sized region cannot be filled and verified while leaving
+each pattern its 30 s minimum hold, it is shrunk to what fits and the log and
+`retention_covered_pct` say so. An explicit `BURNIN_RETENTION_MB` is never
+shrunk: if it cannot fit, the run ends at once as an Error saying so, rather
+than reaching the hard cap an hour later. An explicit
+`BURNIN_RETENTION_HOLD_SECONDS` that cannot finish before the hard cap is
+refused the same way. These estimates have not been compared with a
+measurement on a terabyte-class host.
 
 ### Why `retentionMemoryLocked` can honestly be `false`
 

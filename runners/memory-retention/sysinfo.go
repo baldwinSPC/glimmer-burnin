@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,9 @@ type sysInfo struct {
 	// "this node is too small" (a property of the hardware, a Skip) from "this
 	// pod was given too little" (a property of the profile, an Error).
 	limitBytes int64
+	// cpus is how many CPUs this process may run on, which bounds how many
+	// workers can fill and verify the region in parallel.
+	cpus int
 }
 
 // readSysInfo probes /proc and /sys beneath root. root is productionRoot ("/")
@@ -41,6 +45,7 @@ func readSysInfo(root string) (sysInfo, error) {
 		memTotalBytes:     total,
 		memAvailableBytes: available,
 		limitBytes:        readMemoryLimit(root, total),
+		cpus:              runtime.NumCPU(),
 	}, nil
 }
 

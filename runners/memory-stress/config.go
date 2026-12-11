@@ -23,8 +23,13 @@ const (
 	defaultDurationSeconds = 600
 	defaultFraction        = 0.70
 	defaultMinMB           = 256
-	defaultVerbosity       = 8
-	defaultBinary          = "/usr/local/bin/stressapptest"
+	// defaultMinCoveragePct is the share of MemAvailable a run must test to be
+	// allowed to judge the node. The default fraction tests 70%, so 50 leaves
+	// room for a busy node while still refusing a pod whose memory limit, or an
+	// explicit BURNIN_MEMORY_MB, reduces the test to a sliver of the RAM.
+	defaultMinCoveragePct = 50.0
+	defaultVerbosity      = 8
+	defaultBinary         = "/usr/local/bin/stressapptest"
 
 	// mib is what stressapptest means by "MB": its -M argument and its MB/s
 	// figures are both in units of 2^20 bytes.
@@ -63,15 +68,18 @@ type config struct {
 	// Error and burns the run's time without judging the hardware.
 	fraction float64
 	// minMB is the smallest region worth calling a memory stress test.
-	minMB         int64
-	threads       int
-	invertThreads int
-	checkThreads  int
-	cpuThreads    int
-	verbosity     int
-	stressfulCopy bool
-	extraArgs     []string
-	binary        string
+	minMB int64
+	// minCoveragePct is the floor on testMB as a percentage of MemAvailable.
+	// 0 disables it, and the metric is still reported.
+	minCoveragePct float64
+	threads        int
+	invertThreads  int
+	checkThreads   int
+	cpuThreads     int
+	verbosity      int
+	stressfulCopy  bool
+	extraArgs      []string
+	binary         string
 }
 
 type getenvFunc func(string) (string, bool)
@@ -82,6 +90,9 @@ func loadConfig(getenv getenvFunc) (config, error) {
 		minMB:     defaultMinMB,
 		verbosity: defaultVerbosity,
 		binary:    defaultBinary,
+		// Set here as well as read below so a hand-built config in a test gets
+		// the same floor as a loaded one.
+		minCoveragePct: defaultMinCoveragePct,
 	}
 
 	duration, err := intVar(getenv, "BURNIN_DURATION_SECONDS", defaultDurationSeconds, 1, 1<<31-1)
@@ -101,6 +112,9 @@ func loadConfig(getenv getenvFunc) (config, error) {
 	}
 	threads, err := intVar(getenv, "BURNIN_MEMORY_THREADS", 0, 0, 4096)
 	if err != nil {
+		return config{}, err
+	}
+	if cfg.minCoveragePct, err = floatVar(getenv, "BURNIN_MEMORY_MIN_COVERAGE_PCT", defaultMinCoveragePct, 0, 100); err != nil {
 		return config{}, err
 	}
 	cfg.threads = int(threads)
@@ -199,6 +213,12 @@ type plan struct {
 	// touched — which a cgroup-limited pod can make very small without any of
 	// the other metrics changing.
 	coveredPct float64
+	// availableCoveredPct is testMB as a percentage of MemAvailable, the figure
+	// the coverage floor is judged on and the one a profile gates
+	// (memoryAvailableCoveredPct). Total RAM is the wrong denominator for a
+	// floor: a node legitimately holding a large page cache or other pods would
+	// fail it on healthy hardware.
+	availableCoveredPct float64
 	// explicitSize records that BURNIN_MEMORY_MB chose the size, so the log can
 	// say why the auto-sizing floor did not apply.
 	explicitSize bool
@@ -278,7 +298,31 @@ func planRun(cfg config, sys sysInfo) (plan, error) {
 	if sys.memTotalBytes > 0 {
 		p.coveredPct = 100 * float64(p.testMB) / float64(sys.memTotalBytes/mib)
 	}
+	if sys.memAvailableBytes >= mib {
+		p.availableCoveredPct = 100 * float64(p.testMB) / float64(sys.memAvailableBytes/mib)
+	}
 	return p, nil
+}
+
+// checkCoverage refuses a run that would test too small a share of the node's
+// available memory to say anything about it.
+//
+// It is an Error, never a Fail and never a Pass: the hardware was not judged,
+// and a pod limited to a few GiB on a terabyte host used to come back clean
+// after exercising well under 1% of the DIMMs. It runs after planRun, and
+// after the coverage metrics have been emitted, so the refusal still leaves
+// the numbers that explain it. A floor of 0 disables the refusal only.
+func checkCoverage(cfg config, sys sysInfo, p plan) error {
+	if cfg.minCoveragePct <= 0 || p.availableCoveredPct >= cfg.minCoveragePct {
+		return nil
+	}
+	cause := "set BURNIN_MEMORY_MB or BURNIN_MEMORY_FRACTION higher"
+	if sys.limitBytes > 0 && sys.limitBytes/mib < sys.memAvailableBytes/mib*int64(cfg.minCoveragePct)/100 {
+		cause = "raise spec.resources.limits.memory"
+	}
+	return &runnerError{code: exitError, msg: fmt.Sprintf(
+		"the run would test %d MiB, %.1f%% of the %d MiB available on this node, below the %.0f%% coverage floor — %s, or lower BURNIN_MEMORY_MIN_COVERAGE_PCT; this node's memory was not judged",
+		p.testMB, p.availableCoveredPct, sys.memAvailableBytes/mib, cfg.minCoveragePct, cause)}
 }
 
 // tooSmall decides what "there is not enough memory to test" means.

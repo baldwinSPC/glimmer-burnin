@@ -83,7 +83,7 @@ func TestExecuteEmitsTheContractedMetricKeys(t *testing.T) {
 	m := metrics(t, stdout)
 	for _, key := range []string{
 		"tool", "tool_version", "duration_requested_s", "threads",
-		"memory_covered_pct", "elapsed_s", "sat_run_s", "sdc_count",
+		"memory_covered_pct", "memory_available_covered_pct", "elapsed_s", "sat_run_s", "sdc_count",
 		"hardware_incidents", "miscompares",
 		"read_bandwidth_mbs", "write_bandwidth_mbs", "sat_status",
 	} {
@@ -268,5 +268,28 @@ func TestExecuteSkipsAnUnsizableNode(t *testing.T) {
 	}
 	if got := marker(code, reason); !strings.HasPrefix(got, "STRESSAPPTEST_SKIP: ") {
 		t.Errorf("marker = %q", got)
+	}
+}
+
+// End to end: a pod limited to 8 GiB on a 120 GiB-available node must come back
+// Error, with the coverage figure printed before the refusal and no test run.
+func TestExecuteRefusesALimitedPodAndStillReportsCoverage(t *testing.T) {
+	root := fakeRoot(t, map[string]string{
+		"proc/meminfo":             meminfo128G,
+		"sys/fs/cgroup/memory.max": strconv.FormatInt(8<<30, 10) + "\n",
+	})
+	code, reason, stdout, _ := runExecuteIn(t, root, cleanRun, 0, nil)
+	if code != exitError {
+		t.Fatalf("exit = %d (%s), want exitError\n%s", code, reason, stdout)
+	}
+	m := metrics(t, stdout)
+	if m["memory_available_covered_pct"] == "" {
+		t.Errorf("coverage was not reported before the refusal:\n%s", stdout)
+	}
+	if _, ran := m["hardware_incidents"]; ran {
+		t.Errorf("stressapptest ran on a refused plan:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "STRESSAPPTEST_ERROR") {
+		t.Errorf("marker is not the error marker:\n%s", stdout)
 	}
 }

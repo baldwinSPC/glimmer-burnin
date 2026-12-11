@@ -120,6 +120,9 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 
 	em.int("region_mb", p.regionMB)
+	if sys.memAvailableBytes >= mib {
+		em.float("retention_covered_pct", 100*float64(p.regionMB)/float64(sys.memAvailableBytes/mib))
+	}
 	em.int("patterns_planned", int64(len(patternBytes)))
 	em.int("hold_seconds", int64(p.holdSeconds))
 	sizing := "auto-sized"
@@ -135,6 +138,13 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 			"cgroup limit %d MiB, available %d MiB\n",
 		sizing, p.regionMB, p.holdSeconds, holdSource, len(patternBytes), cfg.durationSeconds,
 		sys.limitBytes/mib, sys.memAvailableBytes/mib)
+
+	if p.shrunk {
+		fmt.Fprintf(stderr,
+			"memory-retention: the region was reduced to %d MiB so that filling and verifying it fits BURNIN_DURATION_SECONDS=%d; "+
+				"the coverage is in retention_covered_pct\n", p.regionMB, cfg.durationSeconds)
+	}
+	fmt.Fprintf(stderr, "memory-retention: %d worker(s), about %ds reserved to allocate, fill and verify\n", p.workers, p.reserveSeconds)
 
 	buf := make([]byte, p.regionMB*mib)
 
@@ -217,6 +227,8 @@ func (e *emitter) metric(name, value string) { fmt.Fprintf(e.w, "%s=%s\n", name,
 func (e *emitter) text(name, value string) { e.metric(name, value) }
 
 func (e *emitter) int(name string, value int64) { e.metric(name, fmt.Sprintf("%d", value)) }
+
+func (e *emitter) float(name string, value float64) { e.metric(name, fmt.Sprintf("%.2f", value)) }
 
 func boolStr(b bool) string {
 	if b {

@@ -827,6 +827,24 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseEvidence,
 	},
 
+	// memory-stress coverage. A pass over a sliver of the RAM says little about
+	// the rest, and a pod limited to a few GiB used to come back clean on a
+	// terabyte host. The runner refuses a run under its own floor; these are
+	// what a profile can additionally gate. Min: the worst window describes the
+	// node.
+	"memoryCoveredPct": {
+		Name: "memoryCoveredPct", Unit: UnitPercent,
+		Description:  "the region memory-stress tested, as a percentage of the node's TOTAL RAM. Evidence: a node holding page cache or other pods legitimately tests less of its total; gate memoryAvailableCoveredPct instead",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memoryAvailableCoveredPct": {
+		Name: "memoryAvailableCoveredPct", Unit: UnitPercent,
+		Description:  "the region memory-stress tested, as a percentage of MemAvailable when the run was sized. The runner itself refuses (Error, not judged) below BURNIN_MEMORY_MIN_COVERAGE_PCT, default 50; a profile may gate a higher floor",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+
 	// --- memory-retention -----------------------------------------------------
 	//
 	// The runner wrote every byte of the tested region itself and held it
@@ -846,6 +864,12 @@ var registry = map[string]Metric{
 		Description:  "count of BYTES that contained at least one wrong bit — a coarser companion to retentionBitFlips, the way miscompares and sdcDetections answer different questions elsewhere in this project",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"retentionCoveredPct": {
+		Name: "retentionCoveredPct", Unit: UnitPercent,
+		Description:  "the region memory-retention held and verified, as a percentage of MemAvailable. On a large host the runner shrinks the auto-sized region so that fill and verify fit the duration, and this is how a reader sees how much of the RAM that left",
+		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"retentionPatternsCompleted": {
@@ -1632,7 +1656,7 @@ var registry = map[string]Metric{
 	},
 	"hostStreamCopyGBs": {
 		Name: "hostStreamCopyGBs", Unit: UnitGigabytesPerSecond,
-		Description:  "STREAM copy (c = a) over host memory, one pinned thread per allowed core, arrays 4x the largest single L3, median",
+		Description:  "STREAM copy (c = a) over host memory, one pinned thread per allowed core, arrays at least 4x the largest single L3 and 2x the sum of all distinct L3 instances, median",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -1720,6 +1744,67 @@ var registry = map[string]Metric{
 		ThresholdUse:      ThresholdUseAcceptance,
 		MayBeUnmeasurable: true,
 	},
+	// Per-core and per-channel (#721). One core that is slow, or that computes a
+	// wrong result, is invisible in an all-core median.
+	"fmaCoreMinGflops": {
+		Name: "fmaCoreMinGflops", Unit: UnitGigaflops,
+		Description:  "lowest per-core double FMA throughput over every core the pod may use, each measured alone for a short window (median of samples); the slowest core",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaCoreMedianGflops": {
+		Name: "fmaCoreMedianGflops", Unit: UnitGigaflops,
+		Description:  "median over cores of the per-core double FMA throughput; the denominator of fmaCoreSpreadPct",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaCoreSpreadPct": {
+		Name: "fmaCoreSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest core trails the median core in single-core FMA, (median-min)/median; a throttled or faulty core shows here when an all-core figure would not. n/a with fewer than two cores, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"fmaSlowestCore": {
+		Name: "fmaSlowestCore", Unit: UnitNone,
+		Description:  "the CPU id with the lowest per-core FMA throughput, ties to the lowest id. An identity, not a quantity",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fmaCoreMismatches": {
+		Name: "fmaCoreMismatches", Unit: UnitNone,
+		Description:  "number of cores whose FMA result differed from the one most cores returned for the same inputs; the kernel is deterministic, so any is a core computing a wrong answer. The runner exits CPU_BENCH_FAIL on a non-zero value",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memoryDimmsPopulated": {
+		Name: "memoryDimmsPopulated", Unit: UnitNone,
+		Description:       "installed memory modules, counted from EDAC dimm entries or else SMBIOS type 17 records (memoryChannelSource says which). n/a where neither is readable, which includes an unprivileged pod on most hosts, as SMBIOS tables are root-only",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"memoryChannelsPopulated": {
+		Name: "memoryChannelsPopulated", Unit: UnitNone,
+		Description:       "distinct (controller, channel) pairs holding at least one module, from EDAC dimm locations. An unpopulated channel shows here and not in a bandwidth figure per channel. n/a where EDAC publishes no channel layer; SMBIOS carries no portable channel number, so it never feeds this",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"memoryChannelSource": {
+		Name: "memoryChannelSource", Unit: UnitNone,
+		Description:  "where the module and channel counts came from: edac, smbios or none. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hostStreamPerChannelGBs": {
+		Name: "hostStreamPerChannelGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "hostStreamTriadGBs divided by memoryChannelsPopulated: what each populated channel delivered. A channel running slow (wrong speed, a degraded rank) lowers it; a missing channel lowers memoryChannelsPopulated instead, so gate both. n/a where the channel count is",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
 	"cpuPackagePowerW": {
 		Name: "cpuPackagePowerW", Unit: UnitWatts,
 		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0",
@@ -1746,7 +1831,7 @@ var registry = map[string]Metric{
 	},
 	"streamArrayBytes": {
 		Name: "streamArrayBytes", Unit: UnitNone,
-		Description:  "bytes per STREAM array: 4x the largest single L3 instance, or 256 MiB where no L3 is published (then streamArrayBasis=fallback)",
+		Description:  "bytes per STREAM array: the larger of 4x the largest single L3 instance and 2x the sum of all distinct L3 instances, or 256 MiB where no L3 is published (then streamArrayBasis=fallback)",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1907,6 +1992,7 @@ var SpreadMetrics = []string{
 	"hostToDeviceBandwidthSpreadPct",
 	"fmaNodeSpreadPct",
 	"hostStreamTriadNodeSpreadPct",
+	"fmaCoreSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.
