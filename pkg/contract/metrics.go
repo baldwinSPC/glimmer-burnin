@@ -1578,6 +1578,117 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Link width, link speed and port state from fingerprint-probe (#718, #724).
+	// Same rules as the platform block below: no expectation held by the runner,
+	// n/a and never 0 when unreadable.
+	"pcieGpuLinksDegraded": {
+		Name: "pcieGpuLinksDegraded", Unit: UnitNone,
+		Description:  "GPU (display and 3D class) PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieGpuLinkSpeedBelowMax": {
+		Name: "pcieGpuLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "GPU (display and 3D class) PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieGpuLinksDegraded, which is width and does not move at idle",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieNicLinksDegraded": {
+		Name: "pcieNicLinksDegraded", Unit: UnitNone,
+		Description:  "network controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieNicLinkSpeedBelowMax": {
+		Name: "pcieNicLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "network controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNicLinksDegraded, which is width and does not move at idle",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieNvmeLinksDegraded": {
+		Name: "pcieNvmeLinksDegraded", Unit: UnitNone,
+		Description:  "NVMe controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieNvmeLinkSpeedBelowMax": {
+		Name: "pcieNvmeLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "NVMe controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNvmeLinksDegraded, which is width and does not move at idle",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinksDegraded": {
+		Name: "pcieLinksDegraded", Unit: UnitNone,
+		Description:  "PCIe links narrower than the device's maximum width across GPUs, network controllers and NVMe: the sum of the three per-class counts. Gate Equal 0, or gate the class that matters. n/a under the same rule as the per-class counts",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkDetail": {
+		Name: "pcieLinkDetail", Unit: UnitNone,
+		Description:  "the first degraded PCIe links, one per device: address, class, current and maximum width, current and maximum speed in GT/s. A label for the human reading a failed pcieLinksDegraded; omitted when none is degraded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"ethPortCount": {
+		Name: "ethPortCount", Unit: UnitNone,
+		Description:  "physical Ethernet interfaces (a backing device, ARPHRD_ETHER): loopback, bridges, veth and bonds are not counted. Management NICs are, so gate it against the platform's own count",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethPortsDown": {
+		Name: "ethPortsDown", Unit: UnitNone,
+		Description:  "physical Ethernet interfaces whose operstate is not up. Gate Equal 0 only where every NIC is meant to be connected; management and spare ports are included",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethPortSpeedMinGbps": {
+		Name: "ethPortSpeedMinGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "lowest negotiated speed, in Gbps, among Ethernet interfaces that are up (/sys/class/net/*/speed). n/a when none is up or a speed cannot be read. The speed a fabric port should run at is the profile's: gate GreaterThanOrEqual that",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortCount": {
+		Name: "ibPortCount", Unit: UnitNone,
+		Description:  "InfiniBand ports (link_layer InfiniBand). RoCE ports are Ethernet interfaces and counted in ethPortCount, not here",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortsNotActive": {
+		Name: "ibPortsNotActive", Unit: UnitNone,
+		Description:  "InfiniBand ports whose logical state is not ACTIVE (INIT, ARMED, DOWN). Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortsNotLinkUp": {
+		Name: "ibPortsNotLinkUp", Unit: UnitNone,
+		Description:  "InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which ibPortsNotActive alone does not",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortRateMinGbps": {
+		Name: "ibPortRateMinGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "lowest signalling rate, in Gbps, among InfiniBand ports that are ACTIVE (/sys/class/infiniband/*/ports/*/rate). A 400G port that came up at 100G reads 100. n/a when none is active. Gate GreaterThanOrEqual the rate the profile expects",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortWidthMin": {
+		Name: "ibPortWidthMin", Unit: UnitNone,
+		Description:  "narrowest lane count (the 4 of 4X) among ACTIVE InfiniBand ports. n/a when none is active or a rate string does not carry one. Gate GreaterThanOrEqual the width the profile expects",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"portsBelowExpectedSpeed": {
+		Name: "portsBelowExpectedSpeed", Unit: UnitNone,
+		Description:  "Ethernet and InfiniBand ports that are down or run below the rate in FINGERPRINT_PROBE_EXPECTED_PORT_GBPS, which the profile sets through spec.runner.env; the runner holds no default. Emitted only when that variable is set, so a gate on it without one fails closed. Gate Equal 0. Applies to every counted port, management NICs included",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"portDetail": {
+		Name: "portDetail", Unit: UnitNone,
+		Description:  "the first ports counted by portsBelowExpectedSpeed, with their rate or down. A label; omitted when none is below",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// Host platform conformance from fingerprint-probe (#728, #729). The runner
 	// reports what the host says and holds no expectation: the right value for a
 	// platform is a profile threshold. Every figure is n/a, never 0, when it could

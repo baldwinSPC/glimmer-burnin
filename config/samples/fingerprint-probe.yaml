@@ -50,3 +50,11 @@ spec:
     # - {metric: acceleratorsNumaUnbound, comparison: Equal, value: "0"}
     # - {metric: dimmCount, comparison: GreaterThanOrEqual, value: "24"}
     # - {metric: dimmsBelowRatedSpeed, comparison: Equal, value: "0"}
+    #
+    # Links (#718, #724). The maximum a PCIe link is compared with is the
+    # device's own; port rates are the profile's. Set the env below for
+    # portsBelowExpectedSpeed, or gate the minimums directly.
+    # - {metric: pcieLinksDegraded, comparison: Equal, value: "0"}
+    # - {metric: ibPortsNotActive, comparison: Equal, value: "0"}
+    # - {metric: ibPortRateMinGbps, comparison: GreaterThanOrEqual, value: "400"}
+    # - {metric: portsBelowExpectedSpeed, comparison: Equal, value: "0"}  # needs spec.runner.env FINGERPRINT_PROBE_EXPECTED_PORT_GBPS
