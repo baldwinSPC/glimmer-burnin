@@ -79,6 +79,21 @@
 // have nothing to do with hardware health, and every node in the fleet would
 // fail. compute-smoke is the test that asserts the arithmetic is right at all.
 //
+// OPERAND SETS: HOW MUCH OF THE DEVICE THE LOAD TOUCHES (#649)
+// ------------------------------------------------------------
+// One A/B/reference set at the default N is about 1 GiB — about 1% of a 96 GB
+// part — so a soak that ran clean said nothing about the other 99% of memory.
+// BURNIN_SOAK_MEMORY_FRACTION (default 0: off, the soak as it always was) asks
+// for more: the device's free memory at start is turned into a budget by
+// vram_budget.h — the SAME function vram-pattern sizes itself with — and filled
+// with independent operand sets, each its own A, B and reference, sharing one
+// result buffer C. Iterations rotate through the sets, so every set's memory is
+// read by the GEMM and every set's reference is compared against, bitwise, on
+// its turn. Each set costs one reference GEMM at setup, before the timed window.
+// Fault injection applies to every set's reference, so an injected run still
+// fails with exactly N miscompares per iteration. The default stays off until
+// the larger working set has been run on real hardware for each soak kind.
+//
 // WHY THE COUNTERS ARE ONLY EVER EMITTED WHEN THEY WERE MEASURED
 // --------------------------------------------------------------
 // Every metric below is printed only if the driver actually answered. A
@@ -123,6 +138,7 @@
 #include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
+#include "vram_budget.h"
 
 namespace soak {
 
@@ -135,6 +151,8 @@ namespace kmsg = burnin::kmsg;
 // below would be undeclared inside this namespace and every one of the four
 // soak images would fail to build.
 namespace devices = burnin::devices;
+// And for the memory budget shared with vram-pattern.
+namespace vram = burnin::vram;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -903,6 +921,11 @@ inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
 // setup stays `active = false` for the rest of the run but keeps whatever it
 // managed to read, so a partial identity can still feed homogeneity and the
 // per-device artifact.
+// One independent A/B/reference triple; see "OPERAND SETS" in the file header.
+struct OperandSet {
+  float *a = nullptr, *b = nullptr, *ref = nullptr;
+};
+
 struct DeviceCtx {
   int index = 0;
   bool active = false;   // still iterating; false once finished, skipped, or errored
@@ -931,6 +954,10 @@ struct DeviceCtx {
   double flopsPerGemm = 0.0;
 
   float *dA = nullptr, *dB = nullptr, *dC = nullptr, *dRef = nullptr;
+  // sets[0] is {dA, dB, dRef}; any further sets are the memory-fraction fill.
+  // The load loop rotates through them, one per iteration.
+  std::vector<OperandSet> sets;
+  size_t nextSet = 0;
   unsigned long long *dCounters = nullptr;
   cudaStream_t stream = nullptr;
   cudaEvent_t evStart = nullptr, evStop = nullptr;
@@ -1005,6 +1032,12 @@ inline void releaseDevice(DeviceCtx *d) {
   d->dC = nullptr;
   cudaFree(d->dRef);
   d->dRef = nullptr;
+  for (size_t i = 1; i < d->sets.size(); ++i) { // sets[0] aliases dA/dB/dRef, freed above
+    cudaFree(d->sets[i].a);
+    cudaFree(d->sets[i].b);
+    cudaFree(d->sets[i].ref);
+  }
+  d->sets.clear();
   cudaFree(d->dCounters);
   d->dCounters = nullptr;
   if (d->evStart != nullptr) cudaEventDestroy(d->evStart);
@@ -1021,7 +1054,8 @@ inline void releaseDevice(DeviceCtx *d) {
 // the caller excludes this device from the load loop but keeps whatever was
 // read. This is the single-device engine's old top half, unchanged in what it
 // checks, now scoped to one device among several instead of the whole process.
-inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml) {
+inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml,
+                        double memoryFraction) {
   if (cudaSetDevice(d->index) != cudaSuccess ||
       cudaGetDeviceProperties(&d->props, d->index) != cudaSuccess) {
     d->exitCode = kExitError;
@@ -1219,6 +1253,50 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       fail((std::string("fault injection failed: ") + cudaGetErrorString(e)).c_str());
       return;
     }
+  }
+  d->sets.push_back({d->dA, d->dB, d->dRef});
+
+  // The memory-fraction fill (#649; see "OPERAND SETS" in the file header):
+  // further independent sets, sized from what was free at start by the budget
+  // vram-pattern uses. Each gets its own seeds, its own reference GEMM, the
+  // same self-verify and the same injection as set 0. A set the allocator
+  // refuses ends the fill — fewer sets is a smaller working set, reported
+  // below, not an error.
+  if (memoryFraction > 0.0) {
+    const long want = vram::operandSets(vram::budgetBytes(freeBytes, memoryFraction), d->bytes);
+    for (long s = 1; s < want; ++s) {
+      OperandSet os;
+      if (cudaMalloc(&os.a, d->bytes) != cudaSuccess || cudaMalloc(&os.b, d->bytes) != cudaSuccess ||
+          cudaMalloc(&os.ref, d->bytes) != cudaSuccess) {
+        cudaFree(os.a);
+        cudaFree(os.b);
+        cudaFree(os.ref);
+        cudaGetLastError(); // an allocation failure is not sticky; clear it
+        warn("device " + std::to_string(d->index) + ": memory fill stopped at " + std::to_string(s) + " of " +
+             std::to_string(want) + " operand sets");
+        break;
+      }
+      d->sets.push_back(os); // owned from here, so fail() below frees it
+      const unsigned int salt = static_cast<unsigned int>(s) * 0x632BE5ABu;
+      fillKernel<<<fillBlocks, 256, 0, d->stream>>>(os.a, d->elems, 0x9E3779B9u + salt);
+      fillKernel<<<fillBlocks, 256, 0, d->stream>>>(os.b, d->elems, 0x85EBCA6Bu + salt);
+      sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream>>>(os.a, os.b, os.ref, d->n);
+      verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(os.ref, os.ref, d->elems, d->dCounters);
+      if (inject > 0) injectKernel<<<256, 256, 0, d->stream>>>(os.ref, d->elems, inject);
+      e = cudaGetLastError();
+      if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+      if (e != cudaSuccess) {
+        fail(("operand set " + std::to_string(s) + " setup failed: " + cudaGetErrorString(e)).c_str());
+        return;
+      }
+    }
+  }
+  if (d->index == 0) { // informational, device 0 only, like matrix_n
+    std::printf("soak_operand_sets=%zu\n", d->sets.size());
+    // lowerCamelCase for the same reason as ratedBoostClockMHz: "_gb" would
+    // normalise to "Gb", not the registered "GB" suffix.
+    std::printf("soakWorkingSetGB=%.2f\n",
+                static_cast<double>(1 + 3 * d->sets.size()) * static_cast<double>(d->bytes) / 1e9);
   }
 
   d->active = true;
@@ -1449,12 +1527,16 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   auto launchOne = [&](DeviceCtx *d) {
     cudaSetDevice(d->index);
     d->measuringThisLaunch = nowSeconds() >= d->warmupUntil;
+    // One operand set per iteration, in rotation (see "OPERAND SETS"). With
+    // the fill off there is one set and this is the historical dA/dB/dRef.
+    const OperandSet &set = d->sets[d->nextSet];
+    d->nextSet = (d->nextSet + 1) % d->sets.size();
     cudaEventRecord(d->evStart, d->stream);
     sgemmKernel<<<dim3(d->n / kTileN, d->n / kTileM), dim3(kBlockDim, kBlockDim), 0, d->stream>>>(
-        d->dA, d->dB, d->dC, d->n);
+        set.a, set.b, d->dC, d->n);
     cudaEventRecord(d->evStop, d->stream);
     const int verifyBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-    verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(d->dC, d->dRef, d->elems, d->dCounters);
+    verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(d->dC, set.ref, d->elems, d->dCounters);
     // A launch-configuration error is reported synchronously by
     // cudaGetLastError, not by the later synchronise/query. Checking only the
     // query would let a kernel that never ran look like a completed iteration.
@@ -1731,6 +1813,11 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       !envLong("BURNIN_SOAK_INJECT_MISCOMPARES", 0, &injectMiscompares, &cfgErr)) {
     return errored(k, cfgErr);
   }
+  // #649: 0 (the default) is the soak's historical single operand set.
+  const vram::FractionChoice memFrac = vram::parseFraction(
+      "BURNIN_SOAK_MEMORY_FRACTION", std::getenv("BURNIN_SOAK_MEMORY_FRACTION"), 0.0, /*zeroMeansOff=*/true);
+  if (!memFrac.ok) return errored(k, memFrac.message);
+  if (!memFrac.message.empty()) warn(memFrac.message);
   if (injectMiscompares < 0) injectMiscompares = 0;
   const long durationRequested = durationSeconds;
   if (durationSeconds < kMinDurationSeconds) {
@@ -1748,6 +1835,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::printf("duration_requested_s=%ld\n", durationRequested);
   std::printf("sample_interval_ms=%ld\n", sampleIntervalMs);
   std::printf("progress_interval_s=%ld\n", progressIntervalS);
+  std::printf("soak_memory_fraction=%.2f\n", memFrac.value);
 
   // ── how many devices, and how ────────────────────────────────────────────
   int visible = 0;
@@ -1855,7 +1943,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::vector<DeviceCtx> ctxs(planCount);
   for (int i = 0; i < planCount; ++i) {
     ctxs[i].index = i;
-    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml);
+    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, memFrac.value);
   }
 
   std::vector<DeviceCtx *> allPtrs;

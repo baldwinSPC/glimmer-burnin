@@ -516,6 +516,9 @@ func WithoutDefault() []contract.TestKind {
 		// #542: source and a hardware-verified build (spark-043a), no published
 		// tag yet. It joins defaults the moment one is published.
 		contract.KindCPUBench,
+		// #649: source only. Neither the image nor the kernel has been built or
+		// run on real hardware yet, so no tag exists to default to.
+		contract.KindVRAMPattern,
 	}
 }
 

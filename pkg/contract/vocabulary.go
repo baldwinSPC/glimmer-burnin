@@ -235,6 +235,22 @@ const (
 	// CGO-free Go binary with no external tool of any kind.
 	KindMemoryRetention TestKind = "memory-retention"
 
+	// KindVRAMPattern is a Node-scope DEVICE memory pattern test (#649): it
+	// sizes a working set from each accelerator's free memory at start (by
+	// default 90% of it, less a fixed 512 MiB reserve), writes walking-ones,
+	// walking-zeros, checkerboard, address-in-address, seeded random and a
+	// held retention pattern over all of it, and reads every word back on the
+	// device.
+	//
+	// The soak kinds check that a GEMM keeps agreeing with itself, but their
+	// default working set is about 1 GiB — about 1% of a 96 GB part — so a
+	// stuck bit, a coupling fault or an aliased address line in the rest of
+	// device memory passed every test this project shipped. This kind exists
+	// for that memory. It reports vramMiscompares (gate Equal 0) and
+	// vramCoveragePct (gate a floor) so a run that quietly tested a sliver
+	// cannot pass as a full-memory test.
+	KindVRAMPattern TestKind = "vram-pattern"
+
 	// KindGemmSweep is a Node-scope GEMM across PRECISIONS, one execution per
 	// precision, selected by the `precision` variant axis.
 	//
@@ -330,6 +346,7 @@ var BuiltInKinds = []TestKind{
 	KindClockProbe,
 	KindMemoryStress,
 	KindMemoryRetention,
+	KindVRAMPattern,
 	KindCPUBench,
 }
 
@@ -418,6 +435,12 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// accelerator — which matters here rather than exempting it, because the
 	// watchdog reading this declaration judges the host CPU package too.
 	KindMemoryStress: true,
+
+	// Streams the whole working set — nearly all of device memory — through
+	// write and read passes for its window, which is real HBM/GDDR traffic and
+	// real heat; the retention pause is a few seconds of a round, not the
+	// shape of the run.
+	KindVRAMPattern: true,
 
 	// Every allowed core under FMA and then STREAM load for most of its window:
 	// the CPU package gets hot, which is what a node-local watchdog must read as

@@ -218,6 +218,12 @@ var aliases = map[string]map[string]string{
 		"sm_clock_mhz": "smClockMHz",
 	},
 
+	// #649. "gb" folds to "Gb", not the registered "GB" suffix, so the tested
+	// capacity would otherwise be stored as a bare number.
+	"vram-pattern": {
+		"vram_tested_gb": "vramTestedGB",
+	},
+
 	"gpu-burn": {
 		// gpu_burn calls a mismatched result an "error"; ours is the more
 		// specific word, and keeping it distinct from eccErrors matters — a

@@ -880,6 +880,86 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// --- vram-pattern (#649) --------------------------------------------------
+	//
+	// The runner wrote every word of the working set itself and read it back
+	// on the device, so a word reading back wrong IS device memory corruption
+	// — Acceptance with no calibration, on the same footing as miscompares
+	// and retentionBitFlips. The recommended gates are vramMiscompares Equal
+	// 0 and vramCoveragePct GreaterThanOrEqual 80 (runners/vram-pattern/README.md
+	// says why 80): the coverage floor is what stops a run that quietly tested
+	// a sliver of the part from passing as a full-memory test.
+	"vramMiscompares": {
+		Name: "vramMiscompares", Unit: UnitNone,
+		Description:  "count of 32-bit device-memory words that read back different from what was written, over every pattern, round and device — a word with two wrong bits counts once",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"vramBitFlips": {
+		Name: "vramBitFlips", Unit: UnitNone,
+		Description:  "count of device-memory BITS that read back wrong — the finer companion to vramMiscompares, as retentionBitFlips is to retentionBytesFlipped",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"vramCoveragePct": {
+		Name: "vramCoveragePct", Unit: UnitPercent,
+		Description:  "share of the device's TOTAL memory the pattern test wrote and read back, on the least-covered device; the working set is a fraction of what was free at start less a fixed reserve, so a healthy discrete part reads about 85-90% at the default fraction",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// Last, not a direction: per device it is a capacity, and across devices
+	// the runner SUMS it — two dimensions that disagree, the shape eccErrors
+	// has (see TestDeviceFoldTablesAgreeWithTheRegistry).
+	"vramTestedGB": {
+		Name: "vramTestedGB", Unit: UnitGigabytes,
+		Description:  "device memory the pattern test covered, summed over devices, in decimal gigabytes",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramPatternRounds": {
+		Name: "vramPatternRounds", Unit: UnitNone,
+		Description:  "complete rounds of the pattern set on the device that finished fewest — context for the miscompare count; the first round always completes",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFaultyRanges": {
+		Name: "vramFaultyRanges", Unit: UnitNone,
+		Description:  "count of 1 GiB working-set ranges, over all devices, holding at least one miscompare — one range is a cell or a row, many is a part; each range is listed on stdout",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// LABELS: a device index, a hex offset, a bit position and a word. A gate
+	// on any of them compares a position as a magnitude and fails closed on
+	// every node whose fault happened to land elsewhere.
+	"vramFirstFaultDevice": {
+		Name: "vramFirstFaultDevice", Unit: UnitNone,
+		Description:  "index of the lowest-numbered device that read back a wrong word — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFirstFaultOffset": {
+		Name: "vramFirstFaultOffset", Unit: UnitNone,
+		Description:  "byte offset (hex) of the first wrong word within that device's working set — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFirstFaultBit": {
+		Name: "vramFirstFaultBit", Unit: UnitNone,
+		Description:  "lowest bit position (0-31) that was wrong in the first wrong word — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFirstFaultPattern": {
+		Name: "vramFirstFaultPattern", Unit: UnitNone,
+		Description:  "the pattern (walking-ones, walking-zeros, checkerboard, address-in-address, random, retention) being verified when the first wrong word was found — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
 	// TWO SOURCES, BOTH READING /dev/kmsg, DIFFERENT WINDOWS — a deliberate
 	// decision, not the drift #311 fixed. runners/host-health counts Xid lines
 	// (and, on any vendor, the amdgpu reset/RAS lines its own broader
