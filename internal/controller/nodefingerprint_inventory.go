@@ -62,23 +62,23 @@ func (r *NodeFingerprintReconciler) ingestInventory(
 	before *burninv1alpha1.NodeFingerprintStatus,
 	desired *burninv1alpha1.NodeFingerprintStatus,
 	generation int64,
-) (string, error) {
+) (change, cosmetic string, err error) {
 	desired.Inventory, desired.InventorySource = before.Inventory, before.InventorySource
 
 	inv, src, err := r.latestInventory(ctx, nodeName)
 	if err != nil || inv == nil {
-		return "", err
+		return "", "", err
 	}
 	if before.InventorySource != nil && sameSource(before.InventorySource, src) {
-		return "", nil
+		return "", "", nil
 	}
 	if before.InventorySource != nil && before.InventorySource.FinishedAt != nil && src.FinishedAt != nil &&
 		src.FinishedAt.Before(before.InventorySource.FinishedAt) {
-		return "", nil // never go backwards to an older result
+		return "", "", nil // never go backwards to an older result
 	}
 	desired.Inventory, desired.InventorySource = inv, src
 
-	change := inventoryChange(before.Inventory, inv)
+	change, cosmetic = splitChanges(before.Inventory, inv)
 	if change != "" {
 		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
 			Type:               burninv1alpha1.ConditionNodeFingerprintDrifted,
@@ -93,7 +93,7 @@ func (r *NodeFingerprintReconciler) ingestInventory(
 		now := metav1.NewTime(r.now())
 		desired.CapturedAt = &now
 	}
-	return change, nil
+	return change, cosmetic, nil
 }
 
 func sameSource(a, b *burninv1alpha1.InventorySource) bool {
@@ -164,20 +164,11 @@ func isInventoryResult(res *burninv1alpha1.TestResult, nodeName string) bool {
 	return false
 }
 
-// inventoryChange names the components whose value moved from one known value
-// to another. First sightings and n/a on either side are not drift: neither
-// is evidence that the hardware changed.
+// inventoryChange names the components whose change means the node needs
+// re-qualification (see nodefingerprint_driftclass.go for the classes).
 func inventoryChange(before, after map[string]string) string {
-	var parts []string
-	for _, k := range inventoryMetrics {
-		b, okB := before[k]
-		a, okA := after[k]
-		if !okB || !okA || isNA(b) || isNA(a) || b == a {
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("%s %s → %s", k, b, a))
-	}
-	return strings.Join(parts, "; ")
+	meaningful, _ := splitChanges(before, after)
+	return meaningful
 }
 
 func isNA(v string) bool { return strings.EqualFold(strings.TrimSpace(v), runner.Unmeasurable) }
