@@ -289,14 +289,28 @@ them failing thermal-soak with exit 137 — the kubelet killing sustained
 full-load soaks that were competing for one machine, reported as `Error` with
 nothing to say the cause was another run.
 
-The check **refuses rather than queues**. A burn-in is scheduled maintenance
-against hardware somebody is waiting on, and a run that silently waits behind
-another has an unpredictable end time, which is exactly what a maintenance
-window cannot tolerate. A refusal settles the run `Error` with the second
-synthetic result, named `admission`, whose message names the run in the way
-and the contested nodes. `spec.force` admits anyway and is recorded as
+By default the check **refuses rather than queues**. A burn-in is scheduled
+maintenance against hardware somebody is waiting on, and a run that silently
+waits behind another has an unpredictable end time, which is exactly what a
+maintenance window cannot tolerate. A refusal settles the run `Error` with the
+second synthetic result, named `admission`, whose message names the run in the
+way and the contested nodes. `spec.force` admits anyway and is recorded as
 `Admitted=True` with reason `AdmittedByForce`, so a verdict produced under
 deliberate contention is identifiable as such months later.
+
+**`spec.admission: Queue`** waits instead, and never silently. The run stays
+`Pending` with `Admitted=False`, reason `Queued`, a message naming the run in
+the way, and `status.queuePosition` — how many active runs are ahead of it on
+its nodes (`kubectl get bir -o wide` shows it). It is admitted first-come
+first-served per node as they finish: the queue is the admission order itself
+(a started run first, then the older creation timestamp, then UID), so a run
+on disjoint nodes never waits, and a manager restart has no queue to lose.
+`spec.startingDeadlineSeconds` bounds the wait; past it the run is refused with
+reason `StartingDeadlineExceeded`. A queued run holds nothing, so `spec.cancel`
+ends it at once as `Cancelled`. Runs a `BurnInSchedule` creates queue by
+default (`runTemplate.admission`), with the schedule's own
+`startingDeadlineSeconds` as the bound — a tick that cannot start in time is a
+missed tick.
 
 ### 3. Plan and lint
 
@@ -541,6 +555,43 @@ for that.
 **A Group needs `maxConcurrentNodes` ≥ its target count**, refused at start
 otherwise, for the same reason multiplied: a group is one indivisible unit that
 holds every one of its nodes for the whole test.
+
+### Per-rack limits
+
+`maxConcurrentNodes` bounds one run, and admission keeps two runs off one node,
+but neither bounds the **rack**: ten one-node runs against ten nodes behind the
+same PDUs are ten nodes at full power on one circuit. Per-rack limits close that
+gap, and they are counted across **every** run in the cluster — a node any
+burn-in holds (carries a `burnin.glimmer.ai/cordon-owner` stamp) counts against
+its rack.
+
+A rack is a **node label value**, not an object: the label is
+`spec.racks.topologyKey`, else the operator's `--rack-topology-key`, else
+`topology.kubernetes.io/zone`. Nodes without the label count together as one
+unnamed rack. Two limits, each settable by the operator
+(`--max-concurrent-nodes-per-rack`, `--rack-power-budget-watts`) and by the run
+(`spec.racks.maxConcurrentNodesPerRack`, `spec.racks.powerBudgetWatts`) — where
+both are set the **lower** wins, so a run can tighten the facility's number but
+never loosen it:
+
+- **nodes per rack** under burn-in load at once;
+- **a power budget per rack**, summing each loaded node's estimated draw from
+  its `burnin.glimmer.ai/power-watts` annotation, else
+  `spec.racks.nodePowerWatts`. An unknown draw **fails closed**: a run whose own
+  target has no figure is refused at start, and a foreign node with no figure
+  counts as the whole budget.
+
+The gate sits beside the cap — a unit starts only when both have room — and
+like the cap it is read live and never stops work already running. Work held
+back waits with `RackCapacity=False`, reason `RackSaturated`, naming the rack,
+and polls at the short interval because the capacity is freed by other runs. A
+Pair or Group whose nodes in one rack exceed the limits on their own could never
+start, so it is refused at start. `spec.target.rack` selects every node in a
+rack (ANDed with `nodeSelector`).
+
+Not yet: a staged ramp within a rack, and cross-run ordering of rack slots —
+when several started runs wait on the same rack, whichever reconciles first
+after a slot frees takes it.
 
 The cap is read **live** from the spec on every pass rather than pinned into the
 plan. It is not part of what a verdict describes — it is a standing instruction

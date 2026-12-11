@@ -167,6 +167,28 @@ type BurnInRunSpec struct {
 	// +kubebuilder:default=false
 	Force *bool `json:"force,omitempty"`
 
+	// Admission is what this run does when another active run already holds
+	// one of its targets: Refuse (the default when empty) ends it at once in
+	// Error; Queue leaves it Pending, with status.queuePosition, and admits it
+	// first-come first-served per node as the runs ahead of it finish. Force
+	// still wins over both.
+	// +optional
+	Admission AdmissionPolicy `json:"admission,omitempty"`
+
+	// StartingDeadlineSeconds bounds how long a queued run may wait, measured
+	// from its creation. Past it the run is refused in Error exactly as Refuse
+	// would have refused it, so a queue can never hold a run indefinitely
+	// behind a wedged one. Unset waits as long as it takes. Ignored unless
+	// Admission is Queue.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	StartingDeadlineSeconds *int32 `json:"startingDeadlineSeconds,omitempty"`
+
+	// Racks bounds burn-in load per rack, across every run. See RackPolicy.
+	// Unset uses the operator's defaults, which by default bound nothing.
+	// +optional
+	Racks *RackPolicy `json:"racks,omitempty"`
+
 	// RetryOnErrorLimit is how many extra attempts a test gets after an ERROR.
 	// Default 0 — no retries.
 	//
@@ -833,6 +855,12 @@ type BurnInRunStatus struct {
 	// reading the node, which is the old behaviour and no worse than it.
 	PriorUnschedulable map[string]bool `json:"priorUnschedulable,omitempty"`
 
+	// QueuePosition is, while the run is queued, how many active runs are
+	// ahead of it on its targets: 1 means it is next. Zero (absent) once it is
+	// admitted, and for a run that was never queued.
+	// +optional
+	QueuePosition int32 `json:"queuePosition,omitempty"`
+
 	// SinkStatus records the last export attempt per sink.
 	SinkStatus         map[string]string  `json:"sinkStatus,omitempty"`
 	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
@@ -845,6 +873,7 @@ type BurnInRunStatus struct {
 // +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.spec.profileRef`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Baseline",type=boolean,JSONPath=`.spec.baseline`,priority=1
+// +kubebuilder:printcolumn:name="Queue",type=integer,JSONPath=`.status.queuePosition`,priority=1
 // +kubebuilder:printcolumn:name="Passed",type=integer,JSONPath=`.status.passed`
 // +kubebuilder:printcolumn:name="Failed",type=integer,JSONPath=`.status.failed`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

@@ -168,6 +168,13 @@ type TargetSelector struct {
 	// NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
 	// The same exactly-two rule applies to what it resolves to.
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// Rack selects every node whose rack label (the run's racks.topologyKey,
+	// else the operator's --rack-topology-key, else
+	// topology.kubernetes.io/zone) has this value. It is ANDed with
+	// NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+	// when NodeNames is set.
+	// +optional
+	Rack string `json:"rack,omitempty"`
 	// Tolerations applied to every test pod so it can land on tainted GPU nodes.
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
 }

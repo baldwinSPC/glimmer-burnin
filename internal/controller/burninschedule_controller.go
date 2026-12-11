@@ -303,6 +303,17 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			// off the object months later, and inheriting it silently from a
 			// template that has since been edited would leave that unanswerable.
 			Baseline: copyBool(tpl.Baseline),
+			// A scheduled run QUEUES behind a run holding one of its nodes
+			// unless the template says otherwise: nobody is at the keyboard at
+			// 03:00 to re-create a refused tick, and a refusal there is a tick
+			// silently lost. The wait is bounded by the schedule's own starting
+			// deadline — a run that cannot start within it is a missed tick,
+			// which is what that field already means for a tick the controller
+			// was down for. Written explicitly, like the fields above, so the
+			// run object says how it was admitted.
+			Admission:               scheduledAdmission(tpl.Admission),
+			StartingDeadlineSeconds: positiveInt32(sched.Spec.StartingDeadlineSeconds),
+			Racks:                   tpl.Racks.DeepCopy(),
 		},
 	}
 	// The owner reference is what makes the Owns() watch, history GC and
@@ -623,6 +634,25 @@ func boolOrDefault(p *bool, def bool) bool {
 		return def
 	}
 	return *p
+}
+
+// scheduledAdmission is the admission policy a scheduled run gets: the
+// template's, else Queue.
+func scheduledAdmission(p burninv1alpha1.AdmissionPolicy) burninv1alpha1.AdmissionPolicy {
+	if p == "" {
+		return burninv1alpha1.AdmissionQueue
+	}
+	return p
+}
+
+// positiveInt32 copies p when it is set and above zero. A schedule's starting
+// deadline may be 0, which a run's may not: a queued run with no time at all to
+// start is a refused run, and Admission Refuse already says that.
+func positiveInt32(p *int32) *int32 {
+	if p == nil || *p <= 0 {
+		return nil
+	}
+	return copyInt32(p)
 }
 
 func copyInt32(p *int32) *int32 {

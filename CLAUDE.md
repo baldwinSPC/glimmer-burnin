@@ -640,6 +640,17 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
+- **A rack limit is counted across EVERY run, and only ever tightened.** The
+  per-rack node and power limits (`--max-concurrent-nodes-per-rack`,
+  `--rack-power-budget-watts`, `spec.racks`; `internal/controller/racks.go`)
+  count every node carrying any burn-in's cordon stamp in the rack, read
+  UNCACHED, because a rack is a circuit and one run's compliance says nothing
+  about its neighbour's. Where operator and run both set a limit the LOWER
+  wins — never let a run loosen the facility's number. An unknown node draw
+  fails closed. The rack gate sits in `wave.admits` beside the cap, the one
+  path that adds load; a Pair or Group that could never fit is refused at start.
+  Queueing (`spec.admission: Queue`) is admissionOrder applied to contending
+  runs, not a stored queue — keep it that way, so a restart has nothing to lose.
 - **A Node verdict describes EVERY accelerator on the node, gated on the
   WORST; a single-device measurement on a multi-device node is a bug.** Every
   CUDA/HIP runner used to take device 0, and every sample requested one GPU,

@@ -151,7 +151,7 @@ func (r *BurnInRunReconciler) advancePair(
 	t plannedTest,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
@@ -204,7 +204,7 @@ func (r *BurnInRunReconciler) advancePair(
 
 	switch {
 	case serverPod == nil:
-		return r.startPair(ctx, run, p, index, attempt, t, nodes, launch, busy, capNodes)
+		return r.startPair(ctx, run, p, index, attempt, t, nodes, launch, busy, w)
 	case clientPod == nil:
 		return r.gateClientOnServer(ctx, run, p, index, attempt, t, nodes, serverPod, launch)
 	default:
@@ -248,7 +248,7 @@ func (r *BurnInRunReconciler) startPair(
 	nodes []string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 	serverNode, clientNode := nodes[0], nodes[1]
@@ -257,14 +257,7 @@ func (r *BurnInRunReconciler) startPair(
 		return advancePending, none, nil
 	}
 
-	need := 0
-	if !busy[serverNode] {
-		need++
-	}
-	if !busy[clientNode] {
-		need++
-	}
-	if len(busy)+need > capNodes {
+	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
 	}
 
