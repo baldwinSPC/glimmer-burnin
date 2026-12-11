@@ -1,0 +1,15 @@
+# SPIKE (#696): the gpu-burn host harness in Rust. Not built into any image,
+# not run by CI, not referenced by the operator. See README.md.
+[package]
+name = "gpu-burn-harness-spike"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Deliberately empty: std only. dlopen/dlsym/strerror are declared with
+# `extern "C"` against the platform libc, so there is no crate graph to licence.
+[dependencies]
+
+[profile.release]
+strip = true
