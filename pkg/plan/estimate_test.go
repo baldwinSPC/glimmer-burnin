@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+
+package plan
+
+import (
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+)
+
+func soak(name string, hours int32) Test {
+	return Test{Name: name, Spec: api.BurnInTestSpec{DurationSeconds: hours * 3600}}
+}
+
+func days(d time.Duration) float64 { return d.Hours() / 24 }
+
+// The table in docs/soaks.md's arithmetic: a 72 h soak over 100 nodes.
+func TestSeventyTwoHourSoakOverAHundredNodes(t *testing.T) {
+	for _, tc := range []struct {
+		cap      int
+		wantDays float64
+	}{{1, 300}, {8, 39}, {25, 12}, {100, 3}} {
+		e, err := EstimateRun(EstimateInput{Tests: []Test{soak("soak", 72)}, Targets: 100, MaxConcurrentNodes: tc.cap})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := days(e.Wall); got != tc.wantDays {
+			t.Errorf("cap %d: %.2f days, want %v", tc.cap, got, tc.wantDays)
+		}
+		// Node-hours do not depend on the cap: the fleet pays the same either way.
+		if e.NodeHours != 7200 {
+			t.Errorf("cap %d: node-hours %v, want 7200", tc.cap, e.NodeHours)
+		}
+	}
+}
+
+func TestDocsWorkedExamples(t *testing.T) {
+	// 24 h across 8 nodes at cap 2 is four days; cap 1 is eight.
+	for cap, want := range map[int]float64{2: 4, 1: 8} {
+		e, _ := EstimateRun(EstimateInput{Tests: []Test{soak("s", 24)}, Targets: 8, MaxConcurrentNodes: cap})
+		if days(e.Wall) != want {
+			t.Errorf("cap %d: %v days, want %v", cap, days(e.Wall), want)
+		}
+	}
+	// Four precision cells multiply the middle term: sixteen days at cap 2.
+	cells := []Test{soak("a", 24), soak("b", 24), soak("c", 24), soak("d", 24)}
+	e, _ := EstimateRun(EstimateInput{Tests: cells, Targets: 8, MaxConcurrentNodes: 2})
+	if days(e.Wall) != 16 {
+		t.Errorf("four cells: %v days, want 16", days(e.Wall))
+	}
+}
+
+func TestRepeatsRetriesSegmentsAndEnergy(t *testing.T) {
+	rep := int32(3)
+	tst := Test{Name: "x", Spec: api.BurnInTestSpec{
+		DurationSeconds: 3600 + 60, // 1 h 1 min
+		RepeatCount:     &rep,
+		Soak:            &api.SoakSpec{SegmentSeconds: 1800}, // rounds up to 3 segments = 1.5 h
+	}}
+	e, err := EstimateRun(EstimateInput{
+		Tests: []Test{tst}, Targets: 5, MaxConcurrentNodes: 2, RetryOnErrorLimit: 2, NodePowerWatts: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3 waves x 3 repeats x 1.5 h = 13.5 h; worst adds 2 retries per wave: 3 x 5 x 1.5 = 22.5 h.
+	if e.Wall != 13*time.Hour+30*time.Minute || e.WorstWall != 22*time.Hour+30*time.Minute {
+		t.Errorf("wall %v worst %v", e.Wall, e.WorstWall)
+	}
+	// 5 nodes x 3 repeats x 1.5 h = 22.5 node-hours at 1 kW.
+	if e.NodeHours != 22.5 || math.Abs(e.KWh-22.5) > 1e-9 {
+		t.Errorf("node-hours %v kWh %v", e.NodeHours, e.KWh)
+	}
+	if e.Tests[0].Waves != 3 {
+		t.Errorf("waves %d", e.Tests[0].Waves)
+	}
+}
+
+func TestEnergyOmittedWithoutPower(t *testing.T) {
+	e, _ := EstimateRun(EstimateInput{Tests: []Test{soak("s", 1)}, Targets: 2})
+	if e.KWh != 0 || e.WorstKWh != 0 {
+		t.Errorf("energy %v without a power figure", e.KWh)
+	}
+}
+
+func TestUnsetDurationIsFlagged(t *testing.T) {
+	e, _ := EstimateRun(EstimateInput{Tests: []Test{{Name: "x"}}, Targets: 1})
+	if !e.Tests[0].AssumedDefaultDuration || e.Wall != 10*time.Minute {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestPairAndGroupTopology(t *testing.T) {
+	pair := Test{Name: "link", Spec: api.BurnInTestSpec{Scope: api.ScopePair, DurationSeconds: 3600}}
+	e, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 8, MaxConcurrentNodes: 4})
+	if err != nil || e.Wall != 2*time.Hour { // 4 pairs, 2 at a time
+		t.Errorf("pair: %v %v", e.Wall, err)
+	}
+	if _, err := EstimateRun(EstimateInput{Tests: []Test{pair}, Targets: 8, MaxConcurrentNodes: 1}); err == nil ||
+		!strings.Contains(err.Error(), "Pair") {
+		t.Errorf("pair at cap 1 should be refused, got %v", err)
+	}
+	group := Test{Name: "nccl", Spec: api.BurnInTestSpec{Scope: api.ScopeGroup, DurationSeconds: 3600}}
+	if _, err := EstimateRun(EstimateInput{Tests: []Test{group}, Targets: 8, MaxConcurrentNodes: 4}); err == nil {
+		t.Error("group below its target count should be refused")
+	}
+	e, err = EstimateRun(EstimateInput{Tests: []Test{group}, Targets: 8, MaxConcurrentNodes: 8})
+	if err != nil || e.Wall != time.Hour || e.NodeHours != 8 {
+		t.Errorf("group: %+v %v", e, err)
+	}
+}
+
+func TestEstimateRefusesNonsense(t *testing.T) {
+	if _, err := EstimateRun(EstimateInput{Tests: []Test{soak("s", 1)}}); err == nil {
+		t.Error("zero targets")
+	}
+	if _, err := EstimateRun(EstimateInput{Targets: 1}); err == nil {
+		t.Error("no tests")
+	}
+}
