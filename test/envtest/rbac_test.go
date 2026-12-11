@@ -269,11 +269,19 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"burnin.glimmer.ai", "nodefingerprints", "", "create", "default", "NodeFingerprint capture"},
 		{"burnin.glimmer.ai", "nodefingerprints", "status", "update", "default", "NodeFingerprint capture"},
 		{"burnin.glimmer.ai", "burninsinks", "status", "update", "default", "delivery health is recorded on the sink"},
+		// Settled detail is written to a run's BurnInResult records before the
+		// status that settles it, and read back before a verdict (issue #630).
+		{"burnin.glimmer.ai", "burninresults", "", "create", "default", "per-execution detail records"},
+		{"burnin.glimmer.ai", "burninresults", "", "update", "default", "per-execution detail records"},
+		{"burnin.glimmer.ai", "burninresults", "", "list", "default", "verdict-time record check"},
 		// Cordoning is a destructive edit to an object the operator does not own.
 		{"", "nodes", "", "update", "", "cordon and release"},
 		{"", "nodes", "", "watch", "", "target resolution by selector"},
 		{"", "services", "", "create", "default", "Pair rendezvous"},
 		{"", "services", "", "delete", "default", "Pair rendezvous cleanup"},
+		// spec.target.drain evicts through the Eviction API, which is what
+		// honours a PodDisruptionBudget; a plain pod delete would not.
+		{"", "pods", "eviction", "create", "default", "drain before load"},
 	}
 	forbidden := []check{
 		// One secret is read by name to resolve a sink token. Listing every

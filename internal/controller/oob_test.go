@@ -170,6 +170,7 @@ func TestRun_RedfishWithoutNetworkPolicyAPIStillRuns(t *testing.T) {
 	h.c = fake.NewClientBuilder().WithScheme(scheme).
 		WithObjects(gb10Node("spark-a"), bmcSecret("bmc", true, bmcData), redfishTest("oob", "bmc"),
 			profile("acceptance", nil, false, testRef("oob")), newRun("run1", "acceptance", "spark-a")).
+		WithIndex(&corev1.Pod{}, drainPodNodeField, podNodeNameIndex).
 		WithStatusSubresource(&burninv1alpha1.BurnInRun{}, &burninv1alpha1.BurnInSink{}).
 		Build()
 	h.r = h.newReconciler()

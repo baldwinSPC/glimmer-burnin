@@ -167,7 +167,7 @@ func (r *BurnInRunReconciler) advanceCompanions(
 	node string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 	apply func(advanceState, advanceEffect),
 ) error {
 	var companions []int
@@ -192,7 +192,7 @@ func (r *BurnInRunReconciler) advanceCompanions(
 		}
 	}
 	for _, j := range companions {
-		state, effect, err := r.advance(ctx, run, p, j, p.Tests[j], node, launch && started, busy, capNodes)
+		state, effect, err := r.advance(ctx, run, p, j, p.Tests[j], node, launch && started, busy, w)
 		if err != nil {
 			return err
 		}

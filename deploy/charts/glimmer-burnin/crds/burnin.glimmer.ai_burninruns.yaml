@@ -29,11 +29,24 @@ spec:
       name: Baseline
       priority: 1
       type: boolean
+    - jsonPath: .status.nodeCount
+      name: Nodes
+      type: integer
+    - jsonPath: .status.queuePosition
+      name: Queue
+      priority: 1
+      type: integer
     - jsonPath: .status.passed
       name: Passed
       type: integer
     - jsonPath: .status.failed
       name: Failed
+      type: integer
+    - jsonPath: .status.errored
+      name: Errored
+      type: integer
+    - jsonPath: .status.skipped
+      name: Skipped
       type: integer
     - description: Best-case wall-clock in seconds
       jsonPath: .status.estimate.totalSeconds
@@ -68,6 +81,17 @@ spec:
             description: BurnInRunSpec is one execution of a BurnInProfile against
               a target.
             properties:
+              admission:
+                description: |-
+                  Admission is what this run does when another active run already holds
+                  one of its targets: Refuse (the default when empty) ends it at once in
+                  Error; Queue leaves it Pending, with status.queuePosition, and admits it
+                  first-come first-served per node as the runs ahead of it finish. Force
+                  still wins over both.
+                enum:
+                - Refuse
+                - Queue
+                type: string
               baseline:
                 default: false
                 description: |-
@@ -210,12 +234,156 @@ spec:
                   beside nine others under full load is not measured under the same
                   conditions as one measured alone. A bandwidth or clock verdict taken
                   under contention is not comparable to one taken sequentially.
+
+                  The ceiling is Kubernetes' own documented scalability limit for one
+                  cluster. It is not a recommendation; it exists so a typo (10000 for 10)
+                  is refused by the apiserver instead of being read as "no cap".
                 format: int32
+                maximum: 5000
                 minimum: 1
                 type: integer
+              onFailure:
+                description: |-
+                  OnFailure decides what a run that settles Failed does with the nodes it
+                  failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+                  `onFailure: {action: Release}` restores the old behaviour. See
+                  FailurePolicy.
+                properties:
+                  action:
+                    default: KeepCordoned
+                    description: Action is KeepCordoned (default), Taint or Release.
+                    enum:
+                    - Release
+                    - KeepCordoned
+                    - Taint
+                    type: string
+                  label:
+                    description: |-
+                      Label, when set, is a label KEY written on every held node with the value
+                      "Failed", for a selector to find held nodes by. Removed on release.
+                    maxLength: 317
+                    type: string
+                  taint:
+                    description: Taint is the taint the Taint action adds. Ignored
+                      by other actions.
+                    properties:
+                      effect:
+                        description: Effect of the taint. Default NoSchedule.
+                        enum:
+                        - NoSchedule
+                        - PreferNoSchedule
+                        - NoExecute
+                        type: string
+                      key:
+                        description: Key of the taint. Default burnin.glimmer.ai/failed.
+                        type: string
+                    type: object
+                type: object
+              preflight:
+                description: |-
+                  Preflight checks the targets before the run cordons anything, and
+                  refuses the run when a check fails. Unset runs no checks. See
+                  PreflightSpec.
+                properties:
+                  skip:
+                    description: Skip names checks not to run.
+                    items:
+                      description: |-
+                        PreflightCheck names one check spec.preflight runs before the run holds
+                        anything.
+                      enum:
+                      - NodeExists
+                      - NodeReady
+                      - HostnameLabel
+                      - NotHeld
+                      - DevicesAllocatable
+                      - FabricPrerequisites
+                      - DeviceCount
+                      - ImagesResolve
+                      type: string
+                    type: array
+                type: object
               profileRef:
-                description: ProfileRef names the BurnInProfile to run (same namespace).
+                description: |-
+                  ProfileRef names the BurnInProfile to run (same namespace).
+
+                  Immutable once the run has started (status.startedAt is set): the plan is
+                  pinned from the profile this names, and the delivery envelope reports this
+                  field as the profile that produced the verdict, so an edit would make every
+                  later envelope name a profile that never ran.
+                maxLength: 253
+                minLength: 1
                 type: string
+              racks:
+                description: |-
+                  Racks bounds burn-in load per rack, across every run. See RackPolicy.
+                  Unset uses the operator's defaults, which by default bound nothing.
+                properties:
+                  maxConcurrentNodesPerRack:
+                    description: |-
+                      MaxConcurrentNodesPerRack caps how many nodes in any one rack may be
+                      under burn-in load at once, counting nodes held by every run. Unset uses
+                      the operator's --max-concurrent-nodes-per-rack; when both are set the
+                      LOWER wins, so a run can tighten the facility limit but never loosen it.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  nodePowerWatts:
+                    description: |-
+                      NodePowerWatts is the estimated draw of one node under burn-in, used for
+                      any node without a burnin.glimmer.ai/power-watts annotation. Only
+                      consulted when a power budget is in force.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  powerBudgetWatts:
+                    description: |-
+                      PowerBudgetWatts caps the summed estimated draw of the nodes under
+                      burn-in load in any one rack. Unset uses the operator's
+                      --rack-power-budget-watts; when both are set the lower wins.
+
+                      A node's draw comes from its burnin.glimmer.ai/power-watts annotation,
+                      else NodePowerWatts. A node whose draw is unknown FAILS CLOSED: this run
+                      is refused at start if one of its own targets has no figure, and a
+                      foreign node held in the rack with no figure is counted as the whole
+                      budget.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  rampIntervalSeconds:
+                    description: 'RampIntervalSeconds: see RampNodesPer.'
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  rampNodesPer:
+                    description: |-
+                      RampNodesPer and RampIntervalSeconds stage how fast any one rack is
+                      brought to load: at most RampNodesPer nodes in a rack may go from idle to
+                      burn-in load within any RampIntervalSeconds, counting nodes loaded by
+                      every BurnInRun. A rack therefore reaches full power in steps rather than
+                      in one breaker-tripping transient, whatever the runs' own caps allow.
+
+                      Unset uses the operator's --rack-ramp-nodes and --rack-ramp-interval.
+                      Where both set a value the more careful one wins: the FEWER nodes per
+                      step and the LONGER interval. A ramp needs both halves once combined;
+                      a run left with only one of them is refused at start rather than
+                      guessing the other.
+
+                      A node counts from the moment a run cordons it for load (the node's
+                      burnin.glimmer.ai/loaded-since stamp). Work already running is never
+                      stopped, and a node a run already holds is not a new step.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  topologyKey:
+                    description: |-
+                      TopologyKey is the node label whose value names a node's rack. Empty
+                      uses the operator's --rack-topology-key, and then
+                      topology.kubernetes.io/zone. Nodes WITHOUT the label are counted together
+                      as one unnamed rack, which is the conservative reading: an unlabelled
+                      node cannot be shown to be on a different circuit from another.
+                    type: string
+                type: object
               retryOnErrorLimit:
                 default: 0
                 description: |-
@@ -247,6 +415,16 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              startingDeadlineSeconds:
+                description: |-
+                  StartingDeadlineSeconds bounds how long a queued run may wait, measured
+                  from its creation. Past it the run is refused in Error exactly as Refuse
+                  would have refused it, so a queue can never hold a run indefinitely
+                  behind a wedged one. Unset waits as long as it takes. Ignored unless
+                  Admission is Queue.
+                format: int32
+                minimum: 1
+                type: integer
               suspend:
                 default: false
                 description: |-
@@ -265,8 +443,98 @@ spec:
                   unstoppable without deleting the object.
                 type: boolean
               target:
-                description: Target selects the node(s) under test.
+                description: |-
+                  Target selects the node(s) under test. Immutable once the run has
+                  started, for the same reason as ProfileRef: the verdict is about the
+                  nodes resolved at start, and a target edited afterwards would describe
+                  hardware the run never touched.
                 properties:
+                  drain:
+                    description: |-
+                      Drain decides what the run does about pods already on a node before it
+                      puts load there: refuse the node (default), evict them through the
+                      Eviction API honouring PodDisruptionBudgets, or nothing. See DrainSpec.
+                    properties:
+                      ignoreDaemonSets:
+                        description: |-
+                          IgnoreDaemonSets leaves pods owned by a DaemonSet alone. Default true: a
+                          DaemonSet pod tolerates the cordon and is recreated as soon as it is
+                          evicted, so evicting it achieves nothing. False counts them as occupants
+                          (Refuse) or evicts them (Evict).
+                        type: boolean
+                      mode:
+                        default: Refuse
+                        description: Mode is Refuse (default), Evict or None.
+                        enum:
+                        - None
+                        - Refuse
+                        - Evict
+                        type: string
+                      podSelector:
+                        description: |-
+                          PodSelector selects which pods on the node are occupants. When unset, an
+                          occupant is a pod holding a DEVICE — any container requesting or limiting
+                          an extended resource (`<domain>/<name>`, outside kubernetes.io) — because
+                          that is the workload that contends with a burn-in for the hardware under
+                          test. An empty selector (`{}`) selects every pod; a non-empty one selects
+                          exactly the pods it matches.
+
+                          Never selected, whatever this says: mirror (static) pods, pods that have
+                          terminated, and this operator's own runner pods.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      timeoutSeconds:
+                        description: |-
+                          TimeoutSeconds bounds how long an Evict drain waits for the selected pods
+                          to leave a node, counted from its first eviction on that node. Default
+                          600. On expiry the attempt is an Error — the hardware was not judged —
+                          and retry budget applies to it like any other Error.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
                   nodeNames:
                     description: |-
                       NodeNames explicitly names nodes. For a profile containing a Pair-scope
@@ -276,8 +544,13 @@ spec:
                       a Pair test against one node, or three, is a terminal configuration Error
                       naming the count it got, never a run that quietly measures something
                       else.
+
+                      Bounded by Kubernetes' documented per-cluster node limit; the bound is
+                      what lets the apiserver price the run's immutability rule.
                     items:
+                      maxLength: 253
                       type: string
+                    maxItems: 5000
                     type: array
                   nodeSelector:
                     additionalProperties:
@@ -285,7 +558,16 @@ spec:
                     description: |-
                       NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
                       The same exactly-two rule applies to what it resolves to.
+                    maxProperties: 64
                     type: object
+                  rack:
+                    description: |-
+                      Rack selects every node whose rack label (the run's racks.topologyKey,
+                      else the operator's --rack-topology-key, else
+                      topology.kubernetes.io/zone) has this value. It is ANDed with
+                      NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+                      when NodeNames is set.
+                    type: string
                   tolerations:
                     description: Tolerations applied to every test pod so it can land
                       on tainted GPU nodes.
@@ -326,6 +608,7 @@ spec:
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
+                    maxItems: 64
                     type: array
                 type: object
               ttlSecondsAfterFinished:
@@ -341,6 +624,9 @@ spec:
           status:
             properties:
               conditions:
+                description: |-
+                  Conditions are keyed by type, which the controller already guarantees
+                  (it only ever sets them through meta.SetStatusCondition).
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -395,7 +681,11 @@ spec:
                   - status
                   - type
                   type: object
+                maxItems: 32
                 type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               cordonedNodes:
                 description: |-
                   CordonedNodes are the nodes this run cordoned and therefore owes an
@@ -408,6 +698,16 @@ spec:
                 items:
                   type: string
                 type: array
+              drainStartedAt:
+                additionalProperties:
+                  format: date-time
+                  type: string
+                description: |-
+                  DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
+                  on each node, keyed by node name. It is what the drain's timeout is
+                  counted from, and it is durable so a manager restart does not restart the
+                  clock. An entry is removed once that node's drain completes or expires.
+                type: object
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery
@@ -466,6 +766,24 @@ spec:
               failed:
                 format: int32
                 type: integer
+              failingTests:
+                description: |-
+                  FailingTests names the executions that settled Failed, as
+                  "<test>/<node>[+<node>...]" (the name alone for a result naming no node),
+                  in result order. At most 32; FailingTestsTruncated counts the rest.
+                  Error is not listed: it is not a verdict, and is counted in Errored and
+                  per node instead.
+                items:
+                  maxLength: 1024
+                  type: string
+                maxItems: 32
+                type: array
+              failingTestsTruncated:
+                description: FailingTestsTruncated counts Failed executions left out
+                  of FailingTests.
+                format: int32
+                minimum: 0
+                type: integer
               fingerprint:
                 additionalProperties:
                   type: string
@@ -476,6 +794,77 @@ spec:
               finishedAt:
                 format: date-time
                 type: string
+              nodeCount:
+                description: |-
+                  NodeCount is how many nodes this run concerns: every target recorded in
+                  PriorUnschedulable at start, plus any node a result names. It backs the
+                  Nodes column.
+                format: int32
+                minimum: 0
+                type: integer
+              nodeSummaries:
+                description: |-
+                  NodeSummaries is a BOUNDED per-node rollup of Results: how many of each
+                  node's executions settled in each phase. It is recomputed from Results on
+                  every status write and decides nothing.
+
+                  It deliberately carries counts and no per-node phase. Whether a node's
+                  failure fails the run depends on whether the test was required, which
+                  lives in the pinned plan; a per-node "Failed" written without it would
+                  condemn a node over an informational test.
+
+                  At most 512 entries. Nodes with a Failed or Error execution come first,
+                  then by name, so a large run never truncates the node somebody needs to
+                  look at; NodeSummariesTruncated counts the rest.
+                items:
+                  description: |-
+                    NodeSummary is one node's line in BurnInRunStatus.NodeSummaries: how many of
+                    the executions naming this node settled in each phase. A Pair or Group
+                    execution counts once for every node it names.
+                  properties:
+                    cancelled:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    errored:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    failed:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    passed:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    skipped:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    unfinished:
+                      description: Unfinished counts executions still Pending or Running.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                  required:
+                  - name
+                  type: object
+                maxItems: 512
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              nodeSummariesTruncated:
+                description: NodeSummariesTruncated counts nodes left out of NodeSummaries
+                  by its cap.
+                format: int32
+                minimum: 0
+                type: integer
               observedGeneration:
                 format: int64
                 type: integer
@@ -712,7 +1101,106 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              queuePosition:
+                description: |-
+                  QueuePosition is, while the run is queued, how many active runs are
+                  ahead of it on its targets: 1 means it is next. Zero (absent) once it is
+                  admitted, and for a run that was never queued.
+                format: int32
+                type: integer
+              rackVerdicts:
+                description: |-
+                  RackVerdicts holds one verdict per (Rack-scope test, rack), derived
+                  from the trays' results. Absent when the profile has no Rack-scope test.
+                items:
+                  description: |-
+                    RackVerdict is one Rack-scope test's verdict over one rack.
+
+                    A Rack-scope test runs once per tray (node), exactly as a Node-scope test
+                    does, and each tray keeps its own TestResult. This is the one verdict for
+                    the rack on top of them, with the trays that disagree named, because a rack
+                    is accepted or rejected as a unit and "17 of 18 trays passed" must not be
+                    readable as a rack that passed.
+
+                    It is derived from the trays' results and never decides anything on its
+                    own: a tray that failed has already failed the run. Membership (which trays
+                    are in which rack) is pinned when the run starts.
+                  properties:
+                    message:
+                      description: Message says how many trays passed and names each
+                        dissenting tray.
+                      type: string
+                    phase:
+                      description: |-
+                        Phase is Passed only if every tray Passed. Any Failed tray makes it
+                        Failed. Otherwise any tray that Errored, was Cancelled, Skipped or never
+                        ran leaves the rack unjudged (Error, or Cancelled when that is all it
+                        was). Running while trays are still owed a result.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    rack:
+                      description: Rack is the value of the rack topology label.
+                      type: string
+                    test:
+                      description: Test is the planned test's name (with any variant
+                        suffix).
+                      type: string
+                    trays:
+                      description: Trays is every tray in the rack, in target order.
+                      items:
+                        description: RackTray is one tray's part in a RackVerdict.
+                        properties:
+                          node:
+                            description: Node is the node the tray is.
+                            type: string
+                          phase:
+                            description: Phase is the tray's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          tray:
+                            description: Tray is the node's burnin.glimmer.ai/tray
+                              label, if it has one.
+                            type: string
+                        required:
+                        - node
+                        type: object
+                      type: array
+                  required:
+                  - phase
+                  - rack
+                  - test
+                  - trays
+                  type: object
+                type: array
               results:
+                description: |-
+                  Results is per-execution detail, one entry per test per node (per link
+                  at Pair scope, per collective at Group scope).
+
+                  DEPRECATED as the place to read SETTLED detail: read the run's
+                  BurnInResult objects instead (issue #630). Kept populated in the same
+                  shape for v1alpha1 clients, but BOUNDED: every execution still in flight
+                  and every synthetic result is always here, and settled ones are kept
+                  while they fit what is left of a 128 KiB budget for status and
+                  annotations together. Past it, settled executions are left out — Passed
+                  and Skipped first, Failed last — and ResultsElided counts them. A run of
+                  up to roughly 150 executions keeps every one. Every settled execution's
+                  PHASE is always in Settled, and its detail is always in a BurnInResult.
                 items:
                   description: |-
                     TestResult is the outcome of one test within a run, aggregated over its
@@ -887,8 +1375,11 @@ spec:
                             format: date-time
                             type: string
                           message:
-                            description: Message is a human-readable outcome for this
-                              execution.
+                            description: |-
+                              Message is a human-readable outcome for this execution. The controller
+                              clamps it to this bound before writing, so the schema never refuses a
+                              status write over a long message.
+                            maxLength: 8192
                             type: string
                           metrics:
                             additionalProperties:
@@ -1027,8 +1518,11 @@ spec:
                       format: date-time
                       type: string
                     message:
-                      description: Message is a human-readable outcome (a failing
-                        threshold, the real error).
+                      description: |-
+                        Message is a human-readable outcome (a failing threshold, the real error).
+                        The controller clamps it to this bound before writing, so the schema
+                        never refuses a status write over a long message.
+                      maxLength: 8192
                       type: string
                     metrics:
                       additionalProperties:
@@ -1118,6 +1612,7 @@ spec:
                       - Node
                       - Pair
                       - Group
+                      - Rack
                       type: string
                     segmentSeconds:
                       description: |-
@@ -1271,6 +1766,45 @@ spec:
                   - phase
                   type: object
                 type: array
+              resultsElided:
+                description: |-
+                  ResultsElided counts settled executions left out of Results to keep this
+                  status writable. Their phases are in Settled and their detail is in the
+                  run's BurnInResult objects.
+                format: int32
+                minimum: 0
+                type: integer
+              settled:
+                description: |-
+                  Settled is the durable record of every settled execution's phase, one
+                  entry per planned test that has any, in plan order. It is what the
+                  verdict is decided from when Results has been bounded, so it is never
+                  truncated.
+
+                  Phases holds one character per execution unit, in the pinned plan's
+                  unit order — the plan's target order at Node scope, a single character
+                  at Pair and Group scope: P Passed, F Failed, E Error, S Skipped,
+                  C Cancelled, and "." for an execution that has not settled.
+                items:
+                  description: SettledTest is one planned test's line in BurnInRunStatus.Settled.
+                  properties:
+                    phases:
+                      description: |-
+                        Phases is one character per execution unit of the test, in plan order.
+                        See BurnInRunStatus.Settled for the alphabet.
+                      type: string
+                    test:
+                      description: Test is the planned test's name.
+                      minLength: 1
+                      type: string
+                  required:
+                  - phases
+                  - test
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - test
+                x-kubernetes-list-type: map
               sinkStatus:
                 additionalProperties:
                   type: string
@@ -1286,9 +1820,2014 @@ spec:
               startedAt:
                 format: date-time
                 type: string
+              topologyVerdicts:
+                description: |-
+                  TopologyVerdicts rolls the same Rack-scope trays up by scale-up domain,
+                  fabric rail and power feed: one verdict per (test, kind, name), over
+                  the targeted trays that node labels and annotations place there.
+                  Absent when no target names any of them.
+                items:
+                  description: |-
+                    TopologyVerdict is one Rack-scope test's verdict over the targeted trays
+                    in one scale-up domain, on one fabric rail or behind one power feed.
+
+                    It is the rack verdict's rule applied to a different grouping, and like it,
+                    it is derived from the trays' results and decides nothing on its own:
+                    Passed only if every tray in it passed, Failed if any failed, otherwise
+                    unjudged. A tray on two rails or two feeds counts in each. A tray with no
+                    domain label, rail or feed is simply in no verdict of that kind; its rack
+                    verdict still covers it. Membership is pinned when the run starts.
+                  properties:
+                    kind:
+                      description: Kind is what the trays are grouped by.
+                      enum:
+                      - ScaleUpDomain
+                      - FabricRail
+                      - PowerFeed
+                      type: string
+                    message:
+                      description: Message says how many trays passed and names each
+                        dissenting tray.
+                      type: string
+                    name:
+                      description: |-
+                        Name is the domain, rail or feed, as the node's label or annotation
+                        spells it.
+                      type: string
+                    phase:
+                      description: Phase follows the same rule as RackVerdict.Phase.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    test:
+                      description: Test is the planned test's name (with any variant
+                        suffix).
+                      type: string
+                    trays:
+                      description: Trays is every targeted tray in the group, in target
+                        order.
+                      items:
+                        description: RackTray is one tray's part in a RackVerdict.
+                        properties:
+                          node:
+                            description: Node is the node the tray is.
+                            type: string
+                          phase:
+                            description: Phase is the tray's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          tray:
+                            description: Tray is the node's burnin.glimmer.ai/tray
+                              label, if it has one.
+                            type: string
+                        required:
+                        - node
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  - name
+                  - phase
+                  - test
+                  - trays
+                  type: object
+                type: array
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: spec.profileRef and spec.target are immutable once the run has
+            started
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.startedAt) || (self.spec.profileRef
+            == oldSelf.spec.profileRef && self.spec.target == oldSelf.spec.target)'
+        - message: spec.baseline and spec.force are immutable once the run has started
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.startedAt) || ((has(self.spec.baseline)
+            && self.spec.baseline) == (has(oldSelf.spec.baseline) && oldSelf.spec.baseline)
+            && (has(self.spec.force) && self.spec.force) == (has(oldSelf.spec.force)
+            && oldSelf.spec.force))'
     served: true
     storage: true
+    subresources:
+      status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.profileRef
+      name: Profile
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.baseline
+      name: Baseline
+      priority: 1
+      type: boolean
+    - jsonPath: .status.nodeCount
+      name: Nodes
+      type: integer
+    - jsonPath: .status.queuePosition
+      name: Queue
+      priority: 1
+      type: integer
+    - jsonPath: .status.passed
+      name: Passed
+      type: integer
+    - jsonPath: .status.failed
+      name: Failed
+      type: integer
+    - jsonPath: .status.errored
+      name: Errored
+      type: integer
+    - jsonPath: .status.skipped
+      name: Skipped
+      type: integer
+    - description: Best-case wall-clock in seconds
+      jsonPath: .status.estimate.totalSeconds
+      name: Estimate
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInRun is one execution of a BurnInProfile against a target.
+
+          Settled per-execution detail lives in the run's BurnInResult objects;
+          status.results is the controller's in-flight working state plus a bounded,
+          deprecated copy of settled detail (see the field's documentation).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: BurnInRunSpec is one execution of a BurnInProfile against
+              a target.
+            properties:
+              admission:
+                description: |-
+                  Admission is what this run does when another active run already holds
+                  one of its targets: Refuse (the default when empty) ends it at once in
+                  Error; Queue leaves it Pending, with status.queuePosition, and admits it
+                  first-come first-served per node as the runs ahead of it finish. Force
+                  still wins over both.
+                enum:
+                - Refuse
+                - Queue
+                type: string
+              baseline:
+                default: false
+                description: |-
+                  Baseline declares that this run MEASURES rather than certifies.
+
+                  Running thresholdless to gather baselines already works — a profile with
+                  no thresholds passes on exit 0 and records its metrics. What did not work
+                  was telling the two apart AFTERWARDS: a baseline sweep and an acceptance
+                  run both deliver phase Passed, so a consumer gating cluster admission on
+                  "the last run passed" would certify hardware against a run that gated
+                  nothing. That is a fail-open in the reporting path, and this flag is what
+                  closes it.
+
+                  IT DOES NOT SUPPRESS THRESHOLDS, and must never be made to. A run marked
+                  baseline whose profile carries a gate is REFUSED at start, as a config
+                  Error naming the test. Suppression would be a threshold-laundering switch —
+                  a way to turn a failing acceptance run into a passing measurement run by
+                  flipping a boolean — and this operator's whole premise is that a verdict
+                  cannot be edited into existence. If a profile has gates it is not a
+                  baseline; use a different profile.
+
+                  The flag rides into every delivered envelope, so a consumer can never
+                  mistake a sweep for a certification.
+                type: boolean
+              cancel:
+                default: false
+                description: |-
+                  Cancel requests that this run stop for good. It is the CANCEL_BURNIN
+                  verb: an external control plane sets it, the run drives to Cancelled,
+                  and every node the run cordoned is released.
+
+                  Cancel is ONE-WAY. Once the controller has observed it and begun
+                  cancelling, clearing the flag does not resurrect the run; a run that
+                  could un-cancel would race its own cleanup and could leave a node
+                  cordoned with nothing left to uncordon it. To run again, create a new
+                  BurnInRun — which is also what makes the audit trail honest, since the
+                  new run has its own fingerprint and its own evidence.
+
+                  Cancelled is terminal and is NOT a hardware verdict. Tests that finished
+                  before the cancel keep their real results; tests that had not run are
+                  left unjudged rather than being marked failed.
+                type: boolean
+              cancelPolicy:
+                default: Graceful
+                description: |-
+                  CancelPolicy decides the fate of in-flight executions when Cancel is
+                  set. Ignored unless Cancel is true.
+                enum:
+                - Graceful
+                - Immediate
+                type: string
+              cancelReason:
+                description: |-
+                  CancelReason is free-form text recorded on the run and carried in the
+                  exported envelope, so a consumer reading a Cancelled verdict months
+                  later can tell "facility power event" from "operator typo'd the target"
+                  from "superseded by a newer run". A cancellation with no reason is the
+                  one result nobody can act on.
+                maxLength: 512
+                type: string
+              deadlineSeconds:
+                description: |-
+                  DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
+                  every test, every node, every repeat and every retry together. nil or 0
+                  means no deadline.
+
+                  Exceeding it drives the run to Error, not Failed and not Cancelled. Error
+                  is correct because a run that ran out of time did not judge the hardware
+                  it had not reached yet, and reporting that as a hardware verdict would
+                  condemn parts that were never tested. It is not Cancelled because nobody
+                  asked for it — Cancelled is reserved for an explicit request, so that a
+                  consumer can tell an operator's decision from a bound being hit.
+
+                  Tests that DID complete before the deadline keep their real results.
+                  A deadline stops a run; it does not retract evidence already gathered.
+
+                  This is the outer bound that keeps a run from occupying nodes forever:
+                  per-test DurationSeconds bounds one execution, but repeats, retries and
+                  a long node list multiply, and MaxConcurrentNodes=1 makes a wide sweep
+                  long by design.
+                format: int32
+                minimum: 0
+                type: integer
+              force:
+                default: false
+                description: |-
+                  Force admits this run even when one of its targets is already held by
+                  another active BurnInRun. DEFAULT false, and it should stay false.
+
+                  THIS IS THE ESCAPE HATCH ON A FACILITY INTERLOCK, not a way to go faster.
+                  MaxConcurrentNodes bounds how many nodes ONE run drives at full power;
+                  nothing about it bounds how many runs drive the same node, and two runs
+                  each honouring a cap of 1 on the same node are two full-power soaks on one
+                  machine — twice the power, twice the heat, and each run believing it is
+                  compliant. That is what admission refuses, and it is why the refusal is
+                  the default rather than a warning.
+
+                  The refusal is also a correctness gate, not only a facility one. Two soaks
+                  contending for the same accelerators, memory bandwidth and fabric measure
+                  each other rather than the hardware, so both report degraded numbers and a
+                  healthy node earns a failing verdict — or, as observed on real hardware,
+                  the kubelet kills one of them and the run reports exit 137 against a node
+                  that was never at fault.
+
+                  Setting it is a statement that the overlap is deliberate and that the
+                  power and cooling headroom has been checked by the person setting it. It
+                  is recorded on the run and in the exported envelope, so a verdict produced
+                  under contention can be identified as such months later.
+
+                  It does NOT disable the cordon ownership rules. A forced run still refuses
+                  to take, overwrite or release a node another run has stamped, and it still
+                  records the node's PRE-BURN-IN schedulability rather than the cordon it
+                  finds — a forced overlap must not be able to launder another run's cordon
+                  into permanent prior state.
+                type: boolean
+              maxConcurrentNodes:
+                default: 1
+                description: |-
+                  MaxConcurrentNodes caps how many nodes this run exercises at the same
+                  time. DEFAULT 1 — strictly sequential.
+
+                  THIS IS A FACILITY SAFETY INTERLOCK, NOT A PERFORMANCE KNOB. Burn-in
+                  deliberately drives hardware to its power and thermal limits; that is
+                  the whole point of the test. Raising this multiplies real electrical
+                  load and real heat in a real room. Ten nodes at full power draw is a
+                  rack-level power event, and every accelerator in the run holding maximum
+                  load at once is a cooling event — either can trip a breaker, exceed a
+                  PDU's budget, or push inlet temperatures past what the room can carry.
+                  The consequences land on hardware that was never under test.
+
+                  The default of 1 is the safe floor, and it is deliberately inconvenient:
+                  a large sweep is slow at 1, and the operator raising it is the person
+                  who has to have checked the circuit and the cooling headroom first. It
+                  must never be raised automatically, defaulted higher "for throughput",
+                  or inferred from cluster size. If a run is too slow, the answer is a
+                  facility conversation, not a bigger number.
+
+                  There is a correctness reason too, on top of the facility one: concurrent
+                  nodes contend for shared fabric and shared power, so a node measured
+                  beside nine others under full load is not measured under the same
+                  conditions as one measured alone. A bandwidth or clock verdict taken
+                  under contention is not comparable to one taken sequentially.
+
+                  The ceiling is Kubernetes' own documented scalability limit for one
+                  cluster. It is not a recommendation; it exists so a typo (10000 for 10)
+                  is refused by the apiserver instead of being read as "no cap".
+                format: int32
+                maximum: 5000
+                minimum: 1
+                type: integer
+              onFailure:
+                description: |-
+                  OnFailure decides what a run that settles Failed does with the nodes it
+                  failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+                  `onFailure: {action: Release}` restores the old behaviour. See
+                  FailurePolicy.
+                properties:
+                  action:
+                    default: KeepCordoned
+                    description: Action is KeepCordoned (default), Taint or Release.
+                    enum:
+                    - Release
+                    - KeepCordoned
+                    - Taint
+                    type: string
+                  label:
+                    description: |-
+                      Label, when set, is a label KEY written on every held node with the value
+                      "Failed", for a selector to find held nodes by. Removed on release.
+                    maxLength: 317
+                    type: string
+                  taint:
+                    description: Taint is the taint the Taint action adds. Ignored
+                      by other actions.
+                    properties:
+                      effect:
+                        description: Effect of the taint. Default NoSchedule.
+                        enum:
+                        - NoSchedule
+                        - PreferNoSchedule
+                        - NoExecute
+                        type: string
+                      key:
+                        description: Key of the taint. Default burnin.glimmer.ai/failed.
+                        type: string
+                    type: object
+                type: object
+              preflight:
+                description: |-
+                  Preflight checks the targets before the run cordons anything, and
+                  refuses the run when a check fails. Unset runs no checks. See
+                  PreflightSpec.
+                properties:
+                  skip:
+                    description: Skip names checks not to run.
+                    items:
+                      description: |-
+                        PreflightCheck names one check spec.preflight runs before the run holds
+                        anything.
+                      enum:
+                      - NodeExists
+                      - NodeReady
+                      - HostnameLabel
+                      - NotHeld
+                      - DevicesAllocatable
+                      - FabricPrerequisites
+                      - DeviceCount
+                      - ImagesResolve
+                      type: string
+                    type: array
+                type: object
+              profileRef:
+                description: |-
+                  ProfileRef names the BurnInProfile to run (same namespace).
+
+                  Immutable once the run has started (status.startedAt is set): the plan is
+                  pinned from the profile this names, and the delivery envelope reports this
+                  field as the profile that produced the verdict, so an edit would make every
+                  later envelope name a profile that never ran.
+                maxLength: 253
+                minLength: 1
+                type: string
+              racks:
+                description: |-
+                  Racks bounds burn-in load per rack, across every run. See RackPolicy.
+                  Unset uses the operator's defaults, which by default bound nothing.
+                properties:
+                  maxConcurrentNodesPerRack:
+                    description: |-
+                      MaxConcurrentNodesPerRack caps how many nodes in any one rack may be
+                      under burn-in load at once, counting nodes held by every run. Unset uses
+                      the operator's --max-concurrent-nodes-per-rack; when both are set the
+                      LOWER wins, so a run can tighten the facility limit but never loosen it.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  nodePowerWatts:
+                    description: |-
+                      NodePowerWatts is the estimated draw of one node under burn-in, used for
+                      any node without a burnin.glimmer.ai/power-watts annotation. Only
+                      consulted when a power budget is in force.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  powerBudgetWatts:
+                    description: |-
+                      PowerBudgetWatts caps the summed estimated draw of the nodes under
+                      burn-in load in any one rack. Unset uses the operator's
+                      --rack-power-budget-watts; when both are set the lower wins.
+
+                      A node's draw comes from its burnin.glimmer.ai/power-watts annotation,
+                      else NodePowerWatts. A node whose draw is unknown FAILS CLOSED: this run
+                      is refused at start if one of its own targets has no figure, and a
+                      foreign node held in the rack with no figure is counted as the whole
+                      budget.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  rampIntervalSeconds:
+                    description: 'RampIntervalSeconds: see RampNodesPer.'
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  rampNodesPer:
+                    description: |-
+                      RampNodesPer and RampIntervalSeconds stage how fast any one rack is
+                      brought to load: at most RampNodesPer nodes in a rack may go from idle to
+                      burn-in load within any RampIntervalSeconds, counting nodes loaded by
+                      every BurnInRun. A rack therefore reaches full power in steps rather than
+                      in one breaker-tripping transient, whatever the runs' own caps allow.
+
+                      Unset uses the operator's --rack-ramp-nodes and --rack-ramp-interval.
+                      Where both set a value the more careful one wins: the FEWER nodes per
+                      step and the LONGER interval. A ramp needs both halves once combined;
+                      a run left with only one of them is refused at start rather than
+                      guessing the other.
+
+                      A node counts from the moment a run cordons it for load (the node's
+                      burnin.glimmer.ai/loaded-since stamp). Work already running is never
+                      stopped, and a node a run already holds is not a new step.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  topologyKey:
+                    description: |-
+                      TopologyKey is the node label whose value names a node's rack. Empty
+                      uses the operator's --rack-topology-key, and then
+                      topology.kubernetes.io/zone. Nodes WITHOUT the label are counted together
+                      as one unnamed rack, which is the conservative reading: an unlabelled
+                      node cannot be shown to be on a different circuit from another.
+                    type: string
+                type: object
+              retryOnErrorLimit:
+                default: 0
+                description: |-
+                  RetryOnErrorLimit is how many extra attempts a test gets after an ERROR.
+                  Default 0 — no retries.
+
+                  Retries apply to the Error phase ONLY: image pull failure, node
+                  disappearing mid-test, runner crash, an exit code outside the runner
+                  contract. Those say our machinery malfunctioned and the hardware was
+                  never judged, and re-running is the correct response.
+
+                  A RETRY MUST NEVER RE-RUN A FAILED TEST. A Failed verdict is a
+                  measurement: the hardware was judged and did not meet the threshold.
+                  Re-running it until it passes launders a real hardware fault into an
+                  acceptance, which is the single worst outcome this operator can produce
+                  — a bad part shipped to production with a clean certificate. Marginal
+                  hardware is exactly the hardware that passes on the second try. If a
+                  test is genuinely flaky in a way retries would paper over, the fix is a
+                  better threshold or a repeat count, both of which make the gate
+                  stricter, not looser.
+
+                  Skipped is likewise never retried: a test that does not apply to this
+                  hardware will not start applying to it on the next attempt.
+
+                  Each retry re-runs the full test, so the cost is bounded by
+                  DeadlineSeconds. Attempts are recorded individually on the TestResult so
+                  a node that only passes after three retries is visible as such, not
+                  indistinguishable from one that passed first time.
+                format: int32
+                minimum: 0
+                type: integer
+              startingDeadlineSeconds:
+                description: |-
+                  StartingDeadlineSeconds bounds how long a queued run may wait, measured
+                  from its creation. Past it the run is refused in Error exactly as Refuse
+                  would have refused it, so a queue can never hold a run indefinitely
+                  behind a wedged one. Unset waits as long as it takes. Ignored unless
+                  Admission is Queue.
+                format: int32
+                minimum: 1
+                type: integer
+              suspend:
+                default: false
+                description: |-
+                  Suspend pauses the run: no new test pods are launched. Executions
+                  already in flight are left alone to finish and record their results —
+                  suspending is not a reason to discard evidence.
+
+                  Suspend is REVERSIBLE and NON-TERMINAL. A suspended run produces no
+                  verdict and reaches no terminal phase; clearing the flag resumes it from
+                  where it stopped, with the results it had already recorded intact. Use
+                  it for a maintenance window or a facility power constraint, where the
+                  run should continue later rather than be redone.
+
+                  Cancel dominates Suspend: a run that is both suspended and cancelled
+                  cancels, because a suspended run that could never be cancelled would be
+                  unstoppable without deleting the object.
+                type: boolean
+              target:
+                description: |-
+                  Target selects the node(s) under test. Immutable once the run has
+                  started, for the same reason as ProfileRef: the verdict is about the
+                  nodes resolved at start, and a target edited afterwards would describe
+                  hardware the run never touched.
+                properties:
+                  drain:
+                    description: |-
+                      Drain decides what the run does about pods already on a node before it
+                      puts load there: refuse the node (default), evict them through the
+                      Eviction API honouring PodDisruptionBudgets, or nothing. See DrainSpec.
+                    properties:
+                      ignoreDaemonSets:
+                        description: |-
+                          IgnoreDaemonSets leaves pods owned by a DaemonSet alone. Default true: a
+                          DaemonSet pod tolerates the cordon and is recreated as soon as it is
+                          evicted, so evicting it achieves nothing. False counts them as occupants
+                          (Refuse) or evicts them (Evict).
+                        type: boolean
+                      mode:
+                        default: Refuse
+                        description: Mode is Refuse (default), Evict or None.
+                        enum:
+                        - None
+                        - Refuse
+                        - Evict
+                        type: string
+                      podSelector:
+                        description: |-
+                          PodSelector selects which pods on the node are occupants. When unset, an
+                          occupant is a pod holding a DEVICE — any container requesting or limiting
+                          an extended resource (`<domain>/<name>`, outside kubernetes.io) — because
+                          that is the workload that contends with a burn-in for the hardware under
+                          test. An empty selector (`{}`) selects every pod; a non-empty one selects
+                          exactly the pods it matches.
+
+                          Never selected, whatever this says: mirror (static) pods, pods that have
+                          terminated, and this operator's own runner pods.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      timeoutSeconds:
+                        description: |-
+                          TimeoutSeconds bounds how long an Evict drain waits for the selected pods
+                          to leave a node, counted from its first eviction on that node. Default
+                          600. On expiry the attempt is an Error — the hardware was not judged —
+                          and retry budget applies to it like any other Error.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  nodeNames:
+                    description: |-
+                      NodeNames explicitly names nodes. For a profile containing a Pair-scope
+                      test exactly two are required, and they must be distinct; the operator
+                      pairs them for the point-to-point tests, running the server on the first
+                      and the client on the second. The requirement is ENFORCED at run start —
+                      a Pair test against one node, or three, is a terminal configuration Error
+                      naming the count it got, never a run that quietly measures something
+                      else.
+
+                      Bounded by Kubernetes' documented per-cluster node limit; the bound is
+                      what lets the apiserver price the run's immutability rule.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 5000
+                    type: array
+                  nodeSelector:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
+                      The same exactly-two rule applies to what it resolves to.
+                    maxProperties: 64
+                    type: object
+                  rack:
+                    description: |-
+                      Rack selects every node whose rack label (the run's racks.topologyKey,
+                      else the operator's --rack-topology-key, else
+                      topology.kubernetes.io/zone) has this value. It is ANDed with
+                      NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+                      when NodeNames is set.
+                    type: string
+                  tolerations:
+                    description: Tolerations applied to every test pod so it can land
+                      on tainted GPU nodes.
+                    items:
+                      description: |-
+                        The pod this Toleration is attached to tolerates any taint that matches
+                        the triple <key,value,effect> using the matching operator <operator>.
+                      properties:
+                        effect:
+                          description: |-
+                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
+                          type: string
+                        key:
+                          description: |-
+                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            If the key is empty, operator must be Exists; this combination means to match all values and all keys.
+                          type: string
+                        operator:
+                          description: |-
+                            Operator represents a key's relationship to the value.
+                            Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
+                            Exists is equivalent to wildcard for value, so that a pod can
+                            tolerate all taints of a particular category.
+                            Lt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).
+                          type: string
+                        tolerationSeconds:
+                          description: |-
+                            TolerationSeconds represents the period of time the toleration (which must be
+                            of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
+                            it is not set, which means tolerate the taint forever (do not evict). Zero and
+                            negative values will be treated as 0 (evict immediately) by the system.
+                          format: int64
+                          type: integer
+                        value:
+                          description: |-
+                            Value is the taint value the toleration matches to.
+                            If the operator is Exists, the value should be empty, otherwise just a regular string.
+                          type: string
+                      type: object
+                    maxItems: 64
+                    type: array
+                type: object
+              ttlSecondsAfterFinished:
+                description: |-
+                  TTLSecondsAfterFinished garbage-collects the run (and its pods) this long
+                  after it reaches a terminal phase. 0 keeps it.
+                format: int32
+                type: integer
+            required:
+            - profileRef
+            - target
+            type: object
+          status:
+            properties:
+              conditions:
+                description: |-
+                  Conditions are keyed by type, which the controller already guarantees
+                  (it only ever sets them through meta.SetStatusCondition).
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              cordonedNodes:
+                description: |-
+                  CordonedNodes are the nodes this run cordoned and therefore owes an
+                  uncordon. It is the durable record the cleanup path works from: without
+                  it, a controller restart between cordoning a node and finishing the run
+                  has no way to know which nodes it made unschedulable, and the fleet
+                  silently loses capacity nothing will ever give back. Only nodes the run
+                  itself cordoned are listed, so a node an administrator had already
+                  cordoned is never uncordoned on the run's way out.
+                items:
+                  type: string
+                type: array
+              drainStartedAt:
+                additionalProperties:
+                  format: date-time
+                  type: string
+                description: |-
+                  DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
+                  on each node, keyed by node name. It is what the drain's timeout is
+                  counted from, and it is durable so a manager restart does not restart the
+                  clock. An entry is removed once that node's drain completes or expires.
+                type: object
+              errored:
+                description: |-
+                  Errored counts tests that produced no verdict because the machinery
+                  malfunctioned. It is counted separately from Failed and must never be
+                  folded into it: a summary that shows "0 failed" while eight tests never
+                  ran reads as a clean sweep of hardware nothing actually measured.
+                format: int32
+                type: integer
+              estimate:
+                description: Estimate is computed once when the plan is pinned.
+                properties:
+                  energyKWh:
+                    description: |-
+                      EnergyKWh is set only when the run carries the
+                      burnin.glimmer.ai/node-power-watts annotation.
+                    type: string
+                  nodeHours:
+                    description: NodeHours is every target node's time under load,
+                      across all tests.
+                    type: string
+                  tests:
+                    description: Tests is a short per-test breakdown, capped at 16
+                      entries.
+                    items:
+                      description: TestEstimate is one test's share of a RunEstimate.
+                      properties:
+                        name:
+                          type: string
+                        seconds:
+                          format: int64
+                          type: integer
+                        waves:
+                          format: int32
+                          type: integer
+                      required:
+                      - name
+                      - seconds
+                      - waves
+                      type: object
+                    maxItems: 16
+                    type: array
+                  totalSeconds:
+                    description: TotalSeconds is the best-case wall-clock of the whole
+                      run.
+                    format: int64
+                    type: integer
+                  worstCaseSeconds:
+                    description: WorstCaseSeconds spends the whole retry budget on
+                      every test.
+                    format: int64
+                    type: integer
+                required:
+                - nodeHours
+                - totalSeconds
+                type: object
+              failed:
+                format: int32
+                type: integer
+              failingTests:
+                description: |-
+                  FailingTests names the executions that settled Failed, as
+                  "<test>/<node>[+<node>...]" (the name alone for a result naming no node),
+                  in result order. At most 32; FailingTestsTruncated counts the rest.
+                  Error is not listed: it is not a verdict, and is counted in Errored and
+                  per node instead.
+                items:
+                  maxLength: 1024
+                  type: string
+                maxItems: 32
+                type: array
+              failingTestsTruncated:
+                description: FailingTestsTruncated counts Failed executions left out
+                  of FailingTests.
+                format: int32
+                minimum: 0
+                type: integer
+              fingerprint:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Fingerprint is the NodeFingerprint captured at run start (what hardware
+                  this verdict actually applies to).
+                type: object
+              finishedAt:
+                format: date-time
+                type: string
+              nodeCount:
+                description: |-
+                  NodeCount is how many nodes this run concerns: every target recorded in
+                  PriorUnschedulable at start, plus any node a result names. It backs the
+                  Nodes column.
+                format: int32
+                minimum: 0
+                type: integer
+              nodeSummaries:
+                description: |-
+                  NodeSummaries is a BOUNDED per-node rollup of Results: how many of each
+                  node's executions settled in each phase. It is recomputed from Results on
+                  every status write and decides nothing.
+
+                  It deliberately carries counts and no per-node phase. Whether a node's
+                  failure fails the run depends on whether the test was required, which
+                  lives in the pinned plan; a per-node "Failed" written without it would
+                  condemn a node over an informational test.
+
+                  At most 512 entries. Nodes with a Failed or Error execution come first,
+                  then by name, so a large run never truncates the node somebody needs to
+                  look at; NodeSummariesTruncated counts the rest.
+                items:
+                  description: |-
+                    NodeSummary is one node's line in BurnInRunStatus.NodeSummaries: how many of
+                    the executions naming this node settled in each phase. A Pair or Group
+                    execution counts once for every node it names.
+                  properties:
+                    cancelled:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    errored:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    failed:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    passed:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    skipped:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    unfinished:
+                      description: Unfinished counts executions still Pending or Running.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                  required:
+                  - name
+                  type: object
+                maxItems: 512
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              nodeSummariesTruncated:
+                description: NodeSummariesTruncated counts nodes left out of NodeSummaries
+                  by its cap.
+                format: int32
+                minimum: 0
+                type: integer
+              observedGeneration:
+                format: int64
+                type: integer
+              pairMatrix:
+                description: |-
+                  PairMatrix is the per-node fold over each PairSchedule test's settled
+                  pairs: which ENDPOINT the failing links point at. It is ATTRIBUTION, not
+                  a verdict — the run's phase is decided by the pair results, exactly as
+                  for any other Pair test, and nothing here changes it. See
+                  docs/pair-matrix.md.
+                items:
+                  description: |-
+                    PairMatrixSummary folds one PairSchedule test's settled pair results into
+                    per-node attribution.
+
+                    A failing pair is a fact about a LINK and stays recorded as one — every pair
+                    keeps its own TestResult, named "<test>-pair-<k>", naming both nodes. What a
+                    matrix adds is the ability to compare a node's links with each other: a node
+                    whose links fail with two or more DISTINCT partners is the common factor and
+                    is a suspect; a node that fails with exactly one partner is not condemned on
+                    that alone. The full rule is in docs/pair-matrix.md.
+                  properties:
+                    artifact:
+                      description: |-
+                        Artifact is the full node-by-node matrix, written to the run's artifact
+                        ConfigMap once every pair has settled.
+                      properties:
+                        configMap:
+                          description: |-
+                            ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                            entry within it. Both empty when Dropped is set.
+                          type: string
+                        digest:
+                          description: |-
+                            Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                            fetches it separately can verify it got what this verdict was about.
+                          type: string
+                        dropped:
+                          description: |-
+                            Dropped says why the evidence was not kept, and is empty when it was.
+                            An artifact is evidence ABOUT a verdict and never part of one, so a
+                            failure to store one is recorded here and changes no phase.
+                          type: string
+                        key:
+                          type: string
+                        mediaType:
+                          description: MediaType is what the payload IS, so a renderer
+                            need not sniff it.
+                          type: string
+                        name:
+                          description: Name is what the runner called it, e.g. "dcgmi.json",
+                            after sanitising.
+                          type: string
+                        sizeBytes:
+                          description: |-
+                            SizeBytes is the payload's TRUE size — including for a ref that was
+                            dropped for exceeding a cap, which is the case where it matters most,
+                            because "how much evidence did we lose" is the next question asked.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    bestValue:
+                      type: string
+                    links:
+                      description: Links are the settled pairs and the metric each
+                        reported.
+                      items:
+                        description: PairMatrixLink is one settled pair of a matrix.
+                        properties:
+                          client:
+                            type: string
+                          phase:
+                            description: |-
+                              RunPhase is the lifecycle of a BurnInRun, and doubles as the phase of an
+                              individual TestResult.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          server:
+                            type: string
+                          value:
+                            description: Value is the pair's Metric, absent when the
+                              pair did not report it.
+                            type: string
+                        required:
+                        - client
+                        - phase
+                        - server
+                        type: object
+                      type: array
+                    metric:
+                      description: |-
+                        Metric is the measurement the matrix compares links on: the test's
+                        first threshold with an ordering comparison (>= or <=), whose direction
+                        decides which link is worst. Empty when the test has no such gate, and
+                        then the fields below are empty too — the matrix will not guess which
+                        way is better.
+                      type: string
+                    nodes:
+                      description: Nodes is the per-node evidence the fold was computed
+                        from.
+                      items:
+                        description: |-
+                          PairMatrixNode is one node's links within a pair matrix. Partners whose pair
+                          errored or skipped appear in neither list: those links were not measured.
+                        properties:
+                          failedWith:
+                            items:
+                              type: string
+                            type: array
+                          node:
+                            type: string
+                          passedWith:
+                            items:
+                              type: string
+                            type: array
+                          suspect:
+                            type: boolean
+                        required:
+                        - node
+                        type: object
+                      type: array
+                    pairs:
+                      description: |-
+                        Pairs is how many pairs the schedule planned; Waves how many node-disjoint
+                        waves they were grouped into; Settled how many pairs have a terminal
+                        result so far. Settled < Pairs means the fold is partial.
+                      format: int32
+                      type: integer
+                    pattern:
+                      description: Pattern is the schedule that produced the pairs.
+                      enum:
+                      - AllPairs
+                      - Ring
+                      - Bipartite
+                      - RailByRail
+                      type: string
+                    rail:
+                      description: |-
+                        Rail is the rail this summary covers, for a RailByRail schedule; each
+                        rail is folded on its own, because a node bad on one rail is not bad on
+                        the others.
+                      type: string
+                    settled:
+                      format: int32
+                      type: integer
+                    spreadPercent:
+                      type: string
+                    suspectLinks:
+                      description: |-
+                        SuspectLinks are failing pairs ("server<->client") that neither endpoint's
+                        other links explain — the cable, port or transceiver between them, or a
+                        fault the matrix cannot yet localise.
+                      items:
+                        type: string
+                      type: array
+                    suspectNodes:
+                      description: SuspectNodes are the endpoints the failing links
+                        point at.
+                      items:
+                        type: string
+                      type: array
+                    test:
+                      description: Test is the PairSchedule test's name (the prefix
+                        of its pairs' names).
+                      type: string
+                    waves:
+                      format: int32
+                      type: integer
+                    worstLink:
+                      description: |-
+                        WorstLink and WorstValue are the measured link furthest in the wrong
+                        direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+                        percentage. Strings, as every measured value in this API is.
+                      type: string
+                    worstValue:
+                      type: string
+                  required:
+                  - pairs
+                  - settled
+                  - test
+                  - waves
+                  type: object
+                type: array
+              passed:
+                format: int32
+                type: integer
+              phase:
+                default: Pending
+                description: |-
+                  RunPhase is the lifecycle of a BurnInRun, and doubles as the phase of an
+                  individual TestResult.
+                enum:
+                - Pending
+                - Running
+                - Passed
+                - Failed
+                - Error
+                - Skipped
+                - Cancelled
+                type: string
+              priorUnschedulable:
+                additionalProperties:
+                  type: boolean
+                description: |-
+                  PriorUnschedulable is each target node's schedulability AS THE RUN FOUND
+                  IT, keyed by node name, captured once when the run starts and never
+                  recomputed. True means the node was already out of the scheduler before
+                  this run touched it, and must be left that way.
+
+                  It exists because the answer to "was this node already cordoned?" has to
+                  be a property of the RUN, not a reading taken at some arbitrary later
+                  moment. A run cordons and releases a node once per wave, so the same
+                  question used to be re-asked several times per run and answered from
+                  whatever spec.unschedulable happened to say at that instant. Any cordon
+                  the run could not attribute to itself — its own, seen after a manager
+                  restart or an annotation it no longer recognises; a node an operator
+                  cordoned while the burn-in was already holding it — was then recorded as
+                  "pre-existing" and faithfully made PERMANENT on the way out, which is a
+                  stranded cordon with a paper trail saying it was intentional.
+
+                  Captured before the first cordon and never overwritten, so it survives a
+                  restart, is identical on every reconcile, and cannot be contaminated by
+                  the run's own footprint. Nodes absent from the map (a target that did not
+                  exist at start, or a run that began under an older operator) fall back to
+                  reading the node, which is the old behaviour and no worse than it.
+                type: object
+              queuePosition:
+                description: |-
+                  QueuePosition is, while the run is queued, how many active runs are
+                  ahead of it on its targets: 1 means it is next. Zero (absent) once it is
+                  admitted, and for a run that was never queued.
+                format: int32
+                type: integer
+              rackVerdicts:
+                description: |-
+                  RackVerdicts holds one verdict per (Rack-scope test, rack), derived
+                  from the trays' results. Absent when the profile has no Rack-scope test.
+                items:
+                  description: |-
+                    RackVerdict is one Rack-scope test's verdict over one rack.
+
+                    A Rack-scope test runs once per tray (node), exactly as a Node-scope test
+                    does, and each tray keeps its own TestResult. This is the one verdict for
+                    the rack on top of them, with the trays that disagree named, because a rack
+                    is accepted or rejected as a unit and "17 of 18 trays passed" must not be
+                    readable as a rack that passed.
+
+                    It is derived from the trays' results and never decides anything on its
+                    own: a tray that failed has already failed the run. Membership (which trays
+                    are in which rack) is pinned when the run starts.
+                  properties:
+                    message:
+                      description: Message says how many trays passed and names each
+                        dissenting tray.
+                      type: string
+                    phase:
+                      description: |-
+                        Phase is Passed only if every tray Passed. Any Failed tray makes it
+                        Failed. Otherwise any tray that Errored, was Cancelled, Skipped or never
+                        ran leaves the rack unjudged (Error, or Cancelled when that is all it
+                        was). Running while trays are still owed a result.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    rack:
+                      description: Rack is the value of the rack topology label.
+                      type: string
+                    test:
+                      description: Test is the planned test's name (with any variant
+                        suffix).
+                      type: string
+                    trays:
+                      description: Trays is every tray in the rack, in target order.
+                      items:
+                        description: RackTray is one tray's part in a RackVerdict.
+                        properties:
+                          node:
+                            description: Node is the node the tray is.
+                            type: string
+                          phase:
+                            description: Phase is the tray's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          tray:
+                            description: Tray is the node's burnin.glimmer.ai/tray
+                              label, if it has one.
+                            type: string
+                        required:
+                        - node
+                        type: object
+                      type: array
+                  required:
+                  - phase
+                  - rack
+                  - test
+                  - trays
+                  type: object
+                type: array
+              results:
+                description: |-
+                  Results is per-execution detail, one entry per test per node (per link
+                  at Pair scope, per collective at Group scope).
+
+                  DEPRECATED as the place to read SETTLED detail: read the run's
+                  BurnInResult objects instead (issue #630). Kept populated in the same
+                  shape for v1alpha1 clients, but BOUNDED: every execution still in flight
+                  and every synthetic result is always here, and settled ones are kept
+                  while they fit what is left of a 128 KiB budget for status and
+                  annotations together. Past it, settled executions are left out — Passed
+                  and Skipped first, Failed last — and ResultsElided counts them. A run of
+                  up to roughly 150 executions keeps every one. Every settled execution's
+                  PHASE is always in Settled, and its detail is always in a BurnInResult.
+                items:
+                  description: |-
+                    TestResult is the outcome of one test within a run, aggregated over its
+                    attempts.
+                  properties:
+                    aggregatedMetrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        AggregatedMetrics is the running combination of every clean segment's
+                        metrics, folded by the per-metric rule in pkg/contract.AggregationFor.
+
+                        IT IS PERSISTED, and that is what makes attempt truncation and controller
+                        restarts safe: the verdict is read from here and never from the attempt
+                        list, so attempts may be capped and a manager may die at any point without
+                        the soak losing what it measured. A metric no segment reported is absent
+                        from it — a soak must never manufacture a number it did not measure, and
+                        fail-closed evaluation of the absence at the end is the correct outcome.
+                      type: object
+                    applied:
+                      description: |-
+                        Applied are the thresholds that were evaluated and satisfied — the
+                        positive counterpart to Violations and NotEvaluated, recorded regardless
+                        of Phase (unlike Violations, which is empty unless Phase is Failed) so a
+                        Failed test still shows which OTHER gates it cleared. Without this field
+                        a Passed result could only be described by what did NOT happen — "nothing
+                        failed and one gate did not run" — which reads to a consumer as though the
+                        rest were checked; this is what lets it say "11 of 12 gates applied and
+                        satisfied" instead (#262).
+                      items:
+                        description: |-
+                          AppliedGate is one threshold that was evaluated and satisfied — the
+                          positive counterpart to Violation and NotEvaluated (#262). There is no
+                          Reason: the gate ran and the measurement cleared it, so its own Comparison
+                          and Value are the only things worth recording.
+                        properties:
+                          comparison:
+                            description: |-
+                              Comparison is the threshold's own comparison operator, as written in the
+                              profile.
+                            type: string
+                          index:
+                            description: Index is the threshold's position in the
+                              test's spec.thresholds.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          value:
+                            description: Value is the threshold's own comparison value,
+                              as written in the profile.
+                            type: string
+                        required:
+                        - comparison
+                        - index
+                        - metric
+                        - value
+                        type: object
+                      type: array
+                    artifacts:
+                      description: |-
+                        Artifacts are the non-metric evidence the runner returned, by REFERENCE.
+
+                        The payload lives in a run-owned ConfigMap, never here: a status is read
+                        on every reconcile by every watcher, and a megabyte of dcgmi JSON inlined
+                        into it would be re-transmitted on each one. The reference carries what a
+                        consumer needs in order to decide whether to fetch — what it is, how big,
+                        and a digest to verify what it got.
+
+                        A ref with Dropped set is evidence that was REFUSED, kept deliberately.
+                        Omitting it would make "the runner produced no artifact" and "the artifact
+                        was too large to keep" the same observation, and only one of those is a
+                        reason to go and look at the node.
+                      items:
+                        description: |-
+                          Violation is one threshold a test did not satisfy, as recorded on a result.
+
+                          It mirrors verdict.Violation rather than reusing it, and that is forced
+                          rather than chosen: pkg/verdict imports this package, so importing it back
+                          would be a cycle. The controller maps between them in one place. If a field
+                          is added there, add it here too — a violation the API cannot express is a
+                          violation an operator never sees.
+
+                          Cause and Kind are deliberately NOT +kubebuilder:validation:Enum. An enum on
+                          a STATUS field turns every future violation kind into a rejected status
+                          write, which would wedge the run that discovered it — the failure mode would
+                          be a burn-in that cannot record why it failed. The vocabulary is documented
+                          in pkg/verdict and validated there, where getting it wrong costs a test
+                          rather than a run.
+                          ArtifactRef points at one piece of non-metric evidence a runner returned.
+
+                          It is a POINTER and not the payload; see TestResult.Artifacts for why.
+                        properties:
+                          configMap:
+                            description: |-
+                              ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                              entry within it. Both empty when Dropped is set.
+                            type: string
+                          digest:
+                            description: |-
+                              Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                              fetches it separately can verify it got what this verdict was about.
+                            type: string
+                          dropped:
+                            description: |-
+                              Dropped says why the evidence was not kept, and is empty when it was.
+                              An artifact is evidence ABOUT a verdict and never part of one, so a
+                              failure to store one is recorded here and changes no phase.
+                            type: string
+                          key:
+                            type: string
+                          mediaType:
+                            description: MediaType is what the payload IS, so a renderer
+                              need not sniff it.
+                            type: string
+                          name:
+                            description: Name is what the runner called it, e.g. "dcgmi.json",
+                              after sanitising.
+                            type: string
+                          sizeBytes:
+                            description: |-
+                              SizeBytes is the payload's TRUE size — including for a ref that was
+                              dropped for exceeding a cap, which is the case where it matters most,
+                              because "how much evidence did we lose" is the next question asked.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                        required:
+                        - name
+                        type: object
+                      type: array
+                    attempts:
+                      description: Attempts is the per-execution history, in order.
+                      items:
+                        description: |-
+                          TestAttempt is one execution of a test on a node — one pod, one exit code,
+                          one set of metrics.
+
+                          Attempts are recorded individually rather than collapsed into the final
+                          phase because the shape of the attempt history IS the hardware signal. A node
+                          that passed on the first try and a node that passed on the fourth try after
+                          three errors are both "Passed" at the test level and are very different
+                          parts. Keeping the history is also the only way to audit the retry rule:
+                          every retry's predecessor must be an Error, and that is checkable here.
+                        properties:
+                          attempt:
+                            description: |-
+                              Attempt is the 1-based index of this execution within the test's
+                              attempt sequence on this node.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          exitCode:
+                            description: |-
+                              ExitCode is the runner's raw exit code (0 pass, 1 fail, 2 skip, anything
+                              else Error). Recorded raw so an out-of-contract code stays visible as
+                              the contract violation it is instead of being flattened into Error.
+                            format: int32
+                            type: integer
+                          finishedAt:
+                            format: date-time
+                            type: string
+                          lastCheckpointAt:
+                            description: |-
+                              LastCheckpointAt is when this execution's in-progress metrics were last
+                              refreshed, if BurnInTestSpec.CheckpointIntervalSeconds is enabled. While
+                              the attempt is running, Metrics below are checkpoint evidence, not a
+                              judged result.
+                            format: date-time
+                            type: string
+                          message:
+                            description: |-
+                              Message is a human-readable outcome for this execution. The controller
+                              clamps it to this bound before writing, so the schema never refuses a
+                              status write over a long message.
+                            maxLength: 8192
+                            type: string
+                          metrics:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              Metrics are this execution's parsed metrics. Per-attempt rather than
+                              merged: merging would silently discard the run where the bandwidth
+                              dipped, which is the run that mattered.
+                            type: object
+                          node:
+                            description: |-
+                              Node is the node this execution ran on. For Pair and Group scope it is
+                              the rank-0 / initiating node; Nodes on the TestResult carries the full set.
+                            type: string
+                          phase:
+                            description: |-
+                              Phase is this execution's own outcome. It is not the test's outcome: a
+                              test with repeats is Passed only if EVERY attempt passed, and a test
+                              with retries is Passed if the LAST attempt passed after Errors.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          podName:
+                            description: |-
+                              PodName is the pod that carried this execution, so a stored result can
+                              still be traced back to logs and events.
+                            type: string
+                          startedAt:
+                            format: date-time
+                            type: string
+                          trigger:
+                            description: Trigger says why this execution happened.
+                            enum:
+                            - Initial
+                            - Repeat
+                            - ErrorRetry
+                            - Segment
+                            type: string
+                        required:
+                        - attempt
+                        - trigger
+                        type: object
+                      type: array
+                    cycle:
+                      description: |-
+                        Cycle is a node-cycle test's progress through its loop. The loop spans
+                        reboots of the node and so many reconciles; this is where it survives
+                        them. Nil for every other kind.
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the current cycle's action
+                            pod was seen running.
+                          format: date-time
+                          type: string
+                        attempt:
+                          description: |-
+                            Attempt is the attempt this progress belongs to. A retry after an Error
+                            starts the loop again from the baseline.
+                          format: int32
+                          type: integer
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the inventory the probe reported
+                            before the first cycle.
+                          type: object
+                        bootID:
+                          description: |-
+                            BootID is the node's boot ID when the current cycle's action was taken;
+                            the cycle has happened only once the node reports a different one.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycleFailures:
+                          description: CycleFailures counts completed cycles after
+                            which inventory was missing.
+                          format: int32
+                          type: integer
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose node returned
+                            and was re-probed.
+                          format: int32
+                          type: integer
+                        findings:
+                          description: Findings records what each failed cycle lost,
+                            newest last, bounded.
+                          items:
+                            type: string
+                          type: array
+                        readyMaxSeconds:
+                          description: ReadyMaxSeconds is the longest any cycle took
+                            to return Ready.
+                          format: int32
+                          type: integer
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                      required:
+                      - attempt
+                      - cycle
+                      - cycleFailures
+                      - cyclesCompleted
+                      - stage
+                      type: object
+                    errorRetries:
+                      description: |-
+                        ErrorRetries is how many attempts were spent recovering from Error. It
+                        is tracked separately from repeats so retries can never be mistaken for
+                        satisfying RepeatCount: an errored attempt performed no measurement and
+                        therefore owes its repeat again.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    kind:
+                      description: |
+                        Kind is the executed test's kind. It is empty on a SYNTHETIC result — one
+                        that is about the run rather than about any hardware (see IsSynthetic).
+                      type: string
+                    lastCheckpointAt:
+                      description: |-
+                        LastCheckpointAt is when the running attempt last refreshed Metrics.
+                        Non-nil with a nil FinishedAt means the numbers below are a mid-flight
+                        sample and no threshold has been applied to them yet.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        Message is a human-readable outcome (a failing threshold, the real error).
+                        The controller clamps it to this bound before writing, so the schema
+                        never refuses a status write over a long message.
+                      maxLength: 8192
+                      type: string
+                    metrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Metrics are the parsed numeric results the thresholds were evaluated
+                        against (e.g. busBandwidthGBs: "23.4", eccErrors: "0"). With repeats
+                        these are the metrics of the attempt that decided the verdict — the
+                        first failing attempt if the test failed, otherwise the last — so the
+                        numbers here always explain the phase beside them. Per-attempt numbers
+                        are in Attempts.
+                      type: object
+                    name:
+                      type: string
+                    nodes:
+                      items:
+                        type: string
+                      type: array
+                    notEvaluated:
+                      description: |-
+                        NotEvaluated are the thresholds that were neither satisfied nor violated,
+                        because they were never applied — a RequiredIfMeasurable gate on a metric
+                        the runner declared unmeasurable.
+
+                        It is recorded as DATA rather than left in Message because the distinction
+                        it carries is the one a consumer most needs and can least infer from
+                        prose: a gate that did not run is not a gate that passed. A Passed test
+                        whose ECC gate never applied must never be indistinguishable from one whose
+                        ECC gate applied and was satisfied.
+                      items:
+                        description: |-
+                          NotEvaluated is a threshold that was never applied.
+
+                          It mirrors pkg/verdict.NotEvaluated and pkg/contract.NotEvaluated. Three
+                          mirrors is unfortunate and deliberate: pkg/verdict must not import this
+                          package (it would be a cycle) and pkg/contract must stay free of Kubernetes
+                          types so a consumer can decode a verdict without client-go. The three are held
+                          in step by a test rather than by anyone remembering.
+                        properties:
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          reason:
+                            description: Reason is why it was not applied (see pkg/verdict.ReasonUnmeasurable).
+                            type: string
+                        required:
+                        - metric
+                        - reason
+                        type: object
+                      type: array
+                    phase:
+                      description: |-
+                        Phase is the test's verdict across all attempts. With repeats it is the
+                        AND of every attempt; with retries it is the outcome of the last attempt
+                        after the Errors that preceded it.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    repeatsCompleted:
+                      description: |-
+                        RepeatsCompleted is how many of those executions have passed so far.
+                        Passed requires RepeatsCompleted == RepeatsRequired; a test that stopped
+                        short is not passing, it is unfinished.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    repeatsRequired:
+                      description: |-
+                        RepeatsRequired is the resolved BurnInTestSpec.RepeatCount for this run:
+                        how many passing executions this test owes per node. Pinned onto the
+                        result so a verdict stays readable after the BurnInTest is edited.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    scope:
+                      description: |
+                        Scope is the topology the test ran at. It is absent on a synthetic result,
+                        which is about the run and not about a node, a link or a collective.
+                      enum:
+                      - Node
+                      - Pair
+                      - Group
+                      - Rack
+                      type: string
+                    segmentSeconds:
+                      description: |-
+                        SegmentSeconds is the length of one window, pinned from the plan alongside
+                        SegmentsRequired.
+
+                        Recorded because SegmentsCompleted is a count and a count is not a
+                        duration: "40 of 288" says how far a soak got only if the reader also knows
+                        how long a window is, and neither this status nor the delivery envelope
+                        carries the run's spec. Zero for an unsegmented test.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    segmentsCompleted:
+                      description: |-
+                        SegmentsCompleted is how many segments have finished CLEANLY and
+                        contributed to AggregatedMetrics.
+
+                        It does not advance for an errored segment, and that is the property the
+                        whole design rests on: an Error means the segment measured nothing, so it
+                        re-runs the SAME index and contributes nothing. A counter that advanced on
+                        an error would silently shorten the soak by every interruption it suffered
+                        — which is the failure this feature exists to prevent, reintroduced as
+                        bookkeeping.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    segmentsRequired:
+                      description: |-
+                        SegmentsRequired is how many pod executions this test's soak was divided
+                        into, resolved from BurnInTestSpec.Soak at run start and pinned here.
+                        Zero means the test is not segmented and ran as one pod, which is every
+                        test that does not set spec.soak.
+
+                        It is also the flag the reconciler branches on: a result with a positive
+                        SegmentsRequired renders its verdict over AggregatedMetrics rather than
+                        over any one attempt.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    startedAt:
+                      description: |-
+                        StartedAt is when the FIRST attempt began executing, and FinishedAt is
+                        when the LAST attempt ended, so the pair always spans the test's real
+                        occupancy of the hardware — including the time lost to errored attempts
+                        and the gaps between repeats. Anything narrower would under-report how
+                        long a node was actually held.
+
+                        StartedAt is set when execution actually begins, never at scheduling
+                        time: a pod that sat unschedulable for an hour did not test anything for
+                        that hour, and counting the wait as test time would make a stuck run
+                        look like a slow one.
+                      format: date-time
+                      type: string
+                    truncatedAttempts:
+                      description: |-
+                        TruncatedAttempts counts the passing segments dropped from Attempts to
+                        keep the status writable.
+
+                        A 72-hour soak at 15-minute segments is 288 attempt records, each with a
+                        metrics map, in a status that lives in etcd and is copied into a
+                        900 KiB-capped ConfigMap sink. Attempts keeps the first, every
+                        non-passing one, and the most recent passing ones; this says how many
+                        uneventful segments are not shown, so an elided history is visible as
+                        elided rather than as a soak that ran fewer segments than it did.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    unmeasurable:
+                      description: |-
+                        Unmeasurable are the metric names the runner POSITIVELY DECLARED it cannot
+                        measure on this hardware (the reserved `n/a` value).
+
+                        This is a claim about the PART, not about the run, and it is the only thing
+                        that lets a RequiredIfMeasurable gate be reported as not-evaluated rather
+                        than failing a healthy node. It must survive to a consumer intact:
+                        "this part has no ECC" and "this part reported zero ECC errors" are
+                        different statements about different hardware, and a consumer that cannot
+                        tell them apart will eventually treat one as the other.
+                      items:
+                        type: string
+                      type: array
+                    variantAxes:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        VariantAxes are the matrix labels this execution came from — {precision:
+                        fp4}, {class: soak} — or empty for a test with no variants.
+
+                        Echoed so a report can group a sweep's cells without parsing them back out
+                        of test names. Names are result identity and are stable, but they are
+                        STRINGS: recovering "which precision was this" by splitting on a hyphen
+                        works until a variant is called "fp8-dense", and then it works wrongly and
+                        silently.
+                      type: object
+                    violations:
+                      description: |-
+                        Violations lists EVERY threshold the deciding attempt did not satisfy, in
+                        spec order — the same attempt Metrics came from, so the two always explain
+                        the same execution. Empty unless Phase is Failed.
+
+                        Message names only the first, because that field is frozen; this is the
+                        complete picture. Read Cause before acting: a Failed test can mix a
+                        hardware shortfall with a broken threshold, and only the former is a
+                        reason to touch a node.
+                      items:
+                        properties:
+                          cause:
+                            description: |-
+                              Cause says who should act, and is the field to read first:
+
+                                Measurement — the hardware fell short. This one is about the part.
+                                Evidence    — the runner's report could not support a judgement
+                                              (metric missing, unparseable, non-finite, contradictory,
+                                              or declared unmeasurable under a gate that requires it).
+                                              The node is unjudged, not condemned.
+                                Authoring   — the threshold itself is broken. No hardware is implicated
+                                              and no node should be touched; the profile needs fixing.
+                            type: string
+                          index:
+                            description: |-
+                              Index is the threshold's position in the test's spec.thresholds, so a
+                              report can point at the offending entry rather than at the test.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          kind:
+                            description: |-
+                              Kind is the specific route, finer-grained than Cause (e.g. Unsatisfied,
+                              NotReported, ThresholdValueNonNumeric). See pkg/verdict.
+                            type: string
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          reason:
+                            description: |-
+                              Reason is the full sentence explaining this violation. For the first
+                              violation it is exactly the leading text of Message.
+                            type: string
+                        required:
+                        - cause
+                        - index
+                        - kind
+                        - metric
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  - name
+                  - phase
+                  type: object
+                type: array
+              resultsElided:
+                description: |-
+                  ResultsElided counts settled executions left out of Results to keep this
+                  status writable. Their phases are in Settled and their detail is in the
+                  run's BurnInResult objects.
+                format: int32
+                minimum: 0
+                type: integer
+              settled:
+                description: |-
+                  Settled is the durable record of every settled execution's phase, one
+                  entry per planned test that has any, in plan order. It is what the
+                  verdict is decided from when Results has been bounded, so it is never
+                  truncated.
+
+                  Phases holds one character per execution unit, in the pinned plan's
+                  unit order — the plan's target order at Node scope, a single character
+                  at Pair and Group scope: P Passed, F Failed, E Error, S Skipped,
+                  C Cancelled, and "." for an execution that has not settled.
+                items:
+                  description: SettledTest is one planned test's line in BurnInRunStatus.Settled.
+                  properties:
+                    phases:
+                      description: |-
+                        Phases is one character per execution unit of the test, in plan order.
+                        See BurnInRunStatus.Settled for the alphabet.
+                      type: string
+                    test:
+                      description: Test is the planned test's name.
+                      minLength: 1
+                      type: string
+                  required:
+                  - phases
+                  - test
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - test
+                x-kubernetes-list-type: map
+              sinkStatus:
+                additionalProperties:
+                  type: string
+                description: SinkStatus records the last export attempt per sink.
+                type: object
+              skipped:
+                description: |-
+                  Skipped counts tests that do not apply to this hardware (runner exit 2).
+                  Also never folded into Failed — a node that cannot run a test has not
+                  failed it.
+                format: int32
+                type: integer
+              startedAt:
+                format: date-time
+                type: string
+              topologyVerdicts:
+                description: |-
+                  TopologyVerdicts rolls the same Rack-scope trays up by scale-up domain,
+                  fabric rail and power feed: one verdict per (test, kind, name), over
+                  the targeted trays that node labels and annotations place there.
+                  Absent when no target names any of them.
+                items:
+                  description: |-
+                    TopologyVerdict is one Rack-scope test's verdict over the targeted trays
+                    in one scale-up domain, on one fabric rail or behind one power feed.
+
+                    It is the rack verdict's rule applied to a different grouping, and like it,
+                    it is derived from the trays' results and decides nothing on its own:
+                    Passed only if every tray in it passed, Failed if any failed, otherwise
+                    unjudged. A tray on two rails or two feeds counts in each. A tray with no
+                    domain label, rail or feed is simply in no verdict of that kind; its rack
+                    verdict still covers it. Membership is pinned when the run starts.
+                  properties:
+                    kind:
+                      description: Kind is what the trays are grouped by.
+                      enum:
+                      - ScaleUpDomain
+                      - FabricRail
+                      - PowerFeed
+                      type: string
+                    message:
+                      description: Message says how many trays passed and names each
+                        dissenting tray.
+                      type: string
+                    name:
+                      description: |-
+                        Name is the domain, rail or feed, as the node's label or annotation
+                        spells it.
+                      type: string
+                    phase:
+                      description: Phase follows the same rule as RackVerdict.Phase.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    test:
+                      description: Test is the planned test's name (with any variant
+                        suffix).
+                      type: string
+                    trays:
+                      description: Trays is every targeted tray in the group, in target
+                        order.
+                      items:
+                        description: RackTray is one tray's part in a RackVerdict.
+                        properties:
+                          node:
+                            description: Node is the node the tray is.
+                            type: string
+                          phase:
+                            description: Phase is the tray's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          tray:
+                            description: Tray is the node's burnin.glimmer.ai/tray
+                              label, if it has one.
+                            type: string
+                        required:
+                        - node
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  - name
+                  - phase
+                  - test
+                  - trays
+                  type: object
+                type: array
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: spec.profileRef and spec.target are immutable once the run has
+            started
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.startedAt) || (self.spec.profileRef
+            == oldSelf.spec.profileRef && self.spec.target == oldSelf.spec.target)'
+        - message: spec.baseline and spec.force are immutable once the run has started
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.startedAt) || ((has(self.spec.baseline)
+            && self.spec.baseline) == (has(oldSelf.spec.baseline) && oldSelf.spec.baseline)
+            && (has(self.spec.force) && self.spec.force) == (has(oldSelf.spec.force)
+            && oldSelf.spec.force))'
+    served: true
+    storage: false
     subresources:
       status: {}

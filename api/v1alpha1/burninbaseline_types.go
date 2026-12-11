@@ -42,6 +42,7 @@ type BurnInBaselineSpec struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:resource:shortName=bib,categories=burnin
 // +kubebuilder:printcolumn:name="Key",type=string,JSONPath=`.spec.key`
 // +kubebuilder:printcolumn:name="Revision",type=integer,JSONPath=`.spec.revision`

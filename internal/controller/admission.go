@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -37,12 +41,21 @@ import (
 // that were competing for one machine. The operator reported Error, correctly,
 // and an operator reading it had no way to tell that the cause was another run.
 //
-// REFUSE, DO NOT QUEUE. A burn-in is scheduled maintenance against hardware
-// somebody is waiting on, and a run that silently waits behind another has an
-// unpredictable duration and an unpredictable end time — which is precisely
-// what a maintenance window cannot tolerate. A refusal is immediate, terminal
-// and legible, and re-running is one `kubectl create` away. If queueing is ever
-// wanted it belongs behind an explicit policy field, never as the default.
+// REFUSE BY DEFAULT; QUEUE ONLY WHEN ASKED. A burn-in is scheduled maintenance
+// against hardware somebody is waiting on, and a run that silently waits behind
+// another has an unpredictable duration and an unpredictable end time — which
+// is precisely what a maintenance window cannot tolerate. A refusal is
+// immediate, terminal and legible, and re-running is one `kubectl create` away.
+//
+// Queueing is that explicit policy field: spec.admission Queue. A queued run is
+// NOT silent — it stays Pending with Admitted=False (reason Queued) naming the
+// run in its way, and status.queuePosition saying how many are ahead — and it
+// is bounded by spec.startingDeadlineSeconds. The queue is not a data
+// structure anybody maintains: it is admissionOrder applied to the runs that
+// contend for a node, which is already first-come first-served, so a queued
+// run waits behind every older run on any of its nodes and ahead of every
+// younger one, and a run on disjoint nodes never waits at all. That also means
+// a queue survives a manager restart with nothing to recover.
 
 // admissionOrder decides which of two runs contending for the same node wins.
 //
@@ -121,47 +134,149 @@ func (c *conflict) String() string {
 // answer costs the fleet something it cannot get back — here, two full-power
 // soaks on one machine.
 //
+// At fleet scale that list is every run in the cluster on every admission, and
+// --admission-index (on by default) replaces it with findConflictIndexed below, which keeps the
+// rule — nothing is decided on a cached run — while reading only candidates.
+//
 // Runs are listed across ALL namespaces because Nodes are cluster-scoped. Two
 // runs in different namespaces contend for the same hardware just as thoroughly
 // as two in one, and a per-namespace guard would be a guard with a hole in it
 // that nothing in the cluster announces.
+//
+// ahead counts every such run, which is the run's position in the queue for its
+// nodes when it is queued.
 func (r *BurnInRunReconciler) findConflict(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
 	targets []string,
-) (*conflict, error) {
+) (found *conflict, ahead int, err error) {
 	wanted := make(map[string]bool, len(targets))
 	for _, n := range targets {
 		wanted[n] = true
 	}
 
-	var runs burninv1alpha1.BurnInRunList
-	if err := r.uncached().List(ctx, &runs); err != nil {
-		return nil, fmt.Errorf("list runs for admission: %w", err)
+	if r.AdmissionIndex {
+		return r.findConflictIndexed(ctx, run, wanted)
 	}
 
-	var found *conflict
+	var runs burninv1alpha1.BurnInRunList
+	if err := r.uncached().List(ctx, &runs); err != nil {
+		return nil, 0, fmt.Errorf("list runs for admission: %w", err)
+	}
+
 	for i := range runs.Items {
-		other := &runs.Items[i]
-		if other.UID == run.UID {
-			continue
-		}
-		if !runHolds(other) || !admissionOrder(other, run) {
-			continue
-		}
-		overlap := r.overlappingTargets(ctx, other, wanted)
-		if len(overlap) == 0 {
-			continue
-		}
-		// Report the run that would win against every other contender, not
-		// merely the first one the list happened to yield: the message names a
-		// run for a human to go and look at, and naming a different one on each
-		// pass would be worse than naming none.
-		if found == nil || admissionOrder(other, found.run) {
-			found = &conflict{run: other, nodes: overlap}
+		var counted bool
+		found, counted = r.considerForConflict(ctx, run, &runs.Items[i], wanted, found)
+		if counted {
+			ahead++
 		}
 	}
-	return found, nil
+	return found, ahead, nil
+}
+
+// considerForConflict folds one other run into the conflict found so far, and
+// reports whether that run is ahead of this one on an overlapping node (which
+// counts towards the queue position).
+func (r *BurnInRunReconciler) considerForConflict(
+	ctx context.Context,
+	run, other *burninv1alpha1.BurnInRun,
+	wanted map[string]bool,
+	found *conflict,
+) (*conflict, bool) {
+	if other.UID == run.UID {
+		return found, false
+	}
+	if !runHolds(other) || !admissionOrder(other, run) {
+		return found, false
+	}
+	overlap := r.overlappingTargets(ctx, other, wanted)
+	if len(overlap) == 0 {
+		return found, false
+	}
+	// Report the run that would win against every other contender, not
+	// merely the first one the list happened to yield: the message names a
+	// run for a human to go and look at, and naming a different one on each
+	// pass would be worse than naming none.
+	if found == nil || admissionOrder(other, found.run) {
+		return &conflict{run: other, nodes: overlap}, true
+	}
+	return found, true
+}
+
+// findConflictIndexed is findConflict at fleet scale (--admission-index).
+//
+// The uncached list above costs every run in the cluster, with its status and
+// its pinned plan, on every admission. This path asks the cache's
+// indexRunHeldNode index which runs could be holding any wanted node — plus
+// every run not yet pinned — and then RE-READS EACH OF THOSE FROM THE APISERVER
+// before deciding anything, so no decision is taken on a cached status.
+//
+// What the cache can still miss is a run it has not observed at all, and that
+// is the reason the uncached list was written. It is bounded here by how a
+// single manager's informer works rather than by luck:
+//
+//   - every run created BEFORE this one is in the cache, because this reconcile
+//     was itself triggered by the same informer delivering this run, and an
+//     informer delivers one resource's watch events in resourceVersion order;
+//   - a run created AFTER this one that has already started was reconciled by
+//     this same manager (or by a predecessor, whose successor's cache syncs
+//     before any reconcile), so it is in the cache too;
+//   - what remains is a later run that has not started, and it loses admission
+//     order to this one unless it was created in the same second with a
+//     smaller UID. That window is the one the uncached list also has — between
+//     this run's list and its own status write — and the later run closes it
+//     the same way: when it reconciles, it finds this run in the index and
+//     reads it fresh.
+//
+// The manager enables it by default; --admission-index=false restores the
+// uncached list. See issue #636.
+func (r *BurnInRunReconciler) findConflictIndexed(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	wanted map[string]bool,
+) (found *conflict, ahead int, err error) {
+	keys := make([]string, 0, len(wanted)+1)
+	for n := range wanted {
+		keys = append(keys, n)
+	}
+	sort.Strings(keys)
+	keys = append(keys, unpinnedRunKey)
+
+	candidates := map[types.NamespacedName]bool{}
+	for _, key := range keys {
+		var runs burninv1alpha1.BurnInRunList
+		if err := r.List(ctx, &runs, client.MatchingFields{indexRunHeldNode: key}); err != nil {
+			return nil, 0, fmt.Errorf("list runs holding %s for admission: %w", key, err)
+		}
+		for i := range runs.Items {
+			if runs.Items[i].UID == run.UID {
+				continue
+			}
+			candidates[client.ObjectKeyFromObject(&runs.Items[i])] = true
+		}
+	}
+
+	names := make([]types.NamespacedName, 0, len(candidates))
+	for k := range candidates {
+		names = append(names, k)
+	}
+	sort.Slice(names, func(i, j int) bool { return names[i].String() < names[j].String() })
+
+	for _, key := range names {
+		var other burninv1alpha1.BurnInRun
+		if err := r.uncached().Get(ctx, key, &other); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, 0, fmt.Errorf("read run %s for admission: %w", key, err)
+		}
+		var counted bool
+		found, counted = r.considerForConflict(ctx, run, &other, wanted, found)
+		if counted {
+			ahead++
+		}
+	}
+	return found, ahead, nil
 }
 
 // overlappingTargets is which of `wanted` another run is targeting.
@@ -187,7 +302,7 @@ func (r *BurnInRunReconciler) overlappingTargets(
 	if p, pinned, err := loadPlan(other); err == nil && pinned {
 		targets = p.Targets
 	} else {
-		resolved, resolveErr := r.resolveTargets(ctx, other.Spec.Target)
+		resolved, resolveErr := r.resolveTargets(ctx, other)
 		if resolveErr != nil {
 			return nil
 		}
@@ -218,13 +333,14 @@ func (r *BurnInRunReconciler) admit(
 	targets []string,
 	sinks []string,
 ) (bool, ctrl.Result, error) {
-	found, err := r.findConflict(ctx, run, targets)
+	found, ahead, err := r.findConflict(ctx, run, targets)
 	if err != nil {
 		// An admission check that could not be performed is not an admission.
 		// Retrying costs a reconcile; guessing costs a node.
 		return false, ctrl.Result{}, err
 	}
 	if found == nil {
+		run.Status.QueuePosition = 0
 		r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunAdmitted,
 			"no other active run holds these targets")
 		return true, ctrl.Result{}, nil
@@ -236,10 +352,15 @@ func (r *BurnInRunReconciler) admit(
 		// months later the only thing that will still say so is this condition.
 		log.FromContext(ctx).Info("spec.force admitted a run onto nodes another run is already testing",
 			"conflictingRun", found.run.Namespace+"/"+found.run.Name, "nodes", found.nodes)
+		run.Status.QueuePosition = 0
 		r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunForced,
 			fmt.Sprintf("spec.force admitted this run while %s — results measured under "+
 				"contention are not comparable to results measured alone", found))
 		return true, ctrl.Result{}, nil
+	}
+
+	if queued(run) {
+		return r.wait(ctx, run, sinks, found, ahead)
 	}
 
 	message := fmt.Sprintf(
@@ -289,6 +410,83 @@ func (r *BurnInRunReconciler) setAdmitted(run *burninv1alpha1.BurnInRun, status 
 		ObservedGeneration: run.Generation,
 		LastTransitionTime: metav1.NewTime(r.now()),
 	})
+}
+
+// queuePollInterval is how often a queued run asks again. The run it waits on
+// finishing raises no event on THIS run, so the backstop poll is the only
+// thing that moves the queue; it is short because the wait it adds is idle
+// hardware that is already free.
+const queuePollInterval = 15 * time.Second
+
+// wait keeps a queued run Pending, saying who it is waiting behind, or refuses
+// it once it has waited past its starting deadline.
+//
+// It writes status only when what it says has changed, so a run queued for a
+// day behind a long soak is not a status write every fifteen seconds.
+func (r *BurnInRunReconciler) wait(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	sinks []string,
+	found *conflict,
+	ahead int,
+) (bool, ctrl.Result, error) {
+	// A queued run holds nothing, so cancelling it is immediate and has
+	// nothing to clean up — and it must be possible, or the only way out of a
+	// queue would be deleting the evidence that the run was ever asked for.
+	if cancelRequested(run) {
+		run.Status.QueuePosition = 0
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonQueued,
+			fmt.Sprintf("cancelled while queued behind %s; no hardware was tested", found))
+		res, err := r.terminate(ctx, run, sinks, burninv1alpha1.RunCancelled)
+		return false, res, err
+	}
+
+	if d := run.Spec.StartingDeadlineSeconds; d != nil && *d > 0 {
+		waited := r.now().Sub(run.CreationTimestamp.Time)
+		if waited >= time.Duration(*d)*time.Second {
+			message := fmt.Sprintf(
+				"refused: queued for %s behind BurnInRun %s/%s (holding %s), past startingDeadlineSeconds %d. "+
+					"No hardware was tested here.",
+				waited.Round(time.Second), found.run.Namespace, found.run.Name, strings.Join(found.nodes, ", "), *d)
+			run.Status.QueuePosition = 0
+			r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonStartingDeadlineExceeded, message)
+			res, err := r.refuse(ctx, run, sinks, message)
+			return false, res, err
+		}
+	}
+
+	message := fmt.Sprintf(
+		"queued: position %d — %d active run(s) ahead on these targets, the first of them %s. "+
+			"Admitted first-come first-served as they finish", ahead, ahead, found)
+	prev := apimeta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted)
+	unchanged := run.Status.QueuePosition == int32(ahead) &&
+		run.Status.Phase == burninv1alpha1.RunPending &&
+		prev != nil && prev.Reason == burninv1alpha1.ReasonQueued &&
+		prev.Message == clampConditionMessage(message)
+	if !unchanged {
+		log.FromContext(ctx).Info("run queued behind another run holding its targets",
+			"run", run.Name, "position", ahead, "blockingRun", found.run.Namespace+"/"+found.run.Name, "nodes", found.nodes)
+		run.Status.Phase = burninv1alpha1.RunPending
+		run.Status.QueuePosition = int32(ahead)
+		run.Status.ObservedGeneration = run.Generation
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonQueued, message)
+		if err := r.Status().Update(ctx, run); err != nil {
+			return false, ctrl.Result{}, err
+		}
+	}
+
+	wake := queuePollInterval
+	if d := run.Spec.StartingDeadlineSeconds; d != nil && *d > 0 {
+		if left := run.CreationTimestamp.Add(time.Duration(*d) * time.Second).Sub(r.now()); left > 0 && left < wake {
+			wake = left
+		}
+	}
+	return false, ctrl.Result{RequeueAfter: wake}, nil
+}
+
+// queued resolves spec.admission.
+func queued(run *burninv1alpha1.BurnInRun) bool {
+	return run.Spec.Admission == burninv1alpha1.AdmissionQueue
 }
 
 // forced resolves spec.force.

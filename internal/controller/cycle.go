@@ -205,12 +205,12 @@ func (r *BurnInRunReconciler) advanceCycle(
 	node string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	if t.Spec.Cycle.Method == burninv1alpha1.CycleMethodLinkFlap {
-		return r.advanceLinkFlap(ctx, run, p, index, t, node, launch, busy, capNodes)
+		return r.advanceLinkFlap(ctx, run, p, index, t, node, launch, busy, w)
 	}
-	return r.advanceCycleLoop(ctx, run, p, index, t, node, launch, busy, capNodes)
+	return r.advanceCycleLoop(ctx, run, p, index, t, node, launch, busy, w)
 }
 
 // advanceLinkFlap gates, then runs the flap loop as one ordinary execution.
@@ -223,7 +223,7 @@ func (r *BurnInRunReconciler) advanceLinkFlap(
 	node string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	res := resultFor(run, t.Name, node)
 	if res != nil && res.Phase.IsTerminal() {
@@ -234,7 +234,7 @@ func (r *BurnInRunReconciler) advanceLinkFlap(
 	err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: podName(run, index, node, attempt)}, &existing)
 	switch {
 	case apierrors.IsNotFound(err):
-		if !launch || (!busy[node] && len(busy) >= capNodes) {
+		if !launch || (!w.admits(busy, []string{node})) {
 			return advancePending, advanceEffect{}, nil
 		}
 		// Hold the node first, so the gate below sees the cordon this run
@@ -252,14 +252,14 @@ func (r *BurnInRunReconciler) advanceLinkFlap(
 				runner.Result{Verdict: runner.VerdictError, ExitCode: 3, Message: refusal})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
 		}
-		state, effect, err := r.advance(ctx, run, p, index, linkFlapExecution(t, nodeAddresses(n)), node, launch, busy, capNodes)
+		state, effect, err := r.advance(ctx, run, p, index, linkFlapExecution(t, nodeAddresses(n)), node, launch, busy, w)
 		effect.dirty = effect.dirty || cordoned
 		return state, effect, err
 	case err != nil:
 		return advancePending, advanceEffect{}, err
 	}
 	// In flight or finished: the pod already carries what it was given.
-	return r.advance(ctx, run, p, index, linkFlapExecution(t, nil), node, launch, busy, capNodes)
+	return r.advance(ctx, run, p, index, linkFlapExecution(t, nil), node, launch, busy, w)
 }
 
 // linkFlapExecution is the planned test as its one pod needs it: on the host
@@ -346,7 +346,7 @@ func (r *BurnInRunReconciler) advanceCycleLoop(
 	node string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 	nodes := []string{node}
@@ -418,7 +418,7 @@ func (r *BurnInRunReconciler) advanceCycleLoop(
 			if prog.Stage == burninv1alpha1.CycleStageBaseline {
 				// The first pod of the loop: the interlock and the cordon,
 				// exactly as advance takes them for any other test.
-				if !busy[node] && len(busy) >= capNodes {
+				if !w.admits(busy, []string{node}) {
 					return advancePending, none, nil
 				}
 				var err error
@@ -648,15 +648,6 @@ func (r *BurnInRunReconciler) createCyclePod(ctx context.Context, run *burninv1a
 		return err
 	}
 	return nil
-}
-
-func nodeReady(n *corev1.Node) bool {
-	for _, c := range n.Status.Conditions {
-		if c.Type == corev1.NodeReady {
-			return c.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }
 
 // cycleMetrics are the loop's metrics, written by the operator because the

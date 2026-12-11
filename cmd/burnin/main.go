@@ -58,6 +58,7 @@ COMMANDS
   integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic, Kubernetes or Metal3
   gate       answer pass, fail or unknown for a hardware serial, from history
   history    keep envelopes in a local store; trends and a fleet dashboard
+  release    return a node a failed run held out of service
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -105,6 +106,8 @@ func main() {
 		err = runGate(os.Args[2:])
 	case "history":
 		err = runHistory(os.Args[2:])
+	case "release":
+		err = runRelease(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

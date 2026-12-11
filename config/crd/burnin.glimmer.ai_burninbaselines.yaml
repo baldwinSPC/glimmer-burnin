@@ -97,3 +97,82 @@ spec:
     served: true
     storage: true
     subresources: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.key
+      name: Key
+      type: string
+    - jsonPath: .spec.revision
+      name: Revision
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInBaseline is what one hardware model normally measures, built from
+          sealed results with provenance (#699). A threshold reads it through
+          fromBaseline when a run's plan is pinned; it is never read again by that run.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BurnInBaselineSpec holds one revision of one per-model library entry
+              (pkg/modelbaseline, #699) exactly as `burnin library build` wrote it.
+
+              The entry is carried as its file's BYTES, not re-expressed as CRD fields: a
+              CRD carries no float, so a structured copy would hold every number as a
+              string and the round trip would be one more place two copies could disagree.
+              The digest is over those bytes. Key, Revision and InputDigest repeat what the
+              entry says so `kubectl get` can show them; the operator refuses an object
+              where they disagree with the entry, or where the digest does not match.
+            properties:
+              contentDigest:
+                description: ContentDigest is the SHA-256 of Entry's bytes.
+                pattern: ^[0-9a-f]{64}$
+                type: string
+              entry:
+                description: Entry is the library file, verbatim (JSON).
+                minLength: 2
+                type: string
+              inputDigest:
+                description: InputDigest is the entry's digest over its source envelopes.
+                pattern: ^[0-9a-f]{64}$
+                type: string
+              key:
+                description: Key is the entry's signature key.
+                minLength: 1
+                type: string
+              revision:
+                description: Revision is the entry's revision in its library.
+                format: int32
+                minimum: 1
+                type: integer
+            required:
+            - contentDigest
+            - entry
+            - inputDigest
+            - key
+            - revision
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources: {}

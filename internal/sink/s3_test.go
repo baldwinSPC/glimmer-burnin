@@ -180,20 +180,20 @@ func TestBuildS3RequiresTheCredentialLabel(t *testing.T) {
 		"unlabelled":  nil,
 		"wrong value": {SinkCredentialLabel: "false"},
 	} {
-		_, err := Build(context.Background(), mk(labels, data), sink, time.Second)
+		_, err := Build(context.Background(), mk(labels, data), sink, time.Second, TransportPolicy{})
 		if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), SinkCredentialLabel) {
 			t.Errorf("%s: want a permanent error naming the label, got %v", name, err)
 		}
 	}
 
-	d, err := Build(context.Background(), mk(map[string]string{SinkCredentialLabel: "true"}, data), sink, time.Second)
+	d, err := Build(context.Background(), mk(map[string]string{SinkCredentialLabel: "true"}, data), sink, time.Second, TransportPolicy{})
 	if err != nil || !strings.HasPrefix(d.Describe(), "s3 ") {
 		t.Fatalf("labelled secret: %v", err)
 	}
 	if strings.Contains(d.Describe(), "SK") {
 		t.Error("Describe leaks the secret")
 	}
-	if _, err := Build(context.Background(), mk(map[string]string{SinkCredentialLabel: "true"}, nil), sink, time.Second); err == nil || !IsPermanent(err) {
+	if _, err := Build(context.Background(), mk(map[string]string{SinkCredentialLabel: "true"}, nil), sink, time.Second, TransportPolicy{}); err == nil || !IsPermanent(err) {
 		t.Errorf("missing keys must be permanent, got %v", err)
 	}
 }

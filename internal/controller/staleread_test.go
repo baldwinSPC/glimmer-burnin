@@ -2,12 +2,14 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -376,22 +378,25 @@ type staticError struct{ msg string }
 
 func (e *staticError) Error() string { return e.msg }
 
-// A run must not kill a pod that is still working on the strength of a verdict
-// it has not managed to write down. Issue #84, symptom 2.
+// A run whose terminal status write fails must still give the hardware back,
+// and must never read its own kill as evidence. Issues #84 and #631 together.
 //
-// The reported sequence: the run reached a terminal phase with an execution
-// still in flight, terminate() killed that pod, and then the status write lost
-// the resourceVersion race — the conflict that appears in the report next to
-// the kills. The reconcile returned an error, the terminal status went with it,
-// and the run went back to believing it was Running with an open execution. Its
-// next pass found the pod IT had just killed, harvested the SIGKILL, and
-// recorded `Error: runner terminated abnormally (exit 137)` against the node.
-// A healthy Spark condemned for the operator's own act, 30 s into a 100 s soak.
+// #84, the reported sequence: the run reached a terminal phase with an
+// execution still in flight, terminate() killed that pod, and then the status
+// write lost the resourceVersion race. The run went back to believing it was
+// Running with an open execution, found the pod IT had just killed, harvested
+// the SIGKILL, and recorded `Error: runner terminated abnormally (exit 137)`
+// against a healthy node.
 //
-// The invariant, stated so it is not weakened later: NOTHING IRREVERSIBLE
-// HAPPENS TO THE HARDWARE BEFORE THE VERDICT THAT JUSTIFIES IT IS DURABLE. A
-// lost write must cost a wasted pass, never an execution.
-func TestRun_ATerminalRunDoesNotKillPodsBeforeItsVerdictIsDurable(t *testing.T) {
+// The first fix was to write status before killing anything — which is #631: a
+// status write that KEEPS failing then returned before the pods or the cordons
+// were touched, and the run held its nodes until somebody deleted it.
+//
+// The invariant now: NOTHING IS READ AS EVIDENCE AFTER THE RUN HAS DECIDED TO
+// STOP. The decision is a durable annotation written before the kill, and a run
+// carrying it never executes again, so the kill can come before the status
+// write without a lost write turning into a verdict.
+func TestRun_ATerminalRunThatCannotWriteItsVerdictStillStopsAndNeverHarvestsItsOwnKill(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"), gb10Node("spark-b"),
 		smokeTest("fp4"),
@@ -411,6 +416,7 @@ func TestRun_ATerminalRunDoesNotKillPodsBeforeItsVerdictIsDurable(t *testing.T) 
 	}
 	h.startPod(pods["spark-a"])
 	h.startPod(pods["spark-b"])
+	h.reconcile("run1") // open spark-b's attempt, as a running soak would have
 	h.finishPod(pods["spark-a"], 1, "FP4_GEMM_FAIL\n", "Error")
 
 	// Drive up to and through the pass that trips failFast. That pass's terminal
@@ -426,24 +432,42 @@ func TestRun_ATerminalRunDoesNotKillPodsBeforeItsVerdictIsDurable(t *testing.T) 
 		t.Fatalf("the test never exercised the conflict it exists to exercise (error was %v)", err)
 	}
 
-	live := map[string]bool{}
-	for _, pod := range h.livePods("run1") {
-		live[pod.Labels[labelNode]] = true
+	// #631: the write failed, and the load is off and the nodes are back anyway.
+	if live := h.livePods("run1"); len(live) != 0 {
+		t.Errorf("%d pod(s) still burning after the run decided to stop — a status write that keeps "+
+			"failing would hold them until the run is deleted", len(live))
 	}
-	if !live["spark-b"] {
-		t.Fatal("spark-b's pod was killed although the verdict that justified killing it was never " +
-			"written — the run will come back believing it is still Running and harvest its own SIGKILL " +
-			"as a hardware Error against a healthy node")
+	if held := h.cordonedNodes(); len(held) != 0 {
+		t.Errorf("nodes %v still cordoned after the run decided to stop", held)
+	}
+	run := h.run("run1")
+	if isTerminal(run.Status.Phase) {
+		t.Fatalf("phase %q is durable, so the injected failure did not land where this test needs it", run.Status.Phase)
+	}
+	if run.Annotations[terminatingAnnotation] != string(burninv1alpha1.RunFailed) {
+		t.Fatalf("terminating annotation = %q, want Failed: the decision must be durable before anything is killed",
+			run.Annotations[terminatingAnnotation])
 	}
 
-	// And the run converges once the write lands: the verdict is recorded, and
-	// only then is the in-flight pod stopped.
+	// #84: the run converges once the write lands, and spark-b — killed by the
+	// operator — carries no verdict and no exit code read back from its own kill.
 	h.reconcileUntilSettled("run1")
-	if phase := h.run("run1").Status.Phase; phase != burninv1alpha1.RunFailed {
-		t.Errorf("phase = %q, want Failed", phase)
+	run = h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Errorf("phase = %q, want Failed", run.Status.Phase)
 	}
-	for _, pod := range h.livePods("run1") {
-		t.Errorf("pod %s is still burning a node behind a terminal run", pod.Name)
+	res := resultFor(run, "fp4", "spark-b")
+	if res == nil {
+		t.Fatal("no result for spark-b")
+	}
+	for _, a := range res.Attempts {
+		if a.ExitCode != nil || strings.Contains(a.Message, "PodVanished") || strings.Contains(a.Message, "PodInterrupted") {
+			t.Errorf("spark-b attempt %d recorded %q (exit %v) — the operator's own kill read back as evidence",
+				a.Attempt, a.Message, a.ExitCode)
+		}
+	}
+	if _, left := run.Annotations[terminatingAnnotation]; left {
+		t.Error("the terminating annotation outlived the durable verdict")
 	}
 	h.assertNoStrandedCordons()
 }
@@ -580,4 +604,82 @@ func TestRun_CordonsANodeTheInformerHasNotSeen(t *testing.T) {
 	}
 
 	sc.thaw()
+}
+
+// The same contract on the path where a re-execution WOULD harvest something.
+//
+// failFast and the deadline both reach terminate without sweeping the plan, so
+// on those paths a lost terminal write cannot read the killed pod back however
+// the run is routed. An immediate cancel sweeps first — it harvests whatever has
+// already finished before it stops anything — so without the terminating mark
+// the next pass would find the pod this run just killed, call it vanished, and
+// settle the execution as an Error about the node instead of as Cancelled.
+func TestRun_AnImmediateCancelThatCannotWriteItsVerdictNeverHarvestsItsOwnKill(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("fp4"),
+		profile("acceptance", nil, false, testRef("fp4")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	blocker := &conflictOnTerminalStatus{Client: h.c, armed: true}
+	h.r.Client = blocker
+	stuck := map[string]bool{}
+	raised := false
+	h.r.SetStuck = func(_, name string, s bool) {
+		stuck[name] = s
+		raised = raised || s
+	}
+
+	events := record.NewFakeRecorder(16)
+	h.r.Recorder = events
+
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.startPod(h.pods("run1")["spark-a"])
+	h.reconcile("run1") // the attempt is open: this run has seen its pod start
+
+	run := h.run("run1")
+	run.Spec.Cancel = boolp(true)
+	run.Spec.CancelPolicy = burninv1alpha1.CancelImmediate
+	run.Spec.CancelReason = "facility power event"
+	if err := h.c.Update(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.r.Reconcile(context.Background(), reqFor("run1")); err == nil || !blocker.fired {
+		t.Fatalf("the terminal write was not refused (err %v, fired %v), so this proves nothing", err, blocker.fired)
+	}
+	if n := len(h.livePods("run1")); n != 0 {
+		t.Errorf("%d pod(s) still burning after an immediate cancel whose status write failed (#631)", n)
+	}
+
+	if !stuck["run1"] {
+		t.Error("burnin_run_stuck was not raised while the terminal status could not be written")
+	}
+	select {
+	case ev := <-events.Events:
+		if !strings.HasPrefix(ev, "Warning StatusWriteFailing") {
+			t.Errorf("event = %q, want a Warning StatusWriteFailing", ev)
+		}
+	default:
+		t.Error("no StatusWriteFailing Event: an operator reading the run's events cannot see it is stuck")
+	}
+
+	h.reconcileUntilSettled("run1")
+	got := h.run("run1")
+	if got.Status.Phase != burninv1alpha1.RunCancelled {
+		t.Fatalf("phase = %q, want Cancelled", got.Status.Phase)
+	}
+	if !raised || stuck["run1"] {
+		t.Error("burnin_run_stuck was not cleared once the terminal status landed")
+	}
+	res := resultFor(got, "fp4", "spark-a")
+	if res == nil || res.Phase != burninv1alpha1.RunCancelled {
+		t.Fatalf("result = %+v, want Cancelled: the operator stopped this execution, the hardware did not", res)
+	}
+	for _, a := range res.Attempts {
+		if strings.Contains(a.Message, "PodVanished") || a.ExitCode != nil {
+			t.Errorf("attempt %d recorded %q — the run read its own kill back as evidence (#84)", a.Attempt, a.Message)
+		}
+	}
+	h.assertNoStrandedCordons()
 }

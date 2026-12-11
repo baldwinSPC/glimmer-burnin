@@ -269,6 +269,10 @@ type driver struct {
 	onPodDelete func(pod *corev1.Pod)
 	seen        map[string]*corev1.Pod
 	now         time.Time
+	// kube is the apiserver the driver plays kubelet against and reads the
+	// run back from. It is the suite's admin client except in the CRD upgrade
+	// test, which runs against a control plane of its own.
+	kube client.Client
 }
 
 func newDriver(t *testing.T, ns string) *driver {
@@ -279,7 +283,18 @@ func newDriver(t *testing.T, ns string) *driver {
 		started: map[string]bool{},
 		seen:    map[string]*corev1.Pod{},
 		now:     time.Now(),
+		kube:    admin,
 	}
+}
+
+// getRun reads the run back from the driver's apiserver.
+func (d *driver) getRun(name string) *burninv1alpha1.BurnInRun {
+	d.t.Helper()
+	var run burninv1alpha1.BurnInRun
+	if err := d.kube.Get(context.Background(), types.NamespacedName{Namespace: d.ns, Name: name}, &run); err != nil {
+		d.t.Fatalf("get run %s/%s: %v", d.ns, name, err)
+	}
+	return &run
 }
 
 func (d *driver) script(testName string, s script) *driver {
@@ -339,7 +354,7 @@ func (d *driver) reconcile(name string) (ctrl.Result, error) {
 func (d *driver) pods(runName string) []corev1.Pod {
 	d.t.Helper()
 	var list corev1.PodList
-	if err := admin.List(context.Background(), &list,
+	if err := d.kube.List(context.Background(), &list,
 		client.InNamespace(d.ns), client.MatchingLabels{"burnin.glimmer.ai/run": runName}); err != nil {
 		d.t.Fatalf("list pods: %v", err)
 	}
@@ -377,7 +392,7 @@ func (d *driver) playKubelet(runName string) {
 				readiness = corev1.ConditionFalse
 			}
 			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: readiness}}
-			if err := admin.Status().Update(ctx, &pod); err != nil && !apierrors.IsNotFound(err) {
+			if err := d.kube.Status().Update(ctx, &pod); err != nil && !apierrors.IsNotFound(err) {
 				d.t.Fatalf("start pod %s: %v", pod.Name, err)
 			}
 			d.started[pod.Name] = true
@@ -398,7 +413,7 @@ func (d *driver) playKubelet(runName string) {
 					FinishedAt: now,
 				}},
 			}}
-			if err := admin.Status().Update(ctx, &pod); err != nil && !apierrors.IsNotFound(err) {
+			if err := d.kube.Status().Update(ctx, &pod); err != nil && !apierrors.IsNotFound(err) {
 				d.t.Fatalf("finish pod %s: %v", pod.Name, err)
 			}
 			d.seen[pod.Name] = pod.DeepCopy()
@@ -435,19 +450,19 @@ func (d *driver) run(name string, maxSteps int) *burninv1alpha1.BurnInRun {
 			d.t.Fatalf("reconcile %d: %v%s", i, err, forbiddenHint(err))
 		}
 		d.noteDeletions(name)
-		if isTerminalPhase(getRun(d.t, d.ns, name).Status.Phase) {
+		if isTerminalPhase(d.getRun(name).Status.Phase) {
 			// One more pass so the terminal path's own side effects — cordon
 			// release, delivery retry, finalizer removal — converge.
 			if _, err := d.reconcile(name); err != nil {
 				d.t.Fatalf("terminal reconcile: %v%s", err, forbiddenHint(err))
 			}
 			d.noteDeletions(name)
-			return getRun(d.t, d.ns, name)
+			return d.getRun(name)
 		}
 		d.playKubelet(name)
 		d.noteDeletions(name)
 	}
-	run := getRun(d.t, d.ns, name)
+	run := d.getRun(name)
 	d.t.Fatalf("run %s did not reach a terminal phase in %d steps (phase=%q results: %s)",
 		name, maxSteps, run.Status.Phase, summarise(run))
 	return nil
