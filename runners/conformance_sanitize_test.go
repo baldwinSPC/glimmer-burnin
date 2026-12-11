@@ -44,30 +44,7 @@ import (
 
 // knownUnsanitisedGo is "runner/file.go: func: argument" for every print that
 // reaches stdout without a sanitiser today.
-var knownUnsanitisedGo = map[string]bool{
-	// Tool output echoed to stdout behind a "| " prefix. The prefix keeps a
-	// line from parsing as a metric; a '\r' or an over-long line still passes
-	// through raw.
-	"gpudirect-rdma/main.go: echo: line":  true,
-	"gpudirect-rdma/main.go: echo: phase": true,
-	"ib-write-bw/main.go: echo: line":     true,
-	"ib-write-bw/main.go: echo: phase":    true,
-	"nccl/main.go: echo: line":            true,
-
-	// host-health's emitter stores values unsanitised (#748's own evidence),
-	// and its crash path prints a multi-line stack to stdout.
-	"host-health/main.go: writeTo: e.vals[k]":   true,
-	"host-health/main.go: run: verdict":         true,
-	"host-health/main.go: run: debug.Stack()":   true,
-	"host-health/main.go: run: panicSummary(v)": true,
-
-	// The memory runners carry their own emitter, which prints raw, and a
-	// final marker line whose reason is an unsanitised error string.
-	"memory-retention/main.go: metric: value":              true,
-	"memory-retention/main.go: main: marker(code, reason)": true,
-	"memory-stress/main.go: metric: value":                 true,
-	"memory-stress/main.go: main: marker(code, reason)":    true,
-}
+var knownUnsanitisedGo = map[string]bool{}
 
 // knownUnsanitisedCxx lists the C++/CUDA/HIP runners that print a non-literal
 // string value with no sanitiser.
@@ -152,6 +129,9 @@ func ratchet(t *testing.T, lang string, found, known map[string]bool, fix string
 }
 
 // ------------------------------------------------------------------- Go ---
+
+// sanitisers are the stamped helpers that keep a value on one line.
+var sanitisers = map[string]bool{"sanitize": true, "flatten": true}
 
 var printFuncs = map[string]bool{
 	"Print": true, "Printf": true, "Println": true,
@@ -310,7 +290,7 @@ func (s *goScan) safe(e ast.Expr, followParams bool) bool {
 	}
 	switch x := e.(type) {
 	case *ast.CallExpr:
-		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "sanitize" {
+		if id, ok := x.Fun.(*ast.Ident); ok && sanitisers[id.Name] {
 			return true
 		}
 	case *ast.IndexExpr:
@@ -415,7 +395,7 @@ func (s *goScan) findSanitisedStores() {
 					continue
 				}
 				if c, ok := as.Rhs[i].(*ast.CallExpr); ok {
-					if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "sanitize" {
+					if id, ok := c.Fun.(*ast.Ident); ok && sanitisers[id.Name] {
 						clean[sel.Sel.Name] = true
 						continue
 					}

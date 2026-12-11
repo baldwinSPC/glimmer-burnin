@@ -135,8 +135,6 @@ var conformanceMatrix = map[string]conformance{
 				requireAbsent: []string{"/sys/class/infiniband/*"},
 				want:          runner.VerdictSkip,
 				marker:        `^FABRIC_SOAK_SKIP: `,
-				knownViolation: "discoverPorts' errNoRDMA (documented as the SKIP condition) is reported as " +
-					"exit 3 \"enumerating RDMA devices\"; ib-write-bw, sharing the same rdma.go, skips",
 			},
 		},
 		delegated: map[caseID][]string{
@@ -172,14 +170,14 @@ var conformanceMatrix = map[string]conformance{
 			},
 			{
 				id: caseCounterUnreadable, name: "sysfs mounted but bus/pci unreadable",
-				env:   map[string]string{"FINGERPRINT_PROBE_SYSFS": "{dir}/sys"},
-				setup: func(t *testing.T, c *caseDirs) { c.mkdir(t, "sys") },
-				want:  runner.VerdictPass,
+				env:    map[string]string{"FINGERPRINT_PROBE_SYSFS": "{dir}/sys"},
+				setup:  func(t *testing.T, c *caseDirs) { c.mkdir(t, "sys") },
+				want:   runner.VerdictError,
+				marker: `^FINGERPRINT_PROBE_ERROR: `,
 				// The run looked at a tree with no bus/pci/devices at all —
 				// "could not look", not "a CPU-only node" — and must not
 				// count zero devices from it.
-				absent:         []string{"acceleratorCount", "nvmeCount"},
-				knownViolation: "a mounted sysfs with no readable bus/pci reports acceleratorCount=0 and nvmeCount=0",
+				absent: []string{"acceleratorCount", "nvmeCount"},
 			},
 		},
 		delegated: map[caseID][]string{
@@ -494,9 +492,8 @@ var conformanceMatrix = map[string]conformance{
 				setup: func(t *testing.T, c *caseDirs) {
 					c.script(t, "xpu-smi", `/bin/echo '{"level": 1, "component_list": [{"component_type": 1, "fini'`)
 				},
-				want:           runner.VerdictError,
-				marker:         `^XPU_DIAG_ERROR: `,
-				knownViolation: "an unparseable document still prints tests_run=0, tests_failed=0 … as if counted",
+				want:   runner.VerdictError,
+				marker: `^XPU_DIAG_ERROR: `,
 			},
 			{
 				id: caseFaultMidWindow, name: "a component reports FAIL",

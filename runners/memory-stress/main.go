@@ -85,7 +85,7 @@ const productionRoot = "/"
 
 func main() {
 	code, reason := execute(os.Stdout, os.Stderr, os.LookupEnv, productionRoot)
-	fmt.Fprintln(os.Stdout, marker(code, reason))
+	fmt.Fprintln(os.Stdout, sanitize(marker(code, reason)))
 	os.Exit(code)
 }
 
@@ -330,7 +330,7 @@ type emitter struct {
 func (e *emitter) metric(name, value string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	fmt.Fprintf(e.w, "%s=%s\n", name, value)
+	fmt.Fprintf(e.w, "%s=%s\n", name, sanitize(value))
 }
 
 func (e *emitter) text(name, value string) { e.metric(name, value) }
