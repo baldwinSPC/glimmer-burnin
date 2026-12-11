@@ -468,3 +468,58 @@ func TestTheBoundedSummaryFitsTheSchemaAtScale(t *testing.T) {
 		t.Errorf("bounded summary is %d bytes, want under 64 KiB", len(b))
 	}
 }
+
+// Free-form status messages carry a MaxLength, and the controller clamps to it
+// on the way out. Both halves are checked here: a message over the bound
+// written straight to the apiserver is refused (the schema really has the
+// bound), and the same message written through the reconciler's own status
+// writer is accepted, clamped. If the clamp and the marker ever disagree, the
+// second half fails — and in production that is a run that cannot record its
+// verdict over a long kubelet message.
+func TestLongStatusMessagesAreClampedNotRefused(t *testing.T) {
+	ns := newNamespace(t)
+	ctx := context.Background()
+	long := strings.Repeat("é", 9000) // over the bound in characters and in bytes
+
+	withLongMessage := func(name string) *burninv1alpha1.BurnInRun {
+		create(t, runFor(ns, name, "acceptance", []string{"node-a"}, nil))
+		run := getRun(t, ns, name)
+		run.Status.Phase = burninv1alpha1.RunRunning
+		run.Status.Results = []burninv1alpha1.TestResult{{
+			Name: "smoke", Kind: burninv1alpha1.KindCustom, Scope: burninv1alpha1.ScopeNode,
+			Phase: burninv1alpha1.RunError, Nodes: []string{"node-a"}, Message: long,
+			Attempts: []burninv1alpha1.TestAttempt{{Attempt: 1, Trigger: burninv1alpha1.AttemptInitial, Message: long}},
+		}}
+		return run
+	}
+
+	if err := admin.Status().Update(ctx, withLongMessage("raw")); err == nil {
+		t.Error("apiserver ACCEPTED a result message over the schema's MaxLength")
+	} else if !strings.Contains(err.Error(), "Too long") {
+		t.Errorf("rejected, but not for length: %v", err)
+	}
+
+	r := newDriver(t, ns).reconcilerOver(admin)
+	if err := r.Status().Update(ctx, withLongMessage("clamped")); err != nil {
+		t.Fatalf("the apiserver refused the controller's own clamped message: %v", err)
+	}
+	got := getRun(t, ns, "clamped").Status.Results[0]
+	if !strings.HasSuffix(got.Message, "(truncated)") || !strings.HasSuffix(got.Attempts[0].Message, "(truncated)") {
+		t.Errorf("stored messages were not marked as truncated")
+	}
+
+	sink := &burninv1alpha1.BurnInSink{}
+	sink.Namespace, sink.Name = ns, "webhook"
+	sink.Spec.Type = burninv1alpha1.SinkWebhook
+	sink.Spec.Webhook = &burninv1alpha1.WebhookSink{URL: "https://example.invalid/hook"}
+	create(t, sink)
+	raw := sink.DeepCopy()
+	raw.Status.LastError = long
+	if err := admin.Status().Update(ctx, raw); err == nil {
+		t.Error("apiserver ACCEPTED a sink lastError over the schema's MaxLength")
+	}
+	sink.Status.LastError = long
+	if err := r.Status().Update(ctx, sink); err != nil {
+		t.Fatalf("the apiserver refused the controller's own clamped lastError: %v", err)
+	}
+}

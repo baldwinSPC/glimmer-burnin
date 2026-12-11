@@ -442,7 +442,11 @@ type TestAttempt struct {
 	// dipped, which is the run that mattered.
 	Metrics map[string]string `json:"metrics,omitempty"`
 
-	// Message is a human-readable outcome for this execution.
+	// Message is a human-readable outcome for this execution. The controller
+	// clamps it to this bound before writing, so the schema never refuses a
+	// status write over a long message.
+	// +kubebuilder:validation:MaxLength=8192
+	// +optional
 	Message string `json:"message,omitempty"`
 }
 
@@ -509,6 +513,10 @@ type TestResult struct {
 	Metrics map[string]string `json:"metrics,omitempty"`
 
 	// Message is a human-readable outcome (a failing threshold, the real error).
+	// The controller clamps it to this bound before writing, so the schema
+	// never refuses a status write over a long message.
+	// +kubebuilder:validation:MaxLength=8192
+	// +optional
 	Message string `json:"message,omitempty"`
 
 	// Violations lists EVERY threshold the deciding attempt did not satisfy, in
