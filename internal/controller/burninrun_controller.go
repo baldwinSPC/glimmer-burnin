@@ -3,6 +3,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -1109,6 +1110,10 @@ func (r *BurnInRunReconciler) fetchLogs(ctx context.Context, pod *corev1.Pod) (s
 		return "", nil
 	}
 	out, err := r.PodLogs(ctx, pod.Namespace, pod.Name)
+	if errors.Is(err, ErrLogTruncated) {
+		// The end of the log is intact; callers decide what a dropped head costs.
+		return out, err
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "could not read runner logs", "pod", pod.Name)
 		return "", err
@@ -1844,7 +1849,7 @@ func (r *BurnInRunReconciler) checkpoint(
 	}
 
 	stdout, err := r.fetchLogs(ctx, pod)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrLogTruncated) {
 		return false
 	}
 	// The exit code is deliberately not consulted: the pod has not exited, and
