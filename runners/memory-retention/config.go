@@ -180,6 +180,12 @@ type plan struct {
 	// reserveSeconds is the time budgeted for allocate, fill and verify across
 	// both patterns, derived from the region size.
 	reserveSeconds int
+	// nodes and nodeMB, with two or more NUMA nodes holding memory, split the
+	// region across them in proportion to each node's free memory; the region is
+	// bound node by node so every node's DIMMs are tested. nodeMB sums to
+	// regionMB. Empty means one unbound region.
+	nodes  []numaNode
+	nodeMB []int64
 	// shrunk records that auto-sizing reduced the region below the configured
 	// fraction of the budget so the work fits the duration.
 	shrunk bool
@@ -280,6 +286,16 @@ func planRun(cfg config, sys sysInfo) (plan, error) {
 				}
 			}
 		}
+	}
+
+	if len(sys.nodes) >= 2 {
+		p.nodes = sys.nodes
+		p.nodeMB = splitMBByNode(p.regionMB, sys.nodes)
+		var sum int64
+		for _, mb := range p.nodeMB {
+			sum += mb
+		}
+		p.nodeMB[len(p.nodeMB)-1] += p.regionMB - sum // flooring remainder
 	}
 
 	p.reserveSeconds = reserveSeconds(cfg.durationSeconds, p.regionMB*mib, model)

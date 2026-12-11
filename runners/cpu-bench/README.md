@@ -77,3 +77,13 @@ the accelerator's clock (#534).
 
 **amd64 is built but not yet run on hardware.** The image targets x86-64-v3 and
 refuses, as an Error, a CPU without AVX2 and FMA.
+
+## Resources
+
+The operator gives a cpu-bench pod a default CPU **request** of 1 when the test
+sets no CPU request or limit, and deliberately no limit: a CFS quota below the
+number of pinned threads throttles them and reads as a slow core. Set
+`spec.resources` for a Guaranteed pod (exclusive cores under the static CPU
+manager policy) if you want a controlled run. Per-NUMA-node STREAM and FMA were
+added with host sensors and NUMA support; each node's arrays are first-touched by
+that node's pinned threads.

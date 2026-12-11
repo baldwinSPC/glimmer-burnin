@@ -149,6 +149,19 @@ than reaching the hard cap an hour later. An explicit
 refused the same way. These estimates have not been compared with a
 measurement on a terabyte-class host.
 
+### NUMA
+
+With two or more NUMA nodes holding memory, the region is mapped directly (not
+from the Go heap, so no page is touched early), split across nodes in proportion
+to their free memory, and each share is `mbind`ed to its node before the first
+fill. Reported: `retention_numa_nodes`, `retention_nodes_covered`,
+`retention_node<N>_covered_pct`, `retention_node_min_covered_pct` (a node counts
+only once the whole plan completed, so an interrupted run reads 0). If `mbind` is
+refused the region is still tested but these are omitted, so a gate fails
+closed; a kernel with no NUMA topology reports `n/a`. Workers are not pinned to
+their node's CPUs, so a worker may read another node's share remotely; that
+affects speed, not coverage. Not exercised on real multi-node hardware.
+
 ### Why `retentionMemoryLocked` can honestly be `false`
 
 `mlock` needs `CAP_IPC_LOCK` or a raised `RLIMIT_MEMLOCK` that most clusters

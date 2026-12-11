@@ -219,6 +219,11 @@ type plan struct {
 	// floor: a node legitimately holding a large page cache or other pods would
 	// fail it on healthy hardware.
 	availableCoveredPct float64
+	// nodes and nodeMB, when there are two or more NUMA nodes with memory, are
+	// the nodes to bind one stressapptest process each to and the region each
+	// tests; nodeMB sums to about testMB. Empty means one unbound run.
+	nodes  []numaNode
+	nodeMB []int64
 	// explicitSize records that BURNIN_MEMORY_MB chose the size, so the log can
 	// say why the auto-sizing floor did not apply.
 	explicitSize bool
@@ -297,6 +302,10 @@ func planRun(cfg config, sys sysInfo) (plan, error) {
 
 	if sys.memTotalBytes > 0 {
 		p.coveredPct = 100 * float64(p.testMB) / float64(sys.memTotalBytes/mib)
+	}
+	if len(sys.nodes) >= 2 {
+		p.nodes = sys.nodes
+		p.nodeMB = splitMBByNode(p.testMB, sys.nodes)
 	}
 	if sys.memAvailableBytes >= mib {
 		p.availableCoveredPct = 100 * float64(p.testMB) / float64(sys.memAvailableBytes/mib)

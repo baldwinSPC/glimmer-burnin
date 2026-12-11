@@ -146,7 +146,11 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 	fmt.Fprintf(stderr, "memory-retention: %d worker(s), about %ds reserved to allocate, fill and verify\n", p.workers, p.reserveSeconds)
 
-	buf := make([]byte, p.regionMB*mib)
+	buf, release, bound, allocErr := allocRegion(p)
+	defer release()
+	if allocErr != nil {
+		fmt.Fprintf(stderr, "memory-retention: %v\n", allocErr)
+	}
 
 	locked, lockErr := lockMemory(buf)
 	em.text("retention_memory_locked", boolStr(locked))
@@ -158,6 +162,8 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	defer cleanup()
 
 	res, runErr := runTest(buf, p, stop, em, func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) })
+
+	emitNodeCoverage(em, sys, p, bound, res.patternsCompleted == len(patternBytes))
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))
 	em.int("retention_bit_flips", res.bitFlips)

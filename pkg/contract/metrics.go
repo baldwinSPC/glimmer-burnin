@@ -845,6 +845,47 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 
+	"memoryNumaNodes": {
+		Name: "memoryNumaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes holding memory that memory-stress planned to cover; context for memoryNodesCovered",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memoryNodesCovered": {
+		Name: "memoryNodesCovered", Unit: UnitNone,
+		Description:       "NUMA nodes whose share of the region memory-stress tested to completion, each bound to its own node. Gate it at the node count. Omitted (so a gate fails closed) when binding to nodes was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"memoryNodeMinCoveredPct": {
+		Name: "memoryNodeMinCoveredPct", Unit: UnitPercent,
+		Description:       "the lowest, over every NUMA node, of the share of that node's free memory memory-stress tested; a node that did not complete counts as 0. Omitted when binding was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"retentionNumaNodes": {
+		Name: "retentionNumaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes holding memory that memory-retention planned to cover; context for retentionNodesCovered",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"retentionNodesCovered": {
+		Name: "retentionNodesCovered", Unit: UnitNone,
+		Description:       "NUMA nodes whose share of the region memory-retention held and verified to completion, each bound to its own node. Gate it at the node count. Omitted (so a gate fails closed) when binding to nodes was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"retentionNodeMinCoveredPct": {
+		Name: "retentionNodeMinCoveredPct", Unit: UnitPercent,
+		Description:       "the lowest, over every NUMA node, of the share of that node's free memory memory-retention held and verified; a node that did not complete counts as 0. Omitted when binding was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+
 	// --- memory-retention -----------------------------------------------------
 	//
 	// The runner wrote every byte of the tested region itself and held it

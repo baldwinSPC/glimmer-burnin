@@ -79,8 +79,22 @@ refuses (exit 3, the node was not judged) when the region is under
 sizing tests 70). The refusal applies to an explicit `BURNIN_MEMORY_MB` too.
 `0` disables the refusal and keeps the metric. The same figure is registered, so
 a profile can also gate it (`memoryAvailableCoveredPct` `GreaterThanOrEqual`).
-Not yet done: NUMA-aware allocation, so a region may still sit unevenly across
-nodes.
+
+### NUMA
+
+With two or more NUMA nodes holding memory (`/sys/devices/system/node`), the
+region is split across them in proportion to each node's free memory and one
+stressapptest runs per node, concurrently, bound to that node's memory and CPUs
+(`set_mempolicy` and `sched_setaffinity` on the thread that starts it; the child
+inherits both). Results are merged: counters and throughput add, and any node
+that fails, errors or does not complete decides the verdict. Reported:
+`memory_numa_nodes`, `memory_nodes_covered`, `memory_node<N>_covered_pct` and
+`memory_node_min_covered_pct` (minimum over every node, 0 for one that did not
+complete; canonical `memoryNodesCovered` and `memoryNodeMinCoveredPct`). If
+binding is refused the run still happens, unbound, and these are **omitted**, so
+a gate on them fails closed. A kernel with no NUMA topology reports `n/a`.
+Binding needs no capability, but a cpuset that excludes a node's memory or CPUs
+will refuse it. Not exercised on real multi-node hardware.
 
 Two metrics that are deliberately **not** emitted:
 

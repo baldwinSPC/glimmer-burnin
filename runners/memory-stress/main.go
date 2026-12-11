@@ -163,7 +163,8 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		fmt.Fprintf(stderr, "memory-stress: EDAC counters unreadable before the run: %v\n", edacErr)
 	}
 
-	res, wall, runErr := runStressapptest(cfg, p, em, stderr)
+	res, wall, runErr, cover := runAll(cfg, p, sys, em, stderr)
+	emitNodeCoverage(em, sys, cover)
 
 	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
 
