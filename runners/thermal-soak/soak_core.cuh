@@ -118,6 +118,7 @@
 
 #include "device_fold.h"
 #include "soak_series.h"
+#include "hang_watch.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
 
@@ -1370,6 +1371,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       return;
     }
     d->launched = true;
+    hangwatch::Guard::launched(d->index);
   };
 
   // started/warmupUntil/deadline are the caller's to set, before this runs —
@@ -1415,6 +1417,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
 
       if (d->launched) {
         const cudaError_t q = cudaStreamQuery(d->stream);
+        if (q != cudaErrorNotReady) hangwatch::Guard::settled(d->index);
         if (q == cudaSuccess) {
           d->launched = false;
           d->iterations++;
@@ -1690,6 +1693,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
 
   const double runStart = nowSeconds();
   long seq = 0;
+  // A kernel that never completes would otherwise hold the soak to its
+  // deadline while the poll loop kept printing snapshots (hang_watch.h).
+  hangwatch::Guard hangGuard(k.markerPrefix, kExitError);
 
   if (conc.mode == devices::Concurrency::All) {
     // Every device starts together, so the reportable set is the active set
