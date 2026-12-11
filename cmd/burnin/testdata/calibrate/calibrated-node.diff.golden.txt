@@ -1,4 +1,4 @@
-calibrated from 5 run(s) of gpu-01 (inputs sha256:1cf872d2d016528e53743a6d447a43b978df0b2c1fa7b63b40ce8d2b84813f55)
+calibrated from 5 run(s) on 1 node(s) of gpu-01 (inputs sha256:1cf872d2d016528e53743a6d447a43b978df0b2c1fa7b63b40ce8d2b84813f55)
 rule: floor=p5-max(k*1.4826*MAD,margin*|median|); ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0 (k=3, margin=0.02), prediction tolerance 0.25
 
 TEST            METRIC                      GATE  PREDICTED  P5     MEDIAN  P95    PROPOSED  N  FLAG        NOTE

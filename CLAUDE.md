@@ -259,9 +259,11 @@ pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
-cmd/burnin/calibrate.go  `burnin calibrate`: predicted/generated profile + N
-                     thresholdless runs -> provenance: calibrated profile and a
-                     predicted-vs-measured diff. Golden files in
+cmd/burnin/calibrate*.go  `burnin calibrate`: predicted/generated profile + N
+                     thresholdless runs (or --repeat) -> provenance: calibrated
+                     profile, predicted-vs-measured diff, per-variant and
+                     per-model pooled bands, fixtures, catalog patch, report.
+                     Golden files in
                      cmd/burnin/testdata/calibrate (UPDATE_GOLDEN=1 rewrites).
 ```
 

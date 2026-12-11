@@ -214,24 +214,41 @@ func printResults(rs []compare.Result) {
 // subdirectory). A sanitised directory is refused: its identity is a
 // pseudonym, so "same hardware?" cannot be answered honestly (#548).
 func loadSide(dirs []string) (*compare.Side, error) {
-	envs, _, err := readEnvelopes(dirs)
+	set, err := readEnvelopes(dirs)
 	if err != nil {
 		return nil, err
 	}
-	return compare.Collect(envs)
+	return compare.Collect(set.Envs)
 }
 
-// readEnvelopes does loadSide's reading and also returns a digest of the bytes
-// it read: the SHA-256 of the sorted per-file SHA-256s, so the digest does not
-// depend on directory order or on what the files are called. A calibrated
-// profile records it, which makes "which runs was this measured from?" a
-// question with an answer.
-func readEnvelopes(dirs []string) ([]*contract.Envelope, string, error) {
-	var envs []*contract.Envelope
+// envelopeSet is what readEnvelopes read: the envelopes, the files they came
+// from, and a digest of those files' bytes.
+type envelopeSet struct {
+	Envs []*contract.Envelope
+	// Files are the envelope files read, in the order read. Input is the index
+	// of the argument they came under and Rel their path below it.
+	Files []envelopeFile
+	// Digest is the SHA-256 of the sorted per-file SHA-256s, so it does not
+	// depend on directory order or on what the files are called. A calibrated
+	// profile records it, which makes "which runs was this measured from?" a
+	// question with an answer.
+	Digest string
+}
+
+type envelopeFile struct {
+	Input  int
+	Path   string
+	Rel    string
+	SHA256 string
+}
+
+// readEnvelopes does loadSide's reading and keeps what it read.
+func readEnvelopes(dirs []string) (*envelopeSet, error) {
+	set := &envelopeSet{}
 	var sums []string
-	for _, d := range dirs {
+	for i, d := range dirs {
 		if isSanitized(d) || isSanitized(filepath.Dir(d)) {
-			return nil, "", fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
+			return nil, fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
 		}
 		root := d
 		if fi, err := os.Stat(filepath.Join(d, "envelopes")); err == nil && fi.IsDir() {
@@ -251,16 +268,23 @@ func readEnvelopes(dirs []string) ([]*contract.Envelope, string, error) {
 			if err := dec.Decode(&env); err != nil {
 				return fmt.Errorf("%s is not an envelope: %w", p, err)
 			}
-			envs = append(envs, &env)
+			set.Envs = append(set.Envs, &env)
 			sum := sha256.Sum256(data)
-			sums = append(sums, hex.EncodeToString(sum[:]))
+			hexsum := hex.EncodeToString(sum[:])
+			sums = append(sums, hexsum)
+			rel, rerr := filepath.Rel(filepath.Dir(root), p)
+			if rerr != nil || root == p {
+				rel = filepath.Base(p)
+			}
+			set.Files = append(set.Files, envelopeFile{Input: i, Path: p, Rel: filepath.ToSlash(rel), SHA256: hexsum})
 			return nil
 		})
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 	}
 	sort.Strings(sums)
 	h := sha256.Sum256([]byte(strings.Join(sums, "\n")))
-	return envs, "sha256:" + hex.EncodeToString(h[:]), nil
+	set.Digest = "sha256:" + hex.EncodeToString(h[:])
+	return set, nil
 }

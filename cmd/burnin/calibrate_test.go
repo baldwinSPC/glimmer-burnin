@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,7 +12,6 @@ import (
 	"time"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/compare"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -89,7 +90,11 @@ func runCalibrateCapturing(t *testing.T, args []string) (stdout string, err erro
 // golden compares got with testdata/calibrate/<name>; UPDATE_GOLDEN=1 rewrites.
 func golden(t *testing.T, name, got string) {
 	t.Helper()
-	p := filepath.Join("testdata", "calibrate", name)
+	goldenAt(t, filepath.Join("testdata", "calibrate", name), got)
+}
+
+func goldenAt(t *testing.T, p, got string) {
+	t.Helper()
 	if os.Getenv("UPDATE_GOLDEN") != "" {
 		if err := os.WriteFile(p, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
@@ -100,7 +105,7 @@ func golden(t *testing.T, name, got string) {
 		t.Fatal(err)
 	}
 	if got != string(want) {
-		t.Errorf("%s differs from the golden file (UPDATE_GOLDEN=1 to rewrite)\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
+		t.Errorf("%s differs from the golden file (UPDATE_GOLDEN=1 to rewrite)\n--- got ---\n%s\n--- want ---\n%s", p, got, want)
 	}
 }
 
@@ -170,8 +175,9 @@ func TestCalibrateRule(t *testing.T) {
 	th := func(c contract.Comparison, v string) *contract.Threshold {
 		return &contract.Threshold{Metric: "hostToDeviceBandwidthGBs", Comparison: c, Value: v}
 	}
-	side := func(vals ...float64) *compare.Side {
-		return &compare.Side{Metrics: map[string]*compare.Observation{"t/hostToDeviceBandwidthGBs": {Values: vals}}}
+	side := func(vals ...float64) []float64 { return vals }
+	calibrateGate := func(test string, th *contract.Threshold, v []float64, o calibrateOptions) (calibRow, []string) {
+		return calibrateGateOf(test, th, v, o)
 	}
 	o := calibrateOptions{K: 3, Margin: 0.02, Tolerance: 0.25, MinRuns: 5}
 
@@ -297,37 +303,29 @@ func TestCalibrateOnlyAcceptsPredictedOrGenerated(t *testing.T) {
 
 func TestInputsDigestIgnoresOrderAndTracksContent(t *testing.T) {
 	dirs := writeCalibRuns(t, cleanRuns())
-	_, d1, err := readEnvelopes(dirs)
+	set1, err := readEnvelopes(dirs)
 	if err != nil {
 		t.Fatal(err)
 	}
+	d1 := set1.Digest
 	rev := append([]string(nil), dirs...)
 	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
 		rev[i], rev[j] = rev[j], rev[i]
 	}
-	if _, d2, _ := readEnvelopes(rev); d1 != d2 {
-		t.Errorf("digest depends on order: %s vs %s", d1, d2)
+	if set2, _ := readEnvelopes(rev); d1 != set2.Digest {
+		t.Errorf("digest depends on order: %s vs %s", d1, set2.Digest)
 	}
-	if _, d3, _ := readEnvelopes(dirs[:4]); d1 == d3 {
+	if set3, _ := readEnvelopes(dirs[:4]); d1 == set3.Digest {
 		t.Error("digest ignores a dropped run")
 	}
 	// A single envelope file is a valid input too.
 	one := filepath.Join(dirs[0], "envelopes", "001-RunPhaseChanged.json")
-	if envs, _, err := readEnvelopes([]string{one}); err != nil || len(envs) != 1 {
-		t.Errorf("envelope file: %d, %v", len(envs), err)
+	if one, err := readEnvelopes([]string{one}); err != nil || len(one.Envs) != 1 {
+		t.Errorf("envelope file: %v", err)
 	}
 }
 
-func TestCalibrateRefusesVariantProfiles(t *testing.T) {
-	src, _ := os.ReadFile(calibratePredicted)
-	body := strings.Replace(string(src), "    - testRef: node-gpu-burn", "    - testRef: node-gpu-burn\n      variants:\n        - name: a\n          axes: {x: y}", 1)
-	p := filepath.Join(t.TempDir(), "v.yaml")
-	os.WriteFile(p, []byte(body), 0o644)
-	args := []string{"-f", p, "--out", filepath.Join(t.TempDir(), "c.yaml")}
-	for _, d := range writeCalibRuns(t, cleanRuns()) {
-		args = append(args, "--results-dir", d)
-	}
-	if _, err := runCalibrateCapturing(t, args); err == nil || !strings.Contains(err.Error(), "variants") {
-		t.Errorf("variants: %v", err)
-	}
+func sha256hex(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
 }
