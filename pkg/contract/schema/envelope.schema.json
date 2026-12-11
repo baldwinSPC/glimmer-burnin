@@ -150,9 +150,7 @@
       },
       "required": [
         "passed",
-        "failed",
-        "errored",
-        "skipped"
+        "failed"
       ],
       "type": "object"
     }
@@ -388,7 +386,6 @@
   },
   "required": [
     "version",
-    "baseline",
     "deliveryId",
     "reason",
     "sentAt",

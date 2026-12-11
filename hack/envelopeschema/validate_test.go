@@ -200,3 +200,30 @@ func TestDocumentedEnvelopesMatchSchema(t *testing.T) {
 		t.Fatal("found no envelope in docs/sinks.md to validate")
 	}
 }
+
+// testdata/envelopes/<tag>.json were produced by each release's own
+// pkg/contract types. Every one must satisfy today's schema and decode with the
+// current tolerant readers, which is what "additive within v1" promises.
+func TestReleaseFixturesMatchSchemaAndDecode(t *testing.T) {
+	s := loadSchema(t)
+	files, _ := filepath.Glob(filepath.Join("..", "..", "testdata", "envelopes", "*.json"))
+	if len(files) == 0 {
+		t.Fatal("no release fixtures found in testdata/envelopes")
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := filepath.Base(f)
+		check(t, s, name, raw)
+		var env contract.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err := env.Validate(); err != nil {
+			t.Errorf("%s: current readers reject it: %v", name, err)
+		}
+	}
+}
