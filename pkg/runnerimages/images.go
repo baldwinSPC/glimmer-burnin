@@ -516,6 +516,10 @@ func WithoutDefault() []contract.TestKind {
 		// #542: source and a hardware-verified build (spark-043a), no published
 		// tag yet. It joins defaults the moment one is published.
 		contract.KindCPUBench,
+		// #684: an AMD runner source exists (runners/hpl-mxp-rocm), it has
+		// never run on hardware, and no tag is published. There is no NVIDIA
+		// image at all — see the kind's doc comment.
+		contract.KindHPLMxP,
 	}
 }
 

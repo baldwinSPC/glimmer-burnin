@@ -938,6 +938,7 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"nccl-rocm":          "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
 		"thermal-soak-rocm":  "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
 		"gpu-burn-rocm":      "holds a HIP SGEMM and checks it bitwise; same device-plugin path, no NVIDIA driver injection",
+		"hpl-mxp-rocm":       "runs rocHPL-MxP through HIP and rocBLAS; same device-plugin path, no NVIDIA driver injection",
 	}
 
 	// Runners whose accelerator is Intel's. Same reasoning as amdAccelerator,
@@ -1020,7 +1021,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 	// the kind, and every vendor's image for a group-capable kind has to speak
 	// the rendezvous for that gate to be honest — so a variant directory is held
 	// to exactly the same requirement as the base one.
-	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true}
+	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true, burninv1alpha1.KindHPLMxP: true}
 
 	// BURNIN_ROOT_HOST is the discriminator, and picking the right one mattered:
 	// a first attempt keyed on BURNIN_RANK/BURNIN_NRANKS and failed, because

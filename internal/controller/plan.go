@@ -292,6 +292,10 @@ func validateGroupTopology(t plannedTest, targets []string, nodeCap int) error {
 // the operator, and the operator and its default images ship together.
 var groupCapableKinds = map[burninv1alpha1.TestKind]bool{
 	burninv1alpha1.KindNCCL: true,
+	// runners/hpl-mxp-rocm speaks the Group contract (#684). The kind has no
+	// default image yet, so this entry changes nothing until one is published:
+	// a Group test of this kind must name spec.runner.image either way.
+	burninv1alpha1.KindHPLMxP: true,
 }
 
 // firstDuplicate returns the first node name that appears twice, or "".

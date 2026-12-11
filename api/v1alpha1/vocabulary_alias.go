@@ -51,6 +51,7 @@ const (
 	KindCPUBench         = contract.KindCPUBench
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
+	KindHPLMxP           = contract.KindHPLMxP
 )
 
 // Comparisons and applicability.

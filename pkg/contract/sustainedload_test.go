@@ -30,6 +30,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindFabricSoak, true, "the ib-write-bw measurement iterated over hours, to find what fails once warm"},
 		{contract.KindMemoryStress, true, "stressapptest for the whole window; host RAM, which the watchdog also judges"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
+		{contract.KindHPLMxP, true, "a dense solve over every accelerator of every target node, repeated for the window: the rack-level worst case"},
 		{contract.KindDCGMDiag, true, "levels 3 and 4 run targeted_stress and sm_stress for ~15 min, and the level is a runner env var this operator must not read"},
 
 		{contract.KindComputeSmoke, false, "one GEMM in milliseconds; burst-only"},
@@ -70,6 +71,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindMemoryRetention: true,
 		contract.KindXPUDiag:         true,
 		contract.KindCPUBench:        true,
+		contract.KindHPLMxP:          true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {

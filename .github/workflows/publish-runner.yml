@@ -47,6 +47,7 @@ on:
           - nccl-rocm
           - thermal-soak-rocm
           - gpu-burn-rocm
+          - hpl-mxp-rocm
           # UNVERIFIED (#172) — listed so the image CAN be built by this
           # workflow, per new-testkind-playbook.md's "every runner directory
           # can actually be published" rule. Do not actually run this
@@ -225,7 +226,7 @@ jobs:
         run: |
           set -euo pipefail
           case "${KIND}" in
-            clockprobe-rocm|compute-smoke-rocm|memory-bw-rocm|nccl-rocm|thermal-soak-rocm|gpu-burn-rocm)
+            clockprobe-rocm|compute-smoke-rocm|memory-bw-rocm|nccl-rocm|thermal-soak-rocm|gpu-burn-rocm|hpl-mxp-rocm)
               echo "::notice::${KIND} is amd64-only (ROCm); publishing linux/amd64 alone, no arm64 leg"
               echo 'matrix=[{"platform":"linux/amd64","host":"ubuntu-latest","arch":"amd64"}]' >> "$GITHUB_OUTPUT"
               echo "want=linux/amd64" >> "$GITHUB_OUTPUT"
