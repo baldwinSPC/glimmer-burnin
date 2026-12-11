@@ -63,6 +63,40 @@ spec:
               NodeFingerprintStatus is the captured identity — the baseline a burn-in
               verdict is bound to, and the drift detector between runs.
             properties:
+              acceleratorModes:
+                description: |-
+                  AcceleratorModes is the node's accelerator mode as the runners last
+                  MEASURED it: MIG, CC and virtualisation from host-health, AMD partitions
+                  from host-health or fingerprint-probe. A run reads it at start and
+                  refuses a node in a mode its profile did not declare.
+
+                  NOT part of Digest. A mode change is a change in what a verdict
+                  describes and arguably belongs in it, but folding a new field in changes
+                  the digest scheme, which is a decision taken once, deliberately, and not
+                  as a side effect of recording a field.
+                properties:
+                  cc:
+                    type: string
+                  computePartition:
+                    type: string
+                  memoryPartition:
+                    type: string
+                  mig:
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the newest of those results finished.
+                    format: date-time
+                    type: string
+                  sources:
+                    description: |-
+                      Sources names the results the modes were read from, as
+                      "<namespace>/<run>/<test>".
+                    items:
+                      type: string
+                    type: array
+                  virtualization:
+                    type: string
+                type: object
               capturedAt:
                 description: |-
                   CapturedAt is when this identity was last OBSERVED TO CHANGE, not when it

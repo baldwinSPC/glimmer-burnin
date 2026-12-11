@@ -379,7 +379,7 @@ destroy the evidence and be reported as an infrastructure Error.
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |
 | `BURNIN_NVIDIA_SMI` | `nvidia-smi` | path to `nvidia-smi` |
-| `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes this profile accepts — see [Accelerator modes](#accelerator-modes) |
+| `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes accepted — set by the operator from the profile's `spec.acceleratorModes`; see [Accelerator modes](#accelerator-modes) |
 
 ## Accelerator modes
 
@@ -396,20 +396,29 @@ any mode.
 | `cc` | `cc_mode` → `ccMode` | `nvidia-smi conf-compute -f` | `on`, `off`, `devtools` | `off` |
 | `virtualization` | `virtualization_mode` → `virtualizationMode` | `nvidia-smi --query-gpu=virtualization_mode` | `none`, `passthrough`, `vgpu`, `hostvgpu`, `hostvsga` | `none`, `passthrough` |
 | `computePartition` | `compute_partition` → `computePartition` | `/sys/class/drm/card*/device/current_compute_partition` | `spx`, `dpx`, `tpx`, `qpx`, `cpx` | `spx` |
-| `memoryPartition` | `memory_partition` → `memoryPartition` | `/sys/class/drm/card*/device/current_memory_partition` | `nps1`, `nps2`, `nps4`, `nps8` | `nps1` |
+| `memoryPartition` | `memory_partition` → `memoryPartition` | `/sys/class/drm/card*/device/current_memory_partition` | `nps1`, `nps2`, `nps3`, `nps4`, `nps6`, `nps8` | `nps1` |
 
-A node whose devices disagree prints `mixed`; every observed value must be
-declared. On a refusal `accelerator_modes_undeclared` (→
+A node whose devices disagree prints every value joined by `+`
+(`disabled+enabled`); every one of them must be declared. On a refusal `accelerator_modes_undeclared` (→
 `acceleratorModesUndeclared`) lists them as `dimension:value`.
 
-Declare a partitioned fleet in the test's `env`. Each listed dimension
-**replaces** its default; `any` accepts every value; a typo is an `Error`:
+Declare a partitioned fleet in the **profile**. The operator renders the
+declaration into this variable for every host-health test, and it refuses
+the same nodes at start from their NodeFingerprint, before anything is
+cordoned:
 
 ```yaml
-env:
-  - name: BURNIN_ACCELERATOR_MODES
-    value: "mig=enabled,computePartition=cpx|spx"
+spec:
+  acceleratorModes:
+    mig: [enabled]
+    computePartition: [cpx, spx]
 ```
+
+On bare metal, or when running the image by hand, set the variable directly.
+The syntax is `mig=enabled,computePartition=cpx|spx`. Each listed dimension
+**replaces** its default, `any` accepts every value, and a typo is an `Error`.
+A test that sets the variable in-cluster must say exactly what the profile
+says, or the plan is refused.
 
 A mode that could not be read (an older driver, a part with no partition files)
 is **omitted and refuses nothing** — absence is not a declaration either way.

@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// The vocabulary and policy semantics below are a COPY of pkg/contract's
+// (acceleratormodes.go): this image is standard-library-only and cannot import
+// it. accelmodes_test.go holds the two to each other.
+//
 // Accelerator modes: MIG, confidential computing, virtualisation, and AMD's
 // compute and memory partitions.
 //
@@ -27,8 +31,8 @@ import (
 // So this runner RECORDS the mode, and REFUSES to judge a node in a mode the
 // profile did not declare. The default declaration is the whole-device mode:
 // MIG disabled, CC off, no virtualisation or full PCI pass-through, SPX, NPS1.
-// A profile written for a partitioned fleet says so through
-// BURNIN_ACCELERATOR_MODES, for example
+// A profile written for a partitioned fleet says so in spec.acceleratorModes,
+// which the operator renders into BURNIN_ACCELERATOR_MODES, for example
 //
 //	BURNIN_ACCELERATOR_MODES=mig=enabled,computePartition=cpx|spx
 //
@@ -112,7 +116,7 @@ var modeDimensions = []modeDimension{
 	},
 	{
 		name: dimMemoryPartition, key: "memory_partition",
-		values:   []string{"nps1", "nps2", "nps4", "nps8"},
+		values:   []string{"nps1", "nps2", "nps3", "nps4", "nps6", "nps8"},
 		defaults: []string{"nps1"},
 	},
 }
@@ -393,19 +397,16 @@ func readMode(path, dim string) (value string, present, ok bool) {
 }
 
 // emitModes records each observed mode. A dimension observed with one value
-// prints it; a node whose devices disagree prints "mixed", and the refusal
-// (if any) names the values.
+// prints it; a node whose devices disagree prints every distinct value joined
+// by "+" ("disabled+enabled"), so the record says WHICH modes, not merely that
+// they differ — the NodeFingerprint reads this back to refuse at plan time.
 func emitModes(out *emitter, s modeSample) {
 	for _, d := range modeDimensions {
 		vals, ok := s[d.name]
 		if !ok {
 			continue
 		}
-		if len(vals) == 1 {
-			out.set(d.key, vals[0])
-		} else {
-			out.set(d.key, "mixed")
-		}
+		out.set(d.key, strings.Join(vals, "+"))
 	}
 }
 

@@ -1286,7 +1286,7 @@ var registry = map[string]Metric{
 	},
 	"migMode": {
 		Name: "migMode", Unit: UnitNone,
-		Description:  "whether MIG partitioning is enabled on the device (\"enabled\"/\"disabled\"; host-health also reports \"unsupported\" for a part with no MIG, and \"mixed\" for a board whose parts disagree). A configuration state expressed as a word; a runner whose measurement is unattributable under MIG skips (exit 2) on its own, and host-health refuses to judge a node in a MIG mode the profile did not declare in BURNIN_ACCELERATOR_MODES",
+		Description:  "whether MIG partitioning is enabled on the device (\"enabled\"/\"disabled\"; host-health also reports \"unsupported\" for a part with no MIG, and the distinct values joined by + for a board whose parts disagree, \"disabled+enabled\"). A configuration state expressed as a word; a runner whose measurement is unattributable under MIG skips (exit 2) on its own, and host-health refuses to judge a node in a MIG mode the profile did not declare in BURNIN_ACCELERATOR_MODES",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1298,19 +1298,19 @@ var registry = map[string]Metric{
 	},
 	"virtualizationMode": {
 		Name: "virtualizationMode", Unit: UnitNone,
-		Description:  "how the accelerators are virtualised: none|passthrough|vgpu|hostvgpu|hostvsga, or mixed. Pass-through hands a guest the whole device; every other mode shares it, so host-health refuses to judge one the profile did not declare in BURNIN_ACCELERATOR_MODES. A LABEL",
+		Description:  "how the accelerators are virtualised: none|passthrough|vgpu|hostvgpu|hostvsga; a node whose devices disagree prints every value joined by +. Pass-through hands a guest the whole device; every other mode shares it, so host-health refuses to judge one the profile did not declare in BURNIN_ACCELERATOR_MODES. A LABEL",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"computePartition": {
 		Name: "computePartition", Unit: UnitNone,
-		Description:  "the AMD compute partition mode read from sysfs: spx|dpx|tpx|qpx|cpx, or mixed. Outside SPX one part enumerates as several devices, so a per-device verdict no longer describes a part. A LABEL; declared through BURNIN_ACCELERATOR_MODES, not a threshold",
+		Description:  "the AMD compute partition mode read from sysfs: spx|dpx|tpx|qpx|cpx, joined by + where the parts disagree. Outside SPX one part enumerates as several devices, so a per-device verdict no longer describes a part. A LABEL; declared through BURNIN_ACCELERATOR_MODES, not a threshold",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"memoryPartition": {
 		Name: "memoryPartition", Unit: UnitNone,
-		Description:  "the AMD memory partition (NPS) mode read from sysfs: nps1|nps2|nps4|nps8, or mixed. Outside NPS1 a device's memory is split into NUMA domains and a bandwidth figure describes one of them. A LABEL; declared through BURNIN_ACCELERATOR_MODES, not a threshold",
+		Description:  "the AMD memory partition (NPS) mode read from sysfs: nps1|nps2|nps3|nps4|nps6|nps8, joined by + where the parts disagree. Outside NPS1 a device's memory is split into NUMA domains and a bandwidth figure describes one of them. A LABEL; declared through BURNIN_ACCELERATOR_MODES, not a threshold",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1335,6 +1335,12 @@ var registry = map[string]Metric{
 	"acceleratorSriovVfsEnabled": {
 		Name: "acceleratorSriovVfsEnabled", Unit: UnitNone,
 		Description:  "fingerprint-probe: total sriov_numvfs across the accelerators' physical functions — VFs the host has enabled. Non-zero on a vGPU or MxGPU host",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"deviceParts": {
+		Name: "deviceParts", Unit: UnitNone,
+		Description:  "how many PHYSICAL parts the devices a runner folded are slices of, printed only when that is fewer than deviceCount — under AMD CPX (or DPX/TPX/QPX) and NVIDIA MIG several runtime devices report one PCI bus id. deviceCount then counts partitions, and every spread is n/a. Evidence: whether a partitioned fleet is acceptable is the profile's spec.acceleratorModes",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

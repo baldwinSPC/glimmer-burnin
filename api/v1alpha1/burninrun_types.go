@@ -74,6 +74,23 @@ const (
 	ReasonRunForced = "AdmittedByForce"
 	// ReasonTargetsBusy: refused, because an already-active run holds a target.
 	ReasonTargetsBusy = "TargetsBusy"
+	// ReasonAcceleratorModeUndeclared: refused, because a target's
+	// NodeFingerprint records an accelerator mode (MIG, CC, vGPU, an AMD
+	// partition) the profile's spec.acceleratorModes does not accept. The
+	// message names every such node and mode.
+	ReasonAcceleratorModeUndeclared = "AcceleratorModeUndeclared"
+
+	// ConditionAcceleratorModesVerified says whether every target's accelerator
+	// mode was known when the run was admitted. False with reason
+	// ModesNotRecorded lists the targets whose NodeFingerprint records no mode:
+	// they were NOT refused — absence is not a declaration — but the plan-time
+	// check said nothing about them, and only host-health, if the profile runs
+	// it, checks them at all.
+	ConditionAcceleratorModesVerified = "AcceleratorModesVerified"
+	// ReasonModesAccepted: every target recorded modes the profile accepts.
+	ReasonModesAccepted = "ModesAccepted"
+	// ReasonModesNotRecorded: at least one target recorded no mode.
+	ReasonModesNotRecorded = "ModesNotRecorded"
 )
 
 // CancelPolicy decides what happens to work already in flight when a run is

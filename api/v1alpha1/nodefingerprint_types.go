@@ -66,6 +66,35 @@ type NodeFingerprintStatus struct {
 
 	// Conditions carries the drift signal; see ConditionNodeFingerprintDrifted.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// AcceleratorModes is the node's accelerator mode as the runners last
+	// MEASURED it: MIG, CC and virtualisation from host-health, AMD partitions
+	// from host-health or fingerprint-probe. A run reads it at start and
+	// refuses a node in a mode its profile did not declare.
+	//
+	// NOT part of Digest. A mode change is a change in what a verdict
+	// describes and arguably belongs in it, but folding a new field in changes
+	// the digest scheme, which is a decision taken once, deliberately, and not
+	// as a side effect of recording a field.
+	// +optional
+	AcceleratorModes *ObservedAcceleratorModes `json:"acceleratorModes,omitempty"`
+}
+
+// ObservedAcceleratorModes is what the runners reported about a node's
+// accelerator modes. A field is empty where no runner reported it — the mode
+// is unknown, not the default. A node whose devices disagree records every
+// distinct value joined by "+" ("disabled+enabled").
+type ObservedAcceleratorModes struct {
+	MIG              string `json:"mig,omitempty"`
+	CC               string `json:"cc,omitempty"`
+	Virtualization   string `json:"virtualization,omitempty"`
+	ComputePartition string `json:"computePartition,omitempty"`
+	MemoryPartition  string `json:"memoryPartition,omitempty"`
+	// Sources names the results the modes were read from, as
+	// "<namespace>/<run>/<test>".
+	Sources []string `json:"sources,omitempty"`
+	// ObservedAt is when the newest of those results finished.
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
 // Drift signalling.

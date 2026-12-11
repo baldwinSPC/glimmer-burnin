@@ -128,6 +128,7 @@ const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccou
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch
 // The reaper reads the run a cordon stamp names, and edits the node to give it
 // back, so this controller needs more than the read access fingerprinting alone
 // would call for. See cordonreaper.go.
@@ -179,6 +180,11 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	before := fp.Status.DeepCopy()
 	desired.Conditions = slices.Clone(before.Conditions)
+	// Accelerator modes come from runs' results, not from the node; see
+	// acceleratormodes.go. Deliberately outside the digest.
+	if desired.AcceleratorModes, err = r.nodeModesFromRuns(ctx, before.AcceleratorModes, node.Name); err != nil {
+		return res, err
+	}
 
 	// CapturedAt marks the last CHANGE, not the last look: nodes emit status
 	// heartbeats constantly, and a timestamp that moved with them would rewrite
@@ -1062,6 +1068,7 @@ func (r *NodeFingerprintReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Node{}, builder.WithPredicates(nodeIdentityChanged())).
 		Watches(&burninv1alpha1.NodeFingerprint{}, handler.EnqueueRequestsFromMapFunc(r.nodeForFingerprint)).
+		Watches(&burninv1alpha1.BurnInRun{}, handler.EnqueueRequestsFromMapFunc(r.nodesForRunModes)).
 		Named("nodefingerprint").
 		Complete(r)
 }

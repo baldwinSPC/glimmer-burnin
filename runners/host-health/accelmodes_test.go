@@ -153,7 +153,7 @@ func TestABoardMixingMIGModesIsRefusedAndSaysWhich(t *testing.T) {
 	f.cfg.run = fakeSMI(a, b)
 	r := runModes(t, f)
 	r.refused(t, "mig:enabled")
-	r.has(t, "mig_mode=mixed")
+	r.has(t, "mig_mode=disabled+enabled")
 }
 
 // One GPU whose mode cannot be read leaves the node's mode UNKNOWN: it is
@@ -426,5 +426,49 @@ func TestModeMetricsAreRegisteredLabels(t *testing.T) {
 	if got := r.res.Metrics["acceleratorModesUndeclared"]; got !=
 		"mig:enabled,cc:on,virtualization:vgpu,computePartition:cpx,memoryPartition:nps4" {
 		t.Errorf("acceleratorModesUndeclared = %q", got)
+	}
+}
+
+// The vocabulary is a copy of pkg/contract's, because this image cannot import
+// it. A drift would make the runner and the plan-time check judge one node
+// differently.
+func TestModeVocabularyMatchesTheContract(t *testing.T) {
+	if envAcceleratorModes != contract.EnvAcceleratorModes {
+		t.Errorf("env %q, contract %q", envAcceleratorModes, contract.EnvAcceleratorModes)
+	}
+	if len(modeDimensions) != len(contract.AcceleratorModeDimensions) {
+		t.Fatalf("%d dimensions here, %d in pkg/contract", len(modeDimensions), len(contract.AcceleratorModeDimensions))
+	}
+	for i, d := range modeDimensions {
+		c := contract.AcceleratorModeDimensions[i]
+		if d.name != c.Name || !slices.Equal(d.values, c.Values) || !slices.Equal(d.defaults, c.Defaults) {
+			t.Errorf("dimension %d: runner %+v, contract %+v", i, d, c)
+		}
+		if got := runner.Parse("host-health", d.key+"=x\n", 0).Metrics[c.Metric]; got != "x" {
+			t.Errorf("%s does not canonicalise to %s", d.key, c.Metric)
+		}
+		if len(d.equivalent) != len(c.Equivalent) {
+			t.Errorf("%s equivalents differ: %v vs %v", d.name, d.equivalent, c.Equivalent)
+		}
+		for k, v := range c.Equivalent {
+			if d.equivalent[k] != v {
+				t.Errorf("%s equivalents differ: %v vs %v", d.name, d.equivalent, c.Equivalent)
+			}
+		}
+	}
+	// And the same policy text refuses the same observations.
+	observed := modeSample{dimMIG: {"enabled"}, dimCC: {"on"}, dimMemoryPartition: {"nps1", "nps4"}}
+	for _, raw := range []string{"", "mig=enabled", "cc=any,memoryPartition=nps4|nps1"} {
+		mine, err := parseModePolicy(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		theirs, err := contract.ParseAcceleratorModePolicy(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a, b := undeclaredModes(observed, mine), theirs.Undeclared(observed); !slices.Equal(a, b) {
+			t.Errorf("policy %q: runner refuses %v, contract refuses %v", raw, a, b)
+		}
 	}
 }

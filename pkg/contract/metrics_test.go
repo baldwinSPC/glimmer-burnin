@@ -361,6 +361,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"acceleratorMemoryPartitions":  {UnitNone, ThresholdUseEvidence},
 		"acceleratorVirtualFunctions":  {UnitNone, ThresholdUseEvidence},
 		"acceleratorSriovVfsEnabled":   {UnitNone, ThresholdUseEvidence},
+		"deviceParts":                  {UnitNone, ThresholdUseEvidence},
 	}
 
 	for name, w := range want {
