@@ -192,6 +192,65 @@ spec:
                 required:
                 - pattern
                 type: object
+              redfish:
+                description: |-
+                  Redfish is the out-of-band endpoint a redfish-oob test reads. Required
+                  for that kind and refused on every other kind, so a credential is never
+                  handed to an image that did not ask for one.
+                properties:
+                  caBundle:
+                    description: |-
+                      CABundle selects a ConfigMap key holding PEM CA certificates. When set,
+                      those certificates are the ONLY roots the runner trusts for this
+                      endpoint; when unset, the image's system roots are used. Certificate
+                      verification cannot be turned off.
+                    properties:
+                      configMap:
+                        minLength: 1
+                        type: string
+                      key:
+                        description: Key defaults to ca.crt.
+                        type: string
+                    required:
+                    - configMap
+                    type: object
+                  concurrentWith:
+                    description: |-
+                      ConcurrentWith names another test in the same profile — a Node-scope,
+                      in-band load test — that this one WATCHES. Its pod for a node is started
+                      once that test's pod on the node has started, and its window is pinned
+                      to that test's window, so the BMC is read while the load is on. Unset,
+                      the test runs on its own in profile order. The named test must be
+                      exactly one planned execution: not a variant parent, not segmented and
+                      not repeated.
+                    type: string
+                  credentialsSecret:
+                    description: |-
+                      CredentialsSecret names a Secret in the run's namespace with the keys
+                      `username` and `password`. It must carry the label
+                      burnin.glimmer.ai/bmc-credential: "true"; an unlabelled one is refused
+                      at run start, before any node is touched.
+                    minLength: 1
+                    type: string
+                  endpoint:
+                    description: |-
+                      Endpoint is https://host[:port] of the Redfish service, with no path.
+                      The literal {node} is replaced with the name of the node under test, so
+                      one profile can name each node's own BMC (https://{node}-bmc.example).
+                      Plain http is refused: the credentials ride on every request.
+                    pattern: ^https://[^/?#@\s]+/?$
+                    type: string
+                  pollIntervalSeconds:
+                    description: |-
+                      PollIntervalSeconds is how often the runner re-reads the BMC during the
+                      window. Defaults to 30.
+                    format: int32
+                    minimum: 5
+                    type: integer
+                required:
+                - credentialsSecret
+                - endpoint
+                type: object
               repeatCount:
                 default: 1
                 description: |-

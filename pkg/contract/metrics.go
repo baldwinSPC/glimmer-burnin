@@ -93,6 +93,10 @@ const (
 	// as roughly 4000 here, not 3726. It cannot be confused with GBs under the
 	// suffix rule below, because GBs is checked first.
 	UnitGigabytes Unit = "GB"
+	// UnitLitersPerMinute is a coolant flow, as Redfish's CoolantConnector
+	// FlowLitersPerMinute reports it (#680). Without it a flow floor would be
+	// registered as a dimensionless counter.
+	UnitLitersPerMinute Unit = "Lpm"
 
 	// UnitNone marks a dimensionless counter. It has no suffix by rule 2.
 	UnitNone Unit = ""
@@ -110,6 +114,7 @@ var UnitSuffixes = []Unit{
 	UnitTeraflops,
 	UnitGigaflops,
 	UnitMegahertz,
+	UnitLitersPerMinute,
 	UnitMicroseconds,
 	UnitMilliseconds,
 	UnitPercent,
@@ -1787,6 +1792,160 @@ var registry = map[string]Metric{
 	"hostHealthPanic": {
 		Name: "hostHealthPanic", Unit: UnitNone,
 		Description:  "the one-line summary of a panic the runner recovered from before exiting 3, present only on a run that crashed. It is recorded as a metric as well as in the message because a metric cannot be overwritten by a later stack frame, and the stored result outlives the pod whose log holds the trace",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// redfish-oob (#680): out-of-band readings from a BMC or rack manager over
+	// Redfish. Counts of unhealthy parts are the WORST sample (Max); the
+	// present-part counts and the flow are floors (Min). No threshold lives in
+	// the runner: these are what a profile gates on.
+	"psuCount": {
+		Name: "psuCount", Unit: UnitNone,
+		Description:  "present power supplies (Status.State not Absent) the BMC reported in the redfish-oob window, the FEWEST in any sample. Gate it with GreaterThanOrEqual the number the chassis or shelf is built with: an empty bay reads as one fewer, not as a fault",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuUnhealthy": {
+		Name: "psuUnhealthy", Unit: UnitNone,
+		Description:  "present power supplies whose Status.Health was Warning or Critical, the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuRedundancyDegraded": {
+		Name: "psuRedundancyDegraded", Unit: UnitNone,
+		Description:  "PowerSupplyRedundancy (or legacy Power.Redundancy) groups reporting Health Warning/Critical or a State of UnavailableOffline, Disabled, Absent or Degraded — a group that can no longer survive the loss of a supply — the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuImbalancePct": {
+		Name: "psuImbalancePct", Unit: UnitPercent,
+		Description:  "the worst spread of output power across the delivering supplies of one power subsystem, (max-min)/mean x 100, over every sample of the redfish-oob window. n/a where no subsystem has two supplies reporting OutputPowerWatts",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfUnhealthy": {
+		Name: "powerShelfUnhealthy", Unit: UnitNone,
+		Description:  "PowerEquipment/PowerShelves members whose Status.Health was Warning or Critical, the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fanUnhealthy": {
+		Name: "fanUnhealthy", Unit: UnitNone,
+		Description:  "present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health was Warning or Critical, the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"inletTempMaxC": {
+		Name: "inletTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest intake temperature (a Sensor or legacy Thermal temperature with PhysicalContext Intake) the BMC reported in the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"sensorsCritical": {
+		Name: "sensorsCritical", Unit: UnitNone,
+		Description:  "chassis Sensors whose Status.Health was Critical, the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"leakDetectorCount": {
+		Name: "leakDetectorCount", Unit: UnitNone,
+		Description:  "distinct leak detectors the BMC reported (LeakDetectors collections and LeakDetection group excerpts, de-duplicated), the FEWEST in any sample. Gate it with GreaterThanOrEqual the number fitted, so a detector that drops off the bus is not a silent pass",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"leakDetectorsTriggered": {
+		Name: "leakDetectorsTriggered", Unit: UnitNone,
+		Description:  "leak detectors whose DetectorState was Warning or Critical — a leak — the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"leakDetectorFaults": {
+		Name: "leakDetectorFaults", Unit: UnitNone,
+		Description:  "leak detectors reporting no leak but a Status.Health of Warning or Critical (a short, a cut cable): detectors that can no longer see a leak, the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cduUnhealthy": {
+		Name: "cduUnhealthy", Unit: UnitNone,
+		Description:  "ThermalEquipment/CDUs members whose Status.Health was Warning or Critical, the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"coolantFlowMinLpm": {
+		Name: "coolantFlowMinLpm", Unit: UnitLitersPerMinute,
+		Description:  "the lowest coolant flow any CoolantConnector (CDU primary or secondary, or a chassis ThermalSubsystem connector) reported in the redfish-oob window. A FLOOR: the worst sample describes the loop",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"coolantDeltaTMaxC": {
+		Name: "coolantDeltaTMaxC", Unit: UnitCelsius,
+		Description:  "the largest coolant temperature rise across any CoolantConnector (DeltaTemperatureCelsius, or Return minus Supply where only those are reported) in the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"coolantSupplyTempMaxC": {
+		Name: "coolantSupplyTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest coolant supply temperature any CoolantConnector reported in the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"selCriticalNew": {
+		Name: "selCriticalNew", Unit: UnitNone,
+		Description:  "BMC event-log entries (Managers, Systems and Chassis LogServices) with Severity Critical that appeared during the redfish-oob window — entries present when it opened are not counted, by identity rather than by the BMC's clock",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"selWarningNew": {
+		Name: "selWarningNew", Unit: UnitNone,
+		Description:  "BMC event-log entries with Severity Warning that appeared during the redfish-oob window",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"redfishSamples": {
+		Name: "redfishSamples", Unit: UnitNone,
+		Description:  "how many polls of the BMC the redfish-oob window took. Gate it with GreaterThanOrEqual to prove the window was covered, not merely opened",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"redfishSampleFailures": {
+		Name: "redfishSampleFailures", Unit: UnitNone,
+		Description:  "polls in which at least one Redfish read failed. Its readings stand for the resources that answered; gate this Equal 0 to refuse a window with holes in it",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"redfishOffHostLinks": {
+		Name: "redfishOffHostLinks", Unit: UnitNone,
+		Description:  "links or redirects the BMC returned that named another host, refused and never followed (credentials go to the configured host only). Evidence of a misconfigured or hostile service",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishVersion": {
+		Name: "redfishVersion", Unit: UnitNone,
+		Description:  "the service root's RedfishVersion, e.g. 1.15.0 — a LABEL; gating it compares a version string as a decimal. Use it to explain a result, not to decide one",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishFirmwareInventory": {
+		Name: "redfishFirmwareInventory", Unit: UnitNone,
+		Description:  "UpdateService/FirmwareInventory as id=version pairs, sorted, the union of a read at each end of the window — a LABEL for drift comparison across nodes, never a gate",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishFirmwareComponents": {
+		Name: "redfishFirmwareComponents", Unit: UnitNone,
+		Description:  "how many firmware components the BMC's FirmwareInventory listed (the union of two reads)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishFirmwareInventoryUnstable": {
+		Name: "redfishFirmwareInventoryUnstable", Unit: UnitNone,
+		Description:  "firmware components present in only one of the two FirmwareInventory reads, or reporting a different version in each. Non-zero means a single read would have been incomplete",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishOemVendors": {
+		Name: "redfishOemVendors", Unit: UnitNone,
+		Description:  "the vendor names under every Oem property the BMC returned, comma-separated, or none — OEM extensions are passed through as evidence only, never parsed into a gated reading",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

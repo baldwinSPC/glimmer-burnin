@@ -18,7 +18,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/history"
 )
 
-func writeEnv(t *testing.T, dir, file string, e contract.Envelope) {
+func writeIntegrateEnv(t *testing.T, dir, file string, e contract.Envelope) {
 	t.Helper()
 	b, _ := json.Marshal(e)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -75,7 +75,7 @@ func TestIntegrateIsADryRunUnlessApplied(t *testing.T) {
 	t.Setenv("BURNIN_INTEGRATE_CREDENTIAL", "")
 	dir := t.TempDir()
 	// A results directory: the envelope sits beside unrelated JSON.
-	writeEnv(t, filepath.Join(dir, "envelopes"), "001-RunPhaseChanged.json", passedEnvelope("gpu-01"))
+	writeIntegrateEnv(t, filepath.Join(dir, "envelopes"), "001-RunPhaseChanged.json", passedEnvelope("gpu-01"))
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"files":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestIntegrateIsADryRunUnlessApplied(t *testing.T) {
 
 func TestIntegrateRefusesPlainHTTPAndAMissingCredential(t *testing.T) {
 	dir := t.TempDir()
-	writeEnv(t, dir, "e.json", passedEnvelope("gpu-01"))
+	writeIntegrateEnv(t, dir, "e.json", passedEnvelope("gpu-01"))
 	t.Setenv("BURNIN_INTEGRATE_CREDENTIAL", "")
 	if err := runIntegrate([]string{"netbox", "--url", "https://x.example", dir}); err == nil {
 		t.Error("no credential accepted")
@@ -133,7 +133,7 @@ func TestIntegrateReadsStdinAndIgnoresCheckpointsAndUnknownVersions(t *testing.T
 	}
 	in.WriteString(foreign)
 
-	envs, err := readEnvelopes([]string{"-"}, &in)
+	envs, err := readIntegrateEnvelopes([]string{"-"}, &in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestIntegrateReportsEveryNodeAndFailsIfOneFails(t *testing.T) {
 	dir := t.TempDir()
 	e := passedEnvelope("gpu-01")
 	e.Results[0].Nodes = []string{"gpu-01", "gpu-missing"}
-	writeEnv(t, dir, "e.json", e)
+	writeIntegrateEnv(t, dir, "e.json", e)
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("name") == "gpu-01" {
@@ -178,7 +178,7 @@ func asExit(err error, ex **exitErr) bool {
 func TestNameMapRenamesTheLookup(t *testing.T) {
 	t.Setenv("BURNIN_INTEGRATE_CREDENTIAL", "tok")
 	dir := t.TempDir()
-	writeEnv(t, dir, "e.json", passedEnvelope("gpu-01"))
+	writeIntegrateEnv(t, dir, "e.json", passedEnvelope("gpu-01"))
 	mapFile := filepath.Join(t.TempDir(), "map")
 	if err := os.WriteFile(mapFile, []byte("gpu-01 gpu-01.dc1\n"), 0o600); err != nil {
 		t.Fatal(err)

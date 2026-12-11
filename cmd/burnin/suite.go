@@ -216,6 +216,22 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 				"test %s has fleetGates, which judge a node against its peers: this run is one node, so they are applied by `burnin outliers` over every node's results", t.Name))
 		}
 	}
+	// spec.redfish on the wrong kind is refused here exactly as in-cluster.
+	if err := plan.RefuseMisplacedRedfish(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	// And redfish-oob itself is cluster-only for now (#680): its credential
+	// comes from a Secret carrying the bmc-credential opt-in, and bare metal
+	// has no Secret to read or label to check. Refusing says so; running it
+	// would exit 3 on every host for want of credentials.
+	for _, t := range p.Tests {
+		if t.Spec.Kind == api.KindRedfishOOB {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+
+					"Kubernetes Secret labelled %s, and there is none on bare metal — run it through the operator",
+				t.Name, api.KindRedfishOOB, api.BMCCredentialLabel)
+		}
+	}
 	return p, warnings, nil
 }
 

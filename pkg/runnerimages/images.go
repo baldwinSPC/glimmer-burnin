@@ -516,6 +516,9 @@ func WithoutDefault() []contract.TestKind {
 		// #542: source and a hardware-verified build (spark-043a), no published
 		// tag yet. It joins defaults the moment one is published.
 		contract.KindCPUBench,
+		// #680: source and fixture tests against DMTF mockups only; no BMC has
+		// been read by it and no tag exists.
+		contract.KindRedfishOOB,
 	}
 }
 

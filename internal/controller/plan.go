@@ -176,6 +176,12 @@ func buildPlanWithLabels(
 	if err := refuseGatedBaseline(tests, baseline); err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseMisplacedRedfish(tests); err != nil {
+		return nil, err
+	}
+	if err := refuseUnenforceableOutOfBand(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseUnreachableAxes(tests); err != nil {
 		return nil, err
 	}

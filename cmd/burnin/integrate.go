@@ -173,7 +173,7 @@ func runIntegrate(args []string) error {
 		return exitWith(exitError, fmt.Errorf("unknown target %q (netbox, nautobot, maas, ironic, kubernetes, metal3)", target))
 	}
 
-	envs, err := readEnvelopes(fs.Args(), os.Stdin)
+	envs, err := readIntegrateEnvelopes(fs.Args(), os.Stdin)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
@@ -262,10 +262,10 @@ func integrateCredential(path string) (string, error) {
 	return env, nil
 }
 
-// readEnvelopes collects envelopes from files, directories and stdin. A file
+// readIntegrateEnvelopes collects envelopes from files, directories and stdin. A file
 // that is not an envelope of this contract version is skipped with a warning
 // where it was found by walking a directory, and is an error where it was named.
-func readEnvelopes(paths []string, stdin io.Reader) ([]*contract.Envelope, error) {
+func readIntegrateEnvelopes(paths []string, stdin io.Reader) ([]*contract.Envelope, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("no input: name envelope files or directories, or - for stdin")
 	}

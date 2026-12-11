@@ -206,6 +206,7 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;create
 
 // Reconcile is the entrypoint: level-based, so every pass re-derives where the
 // run stands from its pinned plan, its status, its pods and the cluster's
@@ -257,6 +258,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	var targets []string
 	if resolveErr == nil {
 		targets, resolveErr = r.resolveTargets(ctx, run.Spec.Target)
+	}
+	if resolveErr == nil {
+		// Before admission and before the plan: a BMC credential Secret that
+		// has not opted in is refused while the run still holds nothing.
+		resolveErr = r.refuseUnlabelledBMCCredentials(ctx, run.Namespace, tests)
 	}
 	if resolveErr != nil {
 		if !isConfigError(resolveErr) {
@@ -730,6 +736,10 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		if settled := r.settleWithoutPod(ctx, run, p, t); settled {
 			continue
 		}
+		// A companion runs from its anchor's step below, not in order (oob.go).
+		if drivenByAnchor(run, p, t) {
+			continue
+		}
 
 		var test passResult
 		apply := func(state advanceState, effect advanceEffect) {
@@ -780,6 +790,9 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 					return out, err
 				}
 				apply(state, effect)
+				if err := r.advanceCompanions(ctx, run, p, i, t, node, launch, busy, capNodes, apply); err != nil {
+					return out, err
+				}
 			}
 		}
 
@@ -958,7 +971,8 @@ func (r *BurnInRunReconciler) advance(
 		// target list up front so that it is honoured across tests, across
 		// repeats, and across a controller restart — the count comes from the
 		// pods that actually exist, not from a wave index nobody persisted.
-		if !busy[node] && len(busy) >= capNodes {
+		oob := isOutOfBand(&t.Spec) // off-node, no cordon, no slot: see oob.go
+		if !oob && !busy[node] && len(busy) >= capNodes {
 			return advancePending, none, nil
 		}
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
@@ -969,11 +983,25 @@ func (r *BurnInRunReconciler) advance(
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
 		}
+		if oob {
+			refusal, oobErr := r.prepareOutOfBand(ctx, run, p, t, newPod)
+			if oobErr != nil {
+				return advancePending, none, oobErr
+			}
+			if refusal != "" {
+				r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
+					runner.Result{Verdict: runner.VerdictError, Message: refusal})
+				return advanceHarvested, advanceEffect{dirty: true}, nil
+			}
+		}
 		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
 		// beside a burn-in that is about to saturate it.
-		cordoned, cordonErr := r.cordonNode(ctx, run, node, &t.Spec)
-		if cordonErr != nil {
-			return advancePending, none, cordonErr
+		cordoned := false
+		if !oob {
+			var cordonErr error
+			if cordoned, cordonErr = r.cordonNode(ctx, run, node, &t.Spec); cordonErr != nil {
+				return advancePending, none, cordonErr
+			}
 		}
 		if ownErr := controllerutil.SetControllerReference(run, newPod, r.Scheme); ownErr != nil {
 			return advancePending, advanceEffect{dirty: cordoned}, ownErr
@@ -981,13 +1009,15 @@ func (r *BurnInRunReconciler) advance(
 		if createErr := r.Create(ctx, newPod); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
 			return advancePending, advanceEffect{dirty: cordoned}, createErr
 		}
-		busy[node] = true
+		if !oob {
+			busy[node] = true
+		}
 		return advanceRunning, advanceEffect{dirty: cordoned}, nil
 	case err != nil:
 		return advancePending, none, err
 	}
 
-	if podLive(&pod) {
+	if podLive(&pod) && !isOutOfBand(&t.Spec) {
 		busy[node] = true
 	}
 
@@ -2368,8 +2398,8 @@ func holdingNodes(run *burninv1alpha1.BurnInRun) map[string]bool {
 	held := map[string]bool{}
 	for i := range run.Status.Results {
 		res := &run.Status.Results[i]
-		if res.Phase.IsTerminal() {
-			continue
+		if res.Phase.IsTerminal() || res.Kind == burninv1alpha1.KindRedfishOOB {
+			continue // an out-of-band result holds no node (oob.go)
 		}
 		for _, n := range res.Nodes {
 			if n != "" {
@@ -2401,10 +2431,13 @@ func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1
 		if !ownedBy(pod, run) || !podLive(pod) {
 			continue
 		}
-		busy[pod.Labels[labelNode]] = true
 		if !podStarted(pod) {
 			awaitingStart = true
 		}
+		if pod.Labels[labelOutOfBand] == "true" {
+			continue // not load on the node it is labelled with (oob.go)
+		}
+		busy[pod.Labels[labelNode]] = true
 	}
 	return busy, awaitingStart, nil
 }

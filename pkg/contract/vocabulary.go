@@ -290,7 +290,21 @@ const (
 	// channel passes every accelerator test. Vendor-free: no accelerator is
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
-	KindCustom   TestKind = "custom" // any image; no built-in parsing
+
+	// KindRedfishOOB is a Node-scope OUT-OF-BAND read (#680): the runner talks
+	// to a BMC or rack manager over Redfish, not to the node's devices, and
+	// polls power-supply, power-shelf, fan, sensor, CDU, coolant and
+	// leak-detection state for its window, plus firmware inventory and the
+	// BMC's event logs. Every in-band runner is blind to PSU redundancy, a
+	// coolant loop running short, or a leak detector tripping; this is the kind
+	// that turns those into acceptance signals.
+	//
+	// It decides nothing itself — every reading is a metric and the profile's
+	// thresholds decide — and it applies no load, so it is not a sustained-load
+	// kind. Credentials come from a Secret labelled
+	// burnin.glimmer.ai/bmc-credential: "true"; see spec.redfish.
+	KindRedfishOOB TestKind = "redfish-oob"
+	KindCustom     TestKind = "custom" // any image; no built-in parsing
 )
 
 // BuiltInKinds are the kinds whose runner image, result parser and metric names
@@ -331,6 +345,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryStress,
 	KindMemoryRetention,
 	KindCPUBench,
+	KindRedfishOOB,
 }
 
 var builtInKinds = func() map[TestKind]bool {
@@ -798,4 +813,14 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
+
+	// The redfish-oob contract (#680). The operator renders these from
+	// spec.redfish, and the credentials only ever from a Secret that carries
+	// the bmc-credential label; a profile that could set them through
+	// spec.runner.env would bypass that opt-in.
+	"BURNIN_REDFISH_ENDPOINT":     {},
+	"BURNIN_REDFISH_USERNAME":     {},
+	"BURNIN_REDFISH_PASSWORD":     {},
+	"BURNIN_REDFISH_CA_BUNDLE":    {},
+	"BURNIN_REDFISH_POLL_SECONDS": {},
 }
