@@ -528,7 +528,13 @@ int main() {
   // spending a single nvbandwidth invocation.
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(device.count, budget);
+  const devices::Plan plan = devices::planIteration(device.count, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  // The node is known to carry accelerators this probe could not reach (no
+  // libcuda, cuInit refused, or fewer devices than the fingerprint records).
+  // The probe's own detail rides along as evidence, after the verdict's name.
+  if (plan.outcome == devices::Plan::Fail) {
+    return fail(detail.empty() ? plan.message : plan.message + " [probe: " + detail + "]");
+  }
   if (plan.outcome == devices::Plan::Skip) return skip(detail.empty() ? plan.message : detail);
   if (plan.outcome == devices::Plan::Error) {
     return error(detail.empty() ? plan.message : detail + ": " + plan.message);

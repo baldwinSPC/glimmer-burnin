@@ -941,6 +941,7 @@ func (r *BurnInRunReconciler) advance(
 			return advancePending, none, nil
 		}
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
+		r.expectAccelerators(ctx, node, newPod)
 		if buildErr != nil {
 			// Unbuildable pod (no image for the kind): machinery error, and
 			// asking again cannot fix it.

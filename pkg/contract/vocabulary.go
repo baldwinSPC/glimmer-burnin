@@ -678,4 +678,12 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
+	EnvExpectedAccelerators:   {},
 }
+
+// EnvExpectedAccelerators is how many accelerators the operator knows the node
+// carries (from its NodeFingerprint). A device runner that sees none, or fewer,
+// reports a Fail with ExpectedHardwareAbsent rather than a Skip: a node whose
+// driver injection broke or whose GPUs left the bus is not "not applicable".
+// Absent means unknown, and the runner behaves as it always did.
+const EnvExpectedAccelerators = "BURNIN_EXPECTED_ACCELERATORS"

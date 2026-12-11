@@ -108,6 +108,7 @@ static int runMain() {
 	std::printf("clock_floor_pct=%.2f\ntemp_ceiling_c=%.2f\n", minClockPct, maxTempC);
 
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
+	if (m.fail) return soak::fail(kKeys, m.error);
 	if (m.skip) return soak::skip(kKeys, m.error);
 	if (!m.ok) return soak::errored(kKeys, m.error + "; hardware unjudged");
 
