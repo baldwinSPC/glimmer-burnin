@@ -1372,6 +1372,55 @@ func TestRun_RunnerExitTwoIsTheOnlySkip(t *testing.T) {
 	}
 }
 
+// A collective on a run that selected ONE node is a declared skip, never a pass
+// and never a failure (#570). The single-AMD-node case is decided by the runner
+// from what it can see — nccl-rocm prints NCCL_PAIR_SKIP and exits 2 when HIP
+// reports fewer than two devices — and the operator's only job is to carry that
+// through unchanged: Skipped on the result, the reason intact, counted apart
+// from Passed, and no retry. The controller deliberately special-cases no vendor
+// (see TestRun_ControllerSpecialCasesNoVendor), so this is asserted from the
+// runner's captured output rather than from a node label.
+func TestRun_CollectiveOnOneNodeIsASkipWithItsReason(t *testing.T) {
+	const reason = "no BURNIN_ROLE and no BURNIN_NRANKS: this is a Node-scope run, and this node has 1 accelerator(s) — an all-reduce needs at least two ranks"
+	nccl := &burninv1alpha1.BurnInTest{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "nccl"},
+		Spec: burninv1alpha1.BurnInTestSpec{
+			Kind:   burninv1alpha1.KindNCCL,
+			Scope:  burninv1alpha1.ScopeNode,
+			Runner: &burninv1alpha1.RunnerSpec{Image: "example.invalid/nccl-rocm:v1"},
+		},
+	}
+	h := newHarness(t,
+		gb10Node("halo-a"),
+		nccl,
+		profile("acceptance", nil, false, testRef("nccl")),
+		newRun("run1", "acceptance", "halo-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(h.pods("run1")["halo-a"], 2, "NCCL_PAIR_SKIP: "+reason+"\n", "Error")
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	res := run.Status.Results[0]
+	if res.Phase != burninv1alpha1.RunSkipped {
+		t.Fatalf("phase = %q, want Skipped (message %q)", res.Phase, res.Message)
+	}
+	if !strings.Contains(res.Message, "needs at least two ranks") {
+		t.Errorf("the skip reason was lost on its way to the status: %q", res.Message)
+	}
+	if run.Status.Skipped != 1 || run.Status.Passed != 0 || run.Status.Failed != 0 || run.Status.Errored != 0 {
+		t.Errorf("counters passed/failed/errored/skipped = %d/%d/%d/%d, want 0/0/0/1 — a skip must stay distinct from all three",
+			run.Status.Passed, run.Status.Failed, run.Status.Errored, run.Status.Skipped)
+	}
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Errorf("run phase = %q, want Passed — a skip is not a failure", run.Status.Phase)
+	}
+	if len(res.Attempts) != 1 {
+		t.Errorf("attempts = %d, want 1 — a skip is never retried", len(res.Attempts))
+	}
+}
+
 // ─── Facility interlock: maxConcurrentNodes ───────────────────────────────────
 
 // The default is 1, and it is a safety default rather than a performance one:
