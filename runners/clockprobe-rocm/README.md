@@ -137,7 +137,7 @@ correlation against.
 ## Build notes
 
 **Build from AMD's devel image, not from apt.** The build stage is
-`rocm/dev-ubuntu-24.04:7.2.3-complete`, matching how every NVIDIA runner here
+`rocm/dev-ubuntu-24.04:7.14.0-full`, matching how every NVIDIA runner here
 builds against `nvcr.io/nvidia/cuda:*-devel`. The first two CI builds of this
 image assembled the toolchain from apt instead, and both failed on package
 archaeology rather than on anything about this runner:
@@ -157,11 +157,11 @@ already tracks. If you re-pin `ROCM_VERSION`, keep the pin, and keep both
 `ldd` assertions: one proves the built binary links the HIP runtime, the other
 proves the runtime stage actually resolves it.
 
-**Why 7.2.3 and not 6.4.4** (#531): this runner pinned 6.4.4, the first release
+**Why 7.x and not 6.4.4** (#531; now 7.14, one line for every `-rocm` runner, and its offload targets come from the shared `rocm_targets` list): this runner pinned 6.4.4, the first release
 train listing gfx1151, until a hardware pass could measure both. It did. On a
 Strix Halo with kernel 6.18.44 and host ROCm 7.14, every image built on 6.4.4
 found the device and selected its gfx1151 code object, then could not finalise
 it (`HSA_STATUS_ERROR_OUT_OF_RESOURCES`, reported by HIP as
-`hipErrorNoBinaryForGpu`). 7.2.x is the userland other workloads already run on
-that host. The five apt-installed `-rocm` runners share this pin; `nccl-rocm`
-needs 7.12+ for RCCL.
+`hipErrorNoBinaryForGpu`). 7.2.x was the userland other workloads
+already ran on that host; the move to 7.14 (so every `-rocm` runner shares
+`nccl-rocm`'s 7.12+ RCCL floor) has not been re-measured on Strix Halo.

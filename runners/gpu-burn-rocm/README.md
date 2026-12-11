@@ -80,4 +80,4 @@ fires if ANY device returned a wrong answer, not just device 0.
 ## Status
 
 **Not verified on hardware** (#320). No published image, no registered default;
-amd64-only (#319). Covers gfx1151, gfx1100 and gfx942.
+amd64-only (#319). Covers gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list).

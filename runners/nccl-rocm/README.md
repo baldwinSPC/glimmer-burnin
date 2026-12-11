@@ -23,7 +23,7 @@ still, but it is a breaking contract change across every existing profile.)
 
 ## It needs ROCm 7.12+, and 7.2.x will not do
 
-The other `-rocm` runners pin 7.2.3, a maintenance train. This one cannot.
+Every `-rocm` runner is on ROCm 7.14.0, because this one cannot use the 7.2.x maintenance train the others used to pin.
 
 RCCL did not support gfx1151 until [rocm-systems PR #3415](https://github.com/ROCm/rocm-systems/pull/3415)
 (merged 2026-02-26), first shipped in **ROCm 7.12**. The `rocm-7.2.x` line is a
@@ -52,8 +52,7 @@ a patched `librccl.so` is describing the pre-7.12 world.
 
 ## AMD's apt repository cannot supply this runtime
 
-Every other `-rocm` runner installs its ROCm runtime from `repo.radeon.com`.
-This one cannot, and the reason compounds the version floor above:
+No `-rocm` runner installs its ROCm runtime from `repo.radeon.com`, and the reason compounds the version floor above:
 **the apt repository tops out at 7.2.4.** There is no 7.12, 7.13 or 7.14
 published there at all, and `apt/latest` *is* 7.2.4 — the exact maintenance line
 that never received the gfx1151 fix. AMD's container images are a dozen minor

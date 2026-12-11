@@ -111,7 +111,7 @@ multi-GPU AMD node.
 
 **Not verified on hardware** (#320). The temperature ceiling and clock floor are
 published-behaviour defaults, not fleet baselines. No published image, no
-registered default; amd64-only (#319). Covers gfx1151, gfx1100 and gfx942 — the
+registered default; amd64-only (#319). Covers gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list) — the
 load is plain fp32 with no matrix-instruction dependency.
 
 The amdgpu fault patterns are likewise **built from the driver's published

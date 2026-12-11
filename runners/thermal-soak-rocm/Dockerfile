@@ -21,7 +21,7 @@
 # Build from AMD's devel image rather than assembling ROCm from apt — the
 # convention every NVIDIA runner here follows with nvcr.io/nvidia/cuda:*-devel,
 # and the thing clockprobe-rocm's first two CI builds paid to learn.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.3-complete
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full
 FROM ${ROCM_IMAGE} AS build
 
 # The offload targets this image carries device code for.  HIP has no JIT
@@ -32,8 +32,10 @@ FROM ${ROCM_IMAGE} AS build
 #
 #   gfx1151  Strix Halo / Ryzen AI Max (the hardware this exists for)
 #   gfx1100  RDNA3 dGPU (7900 class)
+#   gfx90a   Instinct MI210/MI250X
 #   gfx942   Instinct MI300X/MI325X
-ARG GPU_TARGETS="gfx1151 gfx1100 gfx942"
+#   gfx950   Instinct MI350X/MI355X
+ARG GPU_TARGETS=""
 
 RUN set -eu; \
     hipcc=/opt/rocm/bin/hipcc; \
@@ -46,38 +48,59 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h /src/
+COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h rocm_targets check_offload.sh /src/
 COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
-RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
+# The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
+# binary is then asked what code it actually carries: check_offload.sh fails the
+# build when any listed target is missing from the code objects.
+RUN set -eu; \
+    mkdir -p /out; cd /src; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
+    [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
+    /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
-      $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \
-      -DBURNIN_BUILT_TARGETS="\"${GPU_TARGETS}\"" \
-      -o /out/thermal-soak-rocm thermal_soak_rocm.cc
+      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
+      -o /out/thermal-soak-rocm thermal_soak_rocm.cc; \
+    sh check_offload.sh /out/thermal-soak-rocm ${targets}
 
-RUN ldd /out/thermal-soak-rocm | tee /out/ldd.txt \
+RUN LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/thermal-soak-rocm | tee /out/ldd.txt \
     && grep -q libamdhip64 /out/ldd.txt \
     && ! grep -q 'not found' /out/ldd.txt
+
+# ── collect the ROCm runtime, because APT CANNOT SUPPLY IT ───────────────────
+# AMD's apt repository tops out at 7.2.4, so a 7.14 binary cannot be paired with
+# an apt runtime. The libraries come from the devel image that compiled the
+# binary (the closure ldd resolves under /opt/rocm plus the HIP companions that
+# are only dlopen'd), exactly as nccl-rocm does. The runtime stage asserts that
+# nothing is left unresolved.
+RUN set -eu; \
+    mkdir -p /rocm-runtime; \
+    LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/thermal-soak-rocm | awk '{print $3}' | \
+      grep -E '^/opt/rocm' | while read -r lib; do \
+      cp -L "$lib" /rocm-runtime/; \
+    done; \
+    for extra in libhsakmt.so.1 libamd_comgr.so.3 librocprofiler-register.so.0 \
+                 libhsa-runtime64.so.1; do \
+      if [ -f "/opt/rocm/lib/$extra" ]; then cp -L "/opt/rocm/lib/$extra" /rocm-runtime/; fi; \
+    done; \
+    n=$(find /rocm-runtime -name '*.so*' | wc -l); \
+    echo "collected $n ROCm libraries"; \
+    if [ "$n" -lt 2 ]; then \
+      echo "ERROR: collected $n ROCm libraries, which cannot be right." >&2; \
+      exit 1; \
+    fi
 
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
 FROM docker.io/library/ubuntu:24.04
 
-ARG ROCM_VERSION=7.2.3
+# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
+# No ROCm apt repository is configured: see the collection step above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates wget gnupg \
-  && wget -qO- https://repo.radeon.com/rocm/rocm.gpg.key \
-      | gpg --dearmor > /usr/share/keyrings/rocm.gpg \
-  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
-      > /etc/apt/sources.list.d/rocm.list \
-  # The origin pin: Ubuntu ships its own builds of ROCm package names, and the
-  # runtime the binary loads must be the one it was compiled against.  See
-  # clockprobe-rocm's README for the build this rule was learned from.
-  && printf 'Package: *\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' \
-      > /etc/apt/preferences.d/rocm \
-  && apt-get update && apt-get install -y --no-install-recommends \
-      rocm-hip-runtime \
-  && apt-get purge -y wget gnupg && apt-get autoremove -y \
+      libnuma1 ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+COPY --from=build /rocm-runtime/ /opt/rocm/lib/
 ENV LD_LIBRARY_PATH=/opt/rocm/lib
 
 COPY --from=build /out/thermal-soak-rocm /usr/local/bin/thermal-soak-rocm

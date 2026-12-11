@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+
+package runners
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The -rocm runners share one ROCm release and one offload-target list. Each
+// directory is its own Docker build context, so the list (rocm_targets) and the
+// build-time code-object check (check_offload.sh) are byte-identical copies,
+// which sharedsource_test.go holds. This file holds the rest: that every image
+// actually reads them, and that the check does what its name says.
+
+func rocmDirs(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, d := range runnerDirs(t) {
+		if strings.HasSuffix(d, "-rocm") {
+			out = append(out, d)
+		}
+	}
+	if len(out) < 6 {
+		t.Fatalf("found %d -rocm runners (%v); expected at least the six this test was written for", len(out), out)
+	}
+	return out
+}
+
+func readRocmTargets(t *testing.T, dir string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "rocm_targets"))
+	if err != nil {
+		t.Fatalf("%s: every -rocm runner carries the shared rocm_targets list: %v", dir, err)
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestRocmTargetsCoverTheSupportedParts(t *testing.T) {
+	got := map[string]bool{}
+	for _, tgt := range readRocmTargets(t, "clockprobe-rocm") {
+		got[tgt] = true
+	}
+	// MI210/MI250X, MI300X/MI325X, MI350X/MI355X, and the two RDNA parts the
+	// runners were first built for.
+	for _, want := range []string{"gfx90a", "gfx942", "gfx950", "gfx1151", "gfx1100"} {
+		if !got[want] {
+			t.Errorf("rocm_targets has no %s; a part with no code object here is refused by every image", want)
+		}
+	}
+}
+
+func TestRocmDockerfilesShareOneReleaseAndOneList(t *testing.T) {
+	imageRE := regexp.MustCompile(`(?m)^ARG ROCM_IMAGE=(\S+)$`)
+	images := map[string][]string{}
+	for _, d := range rocmDirs(t) {
+		b, err := os.ReadFile(filepath.Join(d, "Dockerfile"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		df := string(b)
+
+		m := imageRE.FindStringSubmatch(df)
+		if m == nil {
+			t.Errorf("%s: no ARG ROCM_IMAGE", d)
+			continue
+		}
+		if !strings.HasPrefix(m[1], "docker.io/rocm/") {
+			t.Errorf("%s: base image %q must be fully qualified (docker.io/rocm/...)", d, m[1])
+		}
+		images[m[1]] = append(images[m[1]], d)
+
+		// The list comes from rocm_targets. A literal default would be a second
+		// list, and a second list is how one image ends up missing a part.
+		if regexp.MustCompile(`(?m)^ARG GPU_TARGETS="[^"]`).MatchString(df) {
+			t.Errorf("%s: GPU_TARGETS must default to empty (the shared rocm_targets list), not a literal", d)
+		}
+		for _, want := range []string{"rocm_targets", "check_offload.sh"} {
+			if !strings.Contains(df, "COPY ") || !strings.Contains(df, want) {
+				t.Errorf("%s: Dockerfile never copies %s into the build", d, want)
+			}
+		}
+		if !strings.Contains(df, "sh check_offload.sh ") {
+			t.Errorf("%s: the build never checks the code objects it produced", d)
+		}
+		if strings.Contains(df, "repo.radeon.com/rocm/apt") {
+			t.Errorf("%s: apt stops at 7.2.4; the runtime must be collected from the devel image", d)
+		}
+	}
+	if len(images) != 1 {
+		t.Errorf("the -rocm runners are on %d ROCm images, want one: %v", len(images), images)
+	}
+}
+
+// fakeTool writes an executable shell script into dir.
+func fakeTool(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runCheckOffload(t *testing.T, path string, args ...string) (string, error) {
+	t.Helper()
+	script, err := filepath.Abs("clockprobe-rocm/check_offload.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", append([]string{script}, args...)...)
+	cmd.Env = []string{"PATH=" + path}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestCheckOffloadWithRocObjLs(t *testing.T) {
+	tools := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "runner")
+	if err := os.WriteFile(bin, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listing := "1\thost-x86_64-unknown-linux-gnu-\tfile://" + bin + "#offset=1&size=0\n" +
+		"1\thipv4-amdgcn-amd-amdhsa--gfx90a:xnack+\tfile://" + bin + "#offset=2&size=3\n" +
+		"1\thipv4-amdgcn-amd-amdhsa--gfx942:sramecc+:xnack-\tfile://" + bin + "#offset=2&size=3\n" +
+		"1\thipv4-amdgcn-amd-amdhsa--gfx1100\tfile://" + bin + "#offset=2&size=3\n"
+	fakeTool(t, tools, "roc-obj-ls", "cat <<'EOF'\n"+listing+"EOF\n")
+	path := tools + ":/usr/bin:/bin"
+
+	if out, err := runCheckOffload(t, path, bin, "gfx90a", "gfx942", "gfx1100"); err != nil {
+		t.Errorf("every target present must pass: %v\n%s", err, out)
+	}
+	// gfx950 is absent, and gfx1100 must not be satisfied by a longer name.
+	out, err := runCheckOffload(t, path, bin, "gfx942", "gfx950")
+	if err == nil || !strings.Contains(out, "gfx950") {
+		t.Errorf("a missing target must fail and name it; err=%v out=%s", err, out)
+	}
+	if _, err := runCheckOffload(t, path, bin, "gfx110"); err == nil {
+		t.Error("gfx110 must not be satisfied by gfx1100")
+	}
+}
+
+func TestCheckOffloadFailsClosed(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "runner")
+	// No roc-obj-ls on PATH: the fallback reads the bundle entry names.
+	if err := os.WriteFile(bin, []byte("\x00hipv4-amdgcn-amd-amdhsa--gfx942\x00more\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCheckOffload(t, "/usr/bin:/bin", bin, "gfx942"); err != nil {
+		t.Errorf("fallback must find the entry: %v\n%s", err, out)
+	}
+	if _, err := runCheckOffload(t, "/usr/bin:/bin", bin, "gfx942", "gfx950"); err == nil {
+		t.Error("fallback must fail on a missing target")
+	}
+
+	// A binary with no code objects, and a lister that prints nothing, prove
+	// nothing about any target and must not pass.
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, []byte("host only"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCheckOffload(t, "/usr/bin:/bin", empty, "gfx942"); err == nil {
+		t.Error("a binary with no code objects must fail")
+	}
+	tools := t.TempDir()
+	fakeTool(t, tools, "roc-obj-ls", "exit 0\n")
+	if _, err := runCheckOffload(t, tools+":/usr/bin:/bin", bin, "gfx942"); err == nil {
+		t.Error("an empty roc-obj-ls listing must fail")
+	}
+	if _, err := runCheckOffload(t, "/usr/bin:/bin", bin); err == nil {
+		t.Error("no targets given must be a usage error")
+	}
+}

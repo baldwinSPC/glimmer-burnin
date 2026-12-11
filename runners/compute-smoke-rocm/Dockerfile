@@ -26,7 +26,7 @@
 # and clockprobe-rocm's first two CI builds are the record of what the other
 # way costs: Ubuntu's universe hipcc shadowed AMD's, and the hand-picked
 # package set could not link device code.  See that runner's README.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.3-complete
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full
 FROM ${ROCM_IMAGE} AS build
 
 # The offload targets this image carries device code for.
@@ -44,44 +44,65 @@ FROM ${ROCM_IMAGE} AS build
 # gfx1151 at all (see wmma_tile.h). CDNA parts are therefore NOT covered by this
 # image, and gfx_gate.h's kernelCovers reports one as an Error (hardware
 # unjudged) rather than pretending otherwise.
-ARG GPU_TARGETS="gfx1151 gfx1100"
+ARG GPU_TARGETS=""
 
-COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h device_fold.h /src/
+COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h device_fold.h rocm_targets check_offload.sh /src/
 
 # BURNIN_BUILT_TARGETS bakes the offload list into the binary so it can answer
 # "what was I built for" at runtime.  That is not a convenience: archMatch
 # compares the part in front of it against this string, and a binary that had
 # to be TOLD its own targets could be told wrong.
-RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
+# The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
+# binary is then asked what code it actually carries: check_offload.sh fails the
+# build when any listed target is missing from the code objects.
+RUN set -eu; \
+    mkdir -p /out; cd /src; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | grep '^gfx11' | xargs)}"; \
+    [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
+    /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
-      $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \
-      -DBURNIN_BUILT_TARGETS="\"${GPU_TARGETS}\"" \
-      -o /out/compute-smoke-rocm compute_smoke_rocm.cc
+      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
+      -o /out/compute-smoke-rocm compute_smoke_rocm.cc; \
+    sh check_offload.sh /out/compute-smoke-rocm ${targets}
 
-RUN ldd /out/compute-smoke-rocm | tee /out/ldd.txt \
+RUN LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/compute-smoke-rocm | tee /out/ldd.txt \
     && grep -q libamdhip64 /out/ldd.txt \
     && ! grep -q 'not found' /out/ldd.txt
+
+# ── collect the ROCm runtime, because APT CANNOT SUPPLY IT ───────────────────
+# AMD's apt repository tops out at 7.2.4, so a 7.14 binary cannot be paired with
+# an apt runtime. The libraries come from the devel image that compiled the
+# binary (the closure ldd resolves under /opt/rocm plus the HIP companions that
+# are only dlopen'd), exactly as nccl-rocm does. The runtime stage asserts that
+# nothing is left unresolved.
+RUN set -eu; \
+    mkdir -p /rocm-runtime; \
+    LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/compute-smoke-rocm | awk '{print $3}' | \
+      grep -E '^/opt/rocm' | while read -r lib; do \
+      cp -L "$lib" /rocm-runtime/; \
+    done; \
+    for extra in libhsakmt.so.1 libamd_comgr.so.3 librocprofiler-register.so.0 \
+                 libhsa-runtime64.so.1; do \
+      if [ -f "/opt/rocm/lib/$extra" ]; then cp -L "/opt/rocm/lib/$extra" /rocm-runtime/; fi; \
+    done; \
+    n=$(find /rocm-runtime -name '*.so*' | wc -l); \
+    echo "collected $n ROCm libraries"; \
+    if [ "$n" -lt 2 ]; then \
+      echo "ERROR: collected $n ROCm libraries, which cannot be right." >&2; \
+      exit 1; \
+    fi
 
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
 FROM docker.io/library/ubuntu:24.04
 
-ARG ROCM_VERSION=7.2.3
+# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
+# No ROCm apt repository is configured: see the collection step above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates wget gnupg \
-  && wget -qO- https://repo.radeon.com/rocm/rocm.gpg.key \
-      | gpg --dearmor > /usr/share/keyrings/rocm.gpg \
-  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
-      > /etc/apt/sources.list.d/rocm.list \
-  # The origin pin, for the reason clockprobe-rocm's first CI build recorded:
-  # Ubuntu ships its own builds of ROCm package names, and the runtime the
-  # binary loads must be the one it was compiled against.
-  && printf 'Package: *\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' \
-      > /etc/apt/preferences.d/rocm \
-  && apt-get update && apt-get install -y --no-install-recommends \
-      rocm-hip-runtime \
-  && apt-get purge -y wget gnupg && apt-get autoremove -y \
+      libnuma1 ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+COPY --from=build /rocm-runtime/ /opt/rocm/lib/
 ENV LD_LIBRARY_PATH=/opt/rocm/lib
 
 COPY --from=build /out/compute-smoke-rocm /usr/local/bin/compute-smoke-rocm
