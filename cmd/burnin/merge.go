@@ -106,7 +106,11 @@ type rankRecord struct {
 	// without it (written by an older `burnin run`) gates nothing, exactly as
 	// before.
 	Thresholds map[string][]api.Threshold `json:"thresholds,omitempty"`
-	Note       string                     `json:"note,omitempty"`
+	// MinimumEvidence is the profile's spec.minimumEvidence, recorded for the
+	// same reason as Required: the merge has no profile to read it from. Zero
+	// (unset, or a record from an older `burnin run`) means the default of one.
+	MinimumEvidence int32  `json:"minimumEvidence,omitempty"`
+	Note            string `json:"note,omitempty"`
 }
 
 type mergeFlags struct {
@@ -257,25 +261,40 @@ func collectiveIDOf(records []rankRecord) (string, error) {
 	return "", nil
 }
 
-// requiredPlan rebuilds just enough plan for codeFor to read which tests decide
-// the exit code.
+// requiredPlan rebuilds just enough plan for the merged verdict and codeFor to
+// read which tests decide the run, and how much evidence it needs.
 //
 // A test is required if ANY rank recorded it as required. Ranks running one
 // profile agree; a disagreement means they ran different profiles, and treating
 // the test as required is the conservative half — it lets a failure reach the
 // exit code rather than being silently discarded as optional.
+//
+// Records that carry no Required map at all were written before the field
+// existed. Every test in them is treated as required, which is how the merged
+// phase always read them; reading them as all-optional would make every such
+// collective "nothing judged" under the evidence rule.
+//
+// MinimumEvidence is the highest any rank recorded, for the same conservative
+// reason.
 func requiredPlan(records []rankRecord) localrun.Plan {
 	required := map[string]bool{}
+	legacy := true
+	var p localrun.Plan
 	for _, rec := range records {
+		if rec.Required != nil {
+			legacy = false
+		}
 		for name, req := range rec.Required {
 			if req {
 				required[name] = true
 			}
 		}
+		if rec.MinimumEvidence > p.MinimumEvidence {
+			p.MinimumEvidence = rec.MinimumEvidence
+		}
 	}
-	var p localrun.Plan
 	for _, r := range records[0].Results {
-		p.Tests = append(p.Tests, localrun.PlannedTest{Name: r.Name, Required: required[r.Name]})
+		p.Tests = append(p.Tests, localrun.PlannedTest{Name: r.Name, Required: legacy || required[r.Name]})
 	}
 	return p
 }
@@ -424,7 +443,7 @@ func mergeRanks(records []rankRecord, nranks int) (localrun.Report, map[string]s
 			rep.Summary.Errored++
 		}
 	}
-	rep.Phase = mergedPhase(rep.Results)
+	rep.Phase = mergedPhase(rep.Results, requiredPlan(records), nodes)
 	return rep, fingerprint, nil
 }
 
@@ -667,22 +686,36 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// mergedPhase is the run's own phase, by the same precedence the engine uses.
-func mergedPhase(results []localrun.TestResult) api.RunPhase {
-	phase := api.RunPassed
-	judged := false
-	for _, r := range results {
-		switch r.Phase {
-		case api.RunFailed:
-			return api.RunFailed
-		case api.RunError:
-			phase = api.RunError
-			judged = true
-		case api.RunPassed:
-			judged = true
-		}
+// mergedPhase is the run's own phase, by the rule the operator's finalize
+// uses: a REQUIRED failure decides, then a required error, and otherwise the
+// run is Passed only if verdict.NodesWithoutEvidence finds every node with at
+// least p.MinimumEvidence required passes. Short of that it is Skipped — this
+// CLI's "nothing judged", exit 2 — where the operator says Error/NoEvidence.
+//
+// An optional test is recorded and decides nothing, in either direction.
+func mergedPhase(results []localrun.TestResult, p localrun.Plan, nodes []string) api.RunPhase {
+	required := map[string]bool{}
+	for _, t := range p.Tests {
+		required[t.Name] = t.Required
 	}
-	if !judged {
+	phase := api.RunPassed
+	ev := make([]verdict.Evidence, 0, len(results))
+	for _, r := range results {
+		if required[r.Name] {
+			switch r.Phase {
+			case api.RunFailed:
+				return api.RunFailed
+			case api.RunError:
+				phase = api.RunError
+			}
+		}
+		ev = append(ev, verdict.Evidence{
+			Required: required[r.Name],
+			Passed:   r.Phase == api.RunPassed,
+			Nodes:    r.Nodes,
+		})
+	}
+	if phase == api.RunPassed && len(verdict.NodesWithoutEvidence(nodes, ev, int(p.MinimumEvidence))) > 0 {
 		return api.RunSkipped
 	}
 	return phase

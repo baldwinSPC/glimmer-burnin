@@ -175,6 +175,7 @@ func TestMergeAFailingRankFailsTheCollective(t *testing.T) {
 func TestRankRecordRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	want := rankRec(1, 2, "spark-b", passed("nccl", map[string]string{"busBandwidthGBs": "40.1"}))
+	want.MinimumEvidence = 2
 	if err := writeJSON(dir+"/ranks/"+rankRecordName(1), want); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +186,9 @@ func TestRankRecordRoundTrips(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Rank != 1 || got[0].Node != "spark-b" || got[0].NRanks != 2 {
 		t.Fatalf("round-trip lost something: %+v", got)
+	}
+	if got[0].MinimumEvidence != 2 {
+		t.Errorf("minimumEvidence did not survive: %d", got[0].MinimumEvidence)
 	}
 	if got[0].Results[0].Metrics["busBandwidthGBs"] != "40.1" {
 		t.Errorf("metrics did not survive: %+v", got[0].Results)

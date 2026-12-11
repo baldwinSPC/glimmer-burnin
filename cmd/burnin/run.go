@@ -348,7 +348,7 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		required[t.Name] = t.Required
 	}
 
-	var sawFail, sawError, sawPass bool
+	var sawFail, sawError bool
 	for _, r := range rep.Results {
 		if !required[r.Name] {
 			// An optional test is recorded and does not decide the run.
@@ -359,8 +359,6 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 			sawFail = true
 		case api.RunError:
 			sawError = true
-		case api.RunPassed:
-			sawPass = true
 		}
 	}
 	switch {
@@ -368,10 +366,13 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		return exitFail
 	case sawError:
 		return exitError
-	case sawPass:
-		return exitPass
-	default:
+	case localrun.MissingEvidence(p, rep.Results):
+		// Fewer required passes than spec.minimumEvidence — every required
+		// test skipped, in the default case. The operator's rule, by the
+		// same function.
 		return exitNothingJudged
+	default:
+		return exitPass
 	}
 }
 
@@ -640,17 +641,18 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 	// partial turnout for Pass and for Skip alike.
 	if rz != nil && rz.Rank != nil {
 		rec := rankRecord{
-			Rank:         int(*rz.Rank),
-			CollectiveID: rz.CollectiveID,
-			NRanks:       int(rz.NRanks),
-			Node:         rep.Node,
-			Phase:        string(rep.Phase),
-			StartedAt:    rep.StartedAt.UTC(),
-			FinishedAt:   rep.FinishedAt.UTC(),
-			Results:      rep.Results,
-			Required:     requiredNames(p),
-			Thresholds:   thresholdsByName(p),
-			Fingerprint:  fingerprint(rep.Node),
+			Rank:            int(*rz.Rank),
+			CollectiveID:    rz.CollectiveID,
+			NRanks:          int(rz.NRanks),
+			Node:            rep.Node,
+			Phase:           string(rep.Phase),
+			StartedAt:       rep.StartedAt.UTC(),
+			FinishedAt:      rep.FinishedAt.UTC(),
+			Results:         rep.Results,
+			Required:        requiredNames(p),
+			Thresholds:      thresholdsByName(p),
+			MinimumEvidence: p.MinimumEvidence,
+			Fingerprint:     fingerprint(rep.Node),
 			Note: "One rank of a collective. NOT a verdict: a group verdict is about the " +
 				"COLLECTIVE, and no single rank knows whether every other rank took part. " +
 				"Run `burnin merge` over the directory holding every rank's record.",

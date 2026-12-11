@@ -556,6 +556,13 @@ func combineGroup(members []groupMember, logErr error, spec *burninv1alpha1.Burn
 		Verdict:      c.Verdict,
 		ExitCode:     c.ExitCode,
 	}
+	// A pass marker from any rank counts as the group having said something,
+	// exactly as a metric from any rank does: Silent is about TOTAL absence.
+	for _, m := range members {
+		if m.result != nil && m.result.DeclaredPass {
+			out.DeclaredPass = true
+		}
+	}
 
 	// THE ORDER HERE IS THE POINT. groupMessage is the unbounded half — it embeds
 	// each rank's own last stdout line, which nothing caps — so IT is clamped,
