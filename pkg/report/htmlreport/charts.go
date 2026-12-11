@@ -66,6 +66,15 @@ type chartBlock struct {
 	Legend   []legendItem
 	Columns  []string // series labels
 	Rows     []chartRow
+	Stats    []chartStat
+}
+
+// chartStat is a series in words: what the chart shows, for a reader with no
+// graphics.
+type chartStat struct {
+	Label                 string
+	Points                int
+	Min, Max, First, Last string
 }
 
 type legendItem struct {
@@ -223,6 +232,7 @@ func drawChart(n int, k seriesKey, bySeries map[string][]point) chartBlock {
 		for _, p := range pts {
 			mn, mx = math.Min(mn, p.v), math.Max(mx, p.v)
 		}
+		b.Stats = append(b.Stats, chartStat{Label: l, Points: len(pts), Min: num(mn), Max: num(mx), First: num(first.v), Last: num(last.v)})
 		fmt.Fprintf(&d, " %s: %d points, first %s, last %s, range %s to %s.",
 			l, len(pts), num(first.v), num(last.v), num(mn), num(mx))
 	}

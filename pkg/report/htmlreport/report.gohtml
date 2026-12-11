@@ -271,6 +271,19 @@ tr.worst td{font-weight:650}
 </section>
 {{end}}
 
+{{if .Faults}}
+<section>
+  <div class="head"><h2>Fault timeline</h2><span class="sub">First checkpoint in which each fault counter rose</span></div>
+  <div class="scroll">
+    <table>
+      <caption class="sub" style="text-align:left;padding-bottom:6px">The checkpoint bounds when the fault happened; it does not time it.</caption>
+      <thead><tr><th>Node</th><th>Test</th><th>Counter</th><th>Checkpoint</th><th>Sent</th><th class="num">From</th><th class="num">To</th><th>Note</th></tr></thead>
+      <tbody>{{range .Faults}}<tr><td class="node">{{.Node}}</td><td>{{.Test}}</td><td class="mono">{{.Counter}}</td><td>{{.Checkpoint}}</td><td class="mono">{{.At}}</td><td class="num">{{.From}}</td><td class="num">{{.To}}</td><td>{{.Note}}</td></tr>{{end}}</tbody>
+    </table>
+  </div>
+</section>
+{{end}}
+
 {{if .Charts}}
 <section>
   <div class="head"><h2>Metrics over time</h2><span class="sub">Folded value at each checkpoint, not raw samples</span></div>

@@ -68,11 +68,7 @@ func (Renderer) ContentType() string { return "text/html; charset=utf-8" }
 // Render produces the document.
 func (Renderer) Render(in report.Input) ([]report.Output, error) {
 	p := build(report.BuildView(in))
-	// Time-aware sections come from the whole Input, not the view: the view is
-	// the verdict of record, and the history is everything before it.
-	p.History = buildHistory(in)
-	p.Charts = buildCharts(in)
-	p.Devices = buildDevices(report.BuildView(in), in.Artifacts)
+	addTimeSections(&p, in)
 
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, p); err != nil {
@@ -96,6 +92,7 @@ type page struct {
 	History   []historyRow
 	Charts    []chartBlock
 	Devices   []deviceBlock
+	Faults    []faultRow
 	Warnings  []string
 	Meta      metaBlock
 }

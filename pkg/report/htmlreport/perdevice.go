@@ -19,7 +19,7 @@ import (
 // Input.Artifacts. When it did not, the table says the readings were not
 // supplied; it never reconstructs them from the fold.
 
-const perDeviceArtifact = "per-device.json"
+const perDeviceArtifact = report.PerDeviceArtifact
 
 type deviceBlock struct {
 	Node, Test string

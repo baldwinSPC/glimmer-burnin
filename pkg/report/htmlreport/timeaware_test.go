@@ -16,6 +16,10 @@ import (
 var update = flag.Bool("update", false, "rewrite golden files")
 
 func checkpoint(seq int, ts string, temp1, temp2 string) *contract.Envelope {
+	ecc1 := "0"
+	if seq == 3 {
+		ecc1 = "2"
+	}
 	return &contract.Envelope{
 		Version: contract.Version, DeliveryID: fmt.Sprintf("cp%d", seq), Reason: contract.ReasonCheckpoint,
 		SentAt: at(ts), Run: contract.RunRef{Namespace: "burnin", Name: "acceptance", UID: "uid-1", Profile: "soak"},
@@ -24,9 +28,9 @@ func checkpoint(seq int, ts string, temp1, temp2 string) *contract.Envelope {
 		Progress: &contract.Progress{PlannedExecutions: 4, CurrentNodes: []string{"n1"}},
 		Results: []contract.TestResult{
 			{Name: "gpu-burn", Kind: "gpu-burn", Phase: "Running", Nodes: []string{"n1"},
-				Metrics: map[string]string{"gpuTempC": temp1, "powerDrawW": "300", "sustainedClockPct": "97.5"}},
+				Metrics: map[string]string{"gpuTempC": temp1, "powerDrawW": "300", "eccErrors": ecc1, "sustainedClockPct": "97.5"}},
 			{Name: "gpu-burn", Kind: "gpu-burn", Phase: "Running", Nodes: []string{"n2"},
-				Metrics: map[string]string{"gpuTempC": temp2, "powerDrawW": "310", "sustainedClockPct": "n/a"}},
+				Metrics: map[string]string{"gpuTempC": temp2, "powerDrawW": "310", "eccErrors": "3", "sustainedClockPct": "n/a"}},
 		},
 	}
 }
@@ -139,5 +143,30 @@ func TestNoCheckpointsMeansNoTimeSections(t *testing.T) {
 		if strings.Contains(body, s) {
 			t.Errorf("%q rendered with no data behind it", s)
 		}
+	}
+}
+
+func TestFaultTimelineNamesTheFirstCheckpointThatRose(t *testing.T) {
+	body := between(html(t, timeAwareInput()), "Fault timeline", "</section>")
+	n1 := between(body, ">n1<", "</tr>")
+	if !strings.Contains(n1, "eccErrors") || !strings.Contains(n1, "<td>3</td>") {
+		t.Errorf("n1 ecc rise at checkpoint 3 not reported: %s", n1)
+	}
+	n2 := between(body, ">n2<", "</tr>")
+	if !strings.Contains(n2, "already non-zero") {
+		t.Errorf("a counter non-zero at the first checkpoint must not be dated: %s", n2)
+	}
+}
+
+func TestMarkdownCarriesTheSameTimeSections(t *testing.T) {
+	out := md(t, timeAwareInput())
+	for _, want := range []string{"## Checkpoint history", "## Fault timeline", "## Metrics over time",
+		"| Series | Points | Min | Max | First | Last |", "## Per-GPU breakdown", "1 (worst)", "no reading"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("markdown lacks %q", want)
+		}
+	}
+	if strings.Contains(out, "<svg") {
+		t.Error("markdown contains SVG")
 	}
 }

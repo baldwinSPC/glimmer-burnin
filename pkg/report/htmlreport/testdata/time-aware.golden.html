@@ -226,6 +226,19 @@ tr.worst td{font-weight:650}
 
 
 <section>
+  <div class="head"><h2>Fault timeline</h2><span class="sub">First checkpoint in which each fault counter rose</span></div>
+  <div class="scroll">
+    <table>
+      <caption class="sub" style="text-align:left;padding-bottom:6px">The checkpoint bounds when the fault happened; it does not time it.</caption>
+      <thead><tr><th>Node</th><th>Test</th><th>Counter</th><th>Checkpoint</th><th>Sent</th><th class="num">From</th><th class="num">To</th><th>Note</th></tr></thead>
+      <tbody><tr><td class="node">n1</td><td>gpu-burn</td><td class="mono">eccErrors</td><td>3</td><td class="mono">2026-08-06 12:20:00 UTC</td><td class="num">0</td><td class="num">2</td><td></td></tr><tr><td class="node">n2</td><td>gpu-burn</td><td class="mono">eccErrors</td><td>1</td><td class="mono">2026-08-06 12:00:00 UTC</td><td class="num">—</td><td class="num">3</td><td>already non-zero at the first checkpoint; it rose earlier</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+
+
+<section>
   <div class="head"><h2>Metrics over time</h2><span class="sub">Folded value at each checkpoint, not raw samples</span></div>
   
   <div class="card">

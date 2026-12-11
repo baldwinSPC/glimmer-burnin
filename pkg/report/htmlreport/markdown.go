@@ -42,6 +42,7 @@ func (MarkdownRenderer) ContentType() string { return "text/markdown; charset=ut
 
 func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 	p := build(report.BuildView(in))
+	addTimeSections(&p, in)
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# Burn-in report — `%s/%s`\n\n", p.Run.Namespace, p.Run.Name)
@@ -134,6 +135,76 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 					fmt.Fprintf(&b, "%s\n\n", oneLine(tst.Message))
 				}
 				writeDetail(&b, tst.Metrics, tst.Violations, tst.Notes)
+			}
+		}
+	}
+
+	if len(p.History) > 0 {
+		b.WriteString("## Checkpoint history\n\n")
+		b.WriteString("| Checkpoint | Sent | Phase | Passed | Failed | Errored | Skipped | Progress |\n|---|---|---|---|---|---|---|---|\n")
+		for _, h := range p.History {
+			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %s |\n",
+				escape(h.Seq), escape(h.SentAt), h.Word, h.Passed, h.Failed, h.Errored, h.Skipped, orDash(h.Progress))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(p.Faults) > 0 {
+		b.WriteString("## Fault timeline\n\n")
+		b.WriteString("The first checkpoint in which each fault counter rose. The checkpoint bounds the fault; it does not time it.\n\n")
+		b.WriteString("| Node | Test | Counter | Checkpoint | Sent | From | To | Note |\n|---|---|---|---|---|---|---|---|\n")
+		for _, f := range p.Faults {
+			fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | %s | %s | %s | %s |\n",
+				escape(f.Node), escape(f.Test), escape(f.Counter), escape(f.Checkpoint), escape(f.At), f.From, f.To, orDash(f.Note))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(p.Charts) > 0 {
+		b.WriteString("## Metrics over time\n\n")
+		b.WriteString("Each value is the metric folded over everything measured up to a checkpoint, not a raw sample.\n\n")
+		for _, c := range p.Charts {
+			fmt.Fprintf(&b, "### %s\n\n", escape(c.Title))
+			b.WriteString("| Series | Points | Min | Max | First | Last |\n|---|---|---|---|---|---|\n")
+			for _, s := range c.Stats {
+				fmt.Fprintf(&b, "| `%s` | %d | %s | %s | %s | %s |\n", escape(s.Label), s.Points, s.Min, s.Max, s.First, s.Last)
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	if len(p.Devices) > 0 {
+		b.WriteString("## Per-GPU breakdown\n\n")
+		b.WriteString("A node verdict is gated on its worst device.\n\n")
+		for _, d := range p.Devices {
+			fmt.Fprintf(&b, "### `%s` — %s\n\n", escape(d.Node), escape(d.Test))
+			for _, f := range d.Folded {
+				fmt.Fprintf(&b, "- %s: `%s`\n", escape(f.Key), escape(f.Value))
+			}
+			if len(d.Folded) > 0 {
+				b.WriteString("\n")
+			}
+			if d.Note != "" {
+				fmt.Fprintf(&b, "> %s\n\n", oneLine(d.Note))
+			}
+			for _, t := range d.Tables {
+				fmt.Fprintf(&b, "**%s**\n\n| GPU | Bus | Model |", escape(t.Title))
+				for _, c := range t.Columns {
+					fmt.Fprintf(&b, " %s |", escape(c))
+				}
+				b.WriteString("\n|---|---|---|" + strings.Repeat("---|", len(t.Columns)) + "\n")
+				for _, r := range t.Rows {
+					idx := r.Index
+					if r.Worst {
+						idx += " (worst)"
+					}
+					fmt.Fprintf(&b, "| %s | %s | %s |", idx, orDash(r.Bus), orDash(r.Name))
+					for _, c := range r.Cells {
+						fmt.Fprintf(&b, " %s |", c)
+					}
+					b.WriteString("\n")
+				}
+				b.WriteString("\n")
 			}
 		}
 	}

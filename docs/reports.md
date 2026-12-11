@@ -46,12 +46,28 @@ already decided what a verdict was. Reconstructing a verdict from CRD status wou
 be a second opinion, and two opinions about one run is the failure this package
 exists to prevent.
 
-So a run with no ConfigMap sink cannot be rendered from the cluster, and the
-command says so explicitly rather than producing a thinner document. A missing
-`NodeFingerprint` is best-effort — the report then says less about the hardware,
+A run that has delivered nothing to a ConfigMap sink is the one exception: instead
+of refusing, the command renders the run's current status as ONE delivery, built
+by the operator's own envelope builder (so it is not a second mapping), and says
+so on stderr. It has no checkpoint history, so no history, charts or fault
+timeline. A missing `NodeFingerprint` is best-effort — the report then says less about the hardware,
 which is honest — but a ConfigMap key that will not decode is a hard error, because
 a report describing three of a run's four deliveries with nothing saying so is the
 one failure mode this package must not have.
+
+### Time-aware sections
+
+When a run delivered checkpoints, the HTML and markdown reports add a checkpoint
+history, a fault timeline (the first checkpoint in which each fault counter rose,
+per node; it bounds the fault and does not time it), and series charts of
+temperature, power, clock and throughput metrics (HTML: inline SVG with colour and
+marker shape; markdown: a min/max/last table). A value is the metric folded over
+everything measured up to that checkpoint, not a raw sample; raw telemetry series
+are tracked in #755. The per-GPU breakdown shows the folded device facts, plus the
+per-device table when its `per-device.json` payload was supplied: `--run` reads it
+from the ConfigMap the result's artifact reference names, and `--results-dir`
+reads `<dir>/<node>/<test>/per-device.json`. Both check the recorded digest; a
+payload that does not match is refused, never rendered.
 
 ### Assembling a pile of envelopes
 
