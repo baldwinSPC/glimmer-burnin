@@ -88,19 +88,21 @@ var pciVendors = map[string]string{
 // A SMALL HAND-KEPT SUBSET, deliberately. It should fold into pkg/hwcatalog
 // (which keys parts by the same vendor and device IDs) once that package
 // lands; until then an ID missing here only means the class rules decide, as
-// they did before. IDs other than 0x2e12, which was measured on a GB10, are
-// from the PCI ID Repository and are unverified on hardware here.
+// they did before. Every entry was checked on 2026-12-11 against the PCI ID
+// Repository (https://pci-ids.ucw.cz/v2.2/pci.ids), whose names are noted
+// below; 0x2e12 was also measured on a GB10. None but that one has been seen on
+// hardware here.
 var knownAcceleratorIDs = map[string]string{
-	"0x10de:0x2e12": "NVIDIA GB10",
-	"0x10de:0x2330": "NVIDIA H100 SXM",
-	"0x10de:0x2331": "NVIDIA H100 PCIe",
-	"0x10de:0x2335": "NVIDIA H200 SXM",
-	"0x10de:0x2901": "NVIDIA B200",
-	"0x10de:0x2bb1": "NVIDIA RTX PRO 6000 Blackwell",
-	"0x1002:0x74a1": "AMD Instinct MI300X",
-	"0x1002:0x74a5": "AMD Instinct MI325X",
-	"0x1002:0x75a3": "AMD Instinct MI355X",
-	"0x1002:0x1586": "AMD Strix Halo (gfx1151)",
+	"0x10de:0x2e12": "NVIDIA GB10",                   // pci.ids: GB20B [GB10]
+	"0x10de:0x2330": "NVIDIA H100 SXM",               // pci.ids: GH100 [H100 SXM5 80GB]
+	"0x10de:0x2331": "NVIDIA H100 PCIe",              // pci.ids: GH100 [H100 PCIe]
+	"0x10de:0x2335": "NVIDIA H200 SXM",               // pci.ids: GH100 [H200 SXM 141GB]
+	"0x10de:0x2901": "NVIDIA B200",                   // pci.ids: GB100 [B200]
+	"0x10de:0x2bb1": "NVIDIA RTX PRO 6000 Blackwell", // pci.ids: GB202GL [RTX PRO 6000 Blackwell Workstation Edition]
+	"0x1002:0x74a1": "AMD Instinct MI300X",           // pci.ids: Aqua Vanjaram [Instinct MI300X]
+	"0x1002:0x74a5": "AMD Instinct MI325X",           // pci.ids: Aqua Vanjaram [Instinct MI325X]
+	"0x1002:0x75a3": "AMD Instinct MI355X",           // pci.ids: Aqua Vanjaram [Instinct MI355X]
+	"0x1002:0x1586": "AMD Strix Halo (gfx1151)",      // pci.ids: Strix Halo [Radeon Graphics ...]
 }
 
 func knownAcceleratorDevice(vendorID, deviceID string) bool {

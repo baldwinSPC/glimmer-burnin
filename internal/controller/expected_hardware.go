@@ -110,6 +110,15 @@ func allocatableAccelerators(alloc corev1.ResourceList) int64 {
 	return n
 }
 
+func advertisesAcceleratorResource(alloc corev1.ResourceList) bool {
+	for _, name := range acceleratorResources {
+		if _, ok := alloc[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func metricCount(m map[string]string, name string) *int32 {
 	v, err := strconv.ParseInt(strings.TrimSpace(m[name]), 10, 32)
 	if err != nil || v < 0 {
@@ -161,6 +170,9 @@ func (r *BurnInRunReconciler) recordProbeObservation(ctx context.Context, t plan
 	case r.Get(ctx, types.NamespacedName{Name: nodes[0]}, &node) != nil:
 		cond.Status, cond.Reason = metav1.ConditionUnknown, "NodeUnreadable"
 		cond.Message = "the node could not be read to compare its allocatable accelerators"
+	case !advertisesAcceleratorResource(node.Status.Allocatable):
+		cond.Status, cond.Reason = metav1.ConditionUnknown, "NoDevicePlugin"
+		cond.Message = "the node advertises neither nvidia.com/gpu nor amd.com/gpu in status.allocatable, so there is no device plugin to compare the probe's count with"
 	default:
 		if alloc := allocatableAccelerators(node.Status.Allocatable); alloc != int64(*obs.AcceleratorCount) {
 			cond.Status, cond.Reason = metav1.ConditionTrue, "CountsDiffer"

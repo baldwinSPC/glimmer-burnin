@@ -162,7 +162,9 @@ func probeTest() *burninv1alpha1.BurnInTest {
 func runProbe(t *testing.T, allocatable int, stdout string) *burninv1alpha1.NodeFingerprint {
 	t.Helper()
 	node := gb10Node("spark-a")
-	node.Status.Allocatable = corev1.ResourceList{"nvidia.com/gpu": *resource.NewQuantity(int64(allocatable), resource.DecimalSI)}
+	if allocatable >= 0 {
+		node.Status.Allocatable = corev1.ResourceList{"nvidia.com/gpu": *resource.NewQuantity(int64(allocatable), resource.DecimalSI)}
+	}
 	h := newHarness(t, node, probeTest(),
 		profile("p", nil, false, testRef("probe")),
 		newRun("run1", "p", "spark-a"),
@@ -205,5 +207,18 @@ func TestProbeCountsAreRecordedAndCrossCheckedAgainstAllocatable(t *testing.T) {
 	}
 	if c := meta.FindStatusCondition(fp.Status.Conditions, burninv1alpha1.ConditionNodeFingerprintAcceleratorCountMismatch); c == nil || c.Status != metav1.ConditionUnknown {
 		t.Errorf("unmeasurable count: condition = %+v, want Unknown", c)
+	}
+}
+
+// A node that advertises no accelerator resource has no device plugin; comparing
+// its PCI count with an absent advertisement would raise a mismatch on every such node.
+func TestNoDevicePluginIsUnknownNotAMismatch(t *testing.T) {
+	fp := runProbe(t, -1, "acceleratorCount=2\nhcaCount=0\n")
+	c := meta.FindStatusCondition(fp.Status.Conditions, burninv1alpha1.ConditionNodeFingerprintAcceleratorCountMismatch)
+	if c == nil || c.Status != metav1.ConditionUnknown || c.Reason != "NoDevicePlugin" {
+		t.Errorf("condition = %+v, want Unknown/NoDevicePlugin", c)
+	}
+	if fp.Status.PCI == nil || fp.Status.PCI.AcceleratorCount == nil || *fp.Status.PCI.AcceleratorCount != 2 {
+		t.Errorf("the PCI count must still be recorded: %+v", fp.Status.PCI)
 	}
 }
