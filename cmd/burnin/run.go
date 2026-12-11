@@ -71,7 +71,9 @@ ACCELERATOR VISIBILITY
   There is no flag to request fewer accelerators than the machine has: an
   accelerator runner always gets --gpus all / --device nvidia.com/gpu=all
   (whichever the detected runtime prefers), so every device on the box is
-  visible inside the container. A multi-device runner (gpu-burn, thermal-soak,
+  visible inside the container. On an AMD host that means /dev/kfd plus the
+  render node of every AMD GPU (not other vendors' nodes), and the container
+  joins the host's numeric render/video/device-owner groups. A multi-device runner (gpu-burn, thermal-soak,
   clockprobe, compute-smoke, gemm-sweep — docs/dev/multi-device.md) measures
   every one of them and gates on the worst; a partial-allocation refusal
   (device_fold.h's budget check) never fires here, because "all" genuinely IS
@@ -262,6 +264,15 @@ func runRun(args []string) error {
 	if f.dryRun {
 		printPlan(resolved)
 		return nil
+	}
+
+	for _, t := range resolved.Tests {
+		if spec, err := localrun.Translate(resolved, t); err == nil && spec.GPUAccess == localrun.GPUAMD {
+			if err := localrun.AMDPreflight(); err != nil {
+				return exitWith(exitError, fmt.Errorf("%s: %w", t.Name, err))
+			}
+			break
+		}
 	}
 
 	rt, err := resolveRuntime(f.runtime)
