@@ -956,6 +956,92 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The memory controller's own counters (EDAC, /sys/devices/system/edac/mc),
+	// sampled before and after the memory stress. stressapptest sees only data
+	// that came back wrong; a DIMM correcting a flood of single-bit errors passes
+	// it, and these are the only witness. Both are n/a, never 0, on a node with
+	// no EDAC driver. Not MayBeUnmeasurable: the fleets this is for (EPYC, Xeon
+	// with ECC RAM) all report it, and a gate on a node that cannot is exactly
+	// the one that should fail closed.
+	"edacCeDelta": {
+		Name: "edacCeDelta", Unit: UnitNone,
+		Description:  "corrected memory errors counted by the host memory controllers (EDAC ce_count, summed over controllers) during the run; a rising count on one DIMM predates uncorrected errors, so it is the early warning stressapptest cannot give",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacUeDelta": {
+		Name: "edacUeDelta", Unit: UnitNone,
+		Description:  "uncorrected memory errors counted by the host memory controllers (EDAC ue_count, summed over controllers) during the run",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacControllers": {
+		Name: "edacControllers", Unit: UnitNone,
+		Description:  "number of EDAC memory controllers that were sampled; context for edacCeDelta and edacUeDelta, which cover only these",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// memory-stress coverage. A pass over a sliver of the RAM says little about
+	// the rest, and a pod limited to a few GiB used to come back clean on a
+	// terabyte host. The runner refuses a run under its own floor; these are
+	// what a profile can additionally gate. Min: the worst window describes the
+	// node.
+	"memoryCoveredPct": {
+		Name: "memoryCoveredPct", Unit: UnitPercent,
+		Description:  "the region memory-stress tested, as a percentage of the node's TOTAL RAM. Evidence: a node holding page cache or other pods legitimately tests less of its total; gate memoryAvailableCoveredPct instead",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memoryAvailableCoveredPct": {
+		Name: "memoryAvailableCoveredPct", Unit: UnitPercent,
+		Description:  "the region memory-stress tested, as a percentage of MemAvailable when the run was sized. The runner itself refuses (Error, not judged) below BURNIN_MEMORY_MIN_COVERAGE_PCT, default 50; a profile may gate a higher floor",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+
+	"memoryNumaNodes": {
+		Name: "memoryNumaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes holding memory that memory-stress planned to cover; context for memoryNodesCovered",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memoryNodesCovered": {
+		Name: "memoryNodesCovered", Unit: UnitNone,
+		Description:       "NUMA nodes whose share of the region memory-stress tested to completion, each bound to its own node. Gate it at the node count. Omitted (so a gate fails closed) when binding to nodes was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"memoryNodeMinCoveredPct": {
+		Name: "memoryNodeMinCoveredPct", Unit: UnitPercent,
+		Description:       "the lowest, over every NUMA node, of the share of that node's free memory memory-stress tested; a node that did not complete counts as 0. Omitted when binding was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"retentionNumaNodes": {
+		Name: "retentionNumaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes holding memory that memory-retention planned to cover; context for retentionNodesCovered",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"retentionNodesCovered": {
+		Name: "retentionNodesCovered", Unit: UnitNone,
+		Description:       "NUMA nodes whose share of the region memory-retention held and verified to completion, each bound to its own node. Gate it at the node count. Omitted (so a gate fails closed) when binding to nodes was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"retentionNodeMinCoveredPct": {
+		Name: "retentionNodeMinCoveredPct", Unit: UnitPercent,
+		Description:       "the lowest, over every NUMA node, of the share of that node's free memory memory-retention held and verified; a node that did not complete counts as 0. Omitted when binding was not possible on a multi-node host; n/a only where the kernel exposes no NUMA topology",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
 
 	// --- memory-retention -----------------------------------------------------
 	//
@@ -976,6 +1062,12 @@ var registry = map[string]Metric{
 		Description:  "count of BYTES that contained at least one wrong bit — a coarser companion to retentionBitFlips, the way miscompares and sdcDetections answer different questions elsewhere in this project",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"retentionCoveredPct": {
+		Name: "retentionCoveredPct", Unit: UnitPercent,
+		Description:  "the region memory-retention held and verified, as a percentage of MemAvailable. On a large host the runner shrinks the auto-sized region so that fill and verify fit the duration, and this is how a reader sees how much of the RAM that left",
+		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"retentionPatternsCompleted": {
@@ -1782,7 +1874,7 @@ var registry = map[string]Metric{
 	},
 	"hostStreamCopyGBs": {
 		Name: "hostStreamCopyGBs", Unit: UnitGigabytesPerSecond,
-		Description:  "STREAM copy (c = a) over host memory, one pinned thread per allowed core, arrays 4x the largest single L3, median",
+		Description:  "STREAM copy (c = a) over host memory, one pinned thread per allowed core, arrays at least 4x the largest single L3 and 2x the sum of all distinct L3 instances, median",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -1804,6 +1896,145 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"fmaAvx512SingleCoreGflops": {
+		Name: "fmaAvx512SingleCoreGflops", Unit: UnitGigaflops,
+		Description:  "double FMA over 512-bit vectors on ONE core, same chains as fmaSingleCoreGflops; reported only where cpuid reports AVX-512F, so absent (not n/a) on parts without it",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaAvx512AllCoreGflops": {
+		Name: "fmaAvx512AllCoreGflops", Unit: UnitGigaflops,
+		Description:  "the AVX-512 kernel on every allowed core at once; absent on parts without AVX-512F",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuBenchIsa": {
+		Name: "cpuBenchIsa", Unit: UnitNone,
+		Description:  "the widest vector ISA cpu-bench ran: avx512, avx2 or baseline (non-x86). A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"numaNodes": {
+		Name: "numaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes with at least one CPU the pod may use; the per-node figures exist only when this is 2 or more",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fmaNodeMinGflops": {
+		Name: "fmaNodeMinGflops", Unit: UnitGigaflops,
+		Description:       "lowest per-NUMA-node all-core FMA figure; one worker set pinned to each node in turn. n/a on a single-node part",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"fmaNodeMaxGflops": {
+		Name: "fmaNodeMaxGflops", Unit: UnitGigaflops,
+		Description:       "highest per-NUMA-node all-core FMA figure; n/a on a single-node part",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"fmaNodeSpreadPct": {
+		Name: "fmaNodeSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest NUMA node trails the fastest in all-core FMA, (max-min)/max; a node with a degraded core or a clock limit shows here. n/a on a single-node part, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeMinGBs": {
+		Name: "hostStreamTriadNodeMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "lowest per-NUMA-node STREAM triad, each node running its own pinned threads on first-touch local memory. n/a on a single-node part",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeMaxGBs": {
+		Name: "hostStreamTriadNodeMaxGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "highest per-NUMA-node STREAM triad; n/a on a single-node part",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeSpreadPct": {
+		Name: "hostStreamTriadNodeSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest NUMA node trails the fastest in local STREAM triad; a node with an unpopulated or degraded memory channel shows here. n/a on a single-node part, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	// Per-core and per-channel (#721). One core that is slow, or that computes a
+	// wrong result, is invisible in an all-core median.
+	"fmaCoreMinGflops": {
+		Name: "fmaCoreMinGflops", Unit: UnitGigaflops,
+		Description:  "lowest per-core double FMA throughput over every core the pod may use, each measured alone for a short window (median of samples); the slowest core",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaCoreMedianGflops": {
+		Name: "fmaCoreMedianGflops", Unit: UnitGigaflops,
+		Description:  "median over cores of the per-core double FMA throughput; the denominator of fmaCoreSpreadPct",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaCoreSpreadPct": {
+		Name: "fmaCoreSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest core trails the median core in single-core FMA, (median-min)/median; a throttled or faulty core shows here when an all-core figure would not. n/a with fewer than two cores, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"fmaSlowestCore": {
+		Name: "fmaSlowestCore", Unit: UnitNone,
+		Description:  "the CPU id with the lowest per-core FMA throughput, ties to the lowest id. An identity, not a quantity",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fmaCoreMismatches": {
+		Name: "fmaCoreMismatches", Unit: UnitNone,
+		Description:  "number of cores whose FMA result differed from the one most cores returned for the same inputs; the kernel is deterministic, so any is a core computing a wrong answer. The runner exits CPU_BENCH_FAIL on a non-zero value",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memoryDimmsPopulated": {
+		Name: "memoryDimmsPopulated", Unit: UnitNone,
+		Description:       "installed memory modules, counted from EDAC dimm entries or else SMBIOS type 17 records (memoryChannelSource says which). n/a where neither is readable, which includes an unprivileged pod on most hosts, as SMBIOS tables are root-only",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"memoryChannelsPopulated": {
+		Name: "memoryChannelsPopulated", Unit: UnitNone,
+		Description:       "distinct (controller, channel) pairs holding at least one module, from EDAC dimm locations. An unpopulated channel shows here and not in a bandwidth figure per channel. n/a where EDAC publishes no channel layer; SMBIOS carries no portable channel number, so it never feeds this",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"memoryChannelSource": {
+		Name: "memoryChannelSource", Unit: UnitNone,
+		Description:  "where the module and channel counts came from: edac, smbios or none. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hostStreamPerChannelGBs": {
+		Name: "hostStreamPerChannelGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "hostStreamTriadGBs divided by memoryChannelsPopulated: what each populated channel delivered. A channel running slow (wrong speed, a degraded rank) lowers it; a missing channel lowers memoryChannelsPopulated instead, so gate both. n/a where the channel count is",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuPackagePowerW": {
+		Name: "cpuPackagePowerW", Unit: UnitWatts,
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPackageTempPeakC": {
+		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp. n/a where none is readable",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"cpuBenchThreads": {
 		Name: "cpuBenchThreads", Unit: UnitNone,
 		Description:  "how many CPUs the pod's affinity mask allowed, and so how many threads the all-core phases ran",
@@ -1818,7 +2049,7 @@ var registry = map[string]Metric{
 	},
 	"streamArrayBytes": {
 		Name: "streamArrayBytes", Unit: UnitNone,
-		Description:  "bytes per STREAM array: 4x the largest single L3 instance, or 256 MiB where no L3 is published (then streamArrayBasis=fallback)",
+		Description:  "bytes per STREAM array: the larger of 4x the largest single L3 instance and 2x the sum of all distinct L3 instances, or 256 MiB where no L3 is published (then streamArrayBasis=fallback)",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -2067,6 +2298,9 @@ var SpreadMetrics = []string{
 	"gemmThroughputSpreadPct",
 	"fmaThroughputSpreadPct",
 	"hostToDeviceBandwidthSpreadPct",
+	"fmaNodeSpreadPct",
+	"hostStreamTriadNodeSpreadPct",
+	"fmaCoreSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.

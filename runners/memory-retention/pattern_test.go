@@ -4,6 +4,7 @@
 package main
 
 import (
+	"math/bits"
 	"testing"
 )
 
@@ -210,3 +211,82 @@ func TestDecideErrorsOnInterruptionWithNothingFoundYet(t *testing.T) {
 type discard struct{}
 
 func (discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// verifyNaive is the byte-at-a-time scan the parallel word compare replaced; it
+// is the oracle for it.
+func verifyNaive(buf []byte, want byte) verifyResult {
+	var r verifyResult
+	for i, b := range buf {
+		if b == want {
+			continue
+		}
+		r.bitFlips += int64(bits.OnesCount8(b ^ want))
+		r.bytesFlipped++
+		if !r.firstOffsetValid {
+			r.firstOffsetValid = true
+			r.firstOffset = int64(i)
+		}
+	}
+	return r
+}
+
+func TestParallelVerifyMatchesTheByteLoop(t *testing.T) {
+	// Not a multiple of 8 or of the worker count, and large enough to be split.
+	buf := make([]byte, 3*parallelMinBytes+13)
+	fillPatternParallel(buf, 0xFF, 5)
+	for i, b := range buf {
+		if b != 0xFF {
+			t.Fatalf("parallel fill left buf[%d] = 0x%02X", i, b)
+		}
+	}
+	// Flips at both ends, on a chunk boundary, inside the unaligned tail, and
+	// several in one word.
+	bounds := chunkBounds(len(buf), 5)
+	flips := map[int]byte{
+		0: 0x01, len(buf) - 1: 0x80, len(buf) - 5: 0x03,
+		bounds[1][0]: 0x10, bounds[1][0] - 1: 0x20, bounds[2][0] + 3: 0xFF, bounds[2][0] + 4: 0x0F,
+	}
+	for i, x := range flips {
+		buf[i] ^= x
+	}
+	want := verifyNaive(buf, 0xFF)
+	for _, workers := range []int{1, 2, 5, 64} {
+		got := verifyPatternParallel(buf, 0xFF, workers)
+		if got != want {
+			t.Errorf("workers=%d: %+v, want %+v", workers, got, want)
+		}
+	}
+	if want.firstOffset != 0 || want.bytesFlipped != int64(len(flips)) {
+		t.Fatalf("oracle itself is off: %+v", want)
+	}
+}
+
+func TestParallelVerifyReportsTheLowestOffsetNotTheFirstWorkerToFinish(t *testing.T) {
+	buf := make([]byte, 2*parallelMinBytes)
+	buf[len(buf)-1] = 1
+	buf[len(buf)/2+7] = 1
+	got := verifyPatternParallel(buf, 0, 4)
+	if !got.firstOffsetValid || got.firstOffset != int64(len(buf)/2+7) {
+		t.Errorf("firstOffset = %d (valid=%v), want %d", got.firstOffset, got.firstOffsetValid, len(buf)/2+7)
+	}
+}
+
+func TestChunkBoundsCoverTheBufferExactlyOnceOnWordBoundaries(t *testing.T) {
+	for _, n := range []int{0, 1, 7, parallelMinBytes - 1, parallelMinBytes, 3*parallelMinBytes + 13} {
+		for _, w := range []int{0, 1, 3, 16} {
+			prev := 0
+			for _, c := range chunkBounds(n, w) {
+				if c[0] != prev || c[1] < c[0] {
+					t.Fatalf("n=%d w=%d: chunk %v does not continue from %d", n, w, c, prev)
+				}
+				if c[1] != n && c[1]%8 != 0 {
+					t.Errorf("n=%d w=%d: interior boundary %d is not word aligned", n, w, c[1])
+				}
+				prev = c[1]
+			}
+			if prev != n {
+				t.Errorf("n=%d w=%d: chunks end at %d", n, w, prev)
+			}
+		}
+	}
+}
