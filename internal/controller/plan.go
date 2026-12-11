@@ -46,6 +46,23 @@ const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 // scheduler has already been given back.
 const cancellingAnnotation = "burnin.glimmer.ai/cancelling"
 
+// terminatingAnnotation records that the run has DECIDED its terminal phase and
+// is releasing what it holds — issue #631. Its value is that phase.
+//
+// It is the small metadata write terminate makes BEFORE it kills pods and
+// releases cordons, which is what lets those two happen before the terminal
+// status write rather than after it. The order used to be status first, and a
+// status write that kept failing — an object grown past what the apiserver
+// will store, a webhook refusing it — returned before either, so the run held
+// its nodes until somebody deleted it, on the deadline path as much as any.
+//
+// Writing it first keeps issue #84's rule intact. #84 is a run whose terminal
+// write was lost going back to Running and harvesting the pod it had just
+// killed as a hardware Error. With this mark durable, a pass that finds it never
+// executes again: step goes straight back to the terminal decision, which reads
+// only durable results, so a killed pod is never read as evidence.
+const terminatingAnnotation = "burnin.glimmer.ai/terminating"
+
 // maxPlanBytes bounds the serialized plan. Annotations share a 256KiB budget
 // per object; refusing an oversized plan at start beats an unwritable run.
 const maxPlanBytes = 128 * 1024
@@ -602,6 +619,10 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[planAnnotation] = stored
+	// Pinned in the same write as the plan, before any pod exists, so every
+	// pod this run ever creates is named under one scheme. See
+	// podNameSchemeAnnotation.
+	run.Annotations[podNameSchemeAnnotation] = podNameSchemeWide
 	return nil
 }
 

@@ -549,7 +549,12 @@ The series (all gauges):
 | `burnin_test_metric` | `namespace`, `run`, `test`, `kind`, `scope`, `node`, `metric`, `unit`, `threshold_use` |
 
 Plus `burnin_exporter_runs_tracked`, `burnin_exporter_runs_evicted_total` and
-`burnin_exporter_metrics_dropped_total{reason=…}` for the exporter's own health.
+`burnin_exporter_metrics_dropped_total{reason=…}` for the exporter's own health,
+and `burnin_run_stuck{namespace,run}`, which is 1 while a run has decided its
+terminal phase but cannot write it to status (its pods and cordons are released
+regardless; the run's `burnin.glimmer.ai/terminating` annotation names the
+phase). It is set by the controller, not from an envelope, and is absent
+otherwise. Alert on it.
 
 Four things that will surprise you if nobody says them:
 

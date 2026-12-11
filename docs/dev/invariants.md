@@ -420,11 +420,31 @@ killed*, harvested the SIGKILL, and recorded the hardware as
 `Error: runner terminated abnormally (exit 137)` — the operator condemning a
 healthy node for its own act, thirty seconds into a hundred-second soak.
 
-With the write first, a lost race costs one wasted reconcile pass and nothing
-else, because nothing has been destroyed. The finalizer comes off last, as the
-standing record that the run still owes the cluster something — a cordon to give
-back and a pod to stop — and `reconcileTerminal` sweeps anything left, so the
-cleanup stays level-based rather than depending on one call succeeding.
+The first fix wrote the terminal status before killing anything. That traded
+one failure for another (#631): a status write that kept failing — an object
+grown past what the apiserver will store, a webhook refusing it — returned before
+the pods or cordons were touched, and the run held its nodes, on the deadline
+path too, until somebody deleted it.
+
+So for a terminating run the record that justifies the kill is the run's durable
+**decision** to stop: `terminate` first writes the
+`burnin.glimmer.ai/terminating` annotation (the decided phase), a small metadata
+write; then kills the live pods; then, only if that succeeded, releases the
+cordons; and only then writes the terminal status. A run carrying that
+annotation never executes again — `step` goes straight back to the terminal
+decision, which reads only durable results — so nothing it killed can be read
+back as evidence, which is the whole of what #84 needs. A lost race on the
+annotation costs one wasted pass and nothing else. A terminal status write that
+keeps failing raises `burnin_run_stuck` for the run while its pods and cordons
+are released regardless. The finalizer comes off last, as the standing record
+that the run still owes the cluster something — a cordon to give back and a pod
+to stop — and `reconcileTerminal` sweeps anything left, so the cleanup stays
+level-based rather than depending on one call succeeding.
+
+Every other kill — an overdue pod, a rendezvous timeout — still waits for the
+status recording that attempt's Error, on every arm of `step` that writes a
+pass, including the one taken while other targets are still running or pending
+(#616).
 
 It is now **asserted rather than argued**:
 `test/envtest/invariants_test.go` →
@@ -432,9 +452,10 @@ It is now **asserted rather than argued**:
 against a real apiserver and makes the terminal status write lose a *real*
 `resourceVersion` race — the competing write is performed and the apiserver
 returns the 409 — then checks, at every pod deletion, that the run's durable
-status already justified it. Reproducing that needs a real apiserver, which is
-why the assertion did not exist while the only harness was controller-runtime's
-fake client. The condition it depends on is the shipped Deployment's own shape:
+status — a terminal phase, a finished attempt, or the terminating annotation —
+already justified it. Reproducing that needs a real apiserver, which is why the
+assertion did not exist while the only harness was controller-runtime's fake
+client. The condition it depends on is the shipped Deployment's own shape:
 `replicas: 1` under the default RollingUpdate has `maxSurge` 1, so an apply
 starts the second manager before the first is gone.
 
