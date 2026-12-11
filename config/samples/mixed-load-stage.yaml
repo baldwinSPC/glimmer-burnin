@@ -12,6 +12,11 @@
 # combined soak, post-check) before its slot goes to the next target, and keeps
 # the node cordoned between its tests. A BurnInRun can override it with its own
 # spec.order.
+#
+# The host CPU and the node's storage can join the same stage: cpu-soak and
+# disk-soak (cpu-soak.yaml, disk-soak.yaml) are built for it. They have no
+# published image yet, so they are left out here; add them as stage members
+# with spec.runner.image pointing at your build.
 
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

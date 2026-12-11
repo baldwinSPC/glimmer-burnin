@@ -25,6 +25,8 @@ on:
           - memory-stress
           - memory-retention
           - cpu-bench
+          - cpu-soak
+          - disk-soak
           - thermal-soak
           - gpu-burn
           - power-swing

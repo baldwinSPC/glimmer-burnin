@@ -291,3 +291,48 @@ func TestProgressIsOptionalAndRoundTrips(t *testing.T) {
 		t.Fatalf("round trip: %v, progress %+v", err, back.Progress)
 	}
 }
+
+// A stage's verdict is on the wire, with its overlap sent even when zero — the
+// zero is what makes a stage Error, and an absent key would read as "not
+// reported". A run without stages sends no stages key at all.
+func TestStagesAreOnTheWire(t *testing.T) {
+	keysOf := func(e *Envelope) map[string]json.RawMessage {
+		t.Helper()
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(b, &keys); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		return keys
+	}
+
+	if _, present := keysOf(validEnvelope())["stages"]; present {
+		t.Error("a run without stages sent a stages key; absence is the signal")
+	}
+
+	e := validEnvelope()
+	e.Phase = "Error"
+	e.Stages = []StageResult{{
+		Name: "mix", Node: "spark-a", Phase: "Error", Tests: []string{"soak", "health"},
+		WindowSeconds: 600, OverlapSeconds: 0, Message: "never ran at the same time",
+	}}
+	raw, ok := keysOf(e)["stages"]
+	if !ok {
+		t.Fatal("the envelope carries no stages key")
+	}
+	var stages []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &stages); err != nil || len(stages) != 1 {
+		t.Fatalf("stages = %s (%v)", raw, err)
+	}
+	for key, want := range map[string]string{
+		"name": `"mix"`, "node": `"spark-a"`, "phase": `"Error"`, "tests": `["soak","health"]`,
+		"windowSeconds": "600", "overlapSeconds": "0",
+	} {
+		if got := string(stages[0][key]); got != want {
+			t.Errorf("stages[0].%s = %s, want %s", key, got, want)
+		}
+	}
+}

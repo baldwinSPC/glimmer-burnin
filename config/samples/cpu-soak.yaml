@@ -1,0 +1,34 @@
+# Host CPU soak (#760): every CPU in the pod's affinity mask under a checked
+# integer/FMA kernel for the whole window. cpu-bench says how fast the cores
+# are; this says whether they stay correct and keep their throughput once hot.
+#
+# It is meant to run INSIDE a mixed-load stage beside a GPU soak, a memory
+# stress and a disk soak (see mixed-load-stage.yaml), so the node is loaded the
+# way service loads it. Alone it is still a valid CPU burn-in.
+#
+# Not yet run on hardware: no image is published and no fleet baseline exists,
+# so the only gate is the one that needs no baseline — a wrong answer is never
+# acceptable.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: cpu-soak
+spec:
+  kind: cpu-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    # No image is published yet; build runners/cpu-soak and name it here.
+    image: ghcr.io/baldwinspc/glimmer-burnin-cpu-soak:REPLACE-ME
+    env:
+      # Throughput is timed per window; the floor is the worst window as a
+      # share of the best. Shorter windows see a throttle sooner and are noisier.
+      - name: CPU_SOAK_WINDOW_SECONDS
+        value: "10"
+  thresholds:
+    # The runner already exits Fail on any miscompare; the gate makes the same
+    # claim explicit to a reader of the envelope. Add a cpuSoakThroughputFloorPct
+    # floor only from a measured fleet baseline.
+    - metric: miscompares
+      comparison: Equal
+      value: "0"

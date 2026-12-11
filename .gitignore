@@ -44,6 +44,8 @@ cover.out
 /memory-bw-rocm
 /memory-retention
 /cpu-bench
+/cpu-soak
+/disk-soak
 /memory-stress
 /nccl
 /nccl-rocm

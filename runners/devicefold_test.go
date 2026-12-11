@@ -83,6 +83,8 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"memory-retention":  "no accelerator; host RAM held untouched, not iterated",
 		"disk-io":           "no accelerator; storage",
 		"cpu-bench":         "no accelerator; host CPU and host memory",
+		"cpu-soak":          "no accelerator; host CPU",
+		"disk-soak":         "no accelerator; storage",
 		"tcp-baseline":      "no accelerator; the kernel TCP stack",
 	}
 

@@ -384,6 +384,40 @@ type Envelope struct {
 	// Progress is the run's planned executions and the nodes under test. Optional;
 	// see Progress.
 	Progress *Progress `json:"progress,omitempty"`
+	// Stages are the folded verdicts of the profile's mixed-load stages, one per
+	// (stage, node), present once every member has settled there. Absent for a
+	// profile without stages — absence is the signal, not an empty list.
+	//
+	// Each member also appears in Results with its own verdict. What a stage
+	// adds is the one fact no member result can carry: whether the node was
+	// under every member's load AT THE SAME TIME. A run whose results all
+	// passed can still settle Error because a required stage's members never
+	// overlapped, and without this a consumer would see a run Error with no
+	// result that explains it.
+	Stages []StageResult `json:"stages,omitempty"`
+}
+
+// StageResult is one mixed-load stage's folded verdict on one node.
+type StageResult struct {
+	// Name is the stage name the profile gave its members.
+	Name string `json:"name"`
+	// Node is the node the stage ran on.
+	Node string `json:"node"`
+	// Phase folds the members with Error > Failed > Cancelled > Skipped >
+	// Passed, and is Error when members that all passed never ran together.
+	Phase string `json:"phase"`
+	// Tests are the members' result names; each is in Results.
+	Tests []string `json:"tests"`
+	// WindowSeconds is the combined window the members were planned to share.
+	WindowSeconds int32 `json:"windowSeconds,omitempty"`
+	// OverlapSeconds is how long every member that applied load was running at
+	// once. Sent when zero: a zero overlap is the measurement that makes a
+	// stage Error, and an absent key would read as "not reported".
+	OverlapSeconds int64      `json:"overlapSeconds"`
+	OverlapStart   *time.Time `json:"overlapStartedAt,omitempty"`
+	OverlapEnd     *time.Time `json:"overlapEndedAt,omitempty"`
+	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
+	Message        string     `json:"message,omitempty"`
 }
 
 // NewDeliveryID derives the idempotency key for a delivery.

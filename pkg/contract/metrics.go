@@ -1588,6 +1588,54 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// cpu-soak (#760). A sustained, CHECKED load rather than a benchmark: the
+	// floor is the worst window relative to the best, so a part that throttles
+	// once hot reads low however fast it started.
+	"cpuSoakThroughputFloorPct": {
+		Name: "cpuSoakThroughputFloorPct", Unit: UnitPercent,
+		Description:  "the worst measurement window's completed kernel iterations across every worker, as a percentage of the best window's: 100 is a CPU that held its throughput for the whole soak, and a part that throttles or loses a core once hot reads lower",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuSoakWorkers": {
+		Name: "cpuSoakWorkers", Unit: UnitNone,
+		Description:  "how many worker threads the soak ran: one per CPU in the pod's affinity mask",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuSoakWindows": {
+		Name: "cpuSoakWindows", Unit: UnitNone,
+		Description:  "how many complete measurement windows the soak timed; the throughput floor is taken over these",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// disk-soak (#760). Floors are the worst COMPLETE pass in each direction;
+	// a pass cut short by the deadline is not timed.
+	"diskSoakWriteFloorMBs": {
+		Name: "diskSoakWriteFloorMBs", Unit: UnitMegabytesPerSecond,
+		Description:  "the slowest complete sequential write pass of a disk soak, decimal MB/s with fsync inside the window and the page cache bypassed",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diskSoakReadFloorMBs": {
+		Name: "diskSoakReadFloorMBs", Unit: UnitMegabytesPerSecond,
+		Description:  "the slowest complete sequential read-back pass of a disk soak, decimal MB/s, page cache bypassed",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diskSoakVerifyErrors": {
+		Name: "diskSoakVerifyErrors", Unit: UnitNone,
+		Description:  "count of blocks a disk soak read back that did not hold what that pass wrote — silent corruption from a device that reported success. A zero here IS a measurement",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diskSoakPasses": {
+		Name: "diskSoakPasses", Unit: UnitNone,
+		Description:  "how many complete write-and-verify passes a disk soak finished",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	// cpu-bench (#542). The two FMA figures and the four STREAM figures are
 	// floors (Min): the worst window describes the part. On GB10 one
 	// Cortex-X925 core reads 15.6 GFLOP/s and STREAM about 130-145 GB/s.
