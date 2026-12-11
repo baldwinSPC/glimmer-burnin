@@ -125,6 +125,11 @@ func (in *BurnInProfileSpec) DeepCopyInto(out *BurnInProfileSpec) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
+	if in.MinimumEvidence != nil {
+		in, out := &in.MinimumEvidence, &out.MinimumEvidence
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Sinks != nil {
 		in, out := &in.Sinks, &out.Sinks
 		*out = make([]string, len(*in))
