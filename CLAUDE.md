@@ -244,8 +244,15 @@ pkg/contract/        versioned delivery envelope + metric-name registry
                      NO Kubernetes dependency. Measured: 0 k8s modules.
 pkg/runner/          runner exit-code + key=value stdout parsing
                      NO Kubernetes dependency. Measured: 0 k8s modules.
-pkg/verdict/         threshold evaluation, no I/O
+pkg/verdict/         threshold evaluation, no I/O; also the fleet-relative
+                     outlier gate, EvaluateFleet (robust z by median/MAD
+                     within one run and one model, minimum peer count)
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/modelbaseline/   the per-model baseline library: one entry per hardware
+                     signature, built from sealed envelopes, stored as
+                     never-overwritten revisions with input digests; and
+                     the grouping of one run's nodes by model for the gate
+                     NO Kubernetes dependency (hack/invariants).
 pkg/group/           folds N ranks' reports into the ONE result a collective is
                      judged on: the verdict precedence and the per-metric
                      Combination election

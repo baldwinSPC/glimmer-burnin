@@ -47,6 +47,8 @@ COMMANDS
   run        execute a profile on this machine
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
+  library    build the per-model baseline library from sealed runs
+  outliers   judge each node against its peers of the same model
   baseline   promote replicate runs into a baseline
   compare    compare a run against a baseline, or two nodes
   verify     check that a sealed results directory is unchanged
@@ -74,6 +76,10 @@ func main() {
 		err = runMerge(os.Args[2:])
 	case "report":
 		err = runReport(os.Args[2:])
+	case "library":
+		err = runLibrary(os.Args[2:])
+	case "outliers":
+		err = runOutliers(os.Args[2:])
 	case "baseline":
 		err = runBaseline(os.Args[2:])
 	case "compare":
