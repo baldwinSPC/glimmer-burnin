@@ -335,6 +335,7 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	run.Status.ObservedGeneration = run.Generation
 	r.applyThresholdsSoundCondition(ctx, run, p)
 	r.applyPlanExpandedCondition(ctx, run, p)
+	pinEffectiveDeadline(run, p)
 
 	// Deliver before writing: a crash in between redelivers with the same
 	// derived DeliveryID, which receivers dedupe. The reverse order would
@@ -2005,7 +2006,8 @@ func (r *BurnInRunReconciler) deadlineExceeded(run *burninv1alpha1.BurnInRun) bo
 // decision from a bound being hit.
 func (r *BurnInRunReconciler) expire(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	message := fmt.Sprintf("run deadline of %ds expired before this execution completed — the hardware was not judged",
-		*run.Spec.DeadlineSeconds)
+		int64(runDeadline(run)/time.Second))
+	r.markStuck(ctx, run, message)
 	r.settleRemaining(run, p, burninv1alpha1.RunError, message)
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunError)
 }

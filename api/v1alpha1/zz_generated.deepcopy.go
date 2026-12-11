@@ -240,6 +240,11 @@ func (in *BurnInRunSpec) DeepCopyInto(out *BurnInRunSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.DeadlineOverheadSeconds != nil {
+		in, out := &in.DeadlineOverheadSeconds, &out.DeadlineOverheadSeconds
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Suspend != nil {
 		in, out := &in.Suspend, &out.Suspend
 		*out = new(bool)
@@ -289,6 +294,11 @@ func (in *BurnInRunStatus) DeepCopyInto(out *BurnInRunStatus) {
 	if in.FinishedAt != nil {
 		in, out := &in.FinishedAt, &out.FinishedAt
 		*out = (*in).DeepCopy()
+	}
+	if in.EffectiveDeadlineSeconds != nil {
+		in, out := &in.EffectiveDeadlineSeconds, &out.EffectiveDeadlineSeconds
+		*out = new(int32)
+		**out = **in
 	}
 	if in.Results != nil {
 		in, out := &in.Results, &out.Results

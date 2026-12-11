@@ -124,11 +124,32 @@ spec:
                   one result nobody can act on.
                 maxLength: 512
                 type: string
+              deadlineOverheadSeconds:
+                default: 600
+                description: |-
+                  DeadlineOverheadSeconds is the allowance added to the DEFAULT deadline for
+                  every attempt of every execution, for what the test's own duration does
+                  not cover: waiting to be scheduled, pulling an image, cordoning and
+                  releasing a node. Ignored when deadlineSeconds is set.
+                format: int32
+                minimum: 0
+                type: integer
               deadlineSeconds:
                 description: |-
                   DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
-                  every test, every node, every repeat and every retry together. nil or 0
-                  means no deadline.
+                  every test, every node, every repeat and every retry together.
+
+                  UNSET (nil) means a DEFAULT deadline derived from the pinned plan at
+                  start, recorded in status.effectiveDeadlineSeconds: for every execution
+                  of every test on every node, repeatCount x (1 + retryOnErrorLimit)
+                  attempts of (the test's duration + the pod grace + DeadlineOverheadSeconds).
+                  It assumes the slowest schedule (one node at a time), so a healthy run
+                  finishes well inside it; its job is to turn a wedged run, which would
+                  otherwise hold its cordons forever without a word, into an Error with a
+                  Stuck condition and an Event.
+
+                  An explicit 0 means NO deadline, for a run that is deliberately open
+                  ended. A positive value is used as given.
 
                   Exceeding it drives the run to Error, not Failed and not Cancelled. Error
                   is correct because a run that ran out of time did not judge the hardware
@@ -405,6 +426,15 @@ spec:
                 items:
                   type: string
                 type: array
+              effectiveDeadlineSeconds:
+                description: |-
+                  EffectiveDeadlineSeconds is the whole-run deadline in force: spec.deadlineSeconds
+                  when set, otherwise the default derived from the pinned plan when the run
+                  started. Written once at start and never recomputed, so a spec edit or a
+                  plan change cannot move the bound under a run already executing. Unset on a
+                  run that began under an older operator, which has no default deadline.
+                format: int32
+                type: integer
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery

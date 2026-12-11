@@ -127,7 +127,7 @@ func TestKillOrder_AnOverduePodIsRecordedBeforeItIsDestroyed(t *testing.T) {
 		gb10Node("spark-a"),
 		smokeTest("fp4"),
 		profile("acceptance", nil, false, testRef("fp4")),
-		withNodeCap(newRun("run1", "acceptance", "spark-a"), 1),
+		noRunDeadline(withNodeCap(newRun("run1", "acceptance", "spark-a"), 1)),
 	)
 
 	// Two passes: the first cordons, the second creates the pod.
@@ -169,7 +169,7 @@ func TestKillOrder_TheRetryBudgetIsChargedForAnOverduePod(t *testing.T) {
 		gb10Node("spark-a"),
 		smokeTest("fp4"),
 		profile("acceptance", nil, false, testRef("fp4")),
-		withRetryLimit(withNodeCap(newRun("run1", "acceptance", "spark-a"), 1), 1),
+		noRunDeadline(withRetryLimit(withNodeCap(newRun("run1", "acceptance", "spark-a"), 1), 1)),
 	)
 
 	// Two passes: the first cordons, the second creates the pod.
@@ -244,7 +244,7 @@ func TestKillOrder_APairServerThatNeverBecameReadyIsRecordedBeforeItIsDestroyed(
 		gb10Node("spark-a"), gb10Node("spark-b"),
 		pairTest("link"),
 		profile("acceptance", nil, false, testRef("link")),
-		withNodeCap(newRun("run1", "acceptance", "spark-a", "spark-b"), 2),
+		noRunDeadline(withNodeCap(newRun("run1", "acceptance", "spark-a", "spark-b"), 2)),
 	)
 
 	h.reconcile("run1")
@@ -282,7 +282,7 @@ func TestKillOrder_APairClientTimeoutRecordsBeforeTakingDownBothEnds(t *testing.
 		gb10Node("spark-a"), gb10Node("spark-b"),
 		pairTest("link"),
 		profile("acceptance", nil, false, testRef("link")),
-		withNodeCap(newRun("run1", "acceptance", "spark-a", "spark-b"), 2),
+		noRunDeadline(withNodeCap(newRun("run1", "acceptance", "spark-a", "spark-b"), 2)),
 	)
 
 	h.reconcile("run1")

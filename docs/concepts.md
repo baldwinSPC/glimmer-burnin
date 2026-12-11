@@ -713,7 +713,7 @@ was one it would have passed clean.
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
 | `spec.cancel` + `Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
 | `spec.cancel` + `Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
-| `spec.deadlineSeconds` | yes → **`Error`** | Whatever completed keeps its real results; the rest are settled unjudged. |
+| `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
 
 **Cancel is one-way.** Once the controller has observed it and begun cancelling,
 clearing the flag does not resurrect the run — a run that could un-cancel would

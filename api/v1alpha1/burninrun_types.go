@@ -76,6 +76,15 @@ const (
 	ReasonTargetsBusy = "TargetsBusy"
 )
 
+const (
+	// ConditionRunStuck is True when the run was ended because it outlived its
+	// deadline without reaching a verdict. Absent otherwise: a condition that is
+	// always present is one nobody reads. The phase is Error, never Failed.
+	ConditionRunStuck = "Stuck"
+	// ReasonDeadlineExceeded: the run outlived status.effectiveDeadlineSeconds.
+	ReasonDeadlineExceeded = "DeadlineExceeded"
+)
+
 // CancelPolicy decides what happens to work already in flight when a run is
 // cancelled.
 // +kubebuilder:validation:Enum=Graceful;Immediate
@@ -198,8 +207,19 @@ type BurnInRunSpec struct {
 	RetryOnErrorLimit *int32 `json:"retryOnErrorLimit,omitempty"`
 
 	// DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
-	// every test, every node, every repeat and every retry together. nil or 0
-	// means no deadline.
+	// every test, every node, every repeat and every retry together.
+	//
+	// UNSET (nil) means a DEFAULT deadline derived from the pinned plan at
+	// start, recorded in status.effectiveDeadlineSeconds: for every execution
+	// of every test on every node, repeatCount x (1 + retryOnErrorLimit)
+	// attempts of (the test's duration + the pod grace + DeadlineOverheadSeconds).
+	// It assumes the slowest schedule (one node at a time), so a healthy run
+	// finishes well inside it; its job is to turn a wedged run, which would
+	// otherwise hold its cordons forever without a word, into an Error with a
+	// Stuck condition and an Event.
+	//
+	// An explicit 0 means NO deadline, for a run that is deliberately open
+	// ended. A positive value is used as given.
 	//
 	// Exceeding it drives the run to Error, not Failed and not Cancelled. Error
 	// is correct because a run that ran out of time did not judge the hardware
@@ -218,6 +238,15 @@ type BurnInRunSpec struct {
 	//
 	// +kubebuilder:validation:Minimum=0
 	DeadlineSeconds *int32 `json:"deadlineSeconds,omitempty"`
+
+	// DeadlineOverheadSeconds is the allowance added to the DEFAULT deadline for
+	// every attempt of every execution, for what the test's own duration does
+	// not cover: waiting to be scheduled, pulling an image, cordoning and
+	// releasing a node. Ignored when deadlineSeconds is set.
+	//
+	// +kubebuilder:default=600
+	// +kubebuilder:validation:Minimum=0
+	DeadlineOverheadSeconds *int32 `json:"deadlineOverheadSeconds,omitempty"`
 
 	// Suspend pauses the run: no new test pods are launched. Executions
 	// already in flight are left alone to finish and record their results —
@@ -770,9 +799,15 @@ type BurnInRunStatus struct {
 	Fingerprint map[string]string `json:"fingerprint,omitempty"`
 	StartedAt   *metav1.Time      `json:"startedAt,omitempty"`
 	FinishedAt  *metav1.Time      `json:"finishedAt,omitempty"`
-	Results     []TestResult      `json:"results,omitempty"`
-	Passed      int32             `json:"passed,omitempty"`
-	Failed      int32             `json:"failed,omitempty"`
+	// EffectiveDeadlineSeconds is the whole-run deadline in force: spec.deadlineSeconds
+	// when set, otherwise the default derived from the pinned plan when the run
+	// started. Written once at start and never recomputed, so a spec edit or a
+	// plan change cannot move the bound under a run already executing. Unset on a
+	// run that began under an older operator, which has no default deadline.
+	EffectiveDeadlineSeconds *int32       `json:"effectiveDeadlineSeconds,omitempty"`
+	Results                  []TestResult `json:"results,omitempty"`
+	Passed                   int32        `json:"passed,omitempty"`
+	Failed                   int32        `json:"failed,omitempty"`
 	// Errored counts tests that produced no verdict because the machinery
 	// malfunctioned. It is counted separately from Failed and must never be
 	// folded into it: a summary that shows "0 failed" while eight tests never
