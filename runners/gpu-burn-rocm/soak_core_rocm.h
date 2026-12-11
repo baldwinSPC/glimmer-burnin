@@ -74,9 +74,12 @@
 //                   LPDDR5X has no ECC) is `n/a`; a counter that could not be
 //                   read is omitted.
 //   throttleEvents  device/gpu_metrics throttle status, sampled with the other
-//   throttledSamples sysfs readings, for the revisions amd_health.h knows. A
-//   throttleReasonsMask card with no gpu_metrics file is `n/a`; an
-//                   unrecognised revision is omitted, never "not throttled".
+//   throttledSamples sysfs readings: the reason mask where the revision has one,
+//   throttleReasonsMask residency counters (MI300-class v1_6+, APU v3_0) where
+//                   it does not. A card with no gpu_metrics file is `n/a`; an
+//                   unrecognised revision, or one whose throttle field the
+//                   driver never fills (v1_4/v1_5), is omitted, never "not
+//                   throttled". The mask is reported only for mask revisions.
 //
 // On a multi-device node the answer is the node's only if EVERY device gave it:
 // all Absent is `n/a`, all read is the fold, anything else is omitted. See
@@ -822,6 +825,9 @@ struct NodeHealth {
 	amdhealth::State throttle = amdhealth::State::Unknown;
 	long throttleEvents = 0, throttledSamples = 0;
 	unsigned long long throttleMask = 0;
+	// The reason mask exists only on MASK-revision gpu_metrics; RESIDENCY
+	// revisions have counters, not bits, so no mask is reported for them.
+	bool throttleMaskKnown = true;
 };
 
 inline NodeHealth foldNodeHealth(const std::vector<DeviceCtx *> &devs) {
@@ -840,6 +846,7 @@ inline NodeHealth foldNodeHealth(const std::vector<DeviceCtx *> &devs) {
 			h.throttleEvents += d->throttle.events;
 			h.throttledSamples += d->throttle.throttled;
 			h.throttleMask |= d->throttle.mask;
+			if (d->throttle.usedResidency) h.throttleMaskKnown = false;
 		}
 	}
 	h.ecc = amdhealth::FoldStates(eccStates);
@@ -917,7 +924,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	if (health.throttle == amdhealth::State::Value) {
 		std::printf("%s%ld\n", k.throttle, health.throttleEvents);
 		std::printf("throttled_samples=%ld\n", health.throttledSamples);
-		std::printf("throttle_reasons_mask=%llu\n", health.throttleMask);
+		if (health.throttleMaskKnown) std::printf("throttle_reasons_mask=%llu\n", health.throttleMask);
 	} else if (health.throttle == amdhealth::State::Absent) {
 		std::printf("%sn/a\n", k.throttle);
 	} else if (!reports.empty()) {
