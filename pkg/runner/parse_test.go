@@ -1249,3 +1249,31 @@ func TestSkipMarkerInsideArtifactPayloadDeclaresNothing(t *testing.T) {
 		}
 	}
 }
+
+// TestSkipMustUseAMarkerTheKindCanPrint: for a built-in kind, a marker outside
+// that kind's registered set is not a skip declaration.
+func TestSkipMustUseAMarkerTheKindCanPrint(t *testing.T) {
+	cases := []struct {
+		name, kind, out string
+		want            Verdict
+	}{
+		{"own marker", "nccl", "NCCL_SKIP: no device\n", VerdictSkip},
+		{"other image's marker", "nccl", "NCCL_PAIR_SKIP: no device\n", VerdictSkip},
+		{"another kind's marker", "nccl", "DISK_IO_SKIP: quoted\n", VerdictError},
+		{"made-up marker", "disk-io", "FOO_SKIP: x\ngoroutine 1 [running]:\n", VerdictError},
+		{"kind with no skip", "host-health", "HOST_HEALTH_SKIP: x\n", VerdictError},
+		{"custom kind, any marker", "custom", "WHATEVER_SKIP: x\n", VerdictSkip},
+		{"unknown kind, any marker", "acme-probe", "WHATEVER_SKIP: x\n", VerdictSkip},
+		{"one registered among several", "nccl", "FOO_SKIP: x\nNCCL_SKIP: y\n", VerdictSkip},
+	}
+	for _, c := range cases {
+		got := Parse(c.kind, c.out, 2)
+		if got.Verdict != c.want {
+			t.Errorf("%s: Parse(%q, %q, 2) = %s, want %s", c.name, c.kind, c.out, got.Verdict, c.want)
+		}
+		if c.want == VerdictError && !strings.Contains(got.Message, "not a skip marker") &&
+			!strings.Contains(got.Message, "no skip at all") {
+			t.Errorf("%s: Error message does not explain the rejected marker: %q", c.name, got.Message)
+		}
+	}
+}

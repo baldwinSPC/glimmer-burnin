@@ -31,6 +31,7 @@
 package runner
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -434,6 +435,20 @@ func Parse(kind, stdout string, exitCode int) Result {
 	}
 	kindAliases := aliases[kind]
 
+	unregistered := ""
+	if exitCode == 2 && res.Verdict == VerdictSkip {
+		if ok, want := skipAllowedFor(kind, declaredSkipMarkers(lines)); !ok {
+			// A marker, but not one this built-in kind's runners can print (see
+			// SkipMarkers). Exit 2 beside it is as likely a crash as a skip, so
+			// it is an Error; the message is set after the scan below, which
+			// would otherwise overwrite it with the runner's last line.
+			res.Verdict = VerdictError
+			unregistered = fmt.Sprintf("runner exited 2 declaring %s, which is not a skip marker the %q runner "+
+				"can print (%s) — not a recognised skip, so the hardware is UNJUDGED",
+				strings.Join(declaredSkipMarkers(lines), ", "), kind, describeSet(want))
+		}
+	}
+
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -471,7 +486,18 @@ func Parse(kind, stdout string, exitCode int) Result {
 		delete(res.Unmeasurable, name)
 		res.Metrics[name] = value
 	}
+	if unregistered != "" {
+		res.Message = unregistered
+	}
 	return res
+}
+
+// describeSet renders a kind's marker set for a message.
+func describeSet(set []string) string {
+	if len(set) == 0 {
+		return "this kind has no skip at all"
+	}
+	return "expected " + strings.Join(set, " or ")
 }
 
 // isUnmeasurable recognises the reserved value. Only this exact spelling counts:
