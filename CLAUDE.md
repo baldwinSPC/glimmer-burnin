@@ -229,6 +229,9 @@ internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      BurnInSchedule, NodeFingerprint
 internal/sink/       sink delivery engine: webhook, ConfigMap, Prometheus
                      selection, retry and idempotency
+internal/integrate/  adapters from a terminal envelope to NetBox, Nautobot, MAAS,
+                     Ironic, Kubernetes and Metal3 (`burnin integrate`): https
+                     only, dry-run by default, fail-closed verdict (decide.go)
 internal/metrics/    Prometheus exposition of run state, registered on
                      controller-runtime's registry
 runners/             per-TestKind runner images, one directory each
