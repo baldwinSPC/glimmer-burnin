@@ -315,6 +315,19 @@ static void testProblemScale() {
   check(burnin::problemScale(8, 64 * kGiB, 1024, 1024, 1024, 2, 4) == 1, "small part stays at 1");
 }
 
+static void testIndependentSets() {
+  const unsigned long long kGiB = 1ULL << 30;
+  check(burnin::independentSets(48, 64 * kGiB, 1024, 1024, 4ULL << 20) == 6, "GB10-class: 6 sets");
+  check(burnin::independentSets(188, 64 * kGiB, 1024, 1024, 4ULL << 20) == 24, "188 SMs: 24 sets");
+  check(burnin::independentSets(100000, 1024 * kGiB, 1024, 1024, 4ULL << 20) == 64, "capped at 64");
+  check(burnin::independentSets(0, 64 * kGiB, 1024, 1024, 4ULL << 20) == 1, "0 SMs -> 1");
+  check(burnin::independentSets(188, 1, 1024, 1024, 4ULL << 20) == 1, "no memory -> 1");
+  const int s = burnin::independentSets(188, 40ULL << 20, 1024, 1024, 4ULL << 20);
+  check(s >= 1 && static_cast<unsigned long long>(s) * (4ULL << 20) <= (40ULL << 20) / 2 + (4ULL << 20),
+        "sets fit in half of free memory");
+  check(burnin::independentSets(8, 64 * kGiB, 1024, 1024, 4ULL << 20) == 1, "small part: 1 set");
+}
+
 int main() {
   testParsing();
   testUnrecognisedIsNeverGuessed();
@@ -331,6 +344,7 @@ int main() {
   testExitCodesMatchTheRunnerContract();
   testNamesAreDistinct();
   testProblemScale();
+  testIndependentSets();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

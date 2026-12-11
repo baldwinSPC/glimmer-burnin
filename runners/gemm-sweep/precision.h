@@ -352,6 +352,25 @@ inline int problemScale(int smCount, unsigned long long freeBytes, long m, long 
   return scale;
 }
 
+// independentSets is how many independent copies of the base problem to run
+// concurrently for a cell that cannot be scaled by replication (fp4: its
+// block-scale layout is an atom-interleaved blob). The same wave target as
+// problemScale — kTilesPerSm waves of 128x128 tiles per SM across all sets —
+// capped at kMaxScale*kMaxScale sets (the tile count of a fully scaled
+// problem) and by memory: every set's footprint must fit in half of what is
+// free. Always at least one.
+inline int independentSets(int smCount, unsigned long long freeBytes, long m, long n,
+                           unsigned long long perSetBytes) {
+  if (smCount <= 0) return 1;
+  const long baseTiles = (m / 128) * (n / 128);
+  if (baseTiles <= 0) return 1;
+  long sets = (static_cast<long>(kTilesPerSm) * smCount + baseTiles - 1) / baseTiles;
+  if (sets < 1) sets = 1;
+  if (sets > static_cast<long>(kMaxScale) * kMaxScale) sets = static_cast<long>(kMaxScale) * kMaxScale;
+  while (sets > 1 && static_cast<unsigned long long>(sets) * perSetBytes > freeBytes / 2) --sets;
+  return static_cast<int>(sets);
+}
+
 }  // namespace burnin
 
 #endif  // BURNIN_GEMM_SWEEP_PRECISION_H

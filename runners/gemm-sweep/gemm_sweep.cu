@@ -96,6 +96,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -543,10 +544,10 @@ constexpr int kMaxBatch = 64;
 //
 // The metrics are recorded BEFORE the decision, so a failing or erroring run
 // still leaves its full evidence behind in `out`.
-template <class LaunchFn, class T>
+template <class LaunchFn, class VerifyFn>
 void measureWindow(long windowSeconds, double flopsPerIteration, double tolerance,
                    double maxAbsRef, DeviceResult *out, LaunchFn &&launch, Verifier &ver,
-                   const T *dOut, unsigned int rows, unsigned int cols) {
+                   VerifyFn &&verify) {
   std::vector<Event> beg(kMaxBatch), end(kMaxBatch);
   for (int i = 0; i < kMaxBatch; ++i) {
     if (cudaError_t e = cudaEventCreate(&beg[static_cast<std::size_t>(i)].e); e != cudaSuccess) {
@@ -570,7 +571,7 @@ void measureWindow(long windowSeconds, double flopsPerIteration, double toleranc
       cudaEventRecord(beg[static_cast<std::size_t>(b)].e);
       if (int rc = launch(); rc >= 0) { (void)rc; return; }
       cudaEventRecord(end[static_cast<std::size_t>(b)].e);
-      if (int rc = ver.enqueue(dOut, rows, cols, s.iterations == 0 && b == 0); rc >= 0) {
+      if (int rc = verify(s.iterations == 0 && b == 0); rc >= 0) {
         (void)rc;
         return;
       }
@@ -801,8 +802,9 @@ void runDense2x(long windowSeconds, int smCount, DeviceResult *out) {
     return -1;
   };
   measureWindow(windowSeconds, 2.0 * bigM * bigN * kK, kDenseTolerance, maxAbsRef, out, launch, ver,
-                static_cast<const ElementCD *>(D.get()), static_cast<unsigned int>(bigM),
-                static_cast<unsigned int>(bigN));
+                [&](bool first) { return ver.enqueue(static_cast<const ElementCD *>(D.get()),
+                                                     static_cast<unsigned int>(bigM),
+                                                     static_cast<unsigned int>(bigN), first); });
 }
 
 }  // namespace
@@ -886,7 +888,31 @@ using SFConfig  = typename Gemm::GemmKernel::CollectiveMainloop::Sm1xxBlkScaledC
 
 template <class T> auto iter(T *p) { return cute::recast_ptr<T>(p); }
 
-void run(long windowSeconds, DeviceResult *out) {
+// One independent copy of the base problem: its own operands, scale factors and
+// output, all separately allocated. Every set is filled from the same seeds, so
+// all sets share one host reference (the host GETT is the slow part) while
+// remaining physically independent allocations the GPU works on concurrently.
+using PVL = cutlass::layout::PackedVectorLayout;
+struct OperandSet {
+  cutlass::HostTensor<typename ElementA::DataType, PVL>        A;
+  cutlass::HostTensor<typename ElementB::DataType, PVL>        B;
+  cutlass::HostTensor<typename ElementA::ScaleFactorType, PVL> SFA;
+  cutlass::HostTensor<typename ElementB::ScaleFactorType, PVL> SFB;
+  cutlass::HostTensor<ElementD, PVL>                           D;
+  cutlass::device_memory::allocation<uint8_t>                  workspace;
+  Gemm gemm;
+  cudaStream_t stream = nullptr;
+  OperandSet(int nA, int nB, int nSFA, int nSFB, int nD)
+      : A(cutlass::make_Coord(nA)), B(cutlass::make_Coord(nB)), SFA(cutlass::make_Coord(nSFA)),
+        SFB(cutlass::make_Coord(nSFB)), D(cutlass::make_Coord(nD)) {}
+  OperandSet(const OperandSet &) = delete;
+  OperandSet &operator=(const OperandSet &) = delete;
+  ~OperandSet() {
+    if (stream != nullptr) cudaStreamDestroy(stream);
+  }
+};
+
+void run(long windowSeconds, int smCount, DeviceResult *out) {
   const auto shape = cute::make_shape(kM, kN, kK, 1);
 
   auto stride_A = cutlass::make_cute_packed_stride(StrideA{}, {kM, kK, 1});
@@ -898,43 +924,71 @@ void run(long windowSeconds, DeviceResult *out) {
   LayoutSFA layout_SFA = SFConfig::tile_atom_to_shape_SFA(shape);
   LayoutSFB layout_SFB = SFConfig::tile_atom_to_shape_SFB(shape);
 
-  using PVL = cutlass::layout::PackedVectorLayout;
-  cutlass::HostTensor<typename ElementA::DataType, PVL>        A(cutlass::make_Coord(size(layout_A)));
-  cutlass::HostTensor<typename ElementB::DataType, PVL>        B(cutlass::make_Coord(size(layout_B)));
-  cutlass::HostTensor<typename ElementA::ScaleFactorType, PVL> SFA(cutlass::make_Coord(size(filter_zeros(layout_SFA))));
-  cutlass::HostTensor<typename ElementB::ScaleFactorType, PVL> SFB(cutlass::make_Coord(size(filter_zeros(layout_SFB))));
-  cutlass::HostTensor<ElementD, PVL>                           D(cutlass::make_Coord(size(layout_D)));
-  cutlass::HostTensor<ElementAcc, PVL>                         Ref(cutlass::make_Coord(size(layout_D)));
+  const int nA = size(layout_A), nB = size(layout_B), nD = size(layout_D);
+  const int nSFA = size(filter_zeros(layout_SFA)), nSFB = size(filter_zeros(layout_SFB));
+
+  // How many independent sets fill this device. The fp4 operands cannot be
+  // replicated into one bigger GEMM (the scale-factor layout is an
+  // atom-interleaved blob), so the device is filled with concurrent GEMMs
+  // instead. A set is ~A+B at 4 bits, the scale factors, and a bf16 D.
+  std::size_t freeB = 0, totalB = 0;
+  if (cudaError_t e = cudaMemGetInfo(&freeB, &totalB); e != cudaSuccess) {
+    cudaErrored("cudaMemGetInfo", e);
+    return;
+  }
+  const unsigned long long perSet = (static_cast<unsigned long long>(nA) + nB) / 2 + nSFA + nSFB +
+                                    static_cast<unsigned long long>(nD) * sizeof(ElementD) +
+                                    (1ULL << 20);  // workspace and slack
+  const int sets = burnin::independentSets(smCount, static_cast<unsigned long long>(freeB), kM, kN, perSet);
+  out->shape = std::to_string(sets) + "x(" + std::to_string(kM) + "x" + std::to_string(kN) + "x" +
+               std::to_string(kK) + ")";
 
   // Operands land on exact e2m1 grid points; scale factors stay in a benign
   // e4m3 range. Same seeds as compute-smoke so a divergence between the two
   // runners on the same part is a real finding, not noise.
-  cutlass::reference::host::TensorFillRandomUniform(A.host_view(), 2024, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFillRandomUniform(B.host_view(), 2025, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFillRandomUniform(SFA.host_view(), 2026, 2.0, 0.5, 0);
-  cutlass::reference::host::TensorFillRandomUniform(SFB.host_view(), 2027, 2.0, 0.5, 0);
-  A.sync_device(); B.sync_device(); SFA.sync_device(); SFB.sync_device();
+  std::vector<std::unique_ptr<OperandSet>> set;
+  set.reserve(static_cast<std::size_t>(sets));
+  for (int i = 0; i < sets; ++i) {
+    set.emplace_back(new OperandSet(nA, nB, nSFA, nSFB, nD));
+    OperandSet &o = *set.back();
+    cutlass::reference::host::TensorFillRandomUniform(o.A.host_view(), 2024, 2.0, -2.0, 0);
+    cutlass::reference::host::TensorFillRandomUniform(o.B.host_view(), 2025, 2.0, -2.0, 0);
+    cutlass::reference::host::TensorFillRandomUniform(o.SFA.host_view(), 2026, 2.0, 0.5, 0);
+    cutlass::reference::host::TensorFillRandomUniform(o.SFB.host_view(), 2027, 2.0, 0.5, 0);
+    o.A.sync_device(); o.B.sync_device(); o.SFA.sync_device(); o.SFB.sync_device();
 
-  typename Gemm::Arguments args{
-      cutlass::gemm::GemmUniversalMode::kGemm,
-      {kM, kN, kK, 1},
-      {A.device_data(), stride_A, B.device_data(), stride_B,
-       SFA.device_data(), layout_SFA, SFB.device_data(), layout_SFB},
-      {{1.0f, 0.0f}, nullptr, stride_D, D.device_data(), stride_D}};
+    typename Gemm::Arguments args{
+        cutlass::gemm::GemmUniversalMode::kGemm,
+        {kM, kN, kK, 1},
+        {o.A.device_data(), stride_A, o.B.device_data(), stride_B,
+         o.SFA.device_data(), layout_SFA, o.SFB.device_data(), layout_SFB},
+        {{1.0f, 0.0f}, nullptr, stride_D, o.D.device_data(), stride_D}};
 
-  Gemm gemm;
-  cutlass::device_memory::allocation<uint8_t> workspace(Gemm::get_workspace_size(args));
-  if (gemm.can_implement(args) != cutlass::Status::kSuccess) {
-    cutlassErrored("can_implement rejected the problem");
-    return;
+    o.workspace.reset(Gemm::get_workspace_size(args));
+    if (o.gemm.can_implement(args) != cutlass::Status::kSuccess) {
+      cutlassErrored("can_implement rejected the problem");
+      return;
+    }
+    if (o.gemm.initialize(args, o.workspace.get()) != cutlass::Status::kSuccess) {
+      cutlassErrored("gemm.initialize failed");
+      return;
+    }
+    // A BLOCKING stream: work in it is ordered against the legacy default
+    // stream the timing events and the verify kernels run on, which is what
+    // lets one event pair bracket all the concurrent GEMMs.
+    if (cudaError_t e = cudaStreamCreate(&o.stream); e != cudaSuccess) {
+      o.stream = nullptr;
+      cudaErrored("cudaStreamCreate", e);
+      return;
+    }
   }
-  if (gemm.initialize(args, workspace.get()) != cutlass::Status::kSuccess) {
-    cutlassErrored("gemm.initialize failed");
-    return;
-  }
-  if (gemm.run() != cutlass::Status::kSuccess) {
-    cutlassErrored("warmup gemm.run failed");
-    return;
+
+  // Warmup, all sets.
+  for (auto &o : set) {
+    if (o->gemm.run(o->stream) != cutlass::Status::kSuccess) {
+      cutlassErrored("warmup gemm.run failed");
+      return;
+    }
   }
   if (cudaError_t e = cudaDeviceSynchronize(); e != cudaSuccess) {
     cudaErrored("warmup cudaDeviceSynchronize", e);
@@ -942,10 +996,13 @@ void run(long windowSeconds, DeviceResult *out) {
   }
 
   // Independent reference: CUTLASS host block-scaled GETT, fp32 accumulate.
-  auto tA = make_tensor(iter(A.host_data()), layout_A);
-  auto tB = make_tensor(iter(B.host_data()), layout_B);
-  auto tSFA = make_tensor(SFA.host_data(), layout_SFA);
-  auto tSFB = make_tensor(SFB.host_data(), layout_SFB);
+  // One reference serves every set (identical contents).
+  OperandSet &o0 = *set.front();
+  cutlass::HostTensor<ElementAcc, PVL> Ref(cutlass::make_Coord(nD));
+  auto tA = make_tensor(iter(o0.A.host_data()), layout_A);
+  auto tB = make_tensor(iter(o0.B.host_data()), layout_B);
+  auto tSFA = make_tensor(o0.SFA.host_data(), layout_SFA);
+  auto tSFB = make_tensor(o0.SFB.host_data(), layout_SFB);
   auto tRef = make_tensor(iter(Ref.host_data()), layout_D);
   cutlass::reference::host::GettBlockScalingMainloopParams<
       ElementAcc, decltype(tA), decltype(tSFA), decltype(tB), decltype(tSFB)>
@@ -955,29 +1012,36 @@ void run(long windowSeconds, DeviceResult *out) {
       epilogue{1.0f, 0.0f, tRef, tRef};
   cutlass::reference::host::Gemm3x(mainloop, epilogue);
 
-  const std::size_t n = static_cast<std::size_t>(size(layout_D));
-  std::vector<double> ref(n);
+  std::vector<double> ref(static_cast<std::size_t>(nD));
   double maxAbsRef = 0.0;
-  for (std::size_t i = 0; i < n; ++i) {
+  for (int i = 0; i < nD; ++i) {
     ref[i] = static_cast<double>(Ref.host_data()[i]);
     maxAbsRef = std::fmax(maxAbsRef, std::fabs(ref[i]));
   }
 
-  // The fp4 cell is NOT scaled to the device: its scale-factor layout is an
-  // atom-interleaved blob that cannot be repeated by copying rows. Its output is
-  // verified on the device like every other cell, which removes the readback,
-  // but its problem stays 1024^3 (left for a follow-up).
-  out->shape = std::to_string(kM) + "x" + std::to_string(kN) + "x" + std::to_string(kK);
   Verifier ver;
   if (!ver.init(ref, kM, kN)) return;
 
+  // One iteration = every set's GEMM, each on its own stream, so the sets run
+  // concurrently; the timing event pair on the default stream waits for all of
+  // them. Each set's output is verified in full, every iteration.
   auto launch = [&]() -> int {
-    if (gemm.run() != cutlass::Status::kSuccess) return cutlassErrored("gemm.run failed");
+    for (auto &o : set) {
+      if (o->gemm.run(o->stream) != cutlass::Status::kSuccess) return cutlassErrored("gemm.run failed");
+    }
     return -1;
   };
-  measureWindow(windowSeconds, 2.0 * kM * kN * kK, kFp4Tolerance, maxAbsRef, out, launch, ver,
-                static_cast<const ElementD *>(D.device_data()), static_cast<unsigned int>(kM),
-                static_cast<unsigned int>(kN));
+  auto verify = [&](bool first) -> int {
+    for (auto &o : set) {
+      if (int rc = ver.enqueue(static_cast<const ElementD *>(o->D.device_data()),
+                               static_cast<unsigned int>(kM), static_cast<unsigned int>(kN), first);
+          rc >= 0)
+        return rc;
+    }
+    return -1;
+  };
+  measureWindow(windowSeconds, 2.0 * kM * kN * kK * sets, kFp4Tolerance, maxAbsRef, out, launch, ver,
+                verify);
 }
 
 }  // namespace fp4cell
@@ -1099,8 +1163,9 @@ void run(long windowSeconds, int smCount, DeviceResult *out) {
     return -1;
   };
   measureWindow(windowSeconds, 2.0 * bigM * bigN * kK, kDenseTolerance, maxAbsRef, out, launch, ver,
-                static_cast<const ElementD *>(D.get()), static_cast<unsigned int>(bigM),
-                static_cast<unsigned int>(bigN));
+                [&](bool first) { return ver.enqueue(static_cast<const ElementD *>(D.get()),
+                                                     static_cast<unsigned int>(bigM),
+                                                     static_cast<unsigned int>(bigN), first); });
 }
 
 }  // namespace fp8cell
@@ -1204,7 +1269,7 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
   switch (p) {
 #if BURNIN_GEMM_HAVE_SM120_MMA
     case Precision::FP4:
-      fp4cell::run(windowSecondsForThisDevice, out);
+      fp4cell::run(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
     case Precision::FP8:
       fp8cell::run(windowSecondsForThisDevice, props.multiProcessorCount, out);

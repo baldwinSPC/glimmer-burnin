@@ -65,8 +65,12 @@ launches. The timed problem is sized to the device: the verified 1024^3 problem
 replicated along M and N (the operands repeat, so output element (i, j) must
 equal reference element (i mod 1024, j mod 1024)) until it has about eight
 waves of output tiles per SM, capped at 8x and at half of free device memory.
-`fp4` is not scaled yet (its scale-factor layout cannot be repeated by copying
-rows) and still runs 1024^3, with device-side verification. This is a heavy
+`fp4` cannot be replicated into one bigger GEMM (its scale-factor layout cannot
+be repeated by copying rows), so it runs k independent 1024^3 GEMMs, one per
+stream, each with its own separately allocated operands, scale factors and
+output (same seeds, so one host reference serves all), up to the same wave and
+memory caps; every set is verified in full every iteration and `gemm_shape`
+reads `k x (1024x1024x1024)`. This is a heavy
 load, but still a correctness-and-throughput kind, not a thermal soak:
 thermal-soak / gpu-burn own sustained thermal behaviour. One kind, one job.
 
