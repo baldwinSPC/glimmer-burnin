@@ -200,3 +200,34 @@ func TestMakeDeployExists(t *testing.T) {
 			"cluster along with them. A verdict is worth more than a tidy uninstall.")
 	}
 }
+
+// The chart's admission policies are the ones config/admission ships, and they
+// stay off unless asked for.
+//
+// Same rule as the RBAC and CRD guards above: two copies of a security control
+// is one that drifts. The template renders admission/policies.yaml verbatim, so
+// the copy is compared byte for byte. The values default matters as much as the
+// content — a policy set that denies by default (a namespace with no node-pool
+// label may not start a run) would break every existing install on upgrade.
+func TestTheChartShipsTheAdmissionPoliciesOptIn(t *testing.T) {
+	shipped := read(t, "config/admission/policies.yaml")
+	if strings.Count(shipped, "kind: ValidatingAdmissionPolicy\n") < 3 {
+		t.Fatalf("config/admission/policies.yaml has fewer than three policies; " +
+			"this guard is reading the wrong file")
+	}
+	if got := read(t, "deploy/charts/glimmer-burnin/admission/policies.yaml"); got != shipped {
+		t.Error("the chart's admission/policies.yaml differs from config/admission/policies.yaml. " +
+			"Copy the config/ file over it.")
+	}
+	tmpl := read(t, "deploy/charts/glimmer-burnin/templates/admissionpolicies.yaml")
+	if !strings.Contains(tmpl, "if .Values.admissionPolicies.enabled") ||
+		!strings.Contains(tmpl, `.Files.Get "admission/policies.yaml"`) {
+		t.Error("templates/admissionpolicies.yaml must render admission/policies.yaml " +
+			"only under admissionPolicies.enabled")
+	}
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	i := strings.Index(values, "\nadmissionPolicies:\n")
+	if i < 0 || !strings.HasPrefix(values[i+len("\nadmissionPolicies:\n"):], "  enabled: false\n") {
+		t.Error("values.yaml must declare admissionPolicies.enabled: false (opt in)")
+	}
+}

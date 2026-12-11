@@ -1,0 +1,8 @@
+{{- if .Values.admissionPolicies.enabled }}
+{{/*
+Opt-in. The policies live in admission/policies.yaml, a byte-for-byte copy of
+config/admission/policies.yaml that hack/chart keeps in step. They are
+cluster-scoped and need Kubernetes 1.30+. See docs/tenancy.md.
+*/}}
+{{ .Files.Get "admission/policies.yaml" }}
+{{- end }}
