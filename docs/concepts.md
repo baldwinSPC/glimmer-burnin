@@ -863,11 +863,16 @@ own fleet rather than from a spec sheet — see [thresholds](thresholds.md).)*
     delivered, status is written, any live pod is deleted, the finalizer comes
     off, and the run waits out its 24-hour TTL with its evidence intact.
 
-**What to read afterwards.** `kubectl get bir` shows the phase and the counters.
-`status.results[]` carries each execution's metrics, message, violations,
-`notEvaluated` gates and artifact references. `status.conditions` carries the
-admission decision and the threshold advisory. See [reports](reports.md) for the
-rendered forms.
+**What to read afterwards.** `kubectl get bir` shows the phase, the node count
+and the Passed/Failed/Errored/Skipped counters. `kubectl wait
+--for=condition=Complete bir/<name>` waits for any terminal phase, and the
+`Succeeded` condition is True only for `Passed` (its reason is the phase, so a
+`Cancelled` run is told apart from a `Failed` one). `status.nodeSummaries`
+(per-node counts, nodes with a failure or error first, at most 512) and
+`status.failingTests` (at most 32) are the bounded rollups; `status.results[]`
+carries each execution's metrics, message, violations, `notEvaluated` gates and
+artifact references. `status.conditions` also carries the admission decision and
+the threshold advisory. See [reports](reports.md) for the rendered forms.
 
 ## The profile library
 

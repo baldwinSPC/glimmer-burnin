@@ -19,13 +19,26 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.tests[*]
-      name: Tests
+    - jsonPath: .spec.failFast
+      name: FailFast
+      type: boolean
+    - jsonPath: .spec.minimumEvidence
+      name: MinEvidence
+      priority: 1
       type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: BurnInProfile is an ordered acceptance suite of BurnInTests.
+        description: |-
+          BurnInProfile is an ordered acceptance suite of BurnInTests.
+
+          There is no Tests column. One used to point an integer column at the tests
+          LIST, which the apiserver cannot count and so rendered blank on every row; a
+          count would need a status field, and nothing reconciles a profile to write
+          one.
         properties:
           apiVersion:
             description: |-
@@ -75,14 +88,25 @@ spec:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.
                 items:
+                  maxLength: 253
                   type: string
+                maxItems: 32
                 type: array
               tests:
                 description: |-
                   Tests are executed in order. Each references a BurnInTest by name (same
                   namespace) or inlines a spec.
+
+                  The ceiling is generous (an acceptance suite is a dozen entries) and
+                  exists so the apiserver can bound the cost of the per-entry rules below.
                 items:
-                  description: ProfileTest references a BurnInTest or inlines one.
+                  description: |-
+                    ProfileTest references a BurnInTest or inlines one.
+
+                    Exactly one of the two is refused by the apiserver as well as by the
+                    reconciler: before the rule existed, a profile naming both (or neither) was
+                    accepted and every run of it ended as a terminal configuration Error, which
+                    told the author nothing until a run had already been created against it.
                   properties:
                     inline:
                       description: Inline defines the test directly (mutually exclusive
@@ -1148,6 +1172,7 @@ spec:
                       type: boolean
                     testRef:
                       description: TestRef names an existing BurnInTest.
+                      maxLength: 253
                       type: string
                     variants:
                       description: |-
@@ -1488,8 +1513,13 @@ spec:
                         required:
                         - name
                         type: object
+                      maxItems: 64
                       type: array
                   type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of testRef or inline must be set
+                    rule: (has(self.testRef) && size(self.testRef) > 0) != has(self.inline)
+                maxItems: 256
                 minItems: 1
                 type: array
             required:

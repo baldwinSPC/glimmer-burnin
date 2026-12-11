@@ -29,11 +29,20 @@ spec:
       name: Baseline
       priority: 1
       type: boolean
+    - jsonPath: .status.nodeCount
+      name: Nodes
+      type: integer
     - jsonPath: .status.passed
       name: Passed
       type: integer
     - jsonPath: .status.failed
       name: Failed
+      type: integer
+    - jsonPath: .status.errored
+      name: Errored
+      type: integer
+    - jsonPath: .status.skipped
+      name: Skipped
       type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -206,11 +215,24 @@ spec:
                   beside nine others under full load is not measured under the same
                   conditions as one measured alone. A bandwidth or clock verdict taken
                   under contention is not comparable to one taken sequentially.
+
+                  The ceiling is Kubernetes' own documented scalability limit for one
+                  cluster. It is not a recommendation; it exists so a typo (10000 for 10)
+                  is refused by the apiserver instead of being read as "no cap".
                 format: int32
+                maximum: 5000
                 minimum: 1
                 type: integer
               profileRef:
-                description: ProfileRef names the BurnInProfile to run (same namespace).
+                description: |-
+                  ProfileRef names the BurnInProfile to run (same namespace).
+
+                  Immutable once the run has started (status.startedAt is set): the plan is
+                  pinned from the profile this names, and the delivery envelope reports this
+                  field as the profile that produced the verdict, so an edit would make every
+                  later envelope name a profile that never ran.
+                maxLength: 253
+                minLength: 1
                 type: string
               retryOnErrorLimit:
                 default: 0
@@ -261,7 +283,11 @@ spec:
                   unstoppable without deleting the object.
                 type: boolean
               target:
-                description: Target selects the node(s) under test.
+                description: |-
+                  Target selects the node(s) under test. Immutable once the run has
+                  started, for the same reason as ProfileRef: the verdict is about the
+                  nodes resolved at start, and a target edited afterwards would describe
+                  hardware the run never touched.
                 properties:
                   nodeNames:
                     description: |-
@@ -272,8 +298,13 @@ spec:
                       a Pair test against one node, or three, is a terminal configuration Error
                       naming the count it got, never a run that quietly measures something
                       else.
+
+                      Bounded by Kubernetes' documented per-cluster node limit; the bound is
+                      what lets the apiserver price the run's immutability rule.
                     items:
+                      maxLength: 253
                       type: string
+                    maxItems: 5000
                     type: array
                   nodeSelector:
                     additionalProperties:
@@ -281,6 +312,7 @@ spec:
                     description: |-
                       NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
                       The same exactly-two rule applies to what it resolves to.
+                    maxProperties: 64
                     type: object
                   tolerations:
                     description: Tolerations applied to every test pod so it can land
@@ -322,6 +354,7 @@ spec:
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
+                    maxItems: 64
                     type: array
                 type: object
               ttlSecondsAfterFinished:
@@ -338,6 +371,9 @@ spec:
             description: BurnInRunStatus tracks execution and the exported verdict.
             properties:
               conditions:
+                description: |-
+                  Conditions are keyed by type, which the controller already guarantees
+                  (it only ever sets them through meta.SetStatusCondition).
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -392,7 +428,11 @@ spec:
                   - status
                   - type
                   type: object
+                maxItems: 32
                 type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               cordonedNodes:
                 description: |-
                   CordonedNodes are the nodes this run cordoned and therefore owes an
@@ -416,6 +456,24 @@ spec:
               failed:
                 format: int32
                 type: integer
+              failingTests:
+                description: |-
+                  FailingTests names the executions that settled Failed, as
+                  "<test>/<node>[+<node>...]" (the name alone for a result naming no node),
+                  in result order. At most 32; FailingTestsTruncated counts the rest.
+                  Error is not listed: it is not a verdict, and is counted in Errored and
+                  per node instead.
+                items:
+                  maxLength: 1024
+                  type: string
+                maxItems: 32
+                type: array
+              failingTestsTruncated:
+                description: FailingTestsTruncated counts Failed executions left out
+                  of FailingTests.
+                format: int32
+                minimum: 0
+                type: integer
               fingerprint:
                 additionalProperties:
                   type: string
@@ -426,6 +484,77 @@ spec:
               finishedAt:
                 format: date-time
                 type: string
+              nodeCount:
+                description: |-
+                  NodeCount is how many nodes this run concerns: every target recorded in
+                  PriorUnschedulable at start, plus any node a result names. It backs the
+                  Nodes column.
+                format: int32
+                minimum: 0
+                type: integer
+              nodeSummaries:
+                description: |-
+                  NodeSummaries is a BOUNDED per-node rollup of Results: how many of each
+                  node's executions settled in each phase. It is recomputed from Results on
+                  every status write and decides nothing.
+
+                  It deliberately carries counts and no per-node phase. Whether a node's
+                  failure fails the run depends on whether the test was required, which
+                  lives in the pinned plan; a per-node "Failed" written without it would
+                  condemn a node over an informational test.
+
+                  At most 512 entries. Nodes with a Failed or Error execution come first,
+                  then by name, so a large run never truncates the node somebody needs to
+                  look at; NodeSummariesTruncated counts the rest.
+                items:
+                  description: |-
+                    NodeSummary is one node's line in BurnInRunStatus.NodeSummaries: how many of
+                    the executions naming this node settled in each phase. A Pair or Group
+                    execution counts once for every node it names.
+                  properties:
+                    cancelled:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    errored:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    failed:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    passed:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    skipped:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    unfinished:
+                      description: Unfinished counts executions still Pending or Running.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                  required:
+                  - name
+                  type: object
+                maxItems: 512
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              nodeSummariesTruncated:
+                description: NodeSummariesTruncated counts nodes left out of NodeSummaries
+                  by its cap.
+                format: int32
+                minimum: 0
+                type: integer
               observedGeneration:
                 format: int64
                 type: integer
@@ -473,6 +602,17 @@ spec:
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
               results:
+                description: |-
+                  Results is the per-execution detail, one entry per test per node (per
+                  link at Pair scope, per collective at Group scope).
+
+                  It is UNBOUNDED, and on a large enough run it will not fit in one object
+                  (#630). The bounded rollups — the counters below, NodeSummaries,
+                  FailingTests and the Complete/Succeeded conditions — are the fields a
+                  reader that only needs the shape of the outcome should use; they are the
+                  half of this status that stays when the detail moves to its own objects.
+                  No schema bound is put on this list on purpose: a refused status write is
+                  a run that cannot record its verdict.
                 items:
                   description: |-
                     TestResult is the outcome of one test within a run, aggregated over its
@@ -984,6 +1124,16 @@ spec:
                 type: string
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: spec.profileRef and spec.target are immutable once the run has
+            started
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.startedAt) || (self.spec.profileRef
+            == oldSelf.spec.profileRef && self.spec.target == oldSelf.spec.target)'
+        - message: spec.baseline and spec.force are immutable once the run has started
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.startedAt) || ((has(self.spec.baseline)
+            && self.spec.baseline) == (has(oldSelf.spec.baseline) && oldSelf.spec.baseline)
+            && (has(self.spec.force) && self.spec.force) == (has(oldSelf.spec.force)
+            && oldSelf.spec.force))'
     served: true
     storage: true
     subresources:

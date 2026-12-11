@@ -25,6 +25,16 @@ const (
 )
 
 // BurnInSinkSpec configures a result export target.
+//
+// The config block must match the type, and only that type's block may be
+// set. Both halves used to be discovered at DELIVERY time — after a run had
+// already burned the fleet in — as a permanent delivery failure, or, for a
+// ConfigMap sink carrying a stray webhook block, as a verdict silently going
+// somewhere other than where its author expected.
+// +kubebuilder:validation:XValidation:rule="self.type != 'Webhook' || has(self.webhook)",message="type Webhook requires spec.webhook"
+// +kubebuilder:validation:XValidation:rule="self.type != 'ConfigMap' || has(self.configMap)",message="type ConfigMap requires spec.configMap"
+// +kubebuilder:validation:XValidation:rule="self.type == 'Webhook' || !has(self.webhook)",message="spec.webhook is only valid for type Webhook"
+// +kubebuilder:validation:XValidation:rule="self.type == 'ConfigMap' || !has(self.configMap)",message="spec.configMap is only valid for type ConfigMap"
 type BurnInSinkSpec struct {
 	// +kubebuilder:validation:Required
 	Type SinkType `json:"type"`
@@ -38,7 +48,10 @@ type BurnInSinkSpec struct {
 // WebhookSink POSTs the result document to URL. Auth is a bearer token read from
 // a Secret so no credential is stored on the CR.
 type WebhookSink struct {
+	// URL is an absolute http or https URL with a host.
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['http', 'https'] && size(url(self).getHostname()) > 0",message="url must be an absolute http or https URL"
 	URL string `json:"url"`
 	// TokenSecretRef references a Secret key holding a bearer token (optional).
 	TokenSecretRef *corev1.SecretKeySelector `json:"tokenSecretRef,omitempty"`
@@ -48,7 +61,12 @@ type WebhookSink struct {
 
 // ConfigMapSink names the ConfigMap results are written to.
 type ConfigMapSink struct {
+	// Name is a ConfigMap name in the sink's namespace, so it must be a DNS
+	// subdomain: the apiserver would otherwise refuse every delivery to it.
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	Name string `json:"name"`
 }
 
