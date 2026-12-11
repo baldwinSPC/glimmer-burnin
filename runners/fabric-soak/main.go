@@ -360,7 +360,8 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	if sysfs == "" {
 		sysfs = "/sys"
 	}
-	before := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
+	before, unreadBefore := readPortCountersWithReasons(sysfs, port.Device, strconv.Itoa(port.Port))
+	logUnread("baseline", unreadBefore)
 
 	var s soak
 	lastEmit := time.Now()
@@ -405,7 +406,8 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 		}
 	}
 
-	after := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
+	after, unreadAfter := readPortCountersWithReasons(sysfs, port.Device, strconv.Itoa(port.Port))
+	logUnread("final", unreadAfter)
 	d, clean := delta(before, after)
 
 	emit(&s, &counterReport{delta: d, clean: clean, read: len(before) > 0}, false)

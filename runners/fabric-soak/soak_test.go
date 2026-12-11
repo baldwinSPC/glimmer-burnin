@@ -130,24 +130,24 @@ func countersFixture(t *testing.T, values map[string]int64) string {
 }
 
 func TestCountersAreReadAsADeltaNotALifetimeTotal(t *testing.T) {
-	// A NIC up for two hundred days has a large symbol_error_counter that says
+	// A NIC up for two hundred days has a large symbol_error that says
 	// nothing about the last four hours. Reporting the raw value would make
 	// every long-lived node look faulty and every freshly booted one look clean.
 	before := readPortCounters(countersFixture(t, map[string]int64{
-		"symbol_error_counter": 1_000_000,
-		"link_downed":          4,
+		"symbol_error": 1_000_000,
+		"link_downed":  4,
 	}), "mlx5_0", "1")
 	after := readPortCounters(countersFixture(t, map[string]int64{
-		"symbol_error_counter": 1_000_003,
-		"link_downed":          4,
+		"symbol_error": 1_000_003,
+		"link_downed":  4,
 	}), "mlx5_0", "1")
 
 	d, clean := delta(before, after)
 	if !clean {
 		t.Fatal("a forward-moving counter was reported as a reset")
 	}
-	if d["symbol_error_counter"] != 3 {
-		t.Errorf("symbol delta = %d, want 3", d["symbol_error_counter"])
+	if d["symbol_error"] != 3 {
+		t.Errorf("symbol delta = %d, want 3", d["symbol_error"])
 	}
 	if d["link_downed"] != 0 {
 		t.Errorf("link_downed delta = %d, want 0 — it did not move", d["link_downed"])
@@ -178,9 +178,9 @@ func TestAnUnreadableCounterIsOmittedNotZero(t *testing.T) {
 
 	// And a counter missing at one end is not differenced against nothing.
 	before := readPortCounters(countersFixture(t, map[string]int64{
-		"symbol_error_counter": 5, "link_downed": 1,
+		"symbol_error": 5, "link_downed": 1,
 	}), "mlx5_0", "1")
-	after := readPortCounters(countersFixture(t, map[string]int64{"symbol_error_counter": 7}), "mlx5_0", "1")
+	after := readPortCounters(countersFixture(t, map[string]int64{"symbol_error": 7}), "mlx5_0", "1")
 
 	d, clean := delta(before, after)
 	if !clean {
@@ -189,8 +189,8 @@ func TestAnUnreadableCounterIsOmittedNotZero(t *testing.T) {
 	if _, present := d["link_downed"]; present {
 		t.Error("a counter absent from the final reading was still differenced")
 	}
-	if d["symbol_error_counter"] != 2 {
-		t.Errorf("symbol delta = %d, want 2", d["symbol_error_counter"])
+	if d["symbol_error"] != 2 {
+		t.Errorf("symbol delta = %d, want 2", d["symbol_error"])
 	}
 }
 
@@ -221,5 +221,47 @@ func TestALinkThatSlowsAsItWarmsReadsAsNegativeDrift(t *testing.T) {
 	}
 	if st, _ := few.stats(); st.driftOK {
 		t.Error("three windows were judged")
+	}
+}
+
+// TestEveryCounterOfInterestIsAFileTheKernelHas is #713. The names below are
+// the kernel's sysfs file names, written out literally rather than taken from
+// countersOfInterest: a test that derived them from the list under test would
+// agree with it however wrong it was, which is how `symbol_error_counter`, a
+// file no InfiniBand port has, survived.
+func TestEveryCounterOfInterestIsAFileTheKernelHas(t *testing.T) {
+	kernel := map[string]int64{
+		"symbol_error":                    1,
+		"link_error_recovery":             2,
+		"link_downed":                     3,
+		"port_rcv_errors":                 4,
+		"local_link_integrity_errors":     5,
+		"excessive_buffer_overrun_errors": 6,
+	}
+	got, unread := readPortCountersWithReasons(countersFixture(t, kernel), "mlx5_0", "1")
+	if len(unread) != 0 {
+		t.Errorf("counters of interest not found under their kernel names: %v", unread)
+	}
+	for name, want := range kernel {
+		if got[name] != want {
+			t.Errorf("%s = %d, want %d", name, got[name], want)
+		}
+	}
+	if len(countersOfInterest) != len(kernel) {
+		t.Errorf("countersOfInterest has %d entries, this test knows %d; add the new one's kernel name above",
+			len(countersOfInterest), len(kernel))
+	}
+}
+
+func TestAnUnreadCounterIsNamedWithItsReason(t *testing.T) {
+	got, unread := readPortCountersWithReasons(countersFixture(t, map[string]int64{"link_downed": 1}), "mlx5_0", "1")
+	if _, ok := got["symbol_error"]; ok {
+		t.Error("an absent counter was reported as read")
+	}
+	if unread["symbol_error"] == "" {
+		t.Errorf("no reason recorded for the unread symbol_error: %v", unread)
+	}
+	if _, ok := unread["link_downed"]; ok {
+		t.Error("a counter that was read was listed as unread")
 	}
 }
