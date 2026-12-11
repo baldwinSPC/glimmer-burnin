@@ -509,6 +509,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"loadRampS": {
+		Name: "loadRampS", Unit: UnitSeconds,
+		Description:  "seconds a soak runner spent bringing each device up to full load in steps (BURNIN_LOAD_RAMP_SECONDS, after any shortening to half the device window), #761. The ramp is inside the window and counted as warm-up: nothing is sampled during it. Omitted when there was no ramp",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"loadRampSteps": {
+		Name: "loadRampSteps", Unit: UnitNone,
+		Description:  "how many equal steps the load ramp took (BURNIN_LOAD_RAMP_STEPS); see loadRampS. Omitted when there was no ramp",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"sampleWindowS": {
 		Name: "sampleWindowS", Unit: UnitSeconds,
 		Description:  "seconds of the run during which measurements were taken (elapsedS minus warmupS); it bounds how much evidence the other metrics rest on rather than saying anything about the hardware",
@@ -1397,6 +1409,43 @@ var registry = map[string]Metric{
 		Name: "swingNewThrottleReasons", Unit: UnitNone,
 		Description:  "comma-separated names of the throttle reasons that appeared during a ramp and were not already latched beforehand (\"none\" when none did) — the human-readable form of what swingNewThrottleEvents counts. A list of labels; gate on swingNewThrottleEvents for \"did a new reason appear at all\", not that this project recommends gating on either — see the section header",
 		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// --- Rack synchronisation (power-swing, #686) ---------------------------
+	//
+	// When the operator stamps a shared wall-clock schedule into every pod of a
+	// power-swing test, each node steps its load on that grid and reports how
+	// well it did. EVIDENCE for the same reason as the block above: nobody has
+	// yet run a synchronised rack, so there is no calibrated bound to gate on.
+	"syncSteps": {
+		Name: "syncSteps", Unit: UnitNone,
+		Description:  "count of OFF->ON steps this node took against the shared schedule — the denominator for syncStepLagMaxMs and syncStepLagMeanMs. A WINDOWED count, like swingTransitions",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncStepLagMaxMs": {
+		Name: "syncStepLagMaxMs", Unit: UnitMilliseconds,
+		Description:  "the LATEST any step landed after its scheduled edge, measured on this node's own clock by the runner's poll loop — host-side lateness only. Cross-node alignment is this PLUS the clock error in syncClockMaxErrorMs; a node cannot measure its offset from its peers without talking to them, and the design deliberately does not. Omitted when no step was taken",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncStepLagMeanMs": {
+		Name: "syncStepLagMeanMs", Unit: UnitMilliseconds,
+		Description:  "the mean lateness of this node's steps against their scheduled edges (see syncStepLagMaxMs). Across devices and across segments it takes the WORST, since a mean of means would need counts this name does not carry",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncClockEstErrorMs": {
+		Name: "syncClockEstErrorMs", Unit: UnitMilliseconds,
+		Description:  "the wall-clock error the host's time daemon ESTIMATES, as published to the kernel (adjtimex esterror) — the daemon's claim, not a measurement; linuxptp's phc2sys publishes zero while synchronised. n/a when the kernel reports the clock unsynchronised, omitted when it could not be read",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncClockMaxErrorMs": {
+		Name: "syncClockMaxErrorMs", Unit: UnitMilliseconds,
+		Description:  "the upper bound on the wall-clock error the host's time daemon publishes to the kernel (adjtimex maxerror); same provenance and same n/a rule as syncClockEstErrorMs",
+		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 

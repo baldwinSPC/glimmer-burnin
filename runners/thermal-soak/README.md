@@ -489,6 +489,8 @@ on.**
 | `BURNIN_SOAK_SAMPLE_INTERVAL_MS` | 250 | NVML sampling cadence, clamped to [10, 5000] |
 | `BURNIN_SOAK_PROGRESS_INTERVAL_S` | 15 | how often the full metric block is re-emitted, clamped to [5, 3600] |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | 0 | **self-test only** — see below |
+| `BURNIN_LOAD_RAMP_SECONDS` | 0 (off) | bring each device up to full load in steps over this many seconds instead of at once (#761); the operator stamps it from a run's `burnin.glimmer.ai/load-shaping` annotation. The ramp is inside the window, counted as warm-up and not sampled, and is shortened to half the device window. Echoed as `load_ramp_s` |
+| `BURNIN_LOAD_RAMP_STEPS` | 4 | how many equal steps the ramp takes, in [1, 20]. Each step's share of full load is applied as a duty cycle over a 1 s period, each device on its own phase so a node's devices fill the period between them (`load_ramp.h`). Echoed as `load_ramp_steps` |
 
 A value that cannot be parsed is a configuration Error, not a default: guessing
 would run a different test than the one that was asked for while reporting
