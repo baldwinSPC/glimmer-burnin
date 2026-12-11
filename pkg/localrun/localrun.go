@@ -40,6 +40,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +124,9 @@ type Rendezvous struct {
 	NRanks   int32
 	RootHost string
 	RootNode string
+	// CollectiveID names the collective this rank belongs to. It is recorded in
+	// the rank's record for `burnin merge` and never reaches a runner.
+	CollectiveID string
 }
 
 // Roles.
@@ -339,7 +343,18 @@ func Run(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks) (Report, err
 func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Clock) (Report, error) {
 	rep := Report{Node: p.Node, StartedAt: now()}
 
-	for _, t := range p.Tests {
+	// Refused before anything runs, as the operator refuses at plan time: one
+	// brain, two dispatchers.
+	tests := make([]PlannedTest, len(p.Tests))
+	for i, t := range p.Tests {
+		ft, err := soakChecked(t)
+		if err != nil {
+			return rep, err
+		}
+		tests[i] = ft
+	}
+
+	for _, t := range tests {
 		if err := ctx.Err(); err != nil {
 			rep.FinishedAt = now()
 			rep.Phase = runPhase(p, rep.Results)
@@ -367,6 +382,33 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 	rep.Summary = tally(rep.Results)
 	rep.Phase = runPhase(p, rep.Results)
 	return rep, nil
+}
+
+// soakChecked applies the operator's soak rules to a test that sets spec.soak.
+//
+// This path never segments — one container runs the whole duration, see
+// durationSeconds — but it must still refuse what the operator refuses and
+// judge what the operator judges. A kind that does not sustain load is refused,
+// and every soak carries the implicit elapsedS floor (95% of the duration, the
+// same share the operator holds each segment to), so a runner that exits early
+// cannot pass a soak here that it would fail there. The Thresholds slice is
+// copied; the caller's plan is not modified.
+func soakChecked(t PlannedTest) (PlannedTest, error) {
+	if t.Spec.Soak == nil {
+		return t, nil
+	}
+	if !t.Spec.Kind.CanSoak() {
+		return t, fmt.Errorf("test %q sets spec.soak but kind %q does not sustain load for a window; "+
+			"segmenting it would count a short run as a full segment — pair it with a soak kind instead",
+			t.Name, t.Spec.Kind)
+	}
+	floor := int64(durationSeconds(t.Spec)) * 95 / 100
+	th := make([]api.Threshold, 0, len(t.Spec.Thresholds)+1)
+	th = append(th, t.Spec.Thresholds...)
+	t.Spec.Thresholds = append(th, api.Threshold{
+		Metric: "elapsedS", Comparison: api.GTE, Value: strconv.FormatInt(floor, 10),
+	})
+	return t, nil
 }
 
 // runTest executes one test to a verdict, applying the repeat and retry rules.
@@ -666,7 +708,7 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 				if prior := strings.TrimSpace(parsed.Message); prior != "" {
 					message = strings.TrimSpace(message + " [" + prior + "]")
 				}
-				ev.violations = violationsFor(out)
+				ev.violations = ViolationsFor(out)
 				if more := out.ViolationSummary(); more != "" {
 					message = strings.TrimSpace(message + " [" + more + "]")
 				}
@@ -679,7 +721,7 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 			}
 			// Unconditional like NotEvaluated above and unlike violations: a
 			// Failed attempt still cleared some OTHER gates (#262).
-			ev.applied = appliedFor(out)
+			ev.applied = AppliedFor(out)
 		}
 
 	case runner.VerdictFail:
@@ -762,7 +804,9 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-func violationsFor(out verdict.Outcome) []api.Violation {
+// ViolationsFor converts an Outcome's violations to the stored shape. Exported so
+// `burnin merge` records a merged collective's gates exactly as a run does.
+func ViolationsFor(out verdict.Outcome) []api.Violation {
 	if len(out.Violations) == 0 {
 		return nil
 	}
@@ -779,7 +823,8 @@ func violationsFor(out verdict.Outcome) []api.Violation {
 	return vs
 }
 
-func appliedFor(out verdict.Outcome) []api.AppliedGate {
+// AppliedFor is ViolationsFor's counterpart for the satisfied gates.
+func AppliedFor(out verdict.Outcome) []api.AppliedGate {
 	if len(out.Applied) == 0 {
 		return nil
 	}

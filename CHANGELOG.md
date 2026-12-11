@@ -1,21 +1,26 @@
 # Changelog
 
-## Unreleased
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/) as far as a `v1alpha1` API allows.
 
-### Behaviour changes
+Every entry below comes from a commit subject or from that release's published
+notes on GitHub (`gh release view <tag>`); nothing is added from memory. The
+numbers in parentheses are pull request or issue numbers in this repository.
+Releases are immutable: where a release was later found wrong, the entry says
+which release supersedes it rather than rewriting history.
 
-- **A node with a device-holding pod on it is refused by default.**
-  `spec.target.drain` defaults to `mode: Refuse`: a target with a pod holding
-  an extended resource (a device) on it refuses the run at pre-flight, before
-  anything is cordoned (`Admitted=False`, reason `PreflightFailed`). Set
-  `drain.mode: Evict` to evict such pods through the Eviction API, honouring
-  PodDisruptionBudgets, or `drain.mode: None` for the previous behaviour.
-- **A node that FAILED stays out of service by default.** `spec.onFailure`
-  defaults to `action: KeepCordoned`: the nodes a Failed run's results name stay
-  cordoned with a `burnin.glimmer.ai/failure-hold` annotation until released
-  with `burnin release <node>` (or the `burnin.glimmer.ai/release-hold`
-  annotation). Set `onFailure.action: Release` for the previous behaviour.
-  Passed, Error and Cancelled runs release as before.
+What a release pins, and which Kubernetes versions CI exercised it against, is
+in [docs/compatibility.md](docs/compatibility.md). How to upgrade the CRDs is in
+[docs/upgrading.md](docs/upgrading.md).
+
+**Maintainers:** a release is not done until its section is here. The test in
+`hack/changelog` fails CI if the version the chart pins has no heading below.
+When you cut a release, draft the entries with `go run ./hack/changeloggen`,
+edit them into `Unreleased`, move that under the new heading, add its compare
+link at the bottom, and update the matrix in `docs/compatibility.md`.
+
+## [Unreleased]
 
 ### Added
 
@@ -29,3 +34,672 @@
 - `BurnInSchedule.spec.runTemplate` carries `preflight` and `onFailure` onto the
   runs it creates.
 - RBAC: `pods/eviction` `create`.
+- CHANGELOG.md, docs/compatibility.md and docs/upgrading.md, with tests that
+  keep them current (#688).
+- `hack/changeloggen`, which drafts this section from merged pull requests and
+  their labels (#688).
+
+### Changed
+
+- **A node with a device-holding pod on it is refused by default.**
+  `spec.target.drain` defaults to `mode: Refuse`: a target with a pod holding
+  an extended resource (a device) on it refuses the run at pre-flight, before
+  anything is cordoned (`Admitted=False`, reason `PreflightFailed`). Set
+  `drain.mode: Evict` to evict such pods through the Eviction API, honouring
+  PodDisruptionBudgets, or `drain.mode: None` for the previous behaviour.
+- **A node that FAILED stays out of service by default.** `spec.onFailure`
+  defaults to `action: KeepCordoned`: the nodes a Failed run's results name stay
+  cordoned with a `burnin.glimmer.ai/failure-hold` annotation until released
+  with `burnin release <node>` (or the `burnin.glimmer.ai/release-hold`
+  annotation). Set `onFailure.action: Release` for the previous behaviour.
+  Passed, Error and Cancelled runs release as before.
+- CI pins the e2e kind node image to `kindest/node:v1.34.0` by digest, so the
+  Kubernetes version it runs on is recorded in `ci.yml` (#688).
+
+## [0.10.4] - 2026-11-27
+
+### Changed
+
+- Build on go1.26.11 (GO-2026-6859) (#604).
+- Pin the operator manifest, chart and verification examples at v0.10.4 (#605).
+
+### Fixed
+
+- envelope: send `baseline` when it is false (#602, #603).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`: seven runner pins are older than
+  their runners' source. No runner changed since v0.10.3. See v0.10.0 for the
+  list; republishing them is tracked in #582.
+
+## [0.10.3] - 2026-11-03
+
+### Changed
+
+- Pin the operator manifest, chart and verification examples at v0.10.3 (#596).
+
+### Fixed
+
+- Run podman directly behind podman-docker's shim, and report the runtime's
+  error (#595).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`, with the same seven stale runner
+  pins as v0.10.0 (#582).
+
+## [0.10.2] - 2026-11-01
+
+### Security
+
+- Bump golang.org/x/net to v0.62.0 (#593). This supersedes v0.10.1, whose
+  post-publish scan found golang.org/x/net v0.60.0 with GO-2026-6866 and
+  GO-2026-6860.
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`, with the same seven stale runner
+  pins as v0.10.0 (#582).
+
+## [0.10.1] - 2026-11-01
+
+Superseded by v0.10.2. Do not deploy the v0.10.1 operator image.
+
+### Changed
+
+- Bump the toolchain to go1.26.10 (#586).
+- Pin the operator manifest, chart and verification examples at v0.10.1 (#591).
+- localrun: export `StopTimeout`, the bound a caller's kill grace must exceed
+  (#592).
+
+### Fixed
+
+- localrun: stop the containers a run started when its context ends (#584,
+  #585).
+- e2e: load the runner image saved for one platform (#587).
+
+### Known issues
+
+- The operator image carries golang.org/x/net v0.60.0 with GO-2026-6866 and
+  GO-2026-6860 (html.Render, html.Parse; fixed in v0.62.0). Fixed by v0.10.2.
+- Published with `acknowledge_stale_pins`, with the same seven stale runner
+  pins as v0.10.0 (#582).
+
+## [0.10.0] - 2026-10-16
+
+### Added
+
+- Seal bare-metal results, add producer provenance, add `burnin verify` (#537,
+  #553).
+- `burnin baseline` and `compare`: turn replicate runs into a distribution
+  (#536, #555).
+- `burnin sanitize`: a copy of a result that can leave the site (#548, #554).
+- `compare`: flag two nodes that share a drive (#540, #565).
+- api: `RunnerSpec.supplementalGroups`, the least-privilege `/dev/kfd` grant
+  (#535, #566).
+- envelope: carry the planned-execution count and the nodes under test (#573,
+  #578).
+- cpu-bench: a host CPU FMA and STREAM kind (#542, #560).
+- disk-io: 4 KiB random-read IOPS and p99 latency (#545, #558).
+- memory-bw: measure managed (unified) memory bandwidth (#543, #559).
+- fingerprint-probe: report CPU, memory and NVMe identity from sysfs (#541,
+  #552).
+- gemm-sweep: report the clock, temperature, power and throttle state it
+  measured under (#544, #561).
+- clockprobe and fabric-soak: emit the drift signal (#547, #562).
+- soak family: emit the telemetry series and a clock-drift signal (#546, #557).
+- host-health: a gateable `kernelFatalErrors` that ignores corrected records
+  (#538, #550).
+- localrun: honour `runAsUser` and capabilities, and refuse them as the
+  operator does (#567, #568).
+
+### Changed
+
+- `-rocm` runners: rebase on ROCm 7.2.3, refuse a missing code object before
+  launch, and fix clockprobe's idle load (#531, #564, #569).
+- Bump the toolchain to go1.26.9 and golang.org/x/net to v0.60.0 (#579, #580).
+- publish-operator: block a release on stale runner pins, out loud (#509,
+  #512).
+- dcgm-diag: memory's GB10 skip is a DCGM-version fact, not an architectural
+  one (#435, #516).
+- nccl: rank 0 no longer needs `BURNIN_ROOT_HOST` (#517, #519).
+- tcp-baseline: the server discovers its own path from the client's handshake,
+  not `TCP_BASELINE_INTERFACE` (#482, #514).
+- Pin the operator manifest, chart and verification examples at v0.10.0 (#581).
+- Runner pins moved by this release's pin commits: clockprobe v0.7.1 (#521),
+  dcgm-diag v0.7.3 (#524), host-health v0.7.2 (#523), ib-write-bw v0.6.5
+  (#529), memory-bw v0.8.0 (#522), nccl v0.9.1 (#520), tcp-baseline v0.1.2
+  (#526), thermal-soak and gpu-burn v0.7.2 (#525).
+
+### Fixed
+
+- nccl: a stray metric stops leaking (#518, #519).
+- host-health: stop counting boot-time AER enablement as hardware errors
+  (#551, #556).
+- tcp-baseline: record the real two-Spark Pair verification for #482 (#515).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`. These seven runner pins are older
+  than their runners' source, so the source changes above are not in the pinned
+  images: thermal-soak v0.7.2 and gpu-burn v0.7.2 (soak-family telemetry series
+  and clock-drift signal), memory-bw v0.8.0 (managed memory bandwidth), disk-io
+  v0.1.2, clockprobe v0.7.1 (drift signal and idle-load fix), host-health
+  v0.7.2 (`kernelFatalErrors` and boot-time AER changes), gemm-sweep v0.7.0
+  (clock, temperature, power and throttle report). Republishing is tracked in
+  #582. The operator-side changes (supplementalGroups, the envelope's progress
+  fields, sealed results and provenance) are in the operator image.
+
+## [0.9.0] - 2026-08-27
+
+The fabric-runner correctness release.
+
+### Changed
+
+- Pin nccl to v0.9.0, the first image containing the multi-rail selector (#507,
+  #510).
+- Pin the operator at v0.9.0 (#511).
+
+### Fixed
+
+- fabric-soak: a refused control connection is not a link failure (#496, #508).
+- nccl: pin every rail of a multi-rail collective, not just one (#489, #501).
+- nccl: declare the sweep the floor was derived from (#502, #506).
+
+## [0.8.0] - 2026-08-26
+
+### Added
+
+- `RunnerSpec.Capabilities` (#452).
+- `RunnerSpec.prepare`, the initContainer route the docs already promised (#375,
+  #476).
+- envelope: `Applied`, the denominator `violations` and `notEvaluated` cannot
+  give (#262, #473).
+- memory-retention: a memtest86+-shaped bit-fade TestKind (#425, #472).
+- power-swing: a power-delivery transient probe TestKind (#166, #470).
+- tcp-baseline v0.1.0 published and pinned (#237, #457); republished as v0.1.1
+  (#458).
+- disk-io v0.1.1 published and pinned (#242, #458); republished as v0.1.2 because
+  v0.1.1 was built before its own PR merged (#460).
+- clockprobe: `ratedMemClockMHz` and `memClockPct` as Evidence (#301, #463).
+- memory-bw and memory-bw-rocm: multi-device conversion (#431, #469).
+- xpu-diag: Intel XPU Manager spike, unverified scaffolding, publishing deferred
+  (#172, #477).
+- fabric-soak: a debug knob to make the server hang deliberately (#498, #500).
+- publish-runner.yml: derive each runner's platform matrix instead of building
+  every runner for amd64 and arm64 (#319, #466).
+- hack/checkpins: catch a pinned runner image that has drifted from its own
+  source (#379, #446).
+
+### Changed
+
+- Runner pins: clockprobe, compute-smoke, gpu-burn, thermal-soak and gemm-sweep
+  at v0.7.0 (#437); dcgm-diag, host-health and memory-bw at v0.7.1 (#448);
+  thermal-soak and gpu-burn at v0.7.1 for the Xid-watch fix (#443); dcgm-diag and
+  nccl to freshly republished images (#447, #453).
+- Operator cut as v0.7.1 (#439), v0.7.2 (#444) and bumped to v0.7.3 (#454), then
+  pinned at v0.8.0, everything since v0.7.0 (#505).
+- node-acceptance: lower `sustainedClockPct`'s floor to 65 (#455, #467).
+- nccl: raise the collective floor to reject a single-rail measurement (#489,
+  #493).
+- dependency bump: the kubernetes group, 3 updates (#475).
+- fabric-soak: the server learns its peer from an accepted connection, not DNS
+  (#484, #495); the server gets a grace period past its own deadline (#459,
+  #465); the server's log names restarts as windows (#480, #481).
+- pair: capture a condemned server's log before it is destroyed (#490, #492),
+  keeping head and tail, not tail alone (#497).
+
+### Fixed
+
+- The operator now refuses a profile that sets the contract's own env (#404,
+  #445).
+- Threshold linter: the n/a-on-single-device advice generalizes (#405, #450).
+- Group e2e: the rendezvous no longer trusts `connect()` as "joined" (#414,
+  #451).
+- Thread the Xid watch into what the soak family actually prints (#441, #442).
+- Mark the terminal envelope owed before, not after, the calls that can fail
+  (#461, #464).
+- Excused-NotRun now also names outright-skipped subtests (#371, #449).
+- dcgm-diag: refuse a gated plugin with no explicit long-enough duration (#370,
+  #468).
+- host-health: fix a documented kmsg recipe that does not actually work (#302,
+  #471); widen the retention test's heap margin from a fifth to a third (#488,
+  #491).
+- nccl: stop blaming memlock for a value already confirmed sufficient (#478,
+  #487).
+- tcp-baseline: `ifaceForAddr` says why it could not resolve a route (#482,
+  #486).
+- `config/samples/fabric-soak.yaml`: add the `privileged: true` the sample was
+  missing (#480, #485).
+- node-acceptance.yaml: explain why dcgm-diagnostics errors on GB10 out of the
+  box (#440).
+- Add the two remaining Group-scope record-before-kill tests (#372, #462).
+- runners/ib-write-bw: extend the fabric drift guard to cover fabric-soak (#494,
+  #499).
+
+## [0.7.0] - 2026-08-22
+
+The multi-device conversion and everything since v0.6.4.
+
+### Added
+
+- Multi-device: a Node verdict describes every accelerator. Step 1 is the
+  design, the contract, the operator's two halves and the shared fold header
+  (#420). clockprobe (#427), compute-smoke (#428), gemm-sweep (#429), and
+  thermal-soak and gpu-burn (#421) iterate every allocated device (NVIDIA and
+  ROCm where applicable) (#400).
+- Group scope on bare metal, and a collective nobody finished has no verdict
+  (#413).
+- The bare-metal dispatcher expands variants, through the operator's own code
+  (#409).
+- nccl: intra-node all-reduce and three more collectives, over
+  `ncclCommInitAll`, at Node scope (#407).
+- Group: combine a metric across ranks by what the metric says it is (#383).
+- A profile library at six duration classes, and the guard that keeps a copied
+  one from failing silently (#426).
+- Habana/Gaudi as a named vendor, and the GB10 VGA-class fingerprint gap fixed
+  (#424).
+- Declare on the node that a burn-in's heat is deliberate (#378).
+- A soak now says whether the driver logged a fault during its own load window
+  (#417), and a soak killed at minute 200 now says what it measured (#412).
+- gemm-sweep gets a default image, so its own sample can be applied (#387).
+
+### Changed
+
+- Samples request the node's board; document that bare metal already did (#401,
+  #432).
+- A lingering Pair server is condemned, not deleted on the spot (#396).
+- Documentation stops naming the private control plane it exports verdicts to
+  (#411).
+- Pin the operator at v0.7.0: the multi-device conversion and everything since
+  v0.6.4 (#436).
+- The Pair fabric sample sets the two fields it cannot work without (#384).
+- pair-network-acceptance.yaml: drop the nccl test's unnecessary
+  `rdma/rdma_shared_device_a` resource request (#434).
+- The node-acceptance sample mounts the DCGM it cannot run without (#393).
+- e2e: dump a failing namespace before the teardown reaps it (#388).
+
+### Fixed
+
+- A run that cannot resolve its profile now says so, instead of wedging with an
+  empty status (#397).
+- A `valueFrom` this dispatcher cannot answer is unset, not silently emptied
+  (#416).
+- An accelerator is a thing that can compute, not a thing with the right class
+  code (#389).
+- Both Pair kill paths are reachable after all, and the note that said
+  otherwise was wrong (#395).
+- gemm-sweep: wire up `gemmThroughputSpreadPct`, dropped from the multi-device
+  conversion (#430).
+- The non-Go guard in the publish scan could never fire (#390).
+- The record-before-kill rule gets a unit-tier assertion, on the path it came
+  from (#394); the release-order rule is asserted on two more of the four routes
+  (#392).
+- A runner that has run on silicon is not merely in tree (#355, #356, #357).
+
+## [0.6.4] - 2026-08-18
+
+### Changed
+
+- The fabric three (ib-write-bw, nccl, gpudirect-rdma) clear their gate, and
+  the operator tag stops lying (#382).
+
+### Fixed
+
+- host-health: stop reporting `nicCount=0` for NICs it never looked at (#377).
+
+## [0.6.3] - 2026-08-17
+
+There is no v0.6.2 tag or release. The operator was pinned at v0.6.2 so a
+patched image could be published (#348); v0.6.3 is the next tag.
+
+### Added
+
+- AMD runner images, gfx1151: clockprobe-rocm (#310), compute-smoke-rocm (#328),
+  memory-bw-rocm (#333), nccl-rocm (#336), and the soak pair thermal-soak-rocm
+  and gpu-burn-rocm (#338).
+- Plumb DCGM's plugin parameters through the runner, and verify them on GB10
+  (#364).
+- Two real GB10 DCGM documents, and the shape nobody had written down (#361).
+- Both publish workflows scan the image they just pushed (#347).
+- The envelope exports the words it tells consumers to switch on (#344).
+- Which public packages cost a consumer Kubernetes, as a ledger rather than a
+  claim (#341).
+
+### Changed
+
+- Pin the operator at v0.6.2, so the patched image can be published (#348), and
+  at v0.6.3, so a git tag can finally name the source (#373).
+- Three Go runners move to v0.6.2; all three fabric runners stay back (#363).
+- dcgm-diag moves to v0.6.3, nine hours after its last pin (#374).
+- The verdict brain stops importing the CRD to get its own vocabulary (#342).
+- One stamp, ten runners: the helper divergence ends where it can be guarded
+  (#340).
+- Two envelope assemblers, one ledger, and the ledger's first catch (#339).
+- A sample is a claim about what applying it does to a fleet (#337).
+- The kmsg remedy names which dispatcher it applies to, because they differ
+  (#362).
+- Dependency bumps: docker/login-action 3 to 4 (#359), docker/setup-qemu-action
+  3 to 4 (#358).
+
+### Fixed
+
+- A DCGM warning passed the node, and nothing anywhere said so (#329).
+- A document we cannot parse is not a part DCGM refused to test (#327).
+- A counter whose baseline vanished was not measured, and must not report zero
+  (#326).
+- A cell the runner could never be told about must not report as a cell (#343).
+- A read that moved nothing measured nothing, and must not condemn the disk
+  (#334).
+- A test aborted before it measured anything is not a node setting (#321).
+- A vendor variant directory implements a kind; it is not a kind (#325).
+- An Xid code is not an Xid count, and subtracting two of them is not either
+  (#324).
+- One visible interface is not a declaration that this is a one-NIC node (#332).
+- Keep the kubelet's account when the runner was killed after speaking (#368).
+- The capture test selects the finding it means, and the parse is ordered
+  (#365).
+- Delete the `.github` that lived inside `.github`, and guard the shape (#369).
+
+### Security
+
+- Ten runner images build on a Go branch the advisories were never fixed on
+  (#335).
+
+## [0.6.1] - 2026-08-14
+
+### Changed
+
+- gemm-sweep: five precisions measured on GB10, and five metrics nothing could
+  gate (#303).
+
+### Fixed
+
+- A node DCGM declined to test is not a node that passed (#306).
+- A node setting is not a hardware verdict (#305).
+
+### Security
+
+- Six standard-library CVEs were failing every build (#308). v0.6.1 is cut from
+  a toolchain that carries the fix. The signed CLI binaries of v0.6.0 were built
+  on go1.26.5, which carries six later-disclosed `net/url` advisories
+  (GO-2026-5026, GO-2026-5972, GO-2026-6089, GO-2026-6090, GO-2026-6091,
+  GO-2026-6218), reachable from `burnin run --sink-url` and the HTML report
+  renderer. Use v0.6.1 or later (#309).
+
+## [0.6.0] - 2026-08-11
+
+Do not use this tag's CLI binaries; see the Security entry in v0.6.1.
+
+### Added
+
+- The widened envelope: `baseline`, `violations`, `notEvaluated`,
+  `unmeasurable`, `artifacts`, `variantAxes`, `segments`, `cancelReason`,
+  `cluster` and an exhaustive `Summary` are now in a tag. They were on `main`
+  but in no release (#261). `version` is still `burnin.glimmer.ai/v1alpha1`;
+  every change is additive.
+- Nine of eleven published runners now have a measurement behind them, taken on
+  a two-node DGX Spark cluster (GB10, CC 12.1, driver 580.82.09): compute-smoke,
+  host-health, thermal-soak, clockprobe, gpu-burn, memory-bw, memory-stress and
+  ib-write-bw, per the release notes.
+
+### Changed
+
+- `Summary` counts all four terminal outcomes (passed, failed, skipped,
+  errored). Read the counters or walk `results`, never both: doing both
+  double-counts every execution that did not pass. In-flight executions on a
+  checkpoint are counted in none of the four (#294).
+
+### Fixed
+
+Four defects found by a pre-tag review, all fixed in #293:
+
+- A variant overlaying `env` or `args` panicked the reconciler.
+- The segmented-soak sample failed every healthy node (it gated `xidEvents` on
+  thermal-soak, which never emits it).
+- A checkpoint published over a soak's fold, delivering a lower peak and a
+  shorter window than the run had completed.
+- `baseline` was read from the live spec at delivery time, so clearing the flag
+  on a running sweep changed every later envelope.
+
+### Known issues
+
+- A thermal-soak pod is SIGKILLed after 60 to 106 seconds in Kubernetes on the
+  measured GB10 fleet, while the same image completes its window under the
+  bare-metal CLI (#280).
+- dcgm-diag (ships no DCGM), nccl and gpudirect-rdma were not verified on
+  hardware.
+- disk-io, tcp-baseline, fabric-soak, gemm-sweep and fingerprint-probe have
+  runner source but no published image, and stay in `WithoutDefault()`.
+
+## [0.5.0] - 2026-08-08
+
+Not verified on real hardware: the GPU fleet was unavailable. The release notes
+name v0.3.0 as the last release with measurements behind it.
+
+### Added
+
+- Group scope works with a shipped image: `nccl_pair.cu` is generalised from two
+  ranks to N, and the operator dispatches the default nccl image for a Group
+  test instead of requiring an explicit `spec.runner.image`.
+
+### Changed
+
+- Ranks that disagree about a metric are now reported as contested; the merge
+  still keeps rank 0's value (#121 remains open).
+- The kubelet's own explanation (`Terminated.Message`) reaches the stored
+  result.
+
+### Fixed
+
+Twenty defects in Group scope found by review, including:
+
+- A worker rank discarded its own miscompare count, so a collective returning
+  corrupt data was certified Pass.
+- A rank's `n/a` declaration was erased by another rank's number.
+- A Skip was concluded from a subset of ranks.
+- `serveUniqueId` counted accepts, not ranks.
+- A message clamp deleted the note it shipped alongside, and one em dash cost 11
+  of 12 ranks their place in the stored result.
+- clockprobe's README promised a wedge signal (`powerLimitRatioPct`) that GB10
+  cannot produce.
+- The README claimed hardware qualification the pins deny, and denied the Group
+  runner this release ships.
+
+## [0.4.0] - 2026-08-05
+
+Two changes can produce failures a fleet did not report before. Both correct
+false negatives. Not verified on real hardware: only five of the eleven runner
+images were rebuilt (compute-smoke, gpudirect-rdma, host-health, ib-write-bw,
+nccl). The release notes recommend v0.3.0 for anyone who needs measured images.
+
+### Added
+
+- Group scope executes: one rank per target node, rendezvous through a single
+  headless Service, one `TestResult` naming every node. The runner contract is
+  `BURNIN_RANK`, `BURNIN_NRANKS`, `BURNIN_ROOT_HOST`, `BURNIN_ROOT_NODE`, with
+  no `BURNIN_ROLE`. `maxConcurrentNodes` must be at least the target count.
+- compute-smoke separates three questions: can the hardware do NVFP4, does the
+  image's kernel implement its MMA path, and does the image carry a cubin.
+- Five label-valued metrics registered as Evidence: `xidSource`, `nodeReady`,
+  `hostHealthVersion`, `hostHealthStage`, `hostHealthPanic`.
+- host-health streams stage breadcrumbs, and a panic is recovered into exit 3
+  with the evidence gathered so far.
+
+### Changed
+
+- host-health no longer emits `xidEvents` or `kernelHwErrors` when the scan
+  that would have measured them failed. A node whose kernel log could not be
+  read now fails a gate on `xidEvents` where it previously passed. Check
+  `xidSource` and `xidLogDropped`. `emissionVersion` moves to 2.
+- compute-smoke reports a B200, GB200, B300 or GB300 as Error (exit 3) rather
+  than Skip. This supersedes the v0.3.0 note that it skips a B200 cleanly.
+- Every rank's deadline covers the rendezvous, by `schedulingGracePeriod`.
+- `runners/pins_test.go` now asserts driver injection where it is needed.
+
+### Fixed
+
+- A Pair-shaped runner was certifying a Group it cannot run: the three fabric
+  runners now exit 3 before any hardware inspection, and the operator refuses
+  at plan time.
+- host-health: a failed opening scan charged the node's entire Xid history to
+  the burn-in window; the kernel-log scan no longer reads all of
+  `/var/log/syslog` into memory (44 MB retained became 3.6 MB for a 31.8 MB
+  log).
+- A Group Skip needs a full turnout, as Pass does.
+- A uniformly-failing group still says why.
+- Two multi-megabyte binaries untracked from the repository root, with a guard.
+
+## [0.3.0] - 2026-08-04
+
+### Added
+
+- Every image (the operator and all eleven runners) is published for
+  linux/amd64 and linux/arm64. `compute-smoke:v0.1.0` and the v0.2.x tags stay
+  arm64 only.
+- `test/envtest`: a real apiserver and etcd on every PR, driving whole Node and
+  Pair-scope runs through the shipped ServiceAccount.
+- `test/e2e` on kind, applying `config/crd|rbac|manager` before the image is
+  built. Chaos tests on main: kill the manager mid-run, roll the Deployment,
+  delete a run mid-flight.
+- The threshold linter has a surface: `Malformed` refuses the run before any
+  cordon, `Unsound` is recorded as a condition and never blocks, and CRD
+  `Pattern` markers reject malformed spellings at admission.
+- Runs are admitted once, before the plan is pinned. Overlap is refused as a
+  terminal Error naming the holding run; `spec.force` is the escape and records
+  that it was used.
+- A cordon whose run was deleted is now reaped, from the node side.
+
+### Changed
+
+- A skip must be declared, not merely exited: exit 2 counts as Skip only with
+  an upper-case `_SKIP` marker at the start of a line.
+- The apiserver now rejects updates to objects carrying a malformed threshold,
+  not only new ones.
+- Every violated gate is now reported, classified by cause.
+- The verdict is written before the hardware is stopped.
+- The reads that decide are off the cache.
+- Runner images build natively per platform (nccl from 2h38m to about 30m);
+  publish-runner pushes by digest and creates the tag only in a merge step.
+- memory-bw's thresholds are pinned at about 90% of fleet median, replacing
+  gates of 20 GB/s against measured values of about 59, 59 and 121.
+- clockprobe, thermal-soak and gpu-burn now carry `sm_80`, `sm_90`, `sm_100`,
+  `sm_120` and `sm_121` gencode plus PTX. Before this, a B200 or GB300 had no
+  code in the image.
+- The README no longer claims five runners ship no image, and its kind table
+  carries provenance and licence.
+
+### Fixed
+
+- A crashed runner (an unrecovered Go panic exits 2) was reported as a Skip.
+- An empty harvest is Error, not a hardware Fail.
+- Runs contending for the same nodes left a node cordoned with no ownership
+  stamp.
+- CI: a `go.mod` bump to 1.26 left the Dockerfile on `golang:1.24`; nothing
+  published the operator image; pushes to main cancelled each other.
+
+### Known issues
+
+- The v0.3.0 images were not re-qualified on GPU hardware beyond host-health on
+  a GB10.
+- Group scope is still not implemented.
+
+## [0.2.2] - 2026-08-04
+
+The first tag from which the operator can be deployed.
+
+### Fixed
+
+- `.gitignore`'s bare `manager` pattern matched `config/manager/`, so
+  `config/manager/manager.yaml` (Deployment, ServiceAccount,
+  ClusterRoleBinding, leader-election Role, metrics Service) had never been
+  committed. The pattern is now `/manager` and the manifest is added,
+  referencing `ghcr.io/baldwinspc/glimmer-burnin:v0.2.0` (#64).
+
+Images are unchanged from v0.2.0.
+
+## [0.2.1] - 2026-08-04
+
+Superseded by v0.2.2. The intended fix did not land.
+
+### Fixed
+
+- `runners/host-health/README.md`: a stale `v0.1.0` tag corrected to `v0.2.0`.
+  This is the entire diff. The release was cut to fix the operator image
+  reference inside `config/manager/manager.yaml`, which git was not tracking.
+
+## [0.2.0] - 2026-08-03
+
+The declared suite, qualified on real hardware (two DGX Sparks, Kubernetes
+v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
+
+### Added
+
+- Pair-scope execution: two pinned pods, headless-Service rendezvous,
+  Ready-gated client, `BURNIN_ROLE`, `BURNIN_PEER_HOST`, `BURNIN_PEER_NODE`, one
+  verdict naming both nodes, precedence Error > Fail > Skip > Pass.
+- Ten new runner images: clockprobe, host-health, memory-bw, memory-stress,
+  dcgm-diag, thermal-soak, gpu-burn, ib-write-bw, nccl, gpudirect-rdma.
+- The clockprobe sustained-clock-under-load gate.
+- The `BurnInSchedule` CRD: cron recurrence with history limits and a
+  concurrency guard.
+- The `NodeFingerprint` reconciler: populates the CRD, computes a stable digest,
+  emits a `Drifted` condition.
+- Prometheus exposition: `SinkPrometheus` is no longer a permanent error.
+- Checkpoint deliveries: a long soak reports mid-run.
+- `maxConcurrentNodes`, default 1, with per-wave cordoning.
+- `repeatCount` and `retryOnErrorLimit`: retries re-run Error verdicts only.
+- Cancellation and a run-level deadline, making `RunCancelled` reachable.
+- `RunnerSpec.hostPaths`: assert-only hostPath kinds.
+- `Threshold.Applicability` (`Required` or `RequiredIfMeasurable`) and an
+  explicit `n/a` runner sentinel.
+
+### Changed
+
+- compute-smoke exit codes corrected: infrastructure faults ("no usable CUDA
+  device", a binary not compiled for SM120/SM121, CUDA runtime and CUTLASS setup
+  errors) are now exit 3 (Error) instead of exit 1 (Fail). `v0.1.0` is
+  unchanged for anyone pinning it.
+- Five documented thresholds corrected by measurement: `bandwidthGbps` 180 to
+  89, `busBandwidthGBs` 20 to 10.8, clockprobe `sustainedClockPct` 90 to 70,
+  thermal-soak `sustainedClockPct` 90 to 60, and `eccErrors == 0` made
+  applicability-gated.
+
+### Fixed
+
+- Cordon deadlock: the controller cordoned the node it was about to test, then
+  created a runner pod that did not tolerate the cordon.
+- Stranded cordons: prior schedulability is now captured once per run.
+- `NotEqual` always passed against a non-finite value.
+- The GB10 vendor branch is gone from the reconciler.
+
+### Known issues
+
+- linux/arm64 only.
+- Group scope is not implemented and settles as an Error.
+- Fabric tests need a node-level `RLIMIT_MEMLOCK` raise.
+- dcgm-diag ships no DCGM; the site supplies it at runtime.
+- The thermal-soak power-delivery wedge behaviour is inferred from source, not
+  observed (#61).
+- v0.2.0 ships no operator deployment manifest; see v0.2.2.
+
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...HEAD
+[0.10.4]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.3...v0.10.4
+[0.10.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.2...v0.10.3
+[0.10.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.1...v0.10.2
+[0.10.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.6.4...v0.7.0
+[0.6.4]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.6.3...v0.6.4
+[0.6.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.6.1...v0.6.3
+[0.6.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.2.2...v0.3.0
+[0.2.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/baldwinSPC/glimmer-burnin/releases/tag/v0.2.0

@@ -1429,6 +1429,10 @@ func (r *BurnInRunReconciler) fetchLogs(ctx context.Context, pod *corev1.Pod) (s
 		return "", nil
 	}
 	out, err := r.PodLogs(ctx, pod.Namespace, pod.Name)
+	if errors.Is(err, ErrLogTruncated) {
+		// The end of the log is intact; callers decide what a dropped head costs.
+		return out, err
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "could not read runner logs", "pod", pod.Name)
 		return "", err
@@ -1705,7 +1709,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 // attempt truncation and a controller restart mid-soak safe.
 func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
 	res.SegmentsCompleted++
-	res.AggregatedMetrics = foldMetrics(res.AggregatedMetrics, parsed.Metrics)
+	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	res.Unmeasurable = foldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, res.AggregatedMetrics)
 	// A reader mid-soak wants the accumulated numbers, not the last window's:
 	// the soak is the thing being measured, and the window is an implementation
@@ -2181,7 +2185,7 @@ func (r *BurnInRunReconciler) checkpoint(
 	}
 
 	stdout, err := r.fetchLogs(ctx, pod)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrLogTruncated) {
 		return false
 	}
 	// The exit code is deliberately not consulted: the pod has not exited, and
@@ -2223,7 +2227,7 @@ func (r *BurnInRunReconciler) checkpoint(
 	// pins.
 	published := parsed.Metrics
 	if res.SegmentsRequired > 0 && len(res.AggregatedMetrics) > 0 {
-		published = foldMetrics(res.AggregatedMetrics, parsed.Metrics)
+		published = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	}
 	res.Metrics = published
 	res.LastCheckpointAt = &now

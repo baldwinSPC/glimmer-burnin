@@ -56,14 +56,38 @@ canonical name.
 | Runner key | Canonical | Window or lifetime | Source |
 |------------|-----------|--------------------|--------|
 | `xid_count` | `xidEvents` | window | kernel log |
-| `ecc_errors` | `eccErrors` | lifetime (aggregate, **uncorrected only**) | NVML |
-| `rows_remapped` | `remappedRows` | lifetime (correctable + uncorrectable) | NVML |
+| `ecc_errors` | `eccUncorrectedLifetime` | lifetime (aggregate, **uncorrected only**) | NVML |
+| `remapped_rows_failure` | `remappedRowsFailure` | current state (a remap that failed) | NVML |
+| `remapped_rows_pending` | `remappedRowsPending` | current state (a remap awaiting reset) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
 
-These are exactly the five counters the `host-health` kind is defined by, each
-gated at `Equal 0`, so the runner's exit code agrees with the profile it is
-written for.
+`ecc_errors` used to be published as `eccErrors`. That name now means only the
+soak family's per-window delta (corrected + uncorrected ECC errors during the
+load window), which a segmented soak sums, while this runner's figure is a
+lifetime total that must never be summed. A profile still gating host-health on
+`eccErrors` gets an authoring-time warning naming `eccUncorrectedLifetime`.
+
+Each is gated at `Equal 0`, so the runner's exit code agrees with the profile it
+is written for. The row remapper is gated on its two *actionable* states, a
+failed remap and a pending one, and not on the lifetime count: one correctable
+remap is the repair mechanism working, and gating on it failed a node forever
+under periodic re-verification. `rows_remapped` (`remappedRows`, correctable +
+uncorrectable, lifetime) is still reported as evidence, and a profile can bound
+it with a `LessThanOrEqual` threshold suited to its part model.
+
+AMD parts have no row remapper. The AMD path declares `rows_remapped`,
+`remapped_rows_pending` and `remapped_rows_failure` as `n/a`, so those gates are
+reported as not evaluated instead of failing every AMD node; the bad-page list
+is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
+`amdBadPagesFailed`.
+
+**Unjudged nodes.** If NVIDIA GPUs are present on the PCI bus
+(`nvidia_pci_gpus`) but NVML cannot read them, or the closing NVML sample fails
+after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
+not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
+is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
+accelerator.
 
 ### Gateable, not gated by the runner
 
@@ -107,7 +131,7 @@ is *omitted*, never reported as `0`. `pkg/verdict` fails a threshold whose metri
 is missing, so an omission fails closed. A fabricated zero would silently satisfy
 acceptance, which is the exact false-negative this project forbids. Concretely:
 
-- a GPU with ECC **disabled** reports `N/A`, so `eccErrors` is omitted and a
+- a GPU with ECC **disabled** reports `N/A`, so `eccUncorrectedLifetime` is omitted and a
   threshold on it fails — the part has not proven it is error-free, it has
   proven nothing;
 - a node-level total is only emitted if **every** GPU answered, because the GPU
@@ -129,7 +153,7 @@ Where the driver was *asked* and answered `N/A` **for the counter and for
 emits the reserved value `n/a` (`ecc_errors=n/a`, `rows_remapped=n/a`) instead of
 staying silent. This is NVIDIA GB10 / DGX Spark: its unified LPDDR5X has on-die
 ECC that NVML cannot see, so every ECC and row-remap field reads `[N/A]` on a
-perfectly healthy part, and a plain `eccErrors Equal 0` gate fails the whole
+perfectly healthy part, and a plain `eccUncorrectedLifetime Equal 0` gate fails the whole
 fleet.
 
 A threshold marked `applicability: RequiredIfMeasurable` is then reported as
@@ -146,7 +170,7 @@ rather than failed. Nothing else relaxes:
 - omission is still a failure under every applicability. Only an explicit `n/a`
   from the runner can relax anything.
 
-**2. Damage is lifetime, events are windowed.** `eccErrors` and `remappedRows`
+**2. Damage is lifetime, events are windowed.** `eccUncorrectedLifetime` and `remappedRows`
 are cumulative properties of the part: a node that took an uncorrected ECC error
 last week is not a node that passes acceptance today, so the lifetime figure is
 what gates. `xidEvents`, `pcieReplayErrors` and `nicLinkDownEvents` are events,
@@ -197,11 +221,15 @@ spec:
     # and says so, while still failing an ECC-capable GPU whose counters have
     # moved OR whose ECC has been switched off. Drop the applicability (it
     # defaults to Required) on a fleet where every part has real ECC.
-    - metric: eccErrors
+    - metric: eccUncorrectedLifetime
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: remappedRows
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable

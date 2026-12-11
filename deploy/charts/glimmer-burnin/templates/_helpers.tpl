@@ -37,7 +37,13 @@ control-plane: burnin-controller
 {{- end -}}
 
 {{/* The image, with the chart's appVersion as the default tag so "which chart"
-     and "which operator" stay one question. */}}
+     and "which operator" stay one question. image.digest, when set, is appended
+     as @digest. */}}
 {{- define "glimmer-burnin.image" -}}
-{{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
+{{- $ref := printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
+{{- if .Values.image.digest -}}
+{{- printf "%s@%s" $ref .Values.image.digest -}}
+{{- else -}}
+{{- $ref -}}
+{{- end -}}
 {{- end -}}

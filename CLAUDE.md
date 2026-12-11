@@ -247,6 +247,8 @@ internal/sink/       sink delivery engine: webhook, ConfigMap, Prometheus
                      selection, retry and idempotency
 internal/metrics/    Prometheus exposition of run state, registered on
                      controller-runtime's registry
+internal/hwcatalogc/ renders the pkg/hwcatalog values a C++ runner needs as a
+                     checked-in header, with a drift test
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
@@ -270,12 +272,18 @@ pkg/group/           folds N ranks' reports into the ONE result a collective is
 pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).
+pkg/hostinfo/        describes a machine that is not a cluster member (the
+                     provisioning-time stand-in for NodeFingerprint)
 pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, prediction
                      interval, split-half steady-state test
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
+                     every value carries provenance and a source, and an ID
+                     not in the table is unknown, never guessed
+                     NO Kubernetes dependency (hack/invariants).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):
@@ -435,7 +443,9 @@ disagree about the same hardware. One brain, two dispatchers.
   incidental evidence to acceptance-deciding, which is why registration is owed
   at that point and not before.
 - **A metric declares HOW IT COMBINES, because a soak runs in segments.**
-  `pkg/contract.Metric.Aggregation` is `Sum`, `Min`, `Max` or `Last`,
+  `pkg/contract.Metric.Aggregation` is `Sum`, `Min`, `Max`, `Last` or
+  `Attribution` (an identity that travels with the window whose reading of the
+  kind's `contract.AttributionSubject` the aggregate kept — `worstDeviceIndex`),
   it is required on every registered metric (the registry self-consistency test
   refuses `Unspecified`, same discipline as `ThresholdUse`), and
   `internal/controller.foldMetrics` is what consumes it, once per clean segment.
@@ -444,15 +454,24 @@ disagree about the same hardware. One brain, two dispatchers.
   knowledge this file keeps out of it. The rule that is wrong in a way nothing
   else catches is LIFETIME versus WINDOWED, and host-health has both: `xidEvents`
   and `pcieReplayErrors` are differenced over the window and `Sum`, while
-  `eccErrors` and `remappedRows` are NVML aggregates since reset and are `Last` —
-  summing those multiplies them by the number of windows, so a node with four
-  remapped rows reads as twelve after a three-segment soak and is condemned for
-  damage it does not have. A floor takes `Min` because the WORST window describes
-  the part (a soak holding 83% of rated clock for eleven hours and 40% for one is
-  a part that dropped to 40%; anything else certifies the drop away), and a
-  ceiling takes `Max` for the same reason inverted. An UNREGISTERED name
-  aggregates `Last`: inventing `Sum` semantics for a name nothing declared would
-  be this operator deciding what somebody else's measurement means, silently.
+  `eccUncorrectedLifetime` and `remappedRows` are NVML aggregates since reset
+  and are `Last` — summing those multiplies them by the number of windows, so a
+  node with four remapped rows reads as twelve after a three-segment soak and is
+  condemned for damage it does not have. A delta and a lifetime total of the
+  same counter are TWO NAMES, never one: the soak family's `eccErrors` is
+  differenced over its load window and `Sum`, and it shared its name with
+  host-health's lifetime total until #628 — no single Aggregation could be right
+  for both, and `runners/aggregation_test.go` now pins each runner-emitted
+  counter to the rule its source line implies. A floor takes `Min` because the
+  WORST window describes the part (a soak holding 83% of rated clock for eleven
+  hours and 40% for one is a part that dropped to 40%; anything else certifies
+  the drop away), and a ceiling takes `Max` for the same reason inverted;
+  `deviceCount` is `Min` so a device missing from one segment shows. An
+  UNREGISTERED name aggregates `Last`: inventing `Sum` semantics for a name
+  nothing declared would be this operator deciding what somebody else's
+  measurement means, silently. Because `Last` shows a gate only the final
+  window, `validateSoak` refuses at plan time a segmented soak that GATES on an
+  unregistered name (#619).
 - **Metric names are a contract.** `pkg/contract/metrics.go` holds the registry
   and the grammar: lowerCamelCase, a dimensional metric ends in a registered
   unit suffix (`Gbps`, `GBs`, `MBs`, `GB`, `Us`, `Ms`, `S`, `C`, `W`, `Pct`,

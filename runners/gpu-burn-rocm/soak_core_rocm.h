@@ -110,6 +110,7 @@
 
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "hwmon_temp.h"
 #include "kmsg/kmsg_watch.h"
 
 namespace soak {
@@ -328,10 +329,8 @@ inline Card findCardForDevice(int domain, int bus, int device) {
 }
 
 inline std::optional<double> readTempC(const Card &c) {
-	if (c.hwmon.empty()) return std::nullopt;
-	const auto v = readNumber(c.hwmon / "temp1_input");
-	if (!v) return std::nullopt;
-	return *v / 1000.0;  // millidegrees
+	// By hwmon label (junction, edge, mem), temp1_input last: see hwmon_temp.h.
+	return hwmontemp::ReadTempC(c.hwmon);
 }
 
 inline std::optional<double> readPowerW(const Card &c) {
@@ -497,6 +496,14 @@ struct Measurement {
 	double minSclkPct = 100.0;  // device 0's; evidence, not folded
 	double sustainedClockPct = 0;
 
+	// Devices that ran and produced iterations but delivered no temperature /
+	// no clock sample ("0,2"), empty when every such device read one. The fold
+	// above drops a device with no value, so tempKnown/clockKnown alone cannot
+	// tell "all devices read" from "one device read and one did not"; a kind
+	// that gates on the value must refuse when this is non-empty.
+	std::string tempUnread;
+	std::string clockUnread;
+
 	// xidAvailable mirrors the NVIDIA engine's own field of the same name: true
 	// only when /dev/kmsg could be opened and positioned at this run's start.
 	// One watch for the whole pod, not per device — see kmsg/kmsg_watch.h.
@@ -585,15 +592,26 @@ struct DeviceCtx {
 
 inline void releaseDevice(DeviceCtx *d) {
 	hipSetDevice(d->index);
-	if (d->dA) hipFree(d->dA);
-	if (d->dB) hipFree(d->dB);
-	if (d->dC) hipFree(d->dC);
-	if (d->dRef) hipFree(d->dRef);
-	if (d->dDiffs) hipFree(d->dDiffs);
-	if (d->dNonfinite) hipFree(d->dNonfinite);
+	// Each handle is cleared as it is released, so a second call is a no-op.
+	// setupDevice's failure path releases, and run() releases every context
+	// again at the end; without this a setup failure freed the same buffers
+	// twice, and a crash there landed before the runner printed its marker.
+	auto freeBuf = [](auto *&p) {
+		if (p) hipFree(p);
+		p = nullptr;
+	};
+	freeBuf(d->dA);
+	freeBuf(d->dB);
+	freeBuf(d->dC);
+	freeBuf(d->dRef);
+	freeBuf(d->dDiffs);
+	freeBuf(d->dNonfinite);
 	if (d->evStart) hipEventDestroy(d->evStart);
+	d->evStart = nullptr;
 	if (d->evStop) hipEventDestroy(d->evStop);
+	d->evStop = nullptr;
 	if (d->stream) hipStreamDestroy(d->stream);
+	d->stream = nullptr;
 }
 
 // setupDevice resolves the device's identity, its sysfs card (by PCI address —
@@ -842,6 +860,8 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// gfx1151's LPDDR5X has no ECC. The hardware positively declares the
 	// absence, which is exactly what RequiredIfMeasurable is for.
 	std::printf("ecc_errors=n/a\n");
+	std::printf("ecc_corrected=n/a\n");
+	std::printf("ecc_uncorrected=n/a\n");
 
 	// xid_source is printed unconditionally, mirroring the NVIDIA engine
 	// (soak_core.cuh) and host-health: it is the label a reader checks FIRST
@@ -1054,6 +1074,8 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	for (auto &d : ctxs) {
 		if (d.iterations == 0 && d.exitCode != kExitPass) continue;
 		finalReports.push_back(buildDeviceReport(d, k));
+		if (d.tempN == 0) m.tempUnread += (m.tempUnread.empty() ? "" : ",") + std::to_string(d.index);
+		if (d.sclkN == 0) m.clockUnread += (m.clockUnread.empty() ? "" : ",") + std::to_string(d.index);
 	}
 	const devices::Folded finalFold =
 	    devices::fold(finalReports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);

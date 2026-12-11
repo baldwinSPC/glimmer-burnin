@@ -57,8 +57,18 @@ const (
 
 // amdSample is one reading of a node's AMD RAS counters.
 type amdSample struct {
-	// cards is how many amdgpu devices were found at all.
+	// cards is how many amdgpu ACCELERATOR devices were found. An integrated
+	// display GPU is not one; see integrated.
 	cards int
+	// integrated is how many amdgpu devices were set aside as integrated display
+	// GPUs. They are reported as evidence and never stand in for the node's
+	// accelerator (#600).
+	integrated int
+	// badPages is the per-state count of retired or retiring framebuffer pages
+	// across every card that lists them, valid only when badPagesRead is true.
+	badPages       badPageCounts
+	badPagesRead   bool
+	badPagesBroken bool
 	// withRAS is how many of them exposed a ras/ directory.
 	withRAS int
 	// uncorrected and corrected are node totals across every block of every
@@ -100,10 +110,24 @@ func probeAMD(sysfsRoot string) amdSample {
 		if driverOfDevice(device) != amdDriver {
 			continue
 		}
-		s.cards++
 
 		rasDir := filepath.Join(device, "ras")
 		entries, err := os.ReadDir(rasDir)
+
+		// An integrated display GPU is not the node's accelerator. It has no RAS
+		// block, so counting it would hand the node a "no RAS on this hardware"
+		// declaration, and on a host whose real accelerators are another
+		// vendor's that declaration was the entire verdict (#600). The test is
+		// the PCI class (0x0300, VGA-compatible display) together with having no
+		// RAS block, which is what keeps an Instinct part (class 0x0302/0x0380,
+		// with RAS) in. It is conservative the other way: a discrete display-class
+		// card without RAS is also set aside, which OMITS the counter rather than
+		// declaring it, so the node fails closed instead of passing on nothing.
+		if err != nil && isDisplayClass(device) {
+			s.integrated++
+			continue
+		}
+		s.cards++
 		if err != nil {
 			// No ras/ on an amdgpu device. The driver is loaded and this ASIC
 			// has no RAS block — a positive fact about the part, and the one
@@ -111,6 +135,19 @@ func probeAMD(sysfsRoot string) amdSample {
 			continue
 		}
 		s.withRAS++
+
+		bp, bpFound, bpOK := readBadPages(filepath.Join(rasDir, badPagesFile))
+		if bpFound {
+			if bpOK {
+				s.badPages.add(bp)
+				s.badPagesRead = true
+			} else {
+				// Evidence only: an unreadable bad-page list must not take the
+				// ECC total down with it, so `complete` is left alone.
+				s.badPagesBroken = true
+				s.failures = append(s.failures, filepath.Base(card)+"/"+badPagesFile)
+			}
+		}
 
 		for _, e := range entries {
 			name := e.Name()
@@ -135,6 +172,57 @@ func probeAMD(sysfsRoot string) amdSample {
 	s.read = complete && s.blocks > 0
 	sort.Strings(s.failures)
 	return s
+}
+
+// badPagesFile lists the framebuffer pages the driver has retired or is about to
+// retire, one per line, ending in a state letter: R reserved (retired), P
+// pending, F could not be reserved. amdgpu has no row remapper; this is its
+// nearest equivalent, and it is reported under its own names rather than as
+// remapped rows because the two are not the same measurement.
+const badPagesFile = "gpu_vram_bad_pages"
+
+type badPageCounts struct{ reserved, pending, failed int64 }
+
+func (b *badPageCounts) add(o badPageCounts) {
+	b.reserved += o.reserved
+	b.pending += o.pending
+	b.failed += o.failed
+}
+
+// readBadPages counts entries in one card's bad-page list. found is false when
+// the card does not have the file at all (nothing to report, not a failure); ok
+// is false when it exists but a line did not end in a state letter this runner
+// knows, because guessing would understate the damage.
+func readBadPages(path string) (counts badPageCounts, found, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return counts, !os.IsNotExist(err), false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "0x") {
+			continue // header line
+		}
+		fields := strings.Split(line, ":")
+		switch strings.TrimSpace(fields[len(fields)-1]) {
+		case "R":
+			counts.reserved++
+		case "P":
+			counts.pending++
+		case "F":
+			counts.failed++
+		default:
+			return counts, true, false
+		}
+	}
+	return counts, true, true
+}
+
+// isDisplayClass reports whether a PCI device is class 0x0300, a
+// VGA-compatible display controller. An unreadable class is not one.
+func isDisplayClass(deviceDir string) bool {
+	class, ok := readSysfsString(filepath.Join(deviceDir, "class"))
+	return ok && strings.HasPrefix(strings.ToLower(class), pciClassVGA)
 }
 
 // readRASCounts parses one block's counter file.
@@ -212,6 +300,9 @@ func amdState(s amdSample) counterState {
 // they are a wear signal, not a fault, and folding them into a gated counter
 // would fail nodes for doing exactly what ECC is for.
 func emitAMD(out *emitter, before, after amdSample) {
+	if after.integrated > 0 {
+		out.setInt("amd_integrated_gpus_ignored", int64(after.integrated))
+	}
 	if !after.isAMDNode() {
 		return
 	}
@@ -235,6 +326,25 @@ func emitAMD(out *emitter, before, after amdSample) {
 
 	state := amdState(after)
 	out.setCounter(keyECCErrors, after.uncorrected, state)
+
+	// amdgpu has no row remapper. That is a positive fact about the part, not a
+	// gap in our reading, so the three row-remap gates are declared unmeasurable
+	// and a RequiredIfMeasurable gate on them is not evaluated. Omitting them
+	// instead failed every AMD node on a counter the hardware cannot produce
+	// (#715). Only declared where the AMD path owns the node's counters (the
+	// early return above handles the mixed-vendor case) and where an AMD
+	// accelerator was actually seen.
+	out.set(keyRowsRemapped, unmeasurableValue)
+	out.set(keyRowsRemappedPending, unmeasurableValue)
+	out.set(keyRowsRemappedFailure, unmeasurableValue)
+
+	// The bad-page list is the closest AMD equivalent, reported as evidence
+	// under its own names. Omitted when no card listed pages or one was unreadable.
+	if after.badPagesRead && !after.badPagesBroken {
+		out.setInt("amd_bad_pages_reserved", after.badPages.reserved)
+		out.setInt("amd_bad_pages_pending", after.badPages.pending)
+		out.setInt("amd_bad_pages_failed", after.badPages.failed)
+	}
 
 	if after.read {
 		out.setInt("amd_ras_blocks", int64(after.blocks))

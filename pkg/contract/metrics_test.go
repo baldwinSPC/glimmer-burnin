@@ -63,6 +63,8 @@ func TestUnitOf(t *testing.T) {
 		{"testsWarned", UnitNone},
 		{"lastXidCode", UnitNone},
 		{"remappedRows", UnitNone},
+		{"remappedRowsFailure", UnitNone},
+		{"remappedRowsPending", UnitNone},
 		{"pcieReplayErrors", UnitNone},
 		{"nicLinkDownEvents", UnitNone},
 		{"tcpRetransmits", UnitNone},
@@ -121,7 +123,7 @@ func TestRegistryIsSelfConsistent(t *testing.T) {
 		// forgets the field must be caught here rather than silently inheriting
 		// whichever answer the zero value happens to encode.
 		switch m.Aggregation {
-		case AggSum, AggMin, AggMax, AggLast:
+		case AggSum, AggMin, AggMax, AggLast, AggAttribution:
 		case AggUnspecified:
 			t.Errorf("registered metric %q does not declare an Aggregation; say how it combines when the same test runs twice", name)
 		default:
@@ -155,6 +157,10 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"deviceToHostBandwidthGBs":   {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"deviceToDeviceBandwidthGBs": {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"memoryBandwidthGBs":         {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"messageBytes":               {UnitNone, ThresholdUseEvidence},
+		"queuePairs":                 {UnitNone, ThresholdUseEvidence},
+		"bandwidthWindowS":           {UnitSeconds, ThresholdUseEvidence},
+		"memlockReduced":             {UnitNone, ThresholdUseEvidence},
 		"bandwidthGbps":              {UnitGigabitsPerSecond, ThresholdUseAcceptance},
 		"peerReadBandwidthGBs":       {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"minBandwidthGbps":           {UnitGigabitsPerSecond, ThresholdUseAcceptance},
@@ -183,6 +189,11 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"minSmClockPct":              {UnitPercent, ThresholdUseAcceptance},
 		"maxSmClockPct":              {UnitPercent, ThresholdUseEvidence},
 		"memClockPct":                {UnitPercent, ThresholdUseEvidence},
+		"powerLimitCatalogPct":       {UnitPercent, ThresholdUseAcceptance},
+		"smClockCatalogPct":          {UnitPercent, ThresholdUseAcceptance},
+		"memClockCatalogPct":         {UnitPercent, ThresholdUseAcceptance},
+		"smAppClockDefaultPct":       {UnitPercent, ThresholdUseAcceptance},
+		"memAppClockDefaultPct":      {UnitPercent, ThresholdUseAcceptance},
 		"clockFloorPct":              {UnitPercent, ThresholdUseEvidence},
 		"thermalClockFloorPct":       {UnitPercent, ThresholdUseEvidence},
 		"clockFloorAppliedPct":       {UnitPercent, ThresholdUseEvidence},
@@ -216,6 +227,9 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"maxAbsRef":                  {UnitNone, ThresholdUseEvidence},
 		"totalKernelMs":              {UnitMilliseconds, ThresholdUseEvidence},
 		"eccErrors":                  {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrectedLifetime":     {UnitNone, ThresholdUseAcceptance},
+		"eccCorrected":               {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrected":             {UnitNone, ThresholdUseAcceptance},
 		"memoryErrors":               {UnitNone, ThresholdUseAcceptance},
 		"retentionBitFlips":          {UnitNone, ThresholdUseAcceptance},
 		"retentionBytesFlipped":      {UnitNone, ThresholdUseAcceptance},
@@ -227,6 +241,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
 		"lastXidCode":                {UnitNone, ThresholdUseEvidence},
 		"remappedRows":               {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsFailure":        {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsPending":        {UnitNone, ThresholdUseAcceptance},
 		"pcieReplayErrors":           {UnitNone, ThresholdUseAcceptance},
 		"nicLinkDownEvents":          {UnitNone, ThresholdUseAcceptance},
 		"tcpRetransmits":             {UnitNone, ThresholdUseAcceptance},
@@ -469,8 +485,17 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		// remapped rows reads as 12 after a three-segment soak and is condemned
 		// for damage it does not have. runners/host-health/README.md is the
 		// source: "Damage is lifetime, events are windowed."
-		"eccErrors":    {AggLast, "NVML reports the aggregate since reset, not the window"},
-		"remappedRows": {AggLast, "likewise a lifetime total"},
+		"eccUncorrectedLifetime": {AggLast, "NVML reports the aggregate since reset, not the window"},
+		"remappedRows":           {AggLast, "likewise a lifetime total"},
+
+		// The soak family's eccErrors is the OTHER measurand: the difference of
+		// the volatile counters across its own load window (#628, #752). Last
+		// would show a segmented soak only its final window's errors.
+		"eccErrors":           {AggSum, "a per-window delta, so segments add"},
+		"eccCorrected":        {AggSum, "its corrected half, a delta too"},
+		"eccUncorrected":      {AggSum, "its uncorrected half, a delta too"},
+		"remappedRowsFailure": {AggLast, "current state, not an event: summing windows would count one outstanding failure once per window"},
+		"remappedRowsPending": {AggLast, "current state, not an event"},
 
 		// WINDOWED events from the same runner, which DO sum.
 		"xidEvents":            {AggSum, "counted from the kernel log over the window"},
@@ -493,8 +518,9 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		"acceleratorCount":     {AggLast, "an inventory fact, not a per-window count"},
 		// The device fold happens INSIDE a window; across windows these are
 		// facts about the last one, and the spreads are ceilings.
-		"deviceCount":             {AggLast, "how many devices the last window measured — a Sum would multiply the board by the segment count"},
-		"worstDeviceIndex":        {AggLast, "names the LAST window's worst device; no ArgMin exists to name the aggregate's"},
+		"deviceCount":             {AggMin, "a device missing from ANY window was not burned in for the whole soak; Last would hide it unless it was the final window, Sum would multiply the board"},
+		"worstDeviceIndex":        {AggAttribution, "names the device behind the aggregate's figure, from the same window"},
+		"worstDevicePciBusId":     {AggAttribution, "travels with worstDeviceIndex, or the slot and the index disagree"},
 		"deviceWindowS":           {AggLast, "one device's window, the same every segment"},
 		"sustainedClockSpreadPct": {AggMax, "the worst window's spread describes the board"},
 		"gemmThroughputSpreadPct": {AggMax, "likewise"},
@@ -584,5 +610,59 @@ func TestSpreadMetricsAreRegisteredCeilings(t *testing.T) {
 		if strings.HasSuffix(name, "SpreadPct") && !IsSpreadMetric(name) {
 			t.Errorf("%q is registered and named like a spread but is not in SpreadMetrics; the applicability lint would not see it", name)
 		}
+	}
+}
+
+// TestAttributionSubjectsAreOrderedRegisteredMetrics holds the attribution
+// table to the registry. A subject that is unregistered, or that has no order
+// (Last), would give the soak fold nothing to follow, and the attribution
+// would silently fall back to naming the last window's device.
+func TestAttributionSubjectsAreOrderedRegisteredMetrics(t *testing.T) {
+	for kind, name := range attributionSubjects {
+		m, ok := Lookup(name)
+		if !ok {
+			t.Errorf("AttributionSubject(%q) = %q, which is not registered", kind, name)
+			continue
+		}
+		switch m.Aggregation {
+		case AggMin, AggMax:
+		case AggSum:
+			// compute-smoke's subject is a count, and compute-smoke is
+			// burst-only, so it is never folded across windows. A kind that can
+			// be segmented must attribute an ordered figure.
+			if !kind.BurstOnly() {
+				t.Errorf("AttributionSubject(%q) = %q aggregates Sum; a segmentable kind needs a Min or Max subject for the attribution to follow", kind, name)
+			}
+		default:
+			t.Errorf("AttributionSubject(%q) = %q aggregates %q; an attribution can only follow a Min or a Max", kind, name, m.Aggregation)
+		}
+	}
+	for _, name := range Registered() {
+		m, _ := Lookup(name)
+		if m.Aggregation == AggAttribution && m.ThresholdUse != ThresholdUseEvidence {
+			t.Errorf("%q aggregates Attribution but is %q; an identity is evidence, never a gate", name, m.ThresholdUse)
+		}
+	}
+}
+
+// TestRetiredNamesPointAtRegisteredReplacements: the linter tells an author to
+// write the replacement instead, so the replacement must be a name the
+// registry knows and the retired one must not be what the kind still emits.
+func TestRetiredNamesPointAtRegisteredReplacements(t *testing.T) {
+	for kind, names := range retiredNames {
+		for old, repl := range names {
+			if _, ok := Lookup(repl); !ok {
+				t.Errorf("%s: retired %q points at %q, which is not registered", kind, old, repl)
+			}
+			if old == repl {
+				t.Errorf("%s: %q is retired in favour of itself", kind, old)
+			}
+		}
+	}
+	if r, ok := ReplacementFor(KindHostHealth, "eccErrors"); !ok || r != "eccUncorrectedLifetime" {
+		t.Errorf("ReplacementFor(host-health, eccErrors) = %q, %v; want eccUncorrectedLifetime", r, ok)
+	}
+	if _, ok := ReplacementFor(KindGPUBurn, "eccErrors"); ok {
+		t.Error("eccErrors is retired for gpu-burn, which still emits it as its window delta")
 	}
 }

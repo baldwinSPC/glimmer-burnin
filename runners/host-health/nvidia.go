@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // NVML probe.
@@ -58,6 +59,10 @@ const (
 	fPower          = "power.draw"
 )
 
+// perGPUTimeout is added to a single nvidia-smi call's budget for each NVIDIA
+// GPU seen on the PCI bus.
+const perGPUTimeout = 500 * time.Millisecond
+
 // gpuFields is queried in one call, then field by field if that call fails.
 //
 // The fallback is what makes this work across driver generations without a
@@ -94,11 +99,34 @@ type gpuTable struct {
 	col  map[string][]string
 }
 
+// callTimeout is the budget for ONE nvidia-smi invocation. It grows with the
+// number of GPUs on the node (counted from the PCI bus, since NVML is not
+// available to ask): nvidia-smi walks every device, so a fixed 8 seconds that is
+// ample for one GPU is not for eight (#624). It never exceeds the sample budget.
+func callTimeout(cfg config) time.Duration {
+	d := cfg.probeTimeout + time.Duration(nvidiaPCIGPUs(cfg.sysfsRoot))*perGPUTimeout
+	if b := sampleBudget(cfg); d > b {
+		return b
+	}
+	return d
+}
+
+// sampleBudget bounds a whole sample, fallbacks included. It has to leave room
+// for the second sample inside the runner's own deadline (closingReserveSeconds
+// is held back for exactly that), so it cannot be scaled without limit.
+func sampleBudget(cfg config) time.Duration {
+	b := closingReserveSeconds*time.Second - time.Second
+	if cfg.probeTimeout > b {
+		return cfg.probeTimeout
+	}
+	return b
+}
+
 func probeGPU(cfg config) gpuSample {
 	if cfg.run == nil {
 		return gpuSample{status: "absent"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.probeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), sampleBudget(cfg))
 	defer cancel()
 
 	tbl, err := queryGPU(ctx, cfg, gpuFields)
@@ -109,7 +137,7 @@ func probeGPU(cfg config) gpuSample {
 		return gpuSample{status: "ok", tbl: tbl}
 	case errors.Is(err, errCommandNotFound):
 		return gpuSample{status: "absent"}
-	case ctx.Err() != nil:
+	case errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil:
 		// An nvidia-smi that never returns is a real symptom (a GPU that has
 		// fallen off the bus wedges the driver), but it is not a MEASUREMENT.
 		// It is reported as a probe status and leaves the NVML counters
@@ -120,12 +148,19 @@ func probeGPU(cfg config) gpuSample {
 	}
 }
 
+// queryGPU runs the full query and, if the driver rejects a field name, retries
+// field by field. Each invocation has its OWN timeout inside the sample budget,
+// so one slow field cannot starve the rest and a slow node is not cut off by a
+// single deadline shared with sixteen fallbacks.
 func queryGPU(ctx context.Context, cfg config, fields []string) (*gpuTable, error) {
-	tbl, err := runQuery(ctx, cfg, fields)
+	per := callTimeout(cfg)
+	tbl, err := runQueryWithin(ctx, per, cfg, fields)
 	if err == nil {
 		return tbl, nil
 	}
-	if errors.Is(err, errCommandNotFound) || ctx.Err() != nil {
+	// A timed-out full query is not a driver that dislikes a field name; asking
+	// again field by field would only repeat the hang.
+	if errors.Is(err, errCommandNotFound) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return nil, err
 	}
 
@@ -135,12 +170,12 @@ func queryGPU(ctx context.Context, cfg config, fields []string) (*gpuTable, erro
 		if f == fIndex {
 			continue
 		}
-		one, qerr := runQuery(ctx, cfg, []string{fIndex, f})
+		one, qerr := runQueryWithin(ctx, per, cfg, []string{fIndex, f})
 		if qerr != nil {
 			if errors.Is(qerr, errCommandNotFound) || ctx.Err() != nil {
 				return nil, qerr
 			}
-			continue
+			continue // includes one field timing out: we lose that metric only
 		}
 		if merged.rows == 0 {
 			merged.rows = one.rows
@@ -155,6 +190,18 @@ func queryGPU(ctx context.Context, cfg config, fields []string) (*gpuTable, erro
 		return nil, firstErr
 	}
 	return merged, nil
+}
+
+func runQueryWithin(ctx context.Context, per time.Duration, cfg config, fields []string) (*gpuTable, error) {
+	callCtx, cancel := context.WithTimeout(ctx, per)
+	defer cancel()
+	tbl, err := runQuery(callCtx, cfg, fields)
+	if err != nil && callCtx.Err() != nil && !errors.Is(err, errCommandNotFound) {
+		// Say it was a timeout whatever the exec error looked like ("signal:
+		// killed"), so the caller can tell a hang from a rejected field.
+		return nil, fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+	}
+	return tbl, err
 }
 
 func runQuery(ctx context.Context, cfg config, fields []string) (*gpuTable, error) {
@@ -459,12 +506,17 @@ func parseFloat(v string) (float64, bool) {
 func emitGPU(out *emitter, before, after gpuSample) {
 	out.set("nvml_status", after.status)
 	if !after.ok() {
-		if !before.ok() {
-			return
+		if before.ok() {
+			// The first sample worked and the second did not. The first is NOT
+			// reused as the second: that made every window delta zero by
+			// construction and reported pre-window counters as if they were
+			// current (#624). The counters are omitted, so any gate on them
+			// fails closed, and the node is unjudged rather than clean.
+			out.set("nvml_first_status", before.status)
+			out.unjudge("the first NVML sample was read but the second failed (" + after.status +
+				"), so the observation window has no closing reading")
 		}
-		// The first sample worked and the second did not: still report what was
-		// measured, from the sample that exists.
-		after = before
+		return
 	}
 	t0, t1 := before.tbl, after.tbl
 
@@ -519,12 +571,13 @@ func emitGPU(out *emitter, before, after gpuSample) {
 	out.setCounter(keyRowsRemapped, corr+unc, asDeclaration(bothOrNeither(corrState, uncRowState), eccHW))
 	out.setIntIf("remapped_rows_correctable", corr, corrOK)
 	out.setIntIf("remapped_rows_uncorrectable", unc, uncRowOK)
-	if v, ok := t1.sum(fRemapPending); ok {
-		out.setInt("remapped_rows_pending", v)
-	}
-	if v, ok := t1.sum(fRemapFailure); ok {
-		out.setInt("remapped_rows_failure", v)
-	}
+	// The two actionable remap states, gated on their own. A failed remap means
+	// the part ran out of spare rows; a pending one needs a reset to take
+	// effect. Both are declared unmeasurable on the same terms as the total.
+	pend, pendState := t1.counter(fRemapPending)
+	out.setCounter(keyRowsRemappedPending, pend, asDeclaration(pendState, eccHW))
+	fail, failState := t1.counter(fRemapFailure)
+	out.setCounter(keyRowsRemappedFailure, fail, asDeclaration(failState, eccHW))
 
 	// --- retired pages (pre-Ampere equivalent of the row remapper) ----------
 	sbe, sbeOK := t1.sum(fRetiredSBE)

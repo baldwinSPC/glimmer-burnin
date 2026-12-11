@@ -658,7 +658,7 @@ func TestRun_ThresholdFailureFailsTheRun(t *testing.T) {
 // why, all the way out to the delivered envelope.
 func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	eccIfMeasurable := burninv1alpha1.Threshold{
-		Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0",
+		Metric: "eccUncorrectedLifetime", Comparison: burninv1alpha1.EQ, Value: "0",
 		Applicability: burninv1alpha1.RequiredIfMeasurable,
 	}
 	h := newHarness(t,
@@ -687,7 +687,7 @@ func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	}
 
 	// The gate that did not run has to be visible, by name and with its reason.
-	for _, want := range []string{"not evaluated", "eccErrors", "unmeasurable on this hardware"} {
+	for _, want := range []string{"not evaluated", "eccUncorrectedLifetime", "unmeasurable on this hardware"} {
 		if !strings.Contains(res.Message, want) {
 			t.Errorf("result message %q does not mention %q; an un-evaluated gate that shows up nowhere reads as a satisfied one",
 				res.Message, want)
@@ -698,8 +698,8 @@ func TestRun_UnevaluatedGateIsReportedAndNeverLooksSatisfied(t *testing.T) {
 	if res.Metrics["xidEvents"] != "0" {
 		t.Errorf("metrics = %v, want the measured counters recorded", res.Metrics)
 	}
-	if v, ok := res.Metrics["eccErrors"]; ok {
-		t.Errorf("eccErrors = %q was recorded as a metric; the runner declared it unmeasurable", v)
+	if v, ok := res.Metrics["eccUncorrectedLifetime"]; ok {
+		t.Errorf("eccUncorrectedLifetime = %q was recorded as a metric; the runner declared it unmeasurable", v)
 	}
 
 	// And it reaches the consumer, which is the only place acceptance is
@@ -721,7 +721,7 @@ func TestRun_UnmeasurableUnderRequiredFailsTheTest(t *testing.T) {
 		gb10Node("spark-a"),
 		healthTest("host-fault-counters",
 			// No applicability set at all: Required is the default.
-			burninv1alpha1.Threshold{Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0"},
+			burninv1alpha1.Threshold{Metric: "eccUncorrectedLifetime", Comparison: burninv1alpha1.EQ, Value: "0"},
 		),
 		profile("acceptance", nil, false, testRef("host-fault-counters")),
 		newRun("run1", "acceptance", "spark-a"),
@@ -736,7 +736,7 @@ func TestRun_UnmeasurableUnderRequiredFailsTheTest(t *testing.T) {
 		t.Fatalf("phase = %q, want Failed — a Required gate on an unmeasurable metric must fail closed", run.Status.Phase)
 	}
 	msg := run.Status.Results[0].Message
-	if !strings.Contains(msg, "eccErrors") || !strings.Contains(msg, "unmeasurable") {
+	if !strings.Contains(msg, "eccUncorrectedLifetime") || !strings.Contains(msg, "unmeasurable") {
 		t.Errorf("message = %q, want it to name the metric and say the hardware cannot measure it", msg)
 	}
 	if strings.Contains(msg, "not evaluated") {
@@ -850,6 +850,51 @@ func TestRun_RunnerCrashIsErrorNotFail(t *testing.T) {
 	}
 	if run.Status.Errored != 1 {
 		t.Errorf("errored counter = %d, want 1; an Error that shows up nowhere reads as a clean sweep", run.Status.Errored)
+	}
+}
+
+// The run-level precedence is Failed beats Error beats Passed (finalize). Two
+// REQUIRED tests on one node: the first measures a failure, the second errors.
+// The run must settle Failed, because a measured failure is a hardware verdict
+// and an errored sibling does not undo it. Pins the rule docs/sinks.md states.
+func TestRun_RequiredFailureBeatsRequiredErrorInTheRunPhase(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("first"),
+		smokeTest("second"),
+		profile("acceptance", nil, false, testRef("first"), testRef("second")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	podFor := func(testName string) *corev1.Pod {
+		t.Helper()
+		for _, pod := range h.allPods("run1") {
+			if pod.Labels[labelTest] == testName {
+				return pod
+			}
+		}
+		t.Fatalf("no pod for test %q", testName)
+		return nil
+	}
+
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(podFor("first"), 1, "FP4_GEMM_FAIL\n", "Error")
+	for i := 0; i < 10 && len(h.allPods("run1")) < 2; i++ {
+		h.reconcile("run1")
+	}
+	h.finishPod(podFor("second"), 137, "", "OOMKilled")
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	phases := map[string]burninv1alpha1.RunPhase{}
+	for _, res := range run.Status.Results {
+		phases[res.Name] = res.Phase
+	}
+	if phases["first"] != burninv1alpha1.RunFailed || phases["second"] != burninv1alpha1.RunError {
+		t.Fatalf("results = %v, want first=Failed second=Error", phases)
+	}
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Errorf("run phase = %q, want Failed: a required Failed must beat a required Error", run.Status.Phase)
 	}
 }
 
@@ -3176,6 +3221,43 @@ func TestRun_LogFetchFailureIsErrorNotThresholdFail(t *testing.T) {
 	}
 	if run.Status.Failed != 0 {
 		t.Errorf("a log-fetch failure was counted as a hardware failure")
+	}
+}
+
+// A log longer than the harvest window comes back truncated (#625, #742). When
+// the metric a threshold needs is not in what survived, that is the machinery's
+// limit, not a measurement: Error, never a threshold Fail. When it IS in the
+// surviving end, the run is judged on it as usual.
+func TestRun_TruncatedLogMissingMetricIsErrorNotFail(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		want      burninv1alpha1.RunPhase
+	}{
+		{"metric lost with the head", "tick\n", burninv1alpha1.RunError},
+		{"metric in the kept end", "nonfiniteCount=0\n", burninv1alpha1.RunPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("fp4", burninv1alpha1.Threshold{Metric: "nonfiniteCount", Comparison: burninv1alpha1.EQ, Value: "0"}),
+				profile("acceptance", nil, false, testRef("fp4")),
+				newRun("run1", "acceptance", "spark-a"),
+			)
+			h.r.PodLogs = func(context.Context, string, string) (string, error) {
+				return tc.out, ErrLogTruncated
+			}
+			h.reconcile("run1")
+			h.reconcile("run1")
+			h.finishPod(h.pods("run1")["spark-a"], 0, "", "Completed")
+			h.reconcileUntilSettled("run1")
+			res := h.run("run1").Status.Results[0]
+			if res.Phase != tc.want {
+				t.Fatalf("result = %q, want %q: %q", res.Phase, tc.want, res.Message)
+			}
+			if tc.want == burninv1alpha1.RunError && !strings.Contains(res.Message, "logs unavailable") {
+				t.Errorf("message %q should say logs unavailable", res.Message)
+			}
+		})
 	}
 }
 
