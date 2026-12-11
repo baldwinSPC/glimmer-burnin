@@ -2,12 +2,15 @@ package envtest
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -30,14 +33,48 @@ const (
 // leaves every expression exactly as shipped.
 func installAdmissionPolicies(t *testing.T) (labelKey, labelVal string) {
 	t.Helper()
-	objs, err := readManifestObjects(filepath.Join(repoRoot, "config", "admission", "policies.yaml"))
-	if err != nil {
-		t.Fatal(err)
+	return installManifests(t, nil, "policies.yaml")
+}
+
+// installManifests applies shipped files from config/admission, narrowing every
+// binding to the returned label. limits, when non-nil, is the data of a
+// parameter ConfigMap created from the shipped defaults, and every binding's
+// paramRef is pointed at it.
+func installManifests(t *testing.T, limits map[string]string, files ...string) (labelKey, labelVal string) {
+	t.Helper()
+	var objs []*unstructured.Unstructured
+	for _, f := range files {
+		o, err := readManifestObjects(filepath.Join(repoRoot, "config", "admission", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		objs = append(objs, o...)
 	}
-	labelKey, labelVal = "admission-test", strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	labelKey, labelVal = "admission-test", fmt.Sprintf("t%d", uniq.Add(1))
+	cmName := "limits-" + labelVal
 	var policies []string
 	for _, o := range objs {
+		if o.GetKind() == "ConfigMap" {
+			// The shipped defaults, under a name and namespace of this test's own.
+			o.SetName(cmName)
+			o.SetNamespace("default")
+			data, _, _ := unstructured.NestedStringMap(o.Object, "data")
+			for k, v := range limits {
+				data[k] = v
+			}
+			if err := unstructured.SetNestedStringMap(o.Object, data, "data"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if o.GetKind() == "ValidatingAdmissionPolicyBinding" {
+			if limits != nil {
+				if err := unstructured.SetNestedField(o.Object, cmName, "spec", "paramRef", "name"); err != nil {
+					t.Fatal(err)
+				}
+				if err := unstructured.SetNestedField(o.Object, "default", "spec", "paramRef", "namespace"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := unstructured.SetNestedField(o.Object, map[string]any{
 				"matchLabels": map[string]any{labelKey: labelVal},
 			}, "spec", "matchResources", "namespaceSelector"); err != nil {
@@ -55,7 +92,7 @@ func installAdmissionPolicies(t *testing.T) (labelKey, labelVal string) {
 	}
 	// A policy that did not compile is not a policy that denies nothing: with
 	// failurePolicy Fail it denies everything. Either way, say so here.
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for _, name := range policies {
 		for {
 			p := &unstructured.Unstructured{}
@@ -238,4 +275,180 @@ func TestAdmissionPoliciesMapNamespacesToNodePools(t *testing.T) {
 	}
 	expectAdmit(t, "schedule: own pool", sched(team, "s-ok", "team-a"))
 	expectDeny(t, "schedule: someone else's pool", "must include", sched(team, "s-bad", "team-b"))
+}
+
+func TestAdmissionLimitsCapDurationAndAllowListRegistriesHostPathsAndCapabilities(t *testing.T) {
+	key, val := installManifests(t, map[string]string{
+		"allowedRegistries":   "registry.invalid/ok/",
+		"hostPathPrefixes":    "/dev/infiniband,/dev/kmsg",
+		"maxDurationSeconds":  "3600",
+		"allowedCapabilities": "",
+	}, "limits-configmap.yaml", "limits.yaml")
+	ns := tenantNamespace(t, key, val, nil)
+
+	good := func(name string, mutate func(*burninv1alpha1.BurnInTest)) *burninv1alpha1.BurnInTest {
+		return customTest(ns, name, func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.Runner.Image = "registry.invalid/ok/runner:v1"
+			bt.Spec.DurationSeconds = 600
+			if mutate != nil {
+				mutate(bt)
+			}
+		})
+	}
+	waitEnforced(t, customTest(ns, "probe", nil)) // registry.invalid/never-pulled is not under /ok/
+
+	expectAdmit(t, "within every limit", good("ok", nil))
+	expectAdmit(t, "no image", good("noimg", func(bt *burninv1alpha1.BurnInTest) { bt.Spec.Runner.Image = "" }))
+
+	// Registries.
+	expectDeny(t, "registry outside the list", "allowedRegistries", good("reg", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.Image = "evil.invalid/ok/runner:v1"
+	}))
+	expectDeny(t, "prepare image outside the list", "allowedRegistries", good("regprep", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.Prepare = []burninv1alpha1.PrepareStep{{Image: "evil.invalid/x:1", CopyFrom: "/usr", MountPath: "/opt/x"}}
+	}))
+	expectDeny(t, "imagesByVendor outside the list", "allowedRegistries", good("regvendor", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.ImagesByVendor = []burninv1alpha1.VendorImage{{Vendor: "amd", Image: "evil.invalid/x:1"}}
+	}))
+
+	// Host paths: equal to a prefix, or under it; never by string prefix alone.
+	mount := func(path string) func(*burninv1alpha1.BurnInTest) {
+		return func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.Runner.HostPaths = []burninv1alpha1.HostPathMount{{Path: path, MountPath: "/m"}}
+		}
+	}
+	expectAdmit(t, "hostPath equal to a prefix", good("hp1", mount("/dev/kmsg")))
+	expectAdmit(t, "hostPath under a prefix", good("hp2", mount("/dev/infiniband/uverbs0")))
+	expectDeny(t, "hostPath outside", "hostPathPrefixes", good("hp3", mount("/etc")))
+	expectDeny(t, "sibling sharing a string prefix", "hostPathPrefixes", good("hp4", mount("/dev/kmsg-evil")))
+	expectDeny(t, "traversal out of a prefix", "hostPathPrefixes", good("hp5", mount("/dev/infiniband/../../etc")))
+
+	// Capabilities: "allowedCapabilities" is empty here, so SYSLOG is not allowed.
+	expectDeny(t, "capability not listed", "allowedCapabilities", good("cap", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.Capabilities = []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}
+	}))
+
+	// Duration: durationSeconds x repeatCount.
+	expectAdmit(t, "6 x 600s", good("d1", func(bt *burninv1alpha1.BurnInTest) { bt.Spec.RepeatCount = int32p(6) }))
+	expectDeny(t, "7 x 600s", "maxDurationSeconds", good("d2", func(bt *burninv1alpha1.BurnInTest) { bt.Spec.RepeatCount = int32p(7) }))
+	expectDeny(t, "one long run", "maxDurationSeconds", good("d3", func(bt *burninv1alpha1.BurnInTest) { bt.Spec.DurationSeconds = 3601 }))
+
+	// The same limits hold for a runner inlined in a profile, including what a
+	// variant overrides.
+	inline := func(name string, spec burninv1alpha1.BurnInTestSpec, variants ...burninv1alpha1.TestVariant) *burninv1alpha1.BurnInProfile {
+		spec.Kind = burninv1alpha1.KindCustom
+		return profile(ns, name, nil, burninv1alpha1.ProfileTest{Inline: &spec, Variants: variants})
+	}
+	okRunner := func() *burninv1alpha1.RunnerSpec {
+		return &burninv1alpha1.RunnerSpec{Image: "registry.invalid/ok/r:v1"}
+	}
+	expectAdmit(t, "profile within limits", inline("p-ok", burninv1alpha1.BurnInTestSpec{DurationSeconds: 600, Runner: okRunner()}))
+	expectDeny(t, "profile registry", "allowedRegistries", inline("p-reg",
+		burninv1alpha1.BurnInTestSpec{Runner: &burninv1alpha1.RunnerSpec{Image: "evil.invalid/x:1"}}))
+	expectDeny(t, "profile hostPath", "hostPathPrefixes", inline("p-hp", burninv1alpha1.BurnInTestSpec{Runner: &burninv1alpha1.RunnerSpec{
+		HostPaths: []burninv1alpha1.HostPathMount{{Path: "/etc", MountPath: "/m"}}}}))
+	expectDeny(t, "profile capability", "allowedCapabilities", inline("p-cap", burninv1alpha1.BurnInTestSpec{Runner: &burninv1alpha1.RunnerSpec{
+		Capabilities: []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}}}))
+	expectDeny(t, "profile duration", "maxDurationSeconds", inline("p-dur", burninv1alpha1.BurnInTestSpec{DurationSeconds: 4000, Runner: okRunner()}))
+	expectDeny(t, "a variant raises the duration past the cap", "maxDurationSeconds", inline("p-var",
+		burninv1alpha1.BurnInTestSpec{DurationSeconds: 600, Runner: okRunner()},
+		burninv1alpha1.TestVariant{Name: "long", DurationSeconds: int32p(7200)}))
+	expectDeny(t, "a variant's repeatCount multiplies the base duration", "maxDurationSeconds", inline("p-rep",
+		burninv1alpha1.BurnInTestSpec{DurationSeconds: 600, Runner: okRunner()},
+		burninv1alpha1.TestVariant{Name: "many", RepeatCount: int32p(7)}))
+}
+
+// With the ConfigMap gone the limit policies must refuse, not wave everything
+// through: an absent limit is not an unlimited one.
+func TestAdmissionLimitsFailClosedWithoutTheConfigMap(t *testing.T) {
+	key, val := installManifests(t, nil, "limits.yaml") // no ConfigMap at all
+	ns := tenantNamespace(t, key, val, nil)
+	waitEnforced(t, customTest(ns, "probe", nil))
+	expectDeny(t, "no parameter ConfigMap", "", customTest(ns, "x", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.Image = "ghcr.io/baldwinspc/x:v1"
+	}))
+}
+
+// The shipped defaults admit what the project's own samples need.
+func TestAdmissionLimitDefaultsAdmitTheProjectsOwnRunners(t *testing.T) {
+	key, val := installManifests(t, map[string]string{}, "limits-configmap.yaml", "limits.yaml")
+	ns := tenantNamespace(t, key, val, nil)
+	waitEnforced(t, customTest(ns, "probe", nil)) // registry.invalid is not allowed by default
+	expectAdmit(t, "default registry, kmsg, SYSLOG, a day", customTest(ns, "ok", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.Image = "ghcr.io/baldwinspc/glimmer-burnin-host-health:v1"
+		bt.Spec.Runner.HostPaths = []burninv1alpha1.HostPathMount{{Path: "/dev/kmsg", MountPath: "/dev/kmsg"}}
+		bt.Spec.Runner.Capabilities = []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}
+		bt.Spec.DurationSeconds = 86400
+	}))
+}
+
+// The aggregated roles grant what docs/tenancy.md says and no more. envtest runs
+// no controller-manager, so the aggregation itself is not exercised; the roles
+// are bound directly and checked with SubjectAccessReviews.
+func TestAggregatedRolesGrantTenantsNoWriteAccessToEvidence(t *testing.T) {
+	objs, err := readManifestObjects(filepath.Join(repoRoot, "config", "rbac", "aggregate.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if err := admin.Create(context.Background(), o); err != nil {
+			t.Fatalf("create %s %s: %v", o.GetKind(), o.GetName(), err)
+		}
+		o := o
+		t.Cleanup(func() { _ = admin.Delete(context.Background(), o) })
+	}
+	ns := newNamespace(t)
+	for _, role := range []string{"burnin-view", "burnin-edit", "burnin-admin"} {
+		create(t, &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: role, Namespace: ns},
+			Subjects:   []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: "u-" + role}},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+		})
+	}
+	allowed := func(user, verb, resource string) bool {
+		t.Helper()
+		sar := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{
+			User: user,
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Namespace: ns, Verb: verb, Group: "burnin.glimmer.ai", Resource: resource},
+		}}
+		if err := admin.Create(context.Background(), sar); err != nil {
+			t.Fatal(err)
+		}
+		return sar.Status.Allowed
+	}
+	// The authorizer's RBAC cache fills asynchronously: wait for one grant per
+	// user before trusting any denial.
+	for user, probe := range map[string][2]string{
+		"u-burnin-view":  {"list", "burninruns"},
+		"u-burnin-edit":  {"create", "burninruns"},
+		"u-burnin-admin": {"delete", "nodefingerprints"},
+	} {
+		deadline := time.Now().Add(20 * time.Second)
+		for !allowed(user, probe[0], probe[1]) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never gained %s %s", user, probe[0], probe[1])
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	for _, c := range []struct {
+		user, verb, resource string
+		want                 bool
+	}{
+		{"u-burnin-view", "get", "nodefingerprints", true},
+		{"u-burnin-view", "watch", "burninschedules", true},
+		{"u-burnin-view", "create", "burninruns", false},
+		{"u-burnin-edit", "update", "burnintests", true},
+		{"u-burnin-edit", "delete", "burninprofiles", true},
+		{"u-burnin-edit", "create", "nodefingerprints", false},
+		{"u-burnin-edit", "update", "nodefingerprints", false},
+		{"u-burnin-edit", "update", "burninruns/status", false},
+		{"u-burnin-admin", "create", "nodefingerprints", false},
+		{"u-burnin-admin", "update", "burninruns/status", false},
+	} {
+		if got := allowed(c.user, c.verb, c.resource); got != c.want {
+			t.Errorf("%s %s %s: allowed=%v, want %v", c.user, c.verb, c.resource, got, c.want)
+		}
+	}
 }

@@ -21,6 +21,25 @@ so the operator ships a tenancy model and an opt-in set of
   else `create` on `burninruns` and read on the rest, so they can only run
   profiles that already exist in their namespace.
 
+## Roles
+
+[`config/rbac/aggregate.yaml`](../config/rbac/aggregate.yaml) (and the chart, with
+`rbac.create`) ships three ClusterRoles, `burnin-view`, `burnin-edit` and
+`burnin-admin`. They carry the `rbac.authorization.k8s.io/aggregate-to-*` labels,
+so anyone bound to Kubernetes' built-in `view`, `edit` or `admin` in a namespace
+gets the matching access to burn-in objects. Nothing is bound by the chart.
+
+| Role | Burn-in objects |
+|---|---|
+| `burnin-view` | read everything, including `NodeFingerprint` and status |
+| `burnin-edit` | create, update, delete tests, profiles, runs, schedules, sinks |
+| `burnin-admin` | edit, plus delete `NodeFingerprint` (the operator recaptures it) |
+
+No tenant role can write a status subresource or create a `NodeFingerprint`:
+those are the operator's evidence. To let a team *run* approved profiles but not
+author tests, bind it `burnin-view` plus a Role granting only `create` on
+`burninruns`.
+
 ## The policies
 
 They live in [`config/admission/policies.yaml`](../config/admission/policies.yaml)
@@ -62,16 +81,35 @@ kubectl label namespace team-a burnin.glimmer.ai/node-pool=team-a
 Node's labels, so a name would bypass the pool. Extra selector labels are fine:
 they can only narrow the pool.
 
+### Limits (parameterised)
+
+[`config/admission/limits.yaml`](../config/admission/limits.yaml) adds two more
+policies, `burnin-test-limits` and `burnin-profile-limits`, driven by one
+ConfigMap, `glimmer-burnin-system/burnin-admission-limits`
+([`limits-configmap.yaml`](../config/admission/limits-configmap.yaml) holds the
+defaults; apply it after the `glimmer-burnin-system` namespace exists). Lists are
+comma-separated with no spaces.
+
+| Key | Default | Rule |
+|---|---|---|
+| `allowedRegistries` | `ghcr.io/baldwinspc/,nvcr.io/nvidia/` | every `runner.image`, `imagesByVendor[].image` and `prepare[].image` starts with one of these |
+| `hostPathPrefixes` | `/dev/infiniband,/dev/kmsg,/sys/class/infiniband` | every `runner.hostPaths[].path` equals or sits under one (`/dev/kmsg-evil` does not match `/dev/kmsg`); `..` is refused |
+| `allowedCapabilities` | `SYSLOG` | every `runner.capabilities` entry is listed |
+| `maxDurationSeconds` | `604800` (7 days) | `durationSeconds` x `repeatCount` of a test, and of each inline profile test and each of its variants |
+
+The policies fail closed: if the ConfigMap is missing the writes are refused
+(`parameterNotFoundAction: Deny`), and an empty list allows nothing. A sample
+that mounts `/sys` or a scratch path needs its prefix added. Via the chart the
+ConfigMap is rendered from `admissionPolicies.limits`, in the release namespace.
+
 ### What is not covered
 
-The policies deliberately stop at these three rules. Host paths, added
-capabilities, `runAsUser: 0`, supplemental groups and a cap on run duration are
-not restricted by them, so `spec.runner.hostPaths` is the only *sanctioned*
-route to the node filesystem but is not otherwise fenced here. Keep
-`burnintests` and `burninprofiles` write access to trusted authors until those
-rules exist.
-
-A `BurnInRun` the operator creates from a `BurnInSchedule` copies the
+Supplemental groups, `runAsUser`, environment and command are not restricted.
+The duration cap does not see a `ProfileTest` variant that overrides a test
+referenced by `testRef`, so grant `burnintests` write access only to trusted
+authors. `spec.runner.hostPaths` is the only sanctioned route to the node
+filesystem, and with the limits applied it is also fenced to the listed
+prefixes. A `BurnInRun` the operator creates from a `BurnInSchedule` copies the
 schedule's target in the same namespace, so it passes the same check.
 
 ### Rolling out

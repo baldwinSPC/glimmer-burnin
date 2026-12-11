@@ -41,7 +41,7 @@ please do not add one.
 | `image.tag` | `""` | empty means the chart's `appVersion`, so "which chart" and "which operator" stay one question |
 | `resources.limits` | memory only | no CPU limit: the manager is bursty at run start, and CFS throttling there delays cordons and pod creation on hardware the run is already holding |
 | `metrics.serviceMonitor.enabled` | `false` | needs the Prometheus Operator's CRD, so the chart installs without it |
-| `admissionPolicies.enabled` | `false` | ValidatingAdmissionPolicies for the [tenancy model](../../../docs/tenancy.md): node pools per namespace, privileged runners by allow-list, digest-pinned images. Off because a namespace with no `burnin.glimmer.ai/node-pool` label cannot start a run once it is on. Needs Kubernetes 1.30+ |
+| `admissionPolicies.enabled` | `false` | ValidatingAdmissionPolicies for the [tenancy model](../../../docs/tenancy.md): node pools per namespace, privileged runners by allow-list, digest-pinned images, plus registry / hostPath / capability allowlists and a duration cap from `admissionPolicies.limits`. Off because a namespace with no `burnin.glimmer.ai/node-pool` label cannot start a run once it is on. Needs Kubernetes 1.30+ |
 
 ## CRDs and upgrades
 

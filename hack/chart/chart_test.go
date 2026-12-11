@@ -231,3 +231,46 @@ func TestTheChartShipsTheAdmissionPoliciesOptIn(t *testing.T) {
 		t.Error("values.yaml must declare admissionPolicies.enabled: false (opt in)")
 	}
 }
+
+// The aggregated view/edit/admin ClusterRoles ship in the chart unchanged, and
+// the rules a tenant gets are the ones docs/tenancy.md promises: no write access
+// to the operator's evidence.
+func TestTheChartShipsTheAggregatedRoles(t *testing.T) {
+	shipped := read(t, "config/rbac/aggregate.yaml")
+	if got := read(t, "deploy/charts/glimmer-burnin/rbac/aggregate-roles.yaml"); got != shipped {
+		t.Error("the chart's rbac/aggregate-roles.yaml differs from config/rbac/aggregate.yaml. " +
+			"Copy the config/ file over it.")
+	}
+	if !strings.Contains(read(t, "deploy/charts/glimmer-burnin/templates/aggregated-roles.yaml"),
+		`.Files.Get "rbac/aggregate-roles.yaml"`) {
+		t.Error("templates/aggregated-roles.yaml does not render rbac/aggregate-roles.yaml")
+	}
+	for _, l := range []string{"aggregate-to-view", "aggregate-to-edit", "aggregate-to-admin"} {
+		if !strings.Contains(shipped, "rbac.authorization.k8s.io/"+l) {
+			t.Errorf("config/rbac/aggregate.yaml never sets %s", l)
+		}
+	}
+}
+
+// The limit policies ship in the chart unchanged, and the chart's default limits
+// are the ones config/ documents. The ConfigMap is rendered from values, so the
+// defaults exist twice; this is what stops them drifting.
+func TestTheChartShipsTheAdmissionLimits(t *testing.T) {
+	if got, want := read(t, "deploy/charts/glimmer-burnin/admission/limits.yaml"),
+		read(t, "config/admission/limits.yaml"); got != want {
+		t.Error("the chart's admission/limits.yaml differs from config/admission/limits.yaml")
+	}
+	cm := read(t, "config/admission/limits-configmap.yaml")
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	for _, key := range []string{"allowedRegistries", "hostPathPrefixes", "allowedCapabilities", "maxDurationSeconds"} {
+		want := field(t, cm, "  "+key+":")
+		if got := field(t, values, "    "+key+":"); got != want {
+			t.Errorf("values.yaml admissionPolicies.limits.%s is %s but config/admission/limits-configmap.yaml has %s",
+				key, got, want)
+		}
+	}
+	if !strings.Contains(read(t, "deploy/charts/glimmer-burnin/templates/admissionpolicies.yaml"),
+		`.Files.Get "admission/limits.yaml"`) {
+		t.Error("templates/admissionpolicies.yaml does not render admission/limits.yaml")
+	}
+}

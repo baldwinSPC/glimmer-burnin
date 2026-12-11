@@ -1,8 +1,25 @@
 {{- if .Values.admissionPolicies.enabled }}
 {{/*
-Opt-in. The policies live in admission/policies.yaml, a byte-for-byte copy of
-config/admission/policies.yaml that hack/chart keeps in step. They are
-cluster-scoped and need Kubernetes 1.30+. See docs/tenancy.md.
+Opt-in. The policies live in admission/policies.yaml and admission/limits.yaml,
+byte-for-byte copies of the files in config/admission that hack/chart keeps in
+step. They are cluster-scoped and need Kubernetes 1.30+. See docs/tenancy.md.
+
+limits.yaml's bindings name the parameter ConfigMap in the default namespace
+glimmer-burnin-system; it is rewritten to the release namespace here, where the
+ConfigMap below (built from admissionPolicies.limits) is created.
 */}}
 {{ .Files.Get "admission/policies.yaml" }}
+{{ .Files.Get "admission/limits.yaml" | replace "namespace: glimmer-burnin-system" (printf "namespace: %s" .Release.Namespace) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: burnin-admission-limits
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "glimmer-burnin.labels" . | nindent 4 }}
+data:
+  allowedRegistries: {{ .Values.admissionPolicies.limits.allowedRegistries | quote }}
+  hostPathPrefixes: {{ .Values.admissionPolicies.limits.hostPathPrefixes | quote }}
+  allowedCapabilities: {{ .Values.admissionPolicies.limits.allowedCapabilities | quote }}
+  maxDurationSeconds: {{ .Values.admissionPolicies.limits.maxDurationSeconds | quote }}
 {{- end }}
