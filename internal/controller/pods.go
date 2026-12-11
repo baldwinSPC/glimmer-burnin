@@ -1051,6 +1051,48 @@ func podStarted(pod *corev1.Pod) bool {
 	}
 }
 
+// runnerImageID is the image the kubelet says the pod's runner container ran,
+// or "" when that container never started. The value is the runtime's own
+// report, normally "registry/repo@sha256:…"; the "docker-pullable://" and
+// "docker://" scheme prefixes some runtimes add are dropped so one image reads
+// the same whichever runtime ran it.
+func runnerImageID(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != "runner" {
+			continue
+		}
+		id := strings.TrimPrefix(cs.ImageID, "docker-pullable://")
+		return strings.TrimPrefix(id, "docker://")
+	}
+	return ""
+}
+
+// noteRunnerImages adds what each pod's runner container ran to
+// res.RunnerImages, keeping the list sorted and de-duplicated. It only ever
+// adds: an image that ran in an earlier attempt still ran. Reports whether the
+// result changed.
+func noteRunnerImages(res *burninv1alpha1.TestResult, pods ...*corev1.Pod) bool {
+	changed := false
+	for _, pod := range pods {
+		id := runnerImageID(pod)
+		if id == "" {
+			continue
+		}
+		i := sort.SearchStrings(res.RunnerImages, id)
+		if i < len(res.RunnerImages) && res.RunnerImages[i] == id {
+			continue
+		}
+		res.RunnerImages = append(res.RunnerImages, "")
+		copy(res.RunnerImages[i+1:], res.RunnerImages[i:])
+		res.RunnerImages[i] = id
+		changed = true
+	}
+	return changed
+}
+
 // attemptStart is when an execution began: the kubelet's own StartTime when it
 // is available, and otherwise the moment the controller first saw the pod
 // running. The fallback is deliberately the observation time and not the pod's

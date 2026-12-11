@@ -661,6 +661,19 @@ type TestResult struct {
 	// +kubebuilder:validation:Minimum=0
 	TruncatedAttempts int32 `json:"truncatedAttempts,omitempty"`
 
+	// RunnerImages are the runner images this test actually executed: the
+	// kubelet's imageID for every runner container that started, across every
+	// attempt and every pod of the unit (both ends of a Pair, every rank of a
+	// Group), sorted and de-duplicated.
+	//
+	// ---
+	//
+	// Read from pod status, not from the spec, because the spec names a tag and
+	// a tag can move: what a signed verdict must name is the digest that ran.
+	// Absent where no runner container ever started.
+	// +optional
+	RunnerImages []string `json:"runnerImages,omitempty"`
+
 	// Attempts is the per-execution history, in order.
 	Attempts []TestAttempt `json:"attempts,omitempty"`
 

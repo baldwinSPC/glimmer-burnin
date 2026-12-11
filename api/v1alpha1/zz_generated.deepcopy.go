@@ -1675,6 +1675,11 @@ func (in *TestResult) DeepCopyInto(out *TestResult) {
 			(*out)[key] = val
 		}
 	}
+	if in.RunnerImages != nil {
+		in, out := &in.RunnerImages, &out.RunnerImages
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Attempts != nil {
 		in, out := &in.Attempts, &out.Attempts
 		*out = make([]TestAttempt, len(*in))
@@ -1818,6 +1823,11 @@ func (in *WebhookSink) DeepCopyInto(out *WebhookSink) {
 	*out = *in
 	if in.TokenSecretRef != nil {
 		in, out := &in.TokenSecretRef, &out.TokenSecretRef
+		*out = new(v1.SecretKeySelector)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.HMACSecretRef != nil {
+		in, out := &in.HMACSecretRef, &out.HMACSecretRef
 		*out = new(v1.SecretKeySelector)
 		(*in).DeepCopyInto(*out)
 	}

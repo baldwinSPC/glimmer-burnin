@@ -34,6 +34,9 @@ type Webhook struct {
 	// Signer, when set, signs every delivered body into AttestationHeader.
 	// NewWebhook takes the process-wide one (SetEnvelopeSigner).
 	Signer attest.Signer
+	// HMACKey, when set, adds HMACHeader over every delivered body. Already
+	// resolved from its Secret; never logged and never included in Describe.
+	HMACKey []byte
 }
 
 // NewWebhook builds a Webhook with a sane client.
@@ -89,6 +92,9 @@ func (w *Webhook) Deliver(ctx context.Context, env *contract.Envelope) error {
 			return fmt.Errorf("sign envelope for %s: %w", w.Describe(), err)
 		}
 		req.Header.Set(AttestationHeader, att)
+	}
+	if len(w.HMACKey) > 0 {
+		req.Header.Set(HMACHeader, HMACBody(w.HMACKey, body))
 	}
 	if w.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+w.Token)

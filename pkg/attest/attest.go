@@ -18,9 +18,15 @@
 // Keys are Ed25519 or ECDSA P-256, in PEM files (PKCS#8 private, PKIX public)
 // or behind the Signer interface (a KMS), and everything here is the Go
 // standard library: a verifier that links a signing framework to read a
-// verdict is a tax this project does not levy on its consumers. Keyless
-// (Sigstore) signing is deliberately not here; it would be one more way to
-// produce the same envelope.
+// verdict is a tax this project does not levy on its consumers.
+//
+// Keyless (Sigstore/Fulcio) signing is not here. The Go client that builds on
+// this toolchain (sigstore-go) brings MPL-2.0 modules into the graph, which
+// hack/licenses-allowed.txt forbids, and a standard-library client would have
+// to verify Fulcio chains against a TUF-distributed root and Rekor inclusion
+// proofs before a ten-minute certificate proves anything. It would be one
+// more way to produce the same envelope; a KMS key through Signer is the
+// supported way to keep the private key off the operator's disk.
 //
 // The package has no Kubernetes dependency.
 package attest
@@ -105,38 +111,58 @@ type Verdict struct {
 	// Fingerprint is the hardware identity the envelope carries.
 	Fingerprint map[string]string  `json:"fingerprint,omitempty"`
 	Producer    *contract.Producer `json:"producer,omitempty"`
+	// RunnerImages are the runner images the results say were executed
+	// (contract.TestResult.RunnerImages), sorted and de-duplicated across every
+	// result: the code that measured the hardware, as the dispatcher observed
+	// it. Absent when no result names one, which a consumer must read as
+	// "unknown", never as "the default images".
+	RunnerImages []string `json:"runnerImages,omitempty"`
 }
 
 // VerdictOf derives the predicate's verdict from a delivery envelope.
 func VerdictOf(env *contract.Envelope) *Verdict {
-	seen := map[string]bool{}
-	var nodes []string
-	add := func(n string) {
-		if n != "" && !seen[n] {
-			seen[n] = true
-			nodes = append(nodes, n)
-		}
-	}
+	var nodes, images sortedSet
 	for _, r := range env.Results {
-		for _, n := range r.Nodes {
-			add(n)
-		}
+		nodes.add(r.Nodes...)
+		images.add(r.RunnerImages...)
 	}
 	if env.Progress != nil {
-		for _, n := range env.Progress.Nodes {
-			add(n)
-		}
+		nodes.add(env.Progress.Nodes...)
 	}
-	sort.Strings(nodes)
 	return &Verdict{
-		Run:         env.Run,
-		Reason:      env.Reason,
-		Phase:       env.Phase,
-		Baseline:    env.Baseline,
-		Nodes:       nodes,
-		Fingerprint: env.Fingerprint,
-		Producer:    env.Producer,
+		Run:          env.Run,
+		Reason:       env.Reason,
+		Phase:        env.Phase,
+		Baseline:     env.Baseline,
+		Nodes:        nodes.sorted(),
+		Fingerprint:  env.Fingerprint,
+		Producer:     env.Producer,
+		RunnerImages: images.sorted(),
 	}
+}
+
+// sortedSet collects non-empty strings once each.
+type sortedSet struct {
+	seen  map[string]bool
+	items []string
+}
+
+func (s *sortedSet) add(vs ...string) {
+	for _, v := range vs {
+		if v == "" || s.seen[v] {
+			continue
+		}
+		if s.seen == nil {
+			s.seen = map[string]bool{}
+		}
+		s.seen[v] = true
+		s.items = append(s.items, v)
+	}
+}
+
+func (s *sortedSet) sorted() []string {
+	sort.Strings(s.items)
+	return s.items
 }
 
 // SHA256 is the hex SHA-256 of b, the only digest algorithm this package

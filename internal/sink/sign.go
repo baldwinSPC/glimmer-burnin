@@ -1,9 +1,12 @@
 package sink
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/hex"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
@@ -63,17 +66,53 @@ func EnvelopeSigner() attest.Signer {
 // AttestBody returns the AttestationHeader value for body, the exact bytes to
 // be delivered.
 func AttestBody(body []byte, s attest.Signer) (string, error) {
-	st, err := attest.EnvelopeStatement(attestedSubjectName, body)
+	b, err := attestEntry(body, s)
 	if err != nil {
 		return "", err
-	}
-	env, err := attest.SignWith(st, s)
-	if err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(env)
-	if err != nil {
-		return "", fmt.Errorf("encode attestation: %w", err)
 	}
 	return base64.StdEncoding.EncodeToString(b), nil
+}
+
+// HMACHeader carries "sha256=" and the hex HMAC-SHA256 of the exact body bytes
+// under a key the sender and receiver share (a webhook sink's hmacSecretRef, or
+// `burnin run --sink-hmac-key-file`).
+//
+// It is for a receiver that cannot verify DSSE. It proves less than
+// AttestationHeader does: anyone holding the key can produce it, the receiver
+// included, so it authenticates the channel and not the verdict's origin.
+const HMACHeader = "Burnin-Signature-256"
+
+// MinHMACKeyBytes is the shortest key accepted: SHA-256's output length, the
+// RFC 2104 floor below which the key is weaker than the hash.
+const MinHMACKeyBytes = 32
+
+// CheckHMACKey refuses a key too short to be worth sending.
+func CheckHMACKey(key []byte) error {
+	if len(key) < MinHMACKeyBytes {
+		return fmt.Errorf("HMAC key is %d bytes; at least %d are required", len(key), MinHMACKeyBytes)
+	}
+	return nil
+}
+
+// HMACBody is the HMACHeader value for body under key.
+func HMACBody(key, body []byte) string {
+	m := hmac.New(sha256.New, key)
+	m.Write(body)
+	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// VerifyHMAC is the receiver's check: header is a valid HMACHeader for body
+// under key. The comparison is constant-time.
+func VerifyHMAC(key, body []byte, header string) bool {
+	got, ok := strings.CutPrefix(header, "sha256=")
+	if !ok {
+		return false
+	}
+	mac, err := hex.DecodeString(got)
+	if err != nil {
+		return false
+	}
+	m := hmac.New(sha256.New, key)
+	m.Write(body)
+	return hmac.Equal(mac, m.Sum(nil))
 }

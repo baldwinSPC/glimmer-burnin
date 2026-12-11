@@ -52,6 +52,8 @@ FLAGS
   --out           where to write the merged envelope (default: --results-dir)
   --sink-url      POST the merged envelope here
   --sink-token-file  file holding the bearer token
+  --sink-hmac-key-file  file holding a shared key (32+ bytes) for the
+                  Burnin-Signature-256 header (HMAC-SHA256 of the body)
 
 A PARTIAL COLLECTIVE HAS NO VERDICT. If fewer than --nranks records are found,
 this refuses and names the missing ranks. A collective is only measured if every
@@ -133,6 +135,7 @@ func runMerge(args []string) error {
 	fs.StringVar(&f.out, "out", "", "where to write the merged envelope")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the merged envelope here")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
+	fs.StringVar(&f.sink.hmacKeyFile, "sink-hmac-key-file", "", "file holding a shared key (32+ bytes) for the Burnin-Signature-256 header")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
 

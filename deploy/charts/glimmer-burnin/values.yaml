@@ -150,7 +150,8 @@ extraArgs: []
 
 # Sign every Webhook delivery with a key the operator holds: a DSSE envelope
 # with an in-toto statement over the exact body, in the Burnin-Attestation
-# header. The Secret (created by you, e.g. from 'burnin attest keygen') holds a
+# header. ConfigMap-sink entries are signed too, into binaryData
+# "<deliveryId>.dsse.json" ('burnin verify --configmap' checks them). The Secret (created by you, e.g. from 'burnin attest keygen') holds a
 # PKCS#8 PEM Ed25519 or ECDSA P-256 private key under `key`. Empty secretName:
 # deliveries are unsigned. A Secret that is missing or unreadable keeps the
 # operator from starting rather than letting it deliver unsigned.
