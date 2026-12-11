@@ -282,6 +282,7 @@ func run(cfg config, w io.Writer) (code int) {
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
 	nh0 := probeNICHealth(cfg.sysfsRoot)
+	dl0 := probeDevlink(devlinkExchange)
 	amd0 := probeAMD(cfg.sysfsRoot)
 
 	// The window that was actually observed, which is not always the one that
@@ -295,6 +296,7 @@ func run(cfg config, w io.Writer) (code int) {
 	aer1 := probeAER(cfg.sysfsRoot)
 	nic1 := probeNIC(cfg.sysfsRoot)
 	nh1 := probeNICHealth(cfg.sysfsRoot)
+	dl1 := probeDevlink(devlinkExchange)
 	amd1 := probeAMD(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
@@ -308,6 +310,7 @@ func run(cfg config, w io.Writer) (code int) {
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
 	emitNICHealth(out, nh0, nh1)
+	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))

@@ -448,7 +448,11 @@ func nicHealthFixture(t *testing.T, rxErr, crc string) string {
 	mustWrite(t, filepath.Join(st, "tx_errors"), "0\n")
 	mustWrite(t, filepath.Join(st, "rx_crc_errors"), crc+"\n")
 	// rx_missed_errors deliberately absent: its aggregate must be omitted.
-	mustWrite(t, filepath.Join(root, "class", "infiniband", "mlx5_0", "fw_ver"), "28.39.1002\n")
+	hw := filepath.Join(root, "class", "infiniband", "mlx5_0", "ports", "1", "hw_counters")
+	mustWrite(t, filepath.Join(hw, "lifespan"), "10\n")
+	mustWrite(t, filepath.Join(hw, "out_of_buffer"), "7\n") // allow-listed: not evidence
+	mustWrite(t, filepath.Join(hw, "np_cnp_sent"), rxErr+"0\n")
+	mustWrite(t, filepath.Join(hw, "idle_counter"), "5\n")
 	return root
 }
 
@@ -462,7 +466,7 @@ func TestNICHealth(t *testing.T) {
 		"nic_rx_errors": "3", "nic_rx_errors_total": "4",
 		"nic_rx_crc_errors": "2", "nic_tx_errors": "0",
 		"nic_temp_c": "46.0", "nic_drivers": "mlx5_core",
-		"nic_firmware_versions": "mlx5_0=28.39.1002",
+		"rdma_hw_counters": "np_cnp_sent=30",
 	}
 	for k, v := range want {
 		if got, ok := out.get(k); !ok || got != v {

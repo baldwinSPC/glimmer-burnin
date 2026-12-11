@@ -92,21 +92,35 @@ prefix on every line of every record, corrected ones included (#538).
 `observationWindowS`, `elapsedS`, `nodeReady`, and the probe statuses
 `nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `pcieReplaySource`.
 
-### NIC and DPU health from the host (sysfs only)
+### NIC and DPU health from the host
 
-`nicRxErrors`, `nicTxErrors`, `nicRxCrcErrors` and `nicRxMissedErrors` are
-window deltas of the kernel's generic netdev counters
-(`/sys/class/net/<if>/statistics/`), so they cover mlx5, ionic and any other
-driver alike. `nicTempC` is the hottest `temp*_input` under
-`/sys/class/net/<if>/device/hwmon/`; `nicDrivers` and `nicFirmwareVersions`
-(`/sys/class/infiniband/<dev>/fw_ver`) are labels. Anything unreadable is
-omitted, never zeroed; a card whose driver registers no hwmon device has no
-`nicTempC`.
+All read with the standard library only; anything unreadable is omitted, never
+zeroed.
 
-Not read, because there is no sysfs form: devlink health reporters and dev
-info (generic netlink), FEC counters and module DOM (ethtool), ionic RDMA
-counters (names come from device firmware), and BlueField DPU mode or Arm-side
-firmware (visible only from the DPU or vendor tooling).
+- `nicRxErrors`, `nicTxErrors`, `nicRxCrcErrors`, `nicRxMissedErrors`: window
+  deltas of the kernel's generic netdev counters
+  (`/sys/class/net/<if>/statistics/`), so mlx5, ionic and any other driver.
+- `nicTempC`: hottest `temp*_input` under `/sys/class/net/<if>/device/hwmon/`;
+  absent when the driver or firmware registers no hwmon device. `nicDrivers` is
+  a label.
+- `devlinkReportersUnhealthy`, `devlinkHealthErrors` (window delta),
+  `devlinkHealthRecoveries`, `devlinkReporters`, `devlinkUnhealthyReporters`,
+  `devlinkStatus`: devlink health reporters over generic netlink
+  (`DEVLINK_CMD_HEALTH_REPORTER_GET` dump). `devlinkStatus` is `ok`,
+  `unsupported` (refused, no devlink, or another network namespace: use
+  `hostNetwork`) or `error`; when it is not `ok` the rest are omitted.
+- RDMA `hw_counters`: the mlx5 error counters confirmed in
+  `drivers/infiniband/hw/mlx5/counters.c` (`req_cqe_error`, `resp_cqe_error`,
+  the remote-access, invalid-request, length, retry-exceeded and
+  `implied_nak_seq_err` ones) are gateable `roce_*` deltas. Every OTHER file in
+  any `hw_counters` directory, including ionic's whose names the device
+  firmware supplies, is reported as the evidence label `rdmaHwCounters`
+  (`name=delta` for those that moved), never gated.
+
+Not here: firmware inventory (#834), FEC counters and module DOM (#833), PCIe
+link width and port speed (#826). BlueField Arm-side OS, firmware and health
+are out of scope: they are visible only from the DPU's own cores or through
+vendor tooling, not from a host-side runner.
 
 Evidence metrics are real measurements and are all thresholdable — a stricter
 profile can and probably should gate on some of them (see below). They are not

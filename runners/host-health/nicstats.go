@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,25 +11,23 @@ import (
 
 // ---------------------------------------------------------------------------
 // driver-independent NIC health: netdev error counters, NIC temperature,
-// firmware version, driver name
+// driver name, RDMA hw_counters
 // ---------------------------------------------------------------------------
 //
-// What this reads, and why only this. Everything here is a plain sysfs file the
-// kernel documents, so it works for a ConnectX, a BlueField function seen from
-// the host, and a Pensando ionic port alike, with no vendor tool and no
-// dependency.
+// What this reads. Plain sysfs files the kernel documents, so it works for a
+// ConnectX, a BlueField function seen from the host, and a Pensando ionic port
+// alike, with no vendor tool. devlink health reporters are in devlink.go.
 //
 // What it deliberately does NOT read, and why:
 //
-//   - devlink health reporters and `devlink dev info`: generic netlink only,
-//     there is no sysfs form. Left for a follow-up that carries a netlink client.
-//   - FEC corrected/uncorrectable counters, per-lane BER, module DOM
-//     (temperature, TX/RX power): ethtool -S / ethtool netlink only.
-//   - ionic RDMA hw_counters: their NAMES are supplied by the device firmware
-//     at runtime (drivers/infiniband/hw/ionic), so a fixed table would be a
-//     guess. mlx5's are already in fabricCounters.
-//   - BlueField DPU mode and the Arm-side firmware: only visible from the
-//     DPU's own Arm cores or through vendor tooling.
+//   - Firmware inventory (/sys/class/infiniband/*/fw_ver and the like) is owned
+//     by the firmware inventory work in #834; it is not duplicated here.
+//   - FEC corrected/uncorrectable counters and module DOM are ethtool-only and
+//     are being added by #833.
+//   - devlink dev info: the version strings are firmware inventory, #834's.
+//   - BlueField DPU mode and the Arm-side OS, firmware and health: visible only
+//     from the DPU's own Arm cores or through vendor tooling, so out of scope
+//     for a host-side runner.
 //
 // The netdev counters are the kernel's generic rtnl_link_stats64 set, documented
 // in Documentation/ABI/testing/sysfs-class-net-statistics, and every driver
@@ -54,8 +53,11 @@ type nicHealthSample struct {
 	counters map[string]int64
 	ok       map[string]bool
 
-	drivers  map[string]bool
-	fw       map[string]string // infiniband device -> fw_ver
+	drivers map[string]bool
+	// rdma is every hw_counters file NOT already handled by fabricCounters,
+	// summed by name across devices and ports. Names are whatever the driver
+	// (or, for ionic, the device firmware) publishes, so they are evidence.
+	rdma     map[string]int64
 	tempC    float64
 	tempSeen bool
 }
@@ -65,7 +67,7 @@ type nicHealthSample struct {
 func probeNICHealth(sysfsRoot string) nicHealthSample {
 	s := nicHealthSample{
 		counters: map[string]int64{}, ok: map[string]bool{},
-		drivers: map[string]bool{}, fw: map[string]string{},
+		drivers: map[string]bool{}, rdma: map[string]int64{},
 	}
 	for _, c := range netErrCounters {
 		s.ok[c.key] = true
@@ -94,8 +96,11 @@ func probeNICHealth(sysfsRoot string) nicHealthSample {
 	}
 	ibDevs, _ := os.ReadDir(filepath.Join(sysfsRoot, "class", "infiniband"))
 	for _, d := range ibDevs {
-		if v, ok := readSysfsString(filepath.Join(sysfsRoot, "class", "infiniband", d.Name(), "fw_ver")); ok && v != "" {
-			s.fw[d.Name()] = v
+		devdir := filepath.Join(sysfsRoot, "class", "infiniband", d.Name())
+		s.readRDMAHwCounters(filepath.Join(devdir, "hw_counters"))
+		ports, _ := os.ReadDir(filepath.Join(devdir, "ports"))
+		for _, p := range ports {
+			s.readRDMAHwCounters(filepath.Join(devdir, "ports", p.Name(), "hw_counters"))
 		}
 	}
 	return s
@@ -123,29 +128,78 @@ func (s *nicHealthSample) readHwmonTemp(devdir string) {
 	}
 }
 
+// readRDMAHwCounters folds every numeric file of one hw_counters directory into
+// the sample. The directory may sit under the device, the port, or both
+// (Documentation/ABI/stable/sysfs-class-infiniband). `lifespan` is the refresh
+// interval control, not a counter. Counters fabricCounters already reads are
+// skipped so nothing is reported twice.
+func (s *nicHealthSample) readRDMAHwCounters(dir string) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		name := f.Name()
+		if name == "lifespan" || fabricHwCounterFiles[name] {
+			continue
+		}
+		if n, ok := readSysfsInt(filepath.Join(dir, name)); ok {
+			s.rdma[name] += n
+		}
+	}
+}
+
+// maxRDMAEvidence bounds the label; firmware-defined sets can run to hundreds.
+const maxRDMAEvidence = 48
+
+// emitRDMAHwCounters reports, as ONE evidence label, every non-allow-listed
+// counter that moved during the window. A per-counter metric would need a
+// registered name per counter, and gating on a name a driver may rename or drop
+// is exactly what the allow-list (fabricCounters) exists to avoid.
+func emitRDMAHwCounters(out *emitter, before, after nicHealthSample) {
+	if len(after.rdma) == 0 {
+		return
+	}
+	var moved []string
+	for name, a := range after.rdma {
+		if b, ok := before.rdma[name]; ok {
+			if d, _ := delta(b, a, true, true); d > 0 {
+				moved = append(moved, fmt.Sprintf("%s=%d", sanitizeLabel(name), d))
+			}
+		}
+	}
+	sort.Strings(moved)
+	if len(moved) > maxRDMAEvidence {
+		moved = append(moved[:maxRDMAEvidence], "truncated")
+	}
+	if len(moved) == 0 {
+		out.set("rdma_hw_counters", "none")
+		return
+	}
+	out.set("rdma_hw_counters", strings.Join(moved, ","))
+}
+
+// sanitizeLabel keeps a firmware-supplied counter name from breaking the
+// one-line key=value output.
+func sanitizeLabel(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r <= ' ' || r == ',' || r == '=' || r > '~' {
+			return '_'
+		}
+		return r
+	}, s)
+}
+
 func emitNICHealth(out *emitter, before, after nicHealthSample) {
-	if after.ifaces == 0 && len(after.fw) == 0 {
+	emitRDMAHwCounters(out, before, after)
+	if after.ifaces == 0 {
 		return // nothing visible; nic_status already says so
 	}
 	if len(after.drivers) > 0 {
 		out.set("nic_drivers", joinSorted(after.drivers))
 	}
-	if len(after.fw) > 0 {
-		devs := make([]string, 0, len(after.fw))
-		for d := range after.fw {
-			devs = append(devs, d)
-		}
-		sort.Strings(devs)
-		for i, d := range devs {
-			devs[i] = d + "=" + after.fw[d]
-		}
-		out.set("nic_firmware_versions", strings.Join(devs, ","))
-	}
 	if after.tempSeen {
 		out.set("nic_temp_c", strconv.FormatFloat(after.tempC, 'f', 1, 64))
-	}
-	if after.ifaces == 0 {
-		return
 	}
 	for _, c := range netErrCounters {
 		if !after.ok[c.key] {

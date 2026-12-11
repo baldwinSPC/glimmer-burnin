@@ -1001,10 +1001,47 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	"nicFirmwareVersions": {
-		Name: "nicFirmwareVersions", Unit: UnitNone,
-		Description:  "comma-separated device=version pairs from /sys/class/infiniband/<dev>/fw_ver. A list of labels, not a number: compare it against the version you accepted, outside the threshold engine",
+	"rdmaHwCounters": {
+		Name: "rdmaHwCounters", Unit: UnitNone,
+		Description:  "every RDMA hw_counters file NOT in the gated allow-list that moved during the window, as name=delta pairs (\"none\" when nothing moved). A LABEL: names are whatever the driver or, for ionic, the device firmware publishes, so none is safe to gate. Promote one to its own metric once it is confirmed in upstream driver source",
 		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"devlinkStatus": {
+		Name: "devlinkStatus", Unit: UnitNone,
+		Description:  "whether the node's devlink health reporters could be read: ok|unsupported|error. unsupported is a kernel, namespace or permission refusal and is why every devlink metric is OMITTED there, so a gate on one fails closed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"devlinkReporters": {
+		Name: "devlinkReporters", Unit: UnitNone,
+		Description:  "how many devlink health reporters the kernel listed (a count, not a verdict)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"devlinkReportersUnhealthy": {
+		Name: "devlinkReportersUnhealthy", Unit: UnitNone,
+		Description:  "how many devlink health reporters were in the ERROR state when the window ended. Omitted when no reporter was listed, so a node with nothing to read does not certify itself with a zero",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"devlinkUnhealthyReporters": {
+		Name: "devlinkUnhealthyReporters", Unit: UnitNone,
+		Description:  "comma-separated bus/device/reporter names in the ERROR state. A list of labels; gate on devlinkReportersUnhealthy",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"devlinkHealthErrors": {
+		Name: "devlinkHealthErrors", Unit: UnitNone,
+		Description:  "errors recorded by devlink health reporters during the window (summed error-count deltas). Omitted when the set of reporters changed mid-window, since the two sums would not be comparable",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"devlinkHealthRecoveries": {
+		Name: "devlinkHealthRecoveries", Unit: UnitNone,
+		Description:  "recoveries devlink health reporters performed during the window. Evidence: a recovery follows an error already counted by devlinkHealthErrors",
+		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"soakIterations": {
