@@ -60,6 +60,9 @@ type Execution struct {
 	// exiting. Kept distinct because a killed runner reported no verdict, and
 	// the engine must not read the kill signal's exit code as one.
 	TimedOut bool
+	// HeartbeatLost says the container was stopped because its heartbeat stood
+	// still (see heartbeatWatch); Stderr then leads with the cause.
+	HeartbeatLost bool
 }
 
 // CLIRuntime drives docker, podman or nerdctl through os/exec.
@@ -221,11 +224,22 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 		defer cancel()
 	}
 
+	// The heartbeat watchdog cancels its own child of the deadline context, so
+	// the stop below handles a hang exactly as it handles a deadline kill.
+	var hb *heartbeatWatch
+	if spec.HeartbeatTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		hb = newHeartbeatWatch(spec.HeartbeatTimeout, spec.Kind, time.Now)
+		defer hb.start(cancel)()
+	}
+
 	name := containerName()
 	args := r.args(spec, name)
 	cmd := exec.CommandContext(ctx, r.Binary, args...)
 
-	stdout := &liveBuffer{notify: onOutput}
+	stdout := &liveBuffer{notify: onOutput, observe: hb.observe}
 	var stderr bytes.Buffer
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
@@ -253,6 +267,17 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 	switch {
 	case err == nil:
 		out.ExitCode = 0
+
+	case hb.lost() != "" && ctx.Err() != nil:
+		// Stopped by the heartbeat watchdog. Like a deadline kill, the exit
+		// code is the signal's and is replaced with one no runner can produce.
+		out.HeartbeatLost = true
+		out.ExitCode = -1
+		msg := hb.lost()
+		if !stopConfirmed {
+			msg += " [" + stopped + "]"
+		}
+		out.Stderr = strings.TrimSpace(msg + "\n" + out.Stderr)
 
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		// Killed at its deadline. The exit code here is the signal, not a
@@ -294,9 +319,14 @@ type liveBuffer struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
 	notify func(string)
+	// observe, when set, sees each fragment as written (the heartbeat watch).
+	observe func([]byte)
 }
 
 func (b *liveBuffer) Write(p []byte) (int, error) {
+	if b.observe != nil {
+		b.observe(p)
+	}
 	b.mu.Lock()
 	n, err := b.buf.Write(p)
 	var snapshot string

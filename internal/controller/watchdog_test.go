@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
@@ -235,10 +236,10 @@ func TestHeartbeatTimeout(t *testing.T) {
 		set  *int32
 		want time.Duration
 	}{
-		{nil, defaultHeartbeatTimeout},
+		{nil, burninplan.DefaultHeartbeatTimeout},
 		{int32p(0), 0},
 		{int32p(-5), 0},
-		{int32p(10), minHeartbeatTimeout}, // rounded up, never down
+		{int32p(10), burninplan.MinHeartbeatTimeout}, // rounded up, never down
 		{int32p(120), 2 * time.Minute},
 	}
 	for _, c := range cases {
@@ -434,5 +435,72 @@ func TestContinuity_IsNilForAnUnsegmentedTest(t *testing.T) {
 	recordContinuity(res, &burninv1alpha1.TestAttempt{StartedAt: &start}, metav1.NewTime(start.Add(time.Hour)))
 	if res.Continuity != nil {
 		t.Errorf("an unsegmented result grew a continuity block: %+v", res.Continuity)
+	}
+}
+
+// At Group scope the heartbeat is the root's, and a hang takes every rank down:
+// a collective is one unit.
+func TestWatchdog_AGroupRootThatStopsTakesDownEveryRank(t *testing.T) {
+	nodes := []string{"spark-a", "spark-b", "spark-c"}
+	h := newHarness(t,
+		gb10Node(nodes[0]), gb10Node(nodes[1]), gb10Node(nodes[2]),
+		groupTest("nccl-group"),
+		profile("acceptance", nil, false, testRef("nccl-group")),
+		groupRun("run1", "acceptance", nodes...),
+	)
+	h.startGroup("run1", len(nodes))
+	root := h.rankPod("run1", groupRootRank)
+	h.logs[root.Name] = "heartbeat_seq=1\n"
+	h.advance(4 * time.Minute) // the next read is due; it arms the watchdog
+	h.reconcile("run1")
+
+	h.advance(16 * time.Minute)
+	h.reconcile("run1")
+
+	res := soakResult(t, h.run("run1"))
+	if res.Phase != burninv1alpha1.RunError || !strings.HasPrefix(res.Message, "HeartbeatLost:") {
+		t.Fatalf("phase = %q, message %q — want a HeartbeatLost Error", res.Phase, res.Message)
+	}
+	if live := h.livePods("run1"); len(live) != 0 {
+		t.Errorf("%d rank(s) of a hung collective were left running", len(live))
+	}
+}
+
+// The gap is gateable: a profile that refuses a soak with a half-hour hole in
+// it gets a Fail, through the same end-of-soak gate as any measurement.
+func TestContinuity_TheGapIsAGateableMetric(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		soakTest("soak", 1800, 900,
+			burninv1alpha1.Threshold{Metric: "maxLoadGapS", Comparison: burninv1alpha1.LTE, Value: "600"},
+			burninv1alpha1.Threshold{Metric: "loadDutyPct", Comparison: burninv1alpha1.GTE, Value: "10"}),
+		profile("acceptance", nil, false, testRef("soak")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	burn := func(attempt int) {
+		pod := h.awaitSegmentPod("run1", attempt)
+		h.startPod(pod)
+		h.reconcile("run1")
+		h.advance(15 * time.Minute)
+		h.finishPod(pod, 0, cleanSegment(), "Completed")
+		h.reconcile("run1")
+	}
+	burn(1)
+	h.advance(30 * time.Minute)
+	burn(2)
+	h.reconcileUntilSettled("run1")
+
+	res := singleResult(t, h)
+	if res.Phase != burninv1alpha1.RunFailed {
+		t.Fatalf("phase = %q, want Failed on maxLoadGapS 1800 > 600: %s", res.Phase, res.Message)
+	}
+	if got := res.Metrics["maxLoadGapS"]; got != "1800" {
+		t.Errorf("published maxLoadGapS = %q, want 1800", got)
+	}
+	if got := res.Metrics["loadDutyPct"]; got != "50.0" {
+		t.Errorf("published loadDutyPct = %q, want 50.0", got)
+	}
+	if len(res.Violations) != 1 || res.Violations[0].Metric != "maxLoadGapS" {
+		t.Errorf("violations = %+v, want the gap alone", res.Violations)
 	}
 }

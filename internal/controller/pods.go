@@ -283,14 +283,36 @@ func truncate(s string, n int) string {
 // toleration: a node tainted NotReady, or under an administrator's own taint,
 // is still a node the runner should stay off unless the target's own
 // tolerations say otherwise.
+//
+// The two NoExecute tolerations below do not change that — the not-ready and
+// unreachable NoSchedule taints still keep a pod OFF such a node. They only
+// stop the taint manager EVICTING a running runner five minutes into a
+// NotReady (the default tolerationSeconds every pod otherwise gets): the pod
+// stays bound, and this operator decides what the loss means — a node that
+// reported itself NotReady under load is a Fail (NodeLostUnderLoad), one the
+// control plane lost contact with is an interruption (NodeUnreachable), and a
+// runner that stopped answering is HeartbeatLost. An eviction would have
+// erased the distinction and re-created the pod as if nothing had happened.
 func runnerTolerations(fromTarget []corev1.Toleration) []corev1.Toleration {
-	out := make([]corev1.Toleration, 0, len(fromTarget)+1)
+	out := make([]corev1.Toleration, 0, len(fromTarget)+3)
 	out = append(out, fromTarget...)
-	return append(out, corev1.Toleration{
-		Key:      corev1.TaintNodeUnschedulable,
-		Operator: corev1.TolerationOpExists,
-		Effect:   corev1.TaintEffectNoSchedule,
-	})
+	return append(out,
+		corev1.Toleration{
+			Key:      corev1.TaintNodeUnschedulable,
+			Operator: corev1.TolerationOpExists,
+			Effect:   corev1.TaintEffectNoSchedule,
+		},
+		corev1.Toleration{
+			Key:      corev1.TaintNodeNotReady,
+			Operator: corev1.TolerationOpExists,
+			Effect:   corev1.TaintEffectNoExecute,
+		},
+		corev1.Toleration{
+			Key:      corev1.TaintNodeUnreachable,
+			Operator: corev1.TolerationOpExists,
+			Effect:   corev1.TaintEffectNoExecute,
+		},
+	)
 }
 
 // hostPathVolumes turns a runner's declared host mounts into the pod-level

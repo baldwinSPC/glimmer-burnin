@@ -86,7 +86,6 @@ tuning knobs:
 | `FABRIC_SOAK_WINDOW_SECONDS` | 20 | one iteration's traffic |
 | `FABRIC_SOAK_SYSFS` | `/sys` | where the host's sysfs is mounted |
 | `BURNIN_HEALTH_PORT` | 18510 | this runner's own control/readiness listener — see "Port selection" below |
-| `BURNIN_HEARTBEAT_SECONDS` | 60 | how often the client prints `heartbeatSeq`, from inside its window loop, for the operator's heartbeat watchdog (see docs/soaks.md) |
 | `FABRIC_SOAK_DEBUG_NEVER_EXIT` | *(unset)* | **test/debug only** — the server blocks forever instead of exiting once its normal loop finishes. See "Debug: reproducing the condemned-while-live path" below. **Never set this on a real fleet.** |
 
 A window must be shorter than the soak, and the runner refuses otherwise: a soak

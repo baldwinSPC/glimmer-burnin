@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -52,14 +53,6 @@ import (
 // budget on a hang is the honest outcome, and a genuine hardware fault will
 // still be there for the next attempt to measure.
 
-// defaultHeartbeatTimeout is the watchdog's bound when the test does not set
-// one. Sixty CUDA progress snapshots, fifteen Go-runner heartbeats.
-const defaultHeartbeatTimeout = 15 * time.Minute
-
-// minHeartbeatTimeout is the floor the CRD validates against, enforced here as
-// well because the reconciler must not assume admission has run.
-const minHeartbeatTimeout = 60 * time.Second
-
 // heartbeatReadsPerTimeout is how many times per bound the watchdog reads a
 // running pod's log. Enough that a stall is noticed within a fifth of the
 // bound of crossing it; few enough that a week-long soak costs a log read
@@ -71,39 +64,13 @@ const heartbeatReadsPerTimeout = 5
 // to a pod that is gone.
 const heartbeatForget = 24 * time.Hour
 
-// heartbeatKeys are the progress counters, by their CANONICAL names (the
-// parser camel-cases heartbeat_seq and snapshot_seq to these).
-var heartbeatKeys = []string{"heartbeatSeq", "snapshotSeq"}
-
-// heartbeatTimeout resolves the watchdog bound for a test; 0 means off.
+// heartbeatTimeout and heartbeatOf are pkg/plan's, so `burnin run` judges a
+// hang by the same bound and the same counters.
 func heartbeatTimeout(spec *burninv1alpha1.BurnInTestSpec) time.Duration {
-	if spec.HeartbeatTimeoutSeconds == nil {
-		return defaultHeartbeatTimeout
-	}
-	v := *spec.HeartbeatTimeoutSeconds
-	if v <= 0 {
-		return 0
-	}
-	d := time.Duration(v) * time.Second
-	if d < minHeartbeatTimeout {
-		// Rounded UP, never down: a bound shorter than a runner's own heartbeat
-		// interval fires on a healthy execution.
-		return minHeartbeatTimeout
-	}
-	return d
+	return burninplan.HeartbeatTimeout(spec)
 }
 
-// heartbeatOf is the progress reading in a parsed log, and whether it has one.
-// Both counters go into one string, so either one moving reads as progress.
-func heartbeatOf(metrics map[string]string) (string, bool) {
-	var parts []string
-	for _, k := range heartbeatKeys {
-		if v, ok := metrics[k]; ok {
-			parts = append(parts, k+"="+v)
-		}
-	}
-	return strings.Join(parts, " "), len(parts) > 0
-}
+func heartbeatOf(metrics map[string]string) (string, bool) { return burninplan.HeartbeatOf(metrics) }
 
 // heartbeatWatch is the watchdog's memory: per pod, the last heartbeat it saw
 // and when that value first appeared. The zero value is ready to use.
@@ -197,6 +164,22 @@ func (r *BurnInRunReconciler) heartbeatStalled(ctx context.Context, t plannedTes
 		heartbeatLostCause, st.value, how, stood.Round(time.Second), timeout)
 }
 
+// liveVerdict is what the operator concludes about an execution that is still
+// running: its node was lost under load (nodeLostUnderLoad), or its runner
+// stopped heartbeating (heartbeatStalled). The node is asked first, because a
+// lost node also stops the heartbeat and the node is the more specific answer.
+// `watched` is the pod whose log carries the heartbeat and whose start opens
+// the load window.
+func (r *BurnInRunReconciler) liveVerdict(ctx context.Context, t plannedTest, nodes []string, watched *corev1.Pod) (runner.Result, bool) {
+	if res, lost := r.nodeLostUnderLoad(ctx, nodes, loadStart(watched)); lost {
+		return res, true
+	}
+	if hung, msg := r.heartbeatStalled(ctx, t, watched); hung {
+		return runner.Result{Verdict: runner.VerdictError, Message: msg}, true
+	}
+	return runner.Result{}, false
+}
+
 // forgetStale drops entries for pods not observed in a day. Called with mu held.
 func (w *heartbeatWatch) forgetStale(now time.Time) {
 	for k, st := range w.pods {
@@ -215,10 +198,10 @@ func (w *heartbeatWatch) forgetStale(now time.Time) {
 // PodInterrupted are the pod-lifecycle ones, HeartbeatLost is the watchdog's).
 
 // heartbeatLostCause leads the watchdog's Error message.
-const heartbeatLostCause = "HeartbeatLost"
+const heartbeatLostCause = burninplan.HeartbeatLostCause
 
 // interruptionCauses are the message tokens that mark an interruption.
-var interruptionCauses = []string{heartbeatLostCause, "PodVanished", "PodInterrupted"}
+var interruptionCauses = []string{heartbeatLostCause, nodeUnreachableCause, "PodVanished", "PodInterrupted"}
 
 // interruptionCause is the cause token an Error message leads with, or "" for
 // an Error that is not an interruption.
@@ -281,11 +264,38 @@ func recordContinuity(res *burninv1alpha1.TestResult, a *burninv1alpha1.TestAtte
 	}
 	c.LoadSeconds += secondsBetween(a.StartedAt.Time, ended.Time)
 	c.LastLoadEndedAt = &ended
-	if res.StartedAt != nil {
-		if wall := ended.Sub(res.StartedAt.Time).Seconds(); wall > 0 {
+	soakStart := res.StartedAt
+	if c.SoakStartedAt != nil {
+		soakStart = c.SoakStartedAt
+	}
+	if soakStart != nil {
+		if wall := ended.Sub(soakStart.Time).Seconds(); wall > 0 {
 			pct := math.Min(100, 100*float64(c.LoadSeconds)/wall)
 			c.LoadDutyPct = strconv.FormatFloat(pct, 'f', 1, 64)
 		}
+	}
+}
+
+// Continuity metric names: the gateable figures this file publishes into a
+// soak's aggregate (registered in pkg/contract).
+const (
+	metricMaxLoadGap = "maxLoadGapS"
+	metricLoadDuty   = "loadDutyPct"
+)
+
+// publishContinuity writes the continuity figures into the soak's aggregate,
+// so a threshold can gate on them like any measurement — `maxLoadGapS <= 600`
+// refuses a soak that passed with a ten-minute hole in it. Called after every
+// clean segment's fold, so the aggregate the final gate reads is current.
+// They are the OPERATOR's record of the soak, not the runner's: nothing a
+// runner prints is folded into them.
+func publishContinuity(res *burninv1alpha1.TestResult) {
+	if res.SegmentsRequired <= 0 || res.Continuity == nil || res.AggregatedMetrics == nil {
+		return
+	}
+	res.AggregatedMetrics[metricMaxLoadGap] = strconv.FormatInt(res.Continuity.MaxLoadGapSeconds, 10)
+	if res.Continuity.LoadDutyPct != "" {
+		res.AggregatedMetrics[metricLoadDuty] = res.Continuity.LoadDutyPct
 	}
 }
 

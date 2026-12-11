@@ -28,7 +28,7 @@ const runnerlibSrc = "../hack/runnerlib/runnerlib.go.src"
 
 // stampedHelpers are the declarations the stamp owns. A runner declaring one
 // locally is divergence returning, whatever the body says.
-var stampedHelpers = []string{"logf", "metric", "envInt", "envOr", "sanitize", "newHeartbeat"}
+var stampedHelpers = []string{"logf", "metric", "envInt", "envOr", "sanitize"}
 
 func TestEveryGoRunnerCarriesAnIdenticalRunnerlibStamp(t *testing.T) {
 	src, err := os.ReadFile(runnerlibSrc)

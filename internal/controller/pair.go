@@ -229,6 +229,9 @@ func (r *BurnInRunReconciler) startPair(
 	if !launch {
 		return advancePending, none, nil
 	}
+	if paused, changed := r.pauseSegment(ctx, run, resultFor(run, t.Name, nodes[0]), nodes); paused {
+		return advancePending, advanceEffect{dirty: changed}, nil
+	}
 
 	need := 0
 	if !busy[serverNode] {
@@ -240,6 +243,9 @@ func (r *BurnInRunReconciler) startPair(
 	if len(busy)+need > capNodes {
 		return advancePending, none, nil
 	}
+
+	// Admitted: a soak resumed from an earlier run opens its result now.
+	r.resumeSoak(ctx, run, t, nodes)
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {
@@ -411,9 +417,8 @@ func (r *BurnInRunReconciler) harvestPair(
 		}
 		if podStarted(clientPod) {
 			// The client prints the pair's heartbeat, as it prints its numbers.
-			if hung, msg := r.heartbeatStalled(ctx, t, clientPod); hung {
-				r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,
-					runner.Result{Verdict: runner.VerdictError, Message: msg})
+			if verdict, ended := r.liveVerdict(ctx, t, nodes, clientPod); ended {
+				r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, verdict)
 				return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{serverPod, clientPod}}, nil
 			}
 		}

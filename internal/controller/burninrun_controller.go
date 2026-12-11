@@ -936,6 +936,9 @@ func (r *BurnInRunReconciler) advance(
 		if !launch {
 			return advancePending, none, nil
 		}
+		if paused, changed := r.pauseSegment(ctx, run, res, nodes); paused {
+			return advancePending, advanceEffect{dirty: changed}, nil
+		}
 		// The facility interlock. This is the single place a run can add load
 		// to the room, and the cap is enforced here rather than by slicing the
 		// target list up front so that it is honoured across tests, across
@@ -944,6 +947,8 @@ func (r *BurnInRunReconciler) advance(
 		if !busy[node] && len(busy) >= capNodes {
 			return advancePending, none, nil
 		}
+		// Admitted: a soak resumed from an earlier run opens its result now.
+		r.resumeSoak(ctx, run, t, nodes)
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
 		if buildErr != nil {
 			// Unbuildable pod (no image for the kind): machinery error, and
@@ -994,12 +999,11 @@ func (r *BurnInRunReconciler) advance(
 			// result is opened and StartedAt stays unset.
 			return advanceRunning, none, nil
 		}
-		if hung, msg := r.heartbeatStalled(ctx, t, &pod); hung {
+		if verdict, ended := r.liveVerdict(ctx, t, nodes, &pod); ended {
 			// Recorded now, destroyed by step once the record is durable —
-			// the overdue rule, for a pod that stopped making progress.
+			// the overdue rule, for a node lost or a runner hung under load.
 			stalled := pod
-			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod,
-				runner.Result{Verdict: runner.VerdictError, Message: msg})
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, verdict)
 			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{&stalled}}, nil
 		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, &pod)
@@ -1308,6 +1312,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	case burninv1alpha1.RunPassed:
 		if res.SegmentsRequired > 0 {
 			foldSegment(res, parsed)
+			publishContinuity(res)
 			if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
 				if final == burninv1alpha1.RunPassed {
 					// The one repeat a segmented test owes is the soak itself.
