@@ -86,6 +86,33 @@ metrics:
 health:
   port: 8081
 
+# Fleet scale. Each can be turned off.
+scale:
+  # BurnInRuns reconciled at once. One run is never reconciled twice at once,
+  # and two runs that want the same node are kept apart by admission and the
+  # cordon stamp, so raising this only stops unrelated runs queueing.
+  maxConcurrentReconciles: 1
+  # Cache only the Pods and Services the operator created, and read ConfigMaps
+  # directly, instead of caching every one in the cluster.
+  cacheOwnedOnly: true
+  # Admit a run from a cache index of which runs hold which nodes, re-reading
+  # only those runs from the apiserver, instead of listing every BurnInRun
+  # uncached. false restores the uncached list.
+  admissionIndex: true
+
+# Garbage collection during a run.
+gc:
+  # Delete a Pair or Group attempt's rendezvous Service once its result is
+  # recorded, and its pods too when it passed and its logs were read. Failing
+  # attempts keep their pods for the post-mortem until the run's TTL. false
+  # keeps every Service and pod until the run is collected.
+  reapRendezvous: true
+  # ttlSecondsAfterFinished for runs a BurnInSchedule creates when its
+  # runTemplate sets none, as a Go duration. "0s" sets none, and the
+  # schedule's history limits are then what removes old runs. A template's own
+  # value, including an explicit 0, always wins.
+  scheduleRunTTL: "168h"
+
 # Extra args appended to the manager. --cluster-name is the common one: it names
 # the fleet in every delivered envelope, so a consumer aggregating several
 # clusters can tell them apart.

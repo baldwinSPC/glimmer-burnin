@@ -211,13 +211,17 @@ func (r *BurnInRunReconciler) advancePair(
 		kept := passedAttempts(resultFor(run, t.Name, serverNode))
 		state, effect, err := r.harvestPair(ctx, run, p, t, nodes, attempt, serverPod, clientPod)
 		if err == nil && state == advanceHarvested {
-			// Issue #765, both ends of every dropped segment.
-			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, serverNode), func(a int32) []string {
+			podsOf := func(a int32) []string {
 				return []string{
 					podNameForRole(run, index, serverNode, a, pairRoleServer),
 					podNameForRole(run, index, clientNode, a, pairRoleClient),
 				}
-			})
+			}
+			// Issue #765, both ends of every dropped segment.
+			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, serverNode), podsOf)
+			// Issue #645, when enabled: this attempt's Service, and its pods
+			// if it passed.
+			effect = r.reapRendezvous(run, index, attempt, t.Name, serverNode, effect, podsOf)
 		}
 		return state, effect, err
 	}
@@ -490,6 +494,7 @@ func (r *BurnInRunReconciler) harvestPair(
 
 	combined := combinePair(server, client, logErr, &t.Spec)
 	r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, combined)
+	logsRead := logErr == nil
 	// BOTH ends. A pair is one verdict about a link, but the two pods are two
 	// separate stdouts, and evidence from the server end is exactly what
 	// explains a client-side "connection refused".
@@ -497,7 +502,7 @@ func (r *BurnInRunReconciler) harvestPair(
 	if server.result != nil {
 		r.harvestArtifacts(ctx, run, t.Name, nodes, serverPod.Name, server.result.Artifacts)
 	}
-	return advanceHarvested, advanceEffect{dirty: true, kill: condemned}, nil
+	return advanceHarvested, advanceEffect{dirty: true, kill: condemned, logsRead: logsRead}, nil
 }
 
 // pairPod fetches one endpoint's pod. A missing pod is (nil, nil): not existing

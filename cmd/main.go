@@ -9,12 +9,16 @@ import (
 	"flag"
 	"io"
 	"os"
+	"time"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/selection"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -43,6 +47,11 @@ func init() {
 // that both believe they are the leader.
 const leaderElectionID = "burnin.glimmer.ai"
 
+// defaultScheduleRunTTL is how long a schedule-created run is kept after it
+// finishes when its template says nothing: a week, long enough to cover a
+// weekly schedule's previous run and the post-mortem of a failing one.
+const defaultScheduleRunTTL = 7 * 24 * time.Hour
+
 // managerOptions builds the manager's configuration.
 //
 // It is a function rather than an inline literal so it can be tested. Each of
@@ -59,16 +68,49 @@ const leaderElectionID = "burnin.glimmer.ai"
 //     everything else in this operator that needs a namespace refuses to guess
 //     (see the NodeFingerprint wiring below). An empty value keeps the old
 //     inference, so nothing regresses for a pod that does not project it.
-func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, podNamespace string) ctrl.Options {
+//
+// With ownedOnly (--cache-owned-only, on by default) the cache holds only what
+// the operator reconciles over (issue #636). Without it, the first Pod,
+// Service or ConfigMap read starts an informer over every one of them in the
+// cluster, and on a busy fleet that is most of a 512 Mi limit spent on other
+// people's workloads:
+//
+//   - Pods and Services are cached only when they carry OwnedObjectLabel, which
+//     every pod and rendezvous Service this operator creates has always
+//     carried. Nothing here reads a pod or Service it did not create.
+//   - ConfigMaps are not cached at all. They are read twice per artifact
+//     harvest or ConfigMap-sink delivery, and the sink's ConfigMap is named by
+//     the user and carries no label, so a label-scoped cache would answer
+//     NotFound for it. A direct read is both correct and cheap at that rate.
+//   - managedFields are stripped from every cached object; nothing here reads
+//     them, and on a Node they are a large share of the bytes.
+func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, podNamespace string, ownedOnly bool) ctrl.Options {
+	// Secrets are read once per delivery to resolve a sink's bearer token.
+	// Reading them through the cache would lazily start a cluster-wide
+	// Secret informer, which needs list+watch RBAC on every secret — a
+	// needlessly broad grant. Bypass the cache so a plain namespaced get
+	// suffices.
+	uncached := []client.Object{&corev1.Secret{}}
+	var cacheOpts cache.Options
+	if ownedOnly {
+		uncached = append(uncached, &corev1.ConfigMap{})
+		owned := labels.SelectorFromSet(nil)
+		req, err := labels.NewRequirement(controller.OwnedObjectLabel, selection.Exists, nil)
+		if err != nil {
+			panic(err) // a constant label key; unreachable
+		}
+		owned = owned.Add(*req)
+		cacheOpts.ByObject = map[client.Object]cache.ByObject{
+			&corev1.Pod{}:     {Label: owned},
+			&corev1.Service{}: {Label: owned},
+		}
+		cacheOpts.DefaultTransform = cache.TransformStripManagedFields()
+	}
 	return ctrl.Options{
 		Scheme: scheme,
-		// Secrets are read once per delivery to resolve a sink's bearer token.
-		// Reading them through the cache would lazily start a cluster-wide
-		// Secret informer, which needs list+watch RBAC on every secret — a
-		// needlessly broad grant. Bypass the cache so a plain namespaced get
-		// suffices.
+		Cache:  cacheOpts,
 		Client: client.Options{
-			Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}},
+			Cache: &client.CacheOptions{DisableFor: uncached},
 		},
 		Metrics: metricsserver.Options{
 			BindAddress: metricsAddr,
@@ -84,6 +126,9 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName string
 	var enableLeaderElection bool
+	var maxConcurrentReconciles int
+	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
+	var scheduleRunTTL time.Duration
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&clusterName, "cluster-name", "",
@@ -92,6 +137,27 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	// Fleet scale (issue #636) and garbage collection (issue #645). Every one
+	// of these can be turned off; the defaults are the maintained behaviour.
+	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", 1,
+		"How many BurnInRuns are reconciled at once. One run is never reconciled twice at once, and runs "+
+			"that want the same node are kept apart by admission and the cordon stamp, so raising this "+
+			"only stops unrelated runs queueing behind one another.")
+	flag.BoolVar(&cacheOwnedOnly, "cache-owned-only", true,
+		"Cache only the Pods and Services this operator created (by label), and read ConfigMaps directly. "+
+			"Off caches every Pod, Service and ConfigMap in the cluster.")
+	flag.BoolVar(&admissionIndex, "admission-index", true,
+		"Admit a run by asking a cache index which runs hold its target nodes and re-reading only those "+
+			"from the apiserver, instead of listing every BurnInRun in the cluster uncached. "+
+			"Off restores the uncached list.")
+	// Garbage collection (issue #645).
+	flag.BoolVar(&reapRendezvous, "reap-rendezvous", true,
+		"Delete a Pair or Group attempt's rendezvous Service once its result is recorded, and its pods too "+
+			"when it passed and its logs were read. Failing attempts keep their pods until the run's TTL. "+
+			"Off keeps every Service and pod until the run is collected.")
+	flag.DurationVar(&scheduleRunTTL, "schedule-run-ttl", defaultScheduleRunTTL,
+		"ttlSecondsAfterFinished for runs a BurnInSchedule creates when its runTemplate sets none. "+
+			"0 sets none, and the schedule's history limits are then what removes old runs.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -103,10 +169,17 @@ func main() {
 	podNamespace := os.Getenv("POD_NAMESPACE")
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(),
-		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace))
+		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace, cacheOwnedOnly))
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
+	}
+
+	if admissionIndex {
+		if err := controller.SetupIndexes(context.Background(), mgr.GetFieldIndexer()); err != nil {
+			setupLog.Error(err, "unable to register cache indexes")
+			os.Exit(1)
+		}
 	}
 
 	// A plain clientset for pod logs: controller-runtime's client does not
@@ -133,6 +206,10 @@ func main() {
 		// does not itself need a status write.
 		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
 		Evict:    controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
+		// Issues #636 and #645; see the flags above.
+		MaxConcurrentReconciles: maxConcurrentReconciles,
+		AdmissionIndex:          admissionIndex,
+		ReapRendezvous:          reapRendezvous,
 		PodLogs: func(ctx context.Context, namespace, name string) (string, error) {
 			// Keep the TAIL, not the head: runners report progressively and
 			// the parser's contract is last-occurrence-wins, so the settled
@@ -165,8 +242,9 @@ func main() {
 	}
 
 	if err := (&controller.BurnInScheduleReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:        mgr.GetClient(),
+		Scheme:        mgr.GetScheme(),
+		DefaultRunTTL: scheduleRunTTL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "BurnInSchedule")
 		os.Exit(1)

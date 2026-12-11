@@ -215,14 +215,18 @@ func (r *BurnInRunReconciler) advanceGroup(
 		kept := passedAttempts(resultFor(run, t.Name, nodes[groupRootRank]))
 		state, effect, err := r.harvestGroup(ctx, run, p, t, nodes, attempt, pods)
 		if err == nil && state == advanceHarvested {
-			// Issue #765, every rank of every dropped segment.
-			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, nodes[groupRootRank]), func(a int32) []string {
+			podsOf := func(a int32) []string {
 				names := make([]string, len(nodes))
 				for rank, node := range nodes {
 					names[rank] = podNameForRole(run, index, node, a, groupRole(rank))
 				}
 				return names
-			})
+			}
+			// Issue #765, every rank of every dropped segment.
+			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, nodes[groupRootRank]), podsOf)
+			// Issue #645, when enabled: this attempt's Service, and every
+			// rank's pod if it passed.
+			effect = r.reapRendezvous(run, index, attempt, t.Name, nodes[groupRootRank], effect, podsOf)
 		}
 		return state, effect, err
 	}
@@ -486,7 +490,7 @@ func (r *BurnInRunReconciler) harvestGroup(
 			r.harvestArtifacts(ctx, run, t.Name, nodes, m.pod, m.result.Artifacts)
 		}
 	}
-	return advanceHarvested, advanceEffect{dirty: true}, nil
+	return advanceHarvested, advanceEffect{dirty: true, logsRead: harvested.logErr == nil}, nil
 }
 
 // anyOverdue reports whether any rank has outlived its whole window. One rank

@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -73,6 +74,7 @@ type BurnInRunReconciler struct {
 	//	releaseNode's node read      two arms drop the node from status, writing nothing
 	//	releaseCordons' scan         finds nothing, concludes nothing is owed
 	//	the admission scan           decides this run may take hardware another holds
+	//	                             (with AdmissionIndex: the re-read of each candidate)
 	//
 	// Everything else — pods, the run itself, profiles, tests — stays cached,
 	// because a stale answer there costs a wasted pass and is corrected by the
@@ -146,6 +148,30 @@ type BurnInRunReconciler struct {
 	// Zero means whatever statusTarget leaves once the rest of the status is
 	// counted. Tests set it to reach the bounded path with a small run.
 	ResultsBudgetBytes int
+	// MaxConcurrentReconciles is how many runs are reconciled at once. Zero
+	// means one, which is what the controller always did. controller-runtime
+	// never reconciles the same run twice at once, and two runs that want the
+	// same node are kept apart by admission and the cordon stamp rather than
+	// by there being one worker, so raising it only lets unrelated runs stop
+	// queueing behind one another. Issue #636.
+	MaxConcurrentReconciles int
+
+	// AdmissionIndex answers admission from the cache's indexRunHeldNode index
+	// and re-reads only the candidate runs from the apiserver, instead of
+	// listing every run in the cluster uncached. It needs SetupIndexes to have
+	// registered the index with the cache this reconciler's Client reads.
+	// The manager turns it on by default (--admission-index); the zero value
+	// here keeps a hand-built reconciler on the uncached list. See
+	// findConflictIndexed. Issue #636.
+	AdmissionIndex bool
+
+	// ReapRendezvous deletes a Pair or Group attempt's rendezvous Service once
+	// the attempt is recorded durably, and that attempt's pods too when it
+	// passed with its logs read. Failing attempts keep their pods for the
+	// post-mortem until the run's TTL. The manager turns it on by default
+	// (--reap-rendezvous); off keeps every Service and pod until the run is
+	// collected. Issue #645.
+	ReapRendezvous bool
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -269,6 +295,7 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	// Every decision below reads status.results, so it must see the executions
 	// whose detail has moved to BurnInResult records too. See results.go.
 	hydrate(&run, p)
+	ctx = contextWithPlan(ctx, &run, p)
 	if run.Status.Phase == "" || run.Status.Phase == burninv1alpha1.RunPending {
 		// Crash landed between pinning the plan and writing Running status:
 		// finish the transition.
@@ -664,6 +691,9 @@ type passResult struct {
 	// reap are terminated segment pods to delete once status is durable. See
 	// advanceEffect.reap.
 	reap []*corev1.Pod
+	// reapServices are rendezvous Services to delete once status is durable.
+	// See advanceEffect.reapServices.
+	reapServices []*corev1.Service
 	// checkpointEvery is the shortest checkpoint interval among the tests
 	// actually IN FLIGHT this pass, or 0 when none of them checkpoints.
 	//
@@ -722,6 +752,12 @@ type advanceEffect struct {
 	// longer back an attempt kept in status (issue #765). Deleted, like kill,
 	// only once that status is durable.
 	reap []*corev1.Pod
+	// reapServices are rendezvous Services of attempts this pass closed
+	// (issue #645, ReapRendezvous). Deleted, like reap, once status is durable.
+	reapServices []*corev1.Service
+	// logsRead is set by a Pair or Group harvest that read every terminated
+	// member's log; ReapRendezvous deletes a passing attempt's pods only then.
+	logsRead bool
 }
 
 // execute sweeps the plan once. launch=false harvests and checkpoints exactly
@@ -729,6 +765,9 @@ type advanceEffect struct {
 // cancel need: neither is a reason to throw away an execution already paid for.
 func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, launch bool) (passResult, error) {
 	var out passResult
+	// resultFor is called for every unit below; index it for this sweep only.
+	// See resultindex.go for why the index must not outlive the pass.
+	defer passIndex.track(run)()
 
 	busy, awaitingStart, err := r.busyNodes(ctx, run)
 	if err != nil {
@@ -788,6 +827,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			test.rendezvous = test.rendezvous || effect.rendezvous
 			test.kill = append(test.kill, effect.kill...)
 			test.reap = append(test.reap, effect.reap...)
+			test.reapServices = append(test.reapServices, effect.reapServices...)
 			switch state {
 			case advanceRunning:
 				test.running = true
@@ -842,6 +882,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		out.rendezvous = out.rendezvous || test.rendezvous
 		out.kill = append(out.kill, test.kill...)
 		out.reap = append(out.reap, test.reap...)
+		out.reapServices = append(out.reapServices, test.reapServices...)
 		if test.checkpointEvery > 0 &&
 			(out.checkpointEvery == 0 || test.checkpointEvery < out.checkpointEvery) {
 			out.checkpointEvery = test.checkpointEvery
@@ -2593,6 +2634,7 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 			}
 			return r.handleTTL(ctx, run)
 		}
+		ctx = contextWithPlan(ctx, run, p)
 		if r.deliverPhase(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
 			delete(run.Annotations, pendingDeliveryAnnotation)
 			if err := r.Update(ctx, run); err != nil {
@@ -2738,6 +2780,12 @@ func (r *BurnInRunReconciler) handleTTL(ctx context.Context, run *burninv1alpha1
 // An empty node matches any result with that test name, which is how the
 // node-less results (an unsupported scope, a resolution error) are found.
 func resultFor(run *burninv1alpha1.BurnInRun, testName, node string) *burninv1alpha1.TestResult {
+	return passIndex.lookup(run, testName, node)
+}
+
+// resultForScan is resultFor by linear scan: the definition the index in
+// resultindex.go must agree with, and what it falls back to.
+func resultForScan(run *burninv1alpha1.BurnInRun, testName, node string) *burninv1alpha1.TestResult {
 	for i := range run.Status.Results {
 		res := &run.Status.Results[i]
 		if res.Name != testName {
@@ -2889,10 +2937,15 @@ func isTerminal(p burninv1alpha1.RunPhase) bool {
 // SetupWithManager wires the reconciler to BurnInRun events and to the pods
 // it owns, so a test pod terminating re-triggers the run's reconcile.
 func (r *BurnInRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	workers := r.MaxConcurrentReconciles
+	if workers < 1 {
+		workers = 1
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&burninv1alpha1.BurnInRun{}).
 		Owns(&corev1.Pod{}).
 		Named("burninrun").
+		WithOptions(crcontroller.Options{MaxConcurrentReconciles: workers}).
 		Complete(r)
 }
 
@@ -2941,6 +2994,7 @@ func (r *BurnInRunReconciler) afterDurableWrite(ctx context.Context, pass passRe
 		return err
 	}
 	r.reapPods(ctx, pass.reap)
+	r.reapServices(ctx, pass.reapServices)
 	return nil
 }
 
