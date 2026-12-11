@@ -208,6 +208,33 @@ Across nodes, `burnin compare --firmware --results-dir DIR...` lists every
 component whose version differs between nodes of one model (for example, a
 rack with mixed BIOS versions).
 
+**One manifest per model.** With `spec.manifestRef.perModel: true` every key
+of the ConfigMap is one model's manifest, keyed by the catalog model name with
+characters outside `[-._a-zA-Z0-9]` turned into `-`
+(`NVIDIA-H100-SXM5-80GB`). A result is compared with the manifest of the model
+in its own `acceleratorModels`; the key `default` covers a model with no key
+and a node with no accelerator. A node with two models derives nothing, so its
+conformance gates fail closed and `manifestDetail` says why.
+
+**BIOS settings of record.** Read-only from sysfs and efivarfs: `uefiBoot`,
+`secureBootEnabled`, `secureBootSetupMode`, `iommuEnabled` (1/0, `n/a` when the
+source is not there). Vendor setup options (power profile, C-states, NUMA per
+socket, ASPM, interleave, SR-IOV, Above-4G) are not exposed that way; they are
+not guessed, and `biosSettingsNotReadable` states so. They need a vendor tool
+or Redfish (#680).
+
+**Between runs.** The NodeFingerprint controller ingests the latest
+fingerprint-probe result for each node into `status.inventory` (firmware,
+BIOS settings, and GPU UUIDs and serials as digests only). A component whose
+known value changes between two results sets `Drifted=True` with reason
+`InventoryChanged` and raises the `HardwareDrift` Event; a first sighting or an
+`n/a` is not drift. The inventory is kept outside the fingerprint digest, so
+digest scheme v2 is unchanged and the first ingestion does not alarm the fleet.
+The operator also adds `inventoryChangedComponents` (gate `Equal 0`),
+`inventoryChangeDetail` and `fingerprintDrifted` (gate `Equal 0`) to each
+fingerprint-probe result it harvests, so a profile can refuse a node whose
+firmware changed since its previous run.
+
 ## Environment
 
 | Variable | Default | Meaning |

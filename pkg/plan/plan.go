@@ -76,6 +76,11 @@ type Test struct {
 	// change what a result is compared with. Nil when the profile declares none.
 	// Applied to every result of the test by ApplyManifest.
 	Manifest *verdict.Manifest `json:"manifest,omitempty"`
+
+	// ManifestsByModel is the per-model form (spec.manifestRef.perModel),
+	// keyed by ModelKey of the catalog model. Pinned like Manifest; at most
+	// one of the two is set.
+	ManifestsByModel map[string]verdict.Manifest `json:"manifestsByModel,omitempty"`
 }
 
 // ExpandVariants turns one profile entry into one Test per cell.

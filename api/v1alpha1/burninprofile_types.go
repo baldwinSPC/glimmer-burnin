@@ -38,11 +38,27 @@ type ManifestRef struct {
 	// Name is the ConfigMap's name, in the profile's namespace.
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
-	// Key is the data key holding the manifest JSON.
+	// Key is the data key holding the manifest JSON. Ignored when PerModel is
+	// set.
 	// +kubebuilder:default=manifest.json
 	// +optional
 	Key string `json:"key,omitempty"`
+	// PerModel makes every key of the ConfigMap one model's manifest. A result
+	// is compared with the manifest of the node's accelerator model as the
+	// hardware catalog names it (fingerprint-probe's acceleratorModels), the
+	// key being that name with every character outside [-._a-zA-Z0-9]
+	// replaced by '-' ("NVIDIA H100 SXM5 80GB" -> "NVIDIA-H100-SXM5-80GB").
+	// The key "default" serves a model with no key of its own and a node with
+	// no catalogued accelerator. A node holding two models, or a model with
+	// neither its own key nor a default, derives no conformance at all, so
+	// its conformance gates fail closed and manifestDetail says why.
+	// +optional
+	PerModel bool `json:"perModel,omitempty"`
 }
+
+// ManifestDefaultModelKey is the per-model manifest key used when the node's
+// model has none of its own.
+const ManifestDefaultModelKey = "default"
 
 // ManifestKeyDefault is the data key read when ManifestRef.Key is empty.
 const ManifestKeyDefault = "manifest.json"

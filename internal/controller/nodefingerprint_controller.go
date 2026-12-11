@@ -200,6 +200,10 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		change = describeDrift(before, &desired)
 	}
 	applyDriftCondition(&desired, drift, change, fp.Generation)
+	invChange, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 
 	if reflect.DeepEqual(*before, desired) {
 		return res, nil
@@ -209,6 +213,12 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
+	if invChange != "" {
+		logger.Info("node firmware inventory drifted", "node", node.Name, "fingerprint", fp.Name, "change", invChange)
+		r.event(fp, corev1.EventTypeWarning, burninv1alpha1.EventReasonHardwareDrift,
+			fmt.Sprintf("firmware inventory of node %s changed: %s — verdicts recorded before it describe other firmware",
+				node.Name, invChange))
+	}
 	if drift == driftChanged {
 		logger.Info("node hardware identity drifted",
 			"node", node.Name, "fingerprint", fp.Name, "change", change)
@@ -1071,6 +1081,7 @@ func (r *NodeFingerprintReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Node{}, builder.WithPredicates(nodeIdentityChanged())).
 		Watches(&burninv1alpha1.NodeFingerprint{}, handler.EnqueueRequestsFromMapFunc(r.nodeForFingerprint)).
+		Watches(&burninv1alpha1.BurnInRun{}, handler.EnqueueRequestsFromMapFunc(r.nodesForInventoryRun)).
 		Named("nodefingerprint").
 		Complete(r)
 }

@@ -64,6 +64,25 @@ type NodeFingerprintStatus struct {
 	Digest             string `json:"digest,omitempty"`
 	ObservedGeneration int64  `json:"observedGeneration,omitempty"`
 
+	// Inventory is what the node's own hardware reported about itself in the
+	// latest finished fingerprint-probe result for it: BIOS, BMC, GPU VBIOS
+	// and InfoROM, NIC and NVMe firmware, the BIOS settings the OS can read,
+	// driver and CUDA versions, and identities as digests only (GPU UUIDs and
+	// serials, system and board serials). Keyed by the metric name the runner
+	// emitted; "n/a" where the runner declared it could not read one.
+	//
+	// It is NOT part of Digest. A component that changes between two
+	// fingerprint-probe results, with both values known, sets Drifted with
+	// reason InventoryChanged; a component that becomes unreadable, or is seen
+	// for the first time, is not drift. Keeping it out of the digest means the
+	// first ingestion on every node is not reported as a fleet-wide change and
+	// the digest scheme need not move.
+	// +optional
+	Inventory map[string]string `json:"inventory,omitempty"`
+	// InventorySource names the result Inventory was read from.
+	// +optional
+	InventorySource *InventorySource `json:"inventorySource,omitempty"`
+
 	// Conditions carries the drift signal; see ConditionNodeFingerprintDrifted.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
@@ -121,6 +140,12 @@ const (
 	// on every node at once, which is how a drift signal stops being read.
 	ReasonFingerprintSchemeChanged = "DigestSchemeChanged"
 
+	// ReasonFingerprintInventoryChanged: a firmware, BIOS-setting or device
+	// identity component of Inventory changed between two fingerprint-probe
+	// results, with both values known. A firmware update, a reflashed card or
+	// a swapped GPU: the verdicts recorded before it describe other firmware.
+	ReasonFingerprintInventoryChanged = "InventoryChanged"
+
 	// EventReasonHardwareDrift is the Event reason emitted alongside a
 	// transition to Drifted=True.
 	EventReasonHardwareDrift = "HardwareDrift"
@@ -147,4 +172,15 @@ type NodeFingerprintList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []NodeFingerprint `json:"items"`
+}
+
+// InventorySource identifies the BurnInRun result an Inventory came from.
+type InventorySource struct {
+	// Run is the BurnInRun, as namespace/name.
+	Run string `json:"run"`
+	// Test is the result's test name within the run.
+	Test string `json:"test"`
+	// FinishedAt is when that result finished.
+	// +optional
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
 }

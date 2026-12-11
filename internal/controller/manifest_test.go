@@ -101,3 +101,17 @@ func TestManifest_UnusableManifestRefusesTheRun(t *testing.T) {
 		})
 	}
 }
+
+func TestManifest_PerModelPicksTheNodesModel(t *testing.T) {
+	p := manifestProfile("expected", "")
+	p.Spec.ManifestRef.PerModel = true
+	run := runFingerprint(t, "acceleratorModels=NVIDIA H100 SXM5 80GB\nbiosVersion=2.3.4\nacceleratorCount=1\n",
+		fingerprintTest("fw", biosConformant), p,
+		manifestConfigMap("expected", map[string]string{
+			"NVIDIA-H100-SXM5-80GB": manifestJSON,
+			"default":               `{"components": [{"metric": "biosVersion", "allowed": ["0.0.1"]}]}`,
+		}))
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("phase = %q, want Passed: the H100 key allows 2.3.4 (%+v)", run.Status.Phase, run.Status.Results)
+	}
+}

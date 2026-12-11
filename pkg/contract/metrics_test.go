@@ -443,6 +443,9 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"nicFirmwareVersions",
 		"nvmeFirmwareRevisions",
 		"manifestDetail",
+		"gpuUuidDigests",
+		"biosSettingsNotReadable",
+		"inventoryChangeDetail",
 	} {
 		want[name] = struct {
 			unit Unit
@@ -461,6 +464,12 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"gpuInforomVersionsConformant",
 		"nicFirmwareVersionsConformant",
 		"nvmeFirmwareRevisionsConformant",
+		"uefiBoot",
+		"inventoryChangedComponents",
+		"fingerprintDrifted",
+		"secureBootEnabled",
+		"secureBootSetupMode",
+		"iommuEnabled",
 	} {
 		want[name] = struct {
 			unit Unit

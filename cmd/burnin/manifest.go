@@ -39,6 +39,14 @@ func (s *suite) pinManifest(p *localrun.Plan, profileName, file string) error {
 			return fmt.Errorf("profile %s names manifestRef ConfigMap %q, which is not in this suite — "+
 				"add the ConfigMap document, or pass --manifest FILE", profile.Name, ref.Name)
 		}
+		if ref.PerModel {
+			byModel, err := plan.ParseModelManifests(cm.Data)
+			if err != nil {
+				return fmt.Errorf("manifestRef ConfigMap %q (perModel): %w", ref.Name, err)
+			}
+			plan.WithModelManifests(p.Tests, byModel)
+			return nil
+		}
 		data, ok := cm.Data[key]
 		if !ok {
 			return fmt.Errorf("manifestRef ConfigMap %q has no key %q", ref.Name, key)
