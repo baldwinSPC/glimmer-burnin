@@ -47,19 +47,63 @@ func TestAnUnopenableFileHasNotReachedTheDevice(t *testing.T) {
 }
 
 func TestP99FromTheHistogram(t *testing.T) {
-	r := randResult{hist: make([]uint64, randHistMaxUs+1)}
-	r.hist[80] = 98
-	r.hist[85] = 1
-	r.hist[900] = 1
+	r := randResult{hist: newLatHist()}
+	for i := 0; i < 98; i++ {
+		r.hist.record(80)
+	}
+	r.hist.record(85)
+	r.hist.record(900)
 	if p, ok := r.p99Us(); !ok || p != 85 {
 		t.Errorf("p99 = %v %v, want 85", p, ok)
 	}
-	r.overflow = 50
-	if _, ok := r.p99Us(); ok {
-		t.Error("a tail inside the overflow bucket was reported as a number")
-	}
-	if _, ok := (randResult{hist: make([]uint64, 1)}).p99Us(); ok {
+	if _, ok := (randResult{hist: newLatHist()}).p99Us(); ok {
 		t.Error("an empty histogram produced a p99")
+	}
+}
+
+// The first histogram stopped at 20 ms and left a slower p99 unreported, so a
+// ceiling gate on it failed as "not reported" instead of showing the number.
+func TestATailPast20msIsReportedNotDropped(t *testing.T) {
+	h := newLatHist()
+	for i := 0; i < 90; i++ {
+		h.record(100)
+	}
+	for i := 0; i < 10; i++ {
+		h.record(30_000) // 30 ms
+	}
+	p, ok := h.quantile(0.99)
+	if !ok {
+		t.Fatal("a p99 of 30 ms was reported as unmeasured")
+	}
+	// Coarse tier: the bucket's upper edge, within 100 us above the truth and
+	// never below it.
+	if p < 30_000 || p > 30_100 {
+		t.Errorf("p99 = %v us, want 30000..30100", p)
+	}
+}
+
+func TestATailPastTheHistogramIsTheSlowestReadSeenNotAClampedRange(t *testing.T) {
+	h := newLatHist()
+	for i := 0; i < 50; i++ {
+		h.record(100)
+	}
+	for i := 0; i < 50; i++ {
+		h.record(2_500_000 + int64(i))
+	}
+	p, ok := h.quantile(0.99)
+	if !ok || p != 2_500_049 {
+		t.Errorf("p99 = %v %v, want the slowest sample, 2500049", p, ok)
+	}
+}
+
+func TestMergingHistogramsKeepsEverySample(t *testing.T) {
+	a, b := newLatHist(), newLatHist()
+	a.record(5)
+	b.record(25_000)
+	b.record(3_000_000)
+	a.merge(b)
+	if a.total() != 3 || a.maxUs != 3_000_000 {
+		t.Errorf("total %d max %d", a.total(), a.maxUs)
 	}
 }
 
