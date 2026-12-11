@@ -263,6 +263,10 @@ pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
                      every value carries provenance and a source, and an ID
                      not in the table is unknown, never guessed
                      NO Kubernetes dependency (hack/invariants).
+pkg/hwcatalog/predict/  `provenance: predicted` floors from catalog specs
+                     (`burnin predict`): at most half of peak, a measured
+                     reference may loosen and never tighten, a pass against
+                     one is "Passed (provisional thresholds)" (#767).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):

@@ -78,6 +78,7 @@ func EnvelopeFor(
 	for _, r := range run.Status.Results {
 		env.Results = append(env.Results, testResult(r))
 	}
+	env.ProvisionalThresholds = contract.AnyProvisionalThresholds(env.Results)
 	return env
 }
 
@@ -112,11 +113,13 @@ func testResult(r burninv1alpha1.TestResult) contract.TestResult {
 	for _, v := range r.Violations {
 		out.Violations = append(out.Violations, contract.Violation{
 			Index: v.Index, Metric: v.Metric, Cause: v.Cause, Kind: v.Kind, Reason: v.Reason,
+			Provenance: v.Provenance,
 		})
 	}
 	for _, a := range r.Applied {
 		out.Applied = append(out.Applied, contract.AppliedGate{
 			Index: a.Index, Metric: a.Metric, Comparison: a.Comparison, Value: a.Value,
+			Provenance: a.Provenance,
 		})
 	}
 	for _, a := range r.Artifacts {

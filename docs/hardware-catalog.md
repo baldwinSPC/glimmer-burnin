@@ -63,6 +63,14 @@ if e.MemoryGB.Known() {
 `All()` returns every entry ordered by vendor and device; `Entry.Facts()` lists
 every field with its provenance, for printing or checking.
 
+### Predicted thresholds
+
+`pkg/hwcatalog/predict` and `burnin predict` derive deliberately loose,
+`provenance: predicted` floors from these facts for a part nobody has measured
+yet. That is not a datasheet value used as a threshold: each floor is at most
+half the peak, and a pass against one is reported as provisional. See
+[thresholds](./thresholds.md#before-anyone-has-measured-predicted-thresholds).
+
 ## Coverage
 
 | ID | Part | Arch |

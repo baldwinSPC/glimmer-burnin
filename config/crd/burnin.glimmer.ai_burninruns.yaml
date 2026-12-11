@@ -524,6 +524,13 @@ spec:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
                             type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when Value was
+                              derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise. A Passed result that applied one is
+                              reported as "Passed (provisional thresholds)".
+                            type: string
                           value:
                             description: Value is the threshold's own comparison value,
                               as written in the profile.
@@ -948,6 +955,12 @@ spec:
                           metric:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
+                            type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when the bar
+                              was derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise.
                             type: string
                           reason:
                             description: |-

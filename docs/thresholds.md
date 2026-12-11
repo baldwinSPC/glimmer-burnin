@@ -197,6 +197,7 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | `Equal`/`NotEqual` against a value that is not a whole number | `Unsound` |
 | the metric is registered with `ThresholdUse: Evidence` | `Unsound` |
 | the metric is **unregistered** and the test's kind is one this project ships | `Unsound` |
+| `provenance: predicted` on `Equal`/`NotEqual`, or a provenance value that is not recognised | `Unsound` |
 
 The last row is asked only where the answer is knowable. `pkg/contract`'s
 registry is an **open world** on purpose — an unregistered lowerCamelCase name is
@@ -298,6 +299,39 @@ The practical procedure:
    carries that note, and it is what lets the next person tell a calibrated
    number from a guess.
 5. Re-measure before reusing any of it on a different SKU.
+
+### Before anyone has measured: predicted thresholds
+
+A first run on a part nobody has measured has no floor to pin against. `burnin
+predict --device VENDOR:DEVICE` writes one from the [hardware
+catalog](./hardware-catalog.md) instead (`pkg/hwcatalog/predict`), for the
+`memory-bw` metrics a spec can bound: device-memory bandwidth from the memory
+specification, host copies from PCIe generation and width, and the worst peer
+cell from the interconnect's links. The rules:
+
+- **Every floor is at most half the vendor's peak, per direction.** It is meant
+  to catch a part that is badly wrong (a link trained at Gen4 or x8, a dead
+  NVLink), not to grade a healthy one.
+- **A measured reference part may loosen a floor and never tighten it.** With
+  `--reference VENDOR:DEVICE --reference-value METRIC=VALUE`, the reference's
+  efficiency (measured over its own peak) is scaled onto this part's peak, less
+  30%, and used only when that is lower than the half-peak floor. A reference of
+  another vendor is ignored.
+- **A figure the catalog does not know is not predicted**, nor is a metric the
+  vendor's runner does not report (a gate on it would fail every node). The
+  output lists each one with the reason.
+- **Every predicted threshold carries `provenance: predicted`.** It evaluates
+  and fails closed like any other. What changes is what a pass is worth: each
+  applied gate and violation carries the provenance into the verdict, the
+  envelope sets `provisionalThresholds`, and the reports say **Passed
+  (provisional thresholds)** and name the predicted gates.
+- **A predicted value is replaced, never tightened in place.** When a measured
+  baseline exists, gate on it (a measured number, or `fromBaseline`) and drop the
+  `provenance` field. Editing a predicted number upward keeps the label on a
+  bar that is no longer a prediction.
+
+The linter reports `provenance: predicted` on `Equal`/`NotEqual` as `Unsound`:
+an exact count or a zero counter is a fact, not a prediction.
 
 ### Baseline runs are refused, not laundered
 

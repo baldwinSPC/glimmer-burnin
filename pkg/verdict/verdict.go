@@ -160,6 +160,8 @@ type Violation struct {
 	// Reason is the human-readable explanation. For the first violation this is
 	// exactly Outcome.Message.
 	Reason string
+	// Provenance is the threshold's own provenance ("predicted" or empty).
+	Provenance contract.ThresholdProvenance
 }
 
 // AppliedGate is one threshold that was evaluated and satisfied — the
@@ -176,6 +178,8 @@ type AppliedGate struct {
 	Comparison contract.Comparison
 	// Value is the threshold's own comparison value, as written.
 	Value string
+	// Provenance is the threshold's own provenance ("predicted" or empty).
+	Provenance contract.ThresholdProvenance
 }
 
 // Outcome is the result of evaluating a test's thresholds.
@@ -338,11 +342,12 @@ func Evaluate(
 			notEvaluatedAtFirstViolation = len(notEvaluated)
 		}
 		out.Violations = append(out.Violations, Violation{
-			Index:  i,
-			Metric: th.Metric,
-			Cause:  kind.Cause(),
-			Kind:   kind,
-			Reason: fmt.Sprintf(format, args...),
+			Index:      i,
+			Metric:     th.Metric,
+			Cause:      kind.Cause(),
+			Kind:       kind,
+			Reason:     fmt.Sprintf(format, args...),
+			Provenance: th.Provenance,
 		})
 	}
 
@@ -405,6 +410,7 @@ func Evaluate(
 		}
 		out.Applied = append(out.Applied, AppliedGate{
 			Index: i, Metric: th.Metric, Comparison: th.Comparison, Value: th.Value,
+			Provenance: th.Provenance,
 		})
 	}
 

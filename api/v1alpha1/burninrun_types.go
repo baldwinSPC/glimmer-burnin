@@ -690,6 +690,11 @@ type Violation struct {
 	// Reason is the full sentence explaining this violation. For the first
 	// violation it is exactly the leading text of Message.
 	Reason string `json:"reason,omitempty"`
+	// Provenance is the threshold's own provenance: "predicted" when the bar
+	// was derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise.
+	// +optional
+	Provenance string `json:"provenance,omitempty"`
 }
 
 // AppliedGate is one threshold that was evaluated and satisfied — the
@@ -710,6 +715,12 @@ type AppliedGate struct {
 
 	// Value is the threshold's own comparison value, as written in the profile.
 	Value string `json:"value"`
+	// Provenance is the threshold's own provenance: "predicted" when Value was
+	// derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise. A Passed result that applied one is
+	// reported as "Passed (provisional thresholds)".
+	// +optional
+	Provenance string `json:"provenance,omitempty"`
 }
 
 const (

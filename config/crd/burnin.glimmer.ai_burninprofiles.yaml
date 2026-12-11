@@ -1083,6 +1083,22 @@ spec:
                                   as a config Error rather than condemning a node.
                                 pattern: ^[a-z][a-zA-Z0-9]*$
                                 type: string
+                              provenance:
+                                description: |-
+                                  Provenance says where Value came from when it was not measured on this
+                                  hardware. The only value is "predicted": a bound derived from the
+                                  hardware catalog for a part nobody has captured a baseline on yet (see
+                                  pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                                  It changes NOTHING about evaluation (a predicted gate fails closed like
+                                  any other) and everything about what a pass is worth: every applied gate
+                                  and violation carries it into the verdict, and a passing result that a
+                                  predicted gate helped decide is reported as "Passed (provisional
+                                  thresholds)". A predicted value is replaced by a measured one, never
+                                  tightened in place.
+                                enum:
+                                - predicted
+                                type: string
                               value:
                                 description: |-
                                   Value is the number the metric is compared against, parsed as float64.
@@ -1430,6 +1446,22 @@ spec:
                                     registry and is enforced at plan time, where a violation refuses the run
                                     as a config Error rather than condemning a node.
                                   pattern: ^[a-z][a-zA-Z0-9]*$
+                                  type: string
+                                provenance:
+                                  description: |-
+                                    Provenance says where Value came from when it was not measured on this
+                                    hardware. The only value is "predicted": a bound derived from the
+                                    hardware catalog for a part nobody has captured a baseline on yet (see
+                                    pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                                    It changes NOTHING about evaluation (a predicted gate fails closed like
+                                    any other) and everything about what a pass is worth: every applied gate
+                                    and violation carries it into the verdict, and a passing result that a
+                                    predicted gate helped decide is reported as "Passed (provisional
+                                    thresholds)". A predicted value is replaced by a measured one, never
+                                    tightened in place.
+                                  enum:
+                                  - predicted
                                   type: string
                                 value:
                                   description: |-

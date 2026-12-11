@@ -162,6 +162,25 @@ func ValidateThresholdsForKind(kind contract.TestKind, thresholds []contract.Thr
 				th.Comparison, contract.GTE, contract.LTE, contract.EQ, contract.NEQ)
 		}
 
+		// A predicted value is a deliberately loose BOUND derived from
+		// specifications (pkg/hwcatalog/predict). An exact comparison is not a
+		// bound: a count the catalog states (deviceCount Equal 8) or a counter
+		// that must be zero is a fact, and marking it predicted would label a
+		// fact's pass provisional. Advice, because the gate still evaluates.
+		switch th.Provenance {
+		case "":
+		case contract.ProvenancePredicted:
+			if th.Comparison == contract.EQ || th.Comparison == contract.NEQ {
+				add(SeverityUnsound,
+					"provenance %q marks a bound derived from specifications, and %s is not a bound. An exact count or a zero counter is a fact: write it without provenance, and keep %q for %s/%s gates",
+					th.Provenance, th.Comparison, contract.ProvenancePredicted, contract.GTE, contract.LTE)
+			}
+		default:
+			add(SeverityUnsound,
+				"provenance %q is not recognised (the only value is %q); the gate evaluates, but no report can say what its value is worth",
+				th.Provenance, contract.ProvenancePredicted)
+		}
+
 		// A metric this project's own runner is being asked for, that this
 		// project's own registry does not list. See the doc comment for why this
 		// is advice and why it is asked only of a built-in kind.

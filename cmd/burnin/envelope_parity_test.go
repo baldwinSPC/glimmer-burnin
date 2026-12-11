@@ -222,6 +222,9 @@ func maximalRun() *api.BurnInRun {
 				}},
 				Applied: []api.AppliedGate{{
 					Index: 1, Metric: "tcpRetransmits", Comparison: "Equal", Value: "0",
+				}, {
+					Index: 2, Metric: "bandwidthGbps", Comparison: "GreaterThanOrEqual", Value: "90",
+					Provenance: "predicted",
 				}},
 				Artifacts: []api.ArtifactRef{{
 					Name: "raw", MediaType: "application/json", SizeBytes: 512,
@@ -255,6 +258,9 @@ func maximalReport() localrun.Report {
 			}},
 			Applied: []api.AppliedGate{{
 				Index: 1, Metric: "tcpRetransmits", Comparison: "Equal", Value: "0",
+			}, {
+				Index: 2, Metric: "bandwidthGbps", Comparison: "GreaterThanOrEqual", Value: "90",
+				Provenance: "predicted",
 			}},
 			NotEvaluated: []api.NotEvaluated{{Metric: "eccErrors", Reason: "unmeasurable"}},
 			Unmeasurable: []string{"eccErrors"},

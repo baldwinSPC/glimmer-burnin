@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog/predict"
+)
+
+const predictUsage = `burnin predict — predicted thresholds for a part nobody has measured
+
+USAGE
+  burnin predict --device VENDOR:DEVICE [--name NAME]
+                 [--reference VENDOR:DEVICE --reference-value METRIC=VALUE...
+                  [--reference-source TEXT]]
+
+  Prints a BurnInTest (kind memory-bw) whose thresholds are derived from the
+  hardware catalog: device memory bandwidth from the memory specification,
+  host copies from PCIe generation and width, and the worst peer cell from the
+  interconnect's links. Every threshold is marked provenance: predicted, and a
+  run that passes one is reported as "Passed (provisional thresholds)".
+
+  Each floor is at most half the vendor's peak. A measured reference part of
+  the same vendor may LOOSEN a floor (its efficiency scaled onto this part's
+  peak, less 30%) and never tightens it. A figure the catalog does not know is
+  not predicted; the output says which metrics were left ungated and why.
+
+  Replace the predicted test with a measured one once a baseline exists; do
+  not tighten a predicted value in place.
+
+FLAGS
+  --device            the part's PCI IDs, e.g. 10de:2330 or 0x1002:0x74a1
+  --name              the BurnInTest's name (default predicted-VENDOR-DEVICE-memory-bw)
+  --reference         a measured part's PCI IDs
+  --reference-value   METRIC=VALUE measured on the reference (repeatable)
+  --reference-source  where the reference values came from, for the record
+`
+
+func runPredict(args []string) error {
+	return predictTo(os.Stdout, args)
+}
+
+func predictTo(w io.Writer, args []string) error {
+	fs := flag.NewFlagSet("predict", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, predictUsage) }
+	var device, name, refDevice, refSource string
+	var refValues multiFlag
+	fs.StringVar(&device, "device", "", "the part's PCI IDs")
+	fs.StringVar(&name, "name", "", "the BurnInTest's name")
+	fs.StringVar(&refDevice, "reference", "", "a measured part's PCI IDs")
+	fs.Var(&refValues, "reference-value", "METRIC=VALUE measured on the reference (repeatable)")
+	fs.StringVar(&refSource, "reference-source", "", "where the reference values came from")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return exitWith(exitError, err)
+	}
+	if device == "" || fs.NArg() != 0 {
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--device is required, and there are no positional arguments"))
+	}
+	part, err := lookupPCI(device)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+
+	var ref *predict.Reference
+	switch {
+	case refDevice == "" && len(refValues) > 0:
+		return exitWith(exitError, fmt.Errorf("--reference-value needs --reference"))
+	case refDevice != "" && len(refValues) == 0:
+		return exitWith(exitError, fmt.Errorf("--reference needs at least one --reference-value"))
+	case refDevice != "":
+		re, err := lookupPCI(refDevice)
+		if err != nil {
+			return exitWith(exitError, fmt.Errorf("--reference: %w", err))
+		}
+		ref = &predict.Reference{Entry: re, Measured: map[string]float64{}, Source: refSource}
+		if ref.Source == "" {
+			ref.Source = "source not stated"
+		}
+		for _, kv := range refValues {
+			k, v, ok := strings.Cut(kv, "=")
+			f, perr := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if !ok || perr != nil || !(f > 0) || f > 1e12 {
+				return exitWith(exitError, fmt.Errorf("--reference-value %q: want METRIC=VALUE with a positive finite value", kv))
+			}
+			k = strings.TrimSpace(k)
+			if _, dup := ref.Measured[k]; dup {
+				return exitWith(exitError, fmt.Errorf("--reference-value: %s given twice", k))
+			}
+			ref.Measured[k] = f
+		}
+	}
+
+	res := predict.For(part, ref)
+	if len(res.Predictions) == 0 {
+		writeSkipped(os.Stderr, res)
+		return exitWith(exitError, fmt.Errorf("nothing can be predicted for %s %s from what the catalog knows", part.Key, part.Model))
+	}
+	if name == "" {
+		name = fmt.Sprintf("predicted-%04x-%04x-memory-bw", part.Vendor, part.Device)
+	}
+	return writePredictedTest(w, name, res)
+}
+
+func lookupPCI(s string) (hwcatalog.Entry, error) {
+	v, d, ok := strings.Cut(strings.TrimSpace(s), ":")
+	if !ok {
+		return hwcatalog.Entry{}, fmt.Errorf("%q: want VENDOR:DEVICE in hexadecimal, e.g. 10de:2330", s)
+	}
+	return hwcatalog.LookupString(v, d)
+}
+
+// gpuResource is the extended resource each catalogued vendor's device plugin
+// advertises. The limit asks for the reference platform's whole board, because
+// a Node verdict describes every accelerator on the node.
+var gpuResource = map[uint16]string{
+	hwcatalog.VendorNVIDIA: "nvidia.com/gpu",
+	hwcatalog.VendorAMD:    "amd.com/gpu",
+}
+
+func writePredictedTest(w io.Writer, name string, res predict.Result) error {
+	part := res.Part
+	var b strings.Builder
+	fmt.Fprintf(&b, "# PREDICTED by `burnin predict` for %s %s from pkg/hwcatalog.\n", part.Key, part.Model)
+	b.WriteString("# Nobody has measured these on this part. A pass against them is reported as\n")
+	b.WriteString("# \"Passed (provisional thresholds)\". Replace this test with a measured one\n")
+	b.WriteString("# once a baseline exists; do not tighten a predicted value in place.\n")
+	b.WriteString("apiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInTest\nmetadata:\n")
+	fmt.Fprintf(&b, "  name: %s\n", name)
+	b.WriteString("  annotations:\n")
+	fmt.Fprintf(&b, "    burnin.glimmer.ai/provenance: %s\n", contract.ProvenancePredicted)
+	fmt.Fprintf(&b, "    burnin.glimmer.ai/basis: %s\n", strconv.Quote(fmt.Sprintf(
+		"pkg/hwcatalog entry %s (%s); floors at most %g x peak; see each threshold's comment",
+		part.Key, part.Model, predict.SpecFraction)))
+	b.WriteString("spec:\n")
+	fmt.Fprintf(&b, "  kind: %s\n  scope: Node\n  durationSeconds: 180\n  thresholds:\n", predict.Kind)
+	for _, p := range res.Predictions {
+		for _, line := range wrap(p.Basis, 72) {
+			fmt.Fprintf(&b, "    # %s\n", line)
+		}
+		fmt.Fprintf(&b, "    # expected about %s GB/s on a healthy part; band [%s, %s]\n",
+			fmtGBs(p.Expected), fmtGBs(p.Bound), fmtGBs(p.Expected))
+		th := p.Threshold()
+		fmt.Fprintf(&b, "    - metric: %s\n      comparison: %s\n      value: %q\n", th.Metric, th.Comparison, th.Value)
+		if th.Applicability != "" && th.Applicability != contract.Required {
+			fmt.Fprintf(&b, "      applicability: %s\n", th.Applicability)
+		}
+		fmt.Fprintf(&b, "      provenance: %s\n", th.Provenance)
+	}
+	for _, s := range res.Skipped {
+		fmt.Fprintf(&b, "    # NOT GATED: %s: %s\n", s.Metric, s.Reason)
+	}
+	if n, ok := part.Platform.GPUsPerNode.Value, part.Platform.GPUsPerNode.Known(); ok && n > 0 {
+		if r, ok := gpuResource[part.Vendor]; ok {
+			fmt.Fprintf(&b, "  resources:\n    limits:\n      %s: %q\n", r, strconv.Itoa(n))
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeSkipped(w io.Writer, res predict.Result) {
+	sort.SliceStable(res.Skipped, func(i, j int) bool { return res.Skipped[i].Metric < res.Skipped[j].Metric })
+	for _, s := range res.Skipped {
+		fmt.Fprintf(w, "not predicted: %s: %s\n", s.Metric, s.Reason)
+	}
+}
+
+func fmtGBs(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
+
+// wrap breaks s at spaces into lines of at most width runes where it can.
+func wrap(s string, width int) []string {
+	var lines []string
+	var cur strings.Builder
+	for _, word := range strings.Fields(s) {
+		if cur.Len() > 0 && cur.Len()+1+len(word) > width {
+			lines = append(lines, cur.String())
+			cur.Reset()
+		}
+		if cur.Len() > 0 {
+			cur.WriteByte(' ')
+		}
+		cur.WriteString(word)
+	}
+	if cur.Len() > 0 {
+		lines = append(lines, cur.String())
+	}
+	return lines
+}

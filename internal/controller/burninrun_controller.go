@@ -1719,11 +1719,12 @@ func violationsFor(out verdict.Outcome) []burninv1alpha1.Violation {
 	violations := make([]burninv1alpha1.Violation, 0, len(out.Violations))
 	for _, v := range out.Violations {
 		violations = append(violations, burninv1alpha1.Violation{
-			Index:  int32(v.Index),
-			Metric: v.Metric,
-			Cause:  string(v.Cause),
-			Kind:   string(v.Kind),
-			Reason: v.Reason,
+			Index:      int32(v.Index),
+			Metric:     v.Metric,
+			Cause:      string(v.Cause),
+			Kind:       string(v.Kind),
+			Reason:     v.Reason,
+			Provenance: string(v.Provenance),
 		})
 	}
 	return violations
@@ -1743,6 +1744,7 @@ func appliedFor(out verdict.Outcome) []burninv1alpha1.AppliedGate {
 			Metric:     a.Metric,
 			Comparison: string(a.Comparison),
 			Value:      a.Value,
+			Provenance: string(a.Provenance),
 		})
 	}
 	return applied
