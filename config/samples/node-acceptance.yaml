@@ -367,8 +367,8 @@ spec:
 # performance test still passes — a link retraining or a row being remapped is a
 # part on its way out.
 #
-# NOTE on eccErrors and remappedRows: these two gates are RequiredIfMeasurable,
-# and the distinction is the reason that value exists.
+# NOTE on the eccErrors gate: it is RequiredIfMeasurable, and the distinction is
+# the reason that value exists.
 #
 #   - On a GB10 / DGX Spark there is NO ECC to read. The unified LPDDR5X has
 #     on-die ECC only, so nvidia-smi returns [N/A] for every ECC and row-remap
@@ -460,10 +460,15 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: remappedRows
-      comparison: Equal
-      value: "0"
-      applicability: RequiredIfMeasurable
+    # remappedRows is deliberately NOT gated here any more. `remappedRows Equal
+    # 0` failed a node forever for one historical correctable remap, which is the
+    # repair mechanism working, on every periodic re-verification. The runner
+    # itself fails a node on the two ACTIONABLE row-remap states, a FAILED remap
+    # (no spare rows left) and a PENDING one (a reset is needed), through its
+    # exit code. AMD parts have no row remapper and declare the remap counters
+    # `n/a`, so nothing here fails them for a counter that cannot exist. To also
+    # bound the lifetime count, add a threshold for your part model:
+    #   - { metric: remappedRows, comparison: LessThanOrEqual, value: "<N>" }
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -345,4 +347,134 @@ func TestConfigFromEnvOverrides(t *testing.T) {
 // noNvidiaSMI is a node with no NVIDIA driver installed.
 func noNvidiaSMI(context.Context, string, []string) (string, error) {
 	return "", errCommandNotFound
+}
+
+// #623: one historical correctable remap is the repair mechanism working, and
+// must not fail a node. A failed or pending remap is actionable and must.
+func TestRowRemapGatesOnActionableStatesNotHistory(t *testing.T) {
+	cases := []struct {
+		name  string
+		field string
+		value string
+		want  int
+	}{
+		{"one historical correctable remap passes", fRemapCorr, "1", exitPass},
+		{"a pending remap fails", fRemapPending, "Yes", exitFail},
+		{"a failed remap fails", fRemapFailure, "Yes", exitFail},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			gpu := healthyGPU()
+			gpu[c.field] = c.value
+			f := newE2EFixture(t, gpu, "0")
+			var buf bytes.Buffer
+			if code := run(f.cfg, &buf); code != c.want {
+				t.Fatalf("exit = %d, want %d\n%s", code, c.want, buf.String())
+			}
+			if c.field == fRemapCorr && !strings.Contains(buf.String(), keyRowsRemapped+"=1\n") {
+				t.Errorf("the lifetime count must still be reported as evidence:\n%s", buf.String())
+			}
+		})
+	}
+}
+
+func TestGB10DeclaresPendingAndFailedRemapsUnmeasurable(t *testing.T) {
+	f := newE2EFixture(t, sparkGPU(), "0")
+	var buf bytes.Buffer
+	run(f.cfg, &buf)
+	for _, key := range []string{keyRowsRemappedPending, keyRowsRemappedFailure} {
+		if !strings.Contains(buf.String(), key+"="+unmeasurableValue+"\n") {
+			t.Errorf("%s not declared unmeasurable on a part with no ECC:\n%s", key, buf.String())
+		}
+	}
+}
+
+// addNVIDIAPCI writes one NVIDIA GPU PCI function into the fixture's sysfs.
+func addNVIDIAPCI(t *testing.T, root, addr, class string) {
+	t.Helper()
+	dev := filepath.Join(root, "bus", "pci", "devices", addr)
+	mustWrite(t, filepath.Join(dev, "vendor"), "0x10de\n")
+	mustWrite(t, filepath.Join(dev, "class"), class+"\n")
+}
+
+// #600: NVML absent on a node that carries NVIDIA GPUs is "cannot tell". It
+// must not pass, and must not call the hardware unmeasurable.
+func TestNVMLAbsentWithNVIDIAGPUsOnThePCIBusIsError(t *testing.T) {
+	f := newE2EFixture(t, nil, "0")
+	addNVIDIAPCI(t, f.cfg.sysfsRoot, "0000:41:00.0", "0x030200")
+	addNVIDIAPCI(t, f.cfg.sysfsRoot, "0000:42:00.0", "0x030200")
+
+	var buf bytes.Buffer
+	code := run(f.cfg, &buf)
+	out := buf.String()
+	if code != exitError {
+		t.Fatalf("exit = %d, want %d (Error)\n%s", code, exitError, out)
+	}
+	if !strings.Contains(out, "nvidia_pci_gpus=2\n") || !strings.Contains(out, "HOST_HEALTH_ERROR") {
+		t.Errorf("output must count the GPUs and carry the error marker:\n%s", out)
+	}
+	if strings.Contains(out, unmeasurableValue) {
+		t.Errorf("the hardware must not be called unmeasurable:\n%s", out)
+	}
+}
+
+func TestNVMLAbsentWithOnlyAnIntegratedAMDGPUIsNotAnAcceleratorVerdict(t *testing.T) {
+	f := newE2EFixture(t, nil, "0")
+	addNVIDIAPCI(t, f.cfg.sysfsRoot, "0000:41:00.0", "0x030200")
+	card := filepath.Join(f.cfg.sysfsRoot, "class", "drm", "card0", "device")
+	mustWrite(t, filepath.Join(card, "class"), "0x030000\n")
+	drv := filepath.Join(f.cfg.sysfsRoot, "bus", "pci", "drivers", "amdgpu")
+	if err := os.MkdirAll(drv, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(drv, filepath.Join(card, "driver")); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	code := run(f.cfg, &buf)
+	out := buf.String()
+	if code != exitError {
+		t.Fatalf("exit = %d, want Error\n%s", code, out)
+	}
+	for _, bad := range []string{keyECCErrors + "=", "amd_gpus="} {
+		if strings.Contains(out, bad) {
+			t.Errorf("the integrated GPU produced %q:\n%s", bad, out)
+		}
+	}
+}
+
+// A node with no NVIDIA hardware at all is unaffected.
+func TestNoNVIDIAHardwareStillPassesWithoutNVML(t *testing.T) {
+	f := newE2EFixture(t, nil, "0")
+	mustWrite(t, filepath.Join(f.cfg.sysfsRoot, "bus", "pci", "devices", "0000:03:00.0", "vendor"), "0x8086\n")
+	mustWrite(t, filepath.Join(f.cfg.sysfsRoot, "bus", "pci", "devices", "0000:03:00.0", "class"), "0x030000\n")
+	var buf bytes.Buffer
+	if code := run(f.cfg, &buf); code != exitPass {
+		t.Fatalf("exit = %d, want pass\n%s", code, buf.String())
+	}
+}
+
+// #624: a failed closing sample is not replaced by the opening one.
+func TestFailedSecondSampleIsErrorNotAReuseOfTheFirst(t *testing.T) {
+	f := newE2EFixture(t, healthyGPU(), "0")
+	inner := f.cfg.run
+	calls := 0
+	f.cfg.run = func(ctx context.Context, name string, args []string) (string, error) {
+		calls++
+		if calls > 1 {
+			return "", errors.New("nvidia-smi: driver wedged")
+		}
+		return inner(ctx, name, args)
+	}
+	var buf bytes.Buffer
+	code := run(f.cfg, &buf)
+	out := buf.String()
+	if code != exitError {
+		t.Fatalf("exit = %d, want Error\n%s", code, out)
+	}
+	for _, bad := range []string{keyECCErrors + "=", "ecc_uncorrected_window="} {
+		if strings.Contains(out, bad) {
+			t.Errorf("pre-window counters were reported as current (%q):\n%s", bad, out)
+		}
+	}
 }

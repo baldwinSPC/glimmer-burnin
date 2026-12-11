@@ -57,13 +57,31 @@ canonical name.
 |------------|-----------|--------------------|--------|
 | `xid_count` | `xidEvents` | window | kernel log |
 | `ecc_errors` | `eccErrors` | lifetime (aggregate, **uncorrected only**) | NVML |
-| `rows_remapped` | `remappedRows` | lifetime (correctable + uncorrectable) | NVML |
+| `remapped_rows_failure` | `remappedRowsFailure` | current state (a remap that failed) | NVML |
+| `remapped_rows_pending` | `remappedRowsPending` | current state (a remap awaiting reset) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
 
-These are exactly the five counters the `host-health` kind is defined by, each
-gated at `Equal 0`, so the runner's exit code agrees with the profile it is
-written for.
+Each is gated at `Equal 0`, so the runner's exit code agrees with the profile it
+is written for. The row remapper is gated on its two *actionable* states, a
+failed remap and a pending one, and not on the lifetime count: one correctable
+remap is the repair mechanism working, and gating on it failed a node forever
+under periodic re-verification. `rows_remapped` (`remappedRows`, correctable +
+uncorrectable, lifetime) is still reported as evidence, and a profile can bound
+it with a `LessThanOrEqual` threshold suited to its part model.
+
+AMD parts have no row remapper. The AMD path declares `rows_remapped`,
+`remapped_rows_pending` and `remapped_rows_failure` as `n/a`, so those gates are
+reported as not evaluated instead of failing every AMD node; the bad-page list
+is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
+`amdBadPagesFailed`.
+
+**Unjudged nodes.** If NVIDIA GPUs are present on the PCI bus
+(`nvidia_pci_gpus`) but NVML cannot read them, or the closing NVML sample fails
+after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
+not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
+is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
+accelerator.
 
 ### Gateable, not gated by the runner
 
@@ -201,10 +219,8 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: remappedRows
-      comparison: Equal
-      value: "0"
-      applicability: RequiredIfMeasurable
+    # remappedRows is not gated here: a failed or pending remap fails the runner
+    # itself, and a lifetime bound is a LessThanOrEqual suited to the part model.
     - { metric: pcieReplayErrors,  comparison: Equal, value: "0" }
     - { metric: nicLinkDownEvents, comparison: Equal, value: "0" }
     # Recommended additions. Each one is a real fault that the five above do
