@@ -17,6 +17,9 @@
 // A mismatch is only ever "below": a driver reporting MORE than the catalog
 // records is a newer revision of the part, not a fault, and is shown by the
 // percentage without failing it. The default floor is CLOCKPROBE_MIN_SPEC_PCT.
+//
+// BYTE-IDENTICAL in runners/clockprobe and runners/clockprobe-rocm (the ROCm
+// runner feeds it amdgpu sysfs values); runners/sharedsource_test.go enforces it.
 #ifndef GLIMMER_BURNIN_SPEC_CHECK_H
 #define GLIMMER_BURNIN_SPEC_CHECK_H
 
@@ -44,12 +47,28 @@ struct Inputs {
   unsigned ratedSmMHz = 0;
   bool haveRatedMem = false;
   unsigned ratedMemMHz = 0;
+  // The driver's own defaults, which need no catalog entry: a limit or an
+  // application clock below them is an operator's or a fault's doing.
+  bool haveDefaultW = false;
+  double defaultW = 0.0;
+  bool haveAppSm = false, haveDefaultAppSm = false;
+  unsigned appSmMHz = 0, defaultAppSmMHz = 0;
+  bool haveAppMem = false, haveDefaultAppMem = false;
+  unsigned appMemMHz = 0, defaultAppMemMHz = 0;
+  // CLOCKPROBE_EXPECT_POWER_LIMIT_W: the limit the operator deliberately set
+  // (a low-power mode). > 0 means a limit AT it is expected, so power is
+  // judged against it instead of against the default; the reported ratios
+  // keep their own denominators.
+  double expectedPowerW = 0.0;
 };
 
 struct Result {
-  Ratio power;  // enforced limit / catalogued default limit
-  Ratio sm;     // reported max SM clock / catalogued max SM clock
-  Ratio mem;    // reported max memory clock / catalogued max memory clock
+  Ratio power;       // enforced limit / catalogued default limit
+  Ratio sm;          // reported max SM clock / catalogued max SM clock
+  Ratio mem;         // reported max memory clock / catalogued max memory clock
+  Ratio driverPower; // enforced limit / the driver's default limit
+  Ratio appSm;       // applications SM clock / its default
+  Ratio appMem;      // applications memory clock / its default
   bool mismatch = false;
   std::string reason;
 };
@@ -61,50 +80,88 @@ inline const hwcatalog::Spec *findSpec(const hwcatalog::Spec *table, unsigned ve
   return nullptr;
 }
 
-inline Ratio ratio(bool haveRead, double read, unsigned catalogued, bool entryFound) {
+inline Ratio ratio(bool haveRead, double read, double base, bool baseKnown) {
   Ratio r;
-  if (!entryFound || catalogued == 0) {
+  if (!baseKnown || base <= 0.0) {
     r.state = State::NotApplicable;
     return r;
   }
-  if (!haveRead) return r; // catalogue knows it; the driver did not answer
+  if (!haveRead) return r; // the base is known; the driver did not answer
   r.state = State::Measured;
-  r.pct = 100.0 * read / catalogued;
+  r.pct = 100.0 * read / base;
+  return r;
+}
+
+// The driver's own default is either read or it is not: a failed read is
+// Omitted (we could not look), never n/a.
+inline Ratio driverRatio(bool haveRead, double read, bool haveBase, double base) {
+  Ratio r;
+  if (!haveRead || !haveBase || base <= 0.0) return r;
+  r.state = State::Measured;
+  r.pct = 100.0 * read / base;
   return r;
 }
 
 // floorPct <= 0 disables the mismatch verdict; the ratios are still reported.
 inline Result check(const Inputs &in, const hwcatalog::Spec *table, double floorPct) {
   Result res;
-  if (!in.haveIds) return res; // could not look: everything stays Omitted
-  const hwcatalog::Spec *spec = findSpec(table, in.vendor, in.device);
+  const hwcatalog::Spec *spec = in.haveIds ? findSpec(table, in.vendor, in.device) : nullptr;
   const bool found = spec != nullptr;
-  res.power = ratio(in.haveEnforcedW, in.enforcedW, found ? spec->defaultPowerW : 0, found);
-  res.sm = ratio(in.haveRatedSm, in.ratedSmMHz, found ? spec->maxSmClockMHz : 0, found);
-  res.mem = ratio(in.haveRatedMem, in.ratedMemMHz, found ? spec->maxMemClockMHz : 0, found);
-  if (!found || floorPct <= 0.0) return res;
+  if (in.haveIds) { // could not look at the ID: the catalogue ratios stay Omitted
+    res.power = ratio(in.haveEnforcedW, in.enforcedW, found ? spec->defaultPowerW : 0, found);
+    res.sm = ratio(in.haveRatedSm, in.ratedSmMHz, found ? spec->maxSmClockMHz : 0, found);
+    res.mem = ratio(in.haveRatedMem, in.ratedMemMHz, found ? spec->maxMemClockMHz : 0, found);
+  }
+  res.driverPower = driverRatio(in.haveEnforcedW, in.enforcedW, in.haveDefaultW, in.defaultW);
+  res.appSm = driverRatio(in.haveAppSm, in.appSmMHz, in.haveDefaultAppSm, in.defaultAppSmMHz);
+  res.appMem = driverRatio(in.haveAppMem, in.appMemMHz, in.haveDefaultAppMem, in.defaultAppMemMHz);
+  if (floorPct <= 0.0) return res;
 
   struct Row {
     const Ratio *r;
     const char *what;
-    unsigned catalogued;
+    double base;
     const char *unit;
     double read;
+    bool power;
+    bool fromCatalog;
   };
+  const double catPower = found ? static_cast<double>(spec->defaultPowerW) : 0.0;
+  const double catSm = found ? static_cast<double>(spec->maxSmClockMHz) : 0.0;
+  const double catMem = found ? static_cast<double>(spec->maxMemClockMHz) : 0.0;
   const Row rows[] = {
-      {&res.power, "enforced power limit", spec->defaultPowerW, "W", in.enforcedW},
-      {&res.sm, "max SM clock", spec->maxSmClockMHz, "MHz", static_cast<double>(in.ratedSmMHz)},
-      {&res.mem, "max memory clock", spec->maxMemClockMHz, "MHz", static_cast<double>(in.ratedMemMHz)},
+      {&res.power, "enforced power limit", catPower, "W", in.enforcedW, true, true},
+      {&res.sm, "max SM clock", catSm, "MHz", static_cast<double>(in.ratedSmMHz), false, true},
+      {&res.mem, "max memory clock", catMem, "MHz", static_cast<double>(in.ratedMemMHz), false, true},
+      {&res.driverPower, "enforced power limit", in.defaultW, "W", in.enforcedW, true, false},
+      {&res.appSm, "applications SM clock", static_cast<double>(in.defaultAppSmMHz), "MHz", static_cast<double>(in.appSmMHz), false, false},
+      {&res.appMem, "applications memory clock", static_cast<double>(in.defaultAppMemMHz), "MHz", static_cast<double>(in.appMemMHz), false, false},
   };
+  bool powerFlagged = false; // one reason per fact, not one per denominator
   for (const Row &row : rows) {
-    if (row.r->state != State::Measured || row.r->pct >= floorPct) continue;
-    char buf[256];
-    std::snprintf(buf, sizeof(buf),
-                  "%s%s %.0f %s is %.1f%% of the %u %s catalogued for %s, below the %.1f%% spec floor",
-                  res.mismatch ? "; " : "", row.what, row.read, row.unit, row.r->pct, row.catalogued,
-                  row.unit, spec->model, floorPct);
+    if (row.r->state != State::Measured) continue;
+    if (row.power && powerFlagged) continue;
+    double judged = row.r->pct;
+    if (row.power && in.expectedPowerW > 0.0) judged = 100.0 * row.read / in.expectedPowerW;
+    if (judged >= floorPct) continue;
+    char buf[320];
+    if (row.fromCatalog) {
+      std::snprintf(buf, sizeof(buf),
+                    "%s%s %.0f %s is %.1f%% of the %.0f %s catalogued for %s, below the %.1f%% spec floor",
+                    res.mismatch ? "; " : "", row.what, row.read, row.unit, judged, row.base, row.unit,
+                    spec->model, floorPct);
+    } else {
+      std::snprintf(buf, sizeof(buf),
+                    "%s%s %.0f %s is %.1f%% of %.0f %s, %s, below the %.1f%% spec floor",
+                    res.mismatch ? "; " : "", row.what, row.read, row.unit, judged,
+                    in.expectedPowerW > 0.0 && row.power ? in.expectedPowerW : row.base, row.unit,
+                    in.expectedPowerW > 0.0 && row.power ? "the limit CLOCKPROBE_EXPECT_POWER_LIMIT_W expects"
+                                                         : "the driver's own default",
+                    floorPct);
+    }
     res.reason += buf;
     res.mismatch = true;
+    if (row.power) powerFlagged = true;
   }
   return res;
 }
@@ -134,6 +191,16 @@ inline bool readPciIds(const std::string &busId, const std::string &sysfsRoot, u
                        unsigned *device) {
   if (busId.empty()) return false;
   const std::string dir = sysfsRoot + "/" + sysfsAddress(busId);
+  unsigned v = 0, d = 0;
+  if (!readHexFile(dir + "/vendor", &v) || !readHexFile(dir + "/device", &d)) return false;
+  *vendor = v;
+  *device = d;
+  return true;
+}
+
+// The same, for a sysfs device directory already in hand (the amdgpu runner
+// finds its card by PCI address and holds the directory).
+inline bool readPciIdsAtDir(const std::string &dir, unsigned *vendor, unsigned *device) {
   unsigned v = 0, d = 0;
   if (!readHexFile(dir + "/vendor", &v) || !readHexFile(dir + "/device", &d)) return false;
   *vendor = v;

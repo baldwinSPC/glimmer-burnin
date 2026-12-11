@@ -2,7 +2,7 @@
 // Copyright the Glimmer authors.
 
 // Command genclockprobecatalog is `go run ./hack/genclockprobecatalog`: it
-// rewrites runners/clockprobe/hwcatalog_gen.h from pkg/hwcatalog. Run it from
+// rewrites the hwcatalog_gen.h copies in runners/clockprobe and runners/clockprobe-rocm from pkg/hwcatalog. Run it from
 // the repository root after changing a catalog value that clockprobe compares.
 package main
 
@@ -14,8 +14,10 @@ import (
 )
 
 func main() {
-	if err := os.WriteFile(hwcatalogc.Header, []byte(hwcatalogc.Render()), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "genclockprobecatalog:", err)
-		os.Exit(1)
+	for _, h := range hwcatalogc.Headers {
+		if err := os.WriteFile(h, []byte(hwcatalogc.Render()), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "genclockprobecatalog:", err)
+			os.Exit(1)
+		}
 	}
 }

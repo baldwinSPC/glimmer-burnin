@@ -186,6 +186,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"powerLimitCatalogPct":       {UnitPercent, ThresholdUseAcceptance},
 		"smClockCatalogPct":          {UnitPercent, ThresholdUseAcceptance},
 		"memClockCatalogPct":         {UnitPercent, ThresholdUseAcceptance},
+		"smAppClockDefaultPct":       {UnitPercent, ThresholdUseAcceptance},
+		"memAppClockDefaultPct":      {UnitPercent, ThresholdUseAcceptance},
 		"clockFloorPct":              {UnitPercent, ThresholdUseEvidence},
 		"thermalClockFloorPct":       {UnitPercent, ThresholdUseEvidence},
 		"clockFloorAppliedPct":       {UnitPercent, ThresholdUseEvidence},

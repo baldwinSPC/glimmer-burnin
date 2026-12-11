@@ -141,6 +141,8 @@ namespace devices = burnin::devices;
 // CLOCKPROBE_MIN_SPEC_PCT, set once in main before any device thread starts and
 // only read afterwards.
 double gSpecFloorPct = 95.0;
+// CLOCKPROBE_EXPECT_POWER_LIMIT_W: a deliberately lowered limit; 0 = none.
+double gExpectedPowerW = 0.0;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -545,8 +547,11 @@ struct DeviceResult {
   const char *pdWedge = "false";
   double floorApplied = 0.0;
   const char *floorBasis = "general";
-  // #655: the driver's limits and max clocks against the hardware catalog.
+  // #655: the driver's limits and clocks against the hardware catalog and
+  // against the driver's own defaults.
   speccheck::Result spec;
+  bool haveAppSm = false, haveDefaultAppSm = false, haveAppMem = false, haveDefaultAppMem = false;
+  unsigned int appSmMHz = 0, defaultAppSmMHz = 0, appMemMHz = 0, defaultAppMemMHz = 0;
 
   std::string configWarnings;   // merged into the process-global after this device finishes
   std::string unsupportedReads; // ditto
@@ -667,6 +672,25 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
   }
   const bool limitBelowDefault =
       haveEnforced && haveDefault && defaultLimitW > 0.0 && enforcedLimitW < defaultLimitW * 0.95;
+  // Applications clocks (nvmlDeviceGetApplicationsClock and
+  // nvmlDeviceGetDefaultApplicationsClock, deprecated since NVML 13.0 and due
+  // to go in 14). Resolved here with dlsym, not through nvml_dynamic.h: that
+  // header has byte-identical copies elsewhere, and a driver without the
+  // symbols simply leaves these reads absent, which the check reports as
+  // omitted rather than judging.
+  {
+    typedef nvmlrt::Return (*AppClockFn)(nvmlrt::Device, int, unsigned int *);
+    AppClockFn cur = nvml.handle ? reinterpret_cast<AppClockFn>(dlsym(nvml.handle, "nvmlDeviceGetApplicationsClock")) : nullptr;
+    AppClockFn def = nvml.handle ? reinterpret_cast<AppClockFn>(dlsym(nvml.handle, "nvmlDeviceGetDefaultApplicationsClock")) : nullptr;
+    if (cur != nullptr && def != nullptr) {
+      out->haveAppSm = cur(nvdev, nvmlrt::kClockSM, &out->appSmMHz) == nvmlrt::kSuccess;
+      out->haveDefaultAppSm = def(nvdev, nvmlrt::kClockSM, &out->defaultAppSmMHz) == nvmlrt::kSuccess;
+      out->haveAppMem = cur(nvdev, nvmlrt::kClockMem, &out->appMemMHz) == nvmlrt::kSuccess;
+      out->haveDefaultAppMem = def(nvdev, nvmlrt::kClockMem, &out->defaultAppMemMHz) == nvmlrt::kSuccess;
+    } else {
+      out->unsupportedReads += (out->unsupportedReads.empty() ? "" : ",") + std::string("applicationsClocks");
+    }
+  }
   out->haveEnforcedLimit = haveEnforced;
   out->enforcedLimitW = enforcedLimitW;
   out->haveDefaultLimit = haveDefault;
@@ -901,7 +925,22 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
     in.ratedSmMHz = out->ratedBoostMHz;
     in.haveRatedMem = out->ratedMemKnown;
     in.ratedMemMHz = out->ratedMemMHz;
+    in.haveDefaultW = out->haveDefaultLimit;
+    in.defaultW = out->defaultLimitW;
+    in.haveAppSm = out->haveAppSm;
+    in.appSmMHz = out->appSmMHz;
+    in.haveDefaultAppSm = out->haveDefaultAppSm;
+    in.defaultAppSmMHz = out->defaultAppSmMHz;
+    in.haveAppMem = out->haveAppMem;
+    in.appMemMHz = out->appMemMHz;
+    in.haveDefaultAppMem = out->haveDefaultAppMem;
+    in.defaultAppMemMHz = out->defaultAppMemMHz;
+    in.expectedPowerW = gExpectedPowerW;
     out->spec = speccheck::check(in, hwcatalog::kSpecs, gSpecFloorPct);
+    if (out->spec.appSm.state == speccheck::State::Measured)
+      out->values["sm_app_clock_default_pct"] = out->spec.appSm.pct;
+    if (out->spec.appMem.state == speccheck::State::Measured)
+      out->values["mem_app_clock_default_pct"] = out->spec.appMem.pct;
     if (out->spec.power.state == speccheck::State::Measured)
       out->values["power_limit_catalog_pct"] = out->spec.power.pct;
     if (out->spec.sm.state == speccheck::State::Measured)
@@ -988,7 +1027,10 @@ int main() {
     thermalClockFloorPct = clockFloorPct;
   }
 
-  if (!envDouble("CLOCKPROBE_MIN_SPEC_PCT", 95.0, &gSpecFloorPct, &cfgErr)) return errored(cfgErr);
+  if (!envDouble("CLOCKPROBE_MIN_SPEC_PCT", 95.0, &gSpecFloorPct, &cfgErr) ||
+      !envDouble("CLOCKPROBE_EXPECT_POWER_LIMIT_W", 0.0, &gExpectedPowerW, &cfgErr)) {
+    return errored(cfgErr);
+  }
 
   std::printf("duration_requested_s=%ld\n", durationRequested);
   std::printf("clock_floor_pct=%.2f\n", clockFloorPct);
@@ -1098,6 +1140,8 @@ int main() {
       {"power_limit_catalog_pct", devices::Fold::Min},
       {"sm_clock_catalog_pct", devices::Fold::Min},
       {"mem_clock_catalog_pct", devices::Fold::Min},
+      {"sm_app_clock_default_pct", devices::Fold::Min},
+      {"mem_app_clock_default_pct", devices::Fold::Min},
   };
   const devices::Folded folded = devices::fold(reports, kDeviceFold, "sustained_clock_pct");
 
@@ -1115,6 +1159,10 @@ int main() {
   }
   if (auto it = folded.values.find("throttle_events"); it != folded.values.end()) {
     std::printf("throttle_events=%.0f\n", it->second);
+  }
+  // #655: applications clocks against the driver's default — no catalog needed.
+  for (const char *k : {"sm_app_clock_default_pct", "mem_app_clock_default_pct"}) {
+    if (auto it = folded.values.find(k); it != folded.values.end()) std::printf("%s=%.2f\n", k, it->second);
   }
   // #655: the worst device's ratio against the catalog; "n/a" where the runner
   // looked and the catalog has no value for this part, nothing where it could

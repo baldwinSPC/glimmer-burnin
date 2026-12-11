@@ -640,6 +640,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"smAppClockDefaultPct": {
+		Name: "smAppClockDefaultPct", Unit: UnitPercent,
+		Description:  "the SM applications clock currently set on the device (nvmlDeviceGetApplicationsClock) as a percentage of its default (nvmlDeviceGetDefaultApplicationsClock): below 100 means an operator or a tool lowered the clock ceiling. It needs no catalog entry, so it covers every part. Those two NVML calls are deprecated since NVML 13.0, so it is omitted — never fabricated — where the driver lacks them or does not answer. The runner fails a device below CLOCKPROBE_MIN_SPEC_PCT (default 95)",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memAppClockDefaultPct": {
+		Name: "memAppClockDefaultPct", Unit: UnitPercent,
+		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement: memClockPct remains Evidence (#301)",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"clockFloorPct": {
 		Name: "clockFloorPct", Unit: UnitPercent,
 		Description:  "the sustained-clock floor the runner was configured with, echoed back so a verdict can be read against the bar it was judged by; a configured input, not a measurement",

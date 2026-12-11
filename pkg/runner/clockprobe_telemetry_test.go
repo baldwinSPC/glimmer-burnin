@@ -58,7 +58,7 @@ func TestParse_ClockprobeCatalogRatios(t *testing.T) {
 	if _, ok := got.Metrics["memClockCatalogPct"]; ok {
 		t.Error("an omitted ratio appeared as a metric")
 	}
-	for _, name := range []string{"powerLimitCatalogPct", "smClockCatalogPct", "memClockCatalogPct"} {
+	for _, name := range []string{"powerLimitCatalogPct", "smClockCatalogPct", "memClockCatalogPct", "smAppClockDefaultPct", "memAppClockDefaultPct"} {
 		if _, ok := contract.Lookup(name); !ok {
 			t.Errorf("%s is not registered in pkg/contract", name)
 		}

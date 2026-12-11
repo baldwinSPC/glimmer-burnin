@@ -13,12 +13,14 @@ import (
 // TestHeaderMatchesCatalog is the drift guard: the runner compares against the
 // checked-in header, so it must be exactly what the catalog renders.
 func TestHeaderMatchesCatalog(t *testing.T) {
-	got, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(Header)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != Render() {
-		t.Fatalf("%s is stale; run: go run ./hack/genclockprobecatalog", Header)
+	for _, h := range Headers {
+		got, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(h)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != Render() {
+			t.Errorf("%s is stale; run: go run ./hack/genclockprobecatalog", h)
+		}
 	}
 }
 

@@ -130,6 +130,52 @@ void testFloorOfZeroReportsButNeverFails() {
   CHECK(!r.mismatch && r.power.pct == 50.0);
 }
 
+void testDriverDefaultsNeedNoCatalogEntry() {
+  Inputs in = healthy(0x9999); // a part the catalog has never heard of
+  in.haveDefaultW = true;
+  in.defaultW = 600;
+  in.enforcedW = 300; // an operator-lowered cap
+  Result r = check(in, kTable, 95.0);
+  CHECK(r.power.state == State::NotApplicable);
+  CHECK(r.driverPower.state == State::Measured && r.driverPower.pct == 50.0);
+  CHECK(r.mismatch);
+  CHECK(r.reason.find("driver's own default") != std::string::npos);
+
+  in.expectedPowerW = 300; // the operator meant it
+  r = check(in, kTable, 95.0);
+  CHECK(!r.mismatch);
+  CHECK(r.driverPower.pct == 50.0); // still reported against the default
+  in.enforcedW = 200; // lower than even the expected limit
+  r = check(in, kTable, 95.0);
+  CHECK(r.mismatch && r.reason.find("CLOCKPROBE_EXPECT_POWER_LIMIT_W") != std::string::npos);
+}
+
+void testOneReasonPerPowerFact() {
+  Inputs in = healthy(0x1111);
+  in.enforcedW = 300;
+  in.haveDefaultW = true;
+  in.defaultW = 600;
+  const Result r = check(in, kTable, 95.0);
+  CHECK(r.mismatch);
+  CHECK(r.reason.find("; ") == std::string::npos); // catalogue and driver agree: said once
+}
+
+void testApplicationsClocksAgainstTheirDefaults() {
+  Inputs in = healthy(0x9999);
+  in.haveAppSm = in.haveDefaultAppSm = true;
+  in.appSmMHz = 1000;
+  in.defaultAppSmMHz = 1980;
+  in.haveAppMem = true; // default unreadable: omitted, not judged
+  in.appMemMHz = 1;
+  Result r = check(in, kTable, 95.0);
+  CHECK(r.mismatch && r.reason.find("applications SM clock 1000 MHz") != std::string::npos);
+  CHECK(r.appMem.state == State::Omitted);
+
+  in.appSmMHz = 1980;
+  r = check(in, kTable, 95.0);
+  CHECK(!r.mismatch && r.appSm.pct == 100.0);
+}
+
 void testSysfsAddressAndIds() {
   CHECK(sysfsAddress("00000000:A1:00.0") == "0000:a1:00.0");
   CHECK(sysfsAddress("0000:01:00.0") == "0000:01:00.0");
@@ -143,6 +189,9 @@ void testSysfsAddressAndIds() {
   CHECK(v == 0x10de && d == 0x2331);
   CHECK(!readPciIds("00000000:02:00.0", root.string(), &v, &d)); // no such device
   CHECK(!readPciIds("", root.string(), &v, &d));
+  v = d = 0;
+  CHECK(readPciIdsAtDir((root / "0000:01:00.0").string(), &v, &d) && v == 0x10de && d == 0x2331);
+  CHECK(!readPciIdsAtDir((root / "nope").string(), &v, &d));
   fs::remove_all(root);
 }
 
@@ -161,6 +210,9 @@ int main() {
   testUnknownCatalogValuesAreNotApplicableNeverJudged();
   testUnreadableIsOmittedNotNotApplicable();
   testFloorOfZeroReportsButNeverFails();
+  testDriverDefaultsNeedNoCatalogEntry();
+  testOneReasonPerPowerFact();
+  testApplicationsClocksAgainstTheirDefaults();
   testSysfsAddressAndIds();
   testGeneratedTableIsTerminated();
   if (failures != 0) {

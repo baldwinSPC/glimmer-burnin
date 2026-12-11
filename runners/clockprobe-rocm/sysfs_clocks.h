@@ -250,6 +250,37 @@ inline std::optional<double> ReadPowerW(const Card &c) {
 	return std::nullopt;
 }
 
+// ReadPowerCapW and ReadPowerCapDefaultW read hwmon power1_cap (the limit the
+// driver is enforcing) and power1_cap_default (the limit it ships with), both
+// microwatt. A part that does not expose them answers nothing, and the caller
+// reports the ratio as omitted rather than inventing a limit (#655).
+inline std::optional<double> ReadPowerCapW(const Card &c) {
+	if (c.hwmon.empty()) return std::nullopt;
+	const auto v = ReadNumber(c.hwmon / "power1_cap");
+	if (!v || *v <= 0) return std::nullopt;
+	return *v / 1e6;
+}
+inline std::optional<double> ReadPowerCapDefaultW(const Card &c) {
+	if (c.hwmon.empty()) return std::nullopt;
+	const auto v = ReadNumber(c.hwmon / "power1_cap_default");
+	if (!v || *v <= 0) return std::nullopt;
+	return *v / 1e6;
+}
+
+// ReadMclkTopMHz is the top state of pp_dpm_mclk, the memory clock ladder, in
+// the same grammar as pp_dpm_sclk. Nullopt where there is no memory ladder
+// (an APU shares system memory) or it does not parse.
+inline std::optional<double> ReadMclkTopMHz(const Card &c) {
+	const auto text = ReadFileTrim(c.device / "pp_dpm_mclk");
+	if (!text) return std::nullopt;
+	DpmTable t;
+	std::string err;
+	if (!ParseDpmSclk(*text, &t, &err)) return std::nullopt;
+	const double top = t.ratedMHz();
+	if (top <= 0) return std::nullopt;
+	return top;
+}
+
 inline std::optional<double> ReadBusyPct(const Card &c) {
 	return ReadNumber(c.device / "gpu_busy_percent");
 }
