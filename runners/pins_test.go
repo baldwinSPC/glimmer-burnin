@@ -102,6 +102,14 @@ var vendorVariantSuffixes = []struct {
 	Vendor string // matches the CRD's VendorImage enum
 }{
 	{"-rocm", "amd"},
+	// -sm10x is the one variant that is NOT another vendor: compute-smoke-sm10x
+	// is NVIDIA's datacenter Blackwell (CC 10.x) image for the same kind, whose
+	// kernel differs from compute-smoke's (cutlass::arch::Sm100 vs Sm120). The
+	// operator's imagesByVendor cannot tell the two NVIDIA images apart, so it
+	// is selected with spec.runner.image; the suffix exists so every guard here
+	// reads the directory as compute-smoke (burst-only) and not as an unknown
+	// kind. Issue #10.
+	{"-sm10x", "nvidia"},
 	// No -gaudi runner exists yet (pkg/contract.AcceleratorVendors names
 	// "habana" so a BurnInTest CAN select one via imagesByVendor, once one
 	// is built). Declared now so a future clockprobe-gaudi is read as a
@@ -137,6 +145,7 @@ func TestKindForDirMapsVariantsToTheirKind(t *testing.T) {
 		{"clockprobe", burninv1alpha1.KindClockProbe, ""},
 		{"clockprobe-rocm", burninv1alpha1.KindClockProbe, "amd"},
 		{"compute-smoke-rocm", burninv1alpha1.KindComputeSmoke, "amd"},
+		{"compute-smoke-sm10x", burninv1alpha1.KindComputeSmoke, "nvidia"},
 		{"nccl-rocm", burninv1alpha1.KindNCCL, "amd"},
 	} {
 		gotKind, gotVendor := kindForDir(tc.dir)
@@ -148,10 +157,12 @@ func TestKindForDirMapsVariantsToTheirKind(t *testing.T) {
 
 	// The property the whole mapping exists for: a variant directory must
 	// answer the BASE kind's promises, not an unknown kind's defaults.
-	if k, _ := kindForDir("compute-smoke-rocm"); !k.BurstOnly() {
-		t.Error("compute-smoke-rocm must resolve to a burst-only kind; read as a kind of its own " +
-			"it answers false, and the duration guard would demand the runner honour a budget " +
-			"the kind promises to ignore")
+	for _, dir := range []string{"compute-smoke-rocm", "compute-smoke-sm10x"} {
+		if k, _ := kindForDir(dir); !k.BurstOnly() {
+			t.Errorf("%s must resolve to a burst-only kind; read as a kind of its own "+
+				"it answers false, and the duration guard would demand the runner honour a budget "+
+				"the kind promises to ignore", dir)
+		}
 	}
 }
 
@@ -301,6 +312,13 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 // compute-smoke's file mention gemm-sweep's switches.
 var faultInjectionMacros = map[string][]string{
 	filepath.Join("compute-smoke", "fp4_smoke.cu"): {
+		"BURNIN_FP4_FORCE_CC_MAJOR",
+		"BURNIN_FP4_FORCE_CC_MINOR",
+	},
+	// The SM10x sibling carries the same switch for the same reason: the Skip it
+	// exists to exercise is reachable there on any part that is neither CC 10.x
+	// nor 12.x.
+	filepath.Join("compute-smoke-sm10x", "fp4_smoke.cu"): {
 		"BURNIN_FP4_FORCE_CC_MAJOR",
 		"BURNIN_FP4_FORCE_CC_MINOR",
 	},

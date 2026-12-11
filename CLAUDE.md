@@ -968,6 +968,15 @@ the invariants; the playbook is the procedure, and it does not restate them.
   (B200/B300/GB200), `sm_120`, `sm_121`, plus PTX. Note that PTX only JITs
   UPWARD — `compute_121` PTX cannot rescue a CC 10.x part, which is why
   `sm_100` has to be an explicit cubin.
+- **`compute-smoke` has a second image for SM10x, and it is a second SOURCE, not
+  a `CUDA_ARCH`.** `runners/compute-smoke-sm10x` compiles the CUTLASS
+  `arch::Sm100` (tcgen05 + TMEM) NVFP4 kernel for B200/GB200/B300/GB300
+  (default `sm_100f`, the family target: an `sm_100a` cubin loads on a CC 10.3
+  part and then fails in the kernel). `compute-smoke` is deliberately untouched
+  so its pin still matches its source; `arch_match.h` is a declared divergence
+  (`kKernelFamilyMajor` 12 vs 10). `imagesByVendor` cannot choose between two
+  NVIDIA images, so it is selected with `spec.runner.image`. It has no pin in
+  `images.go` until it has passed on a B200 and a B300/GB300.
 - **A runner may honestly require a gencode parameter, and saying so is better
   than guessing.** `nccl` builds ONE gencode on purpose (the prebuilt libnccl
   carrying them all is 411 MB, paid by every node on every readiness gate), so

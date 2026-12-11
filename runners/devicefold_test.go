@@ -52,16 +52,17 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 	const helper = `#include "device_fold.h"`
 
 	converted := map[string]bool{
-		"gpu-burn":           true,
-		"thermal-soak":       true,
-		"power-swing":        true,
-		"gpu-burn-rocm":      true,
-		"thermal-soak-rocm":  true,
-		"clockprobe":         true,
-		"clockprobe-rocm":    true,
-		"compute-smoke":      true,
-		"compute-smoke-rocm": true,
-		"gemm-sweep":         true,
+		"gpu-burn":            true,
+		"thermal-soak":        true,
+		"power-swing":         true,
+		"gpu-burn-rocm":       true,
+		"thermal-soak-rocm":   true,
+		"clockprobe":          true,
+		"clockprobe-rocm":     true,
+		"compute-smoke":       true,
+		"compute-smoke-rocm":  true,
+		"compute-smoke-sm10x": true,
+		"gemm-sweep":          true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
