@@ -208,7 +208,11 @@ publish workflow; every runner either reading `BURNIN_DURATION_SECONDS` or its
 kind declaring itself burst-only; no Dockerfile defining a fault-injection
 macro), `api/v1alpha1/samples_test.go` (every sample decodes strictly, every
 sample threshold survives the linter, and no sample asks a burst-only kind for a
-duration), the shared-source drift guards described below, and
+duration), `api/v1alpha1/predicted_profiles_test.go` (every
+`config/samples/predicted-*.yaml` profile, written from vendor spec figures
+before first contact, is self-contained, lints clean and carries
+`burnin.glimmer.ai/provenance: predicted` plus a `burnin.glimmer.ai/basis`
+annotation on every object), the shared-source drift guards described below, and
 `runners/cxxtests_test.go`, which compiles and runs every `*_test.cc` in the
 tree. That last one is how a C++/CUDA runner gets unit tests at all: the part
 worth testing is never the part needing a GPU, so it is kept in a CUDA-free
