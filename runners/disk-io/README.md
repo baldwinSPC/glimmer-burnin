@@ -15,10 +15,16 @@ This is the one runner in the suite that can destroy the thing it measures, so
 the rules are stated before anything else. All four defaults fall towards
 "cannot lose data".
 
-1. **No declared path, no test.** There is no default directory — not `/tmp`,
-   not `/var`, nothing. `DISK_IO_PATH` is required and the runner **skips**
-   without it. A default would measure the container's own overlay filesystem
-   and report it as the node's NVMe.
+1. **No invented path.** There is no default directory — not `/tmp`, not
+   `/var`, nothing. `DISK_IO_PATH` names where to measure and always wins. When
+   it is unset the runner may only *find* directories, never guess: it joins
+   `/proc/self/mountinfo` (what this pod has mounted, which is what
+   `spec.runner.hostPaths` exposed) with `/sys/block/nvme*` and uses one
+   read-write directory per local NVMe namespace. The container's overlay
+   root, the kubelet's own bind mounts (`/etc`, `/var/lib/kubelet`, ...), read-only
+   mounts and non-NVMe disks never match. With nothing found the runner
+   **skips**. It never writes to a device, only a file it creates inside a mounted
+   filesystem.
 
 2. **It writes one file, which it created.** `O_EXCL`, so an existing file is
    never opened and never truncated. A leftover from a crashed run becomes a
@@ -82,6 +88,15 @@ file, a bad block size) is an **Error**: nothing was measured.
 | `diskIoPath` | the directories measured (evidence) |
 | `randReadIops`, `randReadP99LatencyUs`, `randReadQueueDepth` | the 4 KiB random-read pass |
 
+### Steady state
+
+A 1 GiB write lands in the drive's cache and is over before the controller
+warms. The write is cut into one-second windows and the **last third** of them is
+summarised: `writeSteadyStateMBs` is its mean and `writeSteadyStateCov` its
+coefficient of variation (0.1 is 10%). Both are absent for a write shorter than
+six whole seconds. Use `DISK_IO_FILL_PCT` with a duration long enough to fill the
+drive's cache to get a figure that describes the drive and not the cache.
+
 The random-read p99 comes from a two-tier histogram: 1 µs resolution to 20 ms,
 100 µs to 2 s, and the slowest read seen beyond that. A tail is therefore always
 reported, never dropped, and can only be overstated.
@@ -124,8 +139,9 @@ hides exactly that.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DISK_IO_PATH` | — | **required**; absolute directory, mounted via `spec.runner.hostPaths`. A comma-separated list measures each in turn, with an equal share of the duration, and reports the worst of them |
+| `DISK_IO_PATH` | discovered | absolute directory, absolute directory, mounted via `spec.runner.hostPaths`. A comma-separated list measures each in turn, with an equal share of the duration, and reports the worst of them |
 | `DISK_IO_SIZE_MB` | 1024 | bytes written, before the free-space check |
+| `DISK_IO_FILL_PCT` | — | sustained mode: write this percentage (1-90) of the free space **above the 2 GiB reserve**, per directory, instead of `DISK_IO_SIZE_MB`. Raise `BURNIN_DURATION_SECONDS` to match, or the write stops at the deadline |
 | `DISK_IO_BLOCK_KB` | 1024 | must be a multiple of 4 KiB, the `O_DIRECT` alignment |
 | `BURNIN_DURATION_SECONDS` | 120 | caps the run; a slow device writes less than `DISK_IO_SIZE_MB` |
 
@@ -142,15 +158,6 @@ standard-library Go program.
 Enforced twice rather than remembered: `metricnames_test.go` fails `make test`
 if any non-test source imports a path outside the standard library, and the
 image builds with `GOPROXY=off` so a dependency cannot be fetched at all.
-
-## Not implemented
-
-**Steady-state writes.** The write is `DISK_IO_SIZE_MB` (1 GiB by default), which
-is short of leaving an SLC cache or heating a controller. A sustained mode sized
-to the device, and a drift figure over it, is not here yet (#723).
-
-**Discovering every mounted NVMe.** The directories to test are listed in
-`DISK_IO_PATH`; the runner does not enumerate the node's mounts itself.
 
 ## Status
 

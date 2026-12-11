@@ -63,6 +63,26 @@ func fin(code int, format string, args ...any) int {
 	return code
 }
 
+// maxFillPct caps the sustained mode. The reserve is held back as well, so even
+// 90 leaves the larger of 10% and 2 GiB of what was free.
+const maxFillPct = 90
+
+// sustainedBytes is the write size for DISK_IO_FILL_PCT: pct percent of the free
+// space ABOVE the reserve, rounded down to whole blocks. Zero when nothing is
+// left above the reserve.
+func sustainedBytes(free uint64, pct, block int) uint64 {
+	if free <= reserveBytes || pct <= 0 {
+		return 0
+	}
+	n := (free - reserveBytes) * uint64(pct) / 100
+	return n / uint64(block) * uint64(block)
+}
+
+func isDirectory(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
 // freeSpace is the seam for the free-space read, which only exists on Linux.
 var freeSpace = freeBytes
 
@@ -72,6 +92,10 @@ type config struct {
 	block           int
 	totalBytes      uint64
 	depth           int
+
+	// fillPct, when set, sizes the write to that percentage of the free space
+	// above the reserve instead of to sizeMB: the sustained mode.
+	fillPct int
 }
 
 // outcome is one directory's result. It carries what happened rather than
@@ -85,6 +109,10 @@ type outcome struct {
 	rnd     randResult
 	randRan bool
 	depth   int
+
+	// The last third of the write, from steadyState; unset when the write was
+	// too short to have one.
+	steady, steadyCov opt[float64]
 }
 
 func (o outcome) stop(code int, format string, args ...any) outcome {
@@ -111,12 +139,24 @@ func parseDirs(v string) []string {
 
 func run() int {
 	dirs := parseDirs(os.Getenv("DISK_IO_PATH"))
+	if len(dirs) == 0 && directSupported {
+		// Rule 1 is that no directory is ever INVENTED. A directory this
+		// container has mounted from a local NVMe namespace is not invented: it
+		// is a place the operator already exposed, found rather than guessed,
+		// and the container's own overlay filesystem can never match.
+		dirs = discoverNVMeDirs("/proc/self/mountinfo", "/sys/block", isDirectory)
+		if len(dirs) > 0 {
+			logf("disk-io: DISK_IO_PATH is not set; measuring the NVMe-backed mounts found in this pod: %s",
+				strings.Join(dirs, ", "))
+		}
+	}
 	if len(dirs) == 0 {
 		// Rule 1: no declared path, no test. Inventing one would measure the
 		// container's overlay filesystem and report it as the node's NVMe.
-		return fin(exitSkip, "DISK_IO_PATH is not set, so there is no declared place to measure. "+
-			"Point it at a directory this pod mounts through spec.runner.hostPaths — there is deliberately "+
-			"no default, because a default would measure the container's own filesystem and call it the node's disk")
+		return fin(exitSkip, "DISK_IO_PATH is not set and no read-write NVMe-backed mount was found in this "+
+			"pod, so there is no declared place to measure. Point it at a directory this pod mounts through "+
+			"spec.runner.hostPaths — there is deliberately no default, because a default would measure the "+
+			"container's own filesystem and call it the node's disk")
 	}
 	if !directSupported {
 		return fin(exitSkip, "this platform has no O_DIRECT, so a measurement here would be of the page "+
@@ -133,6 +173,12 @@ func run() int {
 		sizeMB:  envInt("DISK_IO_SIZE_MB", 1024),
 		blockKB: envInt("DISK_IO_BLOCK_KB", 1024),
 		depth:   envInt("DISK_IO_RANDREAD_DEPTH", defaultRandDepth),
+		fillPct: envInt("DISK_IO_FILL_PCT", 0),
+	}
+	if cfg.fillPct > maxFillPct {
+		return fin(exitError, "DISK_IO_FILL_PCT=%d is above %d. The write is sized from the free space above "+
+			"the %s reserve, and a burn-in must not be the reason a node starts evicting for disk pressure",
+			cfg.fillPct, maxFillPct, humanBytes(reserveBytes))
 	}
 	duration := envInt("BURNIN_DURATION_SECONDS", 120)
 
@@ -217,6 +263,14 @@ func measureDir(dir string, cfg config, window time.Duration) outcome {
 		return o.stop(exitError, "could not read free space on %s: %v — the write is refused rather than "+
 			"attempted blind", dir, err)
 	}
+	if cfg.fillPct > 0 {
+		cfg.totalBytes = sustainedBytes(free, cfg.fillPct, cfg.block)
+		if cfg.totalBytes == 0 {
+			return o.stop(exitError, "%s has %s free, which leaves nothing above the %s reserve to write "+
+				"in sustained mode", dir, humanBytes(free), humanBytes(reserveBytes))
+		}
+		cfg.sizeMB = int(cfg.totalBytes >> 20)
+	}
 	if err := spaceCheck(free, cfg.totalBytes); err != nil {
 		return o.stop(exitError, "%v", err)
 	}
@@ -273,6 +327,13 @@ func measureDir(dir string, cfg config, window time.Duration) outcome {
 		// Past the first byte the device was reached and it failed, which IS a
 		// verdict about the part.
 		return o.stop(exitFail, "write failed after %s: %v", humanBytes(write.bytes), werr)
+	}
+
+	if len(write.lat) > 1 {
+		// The last latency is the flush, which is not a block.
+		if m, c, ok := steadyState(write.lat[:len(write.lat)-1], cfg.block); ok {
+			o.steady, o.steadyCov = some(m), some(c)
+		}
 	}
 
 	read, rerr := readPass(target, cfg.block, splitReadWindow(time.Now(), deadline))
@@ -368,7 +429,7 @@ func worst(vals []opt[float64], higher bool) (float64, bool) {
 // produced it. A single directory reports exactly its own figures.
 func reportAll(outs []outcome) {
 	var dirs []string
-	var wbw, rbw, lat, p99, iops, rp99 []opt[float64]
+	var wbw, rbw, lat, p99, iops, rp99, steady, cov []opt[float64]
 	errs, ran, depth := 0, false, 0
 	for _, o := range outs {
 		dirs = append(dirs, o.dir)
@@ -382,6 +443,7 @@ func reportAll(outs []outcome) {
 			r = some(throughputMBs(o.read.bytes, o.read.elapsed))
 		}
 		wbw, rbw = append(wbw, w), append(rbw, r)
+		steady, cov = append(steady, o.steady), append(cov, o.steadyCov)
 
 		// Latency is reported over BOTH directions together, because the metric
 		// registry has one ioLatencyUs and a drive that stalls does not care
@@ -412,6 +474,12 @@ func reportAll(outs []outcome) {
 	}
 	if v, ok := worst(rbw, false); ok {
 		metric("readBandwidthMBs", trim(v))
+	}
+	if v, ok := worst(steady, false); ok {
+		metric("writeSteadyStateMBs", trim(v))
+	}
+	if v, ok := worst(cov, true); ok {
+		metric("writeSteadyStateCov", trim(v))
 	}
 	if v, ok := worst(lat, true); ok {
 		metric("ioLatencyUs", trim(v))

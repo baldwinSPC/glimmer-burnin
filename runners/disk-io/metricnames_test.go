@@ -36,6 +36,8 @@ func TestEmittedMetricNamesObeyTheContract(t *testing.T) {
 		"ioErrors=0",
 		"diskIoPath=/mnt/scratch",
 		"randReadQueueDepth=32",
+		"writeSteadyStateMBs=1500.250",
+		"writeSteadyStateCov=0.081",
 		"randReadIops=512345",
 		"randReadP99LatencyUs=84.000",
 		// disk-io's NVMe health, nvme.go.

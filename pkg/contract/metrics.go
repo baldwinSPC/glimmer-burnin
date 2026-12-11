@@ -1712,6 +1712,22 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// disk-io's sustained write (#723): the last third of the write's
+	// one-second windows, past the drive's cache and warm-up.
+	"writeSteadyStateMBs": {
+		Name: "writeSteadyStateMBs", Unit: UnitMegabytesPerSecond,
+		Description:  "mean write throughput over the last third of the write's one-second windows, decimal MB/s: what the drive sustains once its cache is full and the controller is warm. Absent when the write was too short (under six whole seconds) to have one. A floor",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"writeSteadyStateCov": {
+		Name: "writeSteadyStateCov", Unit: UnitNone,
+		Description:  "coefficient of variation (standard deviation over mean, so 0.1 is 10%) of the throughput across the same last third. A drive that still swings widely there stalls a training step even when the mean is fine. Evidence: a fleet ceiling needs a measured baseline",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// disk-io's NVMe health (#722): the SMART / Health log, the temperature and
 	// the firmware, for every local NVMe controller. A field that could not be
 	// read is ABSENT, never zero, and a node-level figure is absent unless every
