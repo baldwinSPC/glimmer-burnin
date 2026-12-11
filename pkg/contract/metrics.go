@@ -1780,6 +1780,54 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"clockSynchronized": {
+		Name: "clockSynchronized", Unit: UnitNone,
+		Description:  "1 when the kernel reports the clock as synchronised (adjtimex state is not TIME_ERROR and STA_UNSYNC is clear), 0 when not. n/a where adjtimex is unavailable (non-Linux). Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"clockOffsetAbsUs": {
+		Name: "clockOffsetAbsUs", Unit: UnitMicroseconds,
+		Description:  "absolute clock offset from the kernel's discipline source, in microseconds (adjtimex offset, nanoseconds converted when STA_NANO is set). Meaningful only while clockSynchronized is 1; n/a where adjtimex is unavailable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineMitigationsOff": {
+		Name: "cmdlineMitigationsOff", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline contains mitigations=off, 0 when not; n/a when the command line cannot be read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineIsolcpus": {
+		Name: "cmdlineIsolcpus", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline sets isolcpus, 0 when not; n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineHugepagesSet": {
+		Name: "cmdlineHugepagesSet", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline sets hugepages or hugepagesz, 0 when not; n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineIommuOn": {
+		Name: "cmdlineIommuOn", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline enables the IOMMU (intel_iommu=on, amd_iommu=on, iommu=pt or iommu.passthrough=1), 0 when not; n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdline": {
+		Name: "cmdline", Unit: UnitNone,
+		Description:  "the kernel command line, whitespace-normalised. A label that may carry site-specific values; gate the cmdline* booleans, or compare cmdlineDigest across nodes in a report",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cmdlineDigest": {
+		Name: "cmdlineDigest", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over the normalised kernel command line; equal digests mean equal command lines. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// #547. Evidence, not a gate: a soak whose clock is still moving at the end
 	// has a sustained figure that describes a transient, and a reader should
 	// know that before trusting it — but a threshold on the drift would turn a

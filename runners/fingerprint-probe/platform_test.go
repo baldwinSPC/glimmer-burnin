@@ -171,3 +171,43 @@ func TestIntelPstateNoTurboInvertsToBoost(t *testing.T) {
 		t.Errorf("no_turbo=1 gave boost %d (%v), want 0", v, ok)
 	}
 }
+
+func TestCmdlineParametersAreBooleansAndTheLineIsDigested(t *testing.T) {
+	expect(t, platform(t, "healthy"), map[string]string{
+		"cmdlineMitigationsOff": "0", "cmdlineIsolcpus": "1", "cmdlineHugepagesSet": "1", "cmdlineIommuOn": "1",
+	})
+	expect(t, platform(t, "degraded"), map[string]string{
+		"cmdlineMitigationsOff": "1", "cmdlineIsolcpus": "0", "cmdlineHugepagesSet": "0", "cmdlineIommuOn": "0",
+	})
+	got := platform(t, "healthy")
+	if len(got["cmdlineDigest"]) != 16 || got["cmdline"] == "" {
+		t.Errorf("cmdline %q digest %q", got["cmdline"], got["cmdlineDigest"])
+	}
+	// An unreadable command line is unknown: 0 would say "mitigations are on".
+	for _, m := range cmdlineMetrics(t.TempDir()) {
+		if m.val != "n/a" {
+			t.Errorf("%s = %q with no cmdline, want n/a", m.key, m.val)
+		}
+	}
+}
+
+func TestInterpretTimex(t *testing.T) {
+	cases := []struct {
+		state  int
+		status int32
+		off    int64
+		sync   string
+		us     string
+	}{
+		{0, 0, -250, "1", "250"},
+		{timeError, staUnsync, 0, "0", "0"},
+		{0, staUnsync, 10, "0", "10"},
+		{0, staNano, -3_000_000, "1", "3000"}, // nanoseconds
+	}
+	for _, c := range cases {
+		got := interpretTimex(c.state, c.status, c.off)
+		if got[0].val != c.sync || got[1].val != c.us {
+			t.Errorf("%+v -> %+v", c, got)
+		}
+	}
+}

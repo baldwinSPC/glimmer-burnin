@@ -139,6 +139,8 @@ func readPlatform(sysfs, procfs string, devices []device) []kv {
 	}
 	label("transparentHugepages", thpMode(sysfs))
 
+	out = append(out, clockMetrics()...)
+	out = append(out, cmdlineMetrics(procfs)...)
 	return append(out, readDIMMs(sysfs)...)
 }
 

@@ -72,6 +72,8 @@ default-`Required` gate fails closed), never `0`.
 | `numaNodeCount`, `numaNodeCpusMin`, `acceleratorsNumaUnbound` | NUMA layout; accelerators with `numa_node -1` on a multi-node host |
 | `kernelTaintMask`, `kernelTaintFaultBits` | `/proc/sys/kernel/tainted`; the second keeps only machine check, bad page, oops and soft lockup, so `Equal 0` is a sound gate on a GPU host that is tainted by design |
 | `hugepagesTotal`, `hugepagesFree`, `hugepagesReservedGB` | default-size hugepages from `/proc/meminfo` |
+| `clockSynchronized`, `clockOffsetAbsUs` | adjtimex (read-only) sync state and absolute offset; `n/a` off Linux |
+| `cmdlineMitigationsOff`, `cmdlineIsolcpus`, `cmdlineHugepagesSet`, `cmdlineIommuOn` | 1/0 for those `/proc/cmdline` parameters (the issue names none; these are a choice); the line and its digest are `cmdline`, `cmdlineDigest` (Evidence) |
 | `dimmCount`, `dimmSlotCount`, `dimmTotalGB`, `dimmsBelowRatedSpeed` | SMBIOS type 17: modules installed, sockets, their summed size, modules whose configured speed is below rated |
 
 Strings (`cpuModel`, `cpuStepping`, `cpuGovernors`, `kernelTaintFlags`,
@@ -84,8 +86,7 @@ memory and taint); override with `FINGERPRINT_PROBE_PROCFS`. The SMBIOS table
 `/sys/firmware/dmi/tables/DMI` is mode 0400 root: run as an unprivileged user
 and every `dimm*` figure is `n/a`, which is correct, not an error. There is no
 per-channel DIMM count, because SMBIOS locators are vendor free text; cpu-bench
-reads channels from EDAC. Not yet read: `adjtimex` clock sync state and
-`/proc/cmdline`.
+reads channels from EDAC (#821).
 
 The host fields (#541) come from the same read-only sysfs mount and answer "is
 this the machine we bought". On a DGX Spark they read `cpuCount=20`,
