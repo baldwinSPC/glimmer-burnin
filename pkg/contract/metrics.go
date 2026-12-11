@@ -1637,6 +1637,13 @@ var registry = map[string]Metric{
 		Combination:  CombineCollective,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"hplMxpRefinementSteps": {
+		Name: "hplMxpRefinementSteps", Unit: UnitNone,
+		Description:  "the MOST iterative-refinement corrections any solve in the window needed to reach its residual (the NVIDIA runner's in-house solver; rocHPL-MxP does not report it). A healthy part converges in a handful; a count that climbs between runs on the same N is low-precision arithmetic going wrong before it is wrong enough to fail the residual check. Evidence, with no calibrated ceiling",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"hplMxpMatrixN": {
 		Name: "hplMxpMatrixN", Unit: UnitNone,
 		Description:  "the global matrix order N the solves ran at; an input, and the reason two runs' GFLOP/s are or are not comparable",

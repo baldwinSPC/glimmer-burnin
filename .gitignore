@@ -37,6 +37,7 @@ cover.out
 /gemm-sweep
 /gpu-burn
 /gpu-burn-rocm
+/hpl-mxp
 /hpl-mxp-rocm
 /gpudirect-rdma
 /host-health

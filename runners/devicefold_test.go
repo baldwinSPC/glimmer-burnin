@@ -62,6 +62,10 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"compute-smoke":      true,
 		"compute-smoke-rocm": true,
 		"gemm-sweep":         true,
+		// hpl-mxp's solver binary reads its allocation through the header
+		// (probe) and folds every device's power and temperature through it
+		// (watch); the solve itself is one MPI rank per allocated device.
+		"hpl-mxp": true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop

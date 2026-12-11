@@ -201,6 +201,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"hplMxpResidualThreshold":    {UnitNone, ThresholdUseEvidence},
 		"hplMxpResidualFailures":     {UnitNone, ThresholdUseAcceptance},
 		"hplMxpSolves":               {UnitNone, ThresholdUseEvidence},
+		"hplMxpRefinementSteps":      {UnitNone, ThresholdUseEvidence},
 		"hplMxpMatrixN":              {UnitNone, ThresholdUseEvidence},
 		"hplMxpGridRanks":            {UnitNone, ThresholdUseEvidence},
 		"meanTempUnderLoadC":         {UnitCelsius, ThresholdUseAcceptance},
