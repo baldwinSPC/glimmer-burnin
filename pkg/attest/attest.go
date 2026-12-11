@@ -15,11 +15,12 @@
 //   - in-toto Statement v1 (https://github.com/in-toto/attestation): subject
 //     digests plus a typed predicate.
 //
-// Keys are Ed25519, held in PEM files (PKCS#8 private, PKIX public), and
-// everything here is the Go standard library: a verifier that links a
-// signing framework to read a verdict is a tax this project does not levy on
-// its consumers. Keyless (Sigstore) and KMS signing are deliberately not here
-// yet; they are additional ways to produce the same envelope.
+// Keys are Ed25519 or ECDSA P-256, in PEM files (PKCS#8 private, PKIX public)
+// or behind the Signer interface (a KMS), and everything here is the Go
+// standard library: a verifier that links a signing framework to read a
+// verdict is a tax this project does not levy on its consumers. Keyless
+// (Sigstore) signing is deliberately not here; it would be one more way to
+// produce the same envelope.
 //
 // The package has no Kubernetes dependency.
 package attest
@@ -199,36 +200,41 @@ func KeyID(pub ed25519.PublicKey) string {
 	return SHA256(der)
 }
 
-// Sign wraps st in a DSSE envelope signed with key.
+// Sign wraps st in a DSSE envelope signed with an in-memory Ed25519 key. It
+// is SignWith over NewSigner(key); a key held elsewhere goes through SignWith.
 func Sign(st Statement, key ed25519.PrivateKey) (Envelope, error) {
 	if len(key) != ed25519.PrivateKeySize {
 		return Envelope{}, errors.New("attest: not an Ed25519 private key")
 	}
-	payload, err := json.Marshal(st)
+	s, err := NewSigner(key)
 	if err != nil {
 		return Envelope{}, err
 	}
-	sig := ed25519.Sign(key, PAE(PayloadType, payload))
-	return Envelope{
-		PayloadType: PayloadType,
-		Payload:     base64.StdEncoding.EncodeToString(payload),
-		Signatures: []Signature{{
-			KeyID: KeyID(key.Public().(ed25519.PublicKey)),
-			Sig:   base64.StdEncoding.EncodeToString(sig),
-		}},
-	}, nil
+	return SignWith(st, s)
 }
 
-// Verify checks that at least one of env's signatures is pub's over env's
+// Verify is VerifyWith for an Ed25519 public key.
+func Verify(env Envelope, pub ed25519.PublicKey) (Statement, error) {
+	if len(pub) != ed25519.PublicKeySize {
+		return Statement{}, errors.New("not an Ed25519 public key")
+	}
+	v, err := NewVerifier(pub)
+	if err != nil {
+		return Statement{}, err
+	}
+	return VerifyWith(env, v)
+}
+
+// VerifyWith checks that at least one of env's signatures is v's over env's
 // payload, and returns the statement it carries.
 //
 // It fails closed on everything it does not recognise: another payload type,
 // another statement version, another predicate type, a subject without a
 // sha256 digest. It does NOT check what the subject digests refer to; the
 // caller holds those bytes and must compare them (see Statement.Digest).
-func Verify(env Envelope, pub ed25519.PublicKey) (Statement, error) {
-	if len(pub) != ed25519.PublicKeySize {
-		return Statement{}, errors.New("not an Ed25519 public key")
+func VerifyWith(env Envelope, v Verifier) (Statement, error) {
+	if v == nil {
+		return Statement{}, errors.New("no verification key")
 	}
 	if env.PayloadType != PayloadType {
 		return Statement{}, fmt.Errorf("payload type %q is not %q", env.PayloadType, PayloadType)
@@ -244,16 +250,16 @@ func Verify(env Envelope, pub ed25519.PublicKey) (Statement, error) {
 	ok := false
 	for _, s := range env.Signatures {
 		sig, err := decodeB64(s.Sig)
-		if err != nil || len(sig) != ed25519.SignatureSize {
+		if err != nil {
 			continue
 		}
-		if ed25519.Verify(pub, msg, sig) {
+		if v.Verify(msg, sig) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		return Statement{}, fmt.Errorf("no signature verifies with key %s", KeyID(pub))
+		return Statement{}, fmt.Errorf("no signature verifies with key %s", v.KeyID())
 	}
 
 	// Only now is the payload trusted enough to parse.
@@ -274,6 +280,18 @@ func Verify(env Envelope, pub ed25519.PublicKey) (Statement, error) {
 		return Statement{}, fmt.Errorf("predicate kind %q is unknown", st.Predicate.Kind)
 	}
 	return st, nil
+}
+
+// ParseEnvelope reads and validates a delivery envelope.
+func ParseEnvelope(b []byte) (*contract.Envelope, error) {
+	var env contract.Envelope
+	if err := json.Unmarshal(b, &env); err != nil {
+		return nil, fmt.Errorf("not an envelope: %w", err)
+	}
+	if err := env.Validate(); err != nil {
+		return nil, fmt.Errorf("not a valid envelope: %w", err)
+	}
+	return &env, nil
 }
 
 // Digest is the subject's sha256 digest. Valid only on a statement Verify

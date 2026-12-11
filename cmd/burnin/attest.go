@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -48,8 +47,10 @@ USAGE
   taken from the terminal envelope. verify re-derives it from TARGET and refuses
   a predicate that disagrees.
 
-  Keys are Ed25519 PEM: PKCS#8 private, PKIX public. keygen writes PREFIX.key
-  (mode 0600) and PREFIX.pub; 'openssl genpkey -algorithm ed25519' also works.
+  Keys are Ed25519 or ECDSA P-256 PEM: PKCS#8 private, PKIX public. keygen
+  writes an Ed25519 PREFIX.key (mode 0600) and PREFIX.pub; 'openssl genpkey'
+  also works. A key held in a KMS signs through pkg/attest's Signer interface
+  and verifies here with its exported PKIX public key.
 
 EXIT
   0  signed / signature valid and TARGET unchanged
@@ -141,32 +142,52 @@ func runAttestSign(args []string) error {
 		fs.Usage()
 		return exitWith(exitError, fmt.Errorf("attest sign takes --key and exactly one TARGET"))
 	}
-	kb, err := os.ReadFile(*keyPath)
+	signer, err := attest.LoadSigner(*keyPath)
 	if err != nil {
 		return exitWith(exitError, err)
-	}
-	key, err := attest.ParsePrivateKey(kb)
-	if err != nil {
-		return exitWith(exitError, fmt.Errorf("%s: %w", *keyPath, err))
 	}
 	target := fs.Arg(0)
+	dst, digest, err := signTarget(target, *out, signer)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	fmt.Printf("signed %s (sha256:%s) with key %s -> %s\n", target, digest, signer.KeyID(), dst)
+	return nil
+}
+
+// signTarget signs a sealed results directory or an envelope file and writes
+// the attestation to out, or to the default place when out is empty. It is
+// shared by 'burnin attest sign' and 'burnin run --sign-key'.
+func signTarget(target, out string, signer attest.Signer) (dst, digest string, err error) {
 	st, err := statementFor(target)
 	if err != nil {
-		return exitWith(exitError, err)
+		return "", "", err
 	}
-	env, err := attest.Sign(st, key)
+	env, err := attest.SignWith(st, signer)
 	if err != nil {
-		return exitWith(exitError, err)
+		return "", "", err
 	}
-	dst := *out
+	dst = out
 	if dst == "" {
 		dst = defaultAttestPath(target)
 	}
 	if err := writeAttestation(dst, env); err != nil {
-		return exitWith(exitError, err)
+		return "", "", err
 	}
-	fmt.Printf("signed %s (sha256:%s) with key %s -> %s\n", target, st.Digest(), env.Signatures[0].KeyID, dst)
-	return nil
+	return dst, st.Digest(), nil
+}
+
+// loadVerifier reads a public key file for verify.
+func loadVerifier(path string) (attest.Verifier, error) {
+	kb, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	v, err := attest.ParseVerifier(kb)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return v, nil
 }
 
 func runAttestVerify(args []string) error {
@@ -180,13 +201,9 @@ func runAttestVerify(args []string) error {
 		fs.Usage()
 		return exitWith(exitError, fmt.Errorf("attest verify takes --key and exactly one TARGET"))
 	}
-	kb, err := os.ReadFile(*keyPath)
+	pub, err := loadVerifier(*keyPath)
 	if err != nil {
 		return exitWith(exitError, err)
-	}
-	pub, err := attest.ParsePublicKey(kb)
-	if err != nil {
-		return exitWith(exitError, fmt.Errorf("%s: %w", *keyPath, err))
 	}
 	target := fs.Arg(0)
 	if *attPath == "" {
@@ -207,23 +224,27 @@ func runAttestVerify(args []string) error {
 		}
 		return exitWith(exitFail, fmt.Errorf("%s: %d problem(s)", target, len(problems)))
 	}
-	fmt.Printf("OK %s is signed by key %s and unchanged\n", target, attest.KeyID(pub))
+	fmt.Printf("OK %s is signed by key %s and unchanged\n", target, pub.KeyID())
+	printSignedVerdict(st)
+	return nil
+}
+
+func printSignedVerdict(st attest.Statement) {
 	if v := st.Predicate.Verdict; v != nil {
 		fmt.Printf("   run %s/%s (uid %s): %s %s, baseline=%t\n", v.Run.Namespace, v.Run.Name, v.Run.UID, v.Reason, v.Phase, v.Baseline)
 	} else {
 		fmt.Println("   no verdict: the directory holds no terminal envelope")
 	}
-	return nil
 }
 
 // verifyAttestation returns every problem it finds rather than the first,
 // as verifyDir does. err is reserved for a target it cannot read at all.
-func verifyAttestation(target string, attBytes []byte, pub ed25519.PublicKey) (attest.Statement, []string, error) {
+func verifyAttestation(target string, attBytes []byte, pub attest.Verifier) (attest.Statement, []string, error) {
 	var env attest.Envelope
 	if err := json.Unmarshal(attBytes, &env); err != nil {
 		return attest.Statement{}, []string{fmt.Sprintf("attestation is not a DSSE envelope: %v", err)}, nil
 	}
-	st, err := attest.Verify(env, pub)
+	st, err := attest.VerifyWith(env, pub)
 	if err != nil {
 		return attest.Statement{}, []string{"signature: " + err.Error()}, nil
 	}
@@ -341,16 +362,7 @@ func statementFor(target string) (attest.Statement, error) {
 	return attest.NewStatement(sumsFile, sums, p), nil
 }
 
-func parseEnvelope(b []byte) (*contract.Envelope, error) {
-	var env contract.Envelope
-	if err := json.Unmarshal(b, &env); err != nil {
-		return nil, fmt.Errorf("not an envelope: %w", err)
-	}
-	if err := env.Validate(); err != nil {
-		return nil, fmt.Errorf("not a valid envelope: %w", err)
-	}
-	return &env, nil
-}
+func parseEnvelope(b []byte) (*contract.Envelope, error) { return attest.ParseEnvelope(b) }
 
 // writeAttestation writes atomically: a half-written attestation must never
 // sit where a verifier will read it.

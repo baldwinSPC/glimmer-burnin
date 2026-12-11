@@ -88,7 +88,11 @@ func attestProblems(t *testing.T, target, attPath string, pub ed25519.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, p, err := verifyAttestation(target, b, pub)
+	v, err := attest.NewVerifier(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, p, err := verifyAttestation(target, b, v)
 	if err != nil {
 		t.Fatalf("verifyAttestation: %v", err)
 	}
