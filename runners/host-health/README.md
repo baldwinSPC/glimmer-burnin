@@ -219,8 +219,14 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    # remappedRows is not gated here: a failed or pending remap fails the runner
-    # itself, and a lifetime bound is a LessThanOrEqual suited to the part model.
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
     - { metric: pcieReplayErrors,  comparison: Equal, value: "0" }
     - { metric: nicLinkDownEvents, comparison: Equal, value: "0" }
     # Recommended additions. Each one is a real fault that the five above do

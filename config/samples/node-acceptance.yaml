@@ -460,15 +460,23 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    # remappedRows is deliberately NOT gated here any more. `remappedRows Equal
-    # 0` failed a node forever for one historical correctable remap, which is the
-    # repair mechanism working, on every periodic re-verification. The runner
-    # itself fails a node on the two ACTIONABLE row-remap states, a FAILED remap
-    # (no spare rows left) and a PENDING one (a reset is needed), through its
-    # exit code. AMD parts have no row remapper and declare the remap counters
-    # `n/a`, so nothing here fails them for a counter that cannot exist. To also
-    # bound the lifetime count, add a threshold for your part model:
+    # The row remapper is gated on its two ACTIONABLE states, not on history.
+    # `remappedRows Equal 0` failed a node forever for one historical correctable
+    # remap, which is the repair mechanism working, on every periodic
+    # re-verification. A FAILED remap (no spare rows left) and a PENDING one (a
+    # reset is needed) are the states that need action. AMD parts have no row
+    # remapper and GB10 has no ECC, so both declare these `n/a` and the gates are
+    # not evaluated there. The lifetime remappedRows is evidence; to bound it,
+    # add a threshold for your part model (see docs/thresholds.md):
     #   - { metric: remappedRows, comparison: LessThanOrEqual, value: "<N>" }
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile
