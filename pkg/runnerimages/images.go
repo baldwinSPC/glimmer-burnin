@@ -519,6 +519,9 @@ func WithoutDefault() []contract.TestKind {
 		// #680: source and fixture tests against DMTF mockups only; no BMC has
 		// been read by it and no tag exists.
 		contract.KindRedfishOOB,
+		// #764: source and fixture tests against DMTF mockups only; no node
+		// has been cycled by it and no tag exists.
+		contract.KindNodeCycle,
 	}
 }
 

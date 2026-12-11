@@ -1949,6 +1949,58 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// node-cycle (#764). A PowerCycle or Reboot loop's numbers are written by
+	// the operator, which drives the loop; a LinkFlap's by the runner, which
+	// flaps the link inside one pod. Failure counts are the verdict's own
+	// evidence; the timings are what a profile gates on.
+	"cyclesCompleted": {
+		Name: "cyclesCompleted", Unit: UnitNone,
+		Description:  "power cycles or reboots after which the node returned Ready under a new boot ID and was re-probed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cycleFailures": {
+		Name: "cycleFailures", Unit: UnitNone,
+		Description:  "completed cycles after which a device, CPU, memory or NVMe drive present in the pre-cycle fingerprint-probe baseline was missing. Any is a Fail",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cycleReadyMaxS": {
+		Name: "cycleReadyMaxS", Unit: UnitSeconds,
+		Description:  "the longest any cycle took from its action to the node reporting Ready under a new boot ID",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkFlapsCompleted": {
+		Name: "linkFlapsCompleted", Unit: UnitNone,
+		Description:  "link flaps (down, hold, up) the node-cycle runner performed on the named interface",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkFlapFailures": {
+		Name: "linkFlapFailures", Unit: UnitNone,
+		Description:  "link flaps after which the interface did not report carrier and operstate up within the link timeout. Any is a Fail",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkRetrainMaxS": {
+		Name: "linkRetrainMaxS", Unit: UnitSeconds,
+		Description:  "the longest time, over every flap that retrained, from setting the link up to carrier and operstate up",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkRetrainMeanS": {
+		Name: "linkRetrainMeanS", Unit: UnitSeconds,
+		Description:  "the mean retrain time over every flap that retrained",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkErrorsDelta": {
+		Name: "linkErrorsDelta", Unit: UnitNone,
+		Description:  "rx_errors + tx_errors + rx_crc_errors + rx_frame_errors on the flapped interface, end of the loop minus start, from /sys/class/net/<if>/statistics; omitted where the counters could not be read",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 }
 
 // Lookup returns the registered metric, if this is one the project owns —

@@ -69,6 +69,80 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              cycle:
+                description: |-
+                  Cycle says how a node-cycle test cycles the node. Required for that kind
+                  and refused on every other. See CycleSpec.
+                properties:
+                  cycles:
+                    description: Cycles is how many power cycles, reboots or link
+                      flaps to perform.
+                    format: int32
+                    maximum: 50
+                    minimum: 1
+                    type: integer
+                  holdDownSeconds:
+                    description: |-
+                      HoldDownSeconds is how long a LinkFlap keeps the link down each cycle.
+                      Defaults to 5.
+                    format: int32
+                    maximum: 300
+                    minimum: 1
+                    type: integer
+                  interface:
+                    description: |-
+                      Interface is the network interface a LinkFlap takes down and up.
+                      Required for LinkFlap and refused for the other methods.
+                    pattern: ^[A-Za-z0-9_.:-]{1,15}$
+                    type: string
+                  linkTimeoutSeconds:
+                    description: |-
+                      LinkTimeoutSeconds is how long a LinkFlap waits for carrier after
+                      setting the link up. A link that does not retrain within it is a failed
+                      flap. Defaults to 60.
+                    format: int32
+                    maximum: 600
+                    minimum: 1
+                    type: integer
+                  method:
+                    description: Method is PowerCycle, Reboot or LinkFlap.
+                    enum:
+                    - PowerCycle
+                    - Reboot
+                    - LinkFlap
+                    type: string
+                  probeTest:
+                    description: |-
+                      ProbeTest names a fingerprint-probe test in the same profile. Required
+                      for PowerCycle and Reboot: its pod is run once before the first cycle
+                      for a baseline and again after every cycle, and a device present in the
+                      baseline and missing after a cycle fails the test. The probe test also
+                      runs on its own in profile order.
+                    type: string
+                  readyTimeoutSeconds:
+                    description: |-
+                      ReadyTimeoutSeconds is how long a node may take, after a cycle's action,
+                      to come back under a new boot ID and report Ready. A node that rebooted
+                      and does not return within it fails the test. Defaults to 1800.
+                    format: int32
+                    maximum: 7200
+                    minimum: 60
+                    type: integer
+                  resetType:
+                    description: |-
+                      ResetType is the Redfish ResetType a PowerCycle sends: PowerCycle (the
+                      default), FullPowerCycle (an AC cycle, where the service supports it) or
+                      ForceRestart. The runner refuses a value the BMC does not advertise in
+                      its allowable values rather than substituting another.
+                    enum:
+                    - PowerCycle
+                    - FullPowerCycle
+                    - ForceRestart
+                    type: string
+                required:
+                - cycles
+                - method
+                type: object
               durationSeconds:
                 description: |-
                   DurationSeconds bounds a single execution (0 = the kind's default).

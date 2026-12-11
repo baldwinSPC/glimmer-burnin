@@ -182,6 +182,12 @@ func buildPlanWithLabels(
 	if err := refuseUnenforceableOutOfBand(tests); err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseMisplacedCycle(tests); err != nil {
+		return nil, err
+	}
+	if err := refuseUnresolvableCycleProbe(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseUnreachableAxes(tests); err != nil {
 		return nil, err
 	}

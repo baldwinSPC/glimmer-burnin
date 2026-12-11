@@ -82,7 +82,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 }
 
 func main() {
-	var metricsAddr, probeAddr, clusterName string
+	var metricsAddr, probeAddr, clusterName, allowNodeCycling string
 	var enableLeaderElection bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -92,9 +92,19 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	flag.StringVar(&allowNodeCycling, "allow-node-cycling", "",
+		"Comma-separated node-cycle methods this operator may carry out: power-cycle, reboot, "+
+			"link-flap. Empty (the default) allows none, and a profile with a node-cycle test is "+
+			"refused at run start: rebooting a fleet is enabled here, never by a profile alone.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+
+	allowedCycles, err := controller.ParseAllowedCycleMethods(allowNodeCycling)
+	if err != nil {
+		setupLog.Error(err, "invalid flag")
+		os.Exit(1)
+	}
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
@@ -122,6 +132,8 @@ func main() {
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		// #764: off unless whoever runs the operator turned it on.
+		AllowedCycleMethods: allowedCycles,
 		// The same namespace the NodeFingerprint controller writes to, so a run
 		// can read a node's accelerator vendor and pick that vendor's runner
 		// image. Empty (no downward API) simply means the vendor is never read.

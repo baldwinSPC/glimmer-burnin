@@ -53,3 +53,4 @@ cover.out
 /thermal-soak
 /thermal-soak-rocm
 /xpu-diag
+/node-cycle

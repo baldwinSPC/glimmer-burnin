@@ -304,7 +304,18 @@ const (
 	// kind. Credentials come from a Secret labelled
 	// burnin.glimmer.ai/bmc-credential: "true"; see spec.redfish.
 	KindRedfishOOB TestKind = "redfish-oob"
-	KindCustom     TestKind = "custom" // any image; no built-in parsing
+
+	// KindNodeCycle CYCLES a node (#764): a Redfish power cycle or an in-band
+	// OS reboot, N times, each followed by waiting for the node to return
+	// Ready and re-running the fingerprint probe to compare inventory — or a
+	// link-flap loop on one named, non-management interface. Cold boots and
+	// retrains are where a marginal DIMM, riser or accelerator fails to
+	// enumerate, and no soak ever finds those. Disruptive by design, so it is
+	// refused unless the operator was started with that method allowed
+	// (--allow-node-cycling), and an action only ever runs on a cordoned
+	// node. See spec.cycle and runners/node-cycle/README.md.
+	KindNodeCycle TestKind = "node-cycle"
+	KindCustom    TestKind = "custom" // any image; no built-in parsing
 )
 
 // BuiltInKinds are the kinds whose runner image, result parser and metric names
@@ -346,6 +357,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryRetention,
 	KindCPUBench,
 	KindRedfishOOB,
+	KindNodeCycle,
 }
 
 var builtInKinds = func() map[TestKind]bool {
@@ -396,8 +408,11 @@ func (k TestKind) IsBuiltIn() bool {
 // re-read the same immutable file would occupy hardware and measure nothing —
 // so a profile that wants both an identity and a soak pairs it with a soak
 // kind, exactly as it would with compute-smoke.
+//
+// KindNodeCycle is burst-only because its length is a COUNT, not a window:
+// spec.cycle.cycles boots or flaps, each as long as the hardware takes.
 func (k TestKind) BurstOnly() bool {
-	return k == KindComputeSmoke || k == KindFingerprintProbe
+	return k == KindComputeSmoke || k == KindFingerprintProbe || k == KindNodeCycle
 }
 
 // sustainedLoadKinds are the kinds whose runner deliberately HOLDS a load for
@@ -823,4 +838,15 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_REDFISH_PASSWORD":     {},
 	"BURNIN_REDFISH_CA_BUNDLE":    {},
 	"BURNIN_REDFISH_POLL_SECONDS": {},
+
+	// The node-cycle contract (#764). Rendered from spec.cycle and from the
+	// Node object; a profile that could set them through spec.runner.env could
+	// point a link flap at the management interface the operator vetted away.
+	"BURNIN_CYCLE_ACTION":               {},
+	"BURNIN_CYCLE_COUNT":                {},
+	"BURNIN_CYCLE_RESET_TYPE":           {},
+	"BURNIN_CYCLE_INTERFACE":            {},
+	"BURNIN_CYCLE_PROTECTED_IPS":        {},
+	"BURNIN_CYCLE_HOLD_DOWN_SECONDS":    {},
+	"BURNIN_CYCLE_LINK_TIMEOUT_SECONDS": {},
 }
