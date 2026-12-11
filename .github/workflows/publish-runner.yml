@@ -47,7 +47,7 @@ on:
           - nccl-rocm
           - thermal-soak-rocm
           - gpu-burn-rocm
-          # UNVERIFIED (#172) — listed so the image CAN be built by this
+          # PARKED (#695) and UNVERIFIED (#172) — listed so the image CAN be built by this
           # workflow, per new-testkind-playbook.md's "every runner directory
           # can actually be published" rule. Do not actually run this
           # workflow_dispatch for xpu-diag until docs/dev/spike-intel-xpu-manager.md's
