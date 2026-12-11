@@ -109,10 +109,10 @@
 #include <thread>
 #include <vector>
 
-#include "amd_health.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "hwmon_temp.h"
+#include "amd_health.h"
 #include "kmsg/kmsg_watch.h"
 
 namespace soak {
