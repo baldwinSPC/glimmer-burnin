@@ -56,16 +56,16 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=sm_121 \
 -gencode arch=compute_121,code=compute_121"
 
+# Pulse mode (BURNIN_POWER_SWING_MODE=pulse): its CUDA/NVML half and the
+# CUDA-free half runners/cxxtests_test.go unit-tests. Both Apache-2.0, ours.
+COPY pulse_train.cuh /src/pulse_train.cuh
+COPY pulse_core.h /src/pulse_core.h
 COPY power_swing.cu /src/power_swing.cu
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY soak_series.h /src/soak_series.h
 COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
-# Pulse mode (BURNIN_POWER_SWING_MODE=pulse): its CUDA/NVML half and the
-# CUDA-free half runners/cxxtests_test.go unit-tests. Both Apache-2.0, ours.
-COPY pulse_train.cuh /src/pulse_train.cuh
-COPY pulse_core.h /src/pulse_core.h
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change. -static-libstdc++/-static-libgcc are host-compiler
