@@ -55,6 +55,28 @@ spec:
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              manifestRef:
+                description: |-
+                  ManifestRef names a ConfigMap (same namespace) holding the expected
+                  inventory: per inventory metric (biosVersion, gpuVbiosVersions,
+                  nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
+                  pkg/verdict.Manifest shape. It is read once, when the run starts, and
+                  pinned with the plan; every result is then compared with it at verdict
+                  time, deriving <metric>Conformant and manifestNonConformant for the
+                  profile's thresholds to gate. A missing ConfigMap or key, or a manifest
+                  that does not parse, refuses the run as a config Error.
+                properties:
+                  key:
+                    default: manifest.json
+                    description: Key is the data key holding the manifest JSON.
+                    type: string
+                  name:
+                    description: Name is the ConfigMap's name, in the profile's namespace.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
               sinks:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.

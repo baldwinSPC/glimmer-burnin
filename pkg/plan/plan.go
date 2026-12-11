@@ -40,6 +40,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // Test is one execution: a test name, the spec pinned as it was when the plan
@@ -69,6 +70,12 @@ type Test struct {
 	// "fp8-dense", and then it is wrong silently — which is the same reason
 	// TestResult.VariantAxes exists instead of asking a consumer to parse names.
 	Parent string `json:"parent,omitempty"`
+
+	// Manifest is the profile's expected inventory, read once when the run
+	// starts and pinned with the test, so editing the ConfigMap mid-run cannot
+	// change what a result is compared with. Nil when the profile declares none.
+	// Applied to every result of the test by ApplyManifest.
+	Manifest *verdict.Manifest `json:"manifest,omitempty"`
 }
 
 // ExpandVariants turns one profile entry into one Test per cell.

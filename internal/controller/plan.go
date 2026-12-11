@@ -185,6 +185,9 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			// the pinning exists to isolate it from.
 			Axes:   copyAxes(t.Axes),
 			Parent: t.Parent,
+			// The manifest read from spec.manifestRef at start; pinned here
+			// for the same reason. See manifest.go.
+			Manifest: t.Manifest,
 		})
 	}
 	return p, nil

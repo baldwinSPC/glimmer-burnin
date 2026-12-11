@@ -467,7 +467,7 @@ func (r *BurnInRunReconciler) resolveProfile(ctx context.Context, run *burninv1a
 			return &profile, nil, fmt.Errorf("profile test %d names no testRef and no inline spec", i)
 		}
 	}
-	return &profile, tests, nil
+	return r.withManifest(ctx, run, &profile, tests) // spec.manifestRef; see manifest.go
 }
 
 // expandVariants is pkg/plan's, and lives there so cmd/burnin gets the same
@@ -1027,7 +1027,7 @@ func (r *BurnInRunReconciler) advance(
 func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod *corev1.Pod) (runner.Result, error) {
 	exitCode, _, reason, detail := podOutcome(pod)
 	stdout, logErr := r.fetchLogs(ctx, pod)
-	parsed := runner.Parse(string(t.Spec.Kind), stdout, exitCode)
+	parsed := applyManifest(ctx, t, runner.Parse(string(t.Spec.Kind), stdout, exitCode)) // see manifest.go
 	if parsed.Verdict == runner.VerdictError {
 		// THE KUBELET'S OWN DETAIL, and it is the whole point of carrying it
 		// (#52). A container that never started produces no stdout at all, so
