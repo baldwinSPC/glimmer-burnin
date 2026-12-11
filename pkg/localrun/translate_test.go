@@ -475,3 +475,46 @@ func (i fakeInfo) Mode() os.FileMode  { return i.e.mode }
 func (i fakeInfo) ModTime() time.Time { return time.Time{} }
 func (i fakeInfo) IsDir() bool        { return i.e.mode.IsDir() }
 func (i fakeInfo) Sys() any           { return nil }
+
+// --user comes from the per-kind table, never a blanket default, and a kind
+// that needs root keeps it: an explicit runAsUser outranks the table on EVERY
+// kind, including the three whose documented recipes run as root (dcgm-diag,
+// host-health's kmsg recipe, the RDMA runners). One case per kind.
+func TestUserFlagFollowsThePostureTablePerKind(t *testing.T) {
+	kinds := runnerimages.Postures()
+	kinds[api.KindCustom] = runnerimages.Posture{} // and the kind with no row
+	for kind, posture := range kinds {
+		t.Run(string(kind), func(t *testing.T) {
+			args := func(runner *api.RunnerSpec) string {
+				got, err := Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: kind, Runner: runner}})
+				if err != nil {
+					t.Fatalf("Translate: %v", err)
+				}
+				return strings.Join((&CLIRuntime{Binary: "docker"}).args(got, "c"), " ")
+			}
+
+			def := args(&api.RunnerSpec{Image: "x:1"})
+			if got := strings.Contains(def, "--user 65532:65532"); got != posture.NonRoot {
+				t.Errorf("unset runAsUser: non-root --user present = %v, table says NonRoot=%v: %s", got, posture.NonRoot, def)
+			}
+			if !posture.NonRoot && strings.Contains(def, "--user") {
+				t.Errorf("a kind the table does not mark NonRoot got a --user: %s", def)
+			}
+
+			root := int64(0)
+			r := args(&api.RunnerSpec{Image: "x:1", RunAsUser: &root,
+				Capabilities: []api.Capability{api.CapabilitySYSLOG}})
+			if !strings.Contains(r, "--user 0 ") || strings.Contains(r, "65532") {
+				t.Errorf("runAsUser: 0 must reach the runtime as root, untouched by the table: %s", r)
+			}
+			if !strings.Contains(r, "--cap-add SYSLOG") {
+				t.Errorf("the named capability was lost: %s", r)
+			}
+
+			p := args(&api.RunnerSpec{Image: "x:1", Privileged: true, RunAsUser: &root})
+			if !strings.Contains(p, "--privileged") || !strings.Contains(p, "--user 0 ") || strings.Contains(p, "no-new-privileges") {
+				t.Errorf("the privileged-root recipe changed: %s", p)
+			}
+		})
+	}
+}
