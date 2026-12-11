@@ -1417,8 +1417,14 @@ func TestRun_CollectiveOnOneNodeIsASkipWithItsReason(t *testing.T) {
 		t.Errorf("counters passed/failed/errored/skipped = %d/%d/%d/%d, want 0/0/0/1 — a skip must stay distinct from all three",
 			run.Status.Passed, run.Status.Failed, run.Status.Errored, run.Status.Skipped)
 	}
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Errorf("run phase = %q, want Passed — a skip is not a failure", run.Status.Phase)
+	// A skip is not a failure, and not a pass either: the node's only required
+	// test skipped, so nothing measured it and the run settles Error with the
+	// EvidenceSufficient condition naming it (finalize).
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Errorf("run phase = %q, want Error — a node no required test measured is not certified", run.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionEvidenceSufficient); c == nil || c.Status != metav1.ConditionFalse {
+		t.Errorf("EvidenceSufficient = %+v, want False", c)
 	}
 	if len(res.Attempts) != 1 {
 		t.Errorf("attempts = %d, want 1 — a skip is never retried", len(res.Attempts))
