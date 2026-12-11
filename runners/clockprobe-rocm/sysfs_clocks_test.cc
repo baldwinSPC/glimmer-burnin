@@ -104,6 +104,26 @@ void testDiscoveryAndReaders() {
 		check(busy.has_value() && *busy == 97.0, "gpu_busy_percent read");
 	}
 
+	// temp1 absent but labelled temp2/temp3 present: still a reading, by label.
+	write(root / "class/drm/card2/device/vendor", "0x1002\n");
+	write(root / "class/drm/card2/device/pp_dpm_sclk", "0: 400Mhz\n1: 2900Mhz *\n");
+	write(root / "class/drm/card2/device/hwmon/hwmon4/temp2_label", "junction\n");
+	write(root / "class/drm/card2/device/hwmon/hwmon4/temp2_input", "84000\n");
+	write(root / "class/drm/card2/device/hwmon/hwmon4/temp3_label", "mem\n");
+	write(root / "class/drm/card2/device/hwmon/hwmon4/temp3_input", "70000\n");
+	// card3: a ladder but no hwmon at all — temperature is unknown, not zero.
+	write(root / "class/drm/card3/device/vendor", "0x1002\n");
+	write(root / "class/drm/card3/device/pp_dpm_sclk", "0: 400Mhz\n1: 2900Mhz *\n");
+	{
+		const auto all = AllAmdgpuCards(root);
+		check(all.size() == 3, "three AMD cards discovered");
+		if (all.size() == 3) {
+			const auto t2 = ReadTempC(all[1]);
+			check(t2.has_value() && *t2 == 84.0, "junction read by label when temp1 is absent");
+			check(!ReadTempC(all[2]).has_value(), "no hwmon means unknown temperature");
+		}
+	}
+
 	// A tree with no AMD accelerator answers nothing — the runner's skip path.
 	const fs::path empty = root / "no-amd";
 	write(empty / "class/drm/card0/device/vendor", "0x10de\n");
