@@ -1,7 +1,6 @@
 package modelbaseline
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -60,11 +59,8 @@ func Load(path string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var e Entry
-	if err := json.Unmarshal(data, &e); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := e.Check(); err != nil {
+	e, err := DecodeEntry(data)
+	if err != nil {
 		return nil, fmt.Errorf("%s is not a usable baseline: %w", path, err)
 	}
 	if m := revisionFile.FindStringSubmatch(filepath.Base(path)); m != nil {
@@ -72,7 +68,7 @@ func Load(path string) (*Entry, error) {
 			return nil, fmt.Errorf("%s says revision %d; a renamed revision is not the one that was written", path, e.Revision)
 		}
 	}
-	return &e, nil
+	return e, nil
 }
 
 // Latest loads the newest revision for a signature, or returns nil when the
@@ -116,7 +112,7 @@ func Write(dir string, e *Entry) (string, error) {
 		}
 	}
 	e.Revision = next
-	data, err := json.MarshalIndent(e, "", "  ")
+	data, err := Marshal(e)
 	if err != nil {
 		return "", err
 	}
@@ -128,7 +124,7 @@ func Write(dir string, e *Entry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.Write(append(data, '\n')); err != nil {
+	if _, err := f.Write(data); err != nil {
 		f.Close()
 		os.Remove(path)
 		return "", err
@@ -170,7 +166,7 @@ func FleetValues(envs []*contract.Envelope, key string, assert Signature) ([]ver
 			if err != nil {
 				return nil, err
 			}
-			sig, err := merge(assert, ev, "node "+node)
+			sig, err := Merge(assert, ev, "node "+node)
 			if err != nil {
 				return nil, err
 			}

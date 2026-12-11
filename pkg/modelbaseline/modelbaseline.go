@@ -60,8 +60,9 @@ func slug(s string) string {
 	return strings.Trim(unsafeKey.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "-"), "-.")
 }
 
-// Key is the signature as one filesystem- and label-safe string, such as
-// "nvidia-rtx-pro-6000-blackwell-x8__driver-580.82.09". Two signatures with the
+// Key is the signature as one string that is safe as a directory name and as a
+// Kubernetes object name, such as "nvidia-rtx-pro-6000-blackwell-x8--driver-580.82.09".
+// A slug never holds "--", so the separator is unambiguous. Two signatures with the
 // same key are the same model for every purpose in this package.
 func (s Signature) Key() string {
 	parts := []string{slug(s.GPUModel)}
@@ -75,7 +76,7 @@ func (s Signature) Key() string {
 			parts = append(parts, f.name+"-"+v)
 		}
 	}
-	return strings.Join(parts, "__")
+	return strings.Join(parts, "--")
 }
 
 // Source is one envelope an entry was built from.
@@ -206,6 +207,17 @@ func NodeResults(env *contract.Envelope) map[string][]contract.TestResult {
 // (or devicesVisible), and driverVersion. Fields nothing reported stay empty.
 // Two results disagreeing about one node is an error: one node is one model.
 func Evidence(env *contract.Envelope, node string, results []contract.TestResult) (Signature, error) {
+	ms := make([]map[string]string, len(results))
+	for i, r := range results {
+		ms[i] = r.Metrics
+	}
+	return NodeEvidence(node, env.Fingerprint[node], ms...)
+}
+
+// NodeEvidence is Evidence over plain metric maps, for a dispatcher whose
+// results are not envelope results: the operator's run status, or
+// pkg/localrun's. fingerprint is the node's fingerprint string.
+func NodeEvidence(node, fingerprint string, metrics ...map[string]string) (Signature, error) {
 	var s Signature
 	set := func(field string, dst *string, v string) error {
 		v = strings.TrimSpace(v)
@@ -219,18 +231,18 @@ func Evidence(env *contract.Envelope, node string, results []contract.TestResult
 		return nil
 	}
 	var count, visible string
-	for _, r := range results {
+	for _, m := range metrics {
 		for _, f := range []struct {
 			metric string
 			dst    *string
 		}{{"gpuName", &s.GPUModel}, {"driverVersion", &s.DriverVersion}, {"deviceCount", &count}, {"devicesVisible", &visible}} {
-			if err := set(f.metric, f.dst, r.Metrics[f.metric]); err != nil {
+			if err := set(f.metric, f.dst, m[f.metric]); err != nil {
 				return s, err
 			}
 		}
 	}
 	if s.GPUModel == "" {
-		if v := compare.FingerprintFields(env.Fingerprint[node])["nvidia.com/gpu.product"]; v != "" {
+		if v := compare.FingerprintFields(fingerprint)["nvidia.com/gpu.product"]; v != "" {
 			s.GPUModel = strings.ReplaceAll(v, "-", " ")
 		}
 	}
@@ -247,9 +259,9 @@ func Evidence(env *contract.Envelope, node string, results []contract.TestResult
 	return s, nil
 }
 
-// merge folds b into a field by field; a field both set and different is an
-// error naming it.
-func merge(a, b Signature, where string) (Signature, error) {
+// Merge folds b into a field by field; a field both set and different is an
+// error naming it. It is how an asserted signature meets reported evidence.
+func Merge(a, b Signature, where string) (Signature, error) {
 	str := func(field string, dst *string, v string) error {
 		if v == "" {
 			return nil
@@ -324,7 +336,7 @@ func Build(inputs []Input, o Options) (*Entry, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", in.Name, err)
 			}
-			if sig, err = merge(sig, ev, in.Name+" node "+node); err != nil {
+			if sig, err = Merge(sig, ev, in.Name+" node "+node); err != nil {
 				return nil, err
 			}
 			src.Nodes = append(src.Nodes, node)

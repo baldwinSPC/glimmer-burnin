@@ -14,6 +14,7 @@ import (
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/modelbaseline"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
@@ -35,6 +36,9 @@ type suite struct {
 	// Order records the order profiles appeared, so "the only profile" and "the
 	// first profile" are answerable without a map iteration.
 	Order []string
+	// library is the per-model baseline library fromBaseline thresholds read
+	// (--baseline-library). Empty means none was given.
+	library string
 }
 
 // typeMeta is the minimum needed to route a document to its type.
@@ -200,6 +204,18 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	// fromBaseline resolves here, before anything runs, through the same
+	// function the operator calls (#699): the plan holds plain values from
+	// then on, and the library is not read again.
+	if err := plan.ResolveFromBaseline(p.Tests, s.baselineSource()); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	for _, t := range p.Tests {
+		if len(t.Spec.FleetGates) > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"test %s has fleetGates, which judge a node against its peers: this run is one node, so they are applied by `burnin outliers` over every node's results", t.Name))
+		}
+	}
 	return p, warnings, nil
 }
 
@@ -332,4 +348,28 @@ func vendorOf(h hostinfo.Host) string {
 		}
 	}
 	return ""
+}
+
+// baselineSource reads fromBaseline entries from --baseline-library by key,
+// newest revision, or is nil when no library was given.
+func (s *suite) baselineSource() plan.BaselineSource {
+	if s.library == "" {
+		return nil
+	}
+	return func(key string) (*modelbaseline.Entry, string, error) {
+		revs, err := modelbaseline.Revisions(s.library, key)
+		if err != nil || len(revs) == 0 {
+			return nil, "", err
+		}
+		// Read once: the digest recorded in the plan is of the bytes decoded.
+		data, err := os.ReadFile(revs[len(revs)-1])
+		if err != nil {
+			return nil, "", err
+		}
+		e, err := modelbaseline.DecodeEntry(data)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: %w", revs[len(revs)-1], err)
+		}
+		return e, modelbaseline.ContentDigest(data), nil
+	}
 }

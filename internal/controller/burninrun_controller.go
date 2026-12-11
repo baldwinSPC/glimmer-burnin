@@ -467,7 +467,7 @@ func (r *BurnInRunReconciler) resolveProfile(ctx context.Context, run *burninv1a
 			return &profile, nil, fmt.Errorf("profile test %d names no testRef and no inline spec", i)
 		}
 	}
-	return &profile, tests, nil
+	return &profile, tests, r.resolvePlanBaselines(ctx, run.Namespace, tests) // #699: fromBaseline, pinned with the plan
 }
 
 // expandVariants is pkg/plan's, and lives there so cmd/burnin gets the same
@@ -2060,6 +2060,7 @@ func (r *BurnInRunReconciler) settleRemaining(
 // the hardware unjudged, which must not be called Passed. Skips count toward
 // neither — a test the hardware cannot take is not evidence either way.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	applyFleetGates(ctx, run, p) // #699: fleet-relative gates need every node's result, so they run here
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
 		phase = burninv1alpha1.RunError

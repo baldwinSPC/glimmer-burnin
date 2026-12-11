@@ -58,7 +58,7 @@ func TestBuildKnownAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "nvidia-rtx-pro-6000-blackwell-server-edition-x8__driver-580.82.09"; e.Key != want {
+	if want := "nvidia-rtx-pro-6000-blackwell-server-edition-x8--driver-580.82.09"; e.Key != want {
 		t.Errorf("key = %q, want %q", e.Key, want)
 	}
 	if e.Signature.GPUCount != 8 || e.Signature.DriverVersion != "580.82.09" || e.Signature.GPUModel != rtx {
@@ -137,7 +137,7 @@ func TestBuildAssertionsAndLabelSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "nvidia-rtx-pro-6000-blackwell-server-edition-x8__cpu-amd-epyc-9575f__driver-580.82.09__runner-v0.10.4"; e.Key != want {
+	if want := "nvidia-rtx-pro-6000-blackwell-server-edition-x8--cpu-amd-epyc-9575f--driver-580.82.09--runner-v0.10.4"; e.Key != want {
 		t.Errorf("key = %q, want %q", e.Key, want)
 	}
 	if e.Metrics["gemm/gemmTflops"].Nodes != 6 {

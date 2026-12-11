@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/compare"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/modelbaseline"
@@ -22,6 +23,7 @@ const libraryUsage = `burnin library — the per-model baseline library
 
 USAGE
   burnin library build --results-dir DIR [--results-dir DIR]... --library DIR [flags]
+  burnin library crd --entry FILE [--namespace NS]
 
   Reads the finished runs in each SEALED results directory (burnin verify must
   pass on every one) and writes what this hardware model measures, across
@@ -41,6 +43,13 @@ USAGE
   never overwritten.
 
   A baseline is NOT a verdict: it is the reference a threshold is derived from.
+  A threshold reads it with fromBaseline, resolved once when the plan is
+  pinned: in a cluster from a BurnInBaseline, on bare metal from
+  burnin run --baseline-library DIR.
+
+  crd prints a BurnInBaseline (JSON, for kubectl apply -f -) holding the entry
+  file's exact bytes and their SHA-256, named by the entry's key. The operator
+  refuses one whose bytes, key, revision or digests disagree.
 
 FLAGS
   --results-dir      a sealed results directory (repeatable)
@@ -131,9 +140,12 @@ func loadSealedInputs(dirs []string) ([]modelbaseline.Input, error) {
 }
 
 func runLibrary(args []string) error {
+	if len(args) > 0 && args[0] == "crd" {
+		return runLibraryCRD(args[1:])
+	}
 	if len(args) == 0 || args[0] != "build" {
 		fmt.Fprint(os.Stderr, libraryUsage)
-		return exitWith(exitError, fmt.Errorf("library: the only subcommand is build"))
+		return exitWith(exitError, fmt.Errorf("library: the subcommands are build and crd"))
 	}
 	fs := flag.NewFlagSet("library build", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -289,5 +301,38 @@ func runOutliers(args []string) error {
 	if unjudged > 0 {
 		return exitWith(exitError, fmt.Errorf("%d node finding(s) had too few peers to judge", unjudged))
 	}
+	return nil
+}
+
+func runLibraryCRD(args []string) error {
+	fs := flag.NewFlagSet("library crd", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, libraryUsage) }
+	var entry, ns string
+	fs.StringVar(&entry, "entry", "", "a library entry file")
+	fs.StringVar(&ns, "namespace", "", "the namespace the runs that read it are in")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return exitWith(exitError, err)
+	}
+	if entry == "" {
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--entry is required"))
+	}
+	data, err := os.ReadFile(entry)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	b, err := api.NewBurnInBaseline(ns, data)
+	if err != nil {
+		return exitWith(exitError, fmt.Errorf("%s: %w", entry, err))
+	}
+	out, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	fmt.Println(string(out))
 	return nil
 }

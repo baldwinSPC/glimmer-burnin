@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/stats"
 )
 
@@ -294,3 +295,43 @@ func beyond(z float64, t Tail, bound float64) bool {
 func fleetPtr(v float64) *float64 { return &v }
 
 func fleetNum(v float64) string { return strconv.FormatFloat(v, 'g', 6, 64) }
+
+// FleetGateFromSpec converts the API's form of a fleet gate, whose numbers are
+// decimal strings, into a FleetGate. Empty strings and zero take the defaults.
+func FleetGateFromSpec(s contract.FleetGateSpec) (FleetGate, error) {
+	g := FleetGate{Metric: s.Metric, Tail: Tail(s.Tail), MinPeers: int(s.MinPeers)}
+	for _, f := range []struct {
+		name, raw string
+		dst       *float64
+	}{{"maxRobustZ", s.MaxRobustZ, &g.MaxRobustZ}, {"minRelScale", s.MinRelScale, &g.MinRelScale}} {
+		if strings.TrimSpace(f.raw) == "" {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(f.raw), 64)
+		if err != nil {
+			return g, fmt.Errorf("fleet gate %s: %s %q is not a number", s.Metric, f.name, f.raw)
+		}
+		*f.dst = v
+	}
+	return g.withDefaults()
+}
+
+// FleetRecord maps one finding onto the result vocabulary both dispatchers
+// record: an outlier is a Measurement violation of kind FleetOutlier, a missing
+// value the same NotReported violation a threshold gives, and a node that was
+// not judged a NotEvaluated entry. An inlier records nothing: Applied indexes
+// spec.thresholds, and a fleet gate is not one of them. index is the gate's
+// position in spec.fleetGates.
+func FleetRecord(index int, f FleetFinding) (*contract.Violation, *contract.NotEvaluated) {
+	switch f.Outcome {
+	case FleetOutlier:
+		return &contract.Violation{Index: int32(index), Metric: f.Metric, Cause: string(contract.KindFleetOutlier.Cause()),
+			Kind: string(contract.KindFleetOutlier), Reason: "fleet gate: " + f.Reason}, nil
+	case FleetMissing:
+		return &contract.Violation{Index: int32(index), Metric: f.Metric, Cause: string(contract.KindNotReported.Cause()),
+			Kind: string(contract.KindNotReported), Reason: "fleet gate: " + f.Reason}, nil
+	case FleetNotEvaluated, FleetInsufficientPeers:
+		return nil, &contract.NotEvaluated{Metric: f.Metric, Reason: "fleet gate " + string(f.Outcome) + ": " + f.Reason}
+	}
+	return nil, nil
+}

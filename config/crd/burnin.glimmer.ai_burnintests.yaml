@@ -83,6 +83,53 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              fleetGates:
+                description: |-
+                  FleetGates judge each node against its peers of the same hardware model
+                  in the same run, by robust z-score, when the run ends (#699; the rule is
+                  pkg/verdict.EvaluateFleet's). An outlier or a missing value fails that
+                  node's result; a group too small to judge is recorded as not evaluated,
+                  never as a pass. Only Node-scope tests may carry them. A variant cell
+                  inherits its parent's.
+                items:
+                  description: |-
+                    FleetGateSpec declares a fleet-relative outlier gate on a test (#699): at the
+                    end of the run, each node's value of Metric is judged against its peers of
+                    the same hardware model in the same run, by robust z-score. The rule,
+                    defaults and fail-closed behaviour are pkg/verdict.EvaluateFleet's. Numbers
+                    are decimal strings, as Threshold.Value is, because a CRD carries no float.
+                  properties:
+                    maxRobustZ:
+                      description: MaxRobustZ is the outlier bound in robust sigmas.
+                        Default 3.5.
+                      pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                      type: string
+                    metric:
+                      pattern: ^[a-z][a-zA-Z0-9]*$
+                      type: string
+                    minPeers:
+                      description: MinPeers is the least usable values a model group
+                        needs. Default 5.
+                      format: int32
+                      minimum: 3
+                      type: integer
+                    minRelScale:
+                      description: MinRelScale is the least scale, as a fraction of
+                        the median. Default 0.02.
+                      pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                      type: string
+                    tail:
+                      description: 'Tail is the bad side: Low, High or Both.'
+                      enum:
+                      - Low
+                      - High
+                      - Both
+                      type: string
+                  required:
+                  - metric
+                  - tail
+                  type: object
+                type: array
               hostNetwork:
                 description: |-
                   HostNetwork runs the test pod on the host network (needed for direct host
@@ -1026,6 +1073,71 @@ spec:
                       - Equal
                       - NotEqual
                       type: string
+                    fromBaseline:
+                      description: |-
+                        FromBaseline derives Value from a per-model baseline at plan time
+                        instead of from a hand-typed number. See BaselineRule.
+                      properties:
+                        baseline:
+                          description: |-
+                            Baseline names the baseline: a BurnInBaseline in the run's namespace for
+                            the operator, a library entry key for `burnin run --baseline-library`.
+                          minLength: 1
+                          type: string
+                        key:
+                          description: |-
+                            Key is the baseline metric to read, "test/metric" as burnin compare
+                            names it. Defaults to this execution's own test name and the threshold's
+                            metric, with the variant suffix when it is a variant cell.
+                          type: string
+                        quantile:
+                          description: Quantile is a fraction in (0,1).
+                          pattern: ^0?\.[0-9]*[1-9][0-9]*$
+                          type: string
+                        relativeTolerance:
+                          description: RelativeTolerance is a fraction of the median
+                            in [0,1).
+                          pattern: ^0?\.[0-9]+$|^0$
+                          type: string
+                        resolved:
+                          description: |-
+                            Resolved is written by the planner, never by an author: which baseline
+                            revision the value came from. A spec that sets it is refused.
+                          properties:
+                            contentDigest:
+                              type: string
+                            inputDigest:
+                              type: string
+                            key:
+                              type: string
+                            metricKey:
+                              type: string
+                            "n":
+                              description: N is how many values the distribution held.
+                              format: int32
+                              type: integer
+                            name:
+                              type: string
+                            revision:
+                              format: int32
+                              type: integer
+                          required:
+                          - contentDigest
+                          - inputDigest
+                          - key
+                          - metricKey
+                          - "n"
+                          - name
+                          - revision
+                          type: object
+                        sigma:
+                          description: Sigma is a positive multiple of the robust
+                            sigma, 1.4826*MAD.
+                          pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                          type: string
+                      required:
+                      - baseline
+                      type: object
                     metric:
                       description: |-
                         Metric is the canonical metric name to gate, as the runner's result
@@ -1059,12 +1171,15 @@ spec:
                         ("twenty"). Every one of those is a gate that fails on every node forever
                         and reports it in the shape of a hardware verdict, so the apiserver is the
                         right place to say no — while the author is still holding the file.
+
+                        Exactly one of Value and FromBaseline is set in a spec. A threshold
+                        written with FromBaseline gets its Value when the plan is pinned, and
+                        the pinned plan carries both, so the verdict never re-reads a baseline.
                       pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$
                       type: string
                   required:
                   - comparison
                   - metric
-                  - value
                   type: object
                 type: array
             required:

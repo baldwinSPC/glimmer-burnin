@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
+	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/modelbaseline"
 )
@@ -105,5 +107,75 @@ func TestOutliersFromTheCommandLine(t *testing.T) {
 	// A metric nobody reported fails every node closed.
 	if err := runOutliers(append([]string{"--metric", "gemm/absentTflops"}, args...)); exitCode(err) != exitFail {
 		t.Errorf("absent metric: %v, want exit %d", err, exitFail)
+	}
+}
+
+func TestRunResolvesFromBaselineFromTheLibrary(t *testing.T) {
+	var dirs []string
+	for i, v := range []string{"1300", "1310", "1290", "1305", "1295"} {
+		dirs = append(dirs, "--results-dir", sealedNodeRun(t, "mi-"+strconv.Itoa(i), v))
+	}
+	lib := t.TempDir()
+	if err := runLibrary(append([]string{"build", "--library", lib}, dirs...)); err != nil {
+		t.Fatal(err)
+	}
+	const body = `apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata: {name: p}
+spec:
+  tests:
+  - inline:
+      kind: gemm-sweep
+      thresholds:
+      - metric: sustainedThroughputTflops
+        comparison: GreaterThanOrEqual
+        fromBaseline: {baseline: amd-instinct-mi300x-x8, key: gemm/sustainedThroughputTflops, relativeTolerance: "0.05"}
+`
+	s, err := loadSuite([]string{writeSuite(t, body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.buildPlan("", "n1", 0, nil); err == nil || !strings.Contains(err.Error(), "no baseline source") {
+		t.Errorf("without --baseline-library: %v", err)
+	}
+	s.library = lib
+	p, _, err := s.buildPlan("", "n1", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// median 1300, 5% below: 1235.
+	th := p.Tests[0].Spec.Thresholds[0]
+	if th.Value != "1235" || th.FromBaseline.Resolved == nil || th.FromBaseline.Resolved.Revision != 1 {
+		t.Errorf("pinned = %+v", th)
+	}
+}
+
+func TestLibraryCRDCarriesTheExactBytes(t *testing.T) {
+	var dirs []string
+	for i, v := range []string{"1300", "1310", "1290", "1305", "1295"} {
+		dirs = append(dirs, "--results-dir", sealedNodeRun(t, "mi-"+strconv.Itoa(i), v))
+	}
+	lib := t.TempDir()
+	if err := runLibrary(append([]string{"build", "--library", lib}, dirs...)); err != nil {
+		t.Fatal(err)
+	}
+	revs, _ := modelbaseline.Revisions(lib, "amd-instinct-mi300x-x8")
+	data, _ := os.ReadFile(revs[0])
+	b, err := api.NewBurnInBaseline("burnin", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Name != "amd-instinct-mi300x-x8" || b.Spec.Entry != string(data) || b.Spec.Revision != 1 {
+		t.Errorf("object = %+v", b.ObjectMeta)
+	}
+	if _, err := b.LibraryEntry(); err != nil {
+		t.Errorf("a fresh object does not verify: %v", err)
+	}
+	b.Spec.Revision = 2
+	if _, err := b.LibraryEntry(); err == nil {
+		t.Error("a revision that disagrees with the entry verified")
+	}
+	if err := runLibrary([]string{"crd", "--entry", revs[0]}); err != nil {
+		t.Errorf("crd: %v", err)
 	}
 }

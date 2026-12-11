@@ -180,6 +180,15 @@ type BurnInTestSpec struct {
 	// thresholds passes on a clean (exit 0) run.
 	Thresholds []Threshold `json:"thresholds,omitempty"`
 
+	// FleetGates judge each node against its peers of the same hardware model
+	// in the same run, by robust z-score, when the run ends (#699; the rule is
+	// pkg/verdict.EvaluateFleet's). An outlier or a missing value fails that
+	// node's result; a group too small to judge is recorded as not evaluated,
+	// never as a pass. Only Node-scope tests may carry them. A variant cell
+	// inherits its parent's.
+	// +optional
+	FleetGates []FleetGate `json:"fleetGates,omitempty"`
+
 	// Resources requested per test pod (e.g. nvidia.com/gpu, rdma/rdma_shared_device_a).
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 
