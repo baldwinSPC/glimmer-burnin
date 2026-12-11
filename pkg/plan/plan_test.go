@@ -255,3 +255,29 @@ func TestCopyAxes(t *testing.T) {
 		t.Error("CopyAxes returned an alias")
 	}
 }
+
+func TestRefuseMisplacedRedfish(t *testing.T) {
+	rf := &api.RedfishSpec{Endpoint: "https://{node}-bmc.example", CredentialsSecret: "bmc"}
+	ok := []Test{
+		{Name: "oob", Spec: api.BurnInTestSpec{Kind: api.KindRedfishOOB, Redfish: rf}},
+		{Name: "oob-node", Spec: api.BurnInTestSpec{Kind: api.KindRedfishOOB, Scope: api.ScopeNode, Redfish: rf}},
+		{Name: "health", Spec: api.BurnInTestSpec{Kind: api.KindHostHealth}},
+	}
+	if err := RefuseMisplacedRedfish(ok); err != nil {
+		t.Fatalf("refused a well-formed profile: %v", err)
+	}
+	for name, spec := range map[string]api.BurnInTestSpec{
+		"kind without spec":      {Kind: api.KindRedfishOOB},
+		"spec on another kind":   {Kind: api.KindHostHealth, Redfish: rf},
+		"spec on a custom image": {Kind: api.KindCustom, Redfish: rf},
+		"pair scope":             {Kind: api.KindRedfishOOB, Scope: api.ScopePair, Redfish: rf},
+		"plain http":             {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "http://bmc", CredentialsSecret: "bmc"}},
+		"a path":                 {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "https://bmc/redfish/v1", CredentialsSecret: "bmc"}},
+		"user info":              {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "https://u@bmc", CredentialsSecret: "bmc"}},
+		"no secret":              {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "https://bmc"}},
+	} {
+		if err := RefuseMisplacedRedfish([]Test{{Name: "t", Spec: spec}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

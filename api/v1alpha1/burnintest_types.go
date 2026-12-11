@@ -186,6 +186,59 @@ type BurnInTestSpec struct {
 	// HostNetwork runs the test pod on the host network (needed for direct host
 	// RDMA in some fabrics). Defaults false.
 	HostNetwork bool `json:"hostNetwork,omitempty"`
+
+	// Redfish is the out-of-band endpoint a redfish-oob test reads. Required
+	// for that kind and refused on every other kind, so a credential is never
+	// handed to an image that did not ask for one.
+	// +optional
+	Redfish *RedfishSpec `json:"redfish,omitempty"`
+}
+
+// BMCCredentialLabel is the opt-in a Secret must carry before the operator
+// will hand its username and password to a redfish-oob runner. The runner
+// sends them to whatever endpoint the test names, so an unlabelled Secret is
+// refused rather than any Secret in the namespace being one profile edit away
+// from leaving the cluster.
+const BMCCredentialLabel = "burnin.glimmer.ai/bmc-credential"
+
+// RedfishSpec says which BMC or rack manager a redfish-oob test reads, and
+// with what. See runners/redfish-oob/README.md.
+type RedfishSpec struct {
+	// Endpoint is https://host[:port] of the Redfish service, with no path.
+	// The literal {node} is replaced with the name of the node under test, so
+	// one profile can name each node's own BMC (https://{node}-bmc.example).
+	// Plain http is refused: the credentials ride on every request.
+	// +kubebuilder:validation:Pattern=`^https://[^/?#@\s]+/?$`
+	Endpoint string `json:"endpoint"`
+
+	// CredentialsSecret names a Secret in the run's namespace with the keys
+	// `username` and `password`. It must carry the label
+	// burnin.glimmer.ai/bmc-credential: "true"; an unlabelled one is refused
+	// at run start, before any node is touched.
+	// +kubebuilder:validation:MinLength=1
+	CredentialsSecret string `json:"credentialsSecret"`
+
+	// CABundle selects a ConfigMap key holding PEM CA certificates. When set,
+	// those certificates are the ONLY roots the runner trusts for this
+	// endpoint; when unset, the image's system roots are used. Certificate
+	// verification cannot be turned off.
+	// +optional
+	CABundle *RedfishCABundle `json:"caBundle,omitempty"`
+
+	// PollIntervalSeconds is how often the runner re-reads the BMC during the
+	// window. Defaults to 30.
+	// +kubebuilder:validation:Minimum=5
+	// +optional
+	PollIntervalSeconds *int32 `json:"pollIntervalSeconds,omitempty"`
+}
+
+// RedfishCABundle names a key in a ConfigMap in the run's namespace.
+type RedfishCABundle struct {
+	// +kubebuilder:validation:MinLength=1
+	ConfigMap string `json:"configMap"`
+	// Key defaults to ca.crt.
+	// +optional
+	Key string `json:"key,omitempty"`
 }
 
 // SoakSpec turns ONE long execution into a SEQUENCE of shorter ones.

@@ -42,6 +42,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
 		{contract.KindTCPBaseline, false, "a plain-TCP throughput measurement, and one that refuses the management path"},
+		{contract.KindRedfishOOB, false, "an out-of-band Redfish read of the BMC; it touches no device on the node and applies no load"},
 		{contract.KindMemoryRetention, false, "the opposite of a load: it holds a pattern UNTOUCHED for the bulk of its window, deliberately generating no traffic and no heat"},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
@@ -70,6 +71,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindMemoryRetention: true,
 		contract.KindXPUDiag:         true,
 		contract.KindCPUBench:        true,
+		contract.KindRedfishOOB:      true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {

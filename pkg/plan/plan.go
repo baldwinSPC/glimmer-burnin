@@ -338,3 +338,48 @@ func RefuseCapabilitiesWithoutRunAsUserZero(tests []Test) error {
 			"reads nothing rather than an error naming why: %s",
 		len(bad), strings.Join(bad, "; "))
 }
+
+// RefuseMisplacedRedfish rejects a profile whose spec.redfish and kind
+// disagree (#680), shared by both dispatchers.
+//
+// A redfish-oob test with no spec.redfish has nothing to read and would exit 3
+// on every node, spending the retry budget on a profile error. The reverse is
+// the one that matters: spec.redfish on any other kind would put a BMC
+// credential into the environment of an image that never asked for one. And
+// the kind is Node scope only — a Pair or Group rendezvous means nothing to a
+// runner that talks to a BMC, not to a peer.
+func RefuseMisplacedRedfish(tests []Test) error {
+	var bad []string
+	for _, t := range tests {
+		rf := t.Spec.Redfish
+		switch {
+		case t.Spec.Kind == api.KindRedfishOOB && rf == nil:
+			bad = append(bad, fmt.Sprintf("test %q is kind %s with no spec.redfish", t.Name, api.KindRedfishOOB))
+		case t.Spec.Kind != api.KindRedfishOOB && rf != nil:
+			bad = append(bad, fmt.Sprintf("test %q sets spec.redfish on kind %q; only %s reads it", t.Name, t.Spec.Kind, api.KindRedfishOOB))
+		case rf == nil:
+		case t.Spec.Scope != "" && t.Spec.Scope != api.ScopeNode:
+			bad = append(bad, fmt.Sprintf("test %q is kind %s at scope %s; it is Node scope only", t.Name, api.KindRedfishOOB, t.Spec.Scope))
+		case !redfishEndpointShape(rf.Endpoint):
+			bad = append(bad, fmt.Sprintf("test %q: spec.redfish.endpoint %q is not https://host[:port]", t.Name, rf.Endpoint))
+		case strings.TrimSpace(rf.CredentialsSecret) == "":
+			bad = append(bad, fmt.Sprintf("test %q: spec.redfish.credentialsSecret is empty", t.Name))
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d test(s) misuse spec.redfish, so the run is refused before any node is touched: %s",
+		len(bad), strings.Join(bad, "; "))
+}
+
+// redfishEndpointShape is the CRD's pattern, repeated for the paths that never
+// pass through an apiserver (the fake client, `burnin run`).
+func redfishEndpointShape(ep string) bool {
+	rest, ok := strings.CutPrefix(ep, "https://")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimSuffix(rest, "/")
+	return rest != "" && !strings.ContainsAny(rest, "/?#@ \t\r\n")
+}

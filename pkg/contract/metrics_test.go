@@ -27,6 +27,8 @@ func TestUnitOf(t *testing.T) {
 		{"latencyUs", UnitMicroseconds},
 		{"gpuTempC", UnitCelsius},
 		{"powerDrawW", UnitWatts},
+		// A coolant flow is a flow, not a count (#680).
+		{"coolantFlowMinLpm", UnitLitersPerMinute},
 		{"throughputTflops", UnitTeraflops},
 		{"utilisationPct", UnitPercent},
 		{"durationS", UnitSeconds},
@@ -349,6 +351,33 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"hostHealthVersion": {UnitNone, ThresholdUseEvidence},
 		"hostHealthStage":   {UnitNone, ThresholdUseEvidence},
 		"hostHealthPanic":   {UnitNone, ThresholdUseEvidence},
+		// redfish-oob (#680). The labels are Evidence; every count and reading
+		// a profile gates on is Acceptance.
+		"psuCount":                         {UnitNone, ThresholdUseAcceptance},
+		"psuUnhealthy":                     {UnitNone, ThresholdUseAcceptance},
+		"psuRedundancyDegraded":            {UnitNone, ThresholdUseAcceptance},
+		"psuImbalancePct":                  {UnitPercent, ThresholdUseAcceptance},
+		"powerShelfUnhealthy":              {UnitNone, ThresholdUseAcceptance},
+		"fanUnhealthy":                     {UnitNone, ThresholdUseAcceptance},
+		"inletTempMaxC":                    {UnitCelsius, ThresholdUseAcceptance},
+		"sensorsCritical":                  {UnitNone, ThresholdUseAcceptance},
+		"leakDetectorCount":                {UnitNone, ThresholdUseAcceptance},
+		"leakDetectorsTriggered":           {UnitNone, ThresholdUseAcceptance},
+		"leakDetectorFaults":               {UnitNone, ThresholdUseAcceptance},
+		"cduUnhealthy":                     {UnitNone, ThresholdUseAcceptance},
+		"coolantFlowMinLpm":                {UnitLitersPerMinute, ThresholdUseAcceptance},
+		"coolantDeltaTMaxC":                {UnitCelsius, ThresholdUseAcceptance},
+		"coolantSupplyTempMaxC":            {UnitCelsius, ThresholdUseAcceptance},
+		"selCriticalNew":                   {UnitNone, ThresholdUseAcceptance},
+		"selWarningNew":                    {UnitNone, ThresholdUseAcceptance},
+		"redfishSamples":                   {UnitNone, ThresholdUseAcceptance},
+		"redfishSampleFailures":            {UnitNone, ThresholdUseAcceptance},
+		"redfishOffHostLinks":              {UnitNone, ThresholdUseEvidence},
+		"redfishVersion":                   {UnitNone, ThresholdUseEvidence},
+		"redfishFirmwareInventory":         {UnitNone, ThresholdUseEvidence},
+		"redfishFirmwareComponents":        {UnitNone, ThresholdUseEvidence},
+		"redfishFirmwareInventoryUnstable": {UnitNone, ThresholdUseEvidence},
+		"redfishOemVendors":                {UnitNone, ThresholdUseEvidence},
 	}
 
 	for name, w := range want {

@@ -258,6 +258,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	if resolveErr == nil {
 		targets, resolveErr = r.resolveTargets(ctx, run.Spec.Target)
 	}
+	if resolveErr == nil {
+		// Before admission and before the plan: a BMC credential Secret that
+		// has not opted in is refused while the run still holds nothing.
+		resolveErr = r.refuseUnlabelledBMCCredentials(ctx, run.Namespace, tests)
+	}
 	if resolveErr != nil {
 		if !isConfigError(resolveErr) {
 			// Transient (API throttling, cache warming): let controller-runtime
