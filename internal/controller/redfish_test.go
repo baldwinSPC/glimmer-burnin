@@ -95,6 +95,7 @@ func TestRun_RedfishMissingSecretIsAConfigError(t *testing.T) {
 }
 
 func TestRun_RedfishPodGetsReferencesNotValues(t *testing.T) {
+	stubBMCResolver(t)
 	h := newHarness(t,
 		gb10Node("spark-a"),
 		bmcSecret("bmc", true, bmcData),

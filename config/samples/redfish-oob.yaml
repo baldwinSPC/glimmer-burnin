@@ -13,6 +13,9 @@
 #      root trusted for the BMC. Verification cannot be turned off.
 #   3. Build runners/redfish-oob and name the image: none is published yet.
 #
+# The pod runs OFF the node under test (any non-target node, never cordoned),
+# and the operator pins its egress to the BMC and DNS with a NetworkPolicy.
+#
 # The thresholds are EXAMPLES of the shape a gate takes, not limits for any
 # rack: the runner hard-codes none, and a coolant floor or an inlet ceiling is
 # the facility's number, not this project's. The classes a BMC may not have
@@ -35,6 +38,9 @@ spec:
     caBundle:
       configMap: bmc-ca
     pollIntervalSeconds: 30
+    # Read the BMC WHILE an in-band load test runs: name that test of the same
+    # profile and this one starts with it on each node, on its window.
+    # concurrentWith: thermal-soak
   thresholds:
     - metric: redfishSampleFailures
       comparison: Equal

@@ -65,13 +65,37 @@ them.
   and an `@odata.id` naming another host is refused and counted
   (`redfishOffHostLinks`). The runner only ever sends `GET`, with basic auth; it
   opens no session and invokes no action.
-- **Not yet:** the operator does not render a NetworkPolicy limiting the pod's
-  egress to the BMC. The runner's own dialer is the enforcement today.
+- **NetworkPolicy.** Before the pod exists the operator creates a
+  NetworkPolicy selecting exactly that pod: egress to the BMC's address(es) on
+  the endpoint's port, and DNS (53, UDP and TCP), nothing else. A BMC hostname
+  is resolved by the operator at launch; a name that does not resolve fails the
+  attempt with an Error rather than launching an unpinned pod. A cluster whose
+  API serves no NetworkPolicy is skipped cleanly (logged), and the dialer above
+  is then the only limit — as it is on a CNI that does not enforce policy.
+  `hostNetwork` is refused, since a host-network pod escapes every policy.
 
-The pod runs on the node under test (Node scope) and reaches the BMC from the
-pod network; set `hostNetwork: true` where the management network is reachable
-only from the host. `burnin run` (bare metal) refuses this kind: its credential
-comes from a Kubernetes Secret.
+## Placement and concurrency
+
+- **Off the node under test.** The pod runs in the run's namespace on any node
+  that is NOT a target of the run (required node anti-affinity on the
+  hostname), with no cordon toleration. It is never cordon-bound, does not hold
+  a node, and takes no `maxConcurrentNodes` slot: a passive network read is not
+  load in the room. Its result is still keyed by the target node, the hardware
+  it judges. It stays in the run's namespace rather than the operator's because
+  a `secretKeyRef` can only name a Secret in the pod's own namespace (where the
+  opt-in label is checked) and an owner reference cannot cross namespaces;
+  moving it would mean copying a BMC credential between namespaces.
+- **`redfish.concurrentWith: <test>`** names the in-band Node-scope test this
+  one watches. Its pod on a node starts once that test's pod on the node has
+  started, and its window is pinned to that test's duration at plan time, so
+  the BMC is read while the load is on and the event-log delta covers the load
+  window. The named test must be exactly one planned execution (not a variant
+  parent, segmented soak or repeated test); anything else is refused at run
+  start. If the anchor never starts on a node (it settled without a pod), the
+  companion runs there on its own in profile order.
+
+`burnin run` (bare metal) refuses this kind: its credential comes from a
+Kubernetes Secret.
 
 ## What it reads
 
@@ -121,10 +145,7 @@ and nothing here assumes an answer:
 
 ## Not yet
 
-- **Correlation with an in-band load test.** A profile runs its tests in
-  sequence, so this kind cannot today run *beside* a load test on the same node;
-  run it with its own window, or after the load test (the event-log delta then
-  covers only its own window). Running it concurrently needs a dispatcher change.
-- An operator-rendered NetworkPolicy for the pod's egress.
+- Ending the companion early when its anchor fails early: it reads for the
+  anchor's full planned window.
 - Session authentication (it uses basic auth, so it never has to create or
   delete a session).

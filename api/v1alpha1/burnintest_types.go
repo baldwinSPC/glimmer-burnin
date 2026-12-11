@@ -230,6 +230,16 @@ type RedfishSpec struct {
 	// +kubebuilder:validation:Minimum=5
 	// +optional
 	PollIntervalSeconds *int32 `json:"pollIntervalSeconds,omitempty"`
+
+	// ConcurrentWith names another test in the same profile — a Node-scope,
+	// in-band load test — that this one WATCHES. Its pod for a node is started
+	// once that test's pod on the node has started, and its window is pinned
+	// to that test's window, so the BMC is read while the load is on. Unset,
+	// the test runs on its own in profile order. The named test must be
+	// exactly one planned execution: not a variant parent, not segmented and
+	// not repeated.
+	// +optional
+	ConcurrentWith string `json:"concurrentWith,omitempty"`
 }
 
 // RedfishCABundle names a key in a ConfigMap in the run's namespace.
