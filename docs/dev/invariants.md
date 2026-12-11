@@ -435,7 +435,8 @@ annotation never executes again — `step` goes straight back to the terminal
 decision, which reads only durable results — so nothing it killed can be read
 back as evidence, which is the whole of what #84 needs. A lost race on the
 annotation costs one wasted pass and nothing else. A terminal status write that
-keeps failing raises `burnin_run_stuck` for the run while its pods and cordons
+keeps failing raises `burnin_run_stuck` for the run and a Warning Event
+`StatusWriteFailing` on it, while its pods and cordons
 are released regardless. The finalizer comes off last, as the standing record
 that the run still owes the cluster something — a cordon to give back and a pod
 to stop — and `reconcileTerminal` sweeps anything left, so the cleanup stays

@@ -129,6 +129,9 @@ func main() {
 		// The uncached reader, for the two node reads whose staleness costs the
 		// fleet a node rather than a reconcile. See BurnInRunReconciler.APIReader.
 		APIReader: mgr.GetAPIReader(),
+		// The StatusWriteFailing Event: the one way to say a run is stuck that
+		// does not itself need a status write.
+		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
 		PodLogs: func(ctx context.Context, namespace, name string) (string, error) {
 			// Keep the TAIL, not the head: runners report progressively and
 			// the parser's contract is last-occurrence-wins, so the settled

@@ -179,6 +179,19 @@ func (r *BurnInRunReconciler) advanceGroup(
 		return advancePending, none, err
 	}
 
+	// Issue #627: every rank's pod must be the one this group planned on that
+	// rank's node. A pod found under the name but placed for another node is
+	// some other execution's, so it is neither held, harvested nor killed.
+	for rank, pod := range pods {
+		if pod != nil && !podOnNode(pod, nodes[rank]) {
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
+				Verdict: runner.VerdictError,
+				Message: collisionMessage(pod, nodes[rank]),
+			})
+			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+	}
+
 	// A group in flight holds EVERY one of its nodes, including in the window
 	// where only the root has a pod. The workers' nodes are committed from the
 	// moment the root starts: they must not be handed to another unit, and they
@@ -199,7 +212,19 @@ func (r *BurnInRunReconciler) advanceGroup(
 	case anyNil(pods[1:]):
 		return r.gateWorkersOnRoot(ctx, run, p, index, attempt, t, nodes, pods, launch)
 	default:
-		return r.harvestGroup(ctx, run, p, t, nodes, attempt, pods)
+		kept := passedAttempts(resultFor(run, t.Name, nodes[groupRootRank]))
+		state, effect, err := r.harvestGroup(ctx, run, p, t, nodes, attempt, pods)
+		if err == nil && state == advanceHarvested {
+			// Issue #765, every rank of every dropped segment.
+			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, nodes[groupRootRank]), func(a int32) []string {
+				names := make([]string, len(nodes))
+				for rank, node := range nodes {
+					names[rank] = podNameForRole(run, index, node, a, groupRole(rank))
+				}
+				return names
+			})
+		}
+		return state, effect, err
 	}
 }
 

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -318,4 +319,207 @@ func TestLifecycle_HarvestedSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) 
 	if res.TruncatedAttempts == 0 || len(remaining) >= segments+1 {
 		t.Errorf("nothing was reaped: %d pods for %d attempts (truncated %d)", len(remaining), segments+1, res.TruncatedAttempts)
 	}
+}
+
+// ─── #627 and #765 at Pair and Group scope ────────────────────────────────────
+
+// squat creates a finished, passing pod under an execution's name but labelled
+// and placed for another node — what a hash collision would hand the harvest.
+func squat(t *testing.T, h *harness, name, onNode string, extra map[string]string, stdout string) {
+	t.Helper()
+	labels := map[string]string{labelRun: "run1", labelNode: onNode, labelAttempt: "1"}
+	for k, v := range extra {
+		labels[k] = v
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: name, Labels: labels},
+		Spec:       corev1.PodSpec{NodeSelector: map[string]string{corev1.LabelHostname: onNode}},
+	}
+	if err := h.c.Create(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	pod.Status.Phase = corev1.PodSucceeded
+	if err := h.c.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	h.logs[name] = stdout
+}
+
+func assertCollisionError(t *testing.T, res *burninv1alpha1.TestResult, planned, found string) {
+	t.Helper()
+	if res == nil || len(res.Attempts) == 0 {
+		t.Fatal("no attempt recorded")
+	}
+	a := res.Attempts[0]
+	if a.Phase != burninv1alpha1.RunError || !strings.Contains(a.Message, "collision") {
+		t.Fatalf("attempt 1 = %s %q: another node's pod was read as this execution's", a.Phase, a.Message)
+	}
+	if !strings.Contains(a.Message, `"`+planned+`"`) || !strings.Contains(a.Message, `"`+found+`"`) {
+		t.Errorf("the Error should name both the planned node %s and the pod's node %s: %q", planned, found, a.Message)
+	}
+}
+
+func TestLifecycle_APairEndPlacedForAnotherNodeIsNeverHarvested(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"), gb10Node("spark-b"),
+		pairTest("link"),
+		profile("acceptance", nil, false, testRef("link")),
+		pairRun("run1", "acceptance", "spark-a", "spark-b"),
+	)
+	h.reconcile("run1")
+	run := h.run("run1")
+	squat(t, h, podNameForRole(run, 0, "spark-b", 1, pairRoleClient), "spark-c",
+		map[string]string{labelPairRole: pairRoleClient}, ibClientStdout)
+	squat(t, h, podNameForRole(run, 0, "spark-a", 1, pairRoleServer), "spark-a",
+		map[string]string{labelPairRole: pairRoleServer}, ibServerStdout)
+	h.reconcile("run1")
+
+	assertCollisionError(t, resultFor(h.run("run1"), "link", "spark-a"), "spark-b", "spark-c")
+}
+
+func TestLifecycle_AGroupRankPlacedForAnotherNodeIsNeverHarvested(t *testing.T) {
+	nodes := []string{"spark-a", "spark-b", "spark-c"}
+	h := newHarness(t,
+		gb10Node(nodes[0]), gb10Node(nodes[1]), gb10Node(nodes[2]),
+		groupTest("nccl-group"),
+		profile("acceptance", nil, false, testRef("nccl-group")),
+		groupRun("run1", "acceptance", nodes...),
+	)
+	h.reconcile("run1")
+	run := h.run("run1")
+	for rank, node := range nodes {
+		on := node
+		if rank == 2 {
+			on = "spark-z"
+		}
+		out := ncclWorkerStdout
+		if rank == 0 {
+			out = ncclRootStdout
+		}
+		squat(t, h, podNameForRole(run, 0, node, 1, groupRole(rank)), on,
+			map[string]string{labelRank: strconv.Itoa(rank)}, out)
+	}
+	h.reconcile("run1")
+
+	assertCollisionError(t, resultFor(h.run("run1"), "nccl-group", "spark-a"), "spark-c", "spark-z")
+}
+
+// assertPodsMatchListedAttempts checks #765's rule for a multi-pod unit: every
+// pod left belongs to an attempt status lists, every listed attempt still has
+// all of its pods, and something was actually reaped.
+func assertPodsMatchListedAttempts(t *testing.T, h *harness, res *burninv1alpha1.TestResult, podsPerAttempt, attempts int) {
+	t.Helper()
+	listed := map[string]bool{}
+	for _, a := range res.Attempts {
+		listed[strconv.Itoa(int(a.Attempt))] = true
+	}
+	perAttempt := map[string]int{}
+	for _, pod := range h.allPods("run1") {
+		perAttempt[pod.Labels[labelAttempt]]++
+	}
+	for a := range listed {
+		if perAttempt[a] != podsPerAttempt {
+			t.Errorf("attempt %s is listed in status but has %d of its %d pods", a, perAttempt[a], podsPerAttempt)
+		}
+	}
+	for a, n := range perAttempt {
+		if !listed[a] {
+			t.Errorf("attempt %s is no longer listed but %d of its pods were kept", a, n)
+		}
+	}
+	if res.TruncatedAttempts == 0 || len(perAttempt) >= attempts {
+		t.Errorf("nothing was reaped: pods for %d of %d attempts (truncated %d)", len(perAttempt), attempts, res.TruncatedAttempts)
+	}
+}
+
+func TestLifecycle_PairSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
+	segments := keptPassingSegments + 3
+	bt := pairTest("link")
+	bt.Spec.DurationSeconds = int32(900 * segments)
+	bt.Spec.Soak = &burninv1alpha1.SoakSpec{SegmentSeconds: 900}
+	h := newHarness(t,
+		gb10Node("spark-a"), gb10Node("spark-b"),
+		bt,
+		profile("acceptance", nil, false, testRef("link")),
+		pairRun("run1", "acceptance", "spark-a", "spark-b"),
+	)
+	h.reconcile("run1")
+	for a := 1; a <= segments; a++ {
+		h.reconcile("run1")
+		server := h.podWith("run1", a, labelPairRole, pairRoleServer)
+		if server == nil {
+			t.Fatalf("segment %d: no server pod (result %+v)", a, h.run("run1").Status.Results)
+		}
+		h.readyPod(server)
+		h.reconcile("run1")
+		client := h.podWith("run1", a, labelPairRole, pairRoleClient)
+		if client == nil {
+			t.Fatalf("segment %d: no client pod", a)
+		}
+		h.startPod(client)
+		h.finishPod(client, 0, ibClientStdout, "Completed")
+		h.finishPod(server, 0, ibServerStdout, "Completed")
+		h.reconcile("run1")
+	}
+	h.reconcileUntilSettled("run1")
+
+	res := resultFor(h.run("run1"), "link", "spark-a")
+	if res == nil || res.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("pair soak = %+v, want Passed", res)
+	}
+	assertPodsMatchListedAttempts(t, h, res, 2, segments)
+}
+
+func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
+	segments := keptPassingSegments + 3
+	nodes := []string{"spark-a", "spark-b", "spark-c"}
+	bt := groupTest("nccl-group")
+	bt.Spec.DurationSeconds = int32(900 * segments)
+	bt.Spec.Soak = &burninv1alpha1.SoakSpec{SegmentSeconds: 900}
+	h := newHarness(t,
+		gb10Node(nodes[0]), gb10Node(nodes[1]), gb10Node(nodes[2]),
+		bt,
+		profile("acceptance", nil, false, testRef("nccl-group")),
+		groupRun("run1", "acceptance", nodes...),
+	)
+	h.reconcile("run1")
+	for a := 1; a <= segments; a++ {
+		h.reconcile("run1")
+		root := h.podWith("run1", a, labelRank, strconv.Itoa(groupRootRank))
+		if root == nil {
+			t.Fatalf("segment %d: no root pod (result %+v)", a, h.run("run1").Status.Results)
+		}
+		h.readyPod(root)
+		h.reconcile("run1")
+		for rank := 1; rank < len(nodes); rank++ {
+			pod := h.podWith("run1", a, labelRank, strconv.Itoa(rank))
+			if pod == nil {
+				t.Fatalf("segment %d: rank %d was never created", a, rank)
+			}
+			h.startPod(pod)
+			h.finishPod(pod, 0, ncclWorkerStdout, "Completed")
+		}
+		h.finishPod(root, 0, ncclRootStdout, "Completed")
+		h.reconcile("run1")
+	}
+	h.reconcileUntilSettled("run1")
+
+	res := resultFor(h.run("run1"), "nccl-group", "spark-a")
+	if res == nil || res.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("group soak = %+v, want Passed", res)
+	}
+	assertPodsMatchListedAttempts(t, h, res, len(nodes), segments)
+}
+
+// podWith finds one attempt's pod by a role label, comparing the attempt
+// NUMERICALLY: pairPod and rankPod order attempts as strings, so "9" outranks
+// "10", and a soak runs past attempt 9.
+func (h *harness) podWith(runName string, attempt int, key, value string) *corev1.Pod {
+	h.t.Helper()
+	for _, pod := range h.allPods(runName) {
+		if pod.Labels[labelAttempt] == strconv.Itoa(attempt) && pod.Labels[key] == value {
+			return pod
+		}
+	}
+	return nil
 }

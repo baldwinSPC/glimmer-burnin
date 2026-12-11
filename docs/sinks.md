@@ -554,7 +554,7 @@ and `burnin_run_stuck{namespace,run}`, which is 1 while a run has decided its
 terminal phase but cannot write it to status (its pods and cordons are released
 regardless; the run's `burnin.glimmer.ai/terminating` annotation names the
 phase). It is set by the controller, not from an envelope, and is absent
-otherwise. Alert on it.
+otherwise. Alert on it. The run also gets a Warning Event `StatusWriteFailing`.
 
 Four things that will surprise you if nobody says them:
 

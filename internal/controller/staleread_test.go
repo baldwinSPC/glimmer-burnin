@@ -9,6 +9,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -629,6 +630,9 @@ func TestRun_AnImmediateCancelThatCannotWriteItsVerdictNeverHarvestsItsOwnKill(t
 		raised = raised || s
 	}
 
+	events := record.NewFakeRecorder(16)
+	h.r.Recorder = events
+
 	h.reconcile("run1")
 	h.reconcile("run1")
 	h.startPod(h.pods("run1")["spark-a"])
@@ -650,6 +654,14 @@ func TestRun_AnImmediateCancelThatCannotWriteItsVerdictNeverHarvestsItsOwnKill(t
 
 	if !stuck["run1"] {
 		t.Error("burnin_run_stuck was not raised while the terminal status could not be written")
+	}
+	select {
+	case ev := <-events.Events:
+		if !strings.HasPrefix(ev, "Warning StatusWriteFailing") {
+			t.Errorf("event = %q, want a Warning StatusWriteFailing", ev)
+		}
+	default:
+		t.Error("no StatusWriteFailing Event: an operator reading the run's events cannot see it is stuck")
 	}
 
 	h.reconcileUntilSettled("run1")

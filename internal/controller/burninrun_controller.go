@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -129,6 +130,10 @@ type BurnInRunReconciler struct {
 	// SetStuck raises or clears burnin_run_stuck for a run. Nil uses the
 	// package-level exporter.
 	SetStuck func(namespace, name string, stuck bool)
+
+	// Recorder emits the StatusWriteFailing Event. Nil is tolerated: the
+	// metric and the terminating annotation still say the run is stuck.
+	Recorder record.EventRecorder
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -211,6 +216,7 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // Reconcile is the entrypoint: level-based, so every pass re-derives where the
 // run stands from its pinned plan, its status, its pods and the cluster's
@@ -1017,8 +1023,7 @@ func (r *BurnInRunReconciler) advance(
 		// this attempt is closed as an Error and the next one gets a new name.
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
 			Verdict: runner.VerdictError,
-			Message: fmt.Sprintf("pod %s is not this execution's pod (it is labelled for node %q) — a pod name collision; no verdict",
-				pod.Name, pod.Labels[labelNode]),
+			Message: collisionMessage(&pod, node),
 		})
 		return advanceHarvested, advanceEffect{dirty: true}, nil
 	}
@@ -1076,7 +1081,7 @@ func (r *BurnInRunReconciler) advance(
 		parsed.Verdict = runner.VerdictError
 		parsed.Message = fmt.Sprintf("runner logs unavailable (%v) — thresholds cannot be evaluated; no verdict", logErr)
 	}
-	kept := attemptPods(resultFor(run, t.Name, node))
+	kept := passedAttempts(resultFor(run, t.Name, node))
 	r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, parsed)
 	// After completeAttempt, which is what guarantees the result exists — and
 	// before the pod is deleted, because a container's log is the only copy of
@@ -1084,7 +1089,9 @@ func (r *BurnInRunReconciler) advance(
 	r.harvestArtifacts(ctx, run, t.Name, nodes, pod.Name, parsed.Artifacts)
 	return advanceHarvested, advanceEffect{
 		dirty: true,
-		reap:  segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, node)),
+		reap: segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, node), func(a int32) []string {
+			return []string{podName(run, index, node, a)}
+		}),
 	}, nil
 }
 
@@ -1097,40 +1104,56 @@ const (
 		"finished — the execution was interrupted; no verdict"
 )
 
-// attemptPods is the set of PASSED attempts' pod names a result lists.
-func attemptPods(res *burninv1alpha1.TestResult) map[string]bool {
-	out := map[string]bool{}
+// passedAttempts is the set of PASSED attempt numbers a result lists.
+func passedAttempts(res *burninv1alpha1.TestResult) map[int32]bool {
+	out := map[int32]bool{}
 	if res == nil {
 		return out
 	}
 	for _, a := range res.Attempts {
-		if a.PodName != "" && a.Phase == burninv1alpha1.RunPassed {
-			out[a.PodName] = true
+		if a.Phase == burninv1alpha1.RunPassed {
+			out[a.Attempt] = true
 		}
 	}
 	return out
 }
 
-// segmentPodsToReap is issue #765's rule: a passing segment's pod is deleted
+// segmentPodsToReap is issue #765's rule: a passing segment's pods are deleted
 // once truncateAttempts has dropped its attempt from status. Those are the
 // uneventful windows past the last keptPassingSegments; every attempt status
 // still lists — the first one, the recent passing ones and every non-passing
-// one — keeps its pod and therefore its logs. Only names that were in `before`
-// qualify, so a pod this pass never saw listed as Passed cannot be named.
-func segmentPodsToReap(namespace string, before map[string]bool, res *burninv1alpha1.TestResult) []*corev1.Pod {
+// one — keeps its pods and therefore its logs. Only attempts that were in
+// `before` qualify, so an attempt this pass never saw listed as Passed cannot
+// be named.
+//
+// podsOf names every pod of one attempt: one at Node scope, both ends at Pair,
+// every rank at Group. The names are derived, not read from the attempt,
+// because an attempt records only its initiating pod.
+func segmentPodsToReap(namespace string, before map[int32]bool, res *burninv1alpha1.TestResult,
+	podsOf func(attempt int32) []string) []*corev1.Pod {
 	if res == nil || res.SegmentsRequired <= 0 || len(before) == 0 {
 		return nil
 	}
-	after := attemptPods(res)
+	after := passedAttempts(res)
 	var out []*corev1.Pod
-	for name := range before {
-		if after[name] {
+	for attempt := range before {
+		if after[attempt] {
 			continue
 		}
-		out = append(out, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}})
+		for _, name := range podsOf(attempt) {
+			out = append(out, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// collisionMessage is the Error for a pod found under an execution's name but
+// placed for another node — issue #627.
+func collisionMessage(pod *corev1.Pod, planned string) string {
+	return fmt.Sprintf("pod %s is labelled for node %q but this execution planned it on node %q — "+
+		"a pod name collision; its result is not this node's and no verdict was taken from it",
+		pod.Name, pod.Labels[labelNode], planned)
 }
 
 // harvestPod turns a terminated pod into a parsed runner result, plus whatever
@@ -2295,8 +2318,8 @@ func (r *BurnInRunReconciler) finalizeError(ctx context.Context, run *burninv1al
 // first error is returned so the pass is retried. A kill or release that fails
 // leaves the finalizer on, and reconcileTerminal repeats both on every pass, so
 // cleanup stays level-based rather than depending on one call. A status write
-// that fails raises burnin_run_stuck for the run, which a condition could not
-// do: a condition IS status.
+// that fails raises burnin_run_stuck and a StatusWriteFailing Warning Event for
+// the run, which a condition could not do: a condition IS status.
 func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1.BurnInRun, sinks []string, phase burninv1alpha1.RunPhase) (ctrl.Result, error) {
 	run.Status.Phase = phase
 	finished := metav1.NewTime(r.now())
@@ -2364,6 +2387,14 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// 3. THE VERDICT.
 	if err := r.Status().Update(ctx, run); err != nil {
 		r.setStuck(run, true)
+		// An Event, not a condition: a condition IS status, which is the one
+		// thing that cannot be written right now.
+		if r.Recorder != nil {
+			r.Recorder.Eventf(run, corev1.EventTypeWarning, "StatusWriteFailing",
+				"terminal phase %s cannot be written to status (%v); pods killed: %t, cordons released: %t — "+
+					"retrying; the burnin.glimmer.ai/terminating annotation names the decided phase",
+				phase, err, holds && sideErr == nil, released)
+		}
 		log.FromContext(ctx).Error(err, "terminal status cannot be written; pods and cordons were released regardless",
 			"run", run.Name, "phase", phase, "released", released)
 		return ctrl.Result{}, errors.Join(err, sideErr)
