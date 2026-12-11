@@ -29,7 +29,7 @@ jobs:
             grub-common bubblewrap python3-pip python3-jinja2 systemd-container
           # mkosi is pinned: a new release renames options, which is the one
           # failure this job exists to surface on OUR schedule.
-          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@v25.3"
+          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@54c625c380ef5500f17460981a3c67b109b6a847" # v25.3
 
       - name: Build the image, initrd and ISO
         working-directory: deploy/live

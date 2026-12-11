@@ -197,6 +197,9 @@ func TestWorkflowSignsOnlyOutsidePRs(t *testing.T) {
 			t.Errorf("action %s must be pinned by full commit SHA", m[1])
 		}
 	}
+	if !regexp.MustCompile(`mkosi@[0-9a-f]{40}"? # v\d`).MatchString(w) {
+		t.Error("mkosi must be installed by full commit SHA with a version comment")
+	}
 	if strings.Contains(w, "continue-on-error") {
 		t.Error("the build must be blocking")
 	}
