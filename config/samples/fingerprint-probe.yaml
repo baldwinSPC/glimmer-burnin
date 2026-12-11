@@ -71,3 +71,13 @@ spec:
     # - {metric: fecUncorrectableBlocksDelta, comparison: Equal, value: "0"}
     # - {metric: preFecBer, comparison: LessThanOrEqual, value: "1e-6"}
     # - {metric: opticAlarms, comparison: Equal, value: "0"}
+    # Firmware (#681). Versions are labels and are never gated directly; a
+    # model running two firmware versions on one node needs no expectation.
+    # - {metric: gpuVbiosMixed, comparison: Equal, value: "0"}
+    # - {metric: nicFirmwareMixed, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    # - {metric: nvmeFirmwareMixed, comparison: Equal, value: "0"}
+    # Against expected versions: the profile names a ConfigMap of allowed
+    # versions in spec.manifestRef ({"components": [{"metric": "biosVersion",
+    # "allowed": ["2.3.4"]}]}), and these derived figures are gated:
+    # - {metric: manifestNonConformant, comparison: Equal, value: "0"}
+    # - {metric: biosVersionConformant, comparison: Equal, value: "1"}

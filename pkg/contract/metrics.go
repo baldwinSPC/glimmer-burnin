@@ -2451,6 +2451,177 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Firmware inventory from fingerprint-probe (#681, #709, #654) and the
+	// conformance pkg/verdict.ApplyManifest derives from it. The versions are
+	// labels; the manifest, not the runner, holds what is acceptable.
+	"biosVersion": {
+		Name: "biosVersion", Unit: UnitNone,
+		Description:  "SMBIOS BIOS/UEFI version (/sys/class/dmi/id/bios_version). A label: gate biosVersionConformant through a manifest. n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"biosVendor": {
+		Name: "biosVendor", Unit: UnitNone,
+		Description:  "SMBIOS BIOS vendor. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"biosDate": {
+		Name: "biosDate", Unit: UnitNone,
+		Description:  "SMBIOS BIOS release date, as the firmware writes it. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"systemVendor": {
+		Name: "systemVendor", Unit: UnitNone,
+		Description:  "SMBIOS system manufacturer (sys_vendor). A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"systemProductName": {
+		Name: "systemProductName", Unit: UnitNone,
+		Description:  "SMBIOS system product name. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"boardVendor": {
+		Name: "boardVendor", Unit: UnitNone,
+		Description:  "SMBIOS baseboard manufacturer. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"boardName": {
+		Name: "boardName", Unit: UnitNone,
+		Description:  "SMBIOS baseboard product name. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"systemSerialDigest": {
+		Name: "systemSerialDigest", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over the SMBIOS system serial (root-only to read); never the serial itself. Omitted when unreadable or an unprogrammed placeholder. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"boardSerialDigest": {
+		Name: "boardSerialDigest", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over the SMBIOS baseboard serial (root-only to read); never the serial itself. Omitted when unreadable or an unprogrammed placeholder. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"bmcFirmwareVersion": {
+		Name: "bmcFirmwareVersion", Unit: UnitNone,
+		Description:  "BMC firmware revision from the IPMI driver's ipmi_bmc platform device (with its aux revision when published). n/a when no IPMI driver is bound, which cannot be told apart from no BMC. A label: gate bmcFirmwareVersionConformant through a manifest",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuVbiosVersions": {
+		Name: "gpuVbiosVersions", Unit: UnitNone,
+		Description:  "distinct GPU VBIOS versions on the node, sorted, comma-joined: NVIDIA from nvidia-smi -q -x when present, else /proc/driver/nvidia; AMD from sysfs vbios_version. n/a on a node with no accelerator or when any accelerator's VBIOS is unreadable. A label: gate gpuVbiosVersionsConformant through a manifest, or gpuVbiosMixed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuSerialDigests": {
+		Name: "gpuSerialDigests", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over each GPU serial (AMD sysfs serial_number; NVIDIA from nvidia-smi -q -x when present), in slot order; never the serial itself. Omitted when none is readable. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nicFirmwareVersions": {
+		Name: "nicFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct firmware versions of the node's NICs, sorted, comma-joined: every physical Ethernet interface and every RDMA device, one per PCI function, from class/infiniband fw_ver where the function has one and the ETHTOOL_GDRVINFO ioctl otherwise (which reaches an interface only from the host network namespace: set spec.runner.hostNetwork). n/a with no NIC or any NIC unreadable. A label: gate nicFirmwareVersionsConformant through a manifest",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"manifestDetail": {
+		Name: "manifestDetail", Unit: UnitNone,
+		Description:  "the manifest components outside their allowed set and the values they reported. A label for the human reading a failed manifestNonConformant; omitted when everything conforms",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuInforomVersions": {
+		Name: "gpuInforomVersions", Unit: UnitNone,
+		Description:  "distinct NVIDIA InfoROM image versions on the node, sorted, comma-joined, from nvidia-smi -q -x when the pod has nvidia-smi (the container toolkit injects it with NVIDIA_DRIVER_CAPABILITIES including utility). n/a when nvidia-smi is absent, when any NVIDIA GPU's image version is unreadable, and on a node with no NVIDIA GPU. A label: gate gpuInforomVersionsConformant through a manifest, or gpuInforomMixed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuBoardPartNumbers": {
+		Name: "gpuBoardPartNumbers", Unit: UnitNone,
+		Description:  "distinct NVIDIA board part numbers on the node, from nvidia-smi -q -x. A label; omitted when unavailable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cudaVersion": {
+		Name: "cudaVersion", Unit: UnitNone,
+		Description:  "the CUDA version the installed driver supports, from nvidia-smi -q -x. A major.minor label that would compare as a decimal; omitted when unavailable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuInforomMixed": {
+		Name: "gpuInforomMixed", Unit: UnitNone,
+		Description:  "NVIDIA GPU models on the node running more than one InfoROM image version. n/a when gpuInforomVersions is. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gpuInforomVersionsConformant": {
+		Name: "gpuInforomVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every gpuInforomVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gpuVbiosMixed": {
+		Name: "gpuVbiosMixed", Unit: UnitNone,
+		Description:  "GPU models on the node running more than one VBIOS version (models are compared with themselves only). n/a when any VBIOS is unreadable. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nicFirmwareMixed": {
+		Name: "nicFirmwareMixed", Unit: UnitNone,
+		Description:  "NIC models (RDMA hca_type, or kernel driver and PCI device ID) on the node running more than one firmware version. n/a when nicFirmwareVersions is. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeFirmwareMixed": {
+		Name: "nvmeFirmwareMixed", Unit: UnitNone,
+		Description:  "NVMe models on the node running more than one firmware revision. n/a when nvmeFirmwareRevisions is. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"manifestNonConformant": {
+		Name: "manifestNonConformant", Unit: UnitNone,
+		Description:  "manifest components whose reported value is outside the declared allowed set, derived at verdict time by pkg/verdict.ApplyManifest. Absent if any component's metric was not reported, n/a if any was n/a. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"biosVersionConformant": {
+		Name: "biosVersionConformant", Unit: UnitNone,
+		Description:  "1 when biosVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest, absent without a manifest component for it. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"bmcFirmwareVersionConformant": {
+		Name: "bmcFirmwareVersionConformant", Unit: UnitNone,
+		Description:  "1 when bmcFirmwareVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gpuVbiosVersionsConformant": {
+		Name: "gpuVbiosVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every gpuVbiosVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nicFirmwareVersionsConformant": {
+		Name: "nicFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every nicFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeFirmwareRevisionsConformant": {
+		Name: "nvmeFirmwareRevisionsConformant", Unit: UnitNone,
+		Description:  "1 when every drive's revision in nvmeFirmwareRevisions is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	// #547. Evidence, not a gate: a soak whose clock is still moving at the end
 	// has a sustained figure that describes a transient, and a reader should
 	// know that before trusting it — but a threshold on the drift would turn a

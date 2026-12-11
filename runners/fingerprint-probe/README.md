@@ -224,6 +224,60 @@ tolerance; every gate is the profile's. Unreadable is `n/a`, never 0.
   cabling metrics are `n/a` from that source), InfiniBand topology (needs
   subnet-manager data; a separate ticket), FEC block counts and CMIS lane data
   that exist only over ethtool netlink.
+## Firmware inventory
+
+Read in-band (`firmware.go`), with no expectation in the runner:
+
+| Metric | Source |
+|---|---|
+| `biosVersion` (+ `biosVendor`, `biosDate`, `systemVendor`, `systemProductName`, `boardVendor`, `boardName`) | `/sys/class/dmi/id` |
+| `systemSerialDigest`, `boardSerialDigest` | the SMBIOS serials (root-only), as a 16-hex SHA-256 digest; omitted when unreadable or an unprogrammed placeholder |
+| `bmcFirmwareVersion` | `/sys/bus/platform/devices/ipmi_bmc.*/firmware_revision` (the IPMI driver's Get Device ID); `n/a` without an IPMI driver |
+| `gpuVbiosVersions`, `gpuVbiosMixed` | NVIDIA: `nvidia-smi -q -x` when present, else `/proc/driver/nvidia/gpus/<bus>/information`; AMD: sysfs `vbios_version` |
+| `gpuInforomVersions`, `gpuInforomMixed` | NVIDIA InfoROM image version, from `nvidia-smi -q -x` only; `n/a` without it |
+| `gpuSerialDigests`, `gpuBoardPartNumbers`, `driverVersion`, `cudaVersion` | `nvidia-smi -q -x` (NVIDIA), sysfs `serial_number` (AMD) |
+| `nicFirmwareVersions`, `nicFirmwareMixed` | per NIC PCI function: `/sys/class/infiniband/*/fw_ver` (InfiniBand, RoCE), else the `ETHTOOL_GDRVINFO` ioctl (`ethtool -i`) |
+| `nvmeFirmwareRevisions`, `nvmeFirmwareMixed` | `/sys/class/nvme/*/firmware_rev`, as `nvme0=REV,...` (the same name and format disk-io emits) |
+
+Version lists are the distinct versions, sorted and comma-joined. A version
+that could not be read is `n/a`; if any device of a class is unreadable, that
+class's list and its `*Mixed` count are `n/a`. `*Mixed` counts models running
+more than one version on the node (gate `Equal 0`).
+
+What each source needs from the test:
+
+- **nvidia-smi** is not in the image. The NVIDIA container toolkit injects it
+  when the pod's environment has `NVIDIA_VISIBLE_DEVICES=all` and
+  `NVIDIA_DRIVER_CAPABILITIES` including `utility` (set through
+  `spec.runner.env`). Without it, VBIOS still comes from `/proc/driver/nvidia`
+  and InfoROM is `n/a`.
+- **The ethtool ioctl** names the interface in the pod's own network namespace,
+  so it reaches the host's NICs only with `spec.runner.hostNetwork: true`.
+  Without it, a node with any Ethernet NIC that is not also an RDMA device
+  reads `nicFirmwareVersions=n/a`.
+
+**Versions are labels and are never gated directly.** The expected versions
+are a manifest: JSON in a ConfigMap named by the profile's
+`spec.manifestRef` (in a cluster, or as a ConfigMap document in a `burnin run`
+suite), or a file passed to `burnin run --manifest`:
+
+```json
+{"components": [
+  {"metric": "biosVersion",           "allowed": ["2.3.4", "2.3.5"]},
+  {"metric": "gpuVbiosVersions",      "allowed": ["96.00.89.00.01"]},
+  {"metric": "nvmeFirmwareRevisions", "allowed": ["GDC7102Q"]}
+]}
+```
+
+Both dispatchers compare every result with it at verdict time
+(`pkg/verdict.ApplyManifest`), deriving `biosVersionConformant` and so on (1/0;
+`n/a` when the runner said `n/a`, absent when it said nothing),
+`manifestNonConformant` (gate `Equal 0`), and `manifestDetail` naming what is
+off-manifest. The derived figures are recorded and delivered with the result.
+
+Across nodes, `burnin compare --firmware --results-dir DIR...` lists every
+component whose version differs between nodes of one model (for example, a
+rack with mixed BIOS versions).
 
 ## Environment
 

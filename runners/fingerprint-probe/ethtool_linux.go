@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"syscall"
 	"unsafe"
@@ -133,4 +134,55 @@ func readEthtoolModule(iface string) (typ uint32, eeprom []byte, err error) {
 		return nil
 	})
 	return
+}
+
+// ETHTOOL_GDRVINFO: read-only, no capability needed (#681).
+const ethtoolGDrvinfo = 0x3
+
+// ethtoolDrvinfo mirrors struct ethtool_drvinfo from linux/ethtool.h.
+type ethtoolDrvinfo struct {
+	cmd         uint32
+	driver      [32]byte
+	version     [32]byte
+	fwVersion   [32]byte
+	busInfo     [32]byte
+	eromVersion [32]byte
+	reserved2   [12]byte
+	nPrivFlags  uint32
+	nStats      uint32
+	testinfoLen uint32
+	eedumpLen   uint32
+	regdumpLen  uint32
+}
+
+// readDrvinfo is `ethtool -i` for one interface: the kernel driver and the
+// firmware version the driver reports. The ioctl resolves the name in the
+// caller's network namespace, so from a pod without hostNetwork every host
+// interface is ENODEV and reads as unknown.
+func readDrvinfo(ifname string) (driver, firmware string, err error) {
+	if len(ifname) >= 16 {
+		return "", "", errors.New("interface name too long")
+	}
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return "", "", err
+	}
+	defer syscall.Close(fd)
+
+	info := &ethtoolDrvinfo{cmd: ethtoolGDrvinfo}
+	req := &ifreq{data: unsafe.Pointer(info)}
+	copy(req.name[:], ifname)
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(req))); errno != 0 {
+		return "", "", errno
+	}
+	return cString(info.driver[:]), cString(info.fwVersion[:]), nil
+}
+
+func cString(b []byte) string {
+	for i, c := range b {
+		if c == 0 {
+			return string(b[:i])
+		}
+	}
+	return string(b)
 }

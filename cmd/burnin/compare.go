@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -50,10 +51,21 @@ USAGE
   INSUFFICIENT_PRECISION (too few replicates), then MATCH,
   NO_SIGNIFICANT_DIFFERENCE, REGRESSION or IMPROVEMENT.
 
+  burnin compare --firmware --results-dir DIR... [--enforce] [--json]
+      firmware across many nodes: for every model (systemProductName and
+      boardName), each component (biosVersion, bmcFirmwareVersion,
+      gpuVbiosVersions, gpuInforomVersions, nicFirmwareVersions,
+      nvmeFirmwareRevisions) whose version differs between nodes, and which
+      nodes run which. Pass a rack's results to find mixed firmware in it.
+      Nodes that could not read a component are listed, never counted as
+      agreeing. A difference is not a verdict either: a manifest says which
+      version is right.
+
 FLAGS
   --tolerance       relative change that always counts as a MATCH (default 0.05)
   --tolerance-for   per metric, e.g. bandwidthGbps=0.02 (repeatable)
-  --enforce         exit 1 on a REGRESSION in an enforceable baseline metric
+  --enforce         exit 1 on a REGRESSION in an enforceable baseline metric,
+                    or with --firmware on any firmware drift
   --json            print the results as JSON
 
 EXIT
@@ -117,8 +129,9 @@ func runCompare(args []string) error {
 	var dirs, peers, tolFor multiFlag
 	var baselineFile string
 	var tol float64
-	var enforce, asJSON bool
+	var enforce, asJSON, firmware bool
 	fs.Var(&dirs, "results-dir", "the run(s) being compared (repeatable)")
+	fs.BoolVar(&firmware, "firmware", false, "compare firmware across the nodes of every --results-dir")
 	fs.Var(&peers, "peer-results-dir", "the other node's run(s) (repeatable)")
 	fs.StringVar(&baselineFile, "baseline", "", "a promoted baseline file")
 	fs.Float64Var(&tol, "tolerance", 0.05, "relative change that always counts as a MATCH")
@@ -130,6 +143,13 @@ func runCompare(args []string) error {
 			return nil
 		}
 		return exitWith(exitError, err)
+	}
+	if firmware {
+		if len(dirs) == 0 || baselineFile != "" || len(peers) > 0 {
+			fs.Usage()
+			return exitWith(exitError, fmt.Errorf("--firmware takes --results-dir only (one per node, or a directory of several)"))
+		}
+		return compareFirmware(dirs, enforce, asJSON)
 	}
 	if len(dirs) == 0 || (baselineFile == "") == (len(peers) == 0) {
 		fs.Usage()
@@ -213,6 +233,16 @@ func printResults(rs []compare.Result) error {
 // subdirectory). A sanitised directory is refused: its identity is a
 // pseudonym, so "same hardware?" cannot be answered honestly (#548).
 func loadSide(dirs []string) (*compare.Side, error) {
+	envs, err := loadEnvelopes(dirs)
+	if err != nil {
+		return nil, err
+	}
+	return compare.Collect(envs)
+}
+
+// loadEnvelopes reads every envelope under the directories, in the order
+// given and, within one, in path order.
+func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
 	var envs []*contract.Envelope
 	for _, d := range dirs {
 		if isSanitized(d) || isSanitized(filepath.Dir(d)) {
@@ -245,5 +275,44 @@ func loadSide(dirs []string) (*compare.Side, error) {
 			return nil, err
 		}
 	}
-	return compare.Collect(envs)
+	return envs, nil
+}
+
+// compareFirmware is `burnin compare --firmware`.
+func compareFirmware(dirs []string, enforce, asJSON bool) error {
+	envs, err := loadEnvelopes(dirs)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	invs := compare.FirmwareInventories(envs)
+	if len(invs) == 0 {
+		return exitWith(exitError, fmt.Errorf("no finished run reports firmware; run fingerprint-probe first"))
+	}
+	drift := compare.FirmwareDriftAcross(invs)
+	if asJSON {
+		b, _ := json.MarshalIndent(drift, "", "  ")
+		fmt.Println(string(b))
+	} else {
+		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(w, "MODEL\tCOMPONENT\tVERSION\tNODES")
+		for _, d := range drift {
+			versions := make([]string, 0, len(d.Values))
+			for v := range d.Values {
+				versions = append(versions, v)
+			}
+			sort.Strings(versions)
+			for _, v := range versions {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Model, d.Component, v, strings.Join(d.Values[v], ","))
+			}
+			if len(d.Unknown) > 0 {
+				fmt.Fprintf(w, "%s\t%s\t(unknown)\t%s\n", d.Model, d.Component, strings.Join(d.Unknown, ","))
+			}
+		}
+		w.Flush()
+		fmt.Printf("%d node(s), %d component(s) differ across nodes of one model\n", len(invs), len(drift))
+	}
+	if enforce && len(drift) > 0 {
+		return exitWith(exitFail, fmt.Errorf("firmware differs across nodes of one model"))
+	}
+	return nil
 }
