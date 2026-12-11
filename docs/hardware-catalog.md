@@ -23,6 +23,11 @@ Two things read it:
   layouts are ambiguous and ignored. The labels stand when an ID is not in the
   catalog, or when one vendor has two different parts on a node, because then
   which GPU is which cannot be told.
+- **The same PCI labels decide each GPU's vendor**, which selects the runner
+  image. A GPU group whose label domain names a vendor with no
+  accelerator-class device (PCI class 0300, 0302, 0380 or 1200) on the node
+  becomes `unknown`. A group with no vendor takes the vendor the PCI IDs name,
+  if they name exactly one. Without PCI labels the label-derived vendor stands.
 
 ## What an entry holds
 
