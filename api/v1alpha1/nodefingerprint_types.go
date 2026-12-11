@@ -64,6 +64,20 @@ type NodeFingerprintStatus struct {
 	Digest             string `json:"digest,omitempty"`
 	ObservedGeneration int64  `json:"observedGeneration,omitempty"`
 
+	// HardwareDigest and SoftwareDigest are Digest split in two (#732).
+	// HardwareDigest covers the labels, GPUs and NICs; SoftwareDigest covers the
+	// OS image and kernel. A change in the hardware one means the node is a
+	// different machine and its verdict is stale (ConditionNodeFingerprintVerdictStale);
+	// a change in the software one alone is routine patching and sets
+	// ConditionNodeFingerprintSoftwareDrifted until a later run passes. Digest
+	// itself is unchanged, so the split moves no scheme version. Empty on a
+	// fingerprint captured before the split: the first pass fills them without
+	// any claim about change.
+	// +optional
+	HardwareDigest string `json:"hardwareDigest,omitempty"`
+	// +optional
+	SoftwareDigest string `json:"softwareDigest,omitempty"`
+
 	// Inventory is what the node's own hardware reported about itself in the
 	// latest finished fingerprint-probe result for it: BIOS, BMC, GPU VBIOS
 	// and InfoROM, NIC and NVMe firmware, the BIOS settings the OS can read,
@@ -118,6 +132,25 @@ const (
 	// node is trustworthy again. The operator does not make that assertion on
 	// its own, and it does not launch runs on drift — that is future policy.
 	ConditionNodeFingerprintDrifted = "Drifted"
+
+	// ConditionNodeFingerprintVerdictStale is True from a meaningful hardware
+	// change (hardware digest, or a firmware/swap/count/setting/identity change
+	// in the inventory) until a later BurnInRun covering the node passes. It says
+	// every verdict recorded for the node before the change describes other
+	// hardware. A node in this state also carries the label LabelRequalify, which
+	// is the selector an external scheduler uses to queue a re-qualification run.
+	ConditionNodeFingerprintVerdictStale = "VerdictStale"
+	ReasonVerdictStaleHardwareChanged    = "HardwareChanged"
+
+	// ConditionNodeFingerprintSoftwareDrifted is True when only the OS image or
+	// kernel changed. It is recorded, never sticky, and clears on the next
+	// passing BurnInRun that covers the node. It does not make the verdict stale.
+	ConditionNodeFingerprintSoftwareDrifted = "SoftwareDrifted"
+	ReasonSoftwareChanged                   = "SoftwareChanged"
+
+	// LabelRequalify is set to "true" on a NodeFingerprint while its
+	// VerdictStale condition is True, and removed when it clears.
+	LabelRequalify = "burnin.glimmer.ai/requalify"
 
 	// ReasonFingerprintBaselineCaptured marks the first capture for a node.
 	// There is nothing to compare against yet, so this is not evidence that the

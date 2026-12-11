@@ -200,8 +200,16 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		change = describeDrift(before, &desired)
 	}
 	applyDriftCondition(&desired, drift, change, fp.Generation)
+	drift = r.splitDrift(before, &desired, drift, fp.Generation)                                   // nodefingerprint_stale.go
 	invChange, cosmetic, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if err := r.settleVerdict(ctx, node.Name, &desired, invChange, fp.Generation); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.syncRequalifyLabel(ctx, fp, &desired); err != nil {
 		return ctrl.Result{}, err
 	}
 
