@@ -53,3 +53,13 @@ func TestBuildRevision(t *testing.T) {
 		})
 	}
 }
+
+func TestStaleListIsSortedOneNamePerLineAndNothingElse(t *testing.T) {
+	if got := staleList(nil); got != "" {
+		t.Errorf("no stale kinds printed %q, want nothing", got)
+	}
+	got := staleList([]string{"nccl", "dcgm-diag", "host-health"})
+	if want := "dcgm-diag\nhost-health\nnccl\n"; got != want {
+		t.Errorf("staleList = %q, want %q", got, want)
+	}
+}

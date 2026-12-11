@@ -75,6 +75,25 @@ on:
         default: default
         type: choice
         options: [default, sm_121a, sm_120a, sm_120f]
+  # Called by release.yml, once per runner whose source moved since its pinned
+  # image was built. A called input cannot be a `choice`, so `runner` and
+  # `cuda_arch` are plain strings here and the guard job checks them against
+  # the same shapes the dispatch form enforces.
+  workflow_call:
+    inputs:
+      runner:
+        description: 'Which runner to publish (a directory under runners/)'
+        required: true
+        type: string
+      version:
+        description: 'Image tag to publish (e.g. v0.1.0). Must not already exist.'
+        required: true
+        type: string
+      cuda_arch:
+        description: 'GPU gencode; see the workflow_dispatch input of the same name.'
+        required: false
+        default: default
+        type: string
 
 # Nothing is granted at the workflow level. Every job below states the exact
 # permissions it uses: a job-level block replaces this one entirely, so a job
@@ -153,6 +172,27 @@ jobs:
             echo "::error::version '${VERSION}' is not a plain image tag ([A-Za-z0-9._-]+)"
             exit 1
           fi
+
+      - name: The runner is a directory name and the gencode is a known one
+        # A dispatch offers a closed list; a call passes strings. Check them
+        # here, before `runners/<runner>` becomes a build context or the value
+        # reaches a build argument.
+        env:
+          RUNNER: ${{ inputs.runner }}
+          ARCH: ${{ inputs.cuda_arch }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${RUNNER}" | grep -qE '^[a-z0-9][a-z0-9-]*$'; then
+            echo "::error::runner '${RUNNER}' is not a plain directory name under runners/"
+            exit 1
+          fi
+          case "${ARCH}" in
+            default | sm_121a | sm_120a | sm_120f) ;;
+            *)
+              echo "::error::cuda_arch '${ARCH}' is not one of default, sm_121a, sm_120a, sm_120f"
+              exit 1
+              ;;
+          esac
 
   prepare:
     needs: guard

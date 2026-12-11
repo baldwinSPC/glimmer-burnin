@@ -911,12 +911,28 @@ the invariants; the playbook is the procedure, and it does not restate them.
   runner declares a counter unmeasurable on the hardware in front of it. Emit it
   where you asked and the hardware has nothing to report; omit the key where the
   probe itself failed. Never emit a `0` you did not measure.
-- Runner images are published **manually** via the `publish-runner` workflow
-  (`workflow_dispatch`), never automatically. A runner image is executed by a
-  node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
-  only after the kernel has been verified on real hardware.
-- The chart is published **manually** via `publish-chart.yml`, after the
-  operator image of the same tag exists, at a chart version equal to the tag
+- Runner images are published **only deliberately**: by `workflow_dispatch` of
+  the `publish-runner` workflow, or by `release.yml` on a release tag, which
+  calls it once per runner whose source moved since its pin was built
+  (`hack/checkpins -list`), each call behind its own approval on the `publish`
+  environment. A runner image is executed by a node's readiness gate, so a bad
+  tag degrades a whole fleet at once. Publish only after the kernel has been
+  verified on real hardware; approving the environment is that statement.
+- **A release is one tag-driven pipeline** (`release.yml`, on `v*` tags): plan
+  and notes (read-only; no `CHANGELOG.md` section for the tag stops the run
+  before anything is published) -> operator image -> changed runner images ->
+  chart -> CLI -> a pin pull request. The stages are the publish workflows
+  *called* (`workflow_call`), not copies, so every publish-path rule below
+  applies to each stage, and each stays dispatchable by hand. `release-cli.yml`
+  and the others do not trigger on a tag push themselves (the tag would run them
+  twice). The caller grants exactly the union of the callee's job permissions.
+  The pin pull request (`hack/bumppins` in a read-only job, a patch handed to a
+  job that can write a branch) never pushes to `main` and never runs repo code
+  with a write token; merging it is the hardware-verification claim. The
+  operator's stale-pin affirmation on a tag run is true only when the plan is
+  republishing exactly the stale runners.
+- The chart is published via `publish-chart.yml` (by hand, or as the chart stage
+  of `release.yml`), after the operator image of the same tag exists, at a chart version equal to the tag
   without its `v`. It follows the same publish-path rules as the other publish
   workflows and is covered by `hack/releaseworkflow`.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
