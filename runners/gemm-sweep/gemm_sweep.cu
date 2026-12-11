@@ -106,6 +106,7 @@
 // a plain C++ test can drive it exhaustively without a GPU.
 #include "precision.h"
 #include "device_fold.h"
+#include "emit_value.h"
 #include "load_envelope.h"
 #include "nvml_dynamic.h"
 
@@ -1002,11 +1003,11 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // gCurrent, which is null at this point in main(), so these print the marker
 // directly instead.
 int wholeRunError(const std::string &why) {
-  std::printf("GEMM_SWEEP_ERROR: %s\n", why.c_str());
+  burnin::emitMarker("GEMM_SWEEP_ERROR", why);
   return kExitError;
 }
 int wholeRunSkip(const std::string &why) {
-  std::printf("GEMM_SWEEP_SKIP: %s\n", why.c_str());
+  burnin::emitMarker("GEMM_SWEEP_SKIP", why);
   return kExitSkip;
 }
 
@@ -1017,7 +1018,7 @@ int main() {
   // kernel — leaves the arch this image was built for on the record. gemm_shape
   // is a compile-time constant, identical for every device and every precision,
   // so it is printed once here rather than per device.
-  std::printf("built_cuda_arch=%s\n", kBuiltArch);
+  burnin::emitValue("built_cuda_arch", kBuiltArch);
   std::printf("gemm_shape=%dx%dx%d\n", kM, kN, kK);
 
   // The precision is the execution's identity and needs no hardware to read,
@@ -1039,10 +1040,10 @@ int main() {
     // refuseMessage already carries its own "GEMM_SWEEP_ERROR: " marker — this
     // IS the whole-run marker, printed as-is rather than through wholeRunError
     // (which would add a second one).
-    std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
+    std::printf("%s\n", burnin::sanitizeValue(burnin::refuseMessage(p, raw, 0), burnin::kMaxEmitDetailBytes).c_str());
     return kExitError;
   }
-  std::printf("gemm_precision=%s\n", burnin::precisionName(p));
+  burnin::emitValue("gemm_precision", burnin::precisionName(p));
 
   const long windowSecondsTotal = readWindowSeconds();
   std::printf("window_seconds=%ld\n", windowSecondsTotal);
@@ -1069,9 +1070,8 @@ int main() {
   const devices::ConcurrencyChoice conc =
       devices::resolveConcurrency(concEnv, devices::Concurrency::Sequential);
   if (concEnv != nullptr && *concEnv != '\0' && !conc.recognised) {
-    std::printf(
-        "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"\n",
-        concEnv);
+    burnin::emitValue("config_warnings", std::string("BURNIN_DEVICE_CONCURRENCY=\"") + concEnv +
+                                             "\" is neither \"all\" nor \"sequential\"");
   }
   // windowSecondsTotal <= 0 keeps its single-device meaning — "run once,
   // untimed" — on EVERY device, rather than being divided/floored to a bogus
@@ -1083,7 +1083,7 @@ int main() {
                            ? 0
                            : devices::deviceWindowSeconds(windowSecondsTotal, planCount, conc.mode);
   std::printf("device_window_s=%ld\n", windowS);
-  std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+  burnin::emitValue("device_concurrency", devices::concurrencyName(conc.mode));
 
   // NVML for the load envelope (#544). Its absence costs the envelope and
   // nothing else: the GEMM verdict never depends on it.
@@ -1117,9 +1117,9 @@ int main() {
   // it.
   if (!results.empty() && results.front().identityRead) {
     const DeviceResult &d0 = results.front();
-    std::printf("gpu_name=%s\n", d0.name.c_str());
-    std::printf("compute_cap=%s\n", d0.computeCap.c_str());
-    std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+    burnin::emitValue("gpu_name", d0.name);
+    burnin::emitValue("compute_cap", d0.computeCap);
+    burnin::emitValue("pci_bus_id", d0.busId);
   }
 
   // ── fold and report ──────────────────────────────────────────────────────
@@ -1167,7 +1167,7 @@ int main() {
     }
     if (any) {
       std::printf("throttle_reasons_mask=%llu\n", mask);
-      std::printf("throttle_reasons=%s\n", loadenv::reasonLabels(mask).c_str());
+      burnin::emitValue("throttle_reasons", loadenv::reasonLabels(mask));
     }
   }
   // Evidence: device 0's, exactly as the single-device engine always reported.
@@ -1209,6 +1209,6 @@ int main() {
   const char *marker = combined == kExitFail   ? "GEMM_SWEEP_FAIL"
                       : combined == kExitSkip ? "GEMM_SWEEP_SKIP"
                                               : "GEMM_SWEEP_ERROR";
-  std::printf("%s: %s\n", marker, reasons.c_str());
+  burnin::emitMarker(marker, reasons);
   return combined;
 }

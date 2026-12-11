@@ -806,7 +806,8 @@ the invariants; the playbook is the procedure, and it does not restate them.
   reason: a node that cannot run a test must skip cleanly, not report a failure.
 - **A SKIP MUST BE DECLARED, NOT MERELY EXITED.** Exit 2 is honoured as `Skip`
   only when stdout also carries a marker — an upper-case token ending in `_SKIP`
-  at the start of a line (`FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`).
+  at the start of a line (`FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`),
+  outside any artifact fence (a relayed tool log is evidence, not a declaration).
   Exit 2 with no marker is an **`Error`**. The reason is that an unrecovered Go
   panic exits 2, as does every Go runtime fatal error — out of memory, concurrent
   map writes, stack exhaustion — which no runner can recover from however

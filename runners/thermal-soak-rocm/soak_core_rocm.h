@@ -109,6 +109,7 @@
 #include <vector>
 
 #include "device_fold.h"
+#include "emit_value.h"
 #include "gfx_offload.h"
 #include "kmsg/kmsg_watch.h"
 
@@ -629,7 +630,8 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 	// and every device's identity already rides in the per-device.json
 	// artifact.
 	if (d->index == 0) {
-		std::printf("gpu_name=%s\ngfx_target=%s\n", d->props.name, d->props.gcnArchName);
+		burnin::emitValue("gpu_name", d->props.name);
+		burnin::emitValue("gfx_target", d->props.gcnArchName);
 	}
 
 	d->card = findCardForDevice(d->props.pciDomainID, d->props.pciBusID, d->props.pciDeviceID);
@@ -763,12 +765,13 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
 // ── reporting ───────────────────────────────────────────────────────────────
 
 inline int emitMarker(const Keys &k, const char *suffix, const std::string &reason, int code) {
-	if (!unsupportedReads.empty()) std::printf("nvml_unsupported=%s\n", unsupportedReads.c_str());
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!unsupportedReads.empty()) burnin::emitValue("nvml_unsupported", unsupportedReads);
+	if (!configWarnings.empty()) burnin::emitValue("config_warnings", configWarnings);
 	if (reason.empty()) {
 		std::printf("%s%s\n", k.markerPrefix, suffix);
 	} else {
-		std::printf("%s%s: %s\n", k.markerPrefix, suffix, reason.c_str());
+		std::printf("%s%s: %s\n", k.markerPrefix, suffix,
+		            burnin::sanitizeValue(reason, burnin::kMaxEmitDetailBytes).c_str());
 	}
 	return code;
 }
@@ -866,7 +869,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	} else if (m.xidAvailable) {
 		std::printf("xid_log_dropped=1\n");
 	} else if (!m.xidUnavailableReason.empty()) {
-		std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+		burnin::emitDetail("xid_source_detail", m.xidUnavailableReason);
 	}
 
 	const std::vector<devices::SpreadSpec> spreads = {

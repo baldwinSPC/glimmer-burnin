@@ -51,6 +51,7 @@
 #include <unistd.h>
 
 #include "device_fold.h"
+#include "emit_value.h"
 
 // Both are set by the Dockerfile so the image records exactly which nvbandwidth
 // it shipped. The defaults exist only so this file compiles on its own.
@@ -98,17 +99,17 @@ int pass() {
 }
 
 int fail(const std::string &why) {
-  std::printf("MEMORY_BW_FAIL: %s\n", why.c_str());
+  burnin::emitMarker("MEMORY_BW_FAIL", why);
   return kExitFail;
 }
 
 int skip(const std::string &why) {
-  std::printf("MEMORY_BW_SKIP: %s\n", why.c_str());
+  burnin::emitMarker("MEMORY_BW_SKIP", why);
   return kExitSkip;
 }
 
 int error(const std::string &why) {
-  std::printf("MEMORY_BW_ERROR: %s\n", why.c_str());
+  burnin::emitMarker("MEMORY_BW_ERROR", why);
   return kExitError;
 }
 
@@ -519,8 +520,8 @@ int main() {
       break;
   }
 
-  std::printf("gpu_name=%s\ndevices_visible=%d\ncuda_driver_version=%d\n", device.name.c_str(),
-              device.count, device.driverVersion);
+  burnin::emitValue("gpu_name", device.name);
+  std::printf("devices_visible=%d\ncuda_driver_version=%d\n", device.count, device.driverVersion);
 
   // The allocation budget check (docs/dev/multi-device.md). nvbandwidth is
   // about to iterate every one of the device.count devices the runtime just

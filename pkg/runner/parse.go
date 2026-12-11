@@ -103,12 +103,46 @@ var skipMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_SKIP\b`)
 // shape of a legitimate skip, whose normal form is exactly "no metrics". The
 // stored Message becomes a stack frame like "/src/main.go:132 +0x1d", which
 // reads as nothing in particular.
-func DeclaresSkip(stdout string) bool { return skipMarker.MatchString(stdout) }
+//
+// Only lines OUTSIDE an artifact fence count. A fence's payload is evidence the
+// runner relays — a tool's log, a JSON document, a kernel message — and nothing
+// in it can change a verdict (artifact.go). A captured log that happens to hold
+// a line such as "DCGM_DIAG_SKIP: ..." would otherwise turn a crashed runner's
+// exit 2 into a declared Skip, which is exactly the camouflage this exists to
+// defeat.
+func DeclaresSkip(stdout string) bool {
+	_, lines := extractArtifacts(stdout)
+	return declaresSkip(lines)
+}
+
+// declaresSkip is DeclaresSkip over lines that have already had their fenced
+// payloads lifted out.
+func declaresSkip(lines []string) bool {
+	for _, line := range lines {
+		if skipMarker.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
 
 // Unmeasurable is the reserved metric VALUE with which a runner declares that
 // this hardware cannot produce a measurement at all. Matched
 // case-insensitively, after trimming.
 const Unmeasurable = "n/a"
+
+// MaxLineBytes is the longest line of key=value output a runner may print,
+// key and newline included.
+//
+// The operator reads a runner's stdout back through the container log, a
+// bounded window that keeps the END of the log. One unbounded value — a whole
+// driver message, a tool's output folded onto one line — spends that window on
+// a single line and pushes earlier metrics out of it. Every shipped emit
+// helper caps its values below this (Go runnerlib's sanitize and flatten, C++
+// emit_value.h), and the runner conformance suite holds every executed run to
+// it. Artifact payloads are not lines of output in this sense: they have their
+// own cap, MaxArtifactBytes.
+const MaxLineBytes = 4096
 
 // Result is one runner execution, parsed.
 type Result struct {
@@ -400,18 +434,20 @@ func Parse(kind, stdout string, exitCode int) Result {
 	// recoverable mistake — a runner that skips honestly but forgets the marker
 	// is reported as unjudged and retried, which is visible and cheap. The
 	// opposite mistake certifies a fleet nobody looked at.
-	if exitCode == 2 && !DeclaresSkip(stdout) {
+	//
+	// Fenced artifacts are lifted out FIRST, and their payload lines never reach
+	// the skip check or the scanner below. A dcgmi JSON document is full of
+	// `"key": value` lines and several would parse as metrics — so without this,
+	// a runner returning evidence would silently rewrite its own measurements,
+	// and a relayed log carrying a *_SKIP line would declare a skip the runner
+	// never made.
+	artifacts, lines := extractArtifacts(stdout)
+	res.Artifacts = artifacts
+	if exitCode == 2 && !declaresSkip(lines) {
 		res.Verdict = VerdictError
 		res.UndeclaredSkip = true
 	}
 	kindAliases := aliases[kind]
-
-	// Fenced artifacts are lifted out FIRST, and their payload lines never reach
-	// the scanner below. A dcgmi JSON document is full of `"key": value` lines
-	// and several would parse as metrics — so without this, a runner returning
-	// evidence would silently rewrite its own measurements.
-	artifacts, lines := extractArtifacts(stdout)
-	res.Artifacts = artifacts
 
 	for _, line := range lines {
 		line = strings.TrimSpace(line)

@@ -29,7 +29,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
+
+#include "emit_value.h"
 
 __global__ void initKernel(float *x, float *y, float *z, size_t n) {
   for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {
@@ -46,7 +49,7 @@ __global__ void triadKernel(float *y, const float *x, const float *z, float a, s
 }
 
 static int fail3(const char *what, cudaError_t e) {
-  std::printf("managed_triad_error=%s: %s\n", what, cudaGetErrorString(e));
+  burnin::emitValue("managed_triad_error", std::string(what) + ": " + cudaGetErrorString(e));
   return 3;
 }
 

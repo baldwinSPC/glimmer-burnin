@@ -40,28 +40,31 @@ func logf(format string, args ...any) {
 // would be read by the parser as two lines, and the second one — a fragment of
 // somebody's error string — would become the run's Message.
 func sanitize(s string) string {
-	s = flatten(s)
-	const max = 300
-	if len(s) > max {
-		// Cut on a rune boundary. DCGM's own prose is ASCII, but the reasons
-		// this runner builds are not — they join with an em dash — and a byte
-		// slice landing mid-sequence would put a replacement character into a
-		// metric value, i.e. corrupt the very field a human reads to find out
-		// why a node failed.
-		cut := max
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut] + "…"
-	}
-	return s
+	return capBytes(singleLine(s), 300)
 }
 
-// flatten is sanitize without the length cap: it flattens every line break
-// and run of whitespace to one space, so the value stays on its line, but
-// keeps all of it. For evidence whose tail is the point — host-health's
-// source details end with the remedy, which a 300-byte cut would drop.
+// flatten is sanitize with a much longer cap: it flattens every line break
+// and run of whitespace to one space, so the value stays on its line, and
+// keeps up to maxFlatBytes of it. For evidence whose tail is the point —
+// host-health's source details end with the remedy, which a 300-byte cut
+// would drop.
+//
+// It is still capped. The operator reads stdout back through a log window that
+// keeps the END of the log, and one unbounded line — a driver message gone
+// wrong, a whole tool log joined onto one line — would spend that window on
+// itself and push the earlier metrics out (pkg/runner.MaxLineBytes, which this
+// stays under with room for any key).
 func flatten(s string) string {
+	return capBytes(singleLine(s), maxFlatBytes)
+}
+
+// maxFlatBytes is flatten's cap. pkg/runner.MaxLineBytes is 4096; this leaves
+// room for the key, the "=", the ellipsis and the newline.
+const maxFlatBytes = 3968
+
+// singleLine maps every line break and tab to a space and collapses runs of
+// whitespace, so the value cannot split its line.
+func singleLine(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch r {
 		case '\n', '\r', '\t':
@@ -70,6 +73,22 @@ func flatten(s string) string {
 		return r
 	}, s)
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// capBytes cuts s to at most max bytes plus an ellipsis, on a rune boundary.
+// DCGM's own prose is ASCII, but the reasons runners build are not — they
+// join with an em dash — and a byte slice landing mid-sequence would put a
+// replacement character into a metric value, i.e. corrupt the very field a
+// human reads to find out why a node failed.
+func capBytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // metric prints one key=value line on stdout — SANITIZED, always.

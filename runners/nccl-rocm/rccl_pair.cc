@@ -75,6 +75,7 @@
 #include <vector>
 
 #include "collective_bw.h"
+#include "emit_value.h"
 
 // ── THE SECOND PATH: intra-node, ncclCommInitAll ─────────────────────────────
 //
@@ -105,7 +106,7 @@ int emitMarker(const char *marker, const std::string &why, int code) {
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
-		std::printf("%s: %s\n", marker, why.c_str());
+		burnin::emitMarker(marker, why);
 	}
 	return code;
 }
@@ -605,7 +606,8 @@ int main() {
 	hipDeviceProp_t props;
 	std::memset(&props, 0, sizeof(props));
 	HIP_CHECK(hipGetDeviceProperties(&props, 0));
-	std::printf("gpu_name=%s\ngfx_target=%s\n", props.name, props.gcnArchName);
+	burnin::emitValue("gpu_name", props.name);
+	burnin::emitValue("gfx_target", props.gcnArchName);
 
 	int major = 0, minor = 0, patch = 0;
 	{

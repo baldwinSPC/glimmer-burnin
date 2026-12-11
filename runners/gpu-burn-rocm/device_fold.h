@@ -39,6 +39,8 @@
 #include <string>
 #include <vector>
 
+#include "emit_value.h"
+
 namespace burnin {
 namespace devices {
 
@@ -456,9 +458,9 @@ inline void printFold(std::FILE *out, const std::vector<DeviceReport> &devs, int
   std::fprintf(out, "device_count=%zu\n", devs.size());
   std::fprintf(out, "devices_visible=%d\n", visible);
   std::fprintf(out, "device_window_s=%ld\n", windowS);
-  std::fprintf(out, "device_concurrency=%s\n", concurrencyName(c));
+  emitValue(out, "device_concurrency", concurrencyName(c));
   std::fprintf(out, "worst_device_index=%d\n", f.worstIndex);
-  if (!f.worstBusId.empty()) std::fprintf(out, "worst_device_pci_bus_id=%s\n", f.worstBusId.c_str());
+  if (!f.worstBusId.empty()) emitValue(out, "worst_device_pci_bus_id", f.worstBusId);
   if (f.homogeneityKnown) std::fprintf(out, "device_homogeneous=%s\n", f.homogeneous ? "true" : "false");
   for (const auto &s : spreads) {
     const Spread sp = spreadOf(devs, s.ofKey, s.absoluteFigure, f, underMig);

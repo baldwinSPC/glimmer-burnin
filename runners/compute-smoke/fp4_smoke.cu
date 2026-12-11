@@ -85,6 +85,7 @@
 // why that decision cannot be left to the CUDA runtime's error code.
 #include "arch_match.h"
 #include "device_fold.h"
+#include "emit_value.h"
 
 #include "cutlass/cutlass.h"
 #include "cute/tensor.hpp"
@@ -503,9 +504,9 @@ void processDevice(int index, DeviceResult *out) {
   // for the fold (worst_device_pci_bus_id needs it) and is the one identity
   // field that can fail independently, so it alone is gated a second time.
   if (index == 0) {
-    std::printf("gpu_name=%s\n", out->name.c_str());
-    std::printf("compute_cap=%s\n", out->computeCap.c_str());
-    if (out->identityRead) std::printf("pci_bus_id=%s\n", out->busId.c_str());
+    burnin::emitValue("gpu_name", out->name);
+    burnin::emitValue("compute_cap", out->computeCap);
+    if (out->identityRead) burnin::emitValue("pci_bus_id", out->busId);
   }
 
   // The SCOPE gate — "is NVFP4 block-scaled GEMM a thing this part can be asked
@@ -618,11 +619,11 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // record into gCurrent, which is null at this point in main(), so these two
 // print the marker directly instead.
 int wholeRunError(const char *why) {
-  std::printf("FP4_GEMM_ERROR: %s\n", why);
+  burnin::emitMarker("FP4_GEMM_ERROR", why);
   return kExitError;
 }
 int wholeRunSkip(const char *why) {
-  std::printf("FP4_GEMM_SKIP: %s\n", why);
+  burnin::emitMarker("FP4_GEMM_SKIP", why);
   return kExitSkip;
 }
 
@@ -631,7 +632,7 @@ int wholeRunSkip(const char *why) {
 int main() {
   // Emitted first so that every exit below — including the ones that never get
   // as far as a kernel — leaves the arch this image was built for on the record.
-  std::printf("built_cuda_arch=%s\n", kBuiltArch);
+  burnin::emitValue("built_cuda_arch", kBuiltArch);
 
   // ── how many devices, and how ────────────────────────────────────────────
   int visible = 0;
@@ -660,10 +661,10 @@ int main() {
   const devices::ConcurrencyChoice conc =
       devices::resolveConcurrency(concEnv, devices::Concurrency::Sequential);
   if (concEnv != nullptr && *concEnv != '\0' && !conc.recognised) {
-    std::printf(
-        "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"; "
-        "compute-smoke is a burst and iterates sequentially regardless\n",
-        concEnv);
+    burnin::emitValue("config_warnings",
+                      std::string("BURNIN_DEVICE_CONCURRENCY=\"") + concEnv +
+                          "\" is neither \"all\" nor \"sequential\"; "
+                          "compute-smoke is a burst and iterates sequentially regardless");
   }
   // device_window_s and device_concurrency are printed once, below, by
   // printFold — printing them here too would emit each key twice, and
@@ -739,6 +740,6 @@ int main() {
   const char *marker = combined == kExitFail   ? "FP4_GEMM_FAIL"
                        : combined == kExitSkip ? "FP4_GEMM_SKIP"
                                                : "FP4_GEMM_ERROR";
-  std::printf("%s: %s\n", marker, reasons.c_str());
+  burnin::emitMarker(marker, reasons);
   return combined;
 }

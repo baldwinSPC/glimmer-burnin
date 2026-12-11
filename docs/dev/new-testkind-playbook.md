@@ -392,12 +392,18 @@ not found, kernel fault mid-window, truncated output, timeout, SIGTERM
 mid-window — the row says how fail-closed behaviour is proven: executed against
 the real binary with injected fakes (Go runners only), delegated to a named
 test, not applicable, or a gap with the reason. A Go runner must execute at
-least one case. Values printed to stdout go through `sanitize()`/`metric()`.
+least one case. Values printed to stdout go through `sanitize()`/`metric()` in
+Go, and through `emit_value.h` (`emitValue`, `emitDetail`, `emitMarker`) in
+C++/CUDA/HIP: copy the header byte for byte from another runner and add it to
+the Dockerfile's `COPY`. Both cap a value's length, so no line exceeds
+`pkg/runner.MaxLineBytes`.
 
 > **Guards:** `runners/conformance_test.go` → `TestEveryRunnerIsInTheConformanceMatrix`,
 > `TestEveryRequiredCaseIsAccountedFor`, `TestDelegatedConformanceTestsExist`;
 > `conformance_exec_test.go` → `TestRunnerConformance`;
-> `conformance_sanitize_test.go` → `TestEveryGoRunnerPrintsValuesThroughASanitiser`.
+> `conformance_sanitize_test.go` → `TestEveryGoRunnerPrintsValuesThroughASanitiser`,
+> `TestEveryCxxRunnerPrintsValuesThroughASanitiser`;
+> `cxxincludes_test.go` → `TestEveryIncludedHeaderIsCopiedIntoTheImage`.
 
 ---
 
