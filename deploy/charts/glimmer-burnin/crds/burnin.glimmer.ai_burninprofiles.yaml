@@ -55,6 +55,22 @@ spec:
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              minimumEvidence:
+                description: |-
+                  MinimumEvidence is how many REQUIRED test executions must settle Passed
+                  on EACH target node before the run may be Passed (default 1).
+
+                  A skipped test is neither a failure nor a pass, so without a floor a run
+                  whose every required test skipped on a node — or a profile with no
+                  required tests at all — would settle Passed having measured nothing
+                  there. A run that has no required failure or error but falls short of
+                  this floor on any node settles Error, with condition EvidenceSufficient
+                  False, reason NoEvidence, and the short nodes named. Optional tests never
+                  count towards it. Raise it to demand more than one required pass per
+                  node; it cannot be lowered below one.
+                format: int32
+                minimum: 1
+                type: integer
               sinks:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.
@@ -137,6 +153,19 @@ spec:
                           format: int32
                           minimum: 1
                           type: integer
+                        requireOutput:
+                          description: |-
+                            RequireOutput makes an exit 0 that printed nothing an Error rather than
+                            a Pass: no key=value line, no "n/a" declaration, and no upper-case
+                            `*_PASS` marker at the start of a line means the runner measured nothing.
+
+                            Every built-in kind is held to this whether or not it is set — each of
+                            their runners prints its measurements, so silence there is a runner that
+                            died or was killed before its first line. It exists for `custom` (and any
+                            other kind this project does not ship), whose exit 0 alone is honoured
+                            unless this is true, because a site's own image may legitimately report
+                            by exit code only.
+                          type: boolean
                         resources:
                           description: Resources requested per test pod (e.g. nvidia.com/gpu,
                             rdma/rdma_shared_device_a).

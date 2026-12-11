@@ -66,6 +66,21 @@ ARG L0_DEB_URL=https://github.com/oneapi-src/level-zero/releases/download/v1.19.
 ARG CMAKE_INSTALLER_URL=https://cmake.org/files/v3.20/cmake-3.20.0-linux-x86_64.sh
 ARG METEE_URL=https://github.com/intel/metee/archive/refs/tags/4.0.0.tar.gz
 ARG IGSC_URL=https://github.com/intel/igsc/archive/refs/tags/V1.2.0.tar.gz
+# SHA-256 of each file fetched above, checked with `sha256sum -c` before the
+# file is installed, extracted or run (the installer is executed as root).
+# Certificate checking stays ON: TLS proves who served the bytes, the checksum
+# proves which bytes they were.  A mismatch fails the build; it is never a
+# reason to bypass the check.  Bumping a URL means bumping its checksum, taken
+# from the vendor's published value where one exists (cmake publishes
+# cmake-3.20.0-SHA-256.txt) and otherwise from a download you inspected.
+# GitHub generates the two source tarballs on request, so a change in GitHub's
+# archive format would show up here as a mismatch rather than as a silently
+# different build.
+ARG CMAKE_INSTALLER_SHA256=20ab752634f0787edb9233f18d21d918e7b8a931a36a2be3bc5a76261d12de26
+ARG L0_DEV_DEB_SHA256=4a2852402057e52f4919f65b643da565d34f3ff82828ccc5ef71873842e8501a
+ARG L0_DEB_SHA256=e37c6116a027f7e57f30c86f2e9143b80fad21b76574fab83132639f4a2fe38e
+ARG METEE_SHA256=173cd10bc8bbdd85b360c5bbdb1fd8b3df23b35ba1c23c33e061a95b5f452d87
+ARG IGSC_SHA256=747e4bc012577097b5c697486d4a66732c7e4778d20f2e54ccc0b760354bd883
 # grpc is `git clone`d rather than fetched as a tarball (its submodules need
 # `git submodule update`), so — like XPUMANAGER below — a tag alone is not a
 # pin: GRPC_REF is a lightweight tag (git ls-remote shows no peeled ^{}
@@ -89,15 +104,18 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
 # the default extraction layout, which is the smaller deviation from a
 # recipe with no hardware behind it to notice a subtler one going wrong.
 RUN mkdir /cmake-install /cmake && cd /cmake-install && \
-    wget -qc --no-check-certificate "${CMAKE_INSTALLER_URL}" -O cmake.sh && \
+    wget -q "${CMAKE_INSTALLER_URL}" -O cmake.sh && \
+    echo "${CMAKE_INSTALLER_SHA256}  cmake.sh" | sha256sum -c - && \
     chmod +x cmake.sh && ./cmake.sh --skip-license --prefix=/cmake && \
     rm -f cmake.sh
 ENV PATH="/cmake/bin:${PATH}"
 
 RUN mkdir /work && cd /work && \
-    wget -q --no-check-certificate "${L0_DEV_DEB_URL}" && \
-    wget -q --no-check-certificate "${L0_DEB_URL}" && \
-    dpkg -i *.deb && \
+    wget -q "${L0_DEV_DEB_URL}" -O level-zero-devel.deb && \
+    wget -q "${L0_DEB_URL}" -O level-zero.deb && \
+    echo "${L0_DEV_DEB_SHA256}  level-zero-devel.deb" | sha256sum -c - && \
+    echo "${L0_DEB_SHA256}  level-zero.deb" | sha256sum -c - && \
+    dpkg -i ./level-zero-devel.deb ./level-zero.deb && \
     rm -fr /work
 
 # grpc is a build-time dependency of xpumanager's own CMake project (the
@@ -116,16 +134,29 @@ RUN got="$(git -C /grpc rev-parse HEAD)"; \
     fi; \
     echo "grpc ${GRPC_REF} = ${got}: OK"
 
+# The submodules are pinned by the commit above: a submodule is a gitlink
+# recorded in grpc's own tree, so `git submodule update` can only check out
+# the exact commits GRPC_SHA names (git verifies them by hash).  The status
+# check refuses a checkout that did not land on its recorded commit (`+`) or
+# was left uninitialised (`-`) or conflicted (`U`).
 RUN cd /grpc && git submodule update --init --depth 1 && \
+    if git submodule status | grep -q '^[-+U]'; then \
+      echo "refusing to build: grpc submodules are not at the commits ${GRPC_SHA} records" >&2; \
+      git submodule status >&2; exit 1; \
+    fi && \
     mkdir -p cmake/build && cd cmake/build && \
     cmake -DgRPC_INSTALL=ON -DgRPC_BUILD_TESTS=OFF -DCMAKE_CXX_STANDARD=14 ../.. && \
     make -j"$(nproc)" && make install && \
     rm -rf /grpc
 
-RUN wget -qc --no-check-certificate "${METEE_URL}" -O - | tar -xz && \
+RUN wget -q "${METEE_URL}" -O metee.tar.gz && \
+    echo "${METEE_SHA256}  metee.tar.gz" | sha256sum -c - && \
+    tar -xzf metee.tar.gz && rm -f metee.tar.gz && \
     cd /metee-* && mkdir build && cd build && cmake .. && make -j"$(nproc)" && make install
 
-RUN wget -qc --no-check-certificate "${IGSC_URL}" -O - | tar -xz && \
+RUN wget -q "${IGSC_URL}" -O igsc.tar.gz && \
+    echo "${IGSC_SHA256}  igsc.tar.gz" | sha256sum -c - && \
+    tar -xzf igsc.tar.gz && rm -f igsc.tar.gz && \
     cd /igsc-* && mkdir build && cd build && cmake .. && make -j"$(nproc)" && make install
 
 RUN ln -sf "$(which python3)" /usr/bin/python && ldconfig
