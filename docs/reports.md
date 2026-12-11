@@ -535,6 +535,28 @@ a terminal `Failed` run reported as "still running".
 
 ---
 
+## History across runs
+
+`burnin report` describes one run. For the fleet over time, keep the envelopes:
+
+```sh
+burnin history ingest    --store ./fleet-history ./results/envelopes   # append; safe to repeat
+burnin history query     --store ./fleet-history --node gpu-07 --metric bandwidthGbps
+burnin history query     --store ./fleet-history --outcomes --since 2026-01-01
+burnin history dashboard --store ./fleet-history --out fleet.html
+```
+
+The store is a directory of JSON Lines files, one per month, plus an index: no
+server, and it can be copied or archived as it is. Only finished runs' verdicts
+are read. Pass rate is passed / (passed + failed) per model; errored, cancelled
+and baseline runs never enter it. A node's model is the `model=` (else
+`accelerator=`) token of its fingerprint entry. The dashboard is one static HTML
+page with inline SVG.
+
+`deploy/grafana/burnin-fleet.json` is a reference Grafana dashboard over the
+operator's own `/metrics`. Those series last only as long as the exporter holds
+the run, and carry no model label, so it shows rates by profile.
+
 ## What a report does not claim
 
 Every HTML and markdown document ends with the sentence that bounds all of this:
