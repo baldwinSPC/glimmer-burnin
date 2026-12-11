@@ -47,6 +47,11 @@ func init() {
 // that both believe they are the leader.
 const leaderElectionID = "burnin.glimmer.ai"
 
+// defaultScheduleRunTTL is how long a schedule-created run is kept after it
+// finishes when its template says nothing: a week, long enough to cover a
+// weekly schedule's previous run and the post-mortem of a failing one.
+const defaultScheduleRunTTL = 7 * 24 * time.Hour
+
 // managerOptions builds the manager's configuration.
 //
 // It is a function rather than an inline literal so it can be tested. Each of
@@ -132,9 +137,8 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
-	// Fleet scale (issue #636). Each default is what the operator did before
-	// the flag existed, except --cache-owned-only, which changes what is held
-	// in memory and nothing that is read.
+	// Fleet scale (issue #636) and garbage collection (issue #645). Every one
+	// of these can be turned off; the defaults are the maintained behaviour.
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", 1,
 		"How many BurnInRuns are reconciled at once. One run is never reconciled twice at once, and runs "+
 			"that want the same node are kept apart by admission and the cordon stamp, so raising this "+
@@ -142,15 +146,17 @@ func main() {
 	flag.BoolVar(&cacheOwnedOnly, "cache-owned-only", true,
 		"Cache only the Pods and Services this operator created (by label), and read ConfigMaps directly. "+
 			"Off caches every Pod, Service and ConfigMap in the cluster.")
-	flag.BoolVar(&admissionIndex, "admission-index", false,
+	flag.BoolVar(&admissionIndex, "admission-index", true,
 		"Admit a run by asking a cache index which runs hold its target nodes and re-reading only those "+
-			"from the apiserver, instead of listing every BurnInRun in the cluster uncached.")
+			"from the apiserver, instead of listing every BurnInRun in the cluster uncached. "+
+			"Off restores the uncached list.")
 	// Garbage collection (issue #645).
-	flag.BoolVar(&reapRendezvous, "reap-rendezvous", false,
+	flag.BoolVar(&reapRendezvous, "reap-rendezvous", true,
 		"Delete a Pair or Group attempt's rendezvous Service once its result is recorded, and its pods too "+
-			"when it passed and its logs were read. Failing attempts keep their pods until the run's TTL.")
-	flag.DurationVar(&scheduleRunTTL, "schedule-run-ttl", 0,
-		"ttlSecondsAfterFinished for runs a BurnInSchedule creates when its runTemplate sets none, e.g. 168h. "+
+			"when it passed and its logs were read. Failing attempts keep their pods until the run's TTL. "+
+			"Off keeps every Service and pod until the run is collected.")
+	flag.DurationVar(&scheduleRunTTL, "schedule-run-ttl", defaultScheduleRunTTL,
+		"ttlSecondsAfterFinished for runs a BurnInSchedule creates when its runTemplate sets none. "+
 			"0 sets none, and the schedule's history limits are then what removes old runs.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)

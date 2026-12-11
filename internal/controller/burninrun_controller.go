@@ -149,14 +149,17 @@ type BurnInRunReconciler struct {
 	// and re-reads only the candidate runs from the apiserver, instead of
 	// listing every run in the cluster uncached. It needs SetupIndexes to have
 	// registered the index with the cache this reconciler's Client reads.
-	// Off by default; see findConflictIndexed. Issue #636.
+	// The manager turns it on by default (--admission-index); the zero value
+	// here keeps a hand-built reconciler on the uncached list. See
+	// findConflictIndexed. Issue #636.
 	AdmissionIndex bool
 
 	// ReapRendezvous deletes a Pair or Group attempt's rendezvous Service once
 	// the attempt is recorded durably, and that attempt's pods too when it
 	// passed with its logs read. Failing attempts keep their pods for the
-	// post-mortem until the run's TTL. Off by default, which keeps every
-	// Service and pod until the run is collected. Issue #645.
+	// post-mortem until the run's TTL. The manager turns it on by default
+	// (--reap-rendezvous); off keeps every Service and pod until the run is
+	// collected. Issue #645.
 	ReapRendezvous bool
 }
 

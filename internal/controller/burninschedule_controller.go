@@ -96,9 +96,9 @@ type BurnInScheduleReconciler struct {
 	Now func() time.Time
 
 	// DefaultRunTTL is the ttlSecondsAfterFinished given to a run whose
-	// schedule's template sets none. Zero, the default, leaves it unset, so the
-	// run is kept until history GC removes it — what every schedule did before
-	// this existed. A template's own value, including an explicit 0, always
+	// schedule's template sets none. The manager defaults it to a week
+	// (--schedule-run-ttl); zero leaves it unset, so the run is kept until
+	// history GC removes it. A template's own value, including an explicit 0, always
 	// wins: that is a decision somebody wrote down. Issue #645.
 	DefaultRunTTL time.Duration
 }

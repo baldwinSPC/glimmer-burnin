@@ -125,7 +125,7 @@ func (c *conflict) String() string {
 // soaks on one machine.
 //
 // At fleet scale that list is every run in the cluster on every admission, and
-// --admission-index replaces it with findConflictIndexed below, which keeps the
+// --admission-index (on by default) replaces it with findConflictIndexed below, which keeps the
 // rule — nothing is decided on a cached run — while reading only candidates.
 //
 // Runs are listed across ALL namespaces because Nodes are cluster-scoped. Two
@@ -210,8 +210,8 @@ func (r *BurnInRunReconciler) considerForConflict(
 //     the same way: when it reconciles, it finds this run in the index and
 //     reads it fresh.
 //
-// Off by default, so admission reads what it always has until an operator opts
-// in. See issue #636.
+// The manager enables it by default; --admission-index=false restores the
+// uncached list. See issue #636.
 func (r *BurnInRunReconciler) findConflictIndexed(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,

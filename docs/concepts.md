@@ -383,6 +383,14 @@ order, and the order is a bug fix that must not be undone:
 6. remove the finalizer;
 7. hand over to the TTL.
 
+A run's TTL is `spec.ttlSecondsAfterFinished`. A run a BurnInSchedule creates
+gets a week when its template sets none (the manager's `--schedule-run-ttl`;
+an explicit `0` in the template keeps it). Pair and Group attempts do not wait
+for the TTL to give back their rendezvous objects: once an attempt is recorded,
+its headless Service is deleted, and so are its pods if it passed and every
+log was read. A failing attempt keeps its pods for `kubectl logs` until the
+run is collected (`--reap-rendezvous=false` keeps everything).
+
 Killing the pods before the status write was the defect. When either write lost
 a `resourceVersion` race the reconcile returned an error, the terminal status
 was discarded, and the run went back to believing it was `Running` with an open
