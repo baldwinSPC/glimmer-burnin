@@ -162,10 +162,12 @@ func TestDriverScriptsAreOptInAndPinned(t *testing.T) {
 		}
 	}
 	pins := read(t, "drivers/pins.env")
-	for _, k := range []string{"NVIDIA_KEY_FPR", "AMD_KEY_FPR"} {
-		if !regexp.MustCompile(`(?m)^` + k + `=[0-9A-F]{40}$`).MatchString(pins) {
-			t.Errorf("%s is not a 40-hex fingerprint", k)
-		}
+	// A key identity is either vendor-confirmed hex or EMPTY (script refuses).
+	if !regexp.MustCompile(`(?m)^NVIDIA_KEY_ID=[0-9A-F]{16}$`).MatchString(pins) {
+		t.Error("NVIDIA_KEY_ID must be a 16-hex key ID")
+	}
+	if !regexp.MustCompile(`(?m)^AMD_KEY_FPR=([0-9A-F]{40})?$`).MatchString(pins) {
+		t.Error("AMD_KEY_FPR must be empty or a 40-hex fingerprint")
 	}
 	for script, ver := range map[string]string{
 		"drivers/install-nvidia-open.sh": "NVIDIA_DRIVER_VERSION",
@@ -190,6 +192,11 @@ func TestWorkflowSignsOnlyOutsidePRs(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := string(b)
+	for _, m := range regexp.MustCompile(`(?m)^\s*(?:- )?uses: (\S+)`).FindAllStringSubmatch(w, -1) {
+		if !regexp.MustCompile(`@[0-9a-f]{40}$`).MatchString(m[1]) {
+			t.Errorf("action %s must be pinned by full commit SHA", m[1])
+		}
+	}
 	if strings.Contains(w, "continue-on-error") {
 		t.Error("the build must be blocking")
 	}

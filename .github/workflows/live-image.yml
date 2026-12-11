@@ -19,7 +19,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install the build tools
         run: |
@@ -29,7 +29,7 @@ jobs:
             grub-common bubblewrap python3-pip python3-jinja2 systemd-container
           # mkosi is pinned: a new release renames options, which is the one
           # failure this job exists to surface on OUR schedule.
-          sudo python3 -m pip install --break-system-packages mkosi==25.3
+          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@v25.3"
 
       - name: Build the image, initrd and ISO
         working-directory: deploy/live
@@ -39,7 +39,7 @@ jobs:
       # taken here where the tree exists. Skipped on PRs; signed in `sign`.
       - name: SBOM of the image tree
         if: github.event_name != 'pull_request'
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: deploy/live/mkosi.output/burnin-live
           format: spdx-json
@@ -50,7 +50,7 @@ jobs:
         working-directory: deploy/live/out
         run: sha256sum $(ls | grep -v '^SHA256SUMS$') | tee SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: burnin-live
           path: deploy/live/out/
@@ -67,12 +67,12 @@ jobs:
       # Keyless signing, same identity model as the image workflows.
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: burnin-live
           path: out
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - name: Sign the artifacts and the SBOM
         working-directory: out
@@ -83,7 +83,7 @@ jobs:
             cosign sign-blob --yes --bundle "$f.cosign.bundle" "$f"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: burnin-live-signed
           path: out/

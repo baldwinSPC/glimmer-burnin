@@ -11,7 +11,7 @@ case "$NVIDIA_REPO_URL" in https://*) ;; *) echo "repo URL must be https" >&2; e
 d=$(mktemp -d)
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error -o "$d/key.pub" "$NVIDIA_REPO_URL/3bf863cc.pub"
 got=$(gpg --show-keys --with-colons "$d/key.pub" | awk -F: '$1=="fpr"{print $10; exit}')
-[ "$got" = "$NVIDIA_KEY_FPR" ] || { echo "repository key fingerprint mismatch: $got" >&2; exit 1; }
+[ -n "${NVIDIA_KEY_ID}" ] && [ "${got#"${got%????????????????}"}" = "$NVIDIA_KEY_ID" ] || { echo "repository key fingerprint mismatch (key ID): $got" >&2; exit 1; }
 gpg --dearmor < "$d/key.pub" > /usr/share/keyrings/nvidia-cuda.gpg
 echo "deb [signed-by=/usr/share/keyrings/nvidia-cuda.gpg] $NVIDIA_REPO_URL /" > /etc/apt/sources.list.d/nvidia-cuda.list
 apt-get update

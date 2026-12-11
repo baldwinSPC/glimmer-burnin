@@ -73,7 +73,7 @@ Opt-in scripts live in `deploy/live/drivers/` (`install-nvidia-open.sh`,
 `mkosi.conf`; copy one into a site-owned `mkosi.postinst.chroot` (the image
 also needs `gnupg` and `dkms`). Each refuses to run unless a driver version is
 pinned in `pins.env` (left empty on purpose), is https only, and aborts if the
-repository key's fingerprint is not the pinned one. The AMD script is
+repository key's fingerprint is not the pinned one. NVIDIA is checked by the vendor-published key ID; AMD publishes no fingerprint, so `AMD_KEY_FPR` is empty and the script refuses until you record one you verified yourself. The AMD script is
 unverified on Debian: AMD publishes its repository for Ubuntu releases.
 
 - **NVIDIA.** The driver and container toolkit are under NVIDIA's own licences,
