@@ -124,15 +124,15 @@ the block.
       "startedAt": "2026-08-08T04:07:35Z",
       "finishedAt": "2026-08-08T04:08:02Z",
       "metrics": { "xidEvents": "0", "pcieReplayErrors": "0" },
-      "message": "ECC is not exposed by NVML on this part [not evaluated: eccErrors is unmeasurable on this hardware]",
+      "message": "ECC is not exposed by NVML on this part [not evaluated: eccUncorrectedLifetime is unmeasurable on this hardware]",
       "notEvaluated": [
-        { "metric": "eccErrors", "reason": "unmeasurable on this hardware" }
+        { "metric": "eccUncorrectedLifetime", "reason": "unmeasurable on this hardware" }
       ],
       "applied": [
         { "index": 0, "metric": "xidEvents", "comparison": "Equal", "value": "0" },
         { "index": 1, "metric": "pcieReplayErrors", "comparison": "Equal", "value": "0" }
       ],
-      "unmeasurable": ["eccErrors"]
+      "unmeasurable": ["eccUncorrectedLifetime"]
     },
     {
       "name": "dcgm-diagnostics",
@@ -174,7 +174,7 @@ What is worth reading closely:
   only the first violation and is frozen at that behaviour; `violations` is the
   complete list. A test that missed three different gates delivers one sentence
   about the first. Never parse `message`.
-- **`host-fault-counters` passed with a gate that never ran.** `eccErrors` is in
+- **`host-fault-counters` passed with a gate that never ran.** `eccUncorrectedLifetime` is in
   `unmeasurable` because the runner positively declared it cannot measure ECC on
   this part, so the profile's `RequiredIfMeasurable` gate on it appears in
   `notEvaluated` instead of being applied. That is *not* the same as a passing
@@ -623,6 +623,29 @@ both read would change acceptance reporting for both.
 **What a consumer should do with a field it does not recognise: ignore it.** A
 new field is not a schema break and does not warrant rejecting the envelope.
 Reject on `version` alone.
+
+**Compatibility rules within a version.**
+
+- Fields are only **added**. A field is never removed, renamed, retyped or
+  given a new meaning without a new `version`.
+- A new optional field is `omitempty` and its absence means *not observed*.
+- A reader **ignores unknown fields** and rejects on `version` alone.
+  `pkg/contract` decodes tolerantly, and `TestEnvelopeDecodeIgnoresUnknownFields`
+  pins it.
+- The JSON Schema for the envelope is generated from the Go types and committed
+  at [`pkg/contract/schema/envelope.schema.json`](../pkg/contract/schema/envelope.schema.json).
+  Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
+  fails when the committed copy is stale. The schema does not set
+  `additionalProperties: false`, on purpose.
+- `schemaVersionMajor` is an integer, currently `1`, that increments only on a
+  breaking change. Refuse an envelope whose value is greater than the one you
+  understand; treat an absent value as `1`. `burnin report` and `burnin compare`
+  follow exactly this rule ([reports.md](reports.md)). The string `version` is
+  unchanged.
+- A `checkpoint` envelope may carry `delta`: the metrics that changed since
+  checkpoint `delta.sinceSequence`. The envelope is still sent in full, so a
+  consumer may ignore `delta`. It is absent on the first checkpoint and after an
+  operator restart; absent means "not computed", never "nothing changed".
 
 **What a consumer should do with a field it expected and did not get:** treat
 absence as absence, not as zero. Every optional field here is `omitempty`, and

@@ -780,7 +780,38 @@ const (
 )
 
 // BurnInRunStatus tracks execution and the exported verdict.
+// RunEstimate is the arithmetic of docs/soaks.md, computed once when the plan
+// is pinned. It is a floor: scheduling, image pulls and cordon time are not
+// modelled, and a retry is costed as a full extra execution.
+type RunEstimate struct {
+	// TotalSeconds is the best-case wall-clock of the whole run.
+	TotalSeconds int64 `json:"totalSeconds"`
+	// WorstCaseSeconds spends the whole retry budget on every test.
+	// +optional
+	WorstCaseSeconds int64 `json:"worstCaseSeconds,omitempty"`
+	// NodeHours is every target node's time under load, across all tests.
+	NodeHours string `json:"nodeHours"`
+	// EnergyKWh is set only when the run carries the
+	// burnin.glimmer.ai/node-power-watts annotation.
+	// +optional
+	EnergyKWh string `json:"energyKWh,omitempty"`
+	// Tests is a short per-test breakdown, capped at 16 entries.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	Tests []TestEstimate `json:"tests,omitempty"`
+}
+
+// TestEstimate is one test's share of a RunEstimate.
+type TestEstimate struct {
+	Name    string `json:"name"`
+	Waves   int32  `json:"waves"`
+	Seconds int64  `json:"seconds"`
+}
+
 type BurnInRunStatus struct {
+	// Estimate is computed once when the plan is pinned.
+	// +optional
+	Estimate *RunEstimate `json:"estimate,omitempty"`
 	// +kubebuilder:default=Pending
 	Phase RunPhase `json:"phase,omitempty"`
 	// Fingerprint is the NodeFingerprint captured at run start (what hardware
@@ -847,6 +878,7 @@ type BurnInRunStatus struct {
 // +kubebuilder:printcolumn:name="Baseline",type=boolean,JSONPath=`.spec.baseline`,priority=1
 // +kubebuilder:printcolumn:name="Passed",type=integer,JSONPath=`.status.passed`
 // +kubebuilder:printcolumn:name="Failed",type=integer,JSONPath=`.status.failed`
+// +kubebuilder:printcolumn:name="Estimate",type=integer,JSONPath=`.status.estimate.totalSeconds`,description="Best-case wall-clock in seconds"
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // BurnInRun is one execution of a BurnInProfile against a target.

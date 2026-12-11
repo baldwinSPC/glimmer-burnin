@@ -367,8 +367,8 @@ spec:
 # performance test still passes — a link retraining or a row being remapped is a
 # part on its way out.
 #
-# NOTE on the eccErrors gate: it is RequiredIfMeasurable, and the distinction is
-# the reason that value exists.
+# NOTE on the eccUncorrectedLifetime gate: it is RequiredIfMeasurable, and the
+# distinction is the reason that value exists.
 #
 #   - On a GB10 / DGX Spark there is NO ECC to read. The unified LPDDR5X has
 #     on-die ECC only, so nvidia-smi returns [N/A] for every ECC and row-remap
@@ -456,7 +456,7 @@ spec:
     - metric: pcieReplayErrors
       comparison: Equal
       value: "0"
-    - metric: eccErrors
+    - metric: eccUncorrectedLifetime
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable

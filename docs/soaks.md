@@ -23,6 +23,11 @@ A 24-hour soak across 8 nodes at `maxConcurrentNodes: 2` is **four waves of 24
 hours — four days**, with two nodes out of the fleet for the whole of it. At
 `maxConcurrentNodes: 1` it is eight days.
 
+`burnin plan estimate -f suite.yaml --nodes 100 --max-concurrent-nodes 8`
+does this arithmetic for a profile, per test, and adds node-hours and (with
+`--node-watts`) energy. A 72-hour soak across 100 nodes is 300 days at a cap of
+1, about 39 at 8, 12 at 25 and 3 at 100.
+
 Variants multiply the middle term. Four precision cells of a 24-hour soak across
 8 nodes at a cap of 2 is sixteen days. The run says so at start — the
 `PlanExpanded` condition states the expansion and the node-execution count — but
@@ -126,8 +131,12 @@ the operator relaunches it and the soak carries on.
 **It is opt-in per test, and it has to be.** Whether a duration means anything is
 the *runner's* property: `host-health` clamps its window to 30 seconds and
 `compute-smoke` is declared burst-only, so segmenting either would run the same
-short measurement over and over and report it as a week. A burst kind is refused
-at plan time; the rest is your judgement about your runner.
+short measurement over and over and report it as a week. Only kinds that fill the
+window they are given may be segmented (`thermal-soak`, `gpu-burn`, `power-swing`,
+`clockprobe`, `fabric-soak`, `memory-stress`, `cpu-bench`, and `custom`); any other
+kind is refused at plan time, in the operator and in `burnin run`. Every soak also
+carries an implicit `elapsedS >= 0.95 x` (segments x segmentSeconds) gate, so a
+runner that exits 0 early fails the soak instead of counting full segments.
 
 ### The verdict is rendered once, over the aggregate
 
@@ -143,17 +152,25 @@ the profile:
 
 | Rule | Meaning | Examples |
 |---|---|---|
-| `Sum` | a per-window count | `elapsedS`, `xidEvents`, `pcieReplayErrors`, `throttleEvents` |
-| `Min` | a floor: the WORST window is the verdict | `sustainedClockPct`, `busBandwidthGBs` |
+| `Sum` | a per-window count | `elapsedS`, `xidEvents`, `pcieReplayErrors`, `throttleEvents`, `eccErrors` (= `eccCorrected` + `eccUncorrected`) |
+| `Min` | a floor: the WORST window is the verdict | `sustainedClockPct`, `busBandwidthGBs`, `deviceCount` |
 | `Max` | a ceiling: the peak across the whole soak | `gpuTempC`, `powerDrawW`, `p99LatencyUs` |
-| `Last` | a nameplate, or a lifetime total the runner already reports absolutely | `eccErrors`, `remappedRows`, `driverVersion` |
+| `Last` | a nameplate, or a lifetime total the runner already reports absolutely | `eccUncorrectedLifetime`, `remappedRows`, `driverVersion` |
+| `Attribution` | the device behind the kind's attributed figure, kept from the window whose reading the aggregate kept | `worstDeviceIndex`, `worstDevicePciBusId` |
 
-The `Last` row is the one that bites. `eccErrors` and `remappedRows` are NVML
-aggregates *since reset*: summing them would multiply them by the number of
-windows, and a node with four remapped rows would read as 1,152 after a
-288-segment soak. An **unregistered** metric combines `Last`, because inventing
-`Sum` semantics for somebody else's measurement would be this operator deciding
-what it means.
+The `Last` row is the one that bites. `eccUncorrectedLifetime` and
+`remappedRows` are NVML aggregates *since reset*: summing them would multiply
+them by the number of windows, and a node with four remapped rows would read as
+1,152 after a 288-segment soak. `eccErrors` is the opposite case: the soak
+family differences the ECC counters across each window, so it sums, and an error
+in the second hour reaches a gate evaluated after the seventh.
+
+An **unregistered** metric combines `Last`, because inventing `Sum` semantics
+for somebody else's measurement would be this operator deciding what it means.
+`Last` is not safe for a gate, though — it shows the gate only the final
+window — so a segmented soak that **gates** on an unregistered metric is refused
+at plan time. Register the metric with its `Aggregation`, or gate it in an
+unsegmented test.
 
 ### `abortEarly`
 

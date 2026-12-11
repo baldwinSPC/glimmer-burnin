@@ -9,7 +9,7 @@
 # looked. That is exactly how it happened: a dependency bump raised go.mod to
 # 1.26, this line stayed at 1.24, and every subsequent push to main failed on
 # `go mod download` with GOTOOLCHAIN=local refusing to fetch a newer toolchain.
-FROM --platform=$BUILDPLATFORM golang:1.26 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /workspace
@@ -37,7 +37,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
       -X github.com/baldwinSPC/glimmer-burnin/internal/sink.commit=${COMMIT}" \
     -o manager ./cmd
 
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=build /workspace/manager /manager
 USER 65532:65532
