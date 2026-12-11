@@ -86,6 +86,12 @@ which means, precisely:
 - at least one character before the `_SKIP`, so a bare `SKIP` does not count;
 - a word boundary after it, so `NCCL_SKIPPED` does not count. `NCCL_SKIP:` does.
 
+For a **built-in kind** the marker must also be one that kind's runners can
+print (`pkg/runner.SkipMarkers`, kept equal to the runners' sources by
+`runners/skipregistry_test.go`); any other marker, and any marker from a kind
+with no skip at all, makes exit 2 an `Error`. A custom kind may declare any
+marker.
+
 Shipped examples: `FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`,
 `GPUDIRECT_RDMA_SKIP:`, `STRESSAPPTEST_SKIP:`, `DCGM_DIAG_SKIP:`,
 `MEMORY_BW_SKIP:`, `CLOCKPROBE_SKIP:`.
