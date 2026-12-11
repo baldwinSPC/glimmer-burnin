@@ -1478,6 +1478,17 @@ spec:
             description: BurnInRunSpec is one execution of a BurnInProfile against
               a target.
             properties:
+              admission:
+                description: |-
+                  Admission is what this run does when another active run already holds
+                  one of its targets: Refuse (the default when empty) ends it at once in
+                  Error; Queue leaves it Pending, with status.queuePosition, and admits it
+                  first-come first-served per node as the runs ahead of it finish. Force
+                  still wins over both.
+                enum:
+                - Refuse
+                - Queue
+                type: string
               baseline:
                 default: false
                 description: |-
@@ -1628,6 +1639,64 @@ spec:
                 maximum: 5000
                 minimum: 1
                 type: integer
+              onFailure:
+                description: |-
+                  OnFailure decides what a run that settles Failed does with the nodes it
+                  failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+                  `onFailure: {action: Release}` restores the old behaviour. See
+                  FailurePolicy.
+                properties:
+                  action:
+                    default: KeepCordoned
+                    description: Action is KeepCordoned (default), Taint or Release.
+                    enum:
+                    - Release
+                    - KeepCordoned
+                    - Taint
+                    type: string
+                  label:
+                    description: |-
+                      Label, when set, is a label KEY written on every held node with the value
+                      "Failed", for a selector to find held nodes by. Removed on release.
+                    maxLength: 317
+                    type: string
+                  taint:
+                    description: Taint is the taint the Taint action adds. Ignored
+                      by other actions.
+                    properties:
+                      effect:
+                        description: Effect of the taint. Default NoSchedule.
+                        enum:
+                        - NoSchedule
+                        - PreferNoSchedule
+                        - NoExecute
+                        type: string
+                      key:
+                        description: Key of the taint. Default burnin.glimmer.ai/failed.
+                        type: string
+                    type: object
+                type: object
+              preflight:
+                description: |-
+                  Preflight checks the targets before the run cordons anything, and
+                  refuses the run when a check fails. Unset runs no checks. See
+                  PreflightSpec.
+                properties:
+                  skip:
+                    description: Skip names checks not to run.
+                    items:
+                      description: |-
+                        PreflightCheck names one check spec.preflight runs before the run holds
+                        anything.
+                      enum:
+                      - NodeExists
+                      - NodeReady
+                      - HostnameLabel
+                      - NotHeld
+                      - DevicesAllocatable
+                      type: string
+                    type: array
+                type: object
               profileRef:
                 description: |-
                   ProfileRef names the BurnInProfile to run (same namespace).
@@ -1639,6 +1708,51 @@ spec:
                 maxLength: 253
                 minLength: 1
                 type: string
+              racks:
+                description: |-
+                  Racks bounds burn-in load per rack, across every run. See RackPolicy.
+                  Unset uses the operator's defaults, which by default bound nothing.
+                properties:
+                  maxConcurrentNodesPerRack:
+                    description: |-
+                      MaxConcurrentNodesPerRack caps how many nodes in any one rack may be
+                      under burn-in load at once, counting nodes held by every run. Unset uses
+                      the operator's --max-concurrent-nodes-per-rack; when both are set the
+                      LOWER wins, so a run can tighten the facility limit but never loosen it.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  nodePowerWatts:
+                    description: |-
+                      NodePowerWatts is the estimated draw of one node under burn-in, used for
+                      any node without a burnin.glimmer.ai/power-watts annotation. Only
+                      consulted when a power budget is in force.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  powerBudgetWatts:
+                    description: |-
+                      PowerBudgetWatts caps the summed estimated draw of the nodes under
+                      burn-in load in any one rack. Unset uses the operator's
+                      --rack-power-budget-watts; when both are set the lower wins.
+
+                      A node's draw comes from its burnin.glimmer.ai/power-watts annotation,
+                      else NodePowerWatts. A node whose draw is unknown FAILS CLOSED: this run
+                      is refused at start if one of its own targets has no figure, and a
+                      foreign node held in the rack with no figure is counted as the whole
+                      budget.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  topologyKey:
+                    description: |-
+                      TopologyKey is the node label whose value names a node's rack. Empty
+                      uses the operator's --rack-topology-key, and then
+                      topology.kubernetes.io/zone. Nodes WITHOUT the label are counted together
+                      as one unnamed rack, which is the conservative reading: an unlabelled
+                      node cannot be shown to be on a different circuit from another.
+                    type: string
+                type: object
               retryOnErrorLimit:
                 default: 0
                 description: |-
@@ -1670,6 +1784,16 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              startingDeadlineSeconds:
+                description: |-
+                  StartingDeadlineSeconds bounds how long a queued run may wait, measured
+                  from its creation. Past it the run is refused in Error exactly as Refuse
+                  would have refused it, so a queue can never hold a run indefinitely
+                  behind a wedged one. Unset waits as long as it takes. Ignored unless
+                  Admission is Queue.
+                format: int32
+                minimum: 1
+                type: integer
               suspend:
                 default: false
                 description: |-
@@ -1694,6 +1818,92 @@ spec:
                   nodes resolved at start, and a target edited afterwards would describe
                   hardware the run never touched.
                 properties:
+                  drain:
+                    description: |-
+                      Drain decides what the run does about pods already on a node before it
+                      puts load there: refuse the node (default), evict them through the
+                      Eviction API honouring PodDisruptionBudgets, or nothing. See DrainSpec.
+                    properties:
+                      ignoreDaemonSets:
+                        description: |-
+                          IgnoreDaemonSets leaves pods owned by a DaemonSet alone. Default true: a
+                          DaemonSet pod tolerates the cordon and is recreated as soon as it is
+                          evicted, so evicting it achieves nothing. False counts them as occupants
+                          (Refuse) or evicts them (Evict).
+                        type: boolean
+                      mode:
+                        default: Refuse
+                        description: Mode is Refuse (default), Evict or None.
+                        enum:
+                        - None
+                        - Refuse
+                        - Evict
+                        type: string
+                      podSelector:
+                        description: |-
+                          PodSelector selects which pods on the node are occupants. When unset, an
+                          occupant is a pod holding a DEVICE — any container requesting or limiting
+                          an extended resource (`<domain>/<name>`, outside kubernetes.io) — because
+                          that is the workload that contends with a burn-in for the hardware under
+                          test. An empty selector (`{}`) selects every pod; a non-empty one selects
+                          exactly the pods it matches.
+
+                          Never selected, whatever this says: mirror (static) pods, pods that have
+                          terminated, and this operator's own runner pods.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      timeoutSeconds:
+                        description: |-
+                          TimeoutSeconds bounds how long an Evict drain waits for the selected pods
+                          to leave a node, counted from its first eviction on that node. Default
+                          600. On expiry the attempt is an Error — the hardware was not judged —
+                          and retry budget applies to it like any other Error.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
                   nodeNames:
                     description: |-
                       NodeNames explicitly names nodes. For a profile containing a Pair-scope
@@ -1719,6 +1929,14 @@ spec:
                       The same exactly-two rule applies to what it resolves to.
                     maxProperties: 64
                     type: object
+                  rack:
+                    description: |-
+                      Rack selects every node whose rack label (the run's racks.topologyKey,
+                      else the operator's --rack-topology-key, else
+                      topology.kubernetes.io/zone) has this value. It is ANDed with
+                      NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+                      when NodeNames is set.
+                    type: string
                   tolerations:
                     description: Tolerations applied to every test pod so it can land
                       on tainted GPU nodes.
@@ -1850,6 +2068,16 @@ spec:
                 items:
                   type: string
                 type: array
+              drainStartedAt:
+                additionalProperties:
+                  format: date-time
+                  type: string
+                description: |-
+                  DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
+                  on each node, keyed by node name. It is what the drain's timeout is
+                  counted from, and it is durable so a manager restart does not restart the
+                  clock. An entry is removed once that node's drain completes or expires.
+                type: object
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery
@@ -2006,6 +2234,13 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              queuePosition:
+                description: |-
+                  QueuePosition is, while the run is queued, how many active runs are
+                  ahead of it on its targets: 1 means it is next. Zero (absent) once it is
+                  admitted, and for a run that was never queued.
+                format: int32
+                type: integer
               results:
                 description: |-
                   Results is per-execution detail, one entry per test per node (per link
