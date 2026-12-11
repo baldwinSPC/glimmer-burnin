@@ -37,6 +37,7 @@ import (
 // are garbage-collected with it.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:resource:shortName=bires,categories=burnin
 // +kubebuilder:printcolumn:name="Run",type=string,JSONPath=`.spec.runName`
 // +kubebuilder:printcolumn:name="Node",type=string,JSONPath=`.spec.node`

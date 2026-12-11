@@ -81,6 +81,7 @@ type BurnInSinkStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bis,categories=burnin
 // +kubebuilder:printcolumn:name="Type",type=string,JSONPath=`.spec.type`

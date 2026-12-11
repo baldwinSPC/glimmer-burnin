@@ -266,6 +266,7 @@ type BurnInScheduleStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bisc,categories=burnin
 // +kubebuilder:printcolumn:name="Schedule",type=string,JSONPath=`.spec.schedule`

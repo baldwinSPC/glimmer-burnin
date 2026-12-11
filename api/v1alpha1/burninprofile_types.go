@@ -148,6 +148,7 @@ type BurnInProfileStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bip,categories=burnin
 // +kubebuilder:printcolumn:name="FailFast",type=boolean,JSONPath=`.spec.failFast`

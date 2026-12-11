@@ -126,9 +126,23 @@ auth bypass in `crypto/x509` that `internal/sink`'s webhook TLS path reaches,
 purely because the toolchain was stale. Bump `toolchain` freely; bump `go` only
 with a reason.
 
-After changing anything in `api/v1alpha1`, run `make generate manifests` and
+After changing anything in `api/v1alpha1` or `api/v1beta1`, run `make generate
+manifests`, copy `config/crd/*` into `deploy/charts/glimmer-burnin/crds/`, and
 **commit the results** (`zz_generated.deepcopy.go`, `config/crd/*`,
-`config/rbac/*`). CI checks for drift.
+`config/rbac/*`, the chart copies). CI checks for drift.
+
+**Both API versions have ONE schema, and that is enforced.** Every type below
+the root kinds in `api/v1beta1` is an alias of its `v1alpha1` type, so a field
+change is made once, in `api/v1alpha1`. The apiserver converts with strategy
+None (no webhook, because the chart promises none), which PRUNES any field the
+target version lacks, so the two versions must never differ:
+`api/v1beta1/schema_test.go` compares them in the generated CRDs, and
+`conversion_test.go` round-trips every kind. A change that needs them to differ
+(remove, rename, retype) is a new version plus a conversion decision, not an
+edit; `docs/api-versioning.md` says what that decision must cover. `v1alpha1`
+stays the storage version until the flip that page describes, and the root
+kind markers in `api/v1beta1/types.go` must mirror `v1alpha1`'s (with
+`+kubebuilder:storageversion` only on `v1alpha1`).
 
 CI (`.github/workflows/ci.yml`) runs build, vet, gofmt, test, the
 standalone-import guard, the CRD drift check, and the supply-chain job (licence
@@ -224,6 +238,8 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
                      BurnInSchedule, BurnInSink, NodeFingerprint,
                      BurnInResult
+api/v1beta1/         the same kinds at v1beta1: root types only, every other
+                     type an alias of v1alpha1's (docs/api-versioning.md)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      pods, Pair + Group rendezvous, segmented soaks, delivery),
                      BurnInSchedule, NodeFingerprint
