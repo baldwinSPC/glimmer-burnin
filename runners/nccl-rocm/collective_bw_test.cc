@@ -13,7 +13,9 @@
 
 #include "collective_bw.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace burnin;
@@ -97,6 +99,53 @@ void testSweep() {
 	t.observe(1048576, 2.0, 8.0);
 	check(t.peakBusBw == 8.0 && t.peakAlgBw == 2.0,
 	      "the alg figure comes from the peak's own row, not from a separate maximum");
+}
+
+// The messageBytes axis (#352): the same refusals and the same metric names as
+// the NVIDIA runner (runners/nccl/msgsweep_nccl_test.go asserts the Go side
+// against pkg/contract; these expectations are the same table).
+void testSweepAxis() {
+	std::string tok;
+	check(SizeToken(8, &tok) && tok == "8B", "8 is 8B");
+	check(SizeToken(4096, &tok) && tok == "4KiB", "4096 is 4KiB");
+	check(SizeToken(65536, &tok) && tok == "64KiB", "65536 is 64KiB");
+	check(SizeToken(256ull << 20, &tok) && tok == "256MiB", "256 MiB");
+	check(SizeToken(4ull << 30, &tok) && tok == "4GiB", "4 GiB is the bound");
+	check(!SizeToken(8ull << 30, &tok) && !SizeToken(1000, &tok) && !SizeToken(0, &tok),
+	      "past the bound, not a power of two, and zero have no name");
+
+	std::vector<std::uint64_t> sizes;
+	std::string err;
+	check(ParseSweepSizes("", "", &sizes, &err) && sizes.empty(), "an unset axis is no sweep");
+	check(ParseSweepSizes(" 1048576, 8,65536 ", "", &sizes, &err) && sizes.size() == 3 && sizes[0] == 8 &&
+	          sizes[2] == 1048576,
+	      "the axis parses and sorts");
+	for (const char *bad : {"64KiB", "4096,abc", "0", "-4", "1000", "2", "4096,4096", "8589934592",
+	                        "4,8,16,32,64,128,256,512,1024", ""}) {
+		if (std::string(bad).empty()) continue;
+		check(!ParseSweepSizes(bad, "", &sizes, &err) && !err.empty(), bad);
+	}
+	check(!ParseSweepSizes("65536", "1048576", &sizes, &err), "the axis and BURNIN_NCCL_SIZES together are refused");
+	check(ParseSweepSizes("", "8,1048576", &sizes, &err) && sizes.empty(),
+	      "BURNIN_NCCL_SIZES alone is not this parser's business");
+
+	// The default-sweep fixture msgsweep_nccl_test.go uses, same expectations.
+	const std::vector<SweepPoint> pts = {{8, 0.0002, 41.18},
+	                                     {1048576, 8.7381, 120.0},
+	                                     {8388608, 11.6508, 720.0},
+	                                     {67108864, 11.9410, 5620.0},
+	                                     {268435456, 11.9838, 22400.0}};
+	const std::string lines = SweepMetricLines(pts);
+	for (const char *want : {"busBandwidthAt8BGBs=0.00\n", "busBandwidthAt1MiBGBs=8.74\n",
+	                         "busBandwidthAt256MiBGBs=11.98\n", "latencyAt8BUs=41.18\n",
+	                         "latencyAt256MiBUs=22400.00\n", "busBandwidthPlateauGBs=11.86\n",
+	                         "busBandwidthKneeBytes=1048576\n"}) {
+		check(lines.find(want) != std::string::npos, want);
+	}
+	double plateau = 0;
+	std::uint64_t knee = 0;
+	check(!SweepShape({pts[0], pts[1]}, &plateau, &knee), "two points have no shape");
+	check(SweepMetricLines({{1000, 1, 1}}).empty(), "a size with no family name gets no line");
 }
 
 void testParseCollective() {
@@ -231,6 +280,7 @@ int main() {
 	testBusBandwidthFactor();
 	testAlgBandwidth();
 	testSweep();
+	testSweepAxis();
 	testParseCollective();
 	testBusBandwidthScale();
 	testPlanBuffers();

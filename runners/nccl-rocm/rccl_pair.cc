@@ -355,6 +355,26 @@ int launchGroup(burnin::Collective collective, int devices, const std::vector<in
 	return kExitPass;
 }
 
+// ── message-size sweep ───────────────────────────────────────────────────────
+// g_sweepBytes is the messageBytes axis (BURNIN_VARIANT_MESSAGEBYTES), parsed
+// and refused in main() before any rendezvous; empty means the historical
+// geometric sweep. See collective_bw.h's ParseSweepSizes.
+std::vector<std::uint64_t> g_sweepBytes;
+
+// sweepCounts is the list of float32 element counts to time: the axis's sizes
+// when it is set, else 256 Ki elements upwards by 4x to defaultMax. *maxCount
+// is the largest, which the one up-front allocation is sized for.
+std::vector<std::size_t> sweepCounts(std::size_t defaultMax, std::size_t *maxCount) {
+	std::vector<std::size_t> counts;
+	if (g_sweepBytes.empty()) {
+		for (std::size_t c = 256 * 1024; c <= defaultMax; c *= 4) counts.push_back(c);
+	} else {
+		for (std::uint64_t b : g_sweepBytes) counts.push_back(static_cast<std::size_t>(b / sizeof(float)));
+	}
+	*maxCount = counts.empty() ? defaultMax : *std::max_element(counts.begin(), counts.end());
+	return counts;
+}
+
 // runLocalMultiGpu is the Node-scope path — see the file header. One process,
 // every visible device, one collective chosen by BURNIN_VARIANT_COLLECTIVE,
 // joined via ncclCommInitAll rather than the bootstrap handshake main()'s
@@ -386,7 +406,8 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 	// of an allocator. The sweep itself is a fixed geometric progression, same
 	// as main()'s cross-node path, not a CLI-configurable list: this file takes
 	// no arguments at all (everything comes from the environment).
-	std::size_t maxCount = 32 * 1024 * 1024;  // 128 MiB of float, matching main()'s cross-node ceiling
+	std::size_t maxCount = 0;  // 128 MiB of float by default, matching main()'s cross-node ceiling
+	const std::vector<std::size_t> counts = sweepCounts(32 * 1024 * 1024, &maxCount);
 	const burnin::BufferPlan maxPlan = burnin::PlanBuffers(collective, maxCount, devices);
 
 	std::vector<hipStream_t> streams(devices);
@@ -421,9 +442,10 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 	}
 
 	long long wrong = 0;
+	std::vector<burnin::SweepPoint> points;
 	const auto started = std::chrono::steady_clock::now();
 
-	for (std::size_t count = 256 * 1024; count <= maxCount; count *= 4) {
+	for (std::size_t count : counts) {
 		const burnin::BufferPlan plan = burnin::PlanBuffers(collective, count, devices);
 		const std::size_t bytes = count * sizeof(float);
 
@@ -468,6 +490,7 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 			             algbw, busbw);
 			std::printf("RESULT size_bytes=%zu time_us=%.3f algbw_gbs=%.4f busbw_gbs=%.4f\n", bytes, seconds * 1e6,
 			            algbw, busbw);
+			points.push_back(burnin::SweepPoint{bytes, busbw, seconds * 1e6});
 		}
 
 		for (int i = 0; i < devices; ++i) {
@@ -511,6 +534,8 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 			break;
 		}
 	}
+	// The curve: one name per swept size, then its shape. See collective_bw.h.
+	std::fputs(burnin::SweepMetricLines(points).c_str(), stdout);
 
 	for (int i = 0; i < devices; ++i) {
 		(void)hipSetDevice(devList[i]);
@@ -546,6 +571,14 @@ int main() {
 	}
 	const std::string role = env("BURNIN_ROLE");
 	std::string rootHost = env("BURNIN_ROOT_HOST");
+
+	{
+		std::string sweepErr;
+		if (!burnin::ParseSweepSizes(env("BURNIN_VARIANT_MESSAGEBYTES"), env("BURNIN_NCCL_SIZES"), &g_sweepBytes,
+		                             &sweepErr)) {
+			return errored(sweepErr);
+		}
+	}
 
 	if (nranks == 0) {
 		// Pair scope: two ranks, server is rank 0 and the client fetches from
@@ -657,7 +690,8 @@ int main() {
 	}
 
 	// ── the collective ───────────────────────────────────────────────────────
-	const std::size_t maxCount = 32 * 1024 * 1024;  // 128 MiB of float
+	std::size_t maxCount = 0;  // 128 MiB of float by default
+	const std::vector<std::size_t> counts = sweepCounts(32 * 1024 * 1024, &maxCount);
 	float *sendBuf = nullptr, *recvBuf = nullptr;
 	HIP_CHECK(hipMalloc(&sendBuf, maxCount * sizeof(float)));
 	HIP_CHECK(hipMalloc(&recvBuf, maxCount * sizeof(float)));
@@ -672,10 +706,11 @@ int main() {
 	RCCL_CHECK(ncclCommInitRank(&comm, nranks, id, rank));
 
 	burnin::Sweep sweep;
+	std::vector<burnin::SweepPoint> points;
 	long long wrong = 0;
 	const auto started = std::chrono::steady_clock::now();
 
-	for (std::size_t count = 256 * 1024; count <= maxCount; count *= 4) {
+	for (std::size_t count : counts) {
 		const std::size_t bytes = count * sizeof(float);
 
 		// Warm up so the timed pass excludes connection setup and first-touch.
@@ -692,6 +727,7 @@ int main() {
 		if (burnin::algBandwidthGBs(bytes, seconds, &algbw)) {
 			const double busbw = burnin::busBandwidth(algbw, nranks);
 			sweep.observe(bytes, algbw, busbw);
+			points.push_back(burnin::SweepPoint{bytes, busbw, seconds * 1e6});
 			std::fprintf(stderr, "rccl_pair: size=%zu time=%.3fus algbw=%.4f busbw=%.4f\n", bytes,
 			             seconds * 1e6, algbw, busbw);
 		}
@@ -732,6 +768,8 @@ int main() {
 	// the selection happens there rather than by emitting one line per size.
 	std::printf("peak_size_bytes=%zu\nalgbw_gbs=%.4f\nbusbw_gbs=%.4f\n", sweep.peakSizeBytes,
 	            sweep.peakAlgBw, sweep.peakBusBw);
+	// The curve: one name per swept size, then its shape. See collective_bw.h.
+	std::fputs(burnin::SweepMetricLines(points).c_str(), stdout);
 
 	if (wrong > 0) {
 		return fail("the all-reduce returned incorrect data at " + std::to_string(wrong) +
