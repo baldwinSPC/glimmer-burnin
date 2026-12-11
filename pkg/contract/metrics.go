@@ -799,6 +799,33 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The memory controller's own counters (EDAC, /sys/devices/system/edac/mc),
+	// sampled before and after the memory stress. stressapptest sees only data
+	// that came back wrong; a DIMM correcting a flood of single-bit errors passes
+	// it, and these are the only witness. Both are n/a, never 0, on a node with
+	// no EDAC driver. Not MayBeUnmeasurable: the fleets this is for (EPYC, Xeon
+	// with ECC RAM) all report it, and a gate on a node that cannot is exactly
+	// the one that should fail closed.
+	"edacCeDelta": {
+		Name: "edacCeDelta", Unit: UnitNone,
+		Description:  "corrected memory errors counted by the host memory controllers (EDAC ce_count, summed over controllers) during the run; a rising count on one DIMM predates uncorrected errors, so it is the early warning stressapptest cannot give",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacUeDelta": {
+		Name: "edacUeDelta", Unit: UnitNone,
+		Description:  "uncorrected memory errors counted by the host memory controllers (EDAC ue_count, summed over controllers) during the run",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacControllers": {
+		Name: "edacControllers", Unit: UnitNone,
+		Description:  "number of EDAC memory controllers that were sampled; context for edacCeDelta and edacUeDelta, which cover only these",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 
 	// --- memory-retention -----------------------------------------------------
 	//
