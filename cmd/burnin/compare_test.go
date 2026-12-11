@@ -71,3 +71,34 @@ func TestCompareRefusesASanitisedResult(t *testing.T) {
 		t.Error("compared a sanitised result")
 	}
 }
+
+func writeFirmwareRun(t *testing.T, node, bios string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), node)
+	env := contract.Envelope{
+		Version: contract.Version, Reason: contract.ReasonPhaseChanged, Phase: "Passed",
+		DeliveryID: "d-" + node,
+		Run:        contract.RunRef{Namespace: "local", Name: node, UID: node},
+		Results: []contract.TestResult{{Name: "fw", Kind: "fingerprint-probe", Phase: "Passed", Nodes: []string{node},
+			Metrics: map[string]string{"systemProductName": "EX-8000", "biosVersion": bios}}},
+	}
+	if err := writeJSON(filepath.Join(dir, "envelopes", "001-RunPhaseChanged.json"), env); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestCompareFirmwareAcrossARack(t *testing.T) {
+	a, b, c := writeFirmwareRun(t, "a", "2.3.4"), writeFirmwareRun(t, "b", "2.3.4"), writeFirmwareRun(t, "c", "2.3.5")
+	if err := runCompare([]string{"--firmware", "--results-dir", a, "--results-dir", b, "--enforce"}); err != nil {
+		t.Errorf("uniform firmware failed --enforce: %v", err)
+	}
+	err := runCompare([]string{"--firmware", "--results-dir", a, "--results-dir", b, "--results-dir", c, "--enforce"})
+	var ex *exitErr
+	if err == nil || !errors.As(err, &ex) || ex.code != exitFail {
+		t.Errorf("mixed BIOS under --enforce: err=%v, want exit %d", err, exitFail)
+	}
+	if err := runCompare([]string{"--firmware", "--results-dir", a, "--peer-results-dir", b}); err == nil {
+		t.Error("--firmware accepted --peer-results-dir")
+	}
+}

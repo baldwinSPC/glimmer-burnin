@@ -56,6 +56,11 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --manifest        expected-inventory manifest (JSON: {"components": [{"metric":
+                    "biosVersion", "allowed": ["2.3.4"]}]}). Every result is compared
+                    with it, deriving <metric>Conformant and manifestNonConformant for
+                    thresholds. Without it, a profile's spec.manifestRef is read from
+                    a ConfigMap in the suite, exactly as in a cluster
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
@@ -144,6 +149,7 @@ type runFlags struct {
 	runtime    string
 	retries    int
 	dryRun     bool
+	manifest   string
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
@@ -168,6 +174,7 @@ func runRun(args []string) error {
 	fs.StringVar(&f.runtime, "runtime", "auto", "auto|docker|podman|nerdctl")
 	fs.IntVar(&f.retries, "retry-on-error", 0, "retries per test, Error only")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the resolved plan and stop")
+	fs.StringVar(&f.manifest, "manifest", "", "expected-inventory manifest JSON (overrides the profile's manifestRef)")
 	fs.StringVar(&f.pair.role, "role", "", "server|client, for a link test across two machines")
 	fs.StringVar(&f.pair.peer, "peer", "", "the server's address (client only)")
 	fs.StringVar(&f.pair.peerNode, "peer-node", "", "the peer's name, for messages only")
@@ -224,6 +231,9 @@ func runRun(args []string) error {
 	}
 	resolved, warnings, err := s.buildPlan(f.profile, node, int32(f.retries), rz)
 	if err != nil {
+		return exitWith(exitError, err)
+	}
+	if err := s.pinManifest(&resolved, f.profile, f.manifest); err != nil {
 		return exitWith(exitError, err)
 	}
 

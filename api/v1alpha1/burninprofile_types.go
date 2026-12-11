@@ -20,7 +20,32 @@ type BurnInProfileSpec struct {
 
 	// Sinks names BurnInSinks (same namespace) that results are exported to.
 	Sinks []string `json:"sinks,omitempty"`
+
+	// ManifestRef names a ConfigMap (same namespace) holding the expected
+	// inventory: per inventory metric (biosVersion, gpuVbiosVersions,
+	// nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
+	// pkg/verdict.Manifest shape. It is read once, when the run starts, and
+	// pinned with the plan; every result is then compared with it at verdict
+	// time, deriving <metric>Conformant and manifestNonConformant for the
+	// profile's thresholds to gate. A missing ConfigMap or key, or a manifest
+	// that does not parse, refuses the run as a config Error.
+	// +optional
+	ManifestRef *ManifestRef `json:"manifestRef,omitempty"`
 }
+
+// ManifestRef locates a manifest in a ConfigMap.
+type ManifestRef struct {
+	// Name is the ConfigMap's name, in the profile's namespace.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// Key is the data key holding the manifest JSON.
+	// +kubebuilder:default=manifest.json
+	// +optional
+	Key string `json:"key,omitempty"`
+}
+
+// ManifestKeyDefault is the data key read when ManifestRef.Key is empty.
+const ManifestKeyDefault = "manifest.json"
 
 // ProfileTest references a BurnInTest or inlines one.
 type ProfileTest struct {

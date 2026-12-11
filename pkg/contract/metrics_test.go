@@ -417,6 +417,54 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"hostHealthStage":   {UnitNone, ThresholdUseEvidence},
 		"hostHealthPanic":   {UnitNone, ThresholdUseEvidence},
 	}
+	// Firmware inventory and manifest conformance (fingerprint-probe,
+	// pkg/verdict.ApplyManifest). Assigned rather than listed above: the
+	// literal is long-lived and widely edited, and nvmeFirmwareRevisions is
+	// also listed there by the disk-io NVMe change, where a duplicate key in
+	// a map literal would not compile. See metrics_shared.go.
+	for _, name := range []string{
+		"biosVersion",
+		"biosVendor",
+		"biosDate",
+		"systemVendor",
+		"systemProductName",
+		"boardVendor",
+		"boardName",
+		"systemSerialDigest",
+		"boardSerialDigest",
+		"bmcFirmwareVersion",
+		"gpuVbiosVersions",
+		"gpuInforomVersions",
+		"gpuSerialDigests",
+		"gpuBoardPartNumbers",
+		"cudaVersion",
+		"nicFirmwareVersions",
+		"nvmeFirmwareRevisions",
+		"manifestDetail",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseEvidence}
+	}
+	for _, name := range []string{
+		"gpuVbiosMixed",
+		"gpuInforomMixed",
+		"nicFirmwareMixed",
+		"nvmeFirmwareMixed",
+		"manifestNonConformant",
+		"biosVersionConformant",
+		"bmcFirmwareVersionConformant",
+		"gpuVbiosVersionsConformant",
+		"gpuInforomVersionsConformant",
+		"nicFirmwareVersionsConformant",
+		"nvmeFirmwareRevisionsConformant",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseAcceptance}
+	}
 
 	for name, w := range want {
 		m, ok := Lookup(name)
