@@ -7,14 +7,18 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -42,6 +46,50 @@ func init() {
 // not a display string: two managers that disagree about it are two managers
 // that both believe they are the leader.
 const leaderElectionID = "burnin.glimmer.ai"
+
+// scopeToNamespaces narrows the manager's cache to the namespaces named in
+// --watch-namespaces, so it can run under per-namespace Roles instead of a
+// ClusterRole over every namespace.
+//
+// What it does NOT narrow, deliberately:
+//
+//   - cluster-scoped objects (Nodes): controller-runtime caches those
+//     cluster-wide whatever DefaultNamespaces says, and a run must cordon its
+//     targets wherever they are;
+//   - the UNCACHED reads: admission lists every BurnInRun in the cluster,
+//     because two runs in different namespaces contend for the same hardware
+//     just as thoroughly as two in one, and the cordon reaper reads whichever
+//     run a node's stamp names. The chart keeps get+list on burninruns in its
+//     small ClusterRole for exactly those two.
+//
+// The manager's own namespace is always added: NodeFingerprints and their
+// Events live there, and a fingerprint controller that cannot see its own
+// objects would rewrite every one on every node event.
+func scopeToNamespaces(opts *ctrl.Options, flagValue, podNamespace string) error {
+	if strings.TrimSpace(flagValue) == "" {
+		return nil
+	}
+	namespaces := map[string]cache.Config{}
+	for _, ns := range strings.Split(flagValue, ",") {
+		ns = strings.TrimSpace(ns)
+		if ns == "" {
+			continue
+		}
+		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+			return fmt.Errorf("%q is not a namespace name: %s", ns, strings.Join(errs, "; "))
+		}
+		namespaces[ns] = cache.Config{}
+	}
+	if len(namespaces) == 0 {
+		return fmt.Errorf("%q names no namespace; omit the flag to watch every namespace", flagValue)
+	}
+	if podNamespace == "" {
+		return fmt.Errorf("--watch-namespaces needs POD_NAMESPACE, the namespace NodeFingerprints are written to")
+	}
+	namespaces[podNamespace] = cache.Config{}
+	opts.Cache.DefaultNamespaces = namespaces
+	return nil
+}
 
 // managerOptions builds the manager's configuration.
 //
@@ -84,6 +132,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName string
 	var enableLeaderElection bool
+	var watchNamespaces string
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&clusterName, "cluster-name", "",
@@ -92,6 +141,12 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	flag.StringVar(&watchNamespaces, "watch-namespaces", "",
+		"Comma-separated namespaces whose BurnInRuns, BurnInSchedules and their objects this manager "+
+			"reconciles. Empty (the default) watches every namespace. When set, the manager's own "+
+			"namespace is always added, because NodeFingerprints live there; Nodes stay cluster-wide, "+
+			"and the cross-namespace admission check still sees every BurnInRun (see the chart's "+
+			"rbac.watchNamespaces).")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -102,8 +157,12 @@ func main() {
 	// leader election above, and the NodeFingerprint capture below.
 	podNamespace := os.Getenv("POD_NAMESPACE")
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(),
-		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace))
+	mgrOpts := managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace)
+	if err := scopeToNamespaces(&mgrOpts, watchNamespaces, podNamespace); err != nil {
+		setupLog.Error(err, "invalid --watch-namespaces")
+		os.Exit(1)
+	}
+	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), mgrOpts)
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)

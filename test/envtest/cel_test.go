@@ -8,6 +8,9 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+
+	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
 // The CRDs' CEL rules, against an apiserver that evaluates them.
@@ -192,4 +195,38 @@ func TestCELRunSpecImmutability(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The host-access deny-lists, fed to a real apiserver from the SAME table the
+// plan-time refusal is tested against, so admission and plan cannot disagree.
+func TestCELHostAccessDenyLists(t *testing.T) {
+	ns := newNamespace(t)
+	check := func(t *testing.T, name string, runner burninv1alpha1.RunnerSpec, refused bool) {
+		t.Helper()
+		bt := customTest(ns, name, func(bt *burninv1alpha1.BurnInTest) {
+			runner.Image = "example.invalid/x:v1"
+			bt.Spec.Runner = &runner
+		})
+		err := admin.Create(context.Background(), bt)
+		switch {
+		case refused && err == nil:
+			t.Errorf("apiserver ADMITTED %+v, which the plan-time refusal refuses", runner)
+		case !refused && err != nil:
+			t.Errorf("apiserver refused %+v, which the plan-time refusal admits: %v", runner, err)
+		}
+	}
+	for i, c := range burninplan.HostPathCases() {
+		c := c
+		t.Run("hostPath/"+c.Mount.Path, func(t *testing.T) {
+			check(t, "hp-"+strconv.Itoa(i), burninv1alpha1.RunnerSpec{
+				HostPaths: []burninv1alpha1.HostPathMount{c.Mount}}, c.Refused)
+		})
+	}
+	for i, c := range burninplan.PrepareCases() {
+		c := c
+		t.Run("prepare/"+c.Step.MountPath, func(t *testing.T) {
+			check(t, "pp-"+strconv.Itoa(i), burninv1alpha1.RunnerSpec{
+				Prepare: []burninv1alpha1.PrepareStep{c.Step}}, c.Refused)
+		})
+	}
 }

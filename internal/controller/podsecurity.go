@@ -2,9 +2,10 @@ package controller
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
 // The default security posture of every pod this operator builds.
@@ -29,76 +30,18 @@ import (
 //     apiserver rejects the combination, and a privileged container has every
 //     privilege anyway);
 //   - readOnlyRootFilesystem and runAsNonRoot where the KIND's runner is known
-//     to allow them — see kindSecurityTable, which is the only place that
-//     knowledge lives.
+//     to allow them — see runnerimages.PostureFor, which is the only place
+//     that knowledge lives.
 
-// kindSecurity is what this project knows about one kind's runner image.
-type kindSecurity struct {
-	// readOnlyRoot: the runner writes nothing outside /tmp, which it gets as an
-	// emptyDir. False means "not shown to be safe", never "shown to be unsafe".
-	readOnlyRoot bool
-	// nonRoot: every image this project publishes for the kind runs as the
-	// non-root uid 65532, so the kubelet may refuse one that does not.
-	nonRoot bool
-	// why is the reason for a false readOnlyRoot, for the reader of the table.
-	why string
-}
-
-// gpuRuntime is the reason shared by every kind whose runner loads a vendor GPU
-// runtime or drives a vendor tool this project does not build.
-//
-// Those write caches and scratch files under $HOME or next to themselves, and
-// the failure mode of a write that is refused is the expensive one: dcgm-diag's
-// nv-hostengine, refused a working file, reported a FAILED subtest about a
-// healthy GPU (#304). Until a kind has run read-only on real hardware it keeps
-// a writable root. Flip an entry only with that run in hand.
-const gpuRuntime = "loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware"
-
-// kindSecurityTable is the per-kind hardening, one row per TestKind this
-// project ships a runner for.
-//
-// A kind not listed here — KindCustom, or any unknown kind, which the API
-// admits for custom runners — gets neither readOnlyRoot nor nonRoot: its image
-// is the author's, and this operator cannot know what it needs.
-//
-// nonRoot is true on every row because every runner Dockerfile in runners/ ends
-// on `USER 65532:65532`. An image OVERRIDE for a built-in kind must run as a
-// non-root uid as well, or say spec.runner.runAsUser explicitly, which takes
-// precedence over this table.
-//
-// readOnlyRoot is true only for the runners whose whole process tree this
-// project builds and that were read for file writes: a Go or C++ binary, plus
-// iperf3 (which makes its buffer file under /tmp) and stressapptest.
-var kindSecurityTable = map[contract.TestKind]kindSecurity{
-	contract.KindCPUBench:         {readOnlyRoot: true, nonRoot: true},
-	contract.KindDiskIO:           {readOnlyRoot: true, nonRoot: true},
-	contract.KindFingerprintProbe: {readOnlyRoot: true, nonRoot: true},
-	contract.KindMemoryRetention:  {readOnlyRoot: true, nonRoot: true},
-	contract.KindMemoryStress:     {readOnlyRoot: true, nonRoot: true},
-	contract.KindTCPBaseline:      {readOnlyRoot: true, nonRoot: true},
-
-	contract.KindHostHealth: {nonRoot: true, why: "execs the node's own vendor SMI tool, which this project does not ship"},
-	contract.KindIBWriteBW:  {nonRoot: true, why: "perftest and rdma-core not yet run read-only on hardware"},
-	contract.KindFabricSoak: {nonRoot: true, why: "perftest and rdma-core not yet run read-only on hardware"},
-
-	contract.KindGPUBurn:      {nonRoot: true, why: gpuRuntime},
-	contract.KindComputeSmoke: {nonRoot: true, why: gpuRuntime},
-	contract.KindDCGMDiag:     {nonRoot: true, why: gpuRuntime},
-	contract.KindXPUDiag:      {nonRoot: true, why: gpuRuntime},
-	contract.KindThermalSoak:  {nonRoot: true, why: gpuRuntime},
-	contract.KindPowerSwing:   {nonRoot: true, why: gpuRuntime},
-	contract.KindNCCL:         {nonRoot: true, why: gpuRuntime},
-	contract.KindGPUDirect:    {nonRoot: true, why: gpuRuntime},
-	contract.KindMemoryBW:     {nonRoot: true, why: gpuRuntime},
-	contract.KindClockProbe:   {nonRoot: true, why: gpuRuntime},
-	contract.KindGemmSweep:    {nonRoot: true, why: gpuRuntime},
-}
+// The per-kind half — readOnlyRoot and runAsNonRoot — is
+// runnerimages.PostureFor, shared with `burnin run` so both dispatchers confine
+// a runner the same way.
 
 // scratchVolumeName is the emptyDir a read-only-root runner gets at /tmp.
 const scratchVolumeName = "scratch-tmp"
 
 // scratchMountPath is where it is mounted.
-const scratchMountPath = "/tmp"
+const scratchMountPath = runnerimages.ScratchPath
 
 // pullsEscalation reports whether a container cannot be given
 // allowPrivilegeEscalation: false. The apiserver rejects that setting beside
@@ -122,7 +65,7 @@ func pullsEscalation(privileged bool, adds []corev1.Capability) bool {
 // readOnlyRoot is returned separately because it decides a volume as well: a
 // read-only root needs the /tmp scratch emptyDir, which the caller attaches.
 func runnerSecurityContext(kind burninv1alpha1.TestKind, runner *burninv1alpha1.RunnerSpec) (sc *corev1.SecurityContext, readOnlyRoot bool) {
-	row := kindSecurityTable[kind]
+	row := runnerimages.PostureFor(kind)
 	sc = &corev1.SecurityContext{
 		Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
@@ -163,16 +106,39 @@ func runnerSecurityContext(kind burninv1alpha1.TestKind, runner *burninv1alpha1.
 		// intent legible and the failure legible if a policy still refuses it.
 		nonRoot := uid != 0
 		sc.RunAsNonRoot = &nonRoot
-	} else if row.nonRoot {
+	} else if row.NonRoot {
 		t := true
 		sc.RunAsNonRoot = &t
 	}
 
-	if row.readOnlyRoot {
+	if row.ReadOnlyRoot {
 		t := true
 		sc.ReadOnlyRootFilesystem = &t
 	}
-	return sc, row.readOnlyRoot
+	return sc, row.ReadOnlyRoot
+}
+
+// prepareResources are a Prepare initContainer's requests and limits.
+//
+// A copy is a small, bounded job, and before these it had no requests or
+// limits at all, which a namespace with a LimitRange or a ResourceQuota can
+// refuse outright. Small requests keep it from moving the pod's effective
+// request (the max of any initContainer and the sum of the runners); the
+// memory limit is generous because a copy's page cache is charged to it, and a
+// copy killed by its limit is an Error that reads as a missing tool. No
+// accelerator and no ephemeral-storage limit: the copy lands in an emptyDir,
+// which the pod's own storage accounting already covers.
+func prepareResources() corev1.ResourceRequirements {
+	return corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("100m"),
+			corev1.ResourceMemory: resource.MustParse("64Mi"),
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("1"),
+			corev1.ResourceMemory: resource.MustParse("512Mi"),
+		},
+	}
 }
 
 // prepareSecurityContext is the SecurityContext of a Prepare initContainer.

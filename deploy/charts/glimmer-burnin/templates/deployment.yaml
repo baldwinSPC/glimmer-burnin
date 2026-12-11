@@ -44,6 +44,9 @@ spec:
             {{- end }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             - --health-probe-bind-address=:{{ .Values.health.port }}
+            {{- with .Values.rbac.watchNamespaces }}
+            - --watch-namespaces={{ join "," . }}
+            {{- end }}
             {{- with .Values.extraArgs }}{{- toYaml . | nindent 12 }}{{- end }}
           env:
             # Two things need the operator's own namespace and neither may guess

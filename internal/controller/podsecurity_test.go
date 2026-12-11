@@ -1,9 +1,6 @@
 package controller
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -26,73 +23,10 @@ func hardenedPod(t *testing.T, spec *burninv1alpha1.BurnInTestSpec) *corev1.Pod 
 // builtinKinds is every kind this project ships a runner for.
 func builtinKinds() []contract.TestKind {
 	var out []contract.TestKind
-	for k := range runnerimages.All() {
+	for k := range runnerimages.Postures() {
 		out = append(out, k)
 	}
-	for _, k := range runnerimages.WithoutDefault() {
-		if k != contract.KindCustom {
-			out = append(out, k)
-		}
-	}
 	return out
-}
-
-// Every built-in kind has a row, and the table names no kind that is not one. A
-// new kind that forgot its row would silently run with neither runAsNonRoot nor
-// a read-only root — the custom-runner posture — which is a hardening loss
-// nobody decided on.
-func TestEveryBuiltinKindHasASecurityRow(t *testing.T) {
-	known := map[contract.TestKind]bool{}
-	for _, k := range builtinKinds() {
-		known[k] = true
-		row, ok := kindSecurityTable[k]
-		if !ok {
-			t.Errorf("kind %q has no row in kindSecurityTable", k)
-			continue
-		}
-		if !row.readOnlyRoot && row.why == "" {
-			t.Errorf("kind %q keeps a writable root without saying why", k)
-		}
-	}
-	for k := range kindSecurityTable {
-		if !known[k] {
-			t.Errorf("kindSecurityTable has a row for %q, which is not a built-in kind", k)
-		}
-	}
-	if _, ok := kindSecurityTable[contract.KindCustom]; ok {
-		t.Error("KindCustom must not have a row: its image is the author's")
-	}
-}
-
-// nonRoot is a claim about the IMAGES, and the images are in this repository:
-// every runner Dockerfile for a nonRoot kind (and its -rocm sibling, which the
-// samples point imagesByVendor at) must end on the non-root uid. Otherwise
-// runAsNonRoot would make the kubelet refuse the project's own runner.
-func TestNonRootKindsShipNonRootImages(t *testing.T) {
-	root := filepath.Join("..", "..", "runners")
-	for kind, row := range kindSecurityTable {
-		if !row.nonRoot {
-			continue
-		}
-		for _, dir := range []string{string(kind), string(kind) + "-rocm"} {
-			data, err := os.ReadFile(filepath.Join(root, dir, "Dockerfile"))
-			if err != nil {
-				if dir == string(kind) {
-					t.Errorf("kind %q is nonRoot but runners/%s/Dockerfile cannot be read: %v", kind, dir, err)
-				}
-				continue
-			}
-			last := ""
-			for _, line := range strings.Split(string(data), "\n") {
-				if f := strings.Fields(line); len(f) == 2 && f[0] == "USER" {
-					last = f[1]
-				}
-			}
-			if last != "65532:65532" && last != "65532" {
-				t.Errorf("runners/%s/Dockerfile ends on USER %q; kind %q is marked nonRoot", dir, last, kind)
-			}
-		}
-	}
 }
 
 // The default posture, for a built-in kind and a test that names no grant.
@@ -108,13 +42,13 @@ func TestRunnerPodsAreHardenedByDefault(t *testing.T) {
 			if sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot {
 				t.Errorf("a built-in kind must run non-root: %+v", sc)
 			}
-			row := kindSecurityTable[kind]
+			row := runnerimages.PostureFor(kind)
 			ro := sc.ReadOnlyRootFilesystem != nil && *sc.ReadOnlyRootFilesystem
-			if ro != row.readOnlyRoot {
-				t.Errorf("readOnlyRootFilesystem = %v, table says %v", ro, row.readOnlyRoot)
+			if ro != row.ReadOnlyRoot {
+				t.Errorf("readOnlyRootFilesystem = %v, table says %v", ro, row.ReadOnlyRoot)
 			}
-			if got := hasScratch(pod); got != row.readOnlyRoot {
-				t.Errorf("/tmp scratch emptyDir present = %v, want %v (only a read-only root needs one)", got, row.readOnlyRoot)
+			if got := hasScratch(pod); got != row.ReadOnlyRoot {
+				t.Errorf("/tmp scratch emptyDir present = %v, want %v (only a read-only root needs one)", got, row.ReadOnlyRoot)
 			}
 		})
 	}
@@ -214,6 +148,18 @@ func TestPrepareContainersAreHardened(t *testing.T) {
 	}
 	if pod.Spec.SecurityContext.SeccompProfile == nil {
 		t.Error("seccomp must be pod-wide so it reaches initContainers")
+	}
+	res := pod.Spec.InitContainers[0].Resources
+	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+		if _, ok := res.Requests[name]; !ok {
+			t.Errorf("prepare has no %s request", name)
+		}
+		if _, ok := res.Limits[name]; !ok {
+			t.Errorf("prepare has no %s limit", name)
+		}
+	}
+	if len(res.Limits) != 2 {
+		t.Errorf("prepare limits = %v; a copy needs no accelerator and no storage limit", res.Limits)
 	}
 }
 

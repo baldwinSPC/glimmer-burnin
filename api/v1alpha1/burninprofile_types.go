@@ -11,7 +11,11 @@ import (
 type BurnInProfileSpec struct {
 	// Tests are executed in order. Each references a BurnInTest by name (same
 	// namespace) or inlines a spec.
+	//
+	// Bounded so the apiserver can afford the per-test CEL rules on an inline
+	// test's host access; a suite of more than 64 entries is several suites.
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
 	Tests []ProfileTest `json:"tests"`
 
 	// FailFast stops the run at the first failing test (default false — a full

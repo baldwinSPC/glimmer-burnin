@@ -485,6 +485,7 @@ type RunnerSpec struct {
 	// +optional
 	// +listType=map
 	// +listMapKey=mountPath
+	// +kubebuilder:validation:MaxItems=16
 	HostPaths []HostPathMount `json:"hostPaths,omitempty"`
 
 	// Prepare seeds a scratch volume from an IMAGE before the runner starts —
@@ -579,11 +580,21 @@ type VendorImage struct {
 // See RunnerSpec.HostPaths for what this costs and why a burn-in runner needs
 // it anyway. The short version: this is host access, it is granted only where
 // named, and it is granted read-only unless the entry says otherwise.
+//
+// The deny-lists are pkg/plan.DeniedHostPaths and ReadOnlyOnlyHostPaths,
+// refused here at admission and again at plan time; see pkg/plan/hostaccess.go.
+//
+// +kubebuilder:validation:XValidation:rule="self.path != '/'",message="spec.runner.hostPaths[].path must not be the root directory: that hands the runner the whole node"
+// +kubebuilder:validation:XValidation:rule="!['/etc', '/proc', '/root', '/boot', '/var/lib/kubelet', '/var/lib/docker', '/var/lib/containerd', '/var/lib/containers', '/run/containerd', '/var/run/containerd', '/run/crio', '/var/run/crio', '/run/docker.sock', '/var/run/docker.sock', '/run/podman', '/var/run/podman'].exists(d, self.path == d || self.path.startsWith(d + '/'))",message="spec.runner.hostPaths[].path is under a host directory no burn-in runner may reach (node configuration, /proc, the kubelet's or container runtime's state or socket)"
+// +kubebuilder:validation:XValidation:rule="!['/sys'].exists(d, self.path == d || self.path.startsWith(d + '/')) || !has(self.readOnly) || self.readOnly",message="spec.runner.hostPaths[].path under /sys may only be mounted readOnly"
 type HostPathMount struct {
 	// Path is the absolute path ON THE HOST, e.g. "/dev/infiniband".
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:Pattern=`^/`
+	// One spelling only — absolute, no empty, . or .. segment, no trailing
+	// slash — so the deny-lists' prefix rules cannot be walked around.
+	// +kubebuilder:validation:Pattern=`^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$`
+	// +kubebuilder:validation:MaxLength=256
 	Path string `json:"path"`
 
 	// MountPath is where that path appears INSIDE the runner container.
@@ -642,6 +653,12 @@ type HostPathMount struct {
 // PrepareStep copies ONE path out of an image into the runner container,
 // before the runner starts. See RunnerSpec.Prepare for what this is for and
 // why it is not a general initContainer.
+//
+// The deny-lists are pkg/plan.DeniedPrepareMountPaths(Exact), refused here at
+// admission and again at plan time; see pkg/plan/hostaccess.go.
+//
+// +kubebuilder:validation:XValidation:rule="!(['/', '/usr', '/var', '/run'].exists(d, self.mountPath == d))",message="spec.runner.prepare[].mountPath would replace a system directory of the runner"
+// +kubebuilder:validation:XValidation:rule="!['/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/proc', '/sys', '/dev', '/boot', '/usr/bin', '/usr/sbin', '/usr/lib', '/usr/lib32', '/usr/lib64', '/var/run/secrets', '/run/secrets'].exists(d, self.mountPath == d || self.mountPath.startsWith(d + '/'))",message="spec.runner.prepare[].mountPath is under a system directory of the runner (binaries, libraries, /etc, /proc, /sys, /dev or the service-account secrets)"
 type PrepareStep struct {
 	// Image is pulled and run as an initContainer purely to be copied from —
 	// its own entrypoint is never invoked; the step overrides it with a copy
@@ -662,7 +679,10 @@ type PrepareStep struct {
 	// a MountPath, the same rule and the same reason as HostPathMount's.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:Pattern=`^/`
+	// One spelling only — absolute, no empty, . or .. segment, no trailing
+	// slash — so the deny-lists' prefix rules cannot be walked around.
+	// +kubebuilder:validation:Pattern=`^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$`
+	// +kubebuilder:validation:MaxLength=256
 	MountPath string `json:"mountPath"`
 }
 

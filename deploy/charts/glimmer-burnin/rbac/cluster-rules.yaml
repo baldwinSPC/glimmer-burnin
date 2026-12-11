@@ -1,0 +1,30 @@
+# Used only when rbac.watchNamespaces is set: the CLUSTER-WIDE half of
+# role-rules.yaml. hack/chart checks that this file plus
+# namespaced-rules.yaml grant exactly what role-rules.yaml grants.
+#
+# Nodes and Namespaces are cluster-scoped. BurnInRun get+list stay
+# cluster-wide for the two UNCACHED reads that must see every run: admission
+# (two runs in different namespaces contend for the same node) and the cordon
+# reaper (a node's stamp may name a run anywhere).
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninruns
+  verbs:
+  - get
+  - list

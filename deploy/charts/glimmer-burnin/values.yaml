@@ -37,6 +37,13 @@ rbac:
   # role yourself — the operator cannot run without one, and a narrower role
   # fails at runtime as permission errors that read like bugs.
   create: true
+  # watchNamespaces scopes the operator to these namespaces. Empty (the
+  # default) is one ClusterRole over every namespace. Set, the chart renders a
+  # minimal ClusterRole (Nodes, the kube-system Namespace read, and cluster-wide
+  # BurnInRun get/list for admission and the cordon reaper) plus a Role in each
+  # listed namespace and the release namespace, and starts the manager with
+  # --watch-namespaces. BurnInRuns outside the list are not reconciled.
+  watchNamespaces: []
 
 # Tolerations that matter, and why.
 #

@@ -11,8 +11,47 @@ metadata:
   name: {{ include "glimmer-burnin.fullname" . }}-manager
   labels: {{- include "glimmer-burnin.labels" . | nindent 4 }}
 rules:
+{{- if .Values.rbac.watchNamespaces }}
+{{ .Files.Get "rbac/cluster-rules.yaml" | indent 0 }}
+{{- else }}
 {{ .Files.Get "rbac/role-rules.yaml" | indent 0 }}
+{{- end }}
 ---
+{{- if .Values.rbac.watchNamespaces }}
+{{/*
+Namespaced variant: everything that is not cluster-scoped is granted per
+watched namespace, plus the release namespace (NodeFingerprints and their
+Events live there). The manager is started with the same list as
+--watch-namespaces, so its cache never asks for more than these Roles grant.
+*/}}
+{{- $namespaces := append (.Values.rbac.watchNamespaces | uniq) .Release.Namespace | uniq }}
+{{- range $ns := $namespaces }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "glimmer-burnin.fullname" $ }}-manager
+  namespace: {{ $ns }}
+  labels: {{- include "glimmer-burnin.labels" $ | nindent 4 }}
+rules:
+{{ $.Files.Get "rbac/namespaced-rules.yaml" | indent 0 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "glimmer-burnin.fullname" $ }}-manager
+  namespace: {{ $ns }}
+  labels: {{- include "glimmer-burnin.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "glimmer-burnin.fullname" $ }}-manager
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "glimmer-burnin.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+---
+{{- end }}
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

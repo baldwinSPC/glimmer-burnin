@@ -420,6 +420,7 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 			// A copy needs no capability, no escalation and no writable root.
 			// See prepareSecurityContext.
 			SecurityContext: prepareSecurityContext(),
+			Resources:       prepareResources(),
 		})
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      name,
