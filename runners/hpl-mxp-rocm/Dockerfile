@@ -142,11 +142,11 @@ RUN cd /src/ompi && ./autogen.pl \
 RUN set -e; export LD_LIBRARY_PATH=/opt/ompi/lib:/opt/rocm/lib; \
     test -x /opt/ompi/bin/mpirun; test -x /opt/ompi/bin/prted; \
     /opt/ompi/bin/ompi_info --parsable > /tmp/ompi_info.txt 2>&1 || { cat /tmp/ompi_info.txt; exit 1; }; \
-    /opt/ompi/bin/prte_info --parsable > /tmp/prte_info.txt 2>&1 || { cat /tmp/prte_info.txt; exit 1; }; \
+    /opt/ompi/bin/prte_info > /tmp/prte_info.txt 2>&1 || { cat /tmp/prte_info.txt; exit 1; }; \
     for want in 'mca:pml:ucx' 'mca:accelerator:rocm'; do \
       grep -q "$want" /tmp/ompi_info.txt || { echo "ompi_info lacks $want"; grep -E '^mca:(pml|accelerator):' /tmp/ompi_info.txt | cut -d: -f1-3 | sort -u; exit 1; }; \
     done; \
-    grep -q 'mca:plm:ssh' /tmp/prte_info.txt || { echo "prte_info lacks mca:plm:ssh"; grep -iE 'plm' /tmp/prte_info.txt | head -20; head -20 /tmp/prte_info.txt; exit 1; }; \
+    grep -qE 'MCA plm: ssh' /tmp/prte_info.txt || { echo "prte_info lacks MCA plm: ssh"; grep -iE 'MCA' /tmp/prte_info.txt | head -40; exit 1; }; \
     rm -f /tmp/ompi_info.txt /tmp/prte_info.txt
 
 RUN mkdir -p /opt/ompi/licenses \
