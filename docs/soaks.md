@@ -23,6 +23,11 @@ A 24-hour soak across 8 nodes at `maxConcurrentNodes: 2` is **four waves of 24
 hours — four days**, with two nodes out of the fleet for the whole of it. At
 `maxConcurrentNodes: 1` it is eight days.
 
+`burnin plan estimate -f suite.yaml --nodes 100 --max-concurrent-nodes 8`
+does this arithmetic for a profile, per test, and adds node-hours and (with
+`--node-watts`) energy. A 72-hour soak across 100 nodes is 300 days at a cap of
+1, about 39 at 8, 12 at 25 and 3 at 100.
+
 Variants multiply the middle term. Four precision cells of a 24-hour soak across
 8 nodes at a cap of 2 is sixteen days. The run says so at start — the
 `PlanExpanded` condition states the expansion and the node-execution count — but

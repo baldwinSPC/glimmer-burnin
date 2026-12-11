@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -602,7 +603,50 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[planAnnotation] = stored
+	run.Status.Estimate = estimateFor(run, p)
 	return nil
+}
+
+// nodePowerAnnotation optionally gives an average per-node draw in watts, which
+// adds an energy figure to status.estimate.
+const nodePowerAnnotation = "burnin.glimmer.ai/node-power-watts"
+
+// maxEstimateTests bounds status.estimate.tests; a plan with more cells is
+// summarised by its totals alone.
+const maxEstimateTests = 16
+
+// estimateFor computes status.estimate from the plan being pinned. It returns
+// nil rather than failing the run when the arithmetic cannot be done: an
+// estimate is advice, and must never be a reason a run does not start.
+func estimateFor(run *burninv1alpha1.BurnInRun, p *plan) *burninv1alpha1.RunEstimate {
+	watts, _ := strconv.ParseFloat(run.Annotations[nodePowerAnnotation], 64)
+	if watts < 0 {
+		watts = 0
+	}
+	e, err := burninplan.EstimateRun(burninplan.EstimateInput{
+		Tests: p.Tests, Targets: len(p.Targets), TargetNames: p.Targets,
+		MaxConcurrentNodes: maxConcurrentNodes(run), RetryOnErrorLimit: int(retryOnErrorLimit(run)),
+		NodePowerWatts: watts,
+	})
+	if err != nil {
+		return nil
+	}
+	out := &burninv1alpha1.RunEstimate{
+		TotalSeconds:     int64(e.Wall.Seconds()),
+		WorstCaseSeconds: int64(e.WorstWall.Seconds()),
+		NodeHours:        strconv.FormatFloat(e.NodeHours, 'f', 1, 64),
+	}
+	if watts > 0 {
+		out.EnergyKWh = strconv.FormatFloat(e.KWh, 'f', 1, 64)
+	}
+	if len(e.Tests) <= maxEstimateTests {
+		for _, t := range e.Tests {
+			out.Tests = append(out.Tests, burninv1alpha1.TestEstimate{
+				Name: t.Name, Waves: int32(t.Waves), Seconds: int64(t.Wall.Seconds()),
+			})
+		}
+	}
+	return out
 }
 
 // loadPlan reads the pinned plan. Absent means the run has not started.
