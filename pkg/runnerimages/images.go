@@ -581,6 +581,12 @@ func Resolve(kind contract.TestKind, runner *api.RunnerSpec, vendor string) (str
 	// Unresolvable. An ERROR — machinery, hardware unjudged, retryable — and
 	// never a Fail, and never a skip: a node silently not being tested is how a
 	// fleet gets certified without being measured.
+	if kind == contract.KindXPUDiag {
+		return "", fmt.Errorf(
+			"kind %q is parked: the Intel path is unsupported until Intel hardware is available to "+
+				"verify it (#695, #474), so it has no default image. Set spec.runner.image to run your own build",
+			kind)
+	}
 	if runner != nil && len(runner.ImagesByVendor) > 0 {
 		// The author has already shown they know about the field: they listed
 		// some vendors and not this one, which on a mixed fleet is far more

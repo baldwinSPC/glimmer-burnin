@@ -1,7 +1,15 @@
 # Intel
 
-**No Intel-specific runner image is published or planned beyond a spike.** This
-page is deliberately short, and honest about that.
+**Intel is parked: it is unsupported.** No Intel-specific runner image is
+published, and none is planned until Intel Data Center GPU hardware is available
+to verify one (#695; the verification work stays open as #474). The `xpu-diag`
+source is kept in tree, unverified, and is not a supported path. This page is
+deliberately short, and honest about that.
+
+What an Intel node does today: a kind whose default image is vendor-neutral runs;
+a kind whose default is NVIDIA-only resolves to an **Error** (unjudged, never a
+Fail or a Skip) naming the vendor; and `xpu-diag` resolves to an Error stating it
+is parked unless `spec.runner.image` is set.
 
 ## Coverage
 
@@ -11,7 +19,7 @@ page is deliberately short, and honest about that.
 | `ib-write-bw` | RDMA write bandwidth over verbs | **shipped** (vendor-free) |
 | `tcp-baseline` | plain TCP throughput and retransmits | in tree (vendor-free) |
 | `disk-io` | storage throughput and latency | in tree (vendor-free) |
-| `xpum-diag` | XPU Manager diagnostics | **spike only** — scoped, not started |
+| `xpu-diag` | XPU Manager diagnostics | **parked** — source in tree, unverified, no image, unsupported |
 | everything else | — | no image, none planned |
 
 ## What works today
@@ -44,8 +52,8 @@ spec:
 ```
 
 XPU Manager is MIT-licensed and emits JSON (`xpumcli diag -l 1|2|3 -j`), which
-makes it a good candidate for a wrapper — that is what the `xpum-diag` spike
-would be. **`hl_qual` (Habana) is proprietary** and cannot be redistributed
+makes it a good candidate for a wrapper — that is what the parked `xpu-diag`
+source does. **`hl_qual` (Habana) is proprietary** and cannot be redistributed
 here; a site that has licensed it wraps it the same way.
 
 ## Thresholds
