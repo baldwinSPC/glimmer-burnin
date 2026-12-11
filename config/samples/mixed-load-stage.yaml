@@ -1,0 +1,38 @@
+# A mixed-load stage, walked node-major.
+#
+# The two soaks share the stage "combined", so on each node they are launched
+# together and held under load at the same time: the accelerators and host
+# memory are stressed together, as service will stress them, rather than one
+# at a time on an otherwise idle node. Both are pinned to the longer of their
+# two windows. Each is still judged on its own; status.stages records the
+# folded verdict per node, and a stage whose members never ran at the same
+# time is an Error.
+#
+# order: NodeMajor walks each node through the whole profile (pre-check, the
+# combined soak, post-check) before its slot goes to the next target, and keeps
+# the node cordoned between its tests. A BurnInRun can override it with its own
+# spec.order.
+
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: mixed-load
+spec:
+  order: NodeMajor
+  tests:
+    - inline:
+        kind: host-health
+        scope: Node
+    - stage: combined
+      inline:
+        kind: thermal-soak
+        scope: Node
+        durationSeconds: 3600
+    - stage: combined
+      inline:
+        kind: memory-stress
+        scope: Node
+        durationSeconds: 1800 # runs for 3600: the stage's combined window
+    - inline:
+        kind: host-health
+        scope: Node
