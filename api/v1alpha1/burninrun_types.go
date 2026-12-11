@@ -1002,6 +1002,7 @@ type NodeSummary struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bir,categories=burnin
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.startedAt) || (self.spec.profileRef == oldSelf.spec.profileRef && self.spec.target == oldSelf.spec.target)",message="spec.profileRef and spec.target are immutable once the run has started"

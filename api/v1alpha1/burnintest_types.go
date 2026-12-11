@@ -678,6 +678,7 @@ type BurnInTestStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bit,categories=burnin
 // +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.kind`
