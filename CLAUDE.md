@@ -944,7 +944,21 @@ the invariants; the playbook is the procedure, and it does not restate them.
 - Runner images are published **manually** via the `publish-runner` workflow
   (`workflow_dispatch`), never automatically. A runner image is executed by a
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
-  only after the kernel has been verified on real hardware.
+  with `mode=verified` (the default) only after the kernel has been verified
+  on real hardware.
+- **`mode=unverified` publishes an image nobody has run on hardware**, for a
+  site to opt into with `spec.runner.image`. The tag is `<version>-unverified`
+  (the suffix is added by `hack/publish/resolve-runners.sh`; never type it into
+  `version`), the index and manifests carry the annotation
+  `ai.glimmer.burnin.hardware-verification=unverified-on-hardware`, and signing
+  and attestation are identical to a verified publish. Neither mode ever tags
+  `latest`. **Never pin an `-unverified` tag as a default** in
+  `pkg/runnerimages`: a default is a hardware-verification claim
+  (`TestNoDefaultIsAnUnverifiedTag`). The `runners` input publishes a list, or
+  `all` (unverified mode only, `xpu-diag` excluded), in one dispatch; each
+  runner keeps its own all-or-nothing tag. The dispatch's decisions live in
+  `hack/publish/resolve-runners.sh` so `hack/publish/resolve_test.go` can run
+  them on every PR; edit the amd64-only list there and in `ci.yml` together.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
