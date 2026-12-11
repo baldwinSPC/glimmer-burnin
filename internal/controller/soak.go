@@ -9,6 +9,7 @@ import (
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // ─── Segmented soaks ──────────────────────────────────────────────────────────
@@ -98,6 +99,44 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 		return spec.DurationSeconds
 	}
 	return defaultDurationSeconds
+}
+
+// ─── Reference carry ──────────────────────────────────────────────────────────
+
+// referenceDigestEnv names the variable that carries the previous clean
+// segment's reference digest into the next segment's pod.
+const referenceDigestEnv = "BURNIN_SOAK_REFERENCE_DIGEST"
+
+// maxReferenceDigest is the largest value the runner emits: 52 bits, so the
+// digest is an exact integer in a float64 and survives the metric pipeline.
+const maxReferenceDigest = uint64(1)<<52 - 1
+
+// referenceCarryEnv is the env that hands a segmented soak's last reference
+// digest to its next segment, or nil when there is nothing to carry.
+//
+// The reference GEMM is recomputed from deterministic operands in every pod, so
+// within one process it can only agree with itself; carrying it across
+// segments is what lets a part that starts computing a different answer be seen
+// at all. The digest rides in the persisted aggregate (referenceDigest folds
+// Last), so an errored segment, which contributes nothing, leaves the retry
+// comparing against the same prior and a controller restart loses nothing.
+//
+// A value that does not parse as a digest is not carried: handing a runner
+// something it cannot read would turn a bookkeeping gap into an Error, and the
+// missing comparison already fails closed at a gate on referenceChecked.
+func referenceCarryEnv(spec *burninv1alpha1.BurnInTestSpec, res *burninv1alpha1.TestResult) []corev1.EnvVar {
+	if res == nil || segmentSeconds(spec) == 0 {
+		return nil
+	}
+	raw, ok := res.AggregatedMetrics["referenceDigest"]
+	if !ok {
+		return nil
+	}
+	v, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || v > maxReferenceDigest {
+		return nil
+	}
+	return []corev1.EnvVar{{Name: referenceDigestEnv, Value: strconv.FormatUint(v, 10)}}
 }
 
 // ─── Folding ──────────────────────────────────────────────────────────────────

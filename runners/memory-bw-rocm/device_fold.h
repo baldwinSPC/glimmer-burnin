@@ -547,6 +547,68 @@ inline std::string renderPerDeviceArtifact(const std::vector<DeviceReport> &devs
   return s;
 }
 
+// ── Reference digest ───────────────────────────────────────────────────────
+
+// The soak family recomputes a reference GEMM from deterministic operands in
+// every process, so within one process it can only agree with itself. A digest
+// of it is comparable ACROSS processes: the operator carries the last clean
+// segment's digest into the next segment in BURNIN_SOAK_REFERENCE_DIGEST and
+// the runner reports whether the part still computes the same answer
+// (reference_checked / reference_drift, docs/soaks.md).
+//
+// 52 bits so the value is an exact integer in a float64 and survives the
+// metric pipeline and a threshold's `Equal`.
+constexpr unsigned long long kReferenceDigestMask = (1ULL << 52) - 1;
+
+// splitmix64's finalizer. The ENGINES use the same function on the device to
+// digest the reference; it lives here so the host side is tested.
+inline unsigned long long mixReferenceWord(unsigned long long x) {
+  x += 0x9E3779B97F4A7C15ULL;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
+}
+
+// combineReferenceDigests folds per-device digests into one node digest, in
+// device order, so swapping two devices' results changes it. Empty input has
+// no digest and the caller must not print one.
+inline unsigned long long combineReferenceDigests(const std::vector<unsigned long long> &perDevice) {
+  unsigned long long h = 0xCBF29CE484222325ULL;
+  for (unsigned long long d : perDevice) h = mixReferenceWord(h ^ d);
+  return h & kReferenceDigestMask;
+}
+
+// parseReferenceDigest reads the carried value. Strict: plain decimal digits
+// within 52 bits and nothing else, because a value that is silently misread
+// would turn a drift check into a coin flip. Unset or empty is "nothing
+// carried" and returns true with *present false.
+inline bool parseReferenceDigest(const char *env, unsigned long long *out, bool *present) {
+  *present = false;
+  if (env == nullptr || *env == '\0') return true;
+  unsigned long long v = 0;
+  for (const char *p = env; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9') return false;
+    const unsigned long long digit = static_cast<unsigned long long>(*p - '0');
+    if (v > (kReferenceDigestMask - digit) / 10) return false;
+    v = v * 10 + digit;
+  }
+  *out = v;
+  *present = true;
+  return true;
+}
+
+// printReferenceDigest writes the three keys. The digest is always printed;
+// reference_checked and reference_drift only when something was carried to
+// compare against: a 0 for a comparison that never happened would let a drift
+// gate pass on a run that checked nothing.
+inline void printReferenceDigest(std::FILE *out, unsigned long long digest, bool havePrior,
+                                 unsigned long long prior) {
+  std::fprintf(out, "reference_digest=%llu\n", digest);
+  if (!havePrior) return;
+  std::fprintf(out, "reference_checked=1\n");
+  std::fprintf(out, "reference_drift=%d\n", digest == prior ? 0 : 1);
+}
+
 }  // namespace devices
 }  // namespace burnin
 

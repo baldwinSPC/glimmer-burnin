@@ -173,6 +173,35 @@ is evaluated at segment boundaries only, from harvested metrics — never from a
 checkpoint's parse of a bounded log tail — and a metric no segment has reported
 yet never aborts anything.
 
+### Did the part keep computing the same answer? (`referenceDrift`)
+
+The soak family's GEMM runners (`gpu-burn`, `thermal-soak`, `power-swing` and their
+ROCm siblings) compute a reference result from deterministic operands in every
+process and compare each later iteration to it. Within one pod the reference can
+only agree with itself, so a part that computes a different answer in segment 40
+than in segment 1 is invisible. The runner therefore prints a digest of the
+reference (`referenceDigest`), and on a segmented soak the operator hands the last
+clean segment's digest to the next pod in `BURNIN_SOAK_REFERENCE_DIGEST`. That pod
+reports `referenceChecked` (1) and `referenceDrift` (0 or 1).
+
+```yaml
+thresholds:
+  - metric: referenceDrift          # Sum: any disagreement fails the soak
+    comparison: Equal
+    value: "0"
+  - metric: referenceChecked        # the coverage pair: segments - 1
+    comparison: GreaterThanOrEqual
+    value: "671"
+```
+
+Both keys are absent on a segment with nothing to compare against, so a gate on
+`referenceDrift` fails closed on an unsegmented run or a one-segment soak, and the
+`referenceChecked` floor refuses a soak whose comparisons were lost to errored
+segments. For a golden value, gate `referenceDigest Equal <value>` in a profile
+selected for that model; it is only meaningful per GPU model, driver and runner
+image. `burnin run` executes a soak as one process, so it has no earlier segment
+and reports `referenceDigest` only; the golden gate behaves the same on both paths.
+
 ### Reading a segmented soak
 
 `status.results[]` gains `segmentsRequired`, `segmentsCompleted`,

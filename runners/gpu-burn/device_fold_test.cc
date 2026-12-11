@@ -414,9 +414,45 @@ void testArtifactNumbers() {
   check(a.find("\"big\": 10000000000000000") != std::string::npos, "a huge integral value falls back to %.17g, which for 1e16 is its exact digits");
 }
 
+void testReferenceDigest() {
+  using namespace burnin::devices;
+  unsigned long long v = 0;
+  bool present = true;
+  check(parseReferenceDigest(nullptr, &v, &present) && !present, "unset is nothing carried");
+  check(parseReferenceDigest("", &v, &present) && !present, "empty is nothing carried");
+  check(parseReferenceDigest("4503599627370495", &v, &present) && present && v == kReferenceDigestMask,
+        "the largest 52-bit value parses exactly");
+  check(!parseReferenceDigest("4503599627370496", &v, &present), "2^52 is refused");
+  check(!parseReferenceDigest("12x", &v, &present), "junk is refused, not half-read");
+  check(!parseReferenceDigest("-1", &v, &present), "a sign is refused");
+  check(!parseReferenceDigest("99999999999999999999999", &v, &present), "overflow is refused");
+
+  const unsigned long long a = combineReferenceDigests({1, 2});
+  check(a == combineReferenceDigests({1, 2}), "the node digest is deterministic");
+  check(a != combineReferenceDigests({2, 1}), "device order matters");
+  check(a != combineReferenceDigests({1, 3}), "one device's change changes the node digest");
+  check(a <= kReferenceDigestMask, "the node digest fits 52 bits");
+  check(mixReferenceWord(0) != mixReferenceWord(1), "the mix separates neighbours");
+
+  char buf[256];
+  auto render = [&](bool have, unsigned long long prior) {
+    std::FILE *f = std::tmpfile();
+    printReferenceDigest(f, 77, have, prior);
+    std::rewind(f);
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = '\0';
+    std::fclose(f);
+    return std::string(buf);
+  };
+  check(render(false, 0) == "reference_digest=77\n", "nothing carried: digest only, no vacuous drift=0");
+  check(render(true, 77) == "reference_digest=77\nreference_checked=1\nreference_drift=0\n", "a match is checked with no drift");
+  check(render(true, 78) == "reference_digest=77\nreference_checked=1\nreference_drift=1\n", "a mismatch is drift");
+}
+
 }  // namespace
 
 int main() {
+  testReferenceDigest();
   testBudget();
   testPlan();
   testConcurrency();

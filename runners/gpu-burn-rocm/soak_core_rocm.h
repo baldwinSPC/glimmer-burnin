@@ -459,6 +459,32 @@ __global__ void compareKernel(const float *__restrict__ got, const float *__rest
 	}
 }
 
+// referenceDigestKernel digests the reference into one 64-bit value by SUMMING
+// a mixed word per element (position and bit pattern), so the result does not
+// depend on thread scheduling: integer addition commutes. The mix is the same
+// splitmix64 finalizer as devices::mixReferenceWord (device_fold.h), repeated
+// here because that header is host-only.
+__device__ inline unsigned long long mixReferenceWordDevice(unsigned long long x) {
+	x += 0x9E3779B97F4A7C15ULL;
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+	return x ^ (x >> 31);
+}
+
+__global__ void referenceDigestKernel(const float *__restrict__ ref, std::size_t total,
+                                      unsigned long long *out) {
+	const std::size_t stride = static_cast<std::size_t>(gridDim.x) * blockDim.x;
+	unsigned long long acc = 0;
+	for (std::size_t i = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+	     i < total; i += stride) {
+		unsigned int bits;
+		__builtin_memcpy(&bits, &ref[i], sizeof(bits));
+		acc += mixReferenceWordDevice((static_cast<unsigned long long>(bits) << 32) ^
+		                              static_cast<unsigned long long>(i));
+	}
+	atomicAdd(out, acc);
+}
+
 // ── what the engine hands back ──────────────────────────────────────────────
 //
 // The fold across devices: every field is the WORST device's reading for a
@@ -576,6 +602,9 @@ struct DeviceCtx {
 	double lastSampleAt = 0;
 
 	unsigned long long hostDiffs = 0, hostNonfinite = 0;
+	// Digest of the reference GEMM; known only once setupDevice computed it.
+	bool referenceKnown = false;
+	unsigned long long referenceDigest = 0;
 	double totalGemmSeconds = 0.0;
 	long long iterations = 0;
 
@@ -679,6 +708,24 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 	hipLaunchKernelGGL(sgemmKernel, grid, block, 0, d->stream, d->dA, d->dB, d->dRef, d->n);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("reference gemm launch", e);
 	if ((e = hipStreamSynchronize(d->stream)) != hipSuccess) return fail("reference gemm", e);
+
+	// The cross-segment reference digest; see referenceDigestKernel.
+	unsigned long long *dDigest = nullptr;
+	if ((e = hipMalloc(&dDigest, sizeof(unsigned long long))) != hipSuccess)
+		return fail("hipMalloc digest", e);
+	e = hipMemset(dDigest, 0, sizeof(unsigned long long));
+	if (e == hipSuccess) {
+		hipLaunchKernelGGL(referenceDigestKernel, dim3(256), dim3(256), 0, d->stream, d->dRef,
+		                   d->elems, dDigest);
+		e = hipGetLastError();
+	}
+	if (e == hipSuccess) e = hipStreamSynchronize(d->stream);
+	if (e == hipSuccess) {
+		e = hipMemcpy(&d->referenceDigest, dDigest, sizeof(unsigned long long), hipMemcpyDeviceToHost);
+	}
+	hipFree(dDigest);
+	if (e != hipSuccess) return fail("reference digest", e);
+	d->referenceKnown = true;
 
 	d->active = true;
 }
@@ -976,6 +1023,16 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	kmsg::Tally xidTally;
 
 	Measurement m;
+	// The previous clean segment's reference digest, carried by the operator.
+	// Malformed is an Error, not a skipped check: a drift gate would otherwise
+	// pass on a comparison that never ran.
+	unsigned long long carriedDigest = 0;
+	bool haveCarriedDigest = false;
+	if (!devices::parseReferenceDigest(std::getenv("BURNIN_SOAK_REFERENCE_DIGEST"), &carriedDigest,
+	                                   &haveCarriedDigest)) {
+		m.error = "BURNIN_SOAK_REFERENCE_DIGEST is not a decimal integer below 2^52";
+		return m;
+	}
 	m.xidAvailable = xidWatch.Available();
 	m.xidUnavailableReason = xidWatch.Why();
 
@@ -1049,6 +1106,20 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);
 	report(k, allPtrs, foldRules, finished - runStart, visible, conc.mode, xidWatch, xidTally);
+
+	// Only when EVERY planned device produced a digest: a node digest over a
+	// subset would differ from the last segment's for a reason that is not the
+	// part's arithmetic.
+	{
+		std::vector<unsigned long long> digests;
+		for (const auto &d : ctxs) {
+			if (d.referenceKnown) digests.push_back(d.referenceDigest);
+		}
+		if (!digests.empty() && digests.size() == ctxs.size()) {
+			devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests),
+			                              haveCarriedDigest, carriedDigest);
+		}
+	}
 
 	std::vector<devices::DeviceReport> finalReports;
 	for (auto &d : ctxs) {

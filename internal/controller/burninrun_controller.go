@@ -948,6 +948,12 @@ func (r *BurnInRunReconciler) advance(
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
 		}
+		// Segment N compares its reference against segment N-1's. Prepended so
+		// an explicit spec.runner.env still wins.
+		if carry := referenceCarryEnv(&t.Spec, res); len(carry) > 0 && len(newPod.Spec.Containers) > 0 {
+			c := &newPod.Spec.Containers[0]
+			c.Env = append(carry, c.Env...)
+		}
 		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
 		// beside a burn-in that is about to saturate it.
 		cordoned, cordonErr := r.cordonNode(ctx, run, node, &t.Spec)

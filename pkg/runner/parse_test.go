@@ -1212,3 +1212,23 @@ func TestDeclaresSkipIsNotFooledByProse(t *testing.T) {
 		t.Error("a marker on a middle line was not found; stdout and stderr are merged, so it can be anywhere")
 	}
 }
+
+// The soak family's reference keys must reach the registered names with the
+// digest kept as the exact integer the runner printed (a 52-bit value, so a
+// float64 holds it, but the stored string is what a golden gate compares).
+func TestParse_SoakReferenceKeys(t *testing.T) {
+	out := "gpu_name=NVIDIA GB10\nsoak_seconds=900\nreference_digest=4503599627370495\nreference_checked=1\nreference_drift=0\nTHERMAL_SOAK_PASS\n"
+	got := Parse("thermal-soak", out, 0)
+	if len(got.InvalidNames) != 0 {
+		t.Fatalf("invalid names: %v", got.InvalidNames)
+	}
+	for k, want := range map[string]string{
+		"referenceDigest":  "4503599627370495",
+		"referenceChecked": "1",
+		"referenceDrift":   "0",
+	} {
+		if got.Metrics[k] != want {
+			t.Errorf("%s = %q, want %q (metrics %v)", k, got.Metrics[k], want, got.Metrics)
+		}
+	}
+}

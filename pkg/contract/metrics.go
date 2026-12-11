@@ -1500,6 +1500,36 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The cross-segment reference check for the soak family. The reference GEMM
+	// is recomputed from deterministic operands in every process, so a healthy
+	// part yields the same bit pattern in every segment; within one process the
+	// reference can only be compared with itself. The operator carries the last
+	// clean segment's digest into the next segment (BURNIN_SOAK_REFERENCE_DIGEST)
+	// and the runner reports whether it still matches.
+	//
+	// A 52-bit value so it is an exact integer in a float64 and a threshold can
+	// compare it: `referenceDigest Equal <golden>` is the optional per-model,
+	// per-driver golden gate, written in a profile selected for that model.
+	"referenceDigest": {
+		Name: "referenceDigest", Unit: UnitNone,
+		Description:  "order-independent 52-bit digest of the reference GEMM result, combined across the node's devices in device order. Deterministic for a given part, driver and image, so it is comparable across segments and against a golden value; carried by the operator into the next segment. Not a magnitude: gate it only with Equal",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"referenceChecked": {
+		Name: "referenceChecked", Unit: UnitNone,
+		Description:  "1 when this window's reference digest was compared with one carried from an earlier segment, absent otherwise; summed across a segmented soak. Pair a gate on referenceDrift with a floor on this (segments minus one) so a soak whose comparisons were lost does not pass",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"referenceDrift": {
+		Name: "referenceDrift", Unit: UnitNone,
+		Description:  "count of segments whose reference digest differed from the previous clean segment's: the part computed a different answer from the same operands. Absent when nothing was compared, so a gate on it fails closed on a run with no earlier segment",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	// host-health's count of Xids already in the kernel log when its window
 	// OPENED — this boot's earlier history, as distinct from xidEvents' "during
 	// the window". Registered now because host-health's own README has always

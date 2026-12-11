@@ -1316,3 +1316,69 @@ func TestSoak_ACheckpointDoesNotPublishOverTheFold(t *testing.T) {
 		t.Errorf("the checkpoint corrupted the aggregate itself: elapsedS = %q", got)
 	}
 }
+
+// ─── Cross-segment reference ──────────────────────────────────────────────────
+
+func TestReferenceCarryEnv(t *testing.T) {
+	seg := soakTest("s", 3600, 900).Spec
+	unseg := soakTest("u", 3600, 0)
+	unseg.Spec.Soak = nil
+	res := func(v string) *burninv1alpha1.TestResult {
+		return &burninv1alpha1.TestResult{AggregatedMetrics: map[string]string{"referenceDigest": v}}
+	}
+	max := strconv.FormatUint(maxReferenceDigest, 10)
+	for _, tc := range []struct {
+		name string
+		spec *burninv1alpha1.BurnInTestSpec
+		res  *burninv1alpha1.TestResult
+		want string
+	}{
+		{"carries the aggregate's digest", &seg, res("123456789"), "123456789"},
+		{"largest 52-bit value", &seg, res(max), max},
+		{"first segment has nothing to carry", &seg, nil, ""},
+		{"no digest reported yet", &seg, &burninv1alpha1.TestResult{AggregatedMetrics: map[string]string{"elapsedS": "900"}}, ""},
+		{"unsegmented test never carries", &unseg.Spec, res("5"), ""},
+		{"value above 52 bits is not carried", &seg, res(strconv.FormatUint(maxReferenceDigest+1, 10)), ""},
+		{"non-integer is not carried", &seg, res("1e3"), ""},
+		{"negative is not carried", &seg, res("-1"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := referenceCarryEnv(tc.spec, tc.res)
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("carried %v, want nothing", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Name != "BURNIN_SOAK_REFERENCE_DIGEST" || got[0].Value != tc.want {
+				t.Fatalf("got %v, want BURNIN_SOAK_REFERENCE_DIGEST=%s", got, tc.want)
+			}
+		})
+	}
+}
+
+// The digest folds Last (so the next segment carries the newest), drift and
+// checked Sum, and a Sum-gated drift fails the soak the moment one segment
+// disagreed, however many agreed after it.
+func TestReferenceDrift_FoldsAndGates(t *testing.T) {
+	agg := map[string]string{}
+	for _, seg := range []map[string]string{
+		{"referenceDigest": "100"},
+		{"referenceDigest": "100", "referenceChecked": "1", "referenceDrift": "0"},
+		{"referenceDigest": "200", "referenceChecked": "1", "referenceDrift": "1"},
+		{"referenceDigest": "200", "referenceChecked": "1", "referenceDrift": "0"},
+	} {
+		agg = foldMetrics(agg, seg)
+	}
+	want := map[string]string{"referenceDigest": "200", "referenceChecked": "3", "referenceDrift": "1"}
+	for k, v := range want {
+		if agg[k] != v {
+			t.Errorf("%s = %q, want %q", k, agg[k], v)
+		}
+	}
+	for _, name := range []string{"referenceDigest", "referenceChecked", "referenceDrift"} {
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("%s is not registered", name)
+		}
+	}
+}
