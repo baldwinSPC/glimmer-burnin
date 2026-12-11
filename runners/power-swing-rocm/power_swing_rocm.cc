@@ -83,6 +83,18 @@ const soak::Keys kKeys = {
 static int runMain() {
 	std::string cfgErr;
 
+	// ── scope ───────────────────────────────────────────────────────────────
+	// power-swing is on the operator's groupCapableKinds because the CUDA
+	// image's pulse mode joins a rack-wide start barrier (rack_barrier.h). This
+	// image has no pulse mode and no barrier, so a Group test that dispatches it
+	// is refused here rather than run as N unsynchronised node soaks reported as
+	// one rack step.
+	if (const char *nr = std::getenv("BURNIN_NRANKS"); nr != nullptr && *nr != '\0') {
+		return soak::errored(kKeys, "BURNIN_NRANKS is set, so this is a Group-scope run, and power-swing-rocm "
+		                            "has no rack start barrier to join; run it at Node "
+		                            "scope — hardware unjudged");
+	}
+
 	// ── duty-cycle configuration ────────────────────────────────────────────
 	long onSeconds = 0, offSeconds = 0, rampWindowSeconds = 0, matrixN = 0;
 	if (!soak::envLong("BURNIN_POWER_SWING_ON_SECONDS", 10, &onSeconds, &cfgErr) ||

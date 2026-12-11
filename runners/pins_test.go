@@ -1036,6 +1036,12 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 	// actually joins a collective.
 	const rootVar = "BURNIN_ROOT_HOST"
 
+	// groupRefusers are images of a group-capable kind that do not implement
+	// that kind's Group form and refuse Group scope with an Error instead.
+	groupRefusers := map[string]string{
+		"power-swing-rocm": "no pulse mode, so no rack start barrier; only the CUDA power-swing joins a Group",
+	}
+
 	for _, d := range runnerDirs(t) {
 		var reads bool
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
@@ -1068,6 +1074,13 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 
 		kind, _ := kindForDir(d)
 		switch {
+		case groupCapable[kind] && !reads && groupRefusers[filepath.Base(d)] != "":
+			// An image of a group-capable kind that cannot join the collective
+			// must REFUSE Group scope as an Error, never run it as Node scope.
+			if !sourceMentions(t, d, "BURNIN_NRANKS") {
+				t.Errorf("%s is listed in groupRefusers (%s) but no source reads BURNIN_NRANKS to refuse Group scope",
+					d, groupRefusers[filepath.Base(d)])
+			}
 		case groupCapable[kind] && !reads:
 			t.Errorf("%s implements kind %q, which is on the operator's groupCapableKinds list, but "+
 				"no non-test source in runners/%s reads %s. The operator will dispatch this image "+
