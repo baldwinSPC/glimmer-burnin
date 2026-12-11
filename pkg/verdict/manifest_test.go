@@ -165,3 +165,22 @@ func TestFirmwareConformanceNamesAreRegistered(t *testing.T) {
 		t.Error("manifestNonConformant must be gateable and manifestDetail Evidence")
 	}
 }
+
+// A manifest may name any registered label — cpuModel, nvmeModels — and the
+// linter must not call a gate on the derived figure an unregistered name.
+func TestLintAcceptsDerivedConformanceOfRegisteredMetrics(t *testing.T) {
+	for _, metric := range []string{"cpuModelConformant", "nvmeModelsConformant"} {
+		problems := ValidateThresholdsForKind(contract.KindFingerprintProbe, []contract.Threshold{
+			{Metric: metric, Comparison: contract.EQ, Value: "1"},
+		})
+		if len(problems) != 0 {
+			t.Errorf("%s: %v", metric, problems)
+		}
+	}
+	problems := ValidateThresholdsForKind(contract.KindFingerprintProbe, []contract.Threshold{
+		{Metric: "noSuchThingConformant", Comparison: contract.EQ, Value: "1"},
+	})
+	if len(problems) == 0 {
+		t.Error("a derived name over an unregistered base was not reported")
+	}
+}
