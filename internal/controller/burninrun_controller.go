@@ -33,9 +33,10 @@ import (
 // target node under the run's concurrency interlock, evaluate thresholds
 // against parsed metrics, and export the verdict to the plan's sinks.
 //
-// v1 executes Node-scope tests. Pair/Group tests are recorded as Error rather
-// than silently skipped: a required acceptance test the operator cannot run
-// must never let hardware pass by omission.
+// Node, Pair and Group scope tests are all executed (pair.go and group.go). A
+// required test the operator cannot run — a Pair or Group test whose topology
+// or image cannot be satisfied — is recorded as Error rather than silently
+// skipped: hardware must never pass by omission.
 //
 // The reconciler is vendor-neutral by construction. There is no accelerator,
 // no vendor and no product name in any branch here, and there must not be one:

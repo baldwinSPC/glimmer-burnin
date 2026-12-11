@@ -328,8 +328,8 @@ Two consequences a runner author should know:
   emitting one is outside that machinery; document it, and do not gate on it.
 
 Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`)
-saying how the number combines when a test runs in segments. Nothing consumes it
-yet. The distinction that bites is lifetime versus windowed: `xidEvents` is
+saying how the number combines when a test runs in segments. The segmented-soak
+path (`internal/controller/soak.go`) folds each window through it. The distinction that bites is lifetime versus windowed: `xidEvents` is
 differenced over the window and sums, while `eccErrors` and `remappedRows` are
 NVML aggregates since reset and take `Last` — summing those would report a node
 with four remapped rows as having twelve after a three-segment soak.

@@ -47,10 +47,13 @@ please do not add one.
 CRDs live in `crds/`, which is Helm's convention and carries Helm's caveat:
 **Helm installs them on first install and never upgrades or deletes them.**
 
-That is stated rather than worked around. To upgrade the CRDs:
+That is stated rather than worked around. To upgrade the CRDs, apply the ones from the release tag matching the chart you
+are upgrading to (`v0.10.4` in this example). `kubectl apply -f` cannot read a
+directory over HTTP, so use a checkout of that tag:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/baldwinSPC/glimmer-burnin/v0.6.0/config/crd/
+git clone --branch v0.10.4 --depth 1 https://github.com/baldwinSPC/glimmer-burnin
+kubectl apply -f glimmer-burnin/config/crd/
 ```
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That

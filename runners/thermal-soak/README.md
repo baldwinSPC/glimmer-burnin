@@ -583,7 +583,7 @@ record of what a new runner still owes.
    `.github/workflows/publish-runner.yml`. Without it the image cannot be built
    by the workflow at all, and `runners/pins_test.go` fails a runner that is
    missing from that list.
-2. `internal/controller/pods.go` pins a `defaultRunnerImages` entry. Before a tag
+2. `pkg/runnerimages/images.go` pins a `defaults` entry. Before a tag
    existed the kind deliberately had none, so it failed fast at plan time asking
    for an explicit `spec.runner.image` rather than pull-failing on every node —
    which is still the correct state for a kind whose runner has not been

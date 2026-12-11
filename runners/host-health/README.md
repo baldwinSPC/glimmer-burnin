@@ -551,13 +551,11 @@ BURNIN_NVIDIA_SMI=/tmp/fake-nvidia-smi BURNIN_DURATION_SECONDS=1 /tmp/host-healt
 
 ## Publishing
 
-Not published yet, so there is no entry in `defaultRunnerImages`
-(`internal/controller/pods.go`) and `spec.runner.image` is required. Per the
-project's rules, an entry is added only once the image has been built, verified
-on real hardware, and published by the manual `publish-runner` workflow — a
-speculative entry would turn into an `ImagePullBackOff` reported per node as an
-infrastructure Error. Publishing also needs `host-health` added to the
-workflow's `runner` choice list.
+Published, with a `defaults` entry in `pkg/runnerimages/images.go`, so
+`spec.runner.image` is optional. Per the project's rules an entry is added only
+once the image has been built, verified on real hardware, and published by the
+manual `publish-runner` workflow — a speculative entry would turn into an
+`ImagePullBackOff` reported per node as an infrastructure Error.
 
 ## Licensing
 

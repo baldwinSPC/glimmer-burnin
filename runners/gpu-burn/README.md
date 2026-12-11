@@ -371,9 +371,9 @@ Both are outside this directory:
 1. `gpu-burn` must be added to the `runner` choice list in
    `.github/workflows/publish-runner.yml`, or the image cannot be built by the
    workflow at all.
-2. A `defaultRunnerImages` entry in `internal/controller/pods.go`, once a tag
-   exists. Until then the kind deliberately has none, so it fails fast at plan
-   time asking for an explicit `spec.runner.image`.
+2. A `defaults` entry in `pkg/runnerimages/images.go`, once a tag exists. (It
+   has one now; before that the kind deliberately had none, so it failed fast at
+   plan time asking for an explicit `spec.runner.image`.)
 
 ---
 

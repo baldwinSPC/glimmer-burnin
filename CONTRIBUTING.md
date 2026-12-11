@@ -71,8 +71,11 @@ Releases are cut by a maintainer, and **publishing is manual on purpose**.
   fix, not for a security fix. A node's gate pins a tag, so silently changing
   what it contains would change every node's verdict with no audit trail. Cut a
   new version.
-- The operator and every runner are pinned to the same version at release, so
-  "what was this node measured by" has one answer.
+- The operator's version and each runner image's version are **independent**.
+  The operator pins every runner at an exact tag, or digest, in
+  `pkg/runnerimages/images.go`, and a pin moves only when that runner has been
+  verified on hardware, so "what was this node measured by" is answered by the
+  plan's recorded images, not by one shared version number.
 
 ## Labels and triage
 

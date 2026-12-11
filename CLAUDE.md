@@ -11,6 +11,10 @@ tests against accelerator nodes (compute smoke, thermal soak, NCCL, RDMA
 bandwidth, DCGM diagnostics), evaluates the results against declared
 thresholds, and exports verdicts to an external consumer.
 
+A human-readable design overview, derived from the same rules, is in
+[`docs/design/`](docs/design/README.md); the invariants and the failure behind
+each are in [`docs/dev/invariants.md`](docs/dev/invariants.md).
+
 It is a standalone project, published under **Apache-2.0**. It is designed to be
 useful to anyone running GPU fleets, not only to its first consumer.
 
@@ -352,7 +356,7 @@ disagree about the same hardware. One brain, two dispatchers.
 - **Every new `TestKind`** ships with a result parser (an alias table entry in
   `pkg/runner/parse.go` where the runner's keys are not merely a different
   spelling of the canonical names) and a unit test for that parser. It gets a
-  `defaultRunnerImages` entry in `internal/controller/pods.go` once a runner
+  `defaults` entry in `pkg/runnerimages/images.go` once a runner
   image exists for it; a kind with no runner source in this repo deliberately
   has none, so it fails fast at plan time asking for an explicit
   `spec.runner.image` instead of pull-failing per node.
