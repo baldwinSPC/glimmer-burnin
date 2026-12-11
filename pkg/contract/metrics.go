@@ -622,6 +622,24 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"powerLimitCatalogPct": {
+		Name: "powerLimitCatalogPct", Unit: UnitPercent,
+		Description:  "enforcedPowerLimitW as a percentage of the default power limit the hardware catalog (pkg/hwcatalog) records for this PCI device ID — the check that a 600 W card is not quietly capped at 300 W, which powerLimitRatioPct cannot make where the driver reports no default. The runner itself fails the device below CLOCKPROBE_MIN_SPEC_PCT (default 95). n/a when the catalog has no default for this part (most parts: datasheets give only a maximum); omitted when the PCI ID or the enforced limit could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"smClockCatalogPct": {
+		Name: "smClockCatalogPct", Unit: UnitPercent,
+		Description:  "ratedBoostClockMHz — the maximum SM clock the driver reports — as a percentage of the maximum SM clock the hardware catalog records for this PCI device ID. It checks the identity and configuration of the part, not its behaviour under load (that is sustainedClockPct); well under 100 means the driver describes a slower part than the one the node is meant to have. n/a when the catalog has no value for this part; omitted when it could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memClockCatalogPct": {
+		Name: "memClockCatalogPct", Unit: UnitPercent,
+		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained; memClockPct remains Evidence until someone has watched a wedged part's memory clock (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"clockFloorPct": {
 		Name: "clockFloorPct", Unit: UnitPercent,
 		Description:  "the sustained-clock floor the runner was configured with, echoed back so a verdict can be read against the bar it was judged by; a configured input, not a measurement",

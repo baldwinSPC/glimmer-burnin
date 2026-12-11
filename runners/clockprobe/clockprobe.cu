@@ -132,10 +132,15 @@
 #include "device_fold.h"
 #include "nvml_dynamic.h"
 #include "soak_series.h"
+#include "spec_check.h"
 
 namespace {
 
 namespace devices = burnin::devices;
+
+// CLOCKPROBE_MIN_SPEC_PCT, set once in main before any device thread starts and
+// only read afterwards.
+double gSpecFloorPct = 95.0;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -540,6 +545,8 @@ struct DeviceResult {
   const char *pdWedge = "false";
   double floorApplied = 0.0;
   const char *floorBasis = "general";
+  // #655: the driver's limits and max clocks against the hardware catalog.
+  speccheck::Result spec;
 
   std::string configWarnings;   // merged into the process-global after this device finishes
   std::string unsupportedReads; // ditto
@@ -884,6 +891,25 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
 
   cleanup();
 
+  // ── compare against the catalog (#655) ───────────────────────────────────
+  {
+    speccheck::Inputs in;
+    in.haveIds = speccheck::readPciIds(out->busId, "/sys/bus/pci/devices", &in.vendor, &in.device);
+    in.haveEnforcedW = out->haveEnforcedLimit;
+    in.enforcedW = out->enforcedLimitW;
+    in.haveRatedSm = out->ratedKnown;
+    in.ratedSmMHz = out->ratedBoostMHz;
+    in.haveRatedMem = out->ratedMemKnown;
+    in.ratedMemMHz = out->ratedMemMHz;
+    out->spec = speccheck::check(in, hwcatalog::kSpecs, gSpecFloorPct);
+    if (out->spec.power.state == speccheck::State::Measured)
+      out->values["power_limit_catalog_pct"] = out->spec.power.pct;
+    if (out->spec.sm.state == speccheck::State::Measured)
+      out->values["sm_clock_catalog_pct"] = out->spec.sm.pct;
+    if (out->spec.mem.state == speccheck::State::Measured)
+      out->values["mem_clock_catalog_pct"] = out->spec.mem.pct;
+  }
+
   // ── decide (per device) ──────────────────────────────────────────────────
   if (out->utilKnown && meanUtil < kMinCredibleUtilizationPct) {
     out->exitCode = kExitError;
@@ -892,6 +918,11 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
     return;
   }
   if (sustainedClockPct >= out->floorApplied) {
+    if (out->spec.mismatch) {
+      out->exitCode = kExitFail;
+      out->reason = "device " + std::to_string(index) + ": " + out->spec.reason;
+      return;
+    }
     out->exitCode = kExitPass;
     return;
   }
@@ -914,6 +945,7 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
   }
   out->exitCode = kExitFail;
   out->reason = reason;
+  if (out->spec.mismatch) out->reason += "; " + out->spec.reason;
 }
 
 devices::DeviceReport toDeviceReport(const DeviceResult &r) {
@@ -955,6 +987,8 @@ int main() {
     warn("CLOCKPROBE_MIN_THERMAL_CLOCK_PCT exceeds CLOCKPROBE_MIN_SUSTAINED_CLOCK_PCT; clamped");
     thermalClockFloorPct = clockFloorPct;
   }
+
+  if (!envDouble("CLOCKPROBE_MIN_SPEC_PCT", 95.0, &gSpecFloorPct, &cfgErr)) return errored(cfgErr);
 
   std::printf("duration_requested_s=%ld\n", durationRequested);
   std::printf("clock_floor_pct=%.2f\n", clockFloorPct);
@@ -1061,6 +1095,9 @@ int main() {
       {"gpu_temp_c", devices::Fold::Max},
       {"throttled_samples", devices::Fold::Sum},
       {"throttle_events", devices::Fold::Sum},
+      {"power_limit_catalog_pct", devices::Fold::Min},
+      {"sm_clock_catalog_pct", devices::Fold::Min},
+      {"mem_clock_catalog_pct", devices::Fold::Min},
   };
   const devices::Folded folded = devices::fold(reports, kDeviceFold, "sustained_clock_pct");
 
@@ -1078,6 +1115,27 @@ int main() {
   }
   if (auto it = folded.values.find("throttle_events"); it != folded.values.end()) {
     std::printf("throttle_events=%.0f\n", it->second);
+  }
+  // #655: the worst device's ratio against the catalog; "n/a" where the runner
+  // looked and the catalog has no value for this part, nothing where it could
+  // not look (see spec_check.h).
+  if (!results.empty()) {
+    const speccheck::Result &sp = results.front().spec;
+    const struct {
+      const char *key;
+      const speccheck::Ratio *first;
+    } catalogKeys[] = {
+        {"power_limit_catalog_pct", &sp.power},
+        {"sm_clock_catalog_pct", &sp.sm},
+        {"mem_clock_catalog_pct", &sp.mem},
+    };
+    for (const auto &k : catalogKeys) {
+      if (auto it = folded.values.find(k.key); it != folded.values.end()) {
+        std::printf("%s=%.2f\n", k.key, it->second);
+      } else if (k.first->state == speccheck::State::NotApplicable) {
+        std::printf("%s=n/a\n", k.key);
+      }
+    }
   }
 
   // Evidence, device 0's — mirrors the soak family's "Once" fields, and every
