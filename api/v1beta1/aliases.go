@@ -70,6 +70,8 @@ type (
 	PreflightCheck            = v1alpha1.PreflightCheck
 	PreflightSpec             = v1alpha1.PreflightSpec
 	RackPolicy                = v1alpha1.RackPolicy
+	RackTray                  = v1alpha1.RackTray
+	RackVerdict               = v1alpha1.RackVerdict
 )
 
 const (
@@ -179,4 +181,8 @@ const (
 	PreflightOccupancyCheck           = v1alpha1.PreflightOccupancyCheck
 	ReasonPreflightCheckFailed        = v1alpha1.ReasonPreflightCheckFailed
 	ReasonPreflightCheckPassed        = v1alpha1.ReasonPreflightCheckPassed
+	AnnotationLoadedSince             = v1alpha1.AnnotationLoadedSince
+	LabelTray                         = v1alpha1.LabelTray
+	ReasonRackRamping                 = v1alpha1.ReasonRackRamping
+	ScopeRack                         = v1alpha1.ScopeRack
 )
