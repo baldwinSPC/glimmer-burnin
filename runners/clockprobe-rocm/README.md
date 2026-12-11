@@ -92,6 +92,21 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   AND `gpu_busy_percent` averaged under 25%, the load never reached it, and
   the clock that was read is an idle clock that says nothing about the part
   under load. Only a slow part the driver reports as working is judged.
+- **APU with a shared power budget → error** (exit 3), not fail. On an APU
+  (HIP `integrated`, or gfx1151) the GPU and CPU draw on one package power
+  budget, so concurrent CPU load collapses sclk on healthy silicon (measured on
+  Strix Halo: 100% of the ladder top under GPU-only load, 41% with all cores
+  busy at 43.8 °C and 98% GPU busy, 100% again once the CPU load stopped). The
+  runner samples host CPU utilization from `/proc/stat` (`BURNIN_PROC_ROOT`
+  overrides `/proc`) over the post-warmup window; when a slow, cool, busy APU
+  saw at least 50% CPU, it reports `power_shared_suspected=true`,
+  `idle_clock_lock_suspected=unknown`, withdraws `sustained_clock_pct` and
+  `min_sm_clock_pct` (n/a, so a `RequiredIfMeasurable` gate is not evaluated;
+  the raw figure stays as `contended_clock_pct`) and exits 3 so the run is
+  retried. If the CPU cannot be read on an APU the lock is `unknown` but the
+  floor still fails. Discrete GPUs are unchanged. On an APU `power_draw_w` is
+  socket power, not GFX power. Keep CPU-side and GPU-side kinds in separate
+  plan steps on APU profiles.
 - No readable `pp_dpm_sclk` ladder → **skip** (exit 2): a part with no rated
   clock is unjudged, not slow. An amdgpu device visible in sysfs that HIP
   cannot use → **error** (exit 3): hardware present, unjudged.

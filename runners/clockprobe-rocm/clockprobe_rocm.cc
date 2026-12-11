@@ -81,6 +81,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -214,6 +215,11 @@ struct DeviceResult {
 	double sustainedTflops = 0;
 	const char *throttleClassification = "none";
 	const char *idleClockLock = "false";
+	bool apu = false;
+	bool cpuKnown = false;
+	double meanCpu = 0;
+	bool powerShared = false;
+	double contendedClockPct = 0;
 	double floorAppliedPct = 0;
 	const char *floorBasis = "general";
 
@@ -226,7 +232,8 @@ struct DeviceResult {
 // window, returning a result instead of exiting the process.
 void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, double clockFloorPct,
                   double thermalClockFloorPct, double thermalTempC,
-                  const std::filesystem::path &sysfsRoot, DeviceResult *out) {
+                  const std::filesystem::path &sysfsRoot, const std::filesystem::path &procRoot,
+                  DeviceResult *out) {
 	out->index = index;
 
 	if (hipSetDevice(index) != hipSuccess) {
@@ -244,6 +251,10 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	}
 	out->name = props.name;
 	out->gfxTarget = props.gcnArchName;
+	// An APU's GPU and CPU draw on one package power budget (#534). HIP's own
+	// integrated flag is the primary signal; gfx1151 is named as well because
+	// it is the part this was measured on and must not depend on one field.
+	out->apu = props.integrated != 0 || std::strncmp(props.gcnArchName, "gfx1151", 7) == 0;
 	// #564: refused BEFORE any launch — see gfx_offload.h for why after is too late.
 	if (const std::string why = gfxoffload::refusal(gfxoffload::kBuiltTargets, props.gcnArchName);
 	    !why.empty()) {
@@ -353,6 +364,9 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 
 	Samples s;
 	long launches = 0;
+	// CPU counters bracket the post-warmup window only: contention during the
+	// warmup ramp is not what the sampled clocks were measured under.
+	std::optional<sysfsclocks::CpuTimes> cpuStart;
 	const auto start = std::chrono::steady_clock::now();
 	const auto secondsSince = [&start]() {
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -402,6 +416,7 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 
 		std::this_thread::sleep_for(std::chrono::milliseconds(sampleIntervalMs));
 		if (secondsSince() < static_cast<double>(warmupSeconds)) continue;
+		if (out->apu && !cpuStart) cpuStart = sysfsclocks::ReadCpuTimes(procRoot);
 
 		if (const auto text = sysfsclocks::ReadFileTrim(card->device / "pp_dpm_sclk")) {
 			sysfsclocks::DpmTable now;
@@ -431,6 +446,14 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	}
 	hs = hipDeviceSynchronize();
 	out->elapsedS = secondsSince();
+	if (out->apu && cpuStart) {
+		if (const auto end = sysfsclocks::ReadCpuTimes(procRoot)) {
+			if (const auto pct = sysfsclocks::CpuBusyPct(*cpuStart, *end)) {
+				out->cpuKnown = true;
+				out->meanCpu = *pct;
+			}
+		}
+	}
 	cleanup();
 	if (hs != hipSuccess) {
 		out->exitCode = kExitError;
@@ -473,7 +496,8 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	                      out->elapsedS / 1e12;
 
 	const auto j = sysfsclocks::Judge(sustainedPct, out->tempKnown, s.tempMax, out->busyKnown,
-	                                  out->meanBusy, clockFloorPct, thermalClockFloorPct, thermalTempC);
+	                                  out->meanBusy, clockFloorPct, thermalClockFloorPct, thermalTempC,
+	                                  out->apu, out->cpuKnown, out->meanCpu);
 	out->throttleClassification = j.throttleClassification;
 	out->idleClockLock = j.idleClockLock;
 	out->floorAppliedPct = j.floorAppliedPct;
@@ -481,6 +505,24 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 
 	if (j.pass) {
 		out->exitCode = kExitPass;
+		return;
+	}
+	if (j.powerShared) {
+		// Not a measurement of the part: the sclk is the SoC's power arbitration
+		// under CPU load. sustained_clock_pct is withdrawn (n/a) so a gate on it
+		// is not evaluated, and the raw figure stays as diagnostic evidence.
+		out->powerShared = true;
+		out->contendedClockPct = sustainedPct;
+		out->values.erase("sustained_clock_pct");
+		out->values.erase("min_sm_clock_pct");
+		char why[400];
+		std::snprintf(why, sizeof(why),
+		              "device %d: APU package power is shared and the CPU was %.1f%% busy, so the %.1f%% "
+		              "clock read reflects power arbitration, not the part (GPU %.1f%% busy, cool); "
+		              "hardware unjudged",
+		              index, out->meanCpu, sustainedPct, out->meanBusy);
+		out->exitCode = kExitError;
+		out->reason = why;
 		return;
 	}
 	if (j.loadNotApplied) {
@@ -545,6 +587,8 @@ static int runMain() {
 
 	const char *rootEnv = std::getenv("BURNIN_SYSFS_ROOT");
 	const std::filesystem::path sysfsRoot = (rootEnv && *rootEnv) ? rootEnv : "/sys";
+	const char *procEnv = std::getenv("BURNIN_PROC_ROOT");
+	const std::filesystem::path procRoot = (procEnv && *procEnv) ? procEnv : "/proc";
 
 	std::printf("duration_requested_s=%ld\n", durationSeconds);
 	std::printf("sample_interval_ms=%ld\n", sampleIntervalMs);
@@ -581,13 +625,13 @@ static int runMain() {
 		threads.reserve(planCount);
 		for (int i = 0; i < planCount; ++i) {
 			threads.emplace_back(runOneDevice, i, windowS, sampleIntervalMs, clockFloorPct,
-			                     thermalClockFloorPct, thermalTempC, std::cref(sysfsRoot), &results[i]);
+			                     thermalClockFloorPct, thermalTempC, std::cref(sysfsRoot), std::cref(procRoot), &results[i]);
 		}
 		for (auto &t : threads) t.join();
 	} else {
 		for (int i = 0; i < planCount; ++i) {
 			runOneDevice(i, windowS, sampleIntervalMs, clockFloorPct, thermalClockFloorPct, thermalTempC,
-			            sysfsRoot, &results[i]);
+			            sysfsRoot, procRoot, &results[i]);
 		}
 	}
 
@@ -645,6 +689,12 @@ static int runMain() {
 		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
 		std::printf("throttle_classification=%s\n", d0.throttleClassification);
 		std::printf("idle_clock_lock_suspected=%s\n", d0.idleClockLock);
+		if (d0.apu) {
+			std::printf("apu_detected=true\n");
+			if (d0.cpuKnown) std::printf("cpu_utilization_pct=%.2f\n", d0.meanCpu);
+			std::printf("power_shared_suspected=%s\n", d0.powerShared ? "true" : "false");
+			if (d0.powerShared) std::printf("contended_clock_pct=%.2f\n", d0.contendedClockPct);
+		}
 		std::printf("clock_floor_applied_pct=%.2f\n", d0.floorAppliedPct);
 		std::printf("clock_floor_basis=%s\n", d0.floorBasis);
 	}
