@@ -103,6 +103,7 @@ spec:
               profileRef:
                 description: ProfileRef names the BurnInProfile each tick runs (same
                   namespace).
+                maxLength: 253
                 type: string
               runTemplate:
                 description: RunTemplate carries the run-shaped settings stamped onto
@@ -138,6 +139,7 @@ spec:
                       place to raise it than a hand-launched run, because nobody is watching
                       the room at 03:00.
                     format: int32
+                    maximum: 5000
                     minimum: 1
                     type: integer
                   retryOnErrorLimit:
@@ -168,8 +170,21 @@ spec:
                   Pick a window when the fleet can afford to lose the targeted nodes:
                   every tick cordons them and drives them to their power and thermal
                   limits for the duration of the profile.
+
+                  The apiserver checks the SHAPE — five fields of cron characters, a
+                  descriptor such as @daily, or "@every <duration>" — and refuses a
+                  TZ=/CRON_TZ= prefix, so a typo is refused at apply time rather than
+                  surfacing later as a schedule that never fires. Field RANGES (minute 61)
+                  are still checked by the controller, whose parser is the one that runs.
+                maxLength: 256
                 minLength: 1
                 type: string
+                x-kubernetes-validations:
+                - message: schedule must not carry a TZ=/CRON_TZ= prefix; use spec.timeZone
+                  rule: '!self.trim().startsWith(''TZ='') && !self.trim().startsWith(''CRON_TZ='')'
+                - message: schedule must be a 5-field cron expression, a descriptor
+                    such as @daily, or @every <duration>
+                  rule: self.trim().matches('^(@(annually|yearly|monthly|weekly|daily|midnight|hourly)|@every\\s+\\S+|[0-9A-Za-z*,/?-]+(\\s+[0-9A-Za-z*,/?-]+){4})$')
               startingDeadlineSeconds:
                 description: |-
                   StartingDeadlineSeconds is how late a missed tick may still start. A tick
@@ -219,8 +234,13 @@ spec:
                       a Pair test against one node, or three, is a terminal configuration Error
                       naming the count it got, never a run that quietly measures something
                       else.
+
+                      Bounded by Kubernetes' documented per-cluster node limit; the bound is
+                      what lets the apiserver price the run's immutability rule.
                     items:
+                      maxLength: 253
                       type: string
+                    maxItems: 5000
                     type: array
                   nodeSelector:
                     additionalProperties:
@@ -228,6 +248,7 @@ spec:
                     description: |-
                       NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
                       The same exactly-two rule applies to what it resolves to.
+                    maxProperties: 64
                     type: object
                   tolerations:
                     description: Tolerations applied to every test pod so it can land
@@ -269,6 +290,7 @@ spec:
                             If the operator is Exists, the value should be empty, otherwise just a regular string.
                           type: string
                       type: object
+                    maxItems: 64
                     type: array
                 type: object
               timeZone:

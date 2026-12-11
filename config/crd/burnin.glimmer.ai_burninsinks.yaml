@@ -47,12 +47,25 @@ spec:
           metadata:
             type: object
           spec:
-            description: BurnInSinkSpec configures a result export target.
+            description: |-
+              BurnInSinkSpec configures a result export target.
+
+              The config block must match the type, and only that type's block may be
+              set. Both halves used to be discovered at DELIVERY time — after a run had
+              already burned the fleet in — as a permanent delivery failure, or, for a
+              ConfigMap sink carrying a stray webhook block, as a verdict silently going
+              somewhere other than where its author expected.
             properties:
               configMap:
                 description: ConfigMap config (Type=ConfigMap).
                 properties:
                   name:
+                    description: |-
+                      Name is a ConfigMap name in the sink's namespace, so it must be a DNS
+                      subdomain: the apiserver would otherwise refuse every delivery to it.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                 required:
                 - name
@@ -104,13 +117,28 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                   url:
+                    description: URL is an absolute http or https URL with a host.
+                    maxLength: 2048
                     type: string
+                    x-kubernetes-validations:
+                    - message: url must be an absolute http or https URL
+                      rule: isURL(self) && url(self).getScheme() in ['http', 'https']
+                        && size(url(self).getHostname()) > 0
                 required:
                 - url
                 type: object
             required:
             - type
             type: object
+            x-kubernetes-validations:
+            - message: type Webhook requires spec.webhook
+              rule: self.type != 'Webhook' || has(self.webhook)
+            - message: type ConfigMap requires spec.configMap
+              rule: self.type != 'ConfigMap' || has(self.configMap)
+            - message: spec.webhook is only valid for type Webhook
+              rule: self.type == 'Webhook' || !has(self.webhook)
+            - message: spec.configMap is only valid for type ConfigMap
+              rule: self.type == 'ConfigMap' || !has(self.configMap)
           status:
             properties:
               lastDelivery:
