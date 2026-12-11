@@ -160,6 +160,18 @@ spec:
                   - index
                   type: object
                 type: array
+              hardwareDigest:
+                description: |-
+                  HardwareDigest and SoftwareDigest are Digest split in two (#732).
+                  HardwareDigest covers the labels, GPUs and NICs; SoftwareDigest covers the
+                  OS image and kernel. A change in the hardware one means the node is a
+                  different machine and its verdict is stale (ConditionNodeFingerprintVerdictStale);
+                  a change in the software one alone is routine patching and sets
+                  ConditionNodeFingerprintSoftwareDrifted until a later run passes. Digest
+                  itself is unchanged, so the split moves no scheme version. Empty on a
+                  fingerprint captured before the split: the first pass fills them without
+                  any claim about change.
+                type: string
               inventory:
                 additionalProperties:
                   type: string
@@ -240,6 +252,8 @@ spec:
                 format: int64
                 type: integer
               osImage:
+                type: string
+              softwareDigest:
                 type: string
             type: object
         type: object

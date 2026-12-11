@@ -133,6 +133,19 @@ Two properties are load-bearing:
   that anything happened, usually within seconds and always before a human saw
   it.
 
+Drift is classified (#732). The status carries `hardwareDigest` (labels, GPUs,
+NICs) and `softwareDigest` (OS image, kernel) next to `digest`. A change to the
+OS image or kernel alone sets `SoftwareDrifted`, which is not sticky and clears
+when a later BurnInRun covering the node passes. A hardware digest change, or a
+firmware, driver, serial/UUID-digest, count, BIOS-setting or identity change in
+the inventory, sets `Drifted`, emits `HardwareDrift`, and sets `VerdictStale`
+(cleared by a later passing BurnInRun) plus the label
+`burnin.glimmer.ai/requalify=true` on the NodeFingerprint. Cosmetic inventory
+changes (list order, case, BIOS date or vendor string) are recorded as an
+`Evidence` Event only. Nothing launches a run: BurnInSchedule is cron-only, so
+an external scheduler selects `kubectl get nodefingerprints -l
+burnin.glimmer.ai/requalify=true` and creates the BurnInRun.
+
 The digest is written as `<scheme>:<hex>`. Digests of different schemes are not
 comparable and an incomparable pair is never reported as drift, so changing what
 the operator considers salient does not fire a false alarm on every node at

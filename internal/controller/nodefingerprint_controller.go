@@ -200,8 +200,16 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		change = describeDrift(before, &desired)
 	}
 	applyDriftCondition(&desired, drift, change, fp.Generation)
-	invChange, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
+	drift = r.splitDrift(before, &desired, drift, fp.Generation)                                   // nodefingerprint_stale.go
+	invChange, cosmetic, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if err := r.settleVerdict(ctx, node.Name, &desired, invChange, fp.Generation); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.syncRequalifyLabel(ctx, fp, &desired); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -213,6 +221,7 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
+	r.recordCosmeticEvidence(fp, node.Name, cosmetic) // nodefingerprint_driftclass.go
 	if invChange != "" {
 		logger.Info("node firmware inventory drifted", "node", node.Name, "fingerprint", fp.Name, "change", invChange)
 		r.event(fp, corev1.EventTypeWarning, burninv1alpha1.EventReasonHardwareDrift,
