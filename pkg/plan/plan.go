@@ -69,6 +69,16 @@ type Test struct {
 	// "fp8-dense", and then it is wrong silently — which is the same reason
 	// TestResult.VariantAxes exists instead of asking a consumer to parse names.
 	Parent string `json:"parent,omitempty"`
+
+	// PairNodes are this unit's two endpoints, server first, when it is one
+	// pair of a PairSchedule; nil for every other test, including a plain Pair
+	// test, whose endpoints are the run's two targets. Pinned so a pair's roles
+	// cannot be re-derived differently mid-run (see ExpandPairSchedule).
+	PairNodes []string `json:"pairNodes,omitempty"`
+	// Matrix is the PairSchedule test this pair was expanded from, and Wave is
+	// its 1-based wave: no node appears twice within one wave of one matrix.
+	Matrix string `json:"matrix,omitempty"`
+	Wave   int    `json:"wave,omitempty"`
 }
 
 // ExpandVariants turns one profile entry into one Test per cell.

@@ -114,6 +114,47 @@ spec:
                           description: Kind selects built-in runner defaults + result
                             parsing.
                           type: string
+                        pairSchedule:
+                          description: |-
+                            PairSchedule expands a Pair-scope test over N target nodes instead of
+                            exactly two. Unset means the test is one pair over exactly two targets,
+                            as before. Only valid at Pair scope; refused at run start anywhere else.
+
+                            Each pair the pattern produces is an ordinary Pair unit — two pods, one
+                            rendezvous, ONE TestResult naming both nodes, the same verdict rule —
+                            planned as "<test>-pair-<k>". The pairs are grouped into WAVES in which no
+                            node appears twice (an edge colouring of the pattern's graph), and a wave
+                            only starts when the previous one has settled, so a node is never under
+                            two link tests at once. Within a wave, spec.maxConcurrentNodes still
+                            decides how many pairs run concurrently: each pair costs two slots.
+
+                            See docs/pair-matrix.md for the per-node fold, which says which ENDPOINT
+                            a set of failing links points at without ever turning a link verdict into
+                            a node verdict.
+                          properties:
+                            left:
+                              additionalProperties:
+                                type: string
+                              description: |-
+                                Left and Right pick the two sides of a Bipartite schedule from the run's
+                                RESOLVED targets, by node label (every key/value must match). Required
+                                for Bipartite and refused for every other pattern. A target on both sides
+                                is refused; a target on neither is simply not paired by this test.
+                              type: object
+                            pattern:
+                              description: Pattern selects which pairs are measured.
+                              enum:
+                              - AllPairs
+                              - Ring
+                              - Bipartite
+                              type: string
+                            right:
+                              additionalProperties:
+                                type: string
+                              type: object
+                          required:
+                          - pattern
+                          type: object
                         repeatCount:
                           default: 1
                           description: |-

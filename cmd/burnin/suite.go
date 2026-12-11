@@ -264,6 +264,16 @@ func (s *suite) profileNames() []string {
 func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendezvous) []string {
 	var out []string
 
+	if spec.PairSchedule != nil {
+		// A matrix is a SCHEDULE over many machines, and this process is one
+		// machine. Said rather than silently ignored, because the author
+		// believes N(N-1)/2 links are about to be measured.
+		out = append(out, fmt.Sprintf(
+			"%s has a %s pairSchedule, which only a cluster can execute: here it runs as ONE link, "+
+				"between this machine and --peer. Preview the full schedule with `burnin plan --nodes a,b,c`",
+			name, spec.PairSchedule.Pattern))
+	}
+
 	switch spec.Scope {
 	case api.ScopePair:
 		if rz == nil {

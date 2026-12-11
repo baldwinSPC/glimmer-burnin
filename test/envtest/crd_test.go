@@ -231,6 +231,25 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 		},
 		want: "segmentSeconds",
 	}, {
+		name: "unknown pair schedule pattern",
+		// SchedulePairs refuses it too, but only at run start. A pattern the
+		// schema admitted and the operator cannot plan is a profile that looks
+		// valid until somebody runs it.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "bad-pattern", map[string]any{
+				"scope": "Pair", "pairSchedule": map[string]any{"pattern": "Star"},
+			})
+		},
+		want: "pattern",
+	}, {
+		name: "pair schedule with no pattern",
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "no-pattern", map[string]any{
+				"scope": "Pair", "pairSchedule": map[string]any{"left": map[string]any{"rack": "1"}},
+			})
+		},
+		want: "pattern",
+	}, {
 		name: "maxConcurrentNodes below the interlock floor",
 		obj: func() *unstructured.Unstructured {
 			return rawRun(ns, "zero-cap", map[string]any{"maxConcurrentNodes": int64(0)})
@@ -372,6 +391,39 @@ func TestSegmentedSoakStatusSurvivesTheApiserver(t *testing.T) {
 	}
 	if len(res.Attempts) != 2 || res.Attempts[1].Trigger != burninv1alpha1.AttemptSegment {
 		t.Errorf("attempts = %+v, want the Segment trigger preserved", res.Attempts)
+	}
+}
+
+// TestPairMatrixStatusSurvivesTheApiserver: status.pairMatrix is attribution
+// written by the controller, and a field the generated schema did not know
+// about would be PRUNED by the apiserver without an error — the fold would be
+// computed every pass and never be readable by anyone.
+func TestPairMatrixStatusSurvivesTheApiserver(t *testing.T) {
+	ns := newNamespace(t)
+	ctx := context.Background()
+
+	create(t, runFor(ns, "matrix", "nothing", []string{"node-a", "node-b", "node-c"}, nil))
+	got := getRun(t, ns, "matrix")
+	got.Status.Phase = burninv1alpha1.RunRunning
+	got.Status.PairMatrix = []burninv1alpha1.PairMatrixSummary{{
+		Test: "ib", Pattern: burninv1alpha1.PairAllPairs, Pairs: 3, Waves: 3, Settled: 3,
+		SuspectNodes: []string{"node-c"},
+		Nodes: []burninv1alpha1.PairMatrixNode{
+			{Node: "node-a", FailedWith: []string{"node-c"}, PassedWith: []string{"node-b"}},
+			{Node: "node-c", FailedWith: []string{"node-a", "node-b"}, Suspect: true},
+		},
+	}}
+	if err := admin.Status().Update(ctx, got); err != nil {
+		t.Fatalf("the apiserver refused a pair matrix status: %v", err)
+	}
+	after := getRun(t, ns, "matrix")
+	if len(after.Status.PairMatrix) != 1 {
+		t.Fatalf("pairMatrix did not survive the round trip: %+v", after.Status.PairMatrix)
+	}
+	m := after.Status.PairMatrix[0]
+	if m.Pattern != burninv1alpha1.PairAllPairs || m.Settled != 3 || len(m.SuspectNodes) != 1 ||
+		len(m.Nodes) != 2 || !m.Nodes[1].Suspect || len(m.Nodes[1].FailedWith) != 2 {
+		t.Errorf("pairMatrix was altered by the round trip: %+v", m)
 	}
 }
 

@@ -640,6 +640,19 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
+- **A pair matrix is N ordinary pairs, never a new verdict.**
+  `spec.pairSchedule` (AllPairs, Ring, Bipartite) is expanded in `buildPlan`
+  through `pkg/plan.ExpandPairSchedule` into units named `<test>-pair-<k>`, each
+  carrying its pinned `PairNodes` and a `Wave`. Every Pair rule above applies to
+  each unit unchanged. The waves are an edge colouring (`SchedulePairs`), so a
+  wave's pairs share no node. `execute` carries on to the next unit ONLY within
+  the same wave of the same matrix (`sameMatrixWave`), and the next wave waits.
+  Do not widen that exception: it is safe only because disjointness is
+  constructed. `status.pairMatrix` is the per-node fold
+  (`pkg/plan.FoldPairMatrix`). A node is a suspect when it fails with ≥2
+  distinct partners, or with its only measured partner while that partner
+  passes elsewhere. It is ATTRIBUTION and must never feed a phase. One failing
+  link condemns neither endpoint. `docs/pair-matrix.md` is the public version.
 - **A Node verdict describes EVERY accelerator on the node, gated on the
   WORST; a single-device measurement on a multi-device node is a bug.** Every
   CUDA/HIP runner used to take device 0, and every sample requested one GPU,

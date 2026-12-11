@@ -153,13 +153,44 @@ func (r *BurnInRunReconciler) advancePair(
 	busy map[string]bool,
 	capNodes int,
 ) (advanceState, advanceEffect, error) {
+	state, effect, err := r.advancePairUnit(ctx, run, p, index, t, launch, busy, capNodes)
+	if err == nil && state == advanceHarvested && t.Matrix != "" {
+		// A pair of a matrix just settled: refold. Attribution only — the
+		// pair's own result is already the verdict and this cannot change it.
+		run.Status.PairMatrix = pairMatrixSummaries(run, p)
+		effect.dirty = true
+	}
+	return state, effect, err
+}
+
+// pairEndpoints is a Pair unit's (server, client). A pair of a PairSchedule
+// carries its own, pinned when the schedule was expanded; a plain Pair test is
+// the run's two targets.
+//
+// Roles come from the PINNED plan either way, so they are stable across
+// reconciles and across a manager restart. If they were re-derived from a live
+// selector, a node list that reordered would swap server and client mid-test
+// and orphan both pods.
+func pairEndpoints(p *plan, t plannedTest) (string, string) {
+	if len(t.PairNodes) == 2 {
+		return t.PairNodes[0], t.PairNodes[1]
+	}
+	return p.Targets[0], p.Targets[1]
+}
+
+func (r *BurnInRunReconciler) advancePairUnit(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	p *plan,
+	index int,
+	t plannedTest,
+	launch bool,
+	busy map[string]bool,
+	capNodes int,
+) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
-	// Roles come from the PINNED plan's target order, so they are stable across
-	// reconciles and across a manager restart. If they were re-derived from a
-	// live selector, a node list that reordered would swap server and client
-	// mid-test and orphan both pods.
-	serverNode, clientNode := p.Targets[0], p.Targets[1]
+	serverNode, clientNode := pairEndpoints(p, t)
 	nodes := []string{serverNode, clientNode}
 
 	res := resultFor(run, t.Name, serverNode)
