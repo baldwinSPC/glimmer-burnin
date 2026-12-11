@@ -187,11 +187,43 @@ tolerance; every gate is the profile's. Unreadable is `n/a`, never 0.
   is unverified, never a pass; NIC firmware that answers or consumes LLDP itself
   produces exactly that. InfiniBand topology (subnet manager) and lldpd's
   neighbour table are not read.
-- **Not yet read.** FEC corrected/uncorrected counts and pre/post-FEC bit error
-  rates (driver-keyed ethtool statistics) and optic DOM from the module EEPROM.
-  Neither is in sysfs; both need an ethtool ioctl or netlink client and counter
-  names confirmed per driver on real hardware. No such metric is emitted, so a
-  gate on one fails closed.
+- **FEC and BER (ethtool.go).** Through the `SIOCETHTOOL` ioctl from the standard
+  library's `syscall` package (no dependency): `ETHTOOL_GSSET_INFO`, `GSTRINGS`
+  and `GSTATS`, which the kernel allows to any caller. Counters are matched by
+  the driver's own statistics names, from a table keyed by the driver under
+  `/sys/class/net/<if>/device/driver`:
+
+  | driver | names used | source |
+  |---|---|---|
+  | `mlx5_core` | `rx_corrected_bits_phy`, `rx_pcs_symbol_err_phy`, `rx_bytes_phy` (bits = 8x) | `drivers/net/ethernet/mellanox/mlx5/core/en_stats.c` |
+  | `bnxt_en` | `rx_corrected_bits`, `rx_pcs_symbol_err`, `rx_fec_corrected_blocks`, `rx_fec_uncorrectable_blocks`, `rx_bits` | `drivers/net/ethernet/broadcom/bnxt/bnxt_ethtool.c` |
+  | `ice` | none: FEC is reported only through `get_fec_stats` (ethtool netlink) | `drivers/net/ethernet/intel/ice/ice_ethtool.c` |
+  | `ionic` | none: no FEC entry in the statistics set | `drivers/net/ethernet/pensando/ionic/ionic_stats.c` |
+
+  Metrics: `fecCorrectedBitsDelta`, `fecPcsSymbolErrorsDelta`,
+  `fecCorrectedBlocksDelta`, `fecUncorrectableBlocksDelta`, `preFecBer` (corrected
+  bits over received bits in the window), `fecPortsRead`, `fecPortsSkipped`. The
+  post-FEC figure is `fecUncorrectableBlocksDelta` (gate `Equal 0`); on `mlx5`
+  and `ice` it is only in ethtool netlink, which the runner does not speak, so it
+  is `n/a` there. A driver not in the table is skipped, never guessed. Names were
+  checked against upstream Linux source, not against running hardware; mlx5 only
+  exposes its physical-layer statistical counters on devices that support them.
+- **Optics (ethtool.go).** `ETHTOOL_GMODULEINFO`/`GMODULEEEPROM`, decoded as
+  SFF-8636 (QSFP, QSFP+, QSFP28) or CMIS: temperature, Vcc, and for SFF-8636 each
+  lane's Rx power, Tx power and Tx bias, compared with the alarm and warning
+  thresholds the module itself carries (page 03h; CMIS page 02h): `opticAlarms`,
+  `opticWarnings`, `opticDetail`, and the extremes `opticTempMaxC`, `opticVccMinV`,
+  `opticRxPowerMinDbm`, `opticTxPowerMinDbm`, `opticTxBiasMaxMa`. **The kernel
+  requires CAP_NET_ADMIN for the module ioctls**, which the runner does not
+  request: without it every optic metric is `n/a`. CMIS lane data is on page 11h,
+  which the ioctl's flat window cannot address, so CMIS modules report
+  module-level figures only (`opticModulesWithoutLaneData`). SFP (SFF-8472)
+  modules are not decoded. Parsers are tested against EEPROM dumps laid out from
+  the SFF-8636 and CMIS offsets in `testdata/optics`.
+- **Not read.** lldpd's neighbour table (needs `lldpcli`, not in the image: the
+  cabling metrics are `n/a` from that source), InfiniBand topology (needs
+  subnet-manager data; a separate ticket), FEC block counts and CMIS lane data
+  that exist only over ethtool netlink.
 
 ## Environment
 

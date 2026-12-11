@@ -66,3 +66,8 @@ spec:
     # - {metric: ethRxCrcErrorsDelta, comparison: Equal, value: "0"}
     # - {metric: ibSymbolErrorsDelta, comparison: Equal, value: "0"}
     # - {metric: cablingMismatches, comparison: Equal, value: "0"}
+    # FEC and optics (#725): FEC needs the window; optics need CAP_NET_ADMIN and
+    # are n/a without it.
+    # - {metric: fecUncorrectableBlocksDelta, comparison: Equal, value: "0"}
+    # - {metric: preFecBer, comparison: LessThanOrEqual, value: "1e-6"}
+    # - {metric: opticAlarms, comparison: Equal, value: "0"}

@@ -1739,7 +1739,7 @@ var registry = map[string]Metric{
 	},
 	// PHY error deltas and LLDP cabling from fingerprint-probe (#725, #727). Same
 	// rules as the blocks around it: no topology held by the runner, n/a and never
-	// 0 when unreadable. FEC counters and module DOM are not read yet.
+	// 0 when unreadable.
 	"ethRxCrcErrorsDelta": {
 		Name: "ethRxCrcErrorsDelta", Unit: UnitNone,
 		Description:  "frame CRC errors received on physical Ethernet interfaces between the runner's two reads of rx_crc_errors, summed over the ports. A marginal optic or cable shows here before it shows in bandwidth. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
@@ -1827,6 +1827,108 @@ var registry = map[string]Metric{
 	"cablingDetail": {
 		Name: "cablingDetail", Unit: UnitNone,
 		Description:  "the interfaces counted as mismatched or unverified, with the expected and the heard chassis and port. A label; omitted when every port matched",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fecCorrectedBitsDelta": {
+		Name: "fecCorrectedBitsDelta", Unit: UnitNone,
+		Description:  "bits the FEC corrected on received traffic over the window, summed over the ports read. Read through the ethtool statistics ioctl from the driver's own counter names (mlx5_core and bnxt_en), over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS. n/a with no window, when no port could be read, when any port read lacks the figure on its driver (the ioctl does not carry every figure on every driver), or when a counter went backwards. Corrected bits are the FEC doing its job: compare with fleet peers or gate preFecBer, rather than Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fecPcsSymbolErrorsDelta": {
+		Name: "fecPcsSymbolErrorsDelta", Unit: UnitNone,
+		Description:  "PCS symbol errors over the window, summed over the ports read. Read through the ethtool statistics ioctl from the driver's own counter names (mlx5_core and bnxt_en), over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS. n/a with no window, when no port could be read, when any port read lacks the figure on its driver (the ioctl does not carry every figure on every driver), or when a counter went backwards. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fecCorrectedBlocksDelta": {
+		Name: "fecCorrectedBlocksDelta", Unit: UnitNone,
+		Description:  "FEC blocks corrected over the window (bnxt_en only through the ioctl). Read through the ethtool statistics ioctl from the driver's own counter names (mlx5_core and bnxt_en), over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS. n/a with no window, when no port could be read, when any port read lacks the figure on its driver (the ioctl does not carry every figure on every driver), or when a counter went backwards",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fecUncorrectableBlocksDelta": {
+		Name: "fecUncorrectableBlocksDelta", Unit: UnitNone,
+		Description:  "FEC blocks the code could not correct over the window: frames lost on the wire, the post-FEC error figure. bnxt_en only through the ioctl; mlx5 and ice expose it only over ethtool netlink, which this runner does not speak, so it is n/a there. Read through the ethtool statistics ioctl from the driver's own counter names (mlx5_core and bnxt_en), over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS. n/a with no window, when no port could be read, when any port read lacks the figure on its driver (the ioctl does not carry every figure on every driver), or when a counter went backwards. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"preFecBer": {
+		Name: "preFecBer", Unit: UnitNone,
+		Description:  "pre-FEC bit error rate over the window: corrected bits divided by received bits, summed over the ports read, a plain decimal fraction. For mlx5_core the received bits are 8 times rx_bytes_phy, frame octets only, so the rate is slightly overstated. n/a under the rule of fecCorrectedBitsDelta or when no bits were received. Gate LessThanOrEqual a profile-chosen rate",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fecPortsRead": {
+		Name: "fecPortsRead", Unit: UnitNone,
+		Description:  "physical Ethernet interfaces whose driver is in the FEC name table and whose statistics were read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fecPortsSkipped": {
+		Name: "fecPortsSkipped", Unit: UnitNone,
+		Description:  "physical Ethernet interfaces not read for FEC: the driver is not in the table, offers no FEC figure through the ioctl (ice, ionic), or the ioctl failed. Compare with ethPortCount; exclude management NICs with FINGERPRINT_PROBE_PORT_EXCLUDE",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"opticModulesRead": {
+		Name: "opticModulesRead", Unit: UnitNone,
+		Description:  "pluggable modules whose EEPROM was read and decoded as SFF-8636 (QSFP, QSFP+, QSFP28) or CMIS. n/a when none was, which includes the ioctl being refused. SFP modules are not decoded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticTempMaxC": {
+		Name: "opticTempMaxC", Unit: UnitCelsius,
+		Description:  "hottest module temperature in degrees Celsius across the modules read. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticVccMinV": {
+		Name: "opticVccMinV", Unit: UnitNone,
+		Description:  "lowest module supply voltage in volts across the modules read. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticRxPowerMinDbm": {
+		Name: "opticRxPowerMinDbm", Unit: UnitNone,
+		Description:  "weakest per-lane receive power in dBm across SFF-8636 modules read, clamped at -40 for no light. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure. CMIS lane data is on page 11h, which the ioctl cannot address",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticTxPowerMinDbm": {
+		Name: "opticTxPowerMinDbm", Unit: UnitNone,
+		Description:  "weakest per-lane transmit power in dBm across SFF-8636 modules that implement it, clamped at -40. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticTxBiasMaxMa": {
+		Name: "opticTxBiasMaxMa", Unit: UnitNone,
+		Description:  "highest per-lane transmit bias current in milliamps across SFF-8636 modules read. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticAlarms": {
+		Name: "opticAlarms", Unit: UnitNone,
+		Description:  "readings beyond the module's OWN alarm thresholds (module temperature and Vcc, and on SFF-8636 each lane's Rx and Tx power and Tx bias), counted by comparing the reading with the thresholds on page 03h or 02h. Thresholds are read from the module, not held by the runner. Gate Equal 0. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticWarnings": {
+		Name: "opticWarnings", Unit: UnitNone,
+		Description:  "readings beyond the module's own warning but not alarm thresholds. Same source and n/a rule as opticAlarms",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"opticModulesWithoutLaneData": {
+		Name: "opticModulesWithoutLaneData", Unit: UnitNone,
+		Description:  "modules read for which no lane-level power or bias could be read (CMIS, through the ioctl). The lane figures above exclude them",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"opticDetail": {
+		Name: "opticDetail", Unit: UnitNone,
+		Description:  "the first readings beyond a module threshold: port, quantity, value, ALARM or warning. A label; omitted when none",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

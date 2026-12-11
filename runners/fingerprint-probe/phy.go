@@ -20,13 +20,9 @@ import (
 // them twice, FINGERPRINT_PROBE_PHY_WINDOW_SECONDS apart, and reports what
 // moved in between.
 //
-// WHAT IS DELIBERATELY NOT HERE. FEC corrected/uncorrected counts and pre/post
-// FEC bit error rates are driver-keyed ethtool statistics (ethtool -S, or the
-// ethtool netlink family), and module DOM (temperature, power, bias) is the
-// module EEPROM behind ETHTOOL_GMODULEEEPROM. Neither is in sysfs; reading them
-// means an ioctl or a generic-netlink client plus per-driver counter names that
-// have to be confirmed against real hardware. None of that is emitted, so a
-// gate on such a name fails closed. See the README.
+// FEC statistics and optic DOM are driver-keyed ethtool data and module EEPROM,
+// not sysfs; they are read through the SIOCETHTOOL ioctl in ethtool.go, over the
+// same window.
 //
 // A DELTA IS ONLY HONEST OVER A WINDOW. With no window configured the deltas
 // are "n/a", not 0: a node nobody watched did not have zero errors. The

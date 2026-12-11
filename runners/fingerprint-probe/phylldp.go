@@ -21,16 +21,24 @@ func reportPhyAndCabling(sysfs string) {
 	go func() { defer wg.Done(); cabling = reportCabling() }()
 
 	before := snapshotPhy(sysfs, cfg)
+	fecBefore := snapshotFEC(sysfs, before.ethPorts, realEthtool)
 	start := time.Now()
 	if window > 0 {
 		time.Sleep(window)
 	}
 	after := snapshotPhy(sysfs, cfg)
+	fecAfter := snapshotFEC(sysfs, after.ethPorts, realEthtool)
 	waited := time.Duration(0)
 	if window > 0 {
 		waited = time.Since(start).Round(time.Second)
 	}
 	for _, m := range phyMetrics(before, after, waited) {
+		metric(m.key, m.val)
+	}
+	for _, m := range fecMetrics(fecBefore, fecAfter, waited) {
+		metric(m.key, m.val)
+	}
+	for _, m := range opticMetrics(snapshotOptics(after.ethPorts, realEthtool)) {
 		metric(m.key, m.val)
 	}
 	wg.Wait()
