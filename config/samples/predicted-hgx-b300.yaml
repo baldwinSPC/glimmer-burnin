@@ -1,0 +1,122 @@
+# PREDICTED — NOT MEASURED. An acceptance profile for an 8-GPU HGX B300 node
+# (B300 SXM6, Blackwell Ultra), written before this project has run on one.
+#
+# Every gate below is derived from a vendor specification figure with a wide
+# margin, never from a measurement. The provenance annotation on each object
+# says so in a form a tool can read; replace it with measured thresholds after
+# first contact, and delete the annotation when you do.
+#
+# Rules every predicted profile follows (config/samples/predicted-*.yaml):
+#   - A floor is at most 50% of the vendor's peak figure, per direction.
+#   - A count is the vendor's stated count, gated Equal.
+#   - A figure no primary source confirms, or one the runner cannot yet
+#     measure on this part, has NO threshold. The comment says why.
+#   - Counters that read zero on any healthy part (miscompares) are gated.
+#
+# Sources (checked 2026-12-10, and the same values as pkg/hwcatalog):
+#   NVIDIA HGX page, HGX B300 column: 8x Blackwell Ultra SXM, NVLink 1.8 TB/s
+#     GPU-to-GPU.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: 288 GB HBM3E at
+#     8 TB/s per GPU; NVLink 1.8 TB/s bidirectional (18 links x 100 GB/s);
+#     host interface PCIe Gen6 x16 (256 GB/s bidirectional).
+#   Not found in any primary source: the HGX B300 baseboard's host-side PCIe
+#     generation, and a per-GPU power figure.
+#
+# #773 asks for thresholds scaled from B200. Where B200 and B300 share a
+# figure (NVLink 1.8 TB/s, 8 GPUs) the gates here equal predicted-hgx-b200's.
+#
+# Runner images: the NVIDIA defaults. B300 is sm_103; architecture
+# coverage is asserted by #774, and this profile does not re-check it.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hgx-b300-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA HGX page, HGX B300: 8 GPUs, NVLink 1.8 TB/s; Blackwell Ultra blog: PCIe Gen6 x16"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  thresholds:
+    # The GPU's host interface is PCIe Gen6 x16, but whether the baseboard's
+    # host side runs Gen6 or Gen5 is not confirmed. The floor is therefore
+    # 50% of a Gen5 x16 direction (64 GB/s), which holds whichever it is: 32.
+    # A link that trained at Gen4 x16 or at x8 measures well under that.
+    - metric: hostToDeviceBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+    - metric: deviceToHostBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+    # NVLink 1.8 TB/s bidirectional per GPU is 900 GB/s per direction, all of
+    # it reachable by one peer through the NVLink switches; 50% is 450. The
+    # worst cell of the all-pairs matrix is what is gated, so one degraded
+    # link fails the node. RequiredIfMeasurable because the registry marks the
+    # peer matrix n/a on a single-device node; gpu-burn's deviceCount gate
+    # below is what proves all eight devices were there.
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "450"
+      applicability: RequiredIfMeasurable
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "450"
+      applicability: RequiredIfMeasurable
+    # NO THRESHOLD on deviceToDeviceBandwidthGBs: whether nvbandwidth counts a
+    # device-local copy's bytes once or twice against the 8 TB/s figure is
+    # not established here, so no floor can be derived from the spec. The
+    # NVIDIA runner does not emit memoryBandwidthGBs or claim deviceCount.
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hgx-b300-gpu-burn
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA HGX page, HGX B300: 8 GPUs; miscompares and eccErrors are zero on any healthy part"
+spec:
+  kind: gpu-burn
+  scope: Node
+  durationSeconds: 600
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: eccErrors
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # 8 GPUs per HGX B300 board (NVIDIA HGX page).
+    - metric: deviceCount
+      comparison: Equal
+      value: "8"
+    # NO THRESHOLD on throttleEvents or sustainedClockPct: no primary source
+    # gives a per-GPU B300 power figure, so a power-capped sustained clock is
+    # not a fault this spec can tell from a healthy part. Read the power and
+    # thermal envelope from the device at first contact (#773).
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: hgx-b300
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA HGX page and Blackwell Ultra technical blog; margins in config/samples/predicted-hgx-b300.yaml"
+spec:
+  failFast: false
+  tests:
+    - testRef: hgx-b300-memory-bw
+    - testRef: hgx-b300-gpu-burn
+    # NOT INCLUDED: an intra-node NCCL all-reduce and DCGM level 3 or 4. Bus
+    # bandwidth depends on the algorithm and message size as much as on the
+    # link, so no spec figure gives a floor; both belong in the profile once
+    # #660 and #659 have measured them. B300 also needs
+    # the FP4 path (#651) before compute-smoke can say anything about it.
+  sinks: []
