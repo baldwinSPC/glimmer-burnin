@@ -119,6 +119,7 @@
 
 #include "device_fold.h"
 #include "soak_series.h"
+#include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
 
@@ -347,6 +348,11 @@ inline void sleepMillis(long ms) {
 }
 
 inline std::string configWarnings;
+
+// loadRamp is this process's stepwise load ramp (#761), parsed once in run().
+// Inactive — and therefore inert — unless BURNIN_LOAD_RAMP_SECONDS asked for
+// one; see load_ramp.h.
+inline loadramp::Ramp loadRamp;
 
 inline void warn(const std::string &s) {
   if (!configWarnings.empty()) configWarnings += "; ";
@@ -962,7 +968,26 @@ struct DeviceCtx {
   long syncSteps = 0;
   double syncLagSumS = 0.0;
   double syncLagMaxS = 0.0;
+  // Where in the load ramp's period this device's on-share begins (#761), so
+  // the devices of one node fill the period between them. See load_ramp.h.
+  double rampPhase = 0.0;
 };
+
+// inLoadRamp says whether a device is still inside its load ramp (#761). It is
+// not sampled there: every running statistic the engine reports (sustained
+// clock, minimum clock, mean power, utilisation) is a claim about FULL load, and
+// a device idling for part of each ramp period would drag every one of them
+// down on healthy hardware. A periodic snapshot taken during the ramp omits
+// them, as it would before any sample landed.
+inline bool inLoadRamp(const DeviceCtx *d, double now) {
+  return loadRamp.active() && now - d->started < loadRamp.seconds;
+}
+
+// loadAllowed is the ramp's gate on starting a kernel. Always true without a
+// ramp, so every caller that predates it is unchanged.
+inline bool loadAllowed(const DeviceCtx *d, double now) {
+  return loadramp::allowsLaunch(loadRamp, now - d->started, d->rampPhase);
+}
 
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
 // (any pointer may still be null).
@@ -1437,8 +1462,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   // zero the instant its first kernel launched.
   // A scheduled duty cycle can start a device OFF (waiting for the shared
   // start), and that device must not put a kernel on the board early.
+  // A device the load ramp (#761) holds back starts in the idle branch below
+  // instead, as soon as its own share of the ramp period comes round.
   for (DeviceCtx *d : active) {
-    if (duty == nullptr || d->dutyOn) launchOne(d);
+    if ((duty == nullptr || d->dutyOn) && loadAllowed(d, nowSeconds())) launchOne(d);
   }
 
   for (;;) {
@@ -1519,11 +1546,12 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           }
           if (nowSeconds() >= d->deadline) {
             d->active = false; // this device's window is done
-          } else if (duty == nullptr || d->dutyOn) {
+          } else if ((duty == nullptr || d->dutyOn) && loadAllowed(d, nowSeconds())) {
             launchOne(d);
           }
-          // else: duty cycling and this device is in its OFF phase — stay
-          // genuinely idle (no kernel in flight) until the next ON flip.
+          // else: duty cycling and this device is in its OFF phase, or the
+          // load ramp is holding it — stay genuinely idle (no kernel in
+          // flight) until the next ON flip or the device's next ramp share.
         } else if (q != cudaErrorNotReady) {
           d->exitCode = kExitError;
           d->detail = std::string("soak kernel failed: ") + cudaGetErrorString(q);
@@ -1549,10 +1577,20 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           // device's own deadline.
           launchOne(d);
         }
+      } else {
+        // Held back by the load ramp (#761), the only way a device with no
+        // duty cycle is ever idle. Without a ramp this branch is unreachable,
+        // for the reason the comment above gives. Like an off-phase device,
+        // it has to end its own window here.
+        if (nowSeconds() >= d->deadline) {
+          d->active = false; // this device's window is done
+        } else if (loadAllowed(d, nowSeconds())) {
+          launchOne(d);
+        }
       }
 
       const double now = nowSeconds();
-      if (now - d->lastSampleAt >= sampleIntervalS) {
+      if (now - d->lastSampleAt >= sampleIntervalS && !inLoadRamp(d, now)) {
         // takeSample() bails out before touching *anything* — including
         // s->n — the instant its own SM-clock read fails (the one read it
         // makes with no SamplerState gate). A transient failure on that
@@ -1721,6 +1759,29 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::printf("device_window_s=%ld\n", windowS);
   std::printf("warmup_s=%ld\n", effectiveWarmup);
 
+  // ── the load ramp (#761) ────────────────────────────────────────────────
+  // Malformed is an Error rather than "no ramp": a node that silently steps to
+  // full load is exactly what the request was made to prevent.
+  std::string rampErr;
+  if (!loadramp::parse(std::getenv("BURNIN_LOAD_RAMP_SECONDS"), std::getenv("BURNIN_LOAD_RAMP_STEPS"), &loadRamp,
+                       &rampErr)) {
+    return errored(k, rampErr);
+  }
+  if (loadRamp.active() && duty != nullptr) {
+    warn("BURNIN_LOAD_RAMP_SECONDS ignored: a duty-cycled run's load already moves in steps, and a ramp would "
+         "blunt the edges it measures");
+    loadRamp = loadramp::Ramp{};
+  }
+  if (loadRamp.active() && loadRamp.seconds > static_cast<double>(windowS) / 2.0) {
+    loadRamp.seconds = static_cast<double>(windowS) / 2.0;
+    warn("BURNIN_LOAD_RAMP_SECONDS shortened to half of the " + std::to_string(windowS) +
+         "s device window; the window must mostly be measured at full load");
+  }
+  if (loadRamp.active()) {
+    std::printf("load_ramp_s=%.0f\n", loadRamp.seconds);
+    std::printf("load_ramp_steps=%ld\n", loadRamp.steps);
+  }
+
   // Documented as always emitted (README: "Proving the detector works"), so
   // the key stays exactly `faults_injected` — the requested count. Each
   // device clamps it to its OWN elems (which can differ across a
@@ -1781,6 +1842,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       d.started = nowSeconds();
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
+      // Nothing measured during the load ramp counts (#761); see inLoadRamp.
+      d.rampPhase = loadramp::phaseFor(static_cast<int>(active.size()), planCount);
+      if (loadRamp.active()) d.warmupUntil = std::max(d.warmupUntil, d.started + loadRamp.seconds);
       // Every device starts in the ON phase (DeviceCtx::dutyOn defaults true),
       // so its first dutyPhaseUntil is one onSeconds out from its own start —
       // set here, beside warmupUntil/deadline, rather than left at DeviceCtx's
@@ -1809,6 +1873,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       d.started = nowSeconds();
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
+      if (loadRamp.active()) d.warmupUntil = std::max(d.warmupUntil, d.started + loadRamp.seconds);
       initDutyPhase(&d.dutyOn, &d.dutyPhaseUntil, &d.warmupUntil, &d.deadline, d.started, static_cast<double>(windowS), duty);
       runActiveDevices(one, reportable, nvml, sampleIntervalMs, progressIntervalS, k, foldRules, xidWatch,
                        xidTally, &seq, visible, windowS, conc.mode, runStart, duty);

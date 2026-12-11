@@ -292,6 +292,10 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	if err := pinPowerSync(run, p, maxConcurrentNodes(run)); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
+	// #761: a load ramp and start jitter, pinned the same way. See loadshaping.go.
+	if err := pinLoadShaping(run, p); err != nil {
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
@@ -611,6 +615,9 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 
 // passResult is what one sweep of the plan achieved.
 type passResult struct {
+	// wake, when > 0, caps the next wake-up: the soonest a held launch wants
+	// to be asked again (#761).
+	wake time.Duration
 	// running means at least one execution has a live pod on a node.
 	running bool
 	// pending means work remains that this pass did not launch — blocked by
@@ -657,6 +664,9 @@ type passResult struct {
 
 // advanceEffect is the side effect one execution had on the run's status.
 type advanceEffect struct {
+	// wake, when > 0, is how soon a launch held back on purpose (start jitter,
+	// the facility ceiling — #761) wants to be asked again.
+	wake         time.Duration
 	dirty        bool
 	checkpointed bool
 	rendezvous   bool
@@ -739,6 +749,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 
 		var test passResult
 		apply := func(state advanceState, effect advanceEffect) {
+			test.wake = minWake(test.wake, effect.wake)
 			test.checkpointed = test.checkpointed || effect.checkpointed
 			test.dirty = test.dirty || effect.dirty
 			test.rendezvous = test.rendezvous || effect.rendezvous
@@ -789,6 +800,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			}
 		}
 
+		out.wake = minWake(out.wake, test.wake)
 		out.running = out.running || test.running
 		out.pending = out.pending || test.pending
 		out.harvested = out.harvested || test.harvested
@@ -840,6 +852,7 @@ func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alph
 	if pass.rendezvous && wake > rendezvousPollInterval {
 		wake = rendezvousPollInterval
 	}
+	wake = minWake(wake, pass.wake)
 	return ctrl.Result{RequeueAfter: wake}, nil
 }
 
@@ -963,6 +976,12 @@ func (r *BurnInRunReconciler) advance(
 		if syncErr := r.stampPowerSync(ctx, run, p, t, node, newPod); syncErr != nil {
 			return advancePending, none, syncErr
 		}
+		// #761: start jitter, the facility ceiling and the load ramp. See
+		// loadshaping.go.
+		gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, newPod)
+		if gateErr != nil || gate.wait > 0 {
+			return advancePending, gate.effect(), gateErr
+		}
 		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
 		// beside a burn-in that is about to saturate it.
 		cordoned, cordonErr := r.cordonNode(ctx, run, node, &t.Spec)
@@ -976,7 +995,7 @@ func (r *BurnInRunReconciler) advance(
 			return advancePending, advanceEffect{dirty: cordoned}, createErr
 		}
 		busy[node] = true
-		return advanceRunning, advanceEffect{dirty: cordoned}, nil
+		return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty}, nil
 	case err != nil:
 		return advancePending, none, err
 	}

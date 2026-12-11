@@ -179,6 +179,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"durationRequestedS":         {UnitSeconds, ThresholdUseEvidence},
 		"warmupS":                    {UnitSeconds, ThresholdUseEvidence},
 		"sampleWindowS":              {UnitSeconds, ThresholdUseEvidence},
+		"loadRampS":                  {UnitSeconds, ThresholdUseEvidence},
+		"loadRampSteps":              {UnitNone, ThresholdUseEvidence},
 		"sustainedClockPct":          {UnitPercent, ThresholdUseAcceptance},
 		"minSmClockPct":              {UnitPercent, ThresholdUseAcceptance},
 		"maxSmClockPct":              {UnitPercent, ThresholdUseEvidence},

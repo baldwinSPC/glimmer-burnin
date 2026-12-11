@@ -1,0 +1,84 @@
+package v1alpha1
+
+import (
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// BurnInFacilityCeilingSpec bounds how much burn-in load the operator puts on a
+// power domain at once, ACROSS every BurnInRun in the cluster.
+//
+// maxConcurrentNodes is per run, so two runs each within their own cap can
+// still load a rack past what its feed was provisioned for. A ceiling is
+// consulted before any runner pod is created, by every run: a launch that would
+// take a domain past it WAITS — the run stays Running, holds nothing new, and
+// says why in its FacilityCeiling condition — rather than exceeding it.
+//
+// A node counts as loaded while any BurnInRun has a live runner pod on it or
+// still owes it a result (the gap between two segments of a soak is a pause,
+// not capacity another run may take). The count is conservative: a node is
+// loaded from the moment its pod is created until it terminates, whatever
+// phase of a duty cycle or ramp it is in.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.maxLoadedNodes) || has(self.maxKilowatts)",message="set maxLoadedNodes, maxKilowatts, or both"
+// +kubebuilder:validation:XValidation:rule="!has(self.maxKilowatts) || has(self.nodeKilowatts)",message="maxKilowatts needs nodeKilowatts: the draw assumed for a node with no burnin.glimmer.ai/load-kilowatts annotation"
+type BurnInFacilityCeilingSpec struct {
+	// NodeSelector picks the nodes this ceiling governs by label equality, as
+	// a pod's nodeSelector does. Empty governs every node.
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// TopologyKey is the node label whose value names a power domain — a rack,
+	// a row, a PDU, a zone. The limits apply to each domain separately. Empty
+	// makes every selected node one domain. A selected node without the label
+	// is never admitted: which feed it is on is exactly what the ceiling needs
+	// to know.
+	// +optional
+	TopologyKey string `json:"topologyKey,omitempty"`
+
+	// MaxLoadedNodes is how many nodes of one domain may be under burn-in load
+	// at the same time.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MaxLoadedNodes *int32 `json:"maxLoadedNodes,omitempty"`
+
+	// MaxKilowatts is the most burn-in draw one domain may carry at once: the
+	// sum of each loaded node's kilowatts.
+	// +optional
+	MaxKilowatts *resource.Quantity `json:"maxKilowatts,omitempty"`
+
+	// NodeKilowatts is the draw counted for a loaded node that carries no
+	// burnin.glimmer.ai/load-kilowatts annotation of its own. Required with
+	// maxKilowatts.
+	// +optional
+	NodeKilowatts *resource.Quantity `json:"nodeKilowatts,omitempty"`
+}
+
+// BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
+// power domain. It is optional: with none, runs are bounded only by their own
+// maxConcurrentNodes.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,shortName=bifc,categories=burnin
+// +kubebuilder:printcolumn:name="Topology",type=string,JSONPath=`.spec.topologyKey`
+// +kubebuilder:printcolumn:name="Max Nodes",type=integer,JSONPath=`.spec.maxLoadedNodes`
+// +kubebuilder:printcolumn:name="Max kW",type=string,JSONPath=`.spec.maxKilowatts`
+type BurnInFacilityCeiling struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec BurnInFacilityCeilingSpec `json:"spec,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// BurnInFacilityCeilingList contains a list of BurnInFacilityCeiling.
+type BurnInFacilityCeilingList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BurnInFacilityCeiling `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(&BurnInFacilityCeiling{}, &BurnInFacilityCeilingList{})
+}

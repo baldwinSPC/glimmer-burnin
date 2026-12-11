@@ -54,6 +54,7 @@ rules:
 - apiGroups:
   - burnin.glimmer.ai
   resources:
+  - burninfacilityceilings
   - burninprofiles
   - burninsinks
   - burnintests

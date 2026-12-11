@@ -255,6 +255,11 @@ func (r *BurnInRunReconciler) startGroup(
 	if len(busy)+need > capNodes {
 		return advancePending, none, nil
 	}
+	// #761: start jitter and the facility ceiling, for the whole unit. See
+	// loadshaping.go.
+	if gate, err := r.gateLaunch(ctx, run, t, nodes, attempt, nil); err != nil || gate.wait > 0 {
+		return advancePending, gate.effect(), err
+	}
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {

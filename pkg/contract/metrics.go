@@ -509,6 +509,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"loadRampS": {
+		Name: "loadRampS", Unit: UnitSeconds,
+		Description:  "seconds a soak runner spent bringing each device up to full load in steps (BURNIN_LOAD_RAMP_SECONDS, after any shortening to half the device window), #761. The ramp is inside the window and counted as warm-up: nothing is sampled during it. Omitted when there was no ramp",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"loadRampSteps": {
+		Name: "loadRampSteps", Unit: UnitNone,
+		Description:  "how many equal steps the load ramp took (BURNIN_LOAD_RAMP_STEPS); see loadRampS. Omitted when there was no ramp",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"sampleWindowS": {
 		Name: "sampleWindowS", Unit: UnitSeconds,
 		Description:  "seconds of the run during which measurements were taken (elapsedS minus warmupS); it bounds how much evidence the other metrics rest on rather than saying anything about the hardware",

@@ -979,6 +979,17 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	m.xidAvailable = xidWatch.Available();
 	m.xidUnavailableReason = xidWatch.Why();
 
+	// A load ramp (#761) is implemented by the NVIDIA soak engine only
+	// (runners/gpu-burn/load_ramp.h). Refused rather than ignored: a node told
+	// to ramp that steps to full load at once is the event the request exists
+	// to prevent, and an Error says so where a silent full-load run would not.
+	if (const char *ramp = std::getenv("BURNIN_LOAD_RAMP_SECONDS");
+	    ramp != nullptr && *ramp != '\0' && std::string(ramp) != "0") {
+		m.error = std::string("BURNIN_LOAD_RAMP_SECONDS=") + ramp +
+		          " asks for a load ramp, which this engine does not implement";
+		return m;
+	}
+
 	int visible = 0;
 	const hipError_t countErr = hipGetDeviceCount(&visible);
 	if (countErr != hipSuccess && countErr != hipErrorNoDevice) {
