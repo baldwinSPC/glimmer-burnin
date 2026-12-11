@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -211,10 +214,24 @@ func printResults(rs []compare.Result) {
 // subdirectory). A sanitised directory is refused: its identity is a
 // pseudonym, so "same hardware?" cannot be answered honestly (#548).
 func loadSide(dirs []string) (*compare.Side, error) {
+	envs, _, err := readEnvelopes(dirs)
+	if err != nil {
+		return nil, err
+	}
+	return compare.Collect(envs)
+}
+
+// readEnvelopes does loadSide's reading and also returns a digest of the bytes
+// it read: the SHA-256 of the sorted per-file SHA-256s, so the digest does not
+// depend on directory order or on what the files are called. A calibrated
+// profile records it, which makes "which runs was this measured from?" a
+// question with an answer.
+func readEnvelopes(dirs []string) ([]*contract.Envelope, string, error) {
 	var envs []*contract.Envelope
+	var sums []string
 	for _, d := range dirs {
 		if isSanitized(d) || isSanitized(filepath.Dir(d)) {
-			return nil, fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
+			return nil, "", fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
 		}
 		root := d
 		if fi, err := os.Stat(filepath.Join(d, "envelopes")); err == nil && fi.IsDir() {
@@ -235,11 +252,15 @@ func loadSide(dirs []string) (*compare.Side, error) {
 				return fmt.Errorf("%s is not an envelope: %w", p, err)
 			}
 			envs = append(envs, &env)
+			sum := sha256.Sum256(data)
+			sums = append(sums, hex.EncodeToString(sum[:]))
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return compare.Collect(envs)
+	sort.Strings(sums)
+	h := sha256.Sum256([]byte(strings.Join(sums, "\n")))
+	return envs, "sha256:" + hex.EncodeToString(h[:]), nil
 }

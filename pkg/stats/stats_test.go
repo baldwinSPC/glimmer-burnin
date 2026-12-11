@@ -85,3 +85,16 @@ func TestSplitHalf(t *testing.T) {
 		t.Error("three samples judged")
 	}
 }
+
+func TestMADIgnoresOneWildValue(t *testing.T) {
+	// median 101, deviations 1,0,1,2,91 -> median deviation 1.
+	if got := MAD([]float64{100, 101, 102, 103, 10}); got != 1 {
+		t.Errorf("MAD = %v, want 1", got)
+	}
+	if got := MAD([]float64{5, 5, 5}); got != 0 {
+		t.Errorf("MAD of a constant = %v, want 0", got)
+	}
+	if got := MAD(nil); !math.IsNaN(got) {
+		t.Errorf("MAD(nil) = %v, want NaN", got)
+	}
+}

@@ -1,0 +1,60 @@
+# A small predicted profile for the calibrate golden tests.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: node-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "vendor datasheet, PCIe Gen5 x16"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  thresholds:
+    - metric: hostToDeviceBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+    - metric: deviceToHostBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "60"
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "225"
+      applicability: RequiredIfMeasurable
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "225"
+      applicability: RequiredIfMeasurable
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: node-gpu-burn
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  kind: gpu-burn
+  scope: Node
+  durationSeconds: 600
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: deviceCount
+      comparison: Equal
+      value: "8"
+    - metric: gpuTempC
+      comparison: LessThanOrEqual
+      value: "95"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: node
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "vendor datasheet"
+spec:
+  tests:
+    - testRef: node-memory-bw
+    - testRef: node-gpu-burn
