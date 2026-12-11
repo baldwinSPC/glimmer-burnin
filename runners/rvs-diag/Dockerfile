@@ -235,18 +235,37 @@ FROM ${RUNTIME_BASE}
 
 # Must name the same ROCm release as ROCM_IMAGE and RVS_REF.
 ARG ROCM_VERSION=7.2.4
+# Fingerprint of AMD's repository signing key (AMD MLSE DevOps), checked below
+# against the key actually downloaded.  Changing it is a trust decision.
+ARG ROCM_KEY_FPR=CA8BB4727A47B4D09B4EE8969386B48A1A693C5C
+# The origin pin applies only to ROCm package names, never `Package: *`: a pin
+# of every name at 1000 would let this repository replace ANY base-system
+# package of the same name (libpci3 among the runtime packages here is
+# Ubuntu's).  The ROCm libraries RVS links all fall under these prefixes.
+ARG ROCM_PIN_PACKAGES="rocm-* hip-* hipblas* rocblas* hsa-* comgr rocminfo rocprofiler-* openmp-extras-* amd-smi-lib"
 
 COPY --from=rvsbuild /stage/runtime-packages.txt /tmp/runtime-packages.txt
 RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates wget gnupg; \
-    wget -qO- https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor > /usr/share/keyrings/rocm.gpg; \
+    wget -qO /tmp/rocm.gpg.key https://repo.radeon.com/rocm/rocm.gpg.key; \
+    gpg --dearmor < /tmp/rocm.gpg.key > /usr/share/keyrings/rocm.gpg; \
+    rm -f /tmp/rocm.gpg.key; \
+    # Refuse a key that is not the one recorded here: TLS proves only that the
+    # download came from repo.radeon.com, not that the key is the one AMD signs
+    # with.  Exactly one primary key, and its fingerprint must match.
+    keys="$(gpg --show-keys --with-colons /usr/share/keyrings/rocm.gpg)"; \
+    [ "$(printf '%s\n' "${keys}" | grep -c '^pub:')" = 1 ]; \
+    got="$(printf '%s\n' "${keys}" | awk -F: '/^fpr:/{print $10; exit}')"; \
+    [ "${got}" = "${ROCM_KEY_FPR}" ] || { \
+      echo "refusing to build: repo.radeon.com key is ${got}, expected ${ROCM_KEY_FPR}" >&2; exit 1; }; \
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
       > /etc/apt/sources.list.d/rocm.list; \
     # The origin pin: Ubuntu ships its own builds of some ROCm package names,
     # and the runtime RVS loads must be the one it was compiled against.  See
     # clockprobe-rocm's README for the build this rule was learned from.
-    printf 'Package: *\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' > /etc/apt/preferences.d/rocm; \
+    printf 'Package: %s\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' "${ROCM_PIN_PACKAGES}" \
+      > /etc/apt/preferences.d/rocm; \
     apt-get update; \
     xargs -a /tmp/runtime-packages.txt apt-get install -y --no-install-recommends; \
     apt-get purge -y wget gnupg; apt-get autoremove -y; \
