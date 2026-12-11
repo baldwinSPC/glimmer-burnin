@@ -266,9 +266,13 @@ pkg/attest/          DSSE envelope + in-toto Statement v1 over a sealed
                      handle); standard library only. The predicate is DERIVED
                      from the subject and re-derived on verify. The operator's
                      --envelope-signing-key and `burnin run --sign-key` sign
-                     webhook bodies into the Burnin-Attestation header (a
-                     process-wide signer in internal/sink, never a sink
-                     field). NO Kubernetes dependency (hack/invariants).
+                     webhook bodies into the Burnin-Attestation header and
+                     ConfigMap-sink entries into binaryData[<id>.dsse.json]
+                     (a process-wide signer in internal/sink, never a CR
+                     field). The predicate names the runner images executed
+                     (pod status imageID / the CLI's resolved reference).
+                     Keyless is out: sigstore-go pulls MPL-2.0 modules.
+                     NO Kubernetes dependency (hack/invariants).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):

@@ -233,6 +233,7 @@ until anybody aggregates, replays or archives envelopes.
 | `artifacts` | Non-metric evidence, **by reference**. The payload is not in the envelope. |
 | `variantAxes` | The matrix labels this cell came from — `{"precision": "fp4"}`. Group a sweep by these rather than by splitting test names on a hyphen, which works until a variant is called `fp8-dense` and then works wrongly and silently. |
 | `segments` | Present **only for a segmented soak**, absent for an ordinary execution. See below. |
+| `runnerImages` | The runner images this test **executed**, sorted, across every attempt and pod (both ends of a Pair, every rank of a Group). In-cluster, the kubelet's `imageID` (normally `repo@sha256:…`, the digest that ran); from `burnin run`, the reference handed to the container runtime. Absent when no container started — read that as "unknown", never as "the default image". A signed verdict's predicate names these. |
 
 ### Synthetic results — a run that never got as far as hardware
 
@@ -487,6 +488,29 @@ Up to 2048 bytes of your response body are quoted back in the operator's error
 message and onto the sink's `status.lastError`, so a useful error string is
 worth returning.
 
+**Signatures.** With the operator started with `--envelope-signing-key` (Helm:
+`envelopeSigning.secretName`), every POST also carries `Burnin-Attestation`,
+a base64 DSSE attestation over the exact body; see
+[bare-metal.md](bare-metal.md) for how to check it. For a receiver that cannot
+verify DSSE, set `hmacSecretRef` to a Secret key holding a shared key of at
+least 32 bytes:
+
+```yaml
+  webhook:
+    url: https://results.example.com/api/v1/burnin
+    hmacSecretRef:
+      name: burnin-webhook-hmac
+      key: key
+```
+
+Every POST then carries `Burnin-Signature-256: sha256=<hex HMAC-SHA256 of the
+body>`, with the key's bytes used exactly as stored (a trailing newline is part
+of the key). Compare it in constant time over the raw body before parsing. It
+proves the sender holds a key you also hold: it authenticates the channel, not
+the verdict's origin, which only the attestation does. A missing Secret or a
+key shorter than 32 bytes is a permanent error; the sink never falls back to
+sending without the header.
+
 `insecureSkipVerify: true` disables TLS verification and exists for development.
 It is a field on the CRD rather than a hidden flag so that using it is visible
 in the object anybody can read.
@@ -509,6 +533,21 @@ spec:
 Each envelope is stored as one entry keyed by its `deliveryId`, in the sink's
 namespace. That makes it idempotent by construction — a redelivery overwrites
 the same key rather than appending a duplicate.
+
+With the operator started with `--envelope-signing-key`, each entry is signed:
+`binaryData["<deliveryId>.dsse.json"]` holds the same DSSE attestation a
+webhook delivery carries, as JSON. It is in `binaryData` so that `data` still
+holds nothing but envelopes. To check a sink:
+
+```sh
+kubectl get configmap burnin-results -o json > cm.json
+burnin verify --key PUB.pem --configmap cm.json [--entry DELIVERY_ID]
+```
+
+An unsigned entry, an entry changed since it was signed, a signed verdict that
+disagrees with its entry, an attestation whose entry has been deleted, and an
+empty ConfigMap each fail (exit 1). An entry is never stored unsigned while a
+signing key is configured: a signing failure is retried.
 
 The limit is the one to plan for. etcd caps an object at about 1 MiB, and this
 sink refuses **permanently** once the ConfigMap would exceed ~900 KiB, with an

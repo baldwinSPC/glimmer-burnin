@@ -34,7 +34,8 @@ writes `DIR/ATTESTATION.dsse.json`: a [DSSE][dsse] envelope holding an
 (and so, transitively, of every file the run wrote) and whose predicate
 (`https://github.com/baldwinSPC/glimmer-burnin/attestation/burnin/v1`) carries
 the run, the reason and phase of its terminal envelope, the baseline flag, the
-nodes, the hardware fingerprint and the producer. `burnin attest verify --key
+nodes, the hardware fingerprint, the producer and the runner images that
+executed (`runnerImages`). `burnin attest verify --key
 PUB.pem DIR` checks the signature, re-runs `burnin verify`, compares the
 digest, and re-derives the predicate from the directory, refusing one that
 disagrees. A single envelope file is signed the same way, over its exact
@@ -60,9 +61,28 @@ ignores the header sees no difference. To check one, save the body as
 verify --key PUB.pem FILE`. A signing failure (a KMS briefly unreachable) is
 retried; a delivery is never sent unsigned by a signer that is configured.
 A key held in a KMS or HSM plugs in through `pkg/attest`'s `Signer`
-interface, which adapts any `crypto.Signer`. Keyless (Sigstore) signing,
-signed ConfigMap-sink entries and runner image digests in the predicate are
-not here yet (#703).
+interface, which adapts any `crypto.Signer`.
+
+**Runner images in the predicate.** `runnerImages` names the code that
+measured. From `burnin run` it is the image reference the CLI handed to the
+container runtime, which is a digest only where that reference was pinned by
+one (the default images are pinned by tag). In-cluster it is the kubelet's
+`imageID` for each runner container, which is the digest that ran. A result
+that ran no container names none.
+
+**Receivers that cannot verify DSSE.** `--sink-hmac-key-file FILE` (32 or more
+bytes, used byte for byte) adds `Burnin-Signature-256: sha256=<hex>`, the
+HMAC-SHA256 of the exact body. It proves the sender holds a key the receiver
+also holds, so it authenticates the channel, not the verdict's origin; the
+attestation is the origin proof.
+
+**Keyless (Sigstore) signing is not implemented.** The only Go client that
+builds on this toolchain, `sigstore-go`, pulls in `hashicorp/go-retryablehttp`
+and `go-cleanhttp`, which are MPL-2.0 and not on `hack/licenses-allowed.txt`.
+A standard-library client would also have to verify Fulcio certificate chains
+against a TUF-distributed trust root and Rekor inclusion proofs before a
+short-lived certificate means anything, which is a project of its own. Use a
+key, or a KMS key through `Signer`, in the meantime.
 
 [dsse]: https://github.com/secure-systems-lab/dsse
 [intoto]: https://github.com/in-toto/attestation

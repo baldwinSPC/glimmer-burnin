@@ -60,6 +60,11 @@ FLAGS
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
+  --sink-hmac-key-file
+                    file holding a shared key of 32+ bytes, used byte for byte:
+                    each --sink-url delivery then carries Burnin-Signature-256:
+                    sha256=<hex HMAC-SHA256 of the body>, for a receiver that
+                    cannot verify the DSSE attestation
   --sign-key        PKCS#8 PEM private key (Ed25519 or ECDSA P-256). Signs the
                     sealed --results-dir into ATTESTATION.dsse.json and every
                     --sink-url delivery into its Burnin-Attestation header
@@ -182,6 +187,7 @@ func runRun(args []string) error {
 	fs.StringVar(&f.group.root, "root", "", "rank 0's address, which every other rank dials")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the envelope here when the run finishes")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
+	fs.StringVar(&f.sink.hmacKeyFile, "sink-hmac-key-file", "", "file holding a shared key (32+ bytes) for the Burnin-Signature-256 header")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
 	fs.StringVar(&f.signKey, "sign-key", "", "private key that signs the results and deliveries")

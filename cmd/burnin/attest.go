@@ -9,7 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
@@ -43,8 +46,8 @@ USAGE
   exact bytes; the attestation goes to FILE.dsse.json.
 
   The signed predicate (` + attest.PredicateType + `)
-  states the run, reason, phase, baseline flag, nodes, fingerprint and producer
-  taken from the terminal envelope. verify re-derives it from TARGET and refuses
+  states the run, reason, phase, baseline flag, nodes, fingerprint, producer
+  and executed runner images taken from the terminal envelope. verify re-derives it from TARGET and refuses
   a predicate that disagrees.
 
   Keys are Ed25519 or ECDSA P-256 PEM: PKCS#8 private, PKIX public. keygen
@@ -387,4 +390,138 @@ func writeAttestation(dst string, env attest.Envelope) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), dst)
+}
+
+// verifyEnvelopeAttestation checks that attBytes is a signature by pub over
+// exactly body, an envelope, and that its signed verdict is the one body
+// holds. It is the bytes-in-hand form of verifyAttestation's envelope-file
+// case, for an envelope that is not a file: a ConfigMap sink's entry.
+func verifyEnvelopeAttestation(body, attBytes []byte, pub attest.Verifier) (attest.Statement, []string) {
+	var env attest.Envelope
+	if err := json.Unmarshal(attBytes, &env); err != nil {
+		return attest.Statement{}, []string{fmt.Sprintf("attestation is not a DSSE envelope: %v", err)}
+	}
+	st, err := attest.VerifyWith(env, pub)
+	if err != nil {
+		return attest.Statement{}, []string{"signature: " + err.Error()}
+	}
+	if st.Predicate.Kind != attest.KindEnvelope {
+		return st, []string{fmt.Sprintf("the attestation is about a %s, not an envelope", st.Predicate.Kind)}
+	}
+	if got := attest.SHA256(body); got != st.Digest() {
+		return st, []string{fmt.Sprintf("the envelope has changed since it was signed (sha256 %s, signed %s)", got, st.Digest())}
+	}
+	parsed, err := parseEnvelope(body)
+	if err != nil {
+		return st, []string{"cannot re-derive the predicate: " + err.Error()}
+	}
+	a, _ := json.Marshal(st.Predicate)
+	b, _ := json.Marshal(attest.Predicate{Kind: attest.KindEnvelope, Verdict: attest.VerdictOf(parsed)})
+	if !bytes.Equal(a, b) {
+		return st, []string{"the signed predicate does not match what the envelope holds"}
+	}
+	return st, nil
+}
+
+// exportedConfigMap is the part of 'kubectl get configmap -o json' this reads.
+// encoding/json decodes binaryData's base64 into bytes, as the apiserver
+// encodes it.
+type exportedConfigMap struct {
+	Kind       string            `json:"kind"`
+	Data       map[string]string `json:"data"`
+	BinaryData map[string][]byte `json:"binaryData"`
+}
+
+// verifyConfigMapFile is 'burnin verify --configmap': every envelope a
+// ConfigMap sink holds (or only entry) must be signed by keyPath's key.
+func verifyConfigMapFile(cmPath, keyPath, entry string) error {
+	pub, err := loadVerifier(keyPath)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	raw, err := os.ReadFile(cmPath)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	var cm exportedConfigMap
+	if err := json.Unmarshal(raw, &cm); err != nil {
+		return exitWith(exitError, fmt.Errorf("%s is not a ConfigMap in JSON ('kubectl get configmap NAME -o json'): %w", cmPath, err))
+	}
+	if cm.Kind != "ConfigMap" {
+		return exitWith(exitError, fmt.Errorf("%s is a %q, not a ConfigMap", cmPath, cm.Kind))
+	}
+
+	results := verifyConfigMap(cm, pub, entry)
+	failed := 0
+	for _, r := range results {
+		if len(r.problems) == 0 {
+			fmt.Printf("OK %s is signed by key %s and unchanged\n", r.key, pub.KeyID())
+			printSignedVerdict(r.st)
+			continue
+		}
+		failed++
+		for _, p := range r.problems {
+			fmt.Printf("FAIL %s: %s\n", r.key, p)
+		}
+	}
+	if failed > 0 {
+		return exitWith(exitFail, fmt.Errorf("%s: %d of %d entr(ies) failed", cmPath, failed, len(results)))
+	}
+	return nil
+}
+
+type entryResult struct {
+	key      string
+	st       attest.Statement
+	problems []string
+}
+
+// verifyConfigMap checks each envelope entry against its attestation, and —
+// when checking the whole ConfigMap — reports an attestation whose envelope is
+// gone, because deleting an inconvenient verdict is also tampering.
+func verifyConfigMap(cm exportedConfigMap, pub attest.Verifier, entry string) []entryResult {
+	var keys []string
+	if entry != "" {
+		keys = []string{entry}
+	} else {
+		for k := range cm.Data {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+	}
+	var out []entryResult
+	for _, k := range keys {
+		body, ok := cm.Data[k]
+		if !ok {
+			out = append(out, entryResult{key: k, problems: []string{"no such entry in data"}})
+			continue
+		}
+		att, ok := cm.BinaryData[k+sink.ConfigMapAttestationSuffix]
+		if !ok {
+			out = append(out, entryResult{key: k, problems: []string{"not signed: binaryData has no " + k + sink.ConfigMapAttestationSuffix}})
+			continue
+		}
+		st, problems := verifyEnvelopeAttestation([]byte(body), att, pub)
+		out = append(out, entryResult{key: k, st: st, problems: problems})
+	}
+	if entry == "" {
+		var orphans []string
+		for k := range cm.BinaryData {
+			id, ok := strings.CutSuffix(k, sink.ConfigMapAttestationSuffix)
+			if !ok {
+				continue
+			}
+			if _, present := cm.Data[id]; !present {
+				orphans = append(orphans, id)
+			}
+		}
+		sort.Strings(orphans)
+		for _, id := range orphans {
+			out = append(out, entryResult{key: id, problems: []string{"an attestation is present but its envelope is gone"}})
+		}
+		if len(out) == 0 {
+			out = append(out, entryResult{key: "(configmap)", problems: []string{"holds no envelopes, so nothing was verified"}})
+		}
+	}
+	return out
 }

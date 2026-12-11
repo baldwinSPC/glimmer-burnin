@@ -203,10 +203,11 @@ func checkOrdinaryPath(dir, rel string) string {
 	return ""
 }
 
-const verifyUsage = `burnin verify — check a sealed results directory
+const verifyUsage = `burnin verify — check a sealed results directory or a ConfigMap sink
 
 USAGE
   burnin verify [--key PUB.pem [--attestation FILE]] DIR
+  burnin verify --key PUB.pem --configmap CM.json [--entry DELIVERY_ID]
 
   Checks that DIR holds exactly the files the run wrote, unchanged: every file
   in SHA256SUMS re-hashed, nothing reached through a symlink, and no file
@@ -218,10 +219,19 @@ USAGE
   SHA256SUMS, and its signed verdict must be the one DIR holds. A missing
   attestation is a failure, never a pass. Same check as 'burnin attest verify'.
 
+  --configmap checks a ConfigMap sink exported with
+  'kubectl get configmap NAME -o json > CM.json'. Every envelope in data (or
+  only --entry) must be signed by --key: its attestation is binaryData
+  "<deliveryId>.dsse.json", written by an operator started with
+  --envelope-signing-key. An unsigned entry, a changed entry, a signed verdict
+  that disagrees with the entry, and an attestation whose entry is gone are
+  each a failure. An empty ConfigMap is a failure too: nothing was verified.
+
 EXIT
-  0  sealed and intact (and, with --key, signed by that key)
+  0  sealed and intact (and, with --key, signed by that key); or every
+     ConfigMap entry checked is signed by that key and unchanged
   1  not sealed, changed since it was sealed, or not signed by --key
-  3  could not read the directory
+  3  could not read the directory or file, or bad usage
 `
 
 func runVerify(args []string) error {
@@ -230,11 +240,26 @@ func runVerify(args []string) error {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, verifyUsage) }
 	keyPath := fs.String("key", "", "public key the results must be signed with (PKIX PEM)")
 	attPath := fs.String("attestation", "", "the attestation (default DIR/"+attestFile+")")
+	cmPath := fs.String("configmap", "", "a ConfigMap sink as 'kubectl get configmap -o json' writes it")
+	entry := fs.String("entry", "", "with --configmap: check only this deliveryId")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return exitWith(exitError, err)
+	}
+	if *cmPath != "" {
+		switch {
+		case *keyPath == "":
+			return exitWith(exitError, fmt.Errorf("--configmap needs --key: a ConfigMap has no seal, only signatures"))
+		case *attPath != "" || fs.NArg() != 0:
+			fs.Usage()
+			return exitWith(exitError, fmt.Errorf("--configmap takes no DIR and no --attestation"))
+		}
+		return verifyConfigMapFile(*cmPath, *keyPath, *entry)
+	}
+	if *entry != "" {
+		return exitWith(exitError, fmt.Errorf("--entry needs --configmap"))
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()

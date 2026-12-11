@@ -41,7 +41,7 @@ please do not add one.
 | `image.tag` | `""` | empty means the chart's `appVersion`, so "which chart" and "which operator" stay one question |
 | `resources.limits` | memory only | no CPU limit: the manager is bursty at run start, and CFS throttling there delays cordons and pod creation on hardware the run is already holding |
 | `metrics.serviceMonitor.enabled` | `false` | needs the Prometheus Operator's CRD, so the chart installs without it |
-| `envelopeSigning.secretName` | `""` | a Secret holding a PKCS#8 PEM key under `envelopeSigning.key` (default `key.pem`); when set, every webhook delivery is signed into a `Burnin-Attestation` header. An unreadable key stops the manager from starting rather than delivering unsigned |
+| `envelopeSigning.secretName` | `""` | a Secret holding a PKCS#8 PEM key under `envelopeSigning.key` (default `key.pem`); when set, every webhook delivery is signed into a `Burnin-Attestation` header and every ConfigMap-sink entry into `binaryData["<deliveryId>.dsse.json"]`. An unreadable key stops the manager from starting rather than delivering unsigned |
 
 ## CRDs and upgrades
 

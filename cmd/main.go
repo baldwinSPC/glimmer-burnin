@@ -40,7 +40,8 @@ var (
 var envelopeSigningKey = flag.String("envelope-signing-key", "",
 	"PKCS#8 PEM private key (Ed25519 or ECDSA P-256), typically a mounted Secret. When set, every "+
 		"Webhook delivery carries a DSSE/in-toto attestation of its exact body in the "+
-		sink.AttestationHeader+" header, and a key that cannot be read stops the operator from starting.")
+		sink.AttestationHeader+" header, every ConfigMap-sink entry carries one in binaryData[<id>"+
+		sink.ConfigMapAttestationSuffix+"], and a key that cannot be read stops the operator from starting.")
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
