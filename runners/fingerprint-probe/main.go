@@ -83,6 +83,7 @@ func run() int {
 
 	res := scan(sysfs)
 	report(res)
+	reportModes(sysfs, res.Devices)
 	reportHost(scanHost(sysfs))
 	reportPlatform(sysfs, res.Devices)
 	reportLinks(sysfs)

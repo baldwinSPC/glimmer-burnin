@@ -46,6 +46,47 @@ type BurnInProfileSpec struct {
 	// that does not parse, refuses the run as a config Error.
 	// +optional
 	ManifestRef *ManifestRef `json:"manifestRef,omitempty"`
+
+	// AcceleratorModes declares the accelerator modes this profile certifies
+	// in. MIG, vGPU, confidential computing and AMD compute/memory partitions
+	// change what every runner measures without changing the part, so a node
+	// recorded in a mode not accepted here is REFUSED at start — the run is an
+	// Error naming the node and mode, never a pass and never a skip.
+	//
+	// Unset, or an unset field, accepts only the whole-device mode: MIG
+	// disabled, CC off, no virtualisation or pass-through, SPX, NPS1. The
+	// policy also reaches every host-health test as BURNIN_ACCELERATOR_MODES,
+	// so the runner judges against the same declaration.
+	// +optional
+	AcceleratorModes *AcceleratorModePolicy `json:"acceleratorModes,omitempty"`
+}
+
+// AcceleratorModePolicy lists, per mode dimension, the values a profile
+// accepts. An empty list keeps that dimension's whole-device default; "any"
+// accepts every value. The vocabulary is pkg/contract's
+// AcceleratorModeDimensions.
+type AcceleratorModePolicy struct {
+	// MIG: enabled, disabled. A part with no MIG is judged as disabled.
+	// +optional
+	// +kubebuilder:validation:items:Enum=enabled;disabled;any
+	MIG []string `json:"mig,omitempty"`
+	// CC is NVIDIA confidential computing: on, off, devtools.
+	// +optional
+	// +kubebuilder:validation:items:Enum=on;off;devtools;any
+	CC []string `json:"cc,omitempty"`
+	// Virtualization: none, passthrough, vgpu, hostvgpu, hostvsga.
+	// +optional
+	// +kubebuilder:validation:items:Enum=none;passthrough;vgpu;hostvgpu;hostvsga;any
+	Virtualization []string `json:"virtualization,omitempty"`
+	// ComputePartition is the AMD compute partition: spx, dpx, tpx, qpx, cpx.
+	// +optional
+	// +kubebuilder:validation:items:Enum=spx;dpx;tpx;qpx;cpx;any
+	ComputePartition []string `json:"computePartition,omitempty"`
+	// MemoryPartition is the AMD memory partition (NPS): nps1, nps2, nps3,
+	// nps4, nps6, nps8.
+	// +optional
+	// +kubebuilder:validation:items:Enum=nps1;nps2;nps3;nps4;nps6;nps8;any
+	MemoryPartition []string `json:"memoryPartition,omitempty"`
 }
 
 // ManifestRef locates a manifest in a ConfigMap.

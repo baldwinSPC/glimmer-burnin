@@ -97,8 +97,18 @@ var vendorResources = map[corev1.ResourceName]GPUAccess{
 // there — the runner's own allow-set (device_fold.h, nvidiaResources) counts
 // these as instances, and runners/devicefold_test.go holds the two tables to
 // each other — so they are recognised by prefix rather than listed.
+//
+// AMD's device plugin names partitioned parts by partition style under
+// -resource_naming_strategy=mixed (amd.com/cpx_nps4) and by product under
+// =product (amd.com/gpu-mi300x-cpx-nps4); each is a count of devices.
 var vendorResourcePrefixes = map[string]GPUAccess{
 	"nvidia.com/mig-": GPUNvidia,
+	"amd.com/gpu-":    GPUAMD,
+	"amd.com/spx_":    GPUAMD,
+	"amd.com/dpx_":    GPUAMD,
+	"amd.com/tpx_":    GPUAMD,
+	"amd.com/qpx_":    GPUAMD,
+	"amd.com/cpx_":    GPUAMD,
 }
 
 // accessFor maps one resource name to the accelerator access it implies, or

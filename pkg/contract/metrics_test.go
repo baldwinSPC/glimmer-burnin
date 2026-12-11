@@ -444,6 +444,19 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"hostHealthVersion": {UnitNone, ThresholdUseEvidence},
 		"hostHealthStage":   {UnitNone, ThresholdUseEvidence},
 		"hostHealthPanic":   {UnitNone, ThresholdUseEvidence},
+		// Accelerator modes: host-health judges them against
+		// BURNIN_ACCELERATOR_MODES, fingerprint-probe records the sysfs half.
+		// Labels and evidence counts, never gates.
+		"ccMode":                       {UnitNone, ThresholdUseEvidence},
+		"virtualizationMode":           {UnitNone, ThresholdUseEvidence},
+		"computePartition":             {UnitNone, ThresholdUseEvidence},
+		"memoryPartition":              {UnitNone, ThresholdUseEvidence},
+		"acceleratorModesUndeclared":   {UnitNone, ThresholdUseEvidence},
+		"acceleratorComputePartitions": {UnitNone, ThresholdUseEvidence},
+		"acceleratorMemoryPartitions":  {UnitNone, ThresholdUseEvidence},
+		"acceleratorVirtualFunctions":  {UnitNone, ThresholdUseEvidence},
+		"acceleratorSriovVfsEnabled":   {UnitNone, ThresholdUseEvidence},
+		"deviceParts":                  {UnitNone, ThresholdUseEvidence},
 	}
 	// Firmware inventory and manifest conformance (fingerprint-probe,
 	// pkg/verdict.ApplyManifest). Assigned rather than listed above: the

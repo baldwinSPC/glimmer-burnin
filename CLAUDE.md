@@ -698,6 +698,22 @@ disagree about the same hardware. One brain, two dispatchers.
   `make test`); `runners/devicefold_test.go` holds every runner to
   CONVERTED / EXEMPT-with-reason / PENDING-with-step, so a new accelerator
   runner cannot regress to device 0 silently.
+- **An accelerator mode the profile did not declare is refused, never passed
+  and never skipped.** MIG, vGPU, confidential computing and AMD compute/NPS
+  partitions change what a runner measures without changing the part.
+  The profile declares what it accepts in `spec.acceleratorModes` (default:
+  only the whole-device mode). A run whose profile touches an accelerator
+  refuses at START, before any cordon, every target whose
+  `NodeFingerprint.status.acceleratorModes` is undeclared (`plan.go`,
+  `admitAcceleratorModes`) — `Error`, not `Fail`: the mode is configuration and
+  `Fail` is never retried. The same policy reaches host-health as
+  `BURNIN_ACCELERATOR_MODES`, which refuses live. A mode that could not be READ
+  — a target with none recorded — is NOT refused, and the run's
+  `AcceleratorModesVerified` condition says so. The modes are NOT in the
+  fingerprint digest; adding them is a digest-scheme decision. The mode
+  metrics are Evidence labels: a mode is declared in the profile, never in a
+  threshold.
+  Per-kind behaviour and what is still open: `docs/dev/accelerator-modes.md`.
 - **A runner pod is never safely evictable, and that is not a knob.** Every
   runner pod carries `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`
   unconditionally, at every scope. It is holding a node this operator CORDONED
