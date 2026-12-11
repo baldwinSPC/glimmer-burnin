@@ -210,6 +210,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
+| [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
 | [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled |
 | [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed in every release, newest first |
