@@ -3,6 +3,7 @@ package runnerimages
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -52,6 +53,19 @@ func TestEveryDefaultIsPinnedAndNamedByConvention(t *testing.T) {
 		want := "ghcr.io/baldwinspc/glimmer-burnin-" + string(kind) + ":"
 		if !strings.HasPrefix(img, want) {
 			t.Errorf("%s: %q does not follow the publish workflow's naming (%s<version>)", kind, img, want)
+		}
+	}
+}
+
+// TestEveryDefaultIsPinnedByDigest — a tag is a pointer its registry can move,
+// and a default image decides node acceptance. The digest is what makes
+// "these pins are what you get" true. Tag and digest are the same version, so
+// this is not a repin.
+func TestEveryDefaultIsPinnedByDigest(t *testing.T) {
+	digest := regexp.MustCompile(`:v[0-9][^:@]*@sha256:[0-9a-f]{64}$`)
+	for kind, img := range All() {
+		if !digest.MatchString(img) {
+			t.Errorf("%s: %q must be image:tag@sha256:<digest>", kind, img)
 		}
 	}
 }

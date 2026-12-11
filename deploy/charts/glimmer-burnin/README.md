@@ -39,6 +39,7 @@ please do not add one.
 | `leaderElection` | `true` | turning it off with one replica makes every upgrade a window where two managers reconcile the same run |
 | `tolerations` | control-plane + unschedulable | the operator cordons nodes; on a small cluster the manager may be scheduled on one, and without the unschedulable toleration it becomes unschedulable exactly when it is needed |
 | `image.tag` | `""` | empty means the chart's `appVersion`, so "which chart" and "which operator" stay one question |
+| `image.digest` | `""` | optional `sha256:<64 hex>`; when set the image renders as `repository:tag@digest` so the pull is content-pinned |
 | `resources.limits` | memory only | no CPU limit: the manager is bursty at run start, and CFS throttling there delays cordons and pod creation on hardware the run is already holding |
 | `metrics.serviceMonitor.enabled` | `false` | needs the Prometheus Operator's CRD, so the chart installs without it |
 

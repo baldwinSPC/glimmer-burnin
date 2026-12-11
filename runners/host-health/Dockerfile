@@ -15,7 +15,7 @@
 #                           carries are unmodified upstream and are not linked
 #                           into our binary.  See README "Licensing".
 
-ARG GO_IMAGE=golang:1.26
+ARG GO_IMAGE=golang:1.26@sha256:98dc4a39d88634c37cc1565446b1d092147901a8bfee448ebb7c8b361c0216a1
 # cc-debian13 rather than static-debian13 for ONE reason: the nvidia-smi the
 # toolkit injects is a DYNAMICALLY linked binary and needs a loader and a libc
 # from the container's own rootfs — the toolkit supplies the driver libraries,
@@ -23,7 +23,7 @@ ARG GO_IMAGE=golang:1.26
 # nvml_status=absent on a perfectly healthy GPU node.  A deployment that does
 # not want the NVML probe at all can build with
 # BASE_IMAGE=gcr.io/distroless/static-debian13 and carry no glibc.
-ARG BASE_IMAGE=gcr.io/distroless/cc-debian13
+ARG BASE_IMAGE=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 # ── build ─────────────────────────────────────────────────────────────────────
 # BUILDPLATFORM + GOOS/GOARCH: this is a pure-Go binary, so cross-compiling is

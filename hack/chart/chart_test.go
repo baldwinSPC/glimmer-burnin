@@ -128,6 +128,24 @@ func TestTheChartAndTheManifestsAgreeOnTheImage(t *testing.T) {
 	}
 }
 
+// image.digest exists, defaults to empty (so the default render is unchanged),
+// and the image helper appends it as @digest only when set. helm is not
+// required to run this: the template is read as text.
+func TestTheChartCanPinTheOperatorImageByDigest(t *testing.T) {
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	if got := field(t, values, "  digest:"); got != `""` {
+		t.Errorf("image.digest defaults to %s; it must default to \"\" so the default image reference is unchanged", got)
+	}
+	helper := read(t, "deploy/charts/glimmer-burnin/templates/_helpers.tpl")
+	if !strings.Contains(helper, "if .Values.image.digest") || !strings.Contains(helper, `printf "%s@%s"`) {
+		t.Error("templates/_helpers.tpl does not render repository:tag@digest when image.digest is set")
+	}
+	readme := read(t, "deploy/charts/glimmer-burnin/README.md")
+	if !strings.Contains(readme, "`image.digest`") {
+		t.Error("the chart README does not document image.digest")
+	}
+}
+
 // field returns the value of the first line of doc starting with key.
 func field(t *testing.T, doc, key string) string {
 	t.Helper()

@@ -49,11 +49,11 @@
 # fleet from its fabric test.  A fabric runner must not be able to fail that way,
 # so the packages that own those paths install themselves.
 
-ARG BUILD_IMAGE=debian:trixie-slim
-ARG GO_IMAGE=golang:1.26-trixie
+ARG BUILD_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG GO_IMAGE=golang:1.26-trixie@sha256:6528405cc3bc8f204383389e66fe5f3c4e436d1a1a02f154a8ea2d133fe34163
 # The runtime base is the SAME Debian release as the build stage, so the glibc
 # perftest was linked against is the glibc it runs on.
-ARG RUNTIME_IMAGE=debian:trixie-slim
+ARG RUNTIME_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # ── perftest: built from source, never vendored ───────────────────────────────
 FROM ${BUILD_IMAGE} AS perftest-build

@@ -48,7 +48,7 @@
 # PATH, refuses to guess, and reports Error (unjudged) rather than a verdict when
 # it is absent. See README.md for the three supported ways to provide it.
 
-ARG GO_IMAGE=golang:1.26
+ARG GO_IMAGE=golang:1.26@sha256:98dc4a39d88634c37cc1565446b1d092147901a8bfee448ebb7c8b361c0216a1
 
 # The base of the shipped image. Declared here, in the global scope, because an
 # ARG a FROM expands must be declared before the first FROM — one declared after
@@ -66,7 +66,7 @@ ARG GO_IMAGE=golang:1.26
 # Release builds of the default should pin this by digest — a floating base tag
 # changes the contents of an immutable runner tag, which is the audit-trail hole
 # the publish-runner rules exist to close.
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 # ── stage 1: the wrapper, and the field-id assertion ──────────────────────────
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gobuild
