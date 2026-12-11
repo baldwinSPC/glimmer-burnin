@@ -42,6 +42,22 @@ const nfdDomain = "feature.node.kubernetes.io"
 // than interpreted.
 func pciIDsFromLabels(labels map[string]string) []hwcatalog.Key {
 	var out []hwcatalog.Key
+	for _, d := range pciDevicesFromLabels(labels) {
+		out = append(out, d.key)
+	}
+	return out
+}
+
+// pciDevice is one NFD PCI label: the device's class and its vendor:device.
+type pciDevice struct {
+	class uint16
+	key   hwcatalog.Key
+}
+
+// pciDevicesFromLabels is pciIDsFromLabels keeping the PCI class, which says
+// whether a device is an accelerator at all.
+func pciDevicesFromLabels(labels map[string]string) []pciDevice {
+	var out []pciDevice
 	for k, v := range labels {
 		domain, name := splitLabelKey(k)
 		if domain != nfdDomain || v != "true" {
@@ -70,7 +86,7 @@ func pciIDsFromLabels(labels map[string]string) []hwcatalog.Key {
 			ids[i] = uint16(n)
 		}
 		if valid {
-			out = append(out, hwcatalog.Key{Vendor: ids[1], Device: ids[2]})
+			out = append(out, pciDevice{class: ids[0], key: hwcatalog.Key{Vendor: ids[1], Device: ids[2]}})
 		}
 	}
 	return out
@@ -123,3 +139,75 @@ func applyCatalog(gpus []burninv1alpha1.GPUInfo, labels map[string]string) []bur
 	}
 	return gpus
 }
+
+// ─── Vendor: what the devices report outranks a label's domain ───────────────
+//
+// A GPU group's vendor otherwise comes from the DNS domain of the labels (or
+// extended resource) that described it, and whoever writes a node label picks
+// that domain. The vendor selects the runner image. NFD's PCI labels are read
+// by nfd-worker from the devices' own sysfs vendor IDs — a probe, not a
+// publisher's claim — so where they are present they decide the vendor:
+//
+//   - a group whose label vendor has NO accelerator-class PCI device on the
+//     node is not that vendor's hardware, and becomes "unknown";
+//   - a group with no vendor (described only by NFD or this project's own
+//     labels), or "unknown", takes the vendor the PCI IDs name — but only when
+//     they name exactly one, because otherwise which group is whose cannot be
+//     told.
+//
+// With no accelerator-class PCI labels nothing changes: the label-derived
+// vendor stands, as before.
+
+// acceleratorPCIClasses are the PCI class codes (base class + subclass) of
+// devices this operator tests: VGA and 3D display controllers, and processing
+// accelerators. A NIC or a storage controller from the same vendor ID (Intel
+// makes both) must not make the node look like it has that vendor's GPU.
+var acceleratorPCIClasses = map[uint16]bool{
+	0x0300: true, // display controller, VGA
+	0x0302: true, // display controller, 3D
+	0x0380: true, // display controller, other
+	0x1200: true, // processing accelerator
+}
+
+// pciAcceleratorVendors is the set of vendor names of the node's
+// accelerator-class PCI devices, as NFD reported them.
+func pciAcceleratorVendors(labels map[string]string) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range pciDevicesFromLabels(labels) {
+		if !acceleratorPCIClasses[d.class] {
+			continue
+		}
+		if name := hwcatalog.VendorName(d.key.Vendor); name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// applyPCIVendors corrects each GPU's vendor from the node's PCI IDs.
+func applyPCIVendors(gpus []burninv1alpha1.GPUInfo, labels map[string]string) []burninv1alpha1.GPUInfo {
+	present := pciAcceleratorVendors(labels)
+	if len(present) == 0 {
+		return gpus
+	}
+	only := ""
+	if len(present) == 1 {
+		for v := range present {
+			only = v
+		}
+	}
+	for i := range gpus {
+		switch {
+		case present[gpus[i].Vendor]:
+		case (gpus[i].Vendor == "" || gpus[i].Vendor == unknownVendor) && only != "":
+			gpus[i].Vendor = only
+		default:
+			gpus[i].Vendor = unknownVendor
+		}
+	}
+	return gpus
+}
+
+// unknownVendor is the vendor of an accelerator no device-reported fact
+// attributes. vendorOf treats it as no vendor at all.
+const unknownVendor = "unknown"

@@ -7,6 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog"
 )
 
@@ -118,5 +119,65 @@ func TestPCIIDsFromLabels_OnlyUnambiguousNFDLayouts(t *testing.T) {
 		case tc.want != nil && (len(got) != 1 || got[0] != *tc.want):
 			t.Errorf("%s=%s: read %v, want %v", tc.key, tc.value, got, *tc.want)
 		}
+	}
+}
+
+// A label writer chooses a label's domain, and the vendor selects the runner
+// image. Where NFD reports the devices' own PCI vendor IDs, a group claiming a
+// vendor the node has no accelerator from is not that vendor's hardware.
+func TestNodeFingerprint_PCIVendorOutranksALabelDomain(t *testing.T) {
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{
+		"amd.com/gpu.product": "AMD Instinct MI300X",
+		"amd.com/gpu.count":   "8",
+		"feature.node.kubernetes.io/pci-0302_10de_2330.present": "true",
+	}}}
+	gpus := gpusFrom(node)
+	if len(gpus) != 8 {
+		t.Fatalf("gpus = %d, want 8", len(gpus))
+	}
+	for _, g := range gpus {
+		if g.Vendor != "unknown" {
+			t.Fatalf("an amd.com label on a node whose only accelerator is NVIDIA produced vendor %q, want unknown", g.Vendor)
+		}
+		if g.Model == "NVIDIA H100 SXM5 80GB" {
+			t.Fatalf("the NVIDIA catalog part was attributed to a contradicted label group: %+v", g)
+		}
+	}
+	fp := &burninv1alpha1.NodeFingerprint{Status: burninv1alpha1.NodeFingerprintStatus{GPUs: gpus}}
+	if got := vendorOf(fp); got != "" {
+		t.Errorf("vendorOf = %q, want no vendor: nothing the devices report agrees with the label", got)
+	}
+}
+
+// A group nothing attributed (NFD-only labels) takes the one vendor the PCI
+// IDs name, and a NIC from another vendor does not count as an accelerator.
+func TestNodeFingerprint_PCIVendorFillsAnUnattributedGroup(t *testing.T) {
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{
+		"feature.node.kubernetes.io/gpu.product":                "whatever",
+		"feature.node.kubernetes.io/gpu.count":                  "1",
+		"feature.node.kubernetes.io/pci-0302_10de_2330.present": "true",
+		"feature.node.kubernetes.io/pci-0200_8086_1572.present": "true", // an Intel NIC
+	}}}
+	gpus := gpusFrom(node)
+	if len(gpus) != 1 || gpus[0].Vendor != "nvidia" {
+		t.Fatalf("gpus = %+v, want one nvidia GPU", gpus)
+	}
+}
+
+// A label vendor the devices confirm is left alone, and a node with no PCI
+// labels keeps the label-derived vendor exactly as before.
+func TestNodeFingerprint_PCIVendorLeavesAConfirmedOrUncheckableVendor(t *testing.T) {
+	confirmed := gpusFrom(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{
+		"nvidia.com/gpu.count": "2",
+		"feature.node.kubernetes.io/pci-0302_10de_2330.present": "true",
+	}}})
+	if len(confirmed) != 2 || confirmed[0].Vendor != "nvidia" {
+		t.Errorf("confirmed vendor changed: %+v", confirmed)
+	}
+	unchecked := gpusFrom(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{
+		"amd.com/gpu.count": "2",
+	}}})
+	if len(unchecked) != 2 || unchecked[0].Vendor != "amd" {
+		t.Errorf("with no PCI labels the label vendor must stand: %+v", unchecked)
 	}
 }

@@ -699,7 +699,9 @@ func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
 	if len(gpus) == 0 {
 		gpus = gpusFromAllocatable(node.Status.Allocatable)
 	}
-	return applyCatalog(gpus, node.Labels)
+	// Vendor first: the catalog matches parts to GPUs by vendor name, so a
+	// vendor the devices do not report must not be the key a part is found by.
+	return applyCatalog(applyPCIVendors(gpus, node.Labels), node.Labels)
 }
 
 // acceleratorResourceNames is the NAME part of an extended resource that means
