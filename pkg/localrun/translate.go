@@ -240,6 +240,13 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		}
 	}
 
+	// How many nodes this test spans, from what this host knows: itself alone,
+	// unless a Pair or Group rendezvous says otherwise. The operator sends the
+	// run's whole target list; a bare-metal host cannot know more than its own
+	// rendezvous tells it, and a Group rank that was never told its size is
+	// reported as one rather than guessed.
+	spec.Env[contract.EnvRunNodeCount] = fmt.Sprint(runNodeCount(p, t))
+
 	// Rendezvous, for a test whose scope actually has one.
 	//
 	// Gated on SCOPE, not merely on the flag being present: a Node-scope test in
@@ -515,4 +522,23 @@ func VendorResourcePrefixes() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// runNodeCount is BURNIN_RUN_NODE_COUNT for this host: one, except at Pair scope
+// with a peer (two) and at Group scope with a declared size.
+func runNodeCount(p Plan, t PlannedTest) int {
+	if p.Rendezvous == nil {
+		return 1
+	}
+	switch t.Spec.Scope {
+	case api.ScopePair:
+		if p.Rendezvous.PeerNode != "" || p.Rendezvous.PeerHost != "" {
+			return 2
+		}
+	case api.ScopeGroup:
+		if p.Rendezvous.NRanks > 0 {
+			return int(p.Rendezvous.NRanks)
+		}
+	}
+	return 1
 }

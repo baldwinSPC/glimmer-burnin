@@ -1032,3 +1032,34 @@ func TestConformance_ANodeScopeTestNeverReceivesTheRankVariables(t *testing.T) {
 		}
 	}
 }
+
+// ─── BURNIN_RUN_NODE_COUNT (mirrors setRunNodeCount) ─────────────────────────
+
+func TestRunNodeCountReachesTheRunner(t *testing.T) {
+	img := &api.RunnerSpec{Image: "example.invalid/r:v1"}
+	node := PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: api.KindCustom, Scope: api.ScopeNode, Runner: img}}
+	pair := PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: api.KindNCCL, Scope: api.ScopePair, Runner: img}}
+	group := PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: api.KindNCCL, Scope: api.ScopeGroup, Runner: img}}
+	rank := int32(1)
+	for _, tc := range []struct {
+		name string
+		p    Plan
+		t    PlannedTest
+		want string
+	}{
+		{"single host", Plan{Node: "h"}, node, "1"},
+		{"node scope ignores a rendezvous", Plan{Node: "h", Rendezvous: &Rendezvous{Role: RoleServer, PeerNode: "x"}}, node, "1"},
+		{"pair with a peer", Plan{Node: "h", Rendezvous: &Rendezvous{Role: RoleServer, PeerNode: "x"}}, pair, "2"},
+		{"group of four", Plan{Node: "h", Rendezvous: &Rendezvous{Rank: &rank, NRanks: 4, RootHost: "r"}}, group, "4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Translate(tc.p, tc.t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Env["BURNIN_RUN_NODE_COUNT"] != tc.want {
+				t.Errorf("BURNIN_RUN_NODE_COUNT = %q, want %q", got.Env["BURNIN_RUN_NODE_COUNT"], tc.want)
+			}
+		})
+	}
+}
