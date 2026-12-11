@@ -48,8 +48,8 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # Read the toolchain from go.mod so CI and local builds never drift.
           go-version-file: go.mod
@@ -151,8 +151,8 @@ jobs:
   supply-chain:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # As everywhere else: the toolchain comes from go.mod so CI and a
           # laptop cannot drift. go.mod carries a `toolchain` directive as well
@@ -179,12 +179,21 @@ jobs:
 
       - name: Helm chart lints and renders
         run: |
-          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+          # Pinned release, verified against a checksum committed here. Never
+          # pipe a script from a branch into a shell: it runs whatever that
+          # branch holds today. To bump: set HELM_VERSION and take the new
+          # sha256 from https://get.helm.sh/helm-<version>-linux-amd64.tar.gz.sha256sum
+          HELM_VERSION=v3.22.2
+          HELM_SHA256=ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
+          curl -fsSLo "${RUNNER_TEMP}/helm.tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  ${RUNNER_TEMP}/helm.tgz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/helm.tgz" -C "${RUNNER_TEMP}" linux-amd64/helm
+          sudo install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm" /usr/local/bin/helm
           helm lint deploy/charts/glimmer-burnin
           helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system >/dev/null
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.12.2
 
@@ -220,12 +229,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # go run ./hack/checkpins diffs an arbitrarily old pinned commit
           # against HEAD, which a shallow clone cannot resolve.
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -264,8 +273,8 @@ jobs:
       E2E_IMG: glimmer-burnin:e2e
       E2E_RUNNER_IMAGE: busybox:1.37.0
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -401,11 +410,11 @@ jobs:
     needs: build-test
     if: github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build multi-arch image (no push on CI)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/arm64,linux/amd64
@@ -469,7 +478,7 @@ jobs:
     outputs:
       runners: ${{ steps.plan.outputs.runners }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The plan diffs against the merge base, so the history has to be there.
           fetch-depth: 0
@@ -663,19 +672,19 @@ jobs:
           sudo docker system prune -af >/dev/null 2>&1 || true
           echo "== df after"; df -h /
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # NO setup-qemu. Each job builds only its own host's architecture, so there
       # is nothing to emulate — and leaving QEMU installed would let an
       # accidentally cross-platform build succeed slowly instead of failing
       # loudly, which is how the emulation crept back in last time.
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - id: started
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Build ${{ matrix.runner }} (${{ matrix.platform }}, native, no push)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: runners/${{ matrix.runner }}
           # ONE platform, matching the host. Both are still covered — by the other
