@@ -63,6 +63,8 @@ func TestUnitOf(t *testing.T) {
 		{"testsWarned", UnitNone},
 		{"lastXidCode", UnitNone},
 		{"remappedRows", UnitNone},
+		{"remappedRowsFailure", UnitNone},
+		{"remappedRowsPending", UnitNone},
 		{"pcieReplayErrors", UnitNone},
 		{"nicLinkDownEvents", UnitNone},
 		{"tcpRetransmits", UnitNone},
@@ -231,6 +233,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
 		"lastXidCode":                {UnitNone, ThresholdUseEvidence},
 		"remappedRows":               {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsFailure":        {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsPending":        {UnitNone, ThresholdUseAcceptance},
 		"pcieReplayErrors":           {UnitNone, ThresholdUseAcceptance},
 		"nicLinkDownEvents":          {UnitNone, ThresholdUseAcceptance},
 		"tcpRetransmits":             {UnitNone, ThresholdUseAcceptance},
@@ -473,8 +477,10 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		// remapped rows reads as 12 after a three-segment soak and is condemned
 		// for damage it does not have. runners/host-health/README.md is the
 		// source: "Damage is lifetime, events are windowed."
-		"eccErrors":    {AggLast, "NVML reports the aggregate since reset, not the window"},
-		"remappedRows": {AggLast, "likewise a lifetime total"},
+		"eccErrors":           {AggLast, "NVML reports the aggregate since reset, not the window"},
+		"remappedRows":        {AggLast, "likewise a lifetime total"},
+		"remappedRowsFailure": {AggLast, "current state, not an event: summing windows would count one outstanding failure once per window"},
+		"remappedRowsPending": {AggLast, "current state, not an event"},
 
 		// WINDOWED events from the same runner, which DO sum.
 		"xidEvents":            {AggSum, "counted from the kernel log over the window"},

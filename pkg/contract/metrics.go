@@ -957,6 +957,26 @@ var registry = map[string]Metric{
 		// only on the specific SKUs that have no ECC subsystem, not on every
 		// single-device node. See that comment.
 	},
+	// The row remapper's two ACTIONABLE states, as opposed to remappedRows'
+	// lifetime history. Both are CURRENT state read from the driver, so AggLast:
+	// summing them across the windows of a soak would count one outstanding
+	// remap once per window. A part with no ECC subsystem, or AMD (no remapper),
+	// declares them n/a; that is why a gate on them is normally written
+	// RequiredIfMeasurable, but not MayBeUnmeasurable (see remappedRows).
+	"remappedRowsFailure": {
+		Name: "remappedRowsFailure", Unit: UnitNone,
+		Description:  "count of GPUs reporting a row remap that FAILED, meaning the part has no spare rows left to repair itself; non-zero is a part to replace, not a historical count",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"remappedRowsPending": {
+		Name: "remappedRowsPending", Unit: UnitNone,
+		Description:  "count of GPUs with a row remap recorded but not yet applied; a reset is needed to complete it, so a node reporting one is not yet in its repaired state",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
