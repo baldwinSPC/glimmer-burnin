@@ -35,6 +35,7 @@ vendor-neutral path, not an error.
 | Fail — a fault counter is non-zero | `HOST_HEALTH_FAULT: <key>=<value> …` | 1 |
 | *(never emitted)* | — | 2 |
 | Error — nothing could be read; the node is **unjudged** | `HOST_HEALTH_ERROR: …` | 3 |
+| Error — the node is in an accelerator mode the profile did not declare; **refused, not certified** | `HOST_HEALTH_ERROR: accelerator mode not declared by the profile: …` | 3 |
 
 **Exit 2 is unreachable, deliberately.** Every node has host health, so "not
 applicable" is never the right answer. A node whose counters cannot be read has
@@ -378,6 +379,43 @@ destroy the evidence and be reported as an infrastructure Error.
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |
 | `BURNIN_NVIDIA_SMI` | `nvidia-smi` | path to `nvidia-smi` |
+| `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes this profile accepts — see [Accelerator modes](#accelerator-modes) |
+
+## Accelerator modes
+
+MIG, vGPU, confidential computing (CC) and AMD compute/memory partitions change
+what every other runner measures without changing the hardware. This runner
+records the mode and **refuses to certify** a node in a mode the profile did not
+declare: the run becomes an `Error` (exit 3), never a pass and never a skip. A
+measured fault still wins — a node with an uncorrected ECC error is `Fail` in
+any mode.
+
+| Dimension | Runner key → canonical | Read from | Values | Accepted by default |
+|---|---|---|---|---|
+| `mig` | `mig_mode` → `migMode` | `nvidia-smi --query-gpu=mig.mode.current` | `enabled`, `disabled` (`unsupported` is judged as `disabled`) | `disabled` |
+| `cc` | `cc_mode` → `ccMode` | `nvidia-smi conf-compute -f` | `on`, `off`, `devtools` | `off` |
+| `virtualization` | `virtualization_mode` → `virtualizationMode` | `nvidia-smi --query-gpu=virtualization_mode` | `none`, `passthrough`, `vgpu`, `hostvgpu`, `hostvsga` | `none`, `passthrough` |
+| `computePartition` | `compute_partition` → `computePartition` | `/sys/class/drm/card*/device/current_compute_partition` | `spx`, `dpx`, `tpx`, `qpx`, `cpx` | `spx` |
+| `memoryPartition` | `memory_partition` → `memoryPartition` | `/sys/class/drm/card*/device/current_memory_partition` | `nps1`, `nps2`, `nps4`, `nps8` | `nps1` |
+
+A node whose devices disagree prints `mixed`; every observed value must be
+declared. On a refusal `accelerator_modes_undeclared` (→
+`acceleratorModesUndeclared`) lists them as `dimension:value`.
+
+Declare a partitioned fleet in the test's `env`. Each listed dimension
+**replaces** its default; `any` accepts every value; a typo is an `Error`:
+
+```yaml
+env:
+  - name: BURNIN_ACCELERATOR_MODES
+    value: "mig=enabled,computePartition=cpx|spx"
+```
+
+A mode that could not be read (an older driver, a part with no partition files)
+is **omitted and refuses nothing** — absence is not a declaration either way.
+All five are labels registered as `Evidence`: gate on them through
+`BURNIN_ACCELERATOR_MODES`, not a threshold. Which kinds can measure in which
+mode is in [`docs/dev/accelerator-modes.md`](../../docs/dev/accelerator-modes.md).
 
 ## Example output
 

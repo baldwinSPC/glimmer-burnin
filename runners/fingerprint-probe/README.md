@@ -55,6 +55,14 @@ profile when you want both.
 | `memoryTotalGB` | memory the kernel manages, summed over NUMA nodes, decimal GB |
 | `nvmeCount`, `nvmeTotalCapacityGB` | NVMe controllers and the total size of their namespaces |
 | `nvmeModels`, `nvmePciAddresses` | model strings and slot addresses, in controller order |
+| `acceleratorComputePartitions`, `acceleratorMemoryPartitions` | each accelerator's AMD compute (`spx`…`cpx`) and memory (`nps1`…`nps8`) partition mode from `current_*_partition`, aligned with `pciAddresses`; `none` for a part with no such file, `unknown` if unreadable — **omitted when no part has one** |
+| `acceleratorVirtualFunctions` | accelerators that are SR-IOV virtual functions (a `physfn` link) |
+| `acceleratorSriovVfsEnabled` | total `sriov_numvfs` across the accelerators — non-zero on a vGPU or MxGPU host |
+
+The mode fields record; they do not judge. NVIDIA's MIG, CC and vGPU modes are
+not visible in sysfs and are read by `host-health`, which also refuses a mode
+the profile did not declare — see
+[`docs/dev/accelerator-modes.md`](../../docs/dev/accelerator-modes.md).
 
 The host fields (#541) come from the same read-only sysfs mount and answer "is
 this the machine we bought". On a DGX Spark they read `cpuCount=20`,

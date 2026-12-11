@@ -587,6 +587,17 @@ the runners that carry it and unit-tested under `make test`;
 EXEMPT with a reason, or PENDING with the delivery step, so a new accelerator
 runner cannot regress to device 0 silently.
 
+- **An accelerator mode the profile did not declare is refused.** MIG, vGPU,
+  confidential computing and AMD compute or memory (NPS) partitions change what
+  a runner measures without changing the part, so a verdict taken in one is a
+  statement about the mode. `host-health` records the mode and exits 3
+  (`Error`) when the profile's `BURNIN_ACCELERATOR_MODES` does not accept it;
+  the default accepts only the whole-device mode. It is not `Fail`, because the
+  mode is configuration rather than a fault and `Fail` is never retried, and
+  it is not `Skip`, because a skip never stops a run from passing. A mode that
+  could not be read is omitted and refuses nothing. See
+  [`accelerator-modes.md`](accelerator-modes.md).
+
 ---
 
 ## Where these are enforced
