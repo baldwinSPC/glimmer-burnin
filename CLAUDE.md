@@ -230,6 +230,8 @@ internal/sink/       sink delivery engine: webhook, ConfigMap, Prometheus
                      selection, retry and idempotency
 internal/metrics/    Prometheus exposition of run state, registered on
                      controller-runtime's registry
+internal/hwcatalogc/ renders the pkg/hwcatalog values a C++ runner needs as a
+                     checked-in header, with a drift test
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
