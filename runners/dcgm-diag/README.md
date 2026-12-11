@@ -19,12 +19,28 @@ does not second-guess it; it decides only how DCGM's answer maps onto a
 
 ## The workload
 
-| Level | `-r` | DCGM budget | What it does |
+| Level | `-r` | Budget (minimum duration) | What it does |
 |-------|------|-------------|--------------|
-| 1 | `short` | ~1 min | Deployment checks through NVML: denylist, driver/NVML versions, persistence mode, page retirement, inforom, permissions. No CUDA. |
-| 2 | `medium` | ~2 min | Adds the short CUDA-backed integration and hardware tests. |
-| 3 | `long` | ~15 min | The long hardware tests: memory, PCIe bandwidth, targeted stress. |
-| 4 | `xlong` | ~1 hr | The extended production suite. |
+| 1 | `short` | 1 min | Deployment checks through NVML: denylist, driver/NVML versions, persistence mode, page retirement, inforom, permissions. No CUDA. |
+| 2 | `medium` | 2m30s | Adds the short CUDA-backed integration and hardware tests. |
+| 3 | `long` | 15 min | The long hardware tests: memory, PCIe bandwidth, targeted stress. |
+| 4 | `xlong` | 45 min | The extended production suite. |
+
+The budgets are NVIDIA's published figures for a 4-GPU system: the
+[`dcgmi diag` reference](https://docs.nvidia.com/datacenter/dcgm/latest/reference/command-line-reference/dcgmi/dcgmi-diag.html)
+gives level 1 as "seconds", level 2 as "approximately two minutes" and level 3
+as "approximately 15 minutes" (none for level 4), and the
+[DCGM Diagnostics user guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)
+measures, on Hopper, r1 < 2.5 s, r2 < 2.5 min, r3 < 10 min and r4 < 45 min on
+4 GPUs (r2 < 10.5 min, r3 < 35 min, r4 < 2.25 h on 8 GPUs). Level 1 keeps a
+one-minute floor for start-up. An 8-GPU node, or a run that enables gated
+plugins, needs more than the budget: set `BURNIN_DURATION_SECONDS` explicitly.
+They have not been re-measured on this project's hardware.
+
+**With neither `BURNIN_DCGM_LEVEL` nor `BURNIN_DURATION_SECONDS` set, level 1
+(`-r 1`) runs**, bounded at 4 minutes. That makes `dcgm-diag` safe to include in
+a smoke profile with `durationSeconds` unset. A set duration shorter than the
+requested level's budget is refused when the runner starts, not cut off midway.
 
 The level comes from `BURNIN_DCGM_LEVEL` if set (`1`–`4`, or
 `short`/`medium`/`long`/`xlong`). Otherwise it is **derived from
@@ -36,8 +52,8 @@ Two rules about the level are deliberate and worth knowing before changing them:
 - **An explicit level is never downgraded to fit.** Quietly substituting a
   cheaper level would turn a level-4 acceptance gate into a level-1 one with
   nothing in the output admitting it, and the node would be certified against a
-  test it never ran. The runner bounds itself at the duration instead, so a
-  level that does not fit ends as a legible `Error`.
+  test it never ran. An explicit level whose budget exceeds a set duration is
+  refused up front with an error naming both.
 - **The derived level needs its whole budget to fit.** A level chosen with no
   headroom gets killed at the pod's `activeDeadlineSeconds`, which reports
   `Error` — no verdict, and a burn-in slot spent for nothing.
