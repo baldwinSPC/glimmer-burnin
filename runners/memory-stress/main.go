@@ -152,7 +152,14 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		sizing, p.testMB, p.coveredPct, sys.memTotalBytes/mib, p.threads, p.satSeconds,
 		cfg.durationSeconds, sys.limitBytes/mib, sys.memAvailableBytes/mib)
 
+	edacBefore, edacOK, edacErr := readEDAC(root)
+	if edacErr != nil {
+		fmt.Fprintf(stderr, "memory-stress: EDAC counters unreadable before the run: %v\n", edacErr)
+	}
+
 	res, wall, runErr := runStressapptest(cfg, p, em, stderr)
+
+	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
 
 	// Every measurement first, decision second.
 	em.float("elapsed_s", wall.Seconds())
@@ -175,6 +182,39 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 
 	return decide(res, runErr)
+}
+
+// emitEDAC reports what the memory controllers counted during the run. A node
+// without EDAC, or whose counters could not be compared, reports the reserved
+// n/a value rather than 0: "the controller counted nothing" and "nobody looked"
+// must not read the same to a threshold.
+func emitEDAC(em *emitter, logTo io.Writer, root string, before edacSnapshot, haveBefore bool) {
+	unmeasurable := func() {
+		em.text("edac_ce_delta", "n/a")
+		em.text("edac_ue_delta", "n/a")
+	}
+	if !haveBefore {
+		unmeasurable()
+		return
+	}
+	after, ok, err := readEDAC(root)
+	if err != nil || !ok {
+		fmt.Fprintf(logTo, "memory-stress: EDAC counters unreadable after the run (present=%v, err=%v)\n", ok, err)
+		unmeasurable()
+		return
+	}
+	d, ok := diffEDAC(before, after)
+	if !ok {
+		fmt.Fprintln(logTo, "memory-stress: EDAC counters moved backwards or a controller changed during the run; delta not trusted")
+		unmeasurable()
+		return
+	}
+	em.int("edac_controllers", int64(d.controllers))
+	em.text("edac_ce_delta", strconv.FormatUint(d.ce, 10))
+	em.text("edac_ue_delta", strconv.FormatUint(d.ue, 10))
+	for _, line := range d.perDIMM {
+		fmt.Fprintf(logTo, "memory-stress: EDAC %s\n", line)
+	}
 }
 
 // runStressapptest runs the tool to completion and returns what it reported,

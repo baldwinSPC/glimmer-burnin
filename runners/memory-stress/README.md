@@ -57,6 +57,9 @@ decision**, so a failing, interrupted or erroring run still yields its evidence.
 | `sat_run_s` | `satRunS` | stressapptest's own run time, which excludes that setup |
 | `duration_requested_s` | `durationRequestedS` | what `BURNIN_DURATION_SECONDS` asked for |
 | `memory_covered_pct` | `memoryCoveredPct` | the region tested, as a percentage of the node's **total** RAM |
+| `edac_ce_delta` | `edacCeDelta` | corrected errors the host memory controllers counted during the run (EDAC `ce_count`, summed). `n/a` when the node has no EDAC controllers or the counters could not be compared. |
+| `edac_ue_delta` | `edacUeDelta` | uncorrected errors counted during the run (EDAC `ue_count`, summed); same `n/a` rule |
+| `edac_controllers` | `edacControllers` | how many `mc*` controllers were sampled |
 | `threads` | `threads` | memory copy threads used |
 | `tool`, `tool_version` | `tool`, `toolVersion` | `stressapptest` and the exact upstream ref the image was built from |
 | `sat_status` | `satStatus` | the tool's own final status: `pass`, `fail-hardware` or `fail-procedural` |
@@ -322,3 +325,15 @@ upstream's `COPYING` stops being Apache-2.0.
   runner list. Both are deliberate: an entry pointing at a tag nobody has pushed
   is an ImagePullBackOff on every node. Add them when this image has been built,
   verified on real hardware, and published.
+
+## EDAC counters
+
+stressapptest only sees data that read back wrong. A DIMM correcting a stream
+of single-bit errors passes it, so the runner also samples the kernel's EDAC
+counters under `/sys/devices/system/edac/mc` before and after the run
+(layout: kernel ABI document `Documentation/ABI/testing/sysfs-devices-edac`;
+`amd64_edac` on EPYC and `skx_edac`/`i10nm_edac` on Xeon publish it) and emits
+the growth. Per-DIMM deltas, where the driver exposes them, go to the log with
+the DIMM label. The deltas are `n/a`, never `0`, when there is nothing to read
+or a counter went backwards mid-run. They are evidence a profile can gate on
+(`edacUeDelta Equal 0`); the runner does not fail a run on them by itself.
