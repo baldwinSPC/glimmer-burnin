@@ -51,6 +51,11 @@ USAGE
   INSUFFICIENT_PRECISION (too few replicates), then MATCH,
   NO_SIGNIFICANT_DIFFERENCE, REGRESSION or IMPROVEMENT.
 
+  Significance is Holm-corrected across the metrics in one comparison. Between
+  nodes, five runs a side get a seeded bootstrap, two to four a Welch t
+  interval, one a point comparison. A fault counter (ECC, Xid, miscompares)
+  against a zero reference is a REGRESSION on any rise, with no spread needed.
+
   burnin compare --firmware --results-dir DIR... [--enforce] [--json]
       firmware across many nodes: for every model (systemProductName and
       boardName), each component (biosVersion, bmcFirmwareVersion,
@@ -221,6 +226,11 @@ func printResults(rs []compare.Result) {
 		detail := r.Cause
 		if detail == "" && len(r.Interval) == 2 {
 			detail = fmt.Sprintf("%s [%.4g, %.4g]", r.Method, r.Interval[0], r.Interval[1])
+			if r.AdjustedP != nil {
+				detail += fmt.Sprintf(" adjusted p=%.3g", *r.AdjustedP)
+			}
+		} else if detail == "" && r.Method != "" {
+			detail = r.Method
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, r.Outcome, num(r.Current), num(r.Reference), change, detail)
 	}

@@ -1,6 +1,7 @@
 package compare
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,8 +82,8 @@ func TestAHalvedLinkIsARegressionAndANormalRunMatches(t *testing.T) {
 	if r := outcomeOf(rs, "fabric/bandwidthGbps"); r.Outcome != Regression || !r.Enforced {
 		t.Errorf("48.9 against 97.5: %+v", r)
 	}
-	if r := outcomeOf(rs, "fabric/xidEvents"); r.Outcome != NotComparable {
-		t.Errorf("a zero-mean counter should be not comparable, got %+v", r)
+	if r := outcomeOf(rs, "fabric/xidEvents"); r.Outcome != Match {
+		t.Errorf("a counter that stayed at zero should MATCH, got %+v", r)
 	}
 
 	ok := side(t, run("spark-043a", gb10, "now", "Passed", map[string]float64{"bandwidthGbps": 97.49}))
@@ -182,5 +183,220 @@ func TestTwoNodesSharingADriveAreFlagged(t *testing.T) {
 	}
 	if _, ok := a.Metrics["identity/nvmeSerialDigests"]; ok {
 		t.Error("an identity label was collected as a quantity")
+	}
+}
+
+// counterRun builds a run with one result per test, each reporting the same
+// metric at its own value.
+func counterRun(uid string, metric string, vals map[string]float64) *contract.Envelope {
+	e := &contract.Envelope{
+		Reason: contract.ReasonPhaseChanged, Phase: "Passed",
+		Run:         contract.RunRef{Namespace: "local", Name: "n", UID: uid},
+		Fingerprint: map[string]string{"n": gb10},
+	}
+	for test, v := range vals {
+		e.Results = append(e.Results, contract.TestResult{Name: test, Kind: "k", Phase: "Passed",
+			Metrics: map[string]string{metric: strconv.FormatFloat(v, 'f', -1, 64)}})
+	}
+	return e
+}
+
+func zeroBaseline(t *testing.T, metric string, replicates int) *Baseline {
+	t.Helper()
+	var envs []*contract.Envelope
+	for i := 0; i < replicates; i++ {
+		envs = append(envs, counterRun("r"+strconv.Itoa(i), metric, map[string]float64{"soak": 0}))
+	}
+	b, err := Promote("zero", side(t, envs...), nil, time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A fault counter reads zero on healthy hardware, so 0 -> 5 is the signal the
+// comparison exists to catch, and 0 -> 0 is not a change.
+func TestAFaultCounterRisingFromZeroIsAnEnforceableRegression(t *testing.T) {
+	for _, metric := range []string{"xidEvents", "eccErrors", "miscompares", "remappedRows"} {
+		b := zeroBaseline(t, metric, 5)
+		if m := b.Metrics["soak/"+metric]; !m.Enforceable || m.CV != nil {
+			t.Errorf("%s: a five-run zero baseline should be enforceable without a CV: %+v", metric, m)
+		}
+		key := "soak/" + metric
+		rs, err := AgainstBaseline(side(t, counterRun("now", metric, map[string]float64{"soak": 5})), b, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := outcomeOf(rs, key); r.Outcome != Regression || !r.Enforced || r.Method != "zero_baseline_counter" || r.RelDelta != nil {
+			t.Errorf("%s 0 -> 5: %+v", metric, r)
+		}
+		rs, _ = AgainstBaseline(side(t, counterRun("now", metric, map[string]float64{"soak": 0})), b, opts)
+		if r := outcomeOf(rs, key); r.Outcome != Match || r.Enforced {
+			t.Errorf("%s 0 -> 0: %+v", metric, r)
+		}
+	}
+}
+
+// One clean run is not enough to enforce on, and enforcement is also off
+// unless asked for; the regression is still reported.
+func TestAZeroCounterBaselineFromFewRunsReportsButDoesNotEnforce(t *testing.T) {
+	b := zeroBaseline(t, "xidEvents", 1)
+	cur := side(t, counterRun("now", "xidEvents", map[string]float64{"soak": 2}))
+	rs, _ := AgainstBaseline(cur, b, opts)
+	if r := outcomeOf(rs, "soak/xidEvents"); r.Outcome != Regression || r.Enforced {
+		t.Errorf("one-run zero baseline: %+v", r)
+	}
+	b5 := zeroBaseline(t, "xidEvents", 5)
+	rs, _ = AgainstBaseline(cur, b5, Options{DefaultTolerance: 0.02, Alpha: 0.05})
+	if r := outcomeOf(rs, "soak/xidEvents"); r.Outcome != Regression || r.Enforced {
+		t.Errorf("--enforce off: %+v", r)
+	}
+	// A baseline file promoted before this rule has no enforceable flag on a
+	// zero counter; the replicate count still decides.
+	m := b5.Metrics["soak/xidEvents"]
+	m.Enforceable = false
+	b5.Metrics["soak/xidEvents"] = m
+	rs, _ = AgainstBaseline(cur, b5, opts)
+	if r := outcomeOf(rs, "soak/xidEvents"); !r.Enforced {
+		t.Errorf("a five-run zero baseline saved as unenforceable: %+v", r)
+	}
+}
+
+// The absolute rule is for registry-marked fault counters only. A count whose
+// rising is normal, and a name nobody registered, keep the old answer.
+func TestOnlyRegistryMarkedCountersGetTheAbsoluteRule(t *testing.T) {
+	for _, metric := range []string{"iterationsCompleted", "someVendorErrorCount"} {
+		b := zeroBaseline(t, metric, 5)
+		rs, _ := AgainstBaseline(side(t, counterRun("now", metric, map[string]float64{"soak": 5})), b, opts)
+		if r := outcomeOf(rs, "soak/"+metric); r.Outcome != NotComparable {
+			t.Errorf("%s: %+v", metric, r)
+		}
+	}
+	b := zeroBaseline(t, "xidEvents", 5)
+	rs, _ := AgainstBaseline(side(t, counterRun("now", "xidEvents", map[string]float64{"soak": -1})), b, opts)
+	if r := outcomeOf(rs, "soak/xidEvents"); r.Outcome != UnusableInput {
+		t.Errorf("negative count: %+v", r)
+	}
+}
+
+func TestFaultCounterRegistryMarks(t *testing.T) {
+	for _, m := range []string{"xidEvents", "eccErrors", "miscompares", "remappedRows", "pcieReplayErrors"} {
+		if !contract.IsFaultCounter(m) {
+			t.Errorf("%s should be a fault counter", m)
+		}
+	}
+	for _, m := range []string{"iterationsCompleted", "samplesTaken", "throttleEvents", "bandwidthGbps", "unregistered"} {
+		if contract.IsFaultCounter(m) {
+			t.Errorf("%s should not be a fault counter", m)
+		}
+	}
+}
+
+func TestSymmetryJudgesACounterAgainstZeroAbsolutely(t *testing.T) {
+	zero := func(uid string) *contract.Envelope {
+		return counterRun(uid, "xidEvents", map[string]float64{"soak": 0})
+	}
+	bad := counterRun("b", "xidEvents", map[string]float64{"soak": 3})
+	rs := Symmetry(side(t, bad), side(t, zero("a")), opts)
+	if r := outcomeOf(rs, "soak/xidEvents"); r.Outcome != Regression || r.Enforced {
+		t.Errorf("3 against 0 between nodes: %+v", r)
+	}
+	rs = Symmetry(side(t, zero("b")), side(t, zero("a")), opts)
+	if r := outcomeOf(rs, "soak/xidEvents"); r.Outcome != Match {
+		t.Errorf("0 against 0: %+v", r)
+	}
+}
+
+func bwRun(node, uid string, v float64) *contract.Envelope {
+	return run(node, gb10, uid, "Passed", map[string]float64{"bandwidthGbps": v})
+}
+
+// Two runs a side, 10.0/10.5 against 11.0/11.5. A bootstrap of two values per
+// side can only draw differences between -1.5 and -0.5, so it ALWAYS excludes
+// zero; the Welch interval (se = 0.3536, t = 2.828 on 2 df, so
+// p = 1 - sqrt(0.8) = 0.1056) says
+// two runs cannot establish this.
+func TestTwoRunsPerNodeAreNotAConclusiveRegression(t *testing.T) {
+	cur := side(t, bwRun("a", "1", 10), bwRun("a", "2", 10.5))
+	peer := side(t, bwRun("b", "1", 11), bwRun("b", "2", 11.5))
+	r := outcomeOf(Symmetry(cur, peer, Options{DefaultTolerance: 0.01, Alpha: 0.05, Seed: 1}), "fabric/bandwidthGbps")
+	if r.Method != "welch_diff" || r.Outcome != NoSignificantDifference || r.P == nil || math.Abs(*r.P-(1-math.Sqrt(0.8))) > 1e-6 {
+		t.Errorf("2 v 2: %+v", r)
+	}
+}
+
+func TestBootstrapNeedsFiveRunsPerSideAndIsSeeded(t *testing.T) {
+	mk := func(node string, n int, base float64) *Side {
+		var es []*contract.Envelope
+		for i := 0; i < n; i++ {
+			es = append(es, bwRun(node, node+strconv.Itoa(i), base+0.1*float64(i)))
+		}
+		return side(t, es...)
+	}
+	o := Options{DefaultTolerance: 0.01, Alpha: 0.05, Seed: 42}
+	if r := outcomeOf(Symmetry(mk("a", 4, 80), mk("b", 9, 97), o), "fabric/bandwidthGbps"); r.Method != "welch_diff" {
+		t.Errorf("4 v 9 should use Welch, got %+v", r)
+	}
+	if r := outcomeOf(Symmetry(mk("a", 1, 80), mk("b", 9, 97), o), "fabric/bandwidthGbps"); r.Method != "point_only" {
+		t.Errorf("1 v 9 should be a point comparison, got %+v", r)
+	}
+	r1 := outcomeOf(Symmetry(mk("a", 5, 80), mk("b", 5, 97), o), "fabric/bandwidthGbps")
+	r2 := outcomeOf(Symmetry(mk("a", 5, 80), mk("b", 5, 97), o), "fabric/bandwidthGbps")
+	if r1.Method != "bootstrap_diff" || r1.Outcome != Regression || *r1.P != *r2.P || r1.Interval[0] != r2.Interval[0] || r1.Interval[1] != r2.Interval[1] {
+		t.Errorf("5 v 5: %+v / %+v", r1, r2)
+	}
+}
+
+// Ten metrics each just past the 5% line (|t| = 3 on 4 df, p = 0.040): alone,
+// each is a regression; as a family of ten, Holm multiplies p by 10 and none
+// is. A metric that is overwhelming still survives the correction.
+func TestMultipleComparisonsAreCorrectedAcrossMetrics(t *testing.T) {
+	var base []*contract.Envelope
+	for i, v := range []float64{99, 100, 101, 100, 100} {
+		vals := map[string]float64{}
+		for k := 0; k < 10; k++ {
+			vals["t"+strconv.Itoa(k)] = v
+		}
+		base = append(base, counterRun("r"+strconv.Itoa(i), "bandwidthGbps", vals))
+	}
+	b, err := Promote("many", side(t, base...), nil, time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// sd = sqrt(0.5), prediction se = sd*sqrt(1.2): |t| = 3 at 100 - 2.3238.
+	marginal := 100 - 3*math.Sqrt(0.5)*math.Sqrt(1.2)
+	o := Options{DefaultTolerance: 0.01, Alpha: 0.05, Enforce: true}
+
+	vals := map[string]float64{}
+	for k := 0; k < 10; k++ {
+		vals["t"+strconv.Itoa(k)] = marginal
+	}
+	rs, err := AgainstBaseline(side(t, counterRun("now", "bandwidthGbps", vals)), b, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := 0; k < 10; k++ {
+		r := outcomeOf(rs, "t"+strconv.Itoa(k)+"/bandwidthGbps")
+		if r.Outcome != NoSignificantDifference || r.Enforced || r.P == nil || r.AdjustedP == nil ||
+			math.Abs(*r.P-0.0399) > 5e-4 || math.Abs(*r.AdjustedP-10**r.P) > 1e-12 {
+			t.Fatalf("t%d in a family of ten: %+v", k, r)
+		}
+	}
+
+	// The same value as the only metric is a regression.
+	b1 := &Baseline{Schema: b.Schema, Fingerprint: b.Fingerprint, Metrics: map[string]BaselineMetric{"t0/bandwidthGbps": b.Metrics["t0/bandwidthGbps"]}}
+	rs, _ = AgainstBaseline(side(t, counterRun("now", "bandwidthGbps", map[string]float64{"t0": marginal})), b1, o)
+	if r := outcomeOf(rs, "t0/bandwidthGbps"); r.Outcome != Regression || !r.Enforced || math.Abs(*r.AdjustedP-*r.P) > 1e-12 {
+		t.Errorf("alone: %+v", r)
+	}
+
+	// One collapsed metric among the ten is still found.
+	vals["t3"] = 60
+	rs, _ = AgainstBaseline(side(t, counterRun("now", "bandwidthGbps", vals)), b, o)
+	if r := outcomeOf(rs, "t3/bandwidthGbps"); r.Outcome != Regression || !r.Enforced {
+		t.Errorf("collapsed metric: %+v", r)
+	}
+	if r := outcomeOf(rs, "t4/bandwidthGbps"); r.Outcome != NoSignificantDifference {
+		t.Errorf("a marginal neighbour of a real regression: %+v", r)
 	}
 }

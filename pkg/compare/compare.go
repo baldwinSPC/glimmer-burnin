@@ -238,7 +238,12 @@ type Result struct {
 	RelDelta  *float64  `json:"relDelta,omitempty"`
 	Method    string    `json:"method,omitempty"`
 	Interval  []float64 `json:"interval,omitempty"`
-	Enforced  bool      `json:"enforced,omitempty"`
+	// Interval is at the unadjusted level 1-Alpha. The decision rests on
+	// AdjustedP, which is P corrected across every metric tested in the same
+	// comparison (Holm); an interval can exclude zero while AdjustedP does not.
+	P         *float64 `json:"p,omitempty"`
+	AdjustedP *float64 `json:"adjustedP,omitempty"`
+	Enforced  bool     `json:"enforced,omitempty"`
 }
 
 // Options tune a comparison.
@@ -285,6 +290,59 @@ func decide(r *Result, x, ref, tol float64, dir Direction, conclusive bool) {
 	}
 }
 
+// isCounter reports whether a metric is a registry-marked fault counter, whose
+// healthy value is zero.
+func isCounter(metric string) bool { return contract.IsFaultCounter(metric) }
+
+// counterFromZero is the absolute rule for a fault counter whose reference is
+// zero, where a relative change is undefined: any rise is a REGRESSION, staying
+// at zero is a MATCH. It is exact, not a hypothesis test, so it takes no part
+// in the multiple-comparison family.
+func counterFromZero(r *Result, x float64) {
+	r.Method = "zero_baseline_counter"
+	switch {
+	case x < 0:
+		r.Outcome, r.Cause = UnusableInput, "a fault counter reported a negative count"
+	case x > 0:
+		r.Outcome, r.Cause = Regression, "a fault counter rose above a zero reference"
+	default:
+		r.Outcome = Match
+	}
+}
+
+// family is the set of significance tests in one comparison. Every metric that
+// is judged by a p-value joins it, whether or not it ends inside tolerance, so
+// the family does not depend on the outcome it is meant to protect. Holm's
+// step-down correction then bounds the chance of ANY false regression or
+// improvement across the comparison at Alpha.
+type family struct{ tests []familyTest }
+
+type familyTest struct {
+	idx      int
+	p        float64
+	x, ref   float64
+	tol      float64
+	dir      Direction
+	enforcer bool // may enforce when it regresses
+}
+
+func (f *family) add(t familyTest) { f.tests = append(f.tests, t) }
+
+// settle corrects the p-values and makes every pending decision.
+func (f *family) settle(out []Result, alpha float64, enforce bool) {
+	ps := make([]float64, len(f.tests))
+	for i, t := range f.tests {
+		ps[i] = t.p
+	}
+	adj := stats.HolmAdjust(ps)
+	for i, t := range f.tests {
+		r := &out[t.idx]
+		r.P, r.AdjustedP = fp(t.p), fp(adj[i])
+		decide(r, t.x, t.ref, t.tol, t.dir, adj[i] <= alpha)
+		r.Enforced = r.Outcome == Regression && t.enforcer && enforce
+	}
+}
+
 func sortResults(rs []Result) []Result {
 	sort.Slice(rs, func(i, j int) bool { return rs[i].Key < rs[j].Key })
 	return rs
@@ -302,6 +360,7 @@ func AgainstBaseline(cur *Side, b *Baseline, o Options) ([]Result, error) {
 		fpDiff = DifferingFields(cur.Fingerprint, b.Fingerprint)
 	}
 	var out []Result
+	var fam family
 	seen := map[string]bool{}
 	for key, bm := range b.Metrics {
 		seen[key] = true
@@ -314,6 +373,15 @@ func AgainstBaseline(cur *Side, b *Baseline, o Options) ([]Result, error) {
 			r.Outcome, r.Cause = NotComparable, "fingerprint differs: "+strings.Join(fpDiff, ", ")
 		case c.Unusable != "":
 			r.Outcome, r.Cause = UnusableInput, c.Unusable
+		case bm.Mean == 0 && isCounter(bm.Metric):
+			// A fault counter is zero on healthy hardware, so a zero baseline is
+			// the normal case and any rise is the signal. It needs no spread, only
+			// enough replicates for the zero to be a habit rather than a single
+			// reading, which is what makes it enforceable.
+			x := c.Values[len(c.Values)-1]
+			r.Current = fp(x)
+			counterFromZero(&r, x)
+			r.Enforced = r.Outcome == Regression && bm.N >= MinReplicates && o.Enforce
 		case bm.Mean == 0:
 			r.Current = fp(c.Values[len(c.Values)-1])
 			r.Outcome, r.Cause = NotComparable, "zero reference: a relative change from 0 is undefined"
@@ -327,12 +395,17 @@ func AgainstBaseline(cur *Side, b *Baseline, o Options) ([]Result, error) {
 			if err != nil {
 				return nil, err
 			}
+			p, err := stats.PredictionPValue(x, bm.Mean, *bm.SD, bm.N)
+			if err != nil {
+				return nil, err
+			}
 			r.Interval = []float64{lo, hi}
-			decide(&r, x, bm.Mean, o.tolFor(key), DirectionOf(bm.Metric), x < lo || x > hi)
-			r.Enforced = r.Outcome == Regression && bm.Enforceable && o.Enforce
+			fam.add(familyTest{idx: len(out), p: p, x: x, ref: bm.Mean, tol: o.tolFor(key),
+				dir: DirectionOf(bm.Metric), enforcer: bm.Enforceable})
 		}
 		out = append(out, r)
 	}
+	fam.settle(out, o.Alpha, o.Enforce)
 	for key, c := range cur.Metrics {
 		if !seen[key] && len(c.Values) > 0 {
 			out = append(out, Result{Key: key, Outcome: Missing, Cause: "present only in this run", Current: fp(c.Values[len(c.Values)-1])})
@@ -341,12 +414,17 @@ func AgainstBaseline(cur *Side, b *Baseline, o Options) ([]Result, error) {
 	return sortResults(out), nil
 }
 
-// Symmetry compares two nodes' runs of one profile. With two or more runs on
-// each side the decision is a bootstrap of the difference; with fewer it is a
-// point comparison against the tolerance alone. It is never enforced: two
-// nodes disagreeing does not say which one is wrong.
+// Symmetry compares two nodes' runs of one profile. The method follows the
+// replicates each side has: five or more per side get a seeded bootstrap of the
+// difference, two to four get a Welch t interval (a bootstrap of three values
+// cannot spread wider than those three values, and so over-reports), and fewer
+// fall back to a point comparison against the tolerance alone. The p-values of
+// the tested metrics are Holm-corrected together. A fault counter against a
+// zero reference is judged absolutely instead. It is never enforced: two nodes
+// disagreeing does not say which one is wrong.
 func Symmetry(left, right *Side, o Options) []Result {
 	var out []Result
+	var fam family
 	fpDiff := DifferingFields(left.Fingerprint, right.Fingerprint)
 	keys := map[string]bool{}
 	for k := range left.Metrics {
@@ -368,22 +446,38 @@ func Symmetry(left, right *Side, o Options) []Result {
 		default:
 			x, ref := stats.Mean(l.Values), stats.Mean(r.Values)
 			res.Current, res.Reference = fp(x), fp(ref)
+			if ref == 0 && isCounter(metricOf(key)) {
+				counterFromZero(&res, x)
+				break
+			}
 			if ref == 0 {
 				res.Outcome, res.Cause = NotComparable, "zero reference"
 				break
 			}
-			conclusive := true
+			tol, dir := o.tolFor(key), DirectionOf(metricOf(key))
+			nl, nr := len(l.Values), len(r.Values)
 			res.Method = "point_only"
-			if len(l.Values) >= 2 && len(r.Values) >= 2 {
-				lo, hi, c, err := stats.BootstrapDiffCI(l.Values, r.Values, 10000, 1-o.Alpha, o.Seed)
+			switch {
+			case min(nl, nr) >= stats.BootstrapMinN:
+				lo, hi, p, err := stats.BootstrapDiffTest(l.Values, r.Values, 10000, 1-o.Alpha, o.Seed)
 				if err == nil {
-					res.Method, res.Interval, conclusive = "bootstrap_diff", []float64{lo, hi}, c
+					res.Method, res.Interval = "bootstrap_diff", []float64{lo, hi}
+					fam.add(familyTest{idx: len(out), p: p, x: x, ref: ref, tol: tol, dir: dir})
+				}
+			case min(nl, nr) >= 2:
+				lo, hi, p, err := stats.WelchDiff(l.Values, r.Values, 1-o.Alpha)
+				if err == nil {
+					res.Method, res.Interval = "welch_diff", []float64{lo, hi}
+					fam.add(familyTest{idx: len(out), p: p, x: x, ref: ref, tol: tol, dir: dir})
 				}
 			}
-			decide(&res, x, ref, o.tolFor(key), DirectionOf(metricOf(key)), conclusive)
+			if res.Interval == nil {
+				decide(&res, x, ref, tol, dir, true)
+			}
 		}
 		out = append(out, res)
 	}
+	fam.settle(out, o.Alpha, false)
 	// #540: the same drive on two nodes is a cloned image or one machine
 	// reached under two names, which makes every other row meaningless.
 	if shared := sharedIdentity(left, right); len(shared) > 0 && left.Node != right.Node {

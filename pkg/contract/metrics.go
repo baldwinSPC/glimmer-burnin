@@ -236,6 +236,12 @@ type Metric struct {
 	// advice about a real trap (#405) — they stay false here on purpose; see
 	// their own registry comments.
 	MayBeUnmeasurable bool
+	// FaultCounter marks a dimensionless count of faults whose healthy value is
+	// zero: ECC and Xid events, miscompares, link errors. A comparison reads it
+	// to apply an absolute rule (any rise over a zero baseline is a regression)
+	// where a relative change from zero is undefined. It is opt-in: a count of
+	// iterations or samples is a Sum too, and rising is its normal state.
+	FaultCounter bool
 }
 
 // Combination says how a metric combines across the reporters of a single
@@ -757,6 +763,7 @@ var registry = map[string]Metric{
 	},
 	"nonfiniteCount": {
 		Name: "nonfiniteCount", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of NaN or Inf values in a kernel's output",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -764,6 +771,7 @@ var registry = map[string]Metric{
 	},
 	"miscompares": {
 		Name: "miscompares", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of computed values that did not match the reference — a wrong answer from hardware that reported success",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -771,6 +779,7 @@ var registry = map[string]Metric{
 	},
 	"sdcDetections": {
 		Name: "sdcDetections", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of distinct silent-data-corruption incidents; miscompares counts every mismatched value, so one corrupted region can produce many miscompares and a single detection",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -780,6 +789,7 @@ var registry = map[string]Metric{
 	// --- Hardware fault counters --------------------------------------------
 	"eccErrors": {
 		Name: "eccErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of ECC errors observed during the test",
 		Aggregation:  AggLast,
 		Combination:  CombineSum,
@@ -794,6 +804,7 @@ var registry = map[string]Metric{
 	},
 	"memoryErrors": {
 		Name: "memoryErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of hardware memory errors reported by the host memory stress tool (stressapptest hardware incidents); host memory, not device ECC",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -836,6 +847,7 @@ var registry = map[string]Metric{
 	// therefore Acceptance, on the same footing as miscompares.
 	"retentionBitFlips": {
 		Name: "retentionBitFlips", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of bits that read back wrong after being held untouched in host memory — a byte with two wrong bits counts as two, not one",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -843,6 +855,7 @@ var registry = map[string]Metric{
 	},
 	"retentionBytesFlipped": {
 		Name: "retentionBytesFlipped", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of BYTES that contained at least one wrong bit — a coarser companion to retentionBitFlips, the way miscompares and sdcDetections answer different questions elsewhere in this project",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -910,6 +923,7 @@ var registry = map[string]Metric{
 	// vendor-independent even though the literal word "Xid" is NVIDIA's own.
 	"xidEvents": {
 		Name: "xidEvents", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -959,6 +973,7 @@ var registry = map[string]Metric{
 	},
 	"remappedRows": {
 		Name: "remappedRows", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of device memory rows the driver has remapped; a rising count is a degrading part even while every test still passes",
 		Aggregation:  AggLast,
 		Combination:  CombineSum,
@@ -989,6 +1004,7 @@ var registry = map[string]Metric{
 	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1009,6 +1025,7 @@ var registry = map[string]Metric{
 	},
 	"ioErrors": {
 		Name: "ioErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of I/O errors observed during a storage test. A zero here IS a measurement — the run reached the device and counted none — unlike a bandwidth figure, which is omitted when nothing moved rather than reported as zero",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1016,6 +1033,7 @@ var registry = map[string]Metric{
 	},
 	"nicLinkDownEvents": {
 		Name: "nicLinkDownEvents", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of link-down transitions on the node's fabric NICs during the test window",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1029,6 +1047,7 @@ var registry = map[string]Metric{
 	},
 	"soakFailedIterations": {
 		Name: "soakFailedIterations", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "windows that failed or timed out during a fabric soak. A counter, so a healthy soak reports exactly zero and Equal 0 is safe from day one — unlike the bandwidth figures, which need a measured baseline first",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1036,6 +1055,7 @@ var registry = map[string]Metric{
 	},
 	"soakConnectFailures": {
 		Name: "soakConnectFailures", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "windows refused at the server's control port, before any traffic was attempted. Deliberately NOT part of soakFailedIterations: a refusal happens before the fabric is touched, so it is evidence about the runner's own restart timing and never about the link (#496). A counter, so Equal 0 is safe from day one",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1055,6 +1075,7 @@ var registry = map[string]Metric{
 	},
 	"linkErrorEvents": {
 		Name: "linkErrorEvents", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "sum of the port error counters that MOVED during the soak — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1205,6 +1226,7 @@ var registry = map[string]Metric{
 	// --- Test-execution counters --------------------------------------------
 	"diagTestsFailed": {
 		Name: "diagTestsFailed", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of individual diagnostic subtests that returned a failure; zero alongside a non-zero runner exit means the suite could not run rather than that the hardware failed",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1542,6 +1564,7 @@ var registry = map[string]Metric{
 	// version as a decimal.
 	"fabricCountersSaturated": {
 		Name: "fabricCountersSaturated", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "how many IB/RoCE error counters were observed PINNED at their maximum. The IB-spec PMA counters do not wrap — they saturate and stay there until reset — so a port erroring long enough to peg a 16-bit counter shows a delta of ZERO across any window and reads as a clean link. This is the only signal that sees it, and `Equal 0` is the gate",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1700,6 +1723,7 @@ var registry = map[string]Metric{
 	// Windowed like xidEvents, hence Sum.
 	"kernelFatalErrors": {
 		Name: "kernelFatalErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of kernel log lines reporting an uncorrected or fatal hardware event during the test window: a GHES record with severity fatal or recoverable, an uncorrected error, an MCE hardware event, a critical Xid, or a kernel panic. Corrected events are never counted",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -2634,6 +2658,13 @@ var registry = map[string]Metric{
 func Lookup(name string) (Metric, bool) {
 	m, ok := registry[name]
 	return m, ok
+}
+
+// IsFaultCounter reports whether the registry marks a metric as a fault
+// counter. An unregistered name is not one: nothing is inferred about a metric
+// nobody declared.
+func IsFaultCounter(name string) bool {
+	return registry[name].FaultCounter
 }
 
 // SafeToThresholdOn reports whether acceptance may be decided on this metric.
