@@ -5,18 +5,22 @@ over PXE/iPXE (or virtual media), fetches a suite named on the kernel command
 line, runs `burnin run`, and delivers the sealed results to a sink. Definition:
 `deploy/live/` (mkosi, Debian trixie).
 
-**Status.** The definition has not been built by this project's CI or by its
-author: building needs root (or a privileged container) and network access.
-Treat the first build as a bring-up, and expect to adjust mkosi options for
-your mkosi version. What IS tested is the safety contract below
-(`deploy/live/live_test.go`).
+**Status.** `.github/workflows/live-image.yml` builds the image on every PR that
+touches `deploy/live/` (blocking), which is where mkosi option names are
+verified. Nothing has been booted on hardware. The safety contract below is
+also asserted by `deploy/live/live_test.go`.
 
 ## Build
 
 ```sh
 cd deploy/live
-sudo mkosi -f build        # output: mkosi.output/
+sudo ./build.sh            # mkosi tree -> out/vmlinuz, out/initrd.cpio.zst, out/burnin-live.iso
 ```
+
+One definition gives both boot paths. PXE/iPXE uses the kernel and initrd.
+Virtual media (a BMC "mount ISO") uses the ISO, whose kernel command line is
+fixed at build time: `sudo ./build.sh 'burnin.suite_url=https://... burnin.suite_sha256=... burnin.after=hold'`.
+The same rules apply (https only, digest required; no secrets).
 
 Inputs are pinned: packages come from one `snapshot.debian.org` timestamp in
 `mkosi.conf`, and the `burnin` CLI is downloaded from its release at the
@@ -25,9 +29,11 @@ the kernel and the cpio initrd from an https host and point
 `ipxe/burnin-live.ipxe` at them. The image carries no root password, SSH key,
 token or site URL.
 
-Signing and an SBOM are not produced yet. Sign the kernel and initrd you
-publish (`cosign sign-blob`) and generate an SBOM from the build tree with
-your SBOM tool; the pinned snapshot makes the package list reproducible.
+On a tag or manual run the workflow also writes an SPDX SBOM of the image tree
+(anchore/sbom-action, syft) and signs the kernel, initrd, ISO, SBOM and
+SHA256SUMS with cosign keyless, as `*.cosign.bundle` files in the
+`burnin-live-signed` workflow artifact. Pull requests never sign. Verify as in
+docs/verifying-images.md, with `cosign verify-blob`.
 
 ## Kernel command line
 
@@ -61,6 +67,14 @@ The base image ships no NVIDIA or AMD proprietary driver, so the project
 redistributes none. The runner images themselves carry no NVIDIA libraries
 (`libcuda` comes from the host driver); a live image running them on NVIDIA
 hardware needs one on the host, installed by the site:
+
+Opt-in scripts live in `deploy/live/drivers/` (`install-nvidia-open.sh`,
+`install-amdgpu-dkms.sh`) with `pins.env`. They are not referenced by
+`mkosi.conf`; copy one into a site-owned `mkosi.postinst.chroot` (the image
+also needs `gnupg` and `dkms`). Each refuses to run unless a driver version is
+pinned in `pins.env` (left empty on purpose), is https only, and aborts if the
+repository key's fingerprint is not the pinned one. The AMD script is
+unverified on Debian: AMD publishes its repository for Ubuntu releases.
 
 - **NVIDIA.** The driver and container toolkit are under NVIDIA's own licences,
   which do not permit redistribution in every form. Build the image yourself:

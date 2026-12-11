@@ -152,3 +152,55 @@ func TestIPXERequiresDigestAndHTTPS(t *testing.T) {
 		t.Error("iPXE script uses plain http")
 	}
 }
+
+// The vendor driver scripts are opt-in: never wired into the default build,
+// pinned by version and key fingerprint, https only.
+func TestDriverScriptsAreOptInAndPinned(t *testing.T) {
+	for _, f := range []string{"mkosi.conf", "mkosi.postinst.chroot", "build.sh"} {
+		if strings.Contains(read(t, f), "drivers/") || strings.Contains(read(t, f), "nvidia") {
+			t.Errorf("%s pulls in a vendor driver by default", f)
+		}
+	}
+	pins := read(t, "drivers/pins.env")
+	for _, k := range []string{"NVIDIA_KEY_FPR", "AMD_KEY_FPR"} {
+		if !regexp.MustCompile(`(?m)^` + k + `=[0-9A-F]{40}$`).MatchString(pins) {
+			t.Errorf("%s is not a 40-hex fingerprint", k)
+		}
+	}
+	for script, ver := range map[string]string{
+		"drivers/install-nvidia-open.sh": "NVIDIA_DRIVER_VERSION",
+		"drivers/install-amdgpu-dkms.sh": "AMD_DKMS_VERSION",
+	} {
+		s := read(t, script)
+		for _, want := range []string{`-n "${` + ver + `}"`, "fingerprint mismatch", "--proto '=https'", "signed-by="} {
+			if !strings.Contains(s, want) {
+				t.Errorf("%s lacks %q", script, want)
+			}
+		}
+		if strings.Contains(s, "trusted=yes") || strings.Contains(s, "allow-unauthenticated") {
+			t.Errorf("%s disables repository authentication", script)
+		}
+	}
+}
+
+// Signing and the SBOM must never run on a pull request.
+func TestWorkflowSignsOnlyOutsidePRs(t *testing.T) {
+	b, err := os.ReadFile(filepath.FromSlash("../../.github/workflows/live-image.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := string(b)
+	if strings.Contains(w, "continue-on-error") {
+		t.Error("the build must be blocking")
+	}
+	i := strings.Index(w, "  sign:")
+	if i < 0 || !strings.Contains(w[i:], "if: github.event_name != 'pull_request'") {
+		t.Error("the sign job must be gated off pull requests")
+	}
+	if j := strings.Index(w, "id-token: write"); j < i {
+		t.Error("id-token: write must be granted only to the sign job")
+	}
+	if !strings.Contains(w, "anchore/sbom-action") || strings.Count(w, "event_name != 'pull_request'") < 2 {
+		t.Error("the SBOM step must be gated off pull requests")
+	}
+}
