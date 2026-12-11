@@ -81,20 +81,15 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       from its LICENSE and GitHub's licence classification; the build
       re-asserts the LICENSE. Text in the image at
       /usr/share/licenses/rocm-validation-suite/.
-    - RVS mem module (rocm_memtest, a fork of cuda_memtest) and
-      babel.so/include/rvs_memkernel.h   University of Illinois/NCSA Open
-      Source License ("Copyright 2009-2012, University of Illinois";
-      "Copyright 2013-2019, The developers of PIConGPU at
+    - RVS mem module (rocm_memtest, a fork of cuda_memtest)   University of
+      Illinois/NCSA Open Source License ("Copyright 2009-2012, University of
+      Illinois"; "Copyright 2013-2019, The developers of PIConGPU at
       Helmholtz-Zentrum Dresden-Rossendorf"). Compiled in; the licence text
       is extracted from the pinned source into the image.
-    - RVS babel module (BabelStream, "Copyright (c) 2015-16 Tom Deakin, Simon
-      McIntosh-Smith, University of Bristol HPC")   BabelStream's own
-      STREAM-derived licence, not OSI-approved: use and redistribution are
-      free; published results from modified code must be labelled as such.
-      Compiled in; the licence text (UoB-HPC/BabelStream LICENSE at
-      5913391d80cd54b6a509c587fe7cec31f8005a1d) is carried in
-      runners/rvs-diag/licenses/ and in the image, because RVS does not
-      carry it.
+    - The RVS babel module is NOT shipped. It is BabelStream code (University
+      of Bristol) under BabelStream's own STREAM-derived, non-OSI licence;
+      upstream builds it unconditionally, and the image build deletes
+      libbabel.so and its module-table entry and checks both are gone.
     - ROCm/mxDataGenerator 12c016dc694139317feb2e23c59028fde70beaf4   MIT,
       header-only, fetched by RVS's own configure step at that commit
       (asserted by the build) and compiled in.

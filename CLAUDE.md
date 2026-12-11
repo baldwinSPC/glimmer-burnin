@@ -89,9 +89,10 @@ toolchain is used at build time only, and the Dockerfile fails the build if
 is injected at runtime from the host driver by the NVIDIA Container Toolkit.
 
 That rule is about NVIDIA-licensed redistributables. **AMD's ROCm Validation
-Suite is not one**: RVS is MIT (AMD), its `mem` module is University of
-Illinois/NCSA, and its `babel` module is BabelStream's own STREAM-derived
-licence (free redistribution, a labelling condition on published results).
+Suite is not one**: RVS is MIT (AMD) and its `mem` module is University of
+Illinois/NCSA. Its `babel` module is BabelStream code under a non-OSI,
+STREAM-derived licence and is **not shipped**: the build deletes it from the
+image (HBM bandwidth is `memory-bw-rocm`'s job).
 `runners/rvs-diag` builds RVS from source at a pinned commit and **bundles it**,
 by maintainer decision, with each licence text in the image under
 `/usr/share/licenses/rocm-validation-suite/` and an entry in `NOTICE`. Every

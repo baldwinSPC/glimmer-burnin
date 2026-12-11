@@ -13,7 +13,7 @@ import (
 // run rvs on a part yet (see README, "Unverified"). The shape is the one in
 //
 //	ROCm/ROCmValidationSuite @ rocm-7.2.4 (bbbb2699dd534bce6cbf7bb8be7baf1a866937d6)
-//	docs/schemas/{gpup,peqt,mem,babel,pebb,pbqt,gst,iet,tst}.schema
+//	docs/schemas/{gpup,peqt,mem,pebb,pbqt,gst,iet,tst}.schema
 //	  — {"version":"1.0","<module>":{"<action>":[{...,"pass":"<string>"}]}}
 //	rvslib/src/rvsliblogger.cpp — the writer that streams that document
 //	mem.so/src/rvs_memworker.cpp   — pass = (errors == 0)
@@ -114,7 +114,7 @@ func TestASilentDeviceIsACoverageGapNotAPass(t *testing.T) {
 	}
 }
 
-// pebb, babel and pbqt print "pass": "true" unconditionally, so a record whose
+// pebb and pbqt print "pass": "true" unconditionally, so a record whose
 // throughput is "NA" must not be rescued by it.
 func TestAMeasureModuleWithNoMeasurementIsAnError(t *testing.T) {
 	p, _ := resolvePlan("3", "", 0)
@@ -222,11 +222,11 @@ func TestPlanResolution(t *testing.T) {
 	}{
 		{"", "", 0, 1, "derived", "gpup,peqt", ""},
 		{"", "", 5 * time.Minute, 1, "derived", "gpup,peqt", ""},
-		{"", "", levelBudget(2), 2, "derived", "gpup,peqt,mem,babel", ""},
-		{"", "", levelBudget(3), 3, "derived", "gpup,peqt,mem,babel,pebb", ""},
+		{"", "", levelBudget(2), 2, "derived", "gpup,peqt,mem", ""},
+		{"", "", levelBudget(3), 3, "derived", "gpup,peqt,mem,pebb", ""},
 		// An explicit level is never downgraded to fit a short duration.
-		{"long", "", time.Minute, 3, "explicit", "gpup,peqt,mem,babel,pebb", ""},
-		{"2", "", 0, 2, "explicit", "gpup,peqt,mem,babel", ""},
+		{"long", "", time.Minute, 3, "explicit", "gpup,peqt,mem,pebb", ""},
+		{"2", "", 0, 2, "explicit", "gpup,peqt,mem", ""},
 		{"", "mem, GST", 0, 0, "modules", "gpup,mem,gst", ""},
 		{"", "tst,iet", 0, 0, "modules", "gpup,iet,tst", ""},
 		{"4", "", 0, 0, "", "", "not a level"},
@@ -309,6 +309,22 @@ func TestEveryModuleDeclaresTheKeysItReads(t *testing.T) {
 	for _, m := range moduleOrder {
 		if len(moduleSpecs[m].readKeys) == 0 {
 			t.Errorf("%s declares no readKeys; the build could not check it against RVS's schema", m)
+		}
+	}
+}
+
+// babel is BabelStream code under a licence this project does not ship, so
+// the image leaves libbabel.so out and the runner must refuse to ask for it
+// rather than hand RVS a module it cannot load.
+func TestBabelIsNotOffered(t *testing.T) {
+	if _, err := resolvePlan("", "babel", 0); err == nil {
+		t.Fatal("babel was accepted; the image does not carry it")
+	}
+	for _, mods := range levelModules {
+		for _, m := range mods {
+			if m == "babel" {
+				t.Fatal("a level still runs babel")
+			}
 		}
 	}
 }

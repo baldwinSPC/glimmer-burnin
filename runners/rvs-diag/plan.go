@@ -14,22 +14,21 @@ import (
 // and the deprecated gm, pesm, smqt — is not offered, because a wrapper that
 // cannot read a module's answer can only guess it.
 const (
-	modGPUP  = "gpup"
-	modPEQT  = "peqt"
-	modMem   = "mem"
-	modBabel = "babel"
-	modPEBB  = "pebb"
-	modPBQT  = "pbqt"
-	modGST   = "gst"
-	modIET   = "iet"
-	modTST   = "tst"
+	modGPUP = "gpup"
+	modPEQT = "peqt"
+	modMem  = "mem"
+	modPEBB = "pebb"
+	modPBQT = "pbqt"
+	modGST  = "gst"
+	modIET  = "iet"
+	modTST  = "tst"
 )
 
 // moduleOrder is the order modules run in and the order they are reported in.
 // gpup is first on purpose: it is the device roster every later module is held
 // against.
 var moduleOrder = []string{
-	modGPUP, modPEQT, modMem, modBabel, modPEBB, modPBQT, modGST, modIET, modTST,
+	modGPUP, modPEQT, modMem, modPEBB, modPBQT, modGST, modIET, modTST,
 }
 
 // class says what a module's "pass" can be trusted to mean. This is the most
@@ -46,9 +45,8 @@ const (
 	// (errors == 0), peqt (every capability matched), gst/iet/tst (target met
 	// within tolerance). "pass": "false" is a hardware verdict.
 	classVerdict
-	// classMeasure: babel, pebb and pbqt emit "pass": "true" as a constant
-	// next to every record (babel rvs_stress.cpp, pebb action.cpp, pbqt
-	// action.cpp). The key carries no information. These modules MEASURE; what
+	// classMeasure: pebb and pbqt emit "pass": "true" as a constant next to
+	// every record (pebb action.cpp, pbqt action.cpp). The key carries no information. These modules MEASURE; what
 	// counts as a good number is the profile's decision, so the runner reports
 	// that the measurement was taken and never fails on it.
 	classMeasure
@@ -74,15 +72,14 @@ type moduleSpec struct {
 }
 
 var moduleSpecs = map[string]moduleSpec{
-	modGPUP:  {class: classRoster, perDevice: true, nominal: 30 * time.Second, readKeys: []string{"gpu_id", "properties"}},
-	modPEQT:  {class: classVerdict, perDevice: true, nominal: 30 * time.Second, readKeys: []string{"gpu_id", "pass"}},
-	modMem:   {class: classVerdict, perDevice: true, nominal: 20 * time.Minute, readKeys: []string{"gpu_id", "errors", "pass"}},
-	modBabel: {class: classMeasure, perDevice: true, nominal: 5 * time.Minute, readKeys: []string{"gpu_id", "MBytes/sec"}},
-	modPEBB:  {class: classMeasure, nominal: 5 * time.Minute, readKeys: []string{"throughput"}},
-	modPBQT:  {class: classMeasure, nominal: 5 * time.Minute, readKeys: []string{"throughput"}},
-	modGST:   {class: classVerdict, perDevice: true, stress: true, readKeys: []string{"gpu_id", "pass"}},
-	modIET:   {class: classVerdict, perDevice: true, stress: true, readKeys: []string{"gpu_id", "pass"}},
-	modTST:   {class: classVerdict, perDevice: true, stress: true, readKeys: []string{"gpu_id", "pass"}},
+	modGPUP: {class: classRoster, perDevice: true, nominal: 30 * time.Second, readKeys: []string{"gpu_id", "properties"}},
+	modPEQT: {class: classVerdict, perDevice: true, nominal: 30 * time.Second, readKeys: []string{"gpu_id", "pass"}},
+	modMem:  {class: classVerdict, perDevice: true, nominal: 20 * time.Minute, readKeys: []string{"gpu_id", "errors", "pass"}},
+	modPEBB: {class: classMeasure, nominal: 5 * time.Minute, readKeys: []string{"throughput"}},
+	modPBQT: {class: classMeasure, nominal: 5 * time.Minute, readKeys: []string{"throughput"}},
+	modGST:  {class: classVerdict, perDevice: true, stress: true, readKeys: []string{"gpu_id", "pass"}},
+	modIET:  {class: classVerdict, perDevice: true, stress: true, readKeys: []string{"gpu_id", "pass"}},
+	modTST:  {class: classVerdict, perDevice: true, stress: true, readKeys: []string{"gpu_id", "pass"}},
 }
 
 // levelModules maps this runner's levels onto RVS modules. They are THIS
@@ -98,8 +95,8 @@ var moduleSpecs = map[string]moduleSpec{
 // that is a fact about the part, which only the site can supply.
 var levelModules = [4][]string{
 	1: {modGPUP, modPEQT},
-	2: {modGPUP, modPEQT, modMem, modBabel},
-	3: {modGPUP, modPEQT, modMem, modBabel, modPEBB},
+	2: {modGPUP, modPEQT, modMem},
+	3: {modGPUP, modPEQT, modMem, modPEBB},
 }
 
 // namedLevels are spellings that match dcgm-diag's, so a profile that reads

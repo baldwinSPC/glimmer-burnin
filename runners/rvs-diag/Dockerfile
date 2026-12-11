@@ -15,12 +15,14 @@
 # ("Licensing rules"), NOTICE and README.md ("Licensing").  In short:
 #
 #   - RVS is MIT (Advanced Micro Devices).  Asserted below from LICENSE.
-#   - Its mem module (and one babel header) is rocm_memtest/cuda_memtest code
-#     under the University of Illinois/NCSA licence.  Permissive; its text
-#     travels in the image.  Asserted below.
-#   - Its babel module is BabelStream code (University of Bristol) under
-#     BabelStream's own STREAM-style licence: free redistribution, with a
-#     labelling condition on PUBLISHED results.  Its text travels in the image.
+#   - Its mem module is rocm_memtest/cuda_memtest code under the University
+#     of Illinois/NCSA licence.  Permissive; its text travels in the image.
+#     Asserted below.
+#   - Its babel module is NOT shipped: it is BabelStream code under
+#     BabelStream's own STREAM-derived, non-OSI licence, which the maintainer
+#     chose not to carry.  It is compiled (upstream has no switch) and then
+#     left out of the image, and out of the module table RVS reads.  HBM
+#     bandwidth is measured by memory-bw-rocm instead.
 #   - Every RVS binary links libpci (pciutils, GPL-2.0-or-later).  It is NOT
 #     compiled in: it is the Ubuntu archive's unmodified `libpci3` package,
 #     linked dynamically, whose corresponding source the Ubuntu archive
@@ -122,11 +124,6 @@ RUN set -eu; \
       echo "LICENCE ASSERTION FAILED: mem.so/README.md no longer names the Illinois/NCSA licence." >&2; \
       echo "  Read it, then update README.md (Licensing) and NOTICE." >&2; \
       exit 1; }; \
-    echo "-- licence: the babel module must still be the BabelStream code NOTICE names"; \
-    grep -q 'Tom Deakin, Simon McIntosh-Smith' /rvs-src/babel.so/src/rvs_stress.cpp || { \
-      echo "LICENCE ASSERTION FAILED: babel.so/src/rvs_stress.cpp no longer carries the BabelStream" >&2; \
-      echo "  copyright. Read its header, then update README.md (Licensing) and NOTICE." >&2; \
-      exit 1; }; \
     echo "-- the licence texts that travel in the image"; \
     mkdir -p /out/licenses; \
     cp /rvs-src/LICENSE /out/licenses/LICENSE-rocm-validation-suite-MIT.txt; \
@@ -135,17 +132,7 @@ RUN set -eu; \
     grep -q 'University of Illinois\.  All rights reserved' /out/licenses/LICENSE-mem-rocm_memtest-NCSA.txt \
       && grep -q 'DEALINGS WITH THE SOFTWARE' /out/licenses/LICENSE-mem-rocm_memtest-NCSA.txt || { \
       echo "LICENCE ASSERTION FAILED: could not extract the whole NCSA text from mem.so/README.md." >&2; \
-      exit 1; }; \
-    sed -n '1,/\*\//p' /rvs-src/babel.so/include/rvs_memkernel.h \
-      > /out/licenses/LICENSE-babel-rvs_memkernel-NCSA.txt; \
-    grep -q 'University of Illinois' /out/licenses/LICENSE-babel-rvs_memkernel-NCSA.txt || { \
-      echo "LICENCE ASSERTION FAILED: babel.so/include/rvs_memkernel.h lost its NCSA header." >&2; \
       exit 1; }
-
-# The BabelStream licence text.  RVS carries the code but not the LICENSE its
-# headers refer to, so this repository carries it, taken from
-# UoB-HPC/BabelStream at 5913391d80cd54b6a509c587fe7cec31f8005a1d.
-COPY licenses/BabelStream-LICENSE.txt /out/licenses/LICENSE-babel-BabelStream.txt
 
 # ── the result schema: every key the reader depends on is in RVS's own schema ─
 COPY --from=gobuild /out/rvs-diag /out/rvs-diag
@@ -201,10 +188,20 @@ RUN set -eu; \
     cp -a "$src"/lib/librvslib.so* /stage/opt/rocm/lib/; \
     cp -a "$src/lib/rvs" /stage/opt/rocm/lib/rvs; \
     cp -a "$src/share/rocm-validation-suite/conf" /stage/opt/rocm/share/rocm-validation-suite/conf; \
-    test -f /stage/opt/rocm/share/rocm-validation-suite/conf/.rvsmodules.config; \
-    for m in gpup peqt mem babel pebb pbqt gst iet tst; do \
+    modcfg=/stage/opt/rocm/share/rocm-validation-suite/conf/.rvsmodules.config; \
+    test -f "$modcfg"; \
+    for m in gpup peqt mem pebb pbqt gst iet tst; do \
       test -e "/stage/opt/rocm/lib/rvs/lib${m}.so" || { echo "module lib${m}.so was not built" >&2; exit 1; }; \
     done; \
+    echo "-- babel (BabelStream code) is not shipped: drop its library and its module-table entry"; \
+    rm -f /stage/opt/rocm/lib/rvs/libbabel.so*; \
+    sed -i '/^babel:/d' "$modcfg"; \
+    if ls /stage/opt/rocm/lib/rvs/ | grep -q babel || grep -q babel "$modcfg"; then \
+      echo "babel is still in the staged tree" >&2; exit 1; \
+    fi; \
+    if grep -rlq 'Tom Deakin' /stage; then \
+      echo "BabelStream-copyrighted content is still in the staged tree:" >&2; grep -rl 'Tom Deakin' /stage >&2; exit 1; \
+    fi; \
     \
     export LD_LIBRARY_PATH="/stage/opt/rocm/lib:/opt/rocm/lib:/opt/rocm/lib/llvm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"; \
     : > /tmp/libs; \
@@ -293,8 +290,8 @@ RUN set -eu; \
       fi; \
     done; \
     test -f /opt/rocm/share/rocm-validation-suite/conf/.rvsmodules.config; \
+    if [ -e /opt/rocm/lib/rvs/libbabel.so ]; then echo "libbabel.so must not ship" >&2; exit 1; fi; \
     for f in LICENSE-rocm-validation-suite-MIT.txt LICENSE-mem-rocm_memtest-NCSA.txt \
-             LICENSE-babel-rvs_memkernel-NCSA.txt LICENSE-babel-BabelStream.txt \
              LICENSE-mxDataGenerator-MIT.txt libpci-SOURCE.txt RUNTIME-PACKAGES.txt; do \
       test -s "/usr/share/licenses/rocm-validation-suite/$f" || { echo "missing licence file $f" >&2; exit 1; }; \
     done

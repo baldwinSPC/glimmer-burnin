@@ -51,7 +51,7 @@ func num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 // module.
 //
 // The parameter blocks are the ones RVS ships as its own examples
-// (rvs/conf/{mem,babel,pebb_single,pbqt_single,peqt_single,gpup_single,
+// (rvs/conf/{mem,pebb_single,pbqt_single,peqt_single,gpup_single,
 // tst_single}.conf and the GST/IET examples in docs/ug1main.md), trimmed to
 // the keys that matter, not tuned: where this runner has no measurement of its
 // own, upstream's example is the only defensible default.
@@ -73,9 +73,6 @@ func generateConfig(p plan, t targets) string {
 			b.WriteString("  parallel: true\n  count: 1\n  wait: 100\n  mapped_memory: false\n" +
 				"  mem_blocks: 128\n  num_passes: 500\n  thrds_per_blk: 64\n  stress: true\n" +
 				"  num_iter: 50000\n  exclude: 9 10\n")
-		case modBabel:
-			b.WriteString("  parallel: true\n  count: 1\n  num_iter: 5000\n  array_size: 33554432\n" +
-				"  test_type: 2\n  mibibytes: false\n")
 		case modPEBB:
 			b.WriteString("  log_interval: 800\n  duration: 5000\n  device_to_host: true\n" +
 				"  host_to_device: true\n  parallel: true\n  block_size: 51200000\n  link_type: 2\n")

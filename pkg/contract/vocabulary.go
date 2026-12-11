@@ -84,7 +84,7 @@ const (
 	// result schema, but it has not run against a real part, has no published
 	// image, and pkg/runnerimages carries no default for it. The image builds
 	// RVS from source at a pinned commit and carries it, with its licence
-	// texts (MIT, NCSA, BabelStream) and the distro libpci it links; see
+	// texts (MIT, NCSA) and the distro libpci it links, minus the babel module; see
 	// runners/rvs-diag/README.md, "Licensing".
 	KindRVSDiag TestKind = "rvs-diag"
 

@@ -275,10 +275,8 @@ func judgeModule(r modResult, m string, recs []record, roster []string) modResul
 			}
 			measured++
 		case classMeasure:
-			if !hasMeasurement(m, rec) {
-				if m != modBabel { // babel's header record carries sizes, not a rate
-					problems = append(problems, fmt.Sprintf("%s has no measured throughput (%q)", who(id), rec["throughput"]))
-				}
+			if !hasMeasurement(rec) {
+				problems = append(problems, fmt.Sprintf("%s has no measured throughput (%q)", who(id), rec["throughput"]))
 				continue
 			}
 			if id != "" {
@@ -316,11 +314,7 @@ func judgeModule(r modResult, m string, recs []record, roster []string) modResul
 	return r
 }
 
-func hasMeasurement(m string, rec record) bool {
-	if m == modBabel {
-		_, ok := leadingFloat(rec["MBytes/sec"])
-		return ok
-	}
+func hasMeasurement(rec record) bool {
 	_, ok := leadingFloat(rec["throughput"])
 	return ok
 }

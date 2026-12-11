@@ -60,7 +60,7 @@ licensed, and a site can use them directly today:
 
 | Tool | Licence | Becomes |
 |---|---|---|
-| ROCm Validation Suite (RVS) | MIT; its `mem` module NCSA, `babel` BabelStream; links the distro's GPL libpci — see [`rvs-diag`](../../runners/rvs-diag/README.md#licensing) | `rvs-diag` (RVS bundled) |
+| ROCm Validation Suite (RVS) | MIT; its `mem` module NCSA; links the distro's GPL libpci; `babel` (BabelStream) left out — see [`rvs-diag`](../../runners/rvs-diag/README.md#licensing) | `rvs-diag` (RVS bundled) |
 | rccl-tests | BSD-3-Clause | the `nccl` AMD image |
 | TransferBench | MIT | the `memory-bw` AMD image |
 

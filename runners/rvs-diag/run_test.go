@@ -66,12 +66,12 @@ func TestHealthyLevel2PassesEndToEnd(t *testing.T) {
 	if code != exitPass || res.Verdict != runner.VerdictPass {
 		t.Fatalf("code %d verdict %v\n%s", code, res.Verdict, out)
 	}
-	if res.Metrics["devicesVisible"] != "2" || res.Metrics["testsRun"] != "4" ||
+	if res.Metrics["devicesVisible"] != "2" || res.Metrics["testsRun"] != "3" ||
 		res.Metrics["diagTestsFailed"] != "0" || res.Metrics["deviceMemoryErrors"] != "0" {
 		t.Errorf("metrics = %v", res.Metrics)
 	}
 	if res.Metrics["diagLevel"] != "2" || res.Metrics["diagLevelSource"] != "explicit" ||
-		res.Metrics["diagModules"] != "gpup=pass,peqt=pass,mem=pass,babel=pass" {
+		res.Metrics["diagModules"] != "gpup=pass,peqt=pass,mem=pass" {
 		t.Errorf("provenance metrics = %v", res.Metrics)
 	}
 }
@@ -215,7 +215,7 @@ func TestASiteConfigNeedsTheModulesItRuns(t *testing.T) {
 	if code, _, res := runOnce(t); code != exitError || !strings.Contains(res.Message, "BURNIN_RVS_MODULES") {
 		t.Fatalf("code %d message %q", code, res.Message)
 	}
-	t.Setenv("BURNIN_RVS_MODULES", "mem,babel,peqt")
+	t.Setenv("BURNIN_RVS_MODULES", "mem,peqt")
 	code, out, res := runOnce(t)
 	if code != exitPass || res.Metrics["diagConfig"] != "site" {
 		t.Fatalf("code %d metrics %v\n%s", code, res.Metrics, out)

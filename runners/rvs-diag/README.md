@@ -36,8 +36,8 @@ target:
 | Level | Modules | What it checks | Nominal budget* |
 |-------|---------|----------------|-----------------|
 | 1 `short` | `gpup`, `peqt` | RVS can enumerate the devices; the `amdgpu` driver is bound | ~1 min |
-| 2 `medium` | + `mem`, `babel` | device memory test (walking-ones, moving inversions, …); BabelStream bandwidth | ~26 min |
-| 3 `long` | + `pebb` | PCIe host-to-device bandwidth | ~31 min |
+| 2 `medium` | + `mem` | device memory test (walking-ones, moving inversions, …) | ~21 min |
+| 3 `long` | + `pebb` | PCIe host-to-device bandwidth | ~26 min |
 
 \* **Unmeasured.** These are upper-bound guesses used to derive a level from a
 duration and to size the runner's own timeout. They are replaced by measured
@@ -47,8 +47,12 @@ figures after the first hardware run.
 Each per-device module's results are held against the devices `gpup` listed, so
 one GPU that went quiet is a coverage gap, not a pass carried by the others.
 
+RVS's `babel` (BabelStream) module is not in this image (see
+[Licensing](#licensing)); device-memory bandwidth comes from
+[`memory-bw-rocm`](../memory-bw-rocm/).
+
 Modules can also be named directly with `BURNIN_RVS_MODULES`
-(`gpup, peqt, mem, babel, pebb, pbqt, gst, iet, tst`). Three are never in a
+(`gpup, peqt, mem, pebb, pbqt, gst, iet, tst`). Three are never in a
 level, on purpose:
 
 - `gst` (GPU GEMM stress), `iet` (power stress) and `tst` (thermal stress) need a
@@ -136,7 +140,7 @@ In order, because the order *is* the policy:
 ### What `pass` means, module by module
 
 This is read from the module sources at the pinned commit, not the user guide,
-and it is the most important table here: **three modules print `"pass": "true"`
+and it is the most important table here: **two of the measuring modules print `"pass": "true"`
 unconditionally**.
 
 | Module | Class | `pass` is | Source (rocm-7.2.4) |
@@ -145,7 +149,6 @@ unconditionally**.
 | `mem` | verdict | `errors == 0`; a record saying pass with errors is a contradiction → `Error` | `mem.so/src/rvs_memworker.cpp:136` |
 | `gst`, `iet`, `tst` | verdict | the target was met within tolerance; an `err` key marks a run that could not finish | `gst.so/src/gst_worker.cpp:369`, `tst.so/src/tst_worker.cpp:331` |
 | `gpup` | roster | no `pass` at all; it only says which devices RVS saw | schema |
-| `babel` | measure | **constant `"true"`** | `babel.so/src/rvs_stress.cpp:316` |
 | `pebb` | measure | **constant `"true"`** | `pebb.so/src/action.cpp:409` |
 | `pbqt` | measure | **constant `"true"`** | `pbqt.so/src/action.cpp:268` |
 
@@ -171,7 +174,7 @@ figure itself in a profile once the capture says what it looks like.
 | `BURNIN_RVS_KFD_PATH` | `/dev/kfd` | The device node the pre-flight check looks for |
 
 The generated config uses the parameter blocks RVS ships as its own examples
-(`rvs/conf/{mem,babel,pebb_single,pbqt_single,peqt_single,gpup_single,tst_single}.conf`
+(`rvs/conf/{mem,pebb_single,pbqt_single,peqt_single,gpup_single,tst_single}.conf`
 and the GST/IET examples in `docs/ug1main.md`), trimmed, not tuned. `peqt` asserts
 only `kernel_driver: ^amdgpu$`; link speed and width are properties of the
 platform, so a profile that wants them supplies a site config.
@@ -229,11 +232,17 @@ records the decision and its limits.
 | Component | Licence | How it is in the image | Obligation, and how it is met |
 |-----------|---------|------------------------|-------------------------------|
 | RVS (`rvs`, `librvslib`, modules) | MIT, © Advanced Micro Devices | built from source at `rocm-7.2.4` (`bbbb2699dd534bce6cbf7bb8be7baf1a866937d6`) | notice + licence text: `/usr/share/licenses/rocm-validation-suite/LICENSE-rocm-validation-suite-MIT.txt` |
-| `mem` module (rocm_memtest, a cuda_memtest fork) and `babel.so/include/rvs_memkernel.h` | University of Illinois/NCSA | compiled into `libmem.so` / `libbabel.so` | reproduce the copyright and licence in the documentation: `LICENSE-mem-rocm_memtest-NCSA.txt`, `LICENSE-babel-rvs_memkernel-NCSA.txt`, extracted from the pinned source at build time |
-| `babel` module (BabelStream, © Tom Deakin, Simon McIntosh-Smith, University of Bristol) | BabelStream's own STREAM-derived licence (not OSI; GitHub classifies it `NOASSERTION`) | compiled into `libbabel.so` | free to use and redistribute; **published** results from modified code must be labelled (e.g. "based on a variant of the BabelStream benchmark code"). Text: `LICENSE-babel-BabelStream.txt`, carried in this repository (`licenses/`) from `UoB-HPC/BabelStream` at `5913391d80cd54b6a509c587fe7cec31f8005a1d` because RVS does not carry it |
+| `mem` module (rocm_memtest, a cuda_memtest fork) | University of Illinois/NCSA | compiled into `libmem.so` | reproduce the copyright and licence in the documentation: `LICENSE-mem-rocm_memtest-NCSA.txt`, extracted from the pinned source at build time |
 | mxDataGenerator | MIT, © Advanced Micro Devices | header-only, fetched by RVS's configure at the commit RVS pins (`12c016dc…`), asserted by the build | `LICENSE-mxDataGenerator-MIT.txt` |
 | libpci (pciutils) | **GPL-2.0-or-later** | the Ubuntu archive's unmodified `libpci3`, **dynamically linked** by every RVS binary; not compiled in | source availability: the exact package and source-package version are written to `libpci-SOURCE.txt` at build time, and that source is in the Ubuntu archive; the licence is `/usr/share/doc/libpci3/copyright` |
 | ROCm userland (HIP, ROCr, rocBLAS, hipBLASLt, hipRAND, rocRAND, amd_smi, …) and other distro libraries | each package's own (mostly MIT/NCSA) | installed unmodified from `repo.radeon.com/rocm/apt/7.2.4` and the Ubuntu archive | each package's copyright files as dpkg installs them; the full list with versions is `RUNTIME-PACKAGES.txt` |
+
+**`babel` is not shipped.** RVS's `babel` module is BabelStream code (University
+of Bristol) under BabelStream's own STREAM-derived, non-OSI licence, and the
+maintainer decided not to carry it. Upstream builds it unconditionally, so the
+image build deletes `libbabel.so` and its line in `.rvsmodules.config`, and
+checks both are gone; the runner refuses `BURNIN_RVS_MODULES=babel`. Device
+(HBM) bandwidth is measured by [`memory-bw-rocm`](../memory-bw-rocm/) instead.
 
 How the image keeps this true:
 
@@ -243,8 +252,8 @@ How the image keeps this true:
   up as a new line in `RUNTIME-PACKAGES.txt` (and the build log), not as a
   silent addition.
 - Every licence fact above is **re-asserted on every build** from the pinned
-  source: RVS's `LICENSE` is MIT, `mem` is Illinois/NCSA, `babel` still carries
-  the BabelStream copyright, mxDataGenerator is the pinned commit and MIT, and
+  source: RVS's `LICENSE` is MIT, `mem` is Illinois/NCSA, mxDataGenerator is
+  the pinned commit and MIT, and
   libpci is still linked. If one changes, the build fails and says to update
   this section and `NOTICE`.
 - Only `rvs`, `librvslib`, the module libraries and their `conf/` ship; no RVS
@@ -289,10 +298,10 @@ source at `rocm-7.2.4`, and checked only against fixtures constructed from them
 
 - The real JSON a part produces: whether `pass` is lower-case `"true"`/`"false"`
   everywhere (the sources write lower case; the user guide's text lines say
-  `TRUE`), what `throughput` looks like (number? with a unit?), and whether `babel`
-  and `pbqt` records carry `gpu_id`.
+  `TRUE`), what `throughput` looks like (number? with a unit?), and whether `pbqt`
+  records carry `gpu_id`.
 - Whether `gpup` writes a `properties` object for every device on an APU.
-- Whether `mem`, `babel` and `pebb` complete on a 40-CU APU with shared LPDDR5X,
+- Whether `mem` and `pebb` complete on a 40-CU APU with shared LPDDR5X,
   and in how long — the nominal budgets are guesses.
 - Whether a `peqt` run with `kernel_driver: ^amdgpu$` passes on such a part.
 - What RVS exits with on each failure path beyond what the source shows.
