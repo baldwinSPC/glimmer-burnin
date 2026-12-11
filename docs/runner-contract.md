@@ -86,6 +86,11 @@ which means, precisely:
 - at least one character before the `_SKIP`, so a bare `SKIP` does not count;
 - a word boundary after it, so `NCCL_SKIPPED` does not count. `NCCL_SKIP:` does.
 
+- on a line the runner printed itself: a line inside a fenced artifact payload
+  never counts, even if it starts with `FOO_SKIP`. The marker may sit on any
+  such line, not only the last, because stderr is merged into the log and
+  runners log prose after printing it.
+
 Shipped examples: `FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`,
 `GPUDIRECT_RDMA_SKIP:`, `STRESSAPPTEST_SKIP:`, `DCGM_DIAG_SKIP:`,
 `MEMORY_BW_SKIP:`, `CLOCKPROBE_SKIP:`.
