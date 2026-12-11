@@ -78,6 +78,64 @@ int main() {
 	p = forDevices(nullptr, 0);
 	check(!p.known && p.edgeC == kFallbackEdgeC, "no devices: fallback, not a class");
 
+	// ── judge: per-sensor ceilings ──────────────────────────────────────────
+	auto pickOf = [](const char *arch) {
+		std::string a[] = {arch};
+		return forDevices(a, 1);
+	};
+	{
+		// MI300-style: edge ABSENT, junction and mem read. Judged on those.
+		const Pick mi = pickOf("gfx942");
+		check(mi.cdna && mi.junctionC == 100.0 && mi.memoryC == 95.0, "CDNA pick carries all three ceilings");
+		Peaks ok;
+		ok.junction = 88.0;
+		ok.mem = 80.0;
+		check(judge(ok, mi).outcome == Outcome::Pass, "MI300 under its ceilings passes without an edge sensor");
+		Peaks hotJ = ok;
+		hotJ.junction = 101.0;
+		Judgement j = judge(hotJ, mi);
+		check(j.outcome == Outcome::Fail && j.reason.find("junction") != std::string::npos,
+		      "junction over its ceiling fails and names junction");
+		Peaks hotM = ok;
+		hotM.mem = 96.0;
+		j = judge(hotM, mi);
+		check(j.outcome == Outcome::Fail && j.reason.find("memory") != std::string::npos,
+		      "memory over its ceiling fails and names memory");
+		Peaks hotE = ok;
+		hotE.edge = 91.0;
+		check(judge(hotE, mi).outcome == Outcome::Fail, "edge over the CDNA edge ceiling fails");
+		Peaks atLimit;
+		atLimit.junction = 100.0;
+		check(judge(atLimit, mi).outcome == Outcome::Pass, "exactly at the ceiling is not over it");
+		// No sensor at all on a CDNA part: n/a, never Pass.
+		check(judge(Peaks{}, mi).outcome == Outcome::NotApplicable, "CDNA with no readable sensor is n/a");
+		// ...but a Fail elsewhere still wins over n/a ordering: n/a needs NO reading.
+		check(judge(hotJ, mi).outcome == Outcome::Fail, "a reading over its ceiling is a Fail");
+	}
+	{
+		// gfx1151 edge-only: no junction/mem ceilings, so those are evidence only.
+		const Pick halo = pickOf("gfx1151");
+		check(!halo.cdna && halo.junctionC == kNone && halo.memoryC == kNone, "Halo has an edge ceiling only");
+		Peaks e;
+		e.edge = 95.0;
+		check(judge(e, halo).outcome == Outcome::Pass, "Halo edge under 100 passes");
+		e.edge = 101.0;
+		check(judge(e, halo).outcome == Outcome::Fail, "Halo edge over 100 fails");
+		Peaks j;
+		j.junction = 120.0;
+		check(judge(j, halo).outcome == Outcome::Pass, "a Halo junction reading has no ceiling and is evidence");
+		check(judge(Peaks{}, halo).outcome == Outcome::Pass, "non-CDNA with no sensor keeps the old behaviour");
+	}
+	{
+		// A mixed pod takes the strictest of each ceiling.
+		std::string mixed2[] = {"gfx1151", "gfx950"};
+		const Pick m = forDevices(mixed2, 2);
+		check(m.cdna && m.junctionC == 100.0 && m.memoryC == 95.0 && m.edgeC == 90.0, "mixed pod strictest per sensor");
+		const Pick unlisted = pickOf("gfx908");
+		check(unlisted.cdna && !unlisted.known, "an unlisted CDNA arch is still CDNA, on the fallback edge");
+		check(judge(Peaks{}, unlisted).outcome == Outcome::NotApplicable, "unlisted CDNA with no sensor is n/a");
+	}
+
 	if (failures == 0) std::printf("thermal_ceiling_test: all checks passed\n");
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

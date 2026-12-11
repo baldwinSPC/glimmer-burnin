@@ -110,6 +110,7 @@
 
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "hwmon_labels.h"
 #include "kmsg/kmsg_watch.h"
 
 namespace soak {
@@ -486,6 +487,12 @@ struct Measurement {
 
 	bool tempKnown = false;
 	double peakTempC = 0;
+	// Junction and memory peaks, read by hwmon label (hwmon_labels.h). Instinct
+	// parts may expose no edge sensor, so these are what a CDNA run is judged on.
+	bool junctionKnown = false;
+	double peakJunctionC = 0;
+	bool memTempKnown = false;
+	double peakMemTempC = 0;
 	double meanTempC = 0;  // device 0's; evidence, not folded
 
 	bool powerKnown = false;
@@ -569,6 +576,8 @@ struct DeviceCtx {
 	// Sysfs samples, taken on the sampleIntervalMs cadence.
 	double tempSum = 0, tempMax = 0;
 	long tempN = 0;
+	double junctionMax = 0, memTempMax = 0;
+	long junctionN = 0, memTempN = 0;
 	double powerSum = 0, powerMax = 0;
 	long powerN = 0;
 	double sclkSum = 0, ratedMHz = 0, minSclkPct = 100.0;
@@ -693,6 +702,15 @@ inline void takeSample(DeviceCtx *d) {
 		d->tempSum += *t;
 		d->tempMax = std::max(d->tempMax, *t);
 	}
+	const hwmonlabels::Temps lt = hwmonlabels::read(d->card.hwmon);
+	if (lt.junction) {
+		d->junctionN++;
+		d->junctionMax = std::max(d->junctionMax, *lt.junction);
+	}
+	if (lt.mem) {
+		d->memTempN++;
+		d->memTempMax = std::max(d->memTempMax, *lt.mem);
+	}
 	if (const auto p = readPowerW(d->card)) {
 		d->powerN++;
 		d->powerSum += *p;
@@ -731,6 +749,8 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k) {
 		r.values["sustained_clock_pct"] = 100.0 * (d.sclkSum / d.sclkN) / d.ratedMHz;
 	}
 	if (d.tempN > 0) r.values[stripEq(k.temp)] = d.tempMax;
+	if (d.junctionN > 0) r.values["temp_junction_max_c"] = d.junctionMax;
+	if (d.memTempN > 0) r.values["temp_mem_max_c"] = d.memTempMax;
 	if (d.powerN > 0) r.values[stripEq(k.power)] = d.powerMax;
 	r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostDiffs);
 	r.values["nonfinite_count"] = static_cast<double>(d.hostNonfinite);
@@ -754,6 +774,10 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
 	if (m->clockKnown) m->sustainedClockPct = v;
 	m->tempKnown = get("peak_temp_c", &v) || get("gpu_temp_c", &v);
 	if (m->tempKnown) m->peakTempC = v;
+	m->junctionKnown = get("temp_junction_max_c", &v);
+	if (m->junctionKnown) m->peakJunctionC = v;
+	m->memTempKnown = get("temp_mem_max_c", &v);
+	if (m->memTempKnown) m->peakMemTempC = v;
 	m->powerKnown = get("peak_power_w", &v) || get("power_draw_w", &v);
 	if (m->powerKnown) m->peakPowerW = v;
 	if (get("miscompares", &v) || get("errors", &v)) m->miscompares = static_cast<unsigned long long>(v);
@@ -828,6 +852,8 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 		std::printf("%s%.1f\n", k.temp, m.peakTempC);
 		std::printf("mean_temp_under_load_c=%.1f\n", m.meanTempC);
 	}
+	if (m.junctionKnown) std::printf("temp_junction_max_c=%.1f\n", m.peakJunctionC);
+	if (m.memTempKnown) std::printf("temp_mem_max_c=%.1f\n", m.peakMemTempC);
 	if (m.powerKnown) std::printf("%s%.2f\n", k.power, m.peakPowerW);
 	if (m.clockKnown) {
 		std::printf("sustained_clock_pct=%.2f\n", m.sustainedClockPct);

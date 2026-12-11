@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1210,5 +1211,25 @@ func TestDeclaresSkipIsNotFooledByProse(t *testing.T) {
 	}
 	if !DeclaresSkip("first line\nHOST_HEALTH_SKIP: reason\nlast line") {
 		t.Error("a marker on a middle line was not found; stdout and stderr are merged, so it can be anywhere")
+	}
+}
+
+// thermal-soak-rocm reports junction and memory peaks by sensor label. They are
+// what a CDNA run is judged on, so they must land on registered metrics, not
+// on an unregistered name a threshold could silently never see.
+func TestParse_ThermalSoakJunctionAndMemoryAreRegistered(t *testing.T) {
+	got := Parse("thermal-soak", "peak_temp_c=70.0\ntemp_junction_max_c=88.5\ntemp_mem_max_c=71.0\nTHERMAL_SOAK_PASS\n", 0)
+	for name, want := range map[string]float64{"gpuTempC": 70.0, "tempJunctionMaxC": 88.5, "tempMemMaxC": 71.0} {
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("%s is not registered", name)
+		}
+		v, ok := got.Metrics[name]
+		if !ok {
+			t.Errorf("%s was not parsed; metrics: %v", name, got.Metrics)
+			continue
+		}
+		if f, err := strconv.ParseFloat(v, 64); err != nil || f != want {
+			t.Errorf("%s = %q, want %v", name, v, want)
+		}
 	}
 }

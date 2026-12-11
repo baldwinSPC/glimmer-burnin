@@ -196,6 +196,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"ratedMemClockMHz":           {UnitMegahertz, ThresholdUseEvidence},
 		"gpuTempC":                   {UnitCelsius, ThresholdUseAcceptance},
 		"meanTempUnderLoadC":         {UnitCelsius, ThresholdUseAcceptance},
+		"tempJunctionMaxC":           {UnitCelsius, ThresholdUseAcceptance},
+		"tempMemMaxC":                {UnitCelsius, ThresholdUseAcceptance},
 		"tempAtMinClockC":            {UnitCelsius, ThresholdUseEvidence},
 		"thermalTempThresholdC":      {UnitCelsius, ThresholdUseEvidence},
 		"powerDrawW":                 {UnitWatts, ThresholdUseAcceptance},

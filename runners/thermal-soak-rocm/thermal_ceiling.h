@@ -34,6 +34,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdio>
+#include <optional>
 #include <string>
 
 #include "gfx_offload.h"
@@ -89,6 +91,9 @@ inline const Class *find(const char *gcnArch) {
 
 struct Pick {
 	double edgeC = kFallbackEdgeC;
+	double junctionC = kNone;  // strictest junction ceiling among the classes, or kNone
+	double memoryC = kNone;    // likewise for memory
+	bool cdna = false;     // any device is a CDNA (gfx9) part
 	bool known = false;    // every device had a row
 	std::string classes;   // "gfx942" / "gfx942,gfx1151" / with "?name" for unlisted
 };
@@ -105,6 +110,13 @@ inline Pick forDevices(const std::string *archs, std::size_t n) {
 	bool first = true;
 	for (std::size_t i = 0; i < n; i++) {
 		const Class *c = find(archs[i].c_str());
+		if (gfxoffload::parse(archs[i].c_str()).major == 9) p.cdna = true;
+		if (c != nullptr) {
+			if (c->junctionC != kNone && (p.junctionC == kNone || c->junctionC < p.junctionC))
+				p.junctionC = c->junctionC;
+			if (c->memoryC != kNone && (p.memoryC == kNone || c->memoryC < p.memoryC))
+				p.memoryC = c->memoryC;
+		}
 		double edge = kFallbackEdgeC;
 		std::string label;
 		if (c != nullptr && c->edgeC != kNone) {
@@ -122,6 +134,45 @@ inline Pick forDevices(const std::string *archs, std::size_t n) {
 		first = false;
 	}
 	return p;
+}
+
+// Peaks are what the soak measured, per sensor; nullopt is "not readable".
+struct Peaks {
+	std::optional<double> edge, junction, mem;
+};
+
+enum class Outcome { Pass, Fail, NotApplicable };
+
+struct Judgement {
+	Outcome outcome = Outcome::Pass;
+	std::string reason;
+};
+
+// judge compares every readable sensor with its own class ceiling and Fails on
+// ANY over its ceiling. A sensor with no ceiling for the class (a Halo has no
+// junction row) is evidence only. A CDNA part with no readable sensor at all is
+// NotApplicable, never Pass: it has produced no thermal evidence, and on MI300
+// the edge sensor the runner used to rely on may simply not exist. A non-CDNA
+// part with nothing readable keeps the old behaviour (Pass), as before.
+inline Judgement judge(const Peaks &peaks, const Pick &pick) {
+	Judgement j;
+	auto over = [&](const char *name, const std::optional<double> &v, double ceil) {
+		if (j.outcome == Outcome::Fail || !v || ceil == kNone || *v <= ceil) return;
+		char buf[160];
+		std::snprintf(buf, sizeof(buf), "peak %s temperature %.0fC exceeded the %.0fC ceiling", name,
+		              *v, ceil);
+		j.outcome = Outcome::Fail;
+		j.reason = buf;
+	};
+	over("edge", peaks.edge, pick.edgeC);
+	over("junction", peaks.junction, pick.junctionC);
+	over("memory", peaks.mem, pick.memoryC);
+	if (j.outcome == Outcome::Fail) return j;
+	if (pick.cdna && !peaks.edge && !peaks.junction && !peaks.mem) {
+		j.outcome = Outcome::NotApplicable;
+		j.reason = "no temperature sensor (edge, junction, mem) was readable on a CDNA part";
+	}
+	return j;
 }
 
 }  // namespace thermalceil

@@ -85,7 +85,7 @@ func TestEveryBuiltCDNAArchHasThermalCeilings(t *testing.T) {
 
 func TestEveryRocmRunnerThatJudgesTemperatureReadsTheClassCeilings(t *testing.T) {
 	// A runner judges temperature when it compares a peak against a limit.
-	judges := regexp.MustCompile(`(?i)peakTempC\s*>|exceeded the .*ceiling`)
+	judges := regexp.MustCompile(`(?i)peakTempC\s*>|exceeded the .*ceiling|thermalceil::judge`)
 	found := 0
 	for _, d := range rocmRunners(t) {
 		srcs, _ := filepath.Glob(filepath.Join(d, "*.cc"))
@@ -122,5 +122,31 @@ func TestEveryRocmRunnerThatJudgesTemperatureReadsTheClassCeilings(t *testing.T)
 	if found == 0 {
 		t.Fatal("no -rocm runner was found judging a temperature; thermal-soak-rocm must, " +
 			"so the detection pattern has stopped matching")
+	}
+}
+
+// The shared soak engine reads temperatures through hwmon_labels.h, so every
+// runner carrying the engine must carry and COPY the header too, or its image
+// fails to build. sharedsource_test.go holds the copies identical.
+func TestSoakEngineRunnersShipHwmonLabels(t *testing.T) {
+	n := 0
+	for _, d := range rocmRunners(t) {
+		if _, err := os.Stat(filepath.Join(d, "soak_core_rocm.h")); err != nil {
+			continue
+		}
+		n++
+		if _, err := os.Stat(filepath.Join(d, "hwmon_labels.h")); err != nil {
+			t.Errorf("%s carries soak_core_rocm.h but not hwmon_labels.h", d)
+		}
+		docker, err := os.ReadFile(filepath.Join(d, "Dockerfile"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !regexp.MustCompile(`(?m)^COPY\s.*\bhwmon_labels\.h\b`).Match(docker) {
+			t.Errorf("%s/Dockerfile does not COPY hwmon_labels.h", d)
+		}
+	}
+	if n < 2 {
+		t.Fatalf("expected the two soak runners, found %d; the detection has stopped matching", n)
 	}
 }

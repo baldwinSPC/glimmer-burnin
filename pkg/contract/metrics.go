@@ -531,6 +531,20 @@ var registry = map[string]Metric{
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"tempJunctionMaxC": {
+		Name: "tempJunctionMaxC", Unit: UnitCelsius,
+		Description:  "peak junction (hotspot) temperature observed, from the amdgpu hwmon sensor labelled junction; the sensor to watch on Instinct parts, where the edge sensor is often absent. Distinct from gpuTempC, which is the edge reading",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tempMemMaxC": {
+		Name: "tempMemMaxC", Unit: UnitCelsius,
+		Description:  "peak memory (HBM) temperature observed, from the amdgpu hwmon sensor labelled mem",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"tempAtMinClockC": {
 		Name: "tempAtMinClockC", Unit: UnitCelsius,
 		Description:  "the temperature recorded at the sample where the SM clock was lowest; it exists to attribute a clock shortfall to heat or to a power-delivery wedge, and its value depends on which single sample happened to be the minimum — so it explains a verdict rather than deciding one",

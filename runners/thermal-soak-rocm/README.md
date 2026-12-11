@@ -30,7 +30,7 @@ thermal watchdog itself.
 
 **The 100 °C is the Halo (gfx1151) row, not a global.** It is far too lenient for
 an Instinct part, which is already throttling by then, so `thermal_ceiling.h`
-carries a row per class and the runner judges the *edge* sensor against the row
+carries a row per class and the runner judges edge, junction and memory against the row
 for the devices it runs on (`temp_ceiling_class` and `temp_ceiling_source` are
 echoed with `temp_ceiling_c`):
 
@@ -48,8 +48,13 @@ the datasheets publish no per-sensor limit. The card's own value is
 campaign's measured junction baselines replace these rows. A mixed pod is judged
 against its strictest class; an arch with no row (gfx1100) keeps the old 100 °C
 and says `temp_ceiling_source=fallback`. `THERMAL_SOAK_MAX_TEMP_C` overrides all
-of it. Only the edge sensor (`temp1`) is read today, so the junction and memory
-ceilings are recorded for the engine to adopt, not yet judged.
+of it. Sensors are read **by hwmon label**
+(`hwmon_labels.h`: `edge`, `junction`, `mem`), because an MI300-class part may
+expose no edge sensor at all. The run reports `temp_junction_max_c` and
+`temp_mem_max_c` (`tempJunctionMaxC`, `tempMemMaxC`) beside `peak_temp_c`, and
+fails if ANY readable sensor is over its ceiling. A CDNA part with no readable
+sensor is SKIP (n/a), never a pass; a Halo with nothing readable behaves as
+before.
 
 ## The clock floor is looser than clockprobe's, deliberately
 

@@ -33,6 +33,8 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"sustained_clock_pct", devices::Fold::Min},
     {"sustained_throughput_tflops", devices::Fold::Min},
     {"peak_temp_c", devices::Fold::Max},
+    {"temp_junction_max_c", devices::Fold::Max},
+    {"temp_mem_max_c", devices::Fold::Max},
     {"peak_power_w", devices::Fold::Max},
     {"miscompares", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
@@ -126,20 +128,25 @@ static int runMain() {
 	// still printed there (device 0 only); duration_requested_s is this
 	// process's config, printed here.
 	std::printf("duration_requested_s=%ld\n", durationSeconds);
-	// THERMAL_SOAK_MAX_TEMP_C wins when set; otherwise the class ceiling.
+	// THERMAL_SOAK_MAX_TEMP_C, when set, replaces the EDGE ceiling only; the
+	// junction and memory ceilings are always the class's.
 	const char *tempOverride = std::getenv("THERMAL_SOAK_MAX_TEMP_C");
 	const bool tempOverridden = tempOverride != nullptr && *tempOverride != '\0';
-	if (!tempOverridden) {
-		const std::vector<std::string> archs = visibleArchs();
-		const thermalceil::Pick pick = thermalceil::forDevices(archs.data(), archs.size());
+	const std::vector<std::string> archs = visibleArchs();
+	thermalceil::Pick pick = thermalceil::forDevices(archs.data(), archs.size());
+	if (tempOverridden) {
+		pick.edgeC = maxTempC;
+		std::printf("temp_ceiling_source=env\n");
+	} else {
 		maxTempC = pick.edgeC;
 		std::printf("temp_ceiling_class=%s\ntemp_ceiling_source=%s\n",
 		            pick.classes.empty() ? "none" : pick.classes.c_str(),
 		            pick.known ? "class" : "fallback");
-	} else {
-		std::printf("temp_ceiling_source=env\n");
 	}
 	std::printf("clock_floor_pct=%.2f\ntemp_ceiling_c=%.2f\n", minClockPct, maxTempC);
+	if (pick.junctionC != thermalceil::kNone)
+		std::printf("temp_junction_ceiling_c=%.2f\n", pick.junctionC);
+	if (pick.memoryC != thermalceil::kNone) std::printf("temp_mem_ceiling_c=%.2f\n", pick.memoryC);
 
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
 	if (m.skip) return soak::skip(kKeys, m.error);
@@ -165,12 +172,15 @@ static int runMain() {
 	// soak::run() already refuses to return m.ok when NO device produced any
 	// iteration at all.
 
-	if (m.tempKnown && m.peakTempC > maxTempC) {
-		char reason[192];
-		std::snprintf(reason, sizeof(reason), "peak temperature %.0fC exceeded the %.0fC ceiling",
-		              m.peakTempC, maxTempC);
-		return soak::fail(kKeys, reason);
-	}
+	// Every readable sensor is judged against its own class ceiling; any one over
+	// fails the run. A CDNA part that produced no readable sensor is n/a below,
+	// never a pass.
+	thermalceil::Peaks peaks;
+	if (m.tempKnown) peaks.edge = m.peakTempC;
+	if (m.junctionKnown) peaks.junction = m.peakJunctionC;
+	if (m.memTempKnown) peaks.mem = m.peakMemTempC;
+	const thermalceil::Judgement thermal = thermalceil::judge(peaks, pick);
+	if (thermal.outcome == thermalceil::Outcome::Fail) return soak::fail(kKeys, thermal.reason);
 	if (m.clockKnown && m.sustainedClockPct < minClockPct) {
 		char reason[192];
 		std::snprintf(reason, sizeof(reason),
@@ -178,6 +188,7 @@ static int runMain() {
 		              m.sustainedClockPct, minClockPct);
 		return soak::fail(kKeys, reason);
 	}
+	if (thermal.outcome == thermalceil::Outcome::NotApplicable) return soak::skip(kKeys, thermal.reason);
 	return soak::pass(kKeys);
 }
 
