@@ -168,4 +168,4 @@ explicitly rather than relying on a built-in default that does not exist.
 - [NVIDIA](nvidia.md) — the reference implementation, and the only vendor with
   runners verified on hardware
 - [AMD](amd.md) — vendor-neutral kinds today, ROCm images planned
-- [Intel](intel.md) — vendor-neutral kinds today, a diagnostic spike planned
+- [Intel](intel.md) — **parked**: vendor-neutral kinds only, no supported Intel runner
