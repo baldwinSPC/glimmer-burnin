@@ -50,11 +50,12 @@
 // measured data — see thermal_soak.cu's own kDefaultMinClockPct comment for
 // what that derivation should look like.
 
-#include "soak_core.cuh"
 // Pulse mode (BURNIN_POWER_SWING_MODE=pulse): synchronised millisecond load
 // steps on every device, judged on the faults a step provokes. Its own engine;
 // see pulse_train.cuh's header comment.
 #include "pulse_train.cuh"
+
+#include "soak_core.cuh"
 
 namespace {
 
