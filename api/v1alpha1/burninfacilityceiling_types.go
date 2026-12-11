@@ -1,7 +1,6 @@
 package v1alpha1
 
 import (
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -20,8 +19,8 @@ import (
 // loaded from the moment its pod is created until it terminates, whatever
 // phase of a duty cycle or ramp it is in.
 //
-// +kubebuilder:validation:XValidation:rule="has(self.maxLoadedNodes) || has(self.maxKilowatts)",message="set maxLoadedNodes, maxKilowatts, or both"
-// +kubebuilder:validation:XValidation:rule="!has(self.maxKilowatts) || has(self.nodeKilowatts)",message="maxKilowatts needs nodeKilowatts: the draw assumed for a node with no burnin.glimmer.ai/load-kilowatts annotation"
+// +kubebuilder:validation:XValidation:rule="has(self.maxLoadedNodes) || has(self.maxWatts)",message="set maxLoadedNodes, maxWatts, or both"
+// +kubebuilder:validation:XValidation:rule="!has(self.maxWatts) || has(self.nodeWatts)",message="maxWatts needs nodeWatts: the draw assumed for a node with no burnin.glimmer.ai/power-watts annotation"
 type BurnInFacilityCeilingSpec struct {
 	// NodeSelector picks the nodes this ceiling governs by label equality, as
 	// a pod's nodeSelector does. Empty governs every node.
@@ -42,16 +41,18 @@ type BurnInFacilityCeilingSpec struct {
 	// +optional
 	MaxLoadedNodes *int32 `json:"maxLoadedNodes,omitempty"`
 
-	// MaxKilowatts is the most burn-in draw one domain may carry at once: the
-	// sum of each loaded node's kilowatts.
+	// MaxWatts is the most burn-in draw, in whole watts, one domain may carry
+	// at once: the sum of each loaded node's watts.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
-	MaxKilowatts *resource.Quantity `json:"maxKilowatts,omitempty"`
+	MaxWatts *int64 `json:"maxWatts,omitempty"`
 
-	// NodeKilowatts is the draw counted for a loaded node that carries no
-	// burnin.glimmer.ai/load-kilowatts annotation of its own. Required with
-	// maxKilowatts.
+	// NodeWatts is the draw, in whole watts, counted for a loaded node that
+	// carries no burnin.glimmer.ai/power-watts annotation of its own. Required
+	// with maxWatts.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
-	NodeKilowatts *resource.Quantity `json:"nodeKilowatts,omitempty"`
+	NodeWatts *int64 `json:"nodeWatts,omitempty"`
 }
 
 // BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
@@ -62,7 +63,7 @@ type BurnInFacilityCeilingSpec struct {
 // +kubebuilder:resource:scope=Cluster,shortName=bifc,categories=burnin
 // +kubebuilder:printcolumn:name="Topology",type=string,JSONPath=`.spec.topologyKey`
 // +kubebuilder:printcolumn:name="Max Nodes",type=integer,JSONPath=`.spec.maxLoadedNodes`
-// +kubebuilder:printcolumn:name="Max kW",type=string,JSONPath=`.spec.maxKilowatts`
+// +kubebuilder:printcolumn:name="Max W",type=integer,JSONPath=`.spec.maxWatts`
 type BurnInFacilityCeiling struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

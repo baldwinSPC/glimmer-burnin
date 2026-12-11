@@ -27,7 +27,7 @@ package controller
 //     The delay is a hash of (run, test, node), never random state, so a
 //     controller restart computes the same instant and nothing is persisted.
 //   - the FACILITY CEILING: a cluster-scoped BurnInFacilityCeiling bounds how
-//     many nodes, or how many kilowatts, of one power domain may be under
+//     many nodes, or how many watts, of one power domain may be under
 //     burn-in load at once, across every run. A launch that would exceed it
 //     waits. See facilityceiling.go.
 //

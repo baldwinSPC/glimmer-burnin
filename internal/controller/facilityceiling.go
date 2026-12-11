@@ -21,7 +21,7 @@ package controller
 // # Failing closed
 //
 // Whatever the ceiling cannot account for, it does not admit: a governed node
-// without the topology label, a node whose kilowatt annotation does not parse,
+// without the topology label, a node whose power-watts annotation does not parse,
 // a node it cannot find. The launch waits and the run's FacilityCeiling
 // condition names the reason, which a person can fix; a rack taken past its
 // feed by a number nobody could read cannot be undone.
@@ -30,12 +30,12 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -45,9 +45,9 @@ import (
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninfacilityceilings,verbs=get;list;watch
 
 const (
-	// loadKilowattsAnnotation on a Node is the draw the ceiling counts for it
-	// under burn-in load, overriding the ceiling's nodeKilowatts.
-	loadKilowattsAnnotation = "burnin.glimmer.ai/load-kilowatts"
+	// powerWattsAnnotation on a Node is the draw, in whole watts, the ceiling
+	// counts for it under burn-in load, overriding the ceiling's nodeWatts.
+	powerWattsAnnotation = "burnin.glimmer.ai/power-watts"
 	// conditionFacilityCeiling is False while a run's next launch is held by a
 	// ceiling, and True once a held launch has been admitted. A run no ceiling
 	// ever held does not carry it.
@@ -265,27 +265,27 @@ func governs(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) bool {
 	return true
 }
 
-// nodeKilowatts is what the ceiling counts for a loaded node.
-func nodeKilowatts(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) (resource.Quantity, error) {
+// nodeWatts is what the ceiling counts, in watts, for a loaded node.
+func nodeWatts(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) (int64, error) {
 	if node != nil {
-		if raw, ok := node.Annotations[loadKilowattsAnnotation]; ok {
-			q, err := resource.ParseQuantity(raw)
-			if err != nil || q.Sign() < 0 {
-				return q, fmt.Errorf("node %s has %s=%q, which is not a non-negative number", node.Name,
-					loadKilowattsAnnotation, raw)
+		if raw, ok := node.Annotations[powerWattsAnnotation]; ok {
+			w, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if err != nil || w < 0 {
+				return 0, fmt.Errorf("node %s has %s=%q, which is not a non-negative whole number of watts", node.Name,
+					powerWattsAnnotation, raw)
 			}
-			return q, nil
+			return w, nil
 		}
 	}
-	if c.Spec.NodeKilowatts == nil {
+	if c.Spec.NodeWatts == nil {
 		name := "(unknown node)"
 		if node != nil {
 			name = node.Name
 		}
-		return resource.Quantity{}, fmt.Errorf("node %s has no %s annotation and the ceiling sets no nodeKilowatts",
-			name, loadKilowattsAnnotation)
+		return 0, fmt.Errorf("node %s has no %s annotation and the ceiling sets no nodeWatts",
+			name, powerWattsAnnotation)
 	}
-	return *c.Spec.NodeKilowatts, nil
+	return *c.Spec.NodeWatts, nil
 }
 
 // ceilingAdmits says whether one ceiling admits launching on candidates while
@@ -340,18 +340,18 @@ func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*co
 			return refuse("%s has %d node(s) under burn-in load of at most %d; %s would take it to %d — waiting",
 				where, len(current), *m, strings.Join(adding[d], ","), len(current)+len(adding[d]))
 		}
-		if c.Spec.MaxKilowatts != nil {
-			var sum resource.Quantity
+		if c.Spec.MaxWatts != nil {
+			var sum int64
 			for _, name := range append(append([]string{}, current...), adding[d]...) {
-				kw, err := nodeKilowatts(c, nodes[name])
+				w, err := nodeWatts(c, nodes[name])
 				if err != nil {
 					return refuse("%s — the draw cannot be bounded, so nothing more is admitted", err.Error())
 				}
-				sum.Add(kw)
+				sum += w
 			}
-			if sum.Cmp(*c.Spec.MaxKilowatts) > 0 {
-				return refuse("%s would carry %g kW of burn-in load with %s, over its %g kW — waiting",
-					where, sum.AsApproximateFloat64(), strings.Join(adding[d], ","), c.Spec.MaxKilowatts.AsApproximateFloat64())
+			if sum > *c.Spec.MaxWatts {
+				return refuse("%s would carry %d W of burn-in load with %s, over its %d W — waiting",
+					where, sum, strings.Join(adding[d], ","), *c.Spec.MaxWatts)
 			}
 		}
 	}

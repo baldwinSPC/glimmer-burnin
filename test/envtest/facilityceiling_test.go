@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -33,11 +32,11 @@ func newCeiling(t *testing.T, name string, spec burninv1alpha1.BurnInFacilityCei
 func TestFacilityCeilingSchema(t *testing.T) {
 	ctx := context.Background()
 	one := int32(1)
-	kw := resource.MustParse("10")
+	w := int64(10000)
 
 	refused := map[string]burninv1alpha1.BurnInFacilityCeilingSpec{
-		"neither limit":                {TopologyKey: "rack"},
-		"maxKilowatts with no default": {MaxKilowatts: &kw},
+		"neither limit":            {TopologyKey: "rack"},
+		"maxWatts with no default": {MaxWatts: &w},
 	}
 	for why, spec := range refused {
 		c := &burninv1alpha1.BurnInFacilityCeiling{
@@ -53,7 +52,7 @@ func TestFacilityCeilingSchema(t *testing.T) {
 
 	name := fmt.Sprintf("ok-%d", uniq.Add(1))
 	newCeiling(t, name, burninv1alpha1.BurnInFacilityCeilingSpec{
-		TopologyKey: "rack", MaxLoadedNodes: &one, MaxKilowatts: &kw, NodeKilowatts: &kw,
+		TopologyKey: "rack", MaxLoadedNodes: &one, MaxWatts: &w, NodeWatts: &w,
 	})
 	// Cluster-scoped: read back with no namespace at all.
 	var got burninv1alpha1.BurnInFacilityCeiling

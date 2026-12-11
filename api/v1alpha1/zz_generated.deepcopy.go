@@ -129,15 +129,15 @@ func (in *BurnInFacilityCeilingSpec) DeepCopyInto(out *BurnInFacilityCeilingSpec
 		*out = new(int32)
 		**out = **in
 	}
-	if in.MaxKilowatts != nil {
-		in, out := &in.MaxKilowatts, &out.MaxKilowatts
-		x := (*in).DeepCopy()
-		*out = &x
+	if in.MaxWatts != nil {
+		in, out := &in.MaxWatts, &out.MaxWatts
+		*out = new(int64)
+		**out = **in
 	}
-	if in.NodeKilowatts != nil {
-		in, out := &in.NodeKilowatts, &out.NodeKilowatts
-		x := (*in).DeepCopy()
-		*out = &x
+	if in.NodeWatts != nil {
+		in, out := &in.NodeWatts, &out.NodeWatts
+		*out = new(int64)
+		**out = **in
 	}
 }
 

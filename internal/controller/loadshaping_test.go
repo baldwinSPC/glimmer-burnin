@@ -11,7 +11,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -218,11 +217,11 @@ func TestStartJitterDelaysFirstPodsOnlyAndWakesForThem(t *testing.T) {
 
 // ─── the facility ceiling ─────────────────────────────────────────────────────
 
-func rackNode(name, rack string, kw string) *corev1.Node {
+func rackNode(name, rack string, w string) *corev1.Node {
 	n := gb10Node(name)
 	n.Labels["rack"] = rack
-	if kw != "" {
-		n.Annotations = map[string]string{loadKilowattsAnnotation: kw}
+	if w != "" {
+		n.Annotations = map[string]string{powerWattsAnnotation: w}
 	}
 	return n
 }
@@ -233,12 +232,12 @@ func ceiling(name string, mutate func(*burninv1alpha1.BurnInFacilityCeilingSpec)
 	return c
 }
 
-func qty(s string) *resource.Quantity { q := resource.MustParse(s); return &q }
+func i64(v int64) *int64 { return &v }
 
 func TestCeilingAdmits(t *testing.T) {
 	nodes := map[string]*corev1.Node{}
 	for _, n := range []*corev1.Node{
-		rackNode("a1", "r1", ""), rackNode("a2", "r1", ""), rackNode("a3", "r1", "2.5"),
+		rackNode("a1", "r1", ""), rackNode("a2", "r1", ""), rackNode("a3", "r1", "2500"),
 		rackNode("b1", "r2", ""), gb10Node("bare"), rackNode("bad", "r1", "lots"),
 	} {
 		nodes[n.Name] = n
@@ -249,10 +248,10 @@ func TestCeilingAdmits(t *testing.T) {
 			s.MaxLoadedNodes = &max
 		})
 	}
-	kw := ceiling("kw", func(s *burninv1alpha1.BurnInFacilityCeilingSpec) {
+	watts := ceiling("watts", func(s *burninv1alpha1.BurnInFacilityCeilingSpec) {
 		s.TopologyKey = "rack"
-		s.MaxKilowatts = qty("3.5")
-		s.NodeKilowatts = qty("1.5")
+		s.MaxWatts = i64(3500)
+		s.NodeWatts = i64(1500)
 	})
 	set := func(names ...string) map[string]bool {
 		m := map[string]bool{}
@@ -275,9 +274,9 @@ func TestCeilingAdmits(t *testing.T) {
 		{"a node already loaded adds nothing", perRack(1), set("a1"), []string{"a1"}, true, ""},
 		{"a unit that does not fit as a whole", perRack(2), set("a1"), []string{"a2", "a3"}, false, "take it to 3"},
 		{"no topology label", perRack(5), set(), []string{"bare"}, false, "no rack label"},
-		{"default draw fits", kw, set("a1"), []string{"a2"}, true, ""},
-		{"annotated draw does not", kw, set("a1"), []string{"a3"}, false, "4 kW of burn-in load with a3, over its 3.5 kW"},
-		{"an unreadable draw admits nothing", kw, set("bad"), []string{"a1"}, false, "not a non-negative number"},
+		{"default draw fits", watts, set("a1"), []string{"a2"}, true, ""},
+		{"annotated draw does not", watts, set("a1"), []string{"a3"}, false, "4000 W of burn-in load with a3, over its 3500 W"},
+		{"an unreadable draw admits nothing", watts, set("bad"), []string{"a1"}, false, "not a non-negative whole number of watts"},
 		{"ungoverned node", ceiling("sel", func(s *burninv1alpha1.BurnInFacilityCeilingSpec) {
 			s.NodeSelector = map[string]string{"rack": "r2"}
 			s.MaxLoadedNodes = new(int32)
