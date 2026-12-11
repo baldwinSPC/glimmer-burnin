@@ -163,6 +163,29 @@ type BurnInTestSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	CheckpointIntervalSeconds *int32 `json:"checkpointIntervalSeconds,omitempty"`
 
+	// HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
+	// still before the operator declares the attempt hung, records it as an
+	// Error (HeartbeatLost) and destroys the pod. Unset means 900 seconds; 0
+	// turns the watchdog off; any other value must be at least 60.
+	//
+	// The heartbeat is a counter the RUNNER prints while its loop is making
+	// progress — heartbeatSeq from the Go runners' shared helper, snapshotSeq
+	// from the CUDA soak engine's periodic snapshot. The watchdog arms only
+	// once it has SEEN one, so a runner that does not heartbeat is never judged
+	// by it; it fires only when a counter that was advancing stops.
+	//
+	// It is an Error and never a Fail. A heartbeat that stopped says the
+	// runner, its device or its node stopped answering, which is not a
+	// measurement of anything; the next attempt (or segment) re-runs it. The
+	// bound must comfortably exceed the runner's own heartbeat interval — the
+	// CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
+	// and the Go runners every BURNIN_HEARTBEAT_SECONDS (60 s by default).
+	//
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self == 0 || self >= 60",message="heartbeatTimeoutSeconds must be 0 (off) or at least 60"
+	// +optional
+	HeartbeatTimeoutSeconds *int32 `json:"heartbeatTimeoutSeconds,omitempty"`
+
 	// Soak divides this test's DurationSeconds into a sequence of shorter pod
 	// executions. Unset means one pod for the whole duration, which is what
 	// every test did before this field existed.
@@ -272,6 +295,30 @@ type SoakSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	AbortEarly *bool `json:"abortEarly,omitempty"`
+
+	// MaxInterruptions is a budget for segments lost to the CLUSTER rather
+	// than to the hardware, kept apart from the run's retryOnErrorLimit.
+	//
+	// A segment that errors because its pod was deleted, evicted or found
+	// hung by the heartbeat watchdog (an Error whose message starts with
+	// PodVanished, PodInterrupted or HeartbeatLost) is charged here first, and
+	// the soak resumes at the SAME segment index — nothing it measured is
+	// lost, and nothing it did not measure is counted. Only once this budget
+	// is spent does an interruption draw on retryOnErrorLimit, as every Error
+	// did before. Other Errors (a runner exit 3, an image pull) are never
+	// charged here: they say the measurement went wrong, and that budget is
+	// the run's.
+	//
+	// Why a second budget: over a week, the cluster's own housekeeping is the
+	// most likely thing to end a soak, and a per-run error budget that never
+	// resets meant the fourth drain on day six ended a week-long soak as
+	// Error. Unset or 0 keeps that behaviour. Every interruption, and the
+	// longest gap in load between segments, is recorded on the result's
+	// continuity block either way.
+	//
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MaxInterruptions *int32 `json:"maxInterruptions,omitempty"`
 }
 
 // RunnerSpec is an explicit test container.

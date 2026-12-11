@@ -102,6 +102,10 @@ type BurnInRunReconciler struct {
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
 
+	// heartbeats is the heartbeat watchdog's soft state (see watchdog.go).
+	// Losing it on a restart delays a stall's detection and never causes one.
+	heartbeats heartbeatWatch
+
 	// FingerprintNamespace is where NodeFingerprints live, so a run can read the
 	// accelerator vendor of a node it is about to test and pick that vendor's
 	// runner image.
@@ -990,6 +994,14 @@ func (r *BurnInRunReconciler) advance(
 			// result is opened and StartedAt stays unset.
 			return advanceRunning, none, nil
 		}
+		if hung, msg := r.heartbeatStalled(ctx, t, &pod); hung {
+			// Recorded now, destroyed by step once the record is durable —
+			// the overdue rule, for a pod that stopped making progress.
+			stalled := pod
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod,
+				runner.Result{Verdict: runner.VerdictError, Message: msg})
+			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{&stalled}}, nil
+		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, &pod)
 		checkpointed := r.checkpoint(ctx, run, t, node, &pod)
 		return advanceRunning, advanceEffect{dirty: opened || checkpointed, checkpointed: checkpointed}, nil
@@ -1256,6 +1268,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	if podName != "" {
 		a.PodName = podName
 	}
+	recordContinuity(res, a, now)
 
 	// Only ever grows the history it is given, so it must run after the last
 	// write through `a` above and before anything can return.
@@ -1331,6 +1344,14 @@ func (r *BurnInRunReconciler) completeAttempt(
 		settle(burninv1alpha1.RunSkipped, message, parsed.Metrics, ev)
 
 	default:
+		if chargeInterruption(t, res, message) {
+			// The cluster took this segment, not the hardware: it is paid for
+			// from the soak's interruption budget and resumes at the SAME index,
+			// exactly as a retry would (see SoakSpec.MaxInterruptions).
+			res.Message = fmt.Sprintf("segment %d interrupted (%s); resuming (%d of %d interruption(s) allowed)",
+				res.SegmentsCompleted+1, message, res.Continuity.Interruptions, maxInterruptions(&t.Spec))
+			return
+		}
 		if res.ErrorRetries < retryOnErrorLimit(run) {
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a

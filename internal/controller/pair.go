@@ -409,6 +409,14 @@ func (r *BurnInRunReconciler) harvestPair(
 			})
 			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{serverPod, clientPod}}, nil
 		}
+		if podStarted(clientPod) {
+			// The client prints the pair's heartbeat, as it prints its numbers.
+			if hung, msg := r.heartbeatStalled(ctx, t, clientPod); hung {
+				r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,
+					runner.Result{Verdict: runner.VerdictError, Message: msg})
+				return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{serverPod, clientPod}}, nil
+			}
+		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, serverPod)
 		// Checkpoint from the client, because that is where the numbers are.
 		// resultFor matches any node in the result's Nodes, so this refreshes

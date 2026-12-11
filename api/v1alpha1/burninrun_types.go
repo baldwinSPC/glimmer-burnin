@@ -583,6 +583,12 @@ type TestResult struct {
 	// +kubebuilder:validation:Minimum=0
 	TruncatedAttempts int32 `json:"truncatedAttempts,omitempty"`
 
+	// Continuity says how continuously a segmented soak actually held its
+	// load: how often it was interrupted, and the gaps between segments. Nil
+	// for an unsegmented test.
+	// +optional
+	Continuity *SoakContinuity `json:"continuity,omitempty"`
+
 	// Attempts is the per-execution history, in order.
 	Attempts []TestAttempt `json:"attempts,omitempty"`
 }

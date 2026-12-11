@@ -190,6 +190,38 @@ its duration by less than one segment. A short remainder segment would be below
 the floor and — worse — a counter summed over a ten-second window is not
 comparable to the same counter summed over a fifteen-minute one.
 
+### A hung runner, and interruptions
+
+**The heartbeat watchdog.** A runner that prints a progress counter —
+`snapshotSeq` on every CUDA soak snapshot (`thermal-soak`, `gpu-burn`,
+`power-swing`), `heartbeatSeq` from the Go runners' shared helper
+(`fabric-soak`'s client today) — is watched while it runs. If the counter stops
+advancing for `spec.heartbeatTimeoutSeconds` (default 900; `0` turns it off; at
+least 60 otherwise), the attempt is recorded as an **Error** whose message starts
+`HeartbeatLost:`, and the pod is destroyed once that record is durable. Before
+this, a wedged kernel or NVML call was noticed only at the pod deadline. The
+watchdog arms only after it has seen a heartbeat, so a runner that never prints
+one (the ROCm soak engine, burst kinds, custom images) is never judged by it.
+Its state is held in the manager's memory: a manager restart can delay a
+detection by up to one bound, never cause one. Keep the bound well above the
+runner's own interval (`BURNIN_SOAK_PROGRESS_INTERVAL_S`, 15 s by default, for
+the CUDA soak; `BURNIN_HEARTBEAT_SECONDS`, 60 s by default, for the Go runners).
+
+**`soak.maxInterruptions`.** An errored segment whose message starts
+`HeartbeatLost:`, `PodVanished:` or `PodInterrupted:` was lost to the cluster,
+not to the hardware. With `maxInterruptions` set, such a segment is paid for
+from that budget instead of `retryOnErrorLimit`, and the soak resumes at the
+same segment index. Once the budget is spent, interruptions draw on
+`retryOnErrorLimit` as every Error does. A runner's own Error (exit 3, a crash,
+an image pull) is never charged to it.
+
+**`status.results[].continuity`** records, for every segmented soak,
+`interruptions` and `lastInterruption`, `loadSeconds` (time a pod was running on
+the hardware), `maxLoadGapSeconds` (the longest the part sat unloaded between one
+attempt and the next) and `loadDutyPct` (load as a share of the wall clock since
+the first segment started). It is bookkeeping, never a verdict: a soak that
+passed with a two-hour hole in it passes, and says so here.
+
 ---
 
 ## Reading a soak that ended badly
