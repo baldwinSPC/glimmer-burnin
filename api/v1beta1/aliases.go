@@ -172,4 +172,11 @@ const (
 	ReasonRackSaturated               = v1alpha1.ReasonRackSaturated
 	ReasonRackWithinLimits            = v1alpha1.ReasonRackWithinLimits
 	ReasonStartingDeadlineExceeded    = v1alpha1.ReasonStartingDeadlineExceeded
+	PreflightConditionPrefix          = v1alpha1.PreflightConditionPrefix
+	PreflightDeviceCount              = v1alpha1.PreflightDeviceCount
+	PreflightFabricPrerequisites      = v1alpha1.PreflightFabricPrerequisites
+	PreflightImagesResolve            = v1alpha1.PreflightImagesResolve
+	PreflightOccupancyCheck           = v1alpha1.PreflightOccupancyCheck
+	ReasonPreflightCheckFailed        = v1alpha1.ReasonPreflightCheckFailed
+	ReasonPreflightCheckPassed        = v1alpha1.ReasonPreflightCheckPassed
 )

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -181,9 +183,14 @@ func TestStatusWriter_ClampsMessagesToTheSchema(t *testing.T) {
 	sink := &burninv1alpha1.BurnInSink{}
 	sink.Status.LastError = long
 
-	w := summarizingStatusWriter{now: time.Now}
-	w.prepare(run)
-	w.prepare(sink)
+	w := summarizingStatusWriter{r: &BurnInRunReconciler{}}
+	for _, obj := range []client.Object{run, sink} {
+		restore, err := w.prepare(context.Background(), obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restore()
+	}
 
 	res := run.Status.Results[0]
 	for name, got := range map[string]string{
@@ -210,7 +217,11 @@ func TestStatusWriter_ClampsMessagesToTheSchema(t *testing.T) {
 
 	// Idempotent: a second write through the writer changes nothing.
 	again := res.Message
-	w.prepare(run)
+	if restore, err := w.prepare(context.Background(), run); err != nil {
+		t.Fatal(err)
+	} else {
+		restore()
+	}
 	if run.Status.Results[0].Message != again {
 		t.Error("clamping a clamped message changed it")
 	}
