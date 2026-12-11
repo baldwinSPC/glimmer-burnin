@@ -23,10 +23,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -76,6 +79,30 @@ func metric(key, value string) {
 	fmt.Printf("%s=%s\n", key, sanitize(value))
 }
 
+// heartbeat is a loop's proof of progress: heartbeatSeq, a counter the loop
+// doing the work prints once per iteration (one window, one pass). The
+// operator's watchdog, and `burnin run`'s, read it while the runner is live and
+// record the attempt as an Error (HeartbeatLost) once it stops advancing for
+// longer than the test's heartbeatTimeoutSeconds — so a wedged loop costs one
+// bound instead of the rest of the deadline.
+//
+// It is a counter the LOOP advances, deliberately not a ticker goroutine: a
+// goroutine keeps ticking while the loop it vouches for is stuck in a hung
+// syscall or a tool that never returns, which is exactly the case the watchdog
+// exists to see. A loop iterating faster than every few seconds should beat on
+// a coarser boundary of its own; the counter has no clock so that this file
+// stays free of one. Not safe for concurrent use.
+type heartbeat struct{ seq int64 }
+
+// beat prints the next heartbeatSeq.
+func (h *heartbeat) beat() {
+	if h == nil {
+		return
+	}
+	h.seq++
+	metric("heartbeatSeq", strconv.FormatInt(h.seq, 10))
+}
+
 // envInt reads a positive integer from the environment, or falls back — and
 // says so on stderr, because a silently substituted default turns a typo in a
 // profile into a different test that reports under the intended test's name.
@@ -98,4 +125,513 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// ---------------------------------------------------------------------------
+// Kernel-log matcher (kmw*). ONE reader, ONE pattern table, for host-health
+// and every load runner that wants "no driver fault during MY window".
+//
+// Everything here is prefixed kmw so it cannot collide with a runner's own
+// identifiers; only the functions below are new — nothing above this line was
+// touched by it.
+//
+// Three decisions carry the rest:
+//
+//   - WINDOWS ARE SCOPED BY THE RECORD, NOT BY A WALL CLOCK. A /dev/kmsg record
+//     carries its own sequence number and a monotonic microsecond timestamp. A
+//     watch accepts a record only inside [FromUsec, ToUsec] and after
+//     AfterSeq; the tail position (kmwOptions.Tail) is the cheap way to start
+//     "now" and the filters are what make a captured log or a resumed segment
+//     mean the same thing.
+//   - CONTINUITY ACROSS SEGMENTS IS A SEQUENCE NUMBER. A segment that ends
+//     reports LastSeq; the next opens with AfterSeq set to it and reads from the
+//     start of the ring, so the gap between the two is covered rather than
+//     skipped. If the oldest record still in the ring is past AfterSeq+1 the
+//     ring overran the gap, and the watch says so (Dropped) instead of
+//     reporting a clean count.
+//   - A COUNT THAT COULD NOT BE TAKEN IS ABSENT, never zero. Tail positioning
+//     that fails is an error, not a fallback to the ring's start: that fallback
+//     would charge the node's whole history to this window.
+//
+// #717's run-scoped fault watcher is the next consumer: it needs exactly
+// kmwStart with AfterSeq carried from one process to the next (kmwEnvAfterSeq)
+// plus the per-event records in kmwTally.Events.
+// ---------------------------------------------------------------------------
+
+// kmwRecord is one parsed /dev/kmsg record.
+type kmwRecord struct {
+	Level   int    // syslog level, 0 (emerg) to 7 (debug); -1 when unparsed
+	Seq     uint64 // sequence number; meaningful only when Stamped
+	Usec    int64  // kernel monotonic timestamp in microseconds; ditto
+	Msg     string // the human-readable text, first line only
+	Stamped bool   // the "<prio>,<seq>,<usec>,<flags>;" header parsed
+}
+
+// kmwParseRecord parses "<prio>,<seq>,<usec>,<flags>[,k=v...];<message>".
+// Anything not shaped like that comes back with Msg set to the raw line and
+// Stamped false rather than being dropped: an unparsed line that says "Xid"
+// should still be counted.
+func kmwParseRecord(rec string) kmwRecord {
+	head, rest, ok := strings.Cut(rec, ";")
+	if !ok {
+		return kmwRecord{Level: -1, Msg: strings.TrimRight(rec, "\n")}
+	}
+	msg, _, _ := strings.Cut(rest, "\n")
+	r := kmwRecord{Level: -1, Msg: msg}
+	f := strings.Split(head, ",")
+	if len(f) < 3 {
+		return r
+	}
+	prio, e1 := strconv.Atoi(f[0])
+	seq, e2 := strconv.ParseUint(f[1], 10, 64)
+	usec, e3 := strconv.ParseInt(f[2], 10, 64)
+	if e1 == nil && e2 == nil && e3 == nil {
+		r.Level, r.Seq, r.Usec, r.Stamped = prio&7, seq, usec, true
+	}
+	return r
+}
+
+// kmwPattern is one row of the shared table. A line matching Re bumps every
+// counter in Counters once (a counter is never bumped twice by one line).
+//
+// Severity says what a human should make of one hit: "fatal" and
+// "uncorrected" are faults, "corrected" is noise worth trending, "evidence" is
+// a heuristic that must never be gated. The counter NAME is what a profile
+// gates on; "xid", "hw" and "fatal" are the three host-health already shipped
+// and keep their exact meaning.
+type kmwPattern struct {
+	Class    string
+	Severity string
+	Counters []string
+	Re       *regexp.Regexp
+}
+
+func kmwRow(class, severity, re string, counters ...string) kmwPattern {
+	return kmwPattern{Class: class, Severity: severity, Counters: counters, Re: regexp.MustCompile(re)}
+}
+
+// kmwPatterns is the table. Rows that were host-health's own keep their
+// regular expressions byte for byte (the Xid scan is deliberately loose about
+// what follows "Xid"; the AER row keys on an ERROR report, never the
+// "AER: enabled with IRQ" boot line). Added rows are anchored on the
+// subsystem's own wording and on severity, because a counter that reaches a
+// gate must not match a corrected or informational line.
+var kmwPatterns = []kmwPattern{
+	// NVIDIA.
+	kmwRow("nvidia-xid", "fault", `(?i)NVRM:\s*Xid`, "xid"),
+	// The Xids that mean the part is gone or damaged, not merely that a context
+	// died: 48 double-bit ECC, 74 NVLink, 79 fell off the bus, 95 uncontained
+	// ECC, 119/120 GSP timeout. A line that is also an "xid" counts in both.
+	kmwRow("nvidia-xid-fatal", "fatal", `(?i)NVRM:\s*Xid\s*\([^)]*\):\s*(48|74|79|95|119|120)\b`, "xid_fatal", "fatal"),
+	kmwRow("nvidia-xid-critical", "fatal", `(?i)\bXid\b.*\bcritical\b`, "fatal"),
+	kmwRow("nvidia-sxid", "fault", `(?i)\bSXid\b`, "sxid", "hw"),
+	// ", Non-fatal," must not match: the comma-space-fatal anchor excludes it.
+	kmwRow("nvidia-sxid-fatal", "fatal", `(?i)\bSXid\b[^,]*:\s*\d+,\s*fatal\b`, "fatal"),
+	// AMD.
+	kmwRow("amdgpu-any", "evidence", `(?i)amdgpu.*(gpu reset|ras)`, "hw"),
+	kmwRow("amdgpu-reset", "fault", `(?i)amdgpu\b.*\bgpu reset\b`, "amdgpu_reset"),
+	kmwRow("amdgpu-ras-ue", "uncorrected", `(?i)amdgpu\b.*\bras\b.*\b(uncorrectable|fatal|poison)`, "amdgpu_ras_ue", "fatal"),
+	// PCIe AER.
+	kmwRow("pcie-aer-report", "evidence", `(?i)pcieport.*\bAER:.*\berror\b`, "hw"),
+	kmwRow("pcie-aer-uncorrected", "uncorrected", `(?i)\bAER:\s*(multiple\s+)?uncorrected\s*\((non-)?fatal\)|PCIe Bus Error:.*severity=uncorrected`, "aer_uncorrected", "hw"),
+	kmwRow("pcie-aer-fatal", "fatal", `(?i)\bAER:\s*(multiple\s+)?uncorrected\s*\(fatal\)|PCIe Bus Error:.*severity=uncorrected\s*\(fatal\)`, "fatal"),
+	kmwRow("pcie-aer-corrected", "corrected", `(?i)\bAER:\s*(multiple\s+)?corrected\s+error|PCIe Bus Error:.*severity=corrected`, "aer_corrected"),
+	// CPU and memory.
+	kmwRow("mce", "evidence", `(?i)machine check`, "hw"),
+	kmwRow("mce-uncorrected", "fatal", `(?i)\bmachine check exception\b|\bfatal machine check\b|\b(mce|hardware error\]):.*\buncorrected\b`, "mce_uncorrected", "fatal"),
+	kmwRow("mce-event", "fault", `(?i)\bmce:|\bmachine check (exception|error)`, "mce"),
+	kmwRow("hardware-error-prefix", "evidence", `(?i)\[hardware error\]`, "hw"),
+	kmwRow("uncorrectable-generic", "evidence", `(?i)uncorrectable error`, "hw"),
+	kmwRow("ghes-severity", "fatal", `(?i)event severity:\s*(fatal|recoverable)`, "fatal"),
+	kmwRow("uncorrected-error", "fatal", `(?i)\buncorrected error\b`, "fatal"),
+	kmwRow("mce-hardware-event", "fatal", `(?i)\bMCE:.*hardware event\b`, "fatal"),
+	kmwRow("kernel-panic", "fatal", `(?i)\bkernel panic\b`, "fatal"),
+	kmwRow("edac-ue", "uncorrected", `\bEDAC\b.*\bUE\b`, "edac_ue", "hw"),
+	kmwRow("edac-ce", "corrected", `\bEDAC\b.*\bCE\b`, "edac_ce"),
+	// Host and fabric health. Evidence: each is as likely to be a symptom of
+	// the load (memory pressure, a hot room) as of a failing part.
+	kmwRow("mlx5-health", "fault", `(?i)\bmlx5_core\b.*(health compromised|fatal error|assert_var|firmware internal error|health poll failed|fw_fatal)`, "mlx5_health", "hw"),
+	kmwRow("soft-lockup", "fault", `(?i)\bBUG: soft lockup\b`, "soft_lockup"),
+	kmwRow("hung-task", "fault", `(?i)\bINFO: task .* blocked for more than \d+ seconds`, "hung_task"),
+	kmwRow("rcu-stall", "fault", `(?i)\brcu\b.*\b(self-detected stall|detected stalls)\b`, "rcu_stall"),
+	kmwRow("oom-kill", "fault", `(?i)\bout of memory: kill(ed)? process\b|\boom-kill:`, "oom_kill"),
+	kmwRow("thermal-trip", "fault", `(?i)\bcritical temperature reached\b|\btemperature above threshold\b`, "thermal_trip"),
+	// NVMe.
+	kmwRow("nvme-timeout", "fault", `(?i)\bnvme\d*\b.*(\btimeout\b|controller is down|resetting controller)`, "nvme_timeout", "hw"),
+}
+
+// kmwCounters lists every counter name the table can produce, in the order a
+// runner should emit them. The first three are the legacy host-health set.
+var kmwCounters = []string{
+	"xid", "hw", "fatal",
+	"sxid", "amdgpu_reset", "amdgpu_ras_ue", "aer_uncorrected", "aer_corrected",
+	"mce", "edac_ue", "edac_ce", "nvme_timeout",
+	"xid_fatal", "mce_uncorrected", "mlx5_health", "soft_lockup", "hung_task", "rcu_stall",
+	"oom_kill", "thermal_trip",
+}
+
+var (
+	kmwBDF    = regexp.MustCompile(`\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?\b`)
+	kmwXidNum = regexp.MustCompile(`(?i)\bS?Xid\b\s*\([^)]*\):\s*(\d+)`)
+)
+
+// kmwClassify returns the rows a message matches, in table order.
+func kmwClassify(msg string) []*kmwPattern {
+	var out []*kmwPattern
+	for i := range kmwPatterns {
+		if kmwPatterns[i].Re.MatchString(msg) {
+			out = append(out, &kmwPatterns[i])
+		}
+	}
+	return out
+}
+
+// kmwEvent is one matched record kept as evidence.
+type kmwEvent struct {
+	Seq      uint64
+	Usec     int64
+	Stamped  bool
+	Classes  []string
+	Counters []string
+	Severity string
+	BDF      string // first PCI address in the line, "" when none
+	Code     int    // Xid/SXid code, 0 when none
+	Line     string
+}
+
+// kmwMaxEvents bounds the evidence kept per tally. Counts continue past it.
+const kmwMaxEvents = 256
+
+// kmwTally accumulates counters and events from records.
+type kmwTally struct {
+	Counts        map[string]int64
+	Events        []kmwEvent
+	EventsDropped int64
+	LastXid       int // code of the latest NVIDIA Xid seen, 0 when none
+}
+
+// Add classifies one record and folds it in.
+func (t *kmwTally) Add(r kmwRecord) {
+	rows := kmwClassify(r.Msg)
+	if len(rows) == 0 {
+		return
+	}
+	if t.Counts == nil {
+		t.Counts = map[string]int64{}
+	}
+	ev := kmwEvent{Seq: r.Seq, Usec: r.Usec, Stamped: r.Stamped, Line: r.Msg, BDF: kmwBDF.FindString(r.Msg)}
+	seen := map[string]bool{}
+	rank := map[string]int{"evidence": 0, "corrected": 1, "fault": 2, "uncorrected": 3, "fatal": 4}
+	for _, p := range rows {
+		ev.Classes = append(ev.Classes, p.Class)
+		if ev.Severity == "" || rank[p.Severity] > rank[ev.Severity] {
+			ev.Severity = p.Severity
+		}
+		for _, c := range p.Counters {
+			if !seen[c] {
+				seen[c] = true
+				t.Counts[c]++
+				ev.Counters = append(ev.Counters, c)
+			}
+		}
+	}
+	if seen["xid"] || seen["sxid"] {
+		if m := kmwXidNum.FindStringSubmatch(r.Msg); m != nil {
+			ev.Code, _ = strconv.Atoi(m[1])
+			if seen["xid"] {
+				t.LastXid = ev.Code
+			}
+		}
+	}
+	if len(t.Events) < kmwMaxEvents {
+		t.Events = append(t.Events, ev)
+	} else {
+		t.EventsDropped++
+	}
+}
+
+// kmwDeviceIndex maps a PCI address from an event to a device index given the
+// node's GPU bus IDs in device order. Matching is case-insensitive and
+// tolerant of the Xid line's function-less form ("0000:01:00"). -1 when the
+// address belongs to no listed device.
+func kmwDeviceIndex(bdf string, order []string) int {
+	bdf = strings.ToLower(bdf)
+	for i, o := range order {
+		o = strings.ToLower(o)
+		if bdf != "" && (o == bdf || strings.HasPrefix(o, bdf+".")) {
+			return i
+		}
+	}
+	return -1
+}
+
+// kmwSource reads /dev/kmsg (or a captured log) through a raw descriptor.
+//
+// The raw descriptor is not incidental. os.File registers a pollable character
+// device with the Go runtime poller, and a Read on an empty /dev/kmsg would
+// then BLOCK for the next kernel message instead of returning EAGAIN — the
+// runner would hang until the pod's deadline killed it.
+type kmwSource struct {
+	fd int
+	// maxReads bounds one drain; a field so a test can lower it.
+	maxReads int
+	// pending holds a trailing partial line, which only a regular file can
+	// produce (a read of the real /dev/kmsg returns whole records).
+	pending string
+}
+
+// kmwMaxReads bounds one drain: a source that never returns EAGAIN (a
+// misconfigured path) must not spin forever.
+const kmwMaxReads = 200000
+
+// kmwBufSize exceeds the kernel's maximum record size; a short buffer makes
+// read() fail with EINVAL rather than truncate.
+const kmwBufSize = 16384
+
+// kmwOpen opens path non-blocking. With tail, it positions at the end of the
+// ring first — lseek(fd, 0, SEEK_END), the "start from now" dmesg and journald
+// use — and REFUSES if that fails rather than reading from the start.
+func kmwOpen(path string, tail bool) (*kmwSource, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if tail {
+		if _, err := syscall.Seek(fd, 0, 2 /* SEEK_END */); err != nil {
+			_ = syscall.Close(fd)
+			return nil, fmt.Errorf("cannot position %s at the tail: %w", path, err)
+		}
+	}
+	return &kmwSource{fd: fd, maxReads: kmwMaxReads}, nil
+}
+
+func (k *kmwSource) Close() { _ = syscall.Close(k.fd) }
+
+// Scan visits every record that arrived since the previous Scan, in order. It
+// returns nil on a complete drain; EPIPE (the ring overwrote records before
+// they were read) is remembered and returned at the end, because the caller's
+// count is then a floor and must not be published as a measurement.
+func (k *kmwSource) Scan(visit func(kmwRecord)) error {
+	buf := make([]byte, kmwBufSize)
+	var dropped error
+	for i := 0; i < k.maxReads; i++ {
+		n, err := syscall.Read(k.fd, buf)
+		switch {
+		case errors.Is(err, syscall.EINTR):
+			continue
+		case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EWOULDBLOCK):
+			return dropped
+		case errors.Is(err, syscall.EPIPE):
+			dropped = err
+			continue
+		case err != nil:
+			return err
+		case n == 0:
+			return dropped // EOF: a regular file
+		}
+		k.pending = kmwVisitChunk(k.pending+string(buf[:n]), visit)
+	}
+	// The bound was exhausted, so the drain did NOT complete; reporting success
+	// would hand the caller a truncated count that looks whole.
+	return fmt.Errorf("kmsg drain stopped after %d reads without reaching the end of the log", k.maxReads)
+}
+
+// kmwVisitChunk hands one read's records to visit and returns any trailing
+// partial line to carry into the next read. A read of /dev/kmsg is one record
+// but a read of a regular file is many, and dropping all but the first would
+// silently lose faults.
+func kmwVisitChunk(chunk string, visit func(kmwRecord)) string {
+	for {
+		line, rest, ok := strings.Cut(chunk, "\n")
+		if !ok {
+			return chunk
+		}
+		chunk = rest
+		// Continuation lines carry the key=value dictionary (SUBSYSTEM=,
+		// DEVICE=), not text a fault would appear in.
+		if line == "" || line[0] == ' ' || line[0] == '\t' {
+			continue
+		}
+		visit(kmwParseRecord(line))
+	}
+}
+
+// kmwOptions scope a watch.
+type kmwOptions struct {
+	Tail     bool   // start at the end of the ring
+	HasAfter bool   // AfterSeq is set
+	AfterSeq uint64 // accept only records with a greater sequence number
+	FromUsec int64  // accept only stamped records at or after this monotonic time
+	ToUsec   int64  // and at or before this one, when non-zero
+}
+
+// kmwEnvAfterSeq names the variable a segment's successor reads its resume
+// point from. Nothing in the operator sets it yet; it is the seam #717 and
+// segment continuity both need.
+const kmwEnvAfterSeq = "BURNIN_KMSG_AFTER_SEQ"
+
+// kmwOptionsFromEnv builds a tail-positioned window, honouring a resume point.
+// With a resume point the watch reads from the start of the ring (the point
+// is the filter), without one it starts at the tail.
+func kmwOptionsFromEnv() kmwOptions {
+	o := kmwOptions{Tail: true}
+	if v := strings.TrimSpace(os.Getenv(kmwEnvAfterSeq)); v != "" {
+		if n, err := strconv.ParseUint(v, 10, 64); err == nil {
+			o.HasAfter, o.AfterSeq, o.Tail = true, n, false
+		} else {
+			logf("%s=%q is not a sequence number; watching from the tail", kmwEnvAfterSeq, v)
+		}
+	}
+	return o
+}
+
+// kmwWatch is a window over a kernel log.
+type kmwWatch struct {
+	Opts    kmwOptions
+	Tally   kmwTally
+	Dropped bool // the ring overran the window, a drain failed, or a gap was lost
+	src     *kmwSource
+	last    uint64
+	haveSeq bool
+	first   bool
+}
+
+// kmwStart opens a watch. The caller owns Close.
+func kmwStart(path string, o kmwOptions) (*kmwWatch, error) {
+	src, err := kmwOpen(path, o.Tail)
+	if err != nil {
+		return nil, err
+	}
+	w := &kmwWatch{Opts: o, src: src}
+	if o.HasAfter {
+		w.last, w.haveSeq = o.AfterSeq, true
+	}
+	return w, nil
+}
+
+// Drain reads whatever has arrived and folds in the records inside the window.
+// It may be called repeatedly. A non-nil error means the tally is a floor.
+func (w *kmwWatch) Drain() error {
+	err := w.src.Scan(w.visit)
+	if err != nil {
+		w.Dropped = true
+	}
+	return err
+}
+
+func (w *kmwWatch) visit(r kmwRecord) {
+	if r.Stamped {
+		if !w.first {
+			w.first = true
+			// The oldest record still in the ring is past the resume point
+			// plus one: records in the gap were overwritten.
+			if w.Opts.HasAfter && r.Seq > w.Opts.AfterSeq+1 {
+				w.Dropped = true
+			}
+		}
+		if w.Opts.HasAfter && r.Seq <= w.Opts.AfterSeq {
+			return
+		}
+		if r.Usec < w.Opts.FromUsec || (w.Opts.ToUsec > 0 && r.Usec > w.Opts.ToUsec) {
+			return
+		}
+		if !w.haveSeq || r.Seq > w.last {
+			w.last, w.haveSeq = r.Seq, true
+		}
+	}
+	w.Tally.Add(r)
+}
+
+// LastSeq is the newest sequence number consumed, to hand to the next segment.
+func (w *kmwWatch) LastSeq() (uint64, bool) { return w.last, w.haveSeq }
+
+func (w *kmwWatch) Close() { w.src.Close() }
+
+// kmwWhy renders why a kernel-log source could not be opened as one line an
+// operator can act on. It names the errno, because the errno separates a
+// missing mount from a permission problem, and appends the remedy for the one
+// that is otherwise invisible.
+func kmwWhy(path string, err error) string {
+	reason := "cannot open"
+	permission := false
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOENT):
+		reason = "not present in this container (mount it with spec.runner.hostPaths)"
+	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+		reason = "present but not readable by this process"
+		permission = true
+	}
+	out := path + ": " + reason
+	if permission {
+		out += kmwGrantRemedy
+	}
+	return out
+}
+
+// kmwGrantRemedy is the three-part grant nobody can guess from an errno
+// (measured on GB10): a device-cgroup grant, uid 0, and CAP_SYSLOG wherever
+// kernel.dmesg_restrict=1 — any two of the three still report none.
+const kmwGrantRemedy = ". This image runs as uid 65532 by design, and reading /dev/kmsg needs THREE " +
+	"things at once: (1) a DEVICE-CGROUP GRANT, because the runtime denies a character device that " +
+	"was never granted; (2) uid 0, because a capability added to the bounding set does nothing for a " +
+	"non-root uid; and (3) CAP_SYSLOG wherever kernel.dmesg_restrict=1. Any two of the three still " +
+	"report none. In Kubernetes (1) is privileged: true and ONLY that — a hostPath volume grants no " +
+	"device cgroup — so the one working recipe is privileged: true WITH runAsUser: 0. Under the " +
+	"burnin CLI hostPaths type: CharDevice becomes --device, which really is a grant"
+
+// kmwEmit publishes a finished watch under the contract every kmsg consumer
+// shares: xid_source always; the counters only when the drain completed (a
+// count that could not be taken is absent, never zero); xid_source_detail when
+// the source could not be opened; xid_log_dropped=1 when records were lost.
+//
+// set is the runner's own emitter (metric, or an ordered map). openErr is the
+// error from kmwStart, or nil with w non-nil.
+func kmwEmit(set func(key, value string), path string, w *kmwWatch, openErr error, drainErr error) {
+	if w == nil {
+		set("xid_source", "none")
+		if openErr == nil {
+			openErr = errors.New("no kernel-log path configured")
+		}
+		set("xid_source_detail", kmwWhy(path, openErr))
+		return
+	}
+	set("xid_source", "kmsg")
+	if drainErr == nil {
+		c := w.Tally.Counts
+		set("xid_count", strconv.FormatInt(c["xid"], 10))
+		if w.Tally.LastXid > 0 {
+			set("last_xid_code", strconv.Itoa(w.Tally.LastXid))
+		}
+		set("kernel_hw_errors", strconv.FormatInt(c["hw"], 10))
+		set("kernel_fatal_errors", strconv.FormatInt(c["fatal"], 10))
+		for _, name := range kmwCounters[3:] {
+			set("kmsg_"+name+"_events", strconv.FormatInt(c[name], 10))
+		}
+		if n := len(w.Tally.Events); n > 0 {
+			set("kmsg_event_detail", kmwDescribe(w.Tally.Events, 3))
+		}
+		if seq, ok := w.LastSeq(); ok {
+			set("kmsg_last_seq", strconv.FormatUint(seq, 10))
+		}
+	}
+	if w.Dropped || drainErr != nil {
+		set("xid_log_dropped", "1")
+	}
+}
+
+// kmwDescribe summarises the first n events for a human reading kubectl logs.
+func kmwDescribe(evs []kmwEvent, n int) string {
+	var parts []string
+	for i, e := range evs {
+		if i == n {
+			parts = append(parts, fmt.Sprintf("(+%d more)", len(evs)-n))
+			break
+		}
+		p := fmt.Sprintf("[%s seq=%d", e.Severity, e.Seq)
+		if e.BDF != "" {
+			p += " dev=" + e.BDF
+		}
+		parts = append(parts, p+"] "+e.Line)
+	}
+	return strings.Join(parts, " | ")
 }
