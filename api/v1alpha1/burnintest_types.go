@@ -10,8 +10,11 @@ import (
 // Enumerated rather than a free string (#302), matching VendorImage's own
 // reasoning: a typo'd capability name is accepted by the apiserver either
 // way, but an enum turns it into a validation error instead of a silently
-// ineffective grant that looks like broken hardware at run time. Widen this
-// the moment a runner legitimately needs another one.
+// ineffective grant that looks like broken hardware at run time.
+//
+// SYSLOG is the only value by decision (#302), not by omission; see
+// RunnerSpec.Capabilities. SupportedCapabilities must list exactly the
+// values of the Enum marker below — a test compares the two.
 //
 // CapabilitySYSLOG does NOT make /dev/kmsg readable in-cluster by itself —
 // see its own doc comment.
@@ -40,6 +43,10 @@ const (
 	// missing device-cgroup grant.
 	CapabilitySYSLOG Capability = "SYSLOG"
 )
+
+// SupportedCapabilities are the values RunnerSpec.Capabilities accepts: the
+// CRD's enum, for the dispatcher that has no apiserver to enforce it.
+var SupportedCapabilities = []Capability{CapabilitySYSLOG}
 
 // TestScope is the topology a test exercises.
 //
@@ -378,8 +385,14 @@ type RunnerSpec struct {
 	// Enumerated rather than a free string, matching ImagesByVendor's own
 	// reasoning (#274/#257): a typo'd capability name is accepted by the
 	// apiserver either way, but an enum makes it a validation error instead of
-	// a silently ineffective grant that looks like broken hardware. Widen the
-	// enum the moment a runner legitimately needs another one.
+	// a silently ineffective grant that looks like broken hardware.
+	//
+	// SYSLOG is the ONLY value, and that is a decision rather than a backlog
+	// (#302): this field is not a general capability escape hatch. A need for
+	// any other capability — CAP_SYS_ADMIN for NVMe admin commands, say — is a
+	// design question about that grant's blast radius, answered on its own
+	// issue, not by widening this enum. pkg/plan refuses any other value for
+	// `burnin run` too, where no apiserver enforces the schema.
 	//
 	// ONLY MEANINGFUL WITH RunAsUser: 0. A capability added to the bounding
 	// set does nothing for a non-root uid without ambient capabilities — the
@@ -389,7 +402,7 @@ type RunnerSpec struct {
 	// reads nothing and reads as broken hardware.
 	// +optional
 	// +listType=set
-	// +kubebuilder:validation:MaxItems=4
+	// +kubebuilder:validation:MaxItems=1
 	Capabilities []Capability `json:"capabilities,omitempty"`
 
 	// SupplementalGroups are extra gids the runner pod's processes belong to,

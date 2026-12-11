@@ -137,6 +137,9 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 	if err := refuseReservedEnvOverride(tests); err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseUnsupportedCapabilities(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}

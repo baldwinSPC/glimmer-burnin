@@ -195,6 +195,12 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseUnreachableAxes(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	// The CRD's capability enum (#302: SYSLOG only), which no apiserver
+	// enforces here — without this, a value the operator would never admit
+	// would reach the runtime as --cap-add.
+	if err := plan.RefuseUnsupportedCapabilities(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	// And the operator's refusal of capabilities without uid 0 (#567), which
 	// means as little under --cap-add as under a pod's securityContext.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
