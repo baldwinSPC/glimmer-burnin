@@ -272,7 +272,7 @@ func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 			return nil, err
 		}
 		s, err := compare.TelemetrySeries(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)), f)
-		f.Close()
+		_ = f.Close() // read-only; the parse error is the one that matters
 		if err != nil {
 			return nil, err
 		}
@@ -400,7 +400,9 @@ func compareFirmware(dirs []string, enforce, asJSON bool) error {
 				fmt.Fprintf(w, "%s\t%s\t(unknown)\t%s\n", d.Model, d.Component, strings.Join(d.Unknown, ","))
 			}
 		}
-		w.Flush()
+		if err := w.Flush(); err != nil {
+			return fmt.Errorf("writing the firmware drift table: %w", err)
+		}
 		fmt.Printf("%d node(s), %d component(s) differ across nodes of one model\n", len(invs), len(drift))
 	}
 	if enforce && len(drift) > 0 {

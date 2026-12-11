@@ -800,7 +800,7 @@ func packNode(src *rmaSource, node string, seq int, files map[string][]byte, mis
 	if err != nil {
 		return rmaMade{}, err
 	}
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }() // best-effort cleanup of a temp dir
 	dir := filepath.Join(staging, "bundle")
 	for p, data := range files {
 		full := filepath.Join(dir, filepath.FromSlash(p))
@@ -859,13 +859,13 @@ func writeArchive(dir, dest string, mode os.FileMode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }() // best-effort: gone after the rename, stray only on failure
 	gz := gzip.NewWriter(tmp)
 	tw := tar.NewWriter(gz)
 	for _, rel := range files {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil {
-			tmp.Close()
+			_ = tmp.Close() // the error being returned is the one that matters
 			return "", err
 		}
 		hdr := &tar.Header{
@@ -873,24 +873,24 @@ func writeArchive(dir, dest string, mode os.FileMode) (string, error) {
 			ModTime: time.Unix(0, 0), Typeflag: tar.TypeReg,
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
-			tmp.Close()
+			_ = tmp.Close() // the error being returned is the one that matters
 			return "", err
 		}
 		if _, err := tw.Write(data); err != nil {
-			tmp.Close()
+			_ = tmp.Close() // the error being returned is the one that matters
 			return "", err
 		}
 	}
 	if err := tw.Close(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return "", err
 	}
 	if err := gz.Close(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return "", err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return "", err
 	}
 	if err := tmp.Close(); err != nil {

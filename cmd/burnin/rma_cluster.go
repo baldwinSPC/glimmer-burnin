@@ -50,7 +50,7 @@ func collectFromCluster(namespace, name, kubeconfig string) (*rmaSource, error) 
 		if err != nil {
 			return nil, err
 		}
-		defer rc.Close()
+		defer func() { _ = rc.Close() }() // a log stream; the read error is the one that matters
 		return io.ReadAll(io.LimitReader(rc, rmaLogMaxBytes+1))
 	}
 	return collectRun(ctx, c, logs, namespace, name, time.Now().UTC())
