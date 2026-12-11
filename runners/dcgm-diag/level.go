@@ -57,11 +57,35 @@ var namedLevels = map[string]int{
 	"xlong":  4,
 }
 
-func levelBudget(level int) time.Duration {
+// levelBudgets8 is the same table for an 8-GPU system, from the user guide's
+// 8-GPU column: r2 < 10.5 min, r3 < 35 min, r4 < 2.25 h. Level 1 is flat up to 8 GPUs.
+var levelBudgets8 = [5]time.Duration{
+	1: 1 * time.Minute,
+	2: 10*time.Minute + 30*time.Second,
+	3: 35 * time.Minute,
+	4: 135 * time.Minute,
+}
+
+// levelBudget is the 4-GPU-basis budget, which is also what an unknown GPU
+// count gets.
+func levelBudget(level int) time.Duration { return levelBudgetFor(level, 0) }
+
+// levelBudgetFor scales the budget by the number of GPUs DCGM sees: up to 4
+// uses the 4-GPU figures, 5-8 the 8-GPU figures, and beyond 8 the 8-GPU figure
+// per started group of 8 (the documented runtimes grow with device count, and
+// nothing is published past 8). gpus <= 0 means not known yet.
+func levelBudgetFor(level, gpus int) time.Duration {
 	if level < 1 || level >= len(levelBudgets) {
-		return levelBudgets[1]
+		level = 1
 	}
-	return levelBudgets[level]
+	switch {
+	case gpus <= 4:
+		return levelBudgets[level]
+	case gpus <= 8:
+		return levelBudgets8[level]
+	default:
+		return levelBudgets8[level] * time.Duration((gpus+7)/8)
+	}
 }
 
 // resolveLevel decides which DCGM run level to ask for.
@@ -83,10 +107,16 @@ func levelBudget(level int) time.Duration {
 // because "why did this node run a level 1?" is otherwise unanswerable from the
 // log alone.
 func resolveLevel(explicit string, duration time.Duration) (int, string, error) {
+	return resolveLevelFor(explicit, duration, 0)
+}
+
+// resolveLevelFor is resolveLevel with the GPU count DCGM discovered, which
+// scales the budgets (levelBudgetFor). gpus <= 0 means not known.
+func resolveLevelFor(explicit string, duration time.Duration, gpus int) (int, string, error) {
 	explicit = strings.ToLower(strings.TrimSpace(explicit))
 	if explicit != "" {
 		if lvl, ok := namedLevels[explicit]; ok {
-			return lvl, "explicit", checkFits(explicit, lvl, duration)
+			return lvl, "explicit", checkFits(explicit, lvl, duration, gpus)
 		}
 		lvl, err := strconv.Atoi(explicit)
 		if err != nil || lvl < 1 || lvl > 4 {
@@ -94,27 +124,37 @@ func resolveLevel(explicit string, duration time.Duration) (int, string, error) 
 				"BURNIN_DCGM_LEVEL=%q is not a DCGM run level: use 1-4, or short/medium/long/xlong",
 				explicit)
 		}
-		return lvl, "explicit", checkFits(explicit, lvl, duration)
+		return lvl, "explicit", checkFits(explicit, lvl, duration, gpus)
 	}
-	return deriveLevel(duration), "derived", nil
+	return deriveLevelFor(duration, gpus), "derived", nil
 }
 
 // checkFits refuses an explicit level whose budget exceeds a duration that was
 // actually set. Zero means unset and always fits.
-func checkFits(raw string, level int, duration time.Duration) error {
-	if duration > 0 && duration < levelBudgets[level] {
+func checkFits(raw string, level int, duration time.Duration, gpus int) error {
+	if need := levelBudgetFor(level, gpus); duration > 0 && duration < need {
 		return fmt.Errorf(
-			"BURNIN_DCGM_LEVEL=%s (level %d) needs at least %s but BURNIN_DURATION_SECONDS is %s: "+
+			"BURNIN_DCGM_LEVEL=%s (level %d) needs at least %s for %s but BURNIN_DURATION_SECONDS is %s: "+
 				"raise the duration or lower the level (the level is never downgraded for you)",
-			raw, level, levelBudgets[level], duration)
+			raw, level, need, gpuBasis(gpus), duration)
 	}
 	return nil
 }
 
 // deriveLevel picks the deepest level whose budget fits in the time available.
-func deriveLevel(duration time.Duration) int {
+func deriveLevel(duration time.Duration) int { return deriveLevelFor(duration, 0) }
+
+// gpuBasis names the GPU count a budget was scaled for, for error text.
+func gpuBasis(gpus int) string {
+	if gpus <= 0 {
+		return "a 4-GPU node (GPU count not yet known)"
+	}
+	return fmt.Sprintf("%d GPU(s)", gpus)
+}
+
+func deriveLevelFor(duration time.Duration, gpus int) int {
 	for lvl := 4; lvl >= 2; lvl-- {
-		if duration >= levelBudgets[lvl] {
+		if duration >= levelBudgetFor(lvl, gpus) {
 			return lvl
 		}
 	}

@@ -26,16 +26,23 @@ does not second-guess it; it decides only how DCGM's answer maps onto a
 | 3 | `long` | 15 min | The long hardware tests: memory, PCIe bandwidth, targeted stress. |
 | 4 | `xlong` | 45 min | The extended production suite. |
 
-The budgets are NVIDIA's published figures for a 4-GPU system: the
+The budgets are NVIDIA's published figures: the
 [`dcgmi diag` reference](https://docs.nvidia.com/datacenter/dcgm/latest/reference/command-line-reference/dcgmi/dcgmi-diag.html)
 gives level 1 as "seconds", level 2 as "approximately two minutes" and level 3
 as "approximately 15 minutes" (none for level 4), and the
 [DCGM Diagnostics user guide](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)
 measures, on Hopper, r1 < 2.5 s, r2 < 2.5 min, r3 < 10 min and r4 < 45 min on
-4 GPUs (r2 < 10.5 min, r3 < 35 min, r4 < 2.25 h on 8 GPUs). Level 1 keeps a
-one-minute floor for start-up. An 8-GPU node, or a run that enables gated
-plugins, needs more than the budget: set `BURNIN_DURATION_SECONDS` explicitly.
-They have not been re-measured on this project's hardware.
+4 GPUs, and r2 < 10.5 min, r3 < 35 min, r4 < 2.25 h on 8 GPUs. The table above is
+the 4-GPU basis (level 1 keeps a one-minute floor for start-up). The runner
+scales it by the GPU count DCGM discovers: 5-8 GPUs use the 8-GPU figures
+(10m30s, 35 min, 2h15m), and beyond 8 the 8-GPU figure per started group of 8.
+An explicit level that does not fit the scaled budget is refused before the
+diagnostic starts, and a derived level is re-derived for the real device count.
+`pkg/plan` refuses the same mismatch at plan time (4-GPU basis, since the
+target's GPU count is not known there) so `burnin run` and the operator reject
+the profile before any node is touched; the runner check is the backstop. A run
+that enables gated plugins needs more than the budget regardless. The figures
+have not been re-measured on this project's hardware.
 
 **With neither `BURNIN_DCGM_LEVEL` nor `BURNIN_DURATION_SECONDS` set, level 1
 (`-r 1`) runs**, bounded at 4 minutes. That makes `dcgm-diag` safe to include in

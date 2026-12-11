@@ -138,3 +138,44 @@ func TestDeriveLevel_NeverExceedsItsBudget(t *testing.T) {
 		}
 	}
 }
+
+// The documented runtimes grow with device count, so the budget does too: the
+// 4-GPU basis up to 4 devices, the 8-GPU figures up to 8, and per started group
+// of 8 beyond that.
+func TestLevelBudgetFor_ScalesWithGPUCount(t *testing.T) {
+	cases := []struct {
+		level, gpus int
+		want        time.Duration
+	}{
+		{2, 0, 150 * time.Second}, {2, 1, 150 * time.Second}, {2, 4, 150 * time.Second},
+		{2, 5, 630 * time.Second}, {2, 8, 630 * time.Second},
+		{3, 4, 15 * time.Minute}, {3, 8, 35 * time.Minute},
+		{4, 8, 135 * time.Minute}, {4, 16, 270 * time.Minute}, {4, 9, 270 * time.Minute},
+		{1, 8, time.Minute}, {1, 16, 2 * time.Minute},
+	}
+	for _, tc := range cases {
+		if got := levelBudgetFor(tc.level, tc.gpus); got != tc.want {
+			t.Errorf("levelBudgetFor(%d, %d) = %s, want %s", tc.level, tc.gpus, got, tc.want)
+		}
+	}
+}
+
+// A duration that fits level 2 on 4 GPUs is refused on 8, and a level derived
+// from the same duration drops with the device count rather than overrunning.
+func TestResolveLevelFor_8GPUNeedsMore(t *testing.T) {
+	if _, _, err := resolveLevelFor("2", 5*time.Minute, 4); err != nil {
+		t.Errorf("4 GPUs, 5m, level 2 refused: %v", err)
+	}
+	if _, _, err := resolveLevelFor("2", 5*time.Minute, 8); err == nil {
+		t.Error("8 GPUs, 5m, level 2 accepted; the documented 8-GPU figure is under 10.5 min")
+	}
+	if _, _, err := resolveLevelFor("medium", 11*time.Minute, 8); err != nil {
+		t.Errorf("8 GPUs, 11m, level 2 refused: %v", err)
+	}
+	if got, _, _ := resolveLevelFor("", 20*time.Minute, 4); got != 3 {
+		t.Errorf("derived on 4 GPUs from 20m = %d, want 3", got)
+	}
+	if got, _, _ := resolveLevelFor("", 20*time.Minute, 8); got != 2 {
+		t.Errorf("derived on 8 GPUs from 20m = %d, want 2", got)
+	}
+}

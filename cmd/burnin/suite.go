@@ -200,6 +200,11 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	// A dcgm-diag level that cannot fit its durationSeconds, refused before a
+	// container starts. GPU count is unknown here, so the 4-GPU basis.
+	if err := plan.RefuseDCGMDurationBelowLevel(p.Tests, 0); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	return p, warnings, nil
 }
 

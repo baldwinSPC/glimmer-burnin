@@ -140,6 +140,10 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}
+	// GPU count unknown here, so the 4-GPU basis; the runner rescales on the node.
+	if err := burninplan.RefuseDCGMDurationBelowLevel(tests, 0); err != nil {
+		return nil, err
+	}
 	if err := refuseUnsatisfiableThresholds(tests); err != nil {
 		return nil, err
 	}
