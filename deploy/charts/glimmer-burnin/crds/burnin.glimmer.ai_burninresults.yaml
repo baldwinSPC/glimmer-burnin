@@ -1,0 +1,1283 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: burninresults.burnin.glimmer.ai
+spec:
+  group: burnin.glimmer.ai
+  names:
+    categories:
+    - burnin
+    kind: BurnInResult
+    listKind: BurnInResultList
+    plural: burninresults
+    shortNames:
+    - bires
+    singular: burninresult
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.runName
+      name: Run
+      type: string
+    - jsonPath: .spec.node
+      name: Node
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInResult is the per-execution DETAIL of one BurnInRun on one node: every
+          settled result whose first node is this one, in full, and the readings this
+          node reported for any Pair or Group execution it took part in (issue #630).
+
+          It exists because BurnInRun.status cannot hold that detail on a large run. A
+          status with one full TestResult per test per node passes the apiserver's
+          object limit at a few hundred nodes, and a status write the apiserver refuses
+          is a run that cannot record its verdict.
+
+          # What it is NOT
+
+          It is not where a verdict is decided, and nothing here is ever read as a
+          reason to pass. The run's own status keeps everything that justifies a
+          destructive or terminal decision: the per-execution phase of every settled
+          result (status.settled), the in-flight executions in full, the counters, and
+          the phase. That is invariant 10 (docs/dev/invariants.md): the record that
+          justifies destroying a pod is readable from the run itself, and it stays in
+          one object, so there is never a write spanning two objects that a verdict
+          depends on.
+
+          # Ordering
+
+          A record is written BEFORE the run status that marks its execution settled.
+          A run status therefore never references detail that does not exist yet. If a
+          record is later missing or does not match the run's status — deleted by hand,
+          or left behind by an earlier run of the same name — the controller treats the
+          execution as UNKNOWN: a Passed execution whose detail cannot be shown
+          settles Error, never Passed.
+
+          The run owns every record it writes (a controller owner reference), so they
+          are garbage-collected with it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: BurnInResultSpec is the record itself. It is written only
+              by the controller.
+            properties:
+              node:
+                description: Node is the node this record is about.
+                maxLength: 253
+                minLength: 1
+                type: string
+              nodeMetrics:
+                description: |-
+                  NodeMetrics are this node's OWN readings for every multi-node (Pair or
+                  Group) execution it took part in — issue #121.
+
+                  A Pair or Group execution has one TestResult naming every node, and its
+                  Metrics are the values the thresholds were evaluated against, combined
+                  across the nodes by each metric's registered Combination. That is the
+                  right input to a gate and the wrong place to look for what one node
+                  measured: a reading taken on one node is about that node, and
+                  attributing it to all of them is how one rank's temperature certifies
+                  another's. Each node's own reading is kept here, on that node's record.
+                items:
+                  description: NodeMetricSet is one node's own readings from one multi-node
+                    execution.
+                  properties:
+                    metrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Metrics are this node's readings, keyed by REGISTERED metric name
+                        (pkg/contract's registry). A name the registry does not know is not
+                        recorded here — it stays in the combined TestResult.Metrics — because a
+                        per-node view is only useful when every reader agrees what each key is.
+                        The reserved value "n/a" means the runner on this node declared the
+                        metric unmeasurable.
+                      type: object
+                    nodes:
+                      description: |-
+                        Nodes is the execution's full node set, so the reading can be matched to
+                        the one TestResult it belongs to.
+                      items:
+                        type: string
+                      type: array
+                    test:
+                      description: Test is the test name, as on the execution's TestResult.
+                      minLength: 1
+                      type: string
+                  required:
+                  - nodes
+                  - test
+                  type: object
+                type: array
+              results:
+                description: |-
+                  Results are the settled executions whose FIRST node is Node — the node
+                  itself at Node scope, the server at Pair scope, rank 0 at Group scope —
+                  in full: metrics, gates, attempts, artifacts. Each appears once, keyed by
+                  test name and node set, and is replaced if the execution is recorded
+                  again.
+                items:
+                  description: |-
+                    TestResult is the outcome of one test within a run, aggregated over its
+                    attempts.
+                  properties:
+                    aggregatedMetrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        AggregatedMetrics is the running combination of every clean segment's
+                        metrics, folded by the per-metric rule in pkg/contract.AggregationFor.
+
+                        IT IS PERSISTED, and that is what makes attempt truncation and controller
+                        restarts safe: the verdict is read from here and never from the attempt
+                        list, so attempts may be capped and a manager may die at any point without
+                        the soak losing what it measured. A metric no segment reported is absent
+                        from it — a soak must never manufacture a number it did not measure, and
+                        fail-closed evaluation of the absence at the end is the correct outcome.
+                      type: object
+                    applied:
+                      description: |-
+                        Applied are the thresholds that were evaluated and satisfied — the
+                        positive counterpart to Violations and NotEvaluated, recorded regardless
+                        of Phase (unlike Violations, which is empty unless Phase is Failed) so a
+                        Failed test still shows which OTHER gates it cleared. Without this field
+                        a Passed result could only be described by what did NOT happen — "nothing
+                        failed and one gate did not run" — which reads to a consumer as though the
+                        rest were checked; this is what lets it say "11 of 12 gates applied and
+                        satisfied" instead (#262).
+                      items:
+                        description: |-
+                          AppliedGate is one threshold that was evaluated and satisfied — the
+                          positive counterpart to Violation and NotEvaluated (#262). There is no
+                          Reason: the gate ran and the measurement cleared it, so its own Comparison
+                          and Value are the only things worth recording.
+                        properties:
+                          comparison:
+                            description: |-
+                              Comparison is the threshold's own comparison operator, as written in the
+                              profile.
+                            type: string
+                          index:
+                            description: Index is the threshold's position in the
+                              test's spec.thresholds.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          value:
+                            description: Value is the threshold's own comparison value,
+                              as written in the profile.
+                            type: string
+                        required:
+                        - comparison
+                        - index
+                        - metric
+                        - value
+                        type: object
+                      type: array
+                    artifacts:
+                      description: |-
+                        Artifacts are the non-metric evidence the runner returned, by REFERENCE.
+
+                        The payload lives in a run-owned ConfigMap, never here: a status is read
+                        on every reconcile by every watcher, and a megabyte of dcgmi JSON inlined
+                        into it would be re-transmitted on each one. The reference carries what a
+                        consumer needs in order to decide whether to fetch — what it is, how big,
+                        and a digest to verify what it got.
+
+                        A ref with Dropped set is evidence that was REFUSED, kept deliberately.
+                        Omitting it would make "the runner produced no artifact" and "the artifact
+                        was too large to keep" the same observation, and only one of those is a
+                        reason to go and look at the node.
+                      items:
+                        description: |-
+                          Violation is one threshold a test did not satisfy, as recorded on a result.
+
+                          It mirrors verdict.Violation rather than reusing it, and that is forced
+                          rather than chosen: pkg/verdict imports this package, so importing it back
+                          would be a cycle. The controller maps between them in one place. If a field
+                          is added there, add it here too — a violation the API cannot express is a
+                          violation an operator never sees.
+
+                          Cause and Kind are deliberately NOT +kubebuilder:validation:Enum. An enum on
+                          a STATUS field turns every future violation kind into a rejected status
+                          write, which would wedge the run that discovered it — the failure mode would
+                          be a burn-in that cannot record why it failed. The vocabulary is documented
+                          in pkg/verdict and validated there, where getting it wrong costs a test
+                          rather than a run.
+                          ArtifactRef points at one piece of non-metric evidence a runner returned.
+
+                          It is a POINTER and not the payload; see TestResult.Artifacts for why.
+                        properties:
+                          configMap:
+                            description: |-
+                              ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                              entry within it. Both empty when Dropped is set.
+                            type: string
+                          digest:
+                            description: |-
+                              Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                              fetches it separately can verify it got what this verdict was about.
+                            type: string
+                          dropped:
+                            description: |-
+                              Dropped says why the evidence was not kept, and is empty when it was.
+                              An artifact is evidence ABOUT a verdict and never part of one, so a
+                              failure to store one is recorded here and changes no phase.
+                            type: string
+                          key:
+                            type: string
+                          mediaType:
+                            description: MediaType is what the payload IS, so a renderer
+                              need not sniff it.
+                            type: string
+                          name:
+                            description: Name is what the runner called it, e.g. "dcgmi.json",
+                              after sanitising.
+                            type: string
+                          sizeBytes:
+                            description: |-
+                              SizeBytes is the payload's TRUE size — including for a ref that was
+                              dropped for exceeding a cap, which is the case where it matters most,
+                              because "how much evidence did we lose" is the next question asked.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                        required:
+                        - name
+                        type: object
+                      type: array
+                    attempts:
+                      description: Attempts is the per-execution history, in order.
+                      items:
+                        description: |-
+                          TestAttempt is one execution of a test on a node — one pod, one exit code,
+                          one set of metrics.
+
+                          Attempts are recorded individually rather than collapsed into the final
+                          phase because the shape of the attempt history IS the hardware signal. A node
+                          that passed on the first try and a node that passed on the fourth try after
+                          three errors are both "Passed" at the test level and are very different
+                          parts. Keeping the history is also the only way to audit the retry rule:
+                          every retry's predecessor must be an Error, and that is checkable here.
+                        properties:
+                          attempt:
+                            description: |-
+                              Attempt is the 1-based index of this execution within the test's
+                              attempt sequence on this node.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          exitCode:
+                            description: |-
+                              ExitCode is the runner's raw exit code (0 pass, 1 fail, 2 skip, anything
+                              else Error). Recorded raw so an out-of-contract code stays visible as
+                              the contract violation it is instead of being flattened into Error.
+                            format: int32
+                            type: integer
+                          finishedAt:
+                            format: date-time
+                            type: string
+                          lastCheckpointAt:
+                            description: |-
+                              LastCheckpointAt is when this execution's in-progress metrics were last
+                              refreshed, if BurnInTestSpec.CheckpointIntervalSeconds is enabled. While
+                              the attempt is running, Metrics below are checkpoint evidence, not a
+                              judged result.
+                            format: date-time
+                            type: string
+                          message:
+                            description: |-
+                              Message is a human-readable outcome for this execution. The controller
+                              clamps it to this bound before writing, so the schema never refuses a
+                              status write over a long message.
+                            maxLength: 8192
+                            type: string
+                          metrics:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              Metrics are this execution's parsed metrics. Per-attempt rather than
+                              merged: merging would silently discard the run where the bandwidth
+                              dipped, which is the run that mattered.
+                            type: object
+                          node:
+                            description: |-
+                              Node is the node this execution ran on. For Pair and Group scope it is
+                              the rank-0 / initiating node; Nodes on the TestResult carries the full set.
+                            type: string
+                          phase:
+                            description: |-
+                              Phase is this execution's own outcome. It is not the test's outcome: a
+                              test with repeats is Passed only if EVERY attempt passed, and a test
+                              with retries is Passed if the LAST attempt passed after Errors.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          podName:
+                            description: |-
+                              PodName is the pod that carried this execution, so a stored result can
+                              still be traced back to logs and events.
+                            type: string
+                          startedAt:
+                            format: date-time
+                            type: string
+                          trigger:
+                            description: Trigger says why this execution happened.
+                            enum:
+                            - Initial
+                            - Repeat
+                            - ErrorRetry
+                            - Segment
+                            type: string
+                        required:
+                        - attempt
+                        - trigger
+                        type: object
+                      type: array
+                    errorRetries:
+                      description: |-
+                        ErrorRetries is how many attempts were spent recovering from Error. It
+                        is tracked separately from repeats so retries can never be mistaken for
+                        satisfying RepeatCount: an errored attempt performed no measurement and
+                        therefore owes its repeat again.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    kind:
+                      description: |
+                        Kind is the executed test's kind. It is empty on a SYNTHETIC result — one
+                        that is about the run rather than about any hardware (see IsSynthetic).
+                      type: string
+                    lastCheckpointAt:
+                      description: |-
+                        LastCheckpointAt is when the running attempt last refreshed Metrics.
+                        Non-nil with a nil FinishedAt means the numbers below are a mid-flight
+                        sample and no threshold has been applied to them yet.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        Message is a human-readable outcome (a failing threshold, the real error).
+                        The controller clamps it to this bound before writing, so the schema
+                        never refuses a status write over a long message.
+                      maxLength: 8192
+                      type: string
+                    metrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Metrics are the parsed numeric results the thresholds were evaluated
+                        against (e.g. busBandwidthGBs: "23.4", eccErrors: "0"). With repeats
+                        these are the metrics of the attempt that decided the verdict — the
+                        first failing attempt if the test failed, otherwise the last — so the
+                        numbers here always explain the phase beside them. Per-attempt numbers
+                        are in Attempts.
+                      type: object
+                    name:
+                      type: string
+                    nodes:
+                      items:
+                        type: string
+                      type: array
+                    notEvaluated:
+                      description: |-
+                        NotEvaluated are the thresholds that were neither satisfied nor violated,
+                        because they were never applied — a RequiredIfMeasurable gate on a metric
+                        the runner declared unmeasurable.
+
+                        It is recorded as DATA rather than left in Message because the distinction
+                        it carries is the one a consumer most needs and can least infer from
+                        prose: a gate that did not run is not a gate that passed. A Passed test
+                        whose ECC gate never applied must never be indistinguishable from one whose
+                        ECC gate applied and was satisfied.
+                      items:
+                        description: |-
+                          NotEvaluated is a threshold that was never applied.
+
+                          It mirrors pkg/verdict.NotEvaluated and pkg/contract.NotEvaluated. Three
+                          mirrors is unfortunate and deliberate: pkg/verdict must not import this
+                          package (it would be a cycle) and pkg/contract must stay free of Kubernetes
+                          types so a consumer can decode a verdict without client-go. The three are held
+                          in step by a test rather than by anyone remembering.
+                        properties:
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          reason:
+                            description: Reason is why it was not applied (see pkg/verdict.ReasonUnmeasurable).
+                            type: string
+                        required:
+                        - metric
+                        - reason
+                        type: object
+                      type: array
+                    phase:
+                      description: |-
+                        Phase is the test's verdict across all attempts. With repeats it is the
+                        AND of every attempt; with retries it is the outcome of the last attempt
+                        after the Errors that preceded it.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    repeatsCompleted:
+                      description: |-
+                        RepeatsCompleted is how many of those executions have passed so far.
+                        Passed requires RepeatsCompleted == RepeatsRequired; a test that stopped
+                        short is not passing, it is unfinished.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    repeatsRequired:
+                      description: |-
+                        RepeatsRequired is the resolved BurnInTestSpec.RepeatCount for this run:
+                        how many passing executions this test owes per node. Pinned onto the
+                        result so a verdict stays readable after the BurnInTest is edited.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    scope:
+                      description: |
+                        Scope is the topology the test ran at. It is absent on a synthetic result,
+                        which is about the run and not about a node, a link or a collective.
+                      enum:
+                      - Node
+                      - Pair
+                      - Group
+                      - Rack
+                      type: string
+                    segmentSeconds:
+                      description: |-
+                        SegmentSeconds is the length of one window, pinned from the plan alongside
+                        SegmentsRequired.
+
+                        Recorded because SegmentsCompleted is a count and a count is not a
+                        duration: "40 of 288" says how far a soak got only if the reader also knows
+                        how long a window is, and neither this status nor the delivery envelope
+                        carries the run's spec. Zero for an unsegmented test.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    segmentsCompleted:
+                      description: |-
+                        SegmentsCompleted is how many segments have finished CLEANLY and
+                        contributed to AggregatedMetrics.
+
+                        It does not advance for an errored segment, and that is the property the
+                        whole design rests on: an Error means the segment measured nothing, so it
+                        re-runs the SAME index and contributes nothing. A counter that advanced on
+                        an error would silently shorten the soak by every interruption it suffered
+                        — which is the failure this feature exists to prevent, reintroduced as
+                        bookkeeping.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    segmentsRequired:
+                      description: |-
+                        SegmentsRequired is how many pod executions this test's soak was divided
+                        into, resolved from BurnInTestSpec.Soak at run start and pinned here.
+                        Zero means the test is not segmented and ran as one pod, which is every
+                        test that does not set spec.soak.
+
+                        It is also the flag the reconciler branches on: a result with a positive
+                        SegmentsRequired renders its verdict over AggregatedMetrics rather than
+                        over any one attempt.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    startedAt:
+                      description: |-
+                        StartedAt is when the FIRST attempt began executing, and FinishedAt is
+                        when the LAST attempt ended, so the pair always spans the test's real
+                        occupancy of the hardware — including the time lost to errored attempts
+                        and the gaps between repeats. Anything narrower would under-report how
+                        long a node was actually held.
+
+                        StartedAt is set when execution actually begins, never at scheduling
+                        time: a pod that sat unschedulable for an hour did not test anything for
+                        that hour, and counting the wait as test time would make a stuck run
+                        look like a slow one.
+                      format: date-time
+                      type: string
+                    truncatedAttempts:
+                      description: |-
+                        TruncatedAttempts counts the passing segments dropped from Attempts to
+                        keep the status writable.
+
+                        A 72-hour soak at 15-minute segments is 288 attempt records, each with a
+                        metrics map, in a status that lives in etcd and is copied into a
+                        900 KiB-capped ConfigMap sink. Attempts keeps the first, every
+                        non-passing one, and the most recent passing ones; this says how many
+                        uneventful segments are not shown, so an elided history is visible as
+                        elided rather than as a soak that ran fewer segments than it did.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    unmeasurable:
+                      description: |-
+                        Unmeasurable are the metric names the runner POSITIVELY DECLARED it cannot
+                        measure on this hardware (the reserved `n/a` value).
+
+                        This is a claim about the PART, not about the run, and it is the only thing
+                        that lets a RequiredIfMeasurable gate be reported as not-evaluated rather
+                        than failing a healthy node. It must survive to a consumer intact:
+                        "this part has no ECC" and "this part reported zero ECC errors" are
+                        different statements about different hardware, and a consumer that cannot
+                        tell them apart will eventually treat one as the other.
+                      items:
+                        type: string
+                      type: array
+                    variantAxes:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        VariantAxes are the matrix labels this execution came from — {precision:
+                        fp4}, {class: soak} — or empty for a test with no variants.
+
+                        Echoed so a report can group a sweep's cells without parsing them back out
+                        of test names. Names are result identity and are stable, but they are
+                        STRINGS: recovering "which precision was this" by splitting on a hyphen
+                        works until a variant is called "fp8-dense", and then it works wrongly and
+                        silently.
+                      type: object
+                    violations:
+                      description: |-
+                        Violations lists EVERY threshold the deciding attempt did not satisfy, in
+                        spec order — the same attempt Metrics came from, so the two always explain
+                        the same execution. Empty unless Phase is Failed.
+
+                        Message names only the first, because that field is frozen; this is the
+                        complete picture. Read Cause before acting: a Failed test can mix a
+                        hardware shortfall with a broken threshold, and only the former is a
+                        reason to touch a node.
+                      items:
+                        properties:
+                          cause:
+                            description: |-
+                              Cause says who should act, and is the field to read first:
+
+                                Measurement — the hardware fell short. This one is about the part.
+                                Evidence    — the runner's report could not support a judgement
+                                              (metric missing, unparseable, non-finite, contradictory,
+                                              or declared unmeasurable under a gate that requires it).
+                                              The node is unjudged, not condemned.
+                                Authoring   — the threshold itself is broken. No hardware is implicated
+                                              and no node should be touched; the profile needs fixing.
+                            type: string
+                          index:
+                            description: |-
+                              Index is the threshold's position in the test's spec.thresholds, so a
+                              report can point at the offending entry rather than at the test.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          kind:
+                            description: |-
+                              Kind is the specific route, finer-grained than Cause (e.g. Unsatisfied,
+                              NotReported, ThresholdValueNonNumeric). See pkg/verdict.
+                            type: string
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          reason:
+                            description: |-
+                              Reason is the full sentence explaining this violation. For the first
+                              violation it is exactly the leading text of Message.
+                            type: string
+                        required:
+                        - cause
+                        - index
+                        - kind
+                        - metric
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  - name
+                  - phase
+                  type: object
+                type: array
+              runName:
+                description: RunName is the BurnInRun this record belongs to, in the
+                  same namespace.
+                minLength: 1
+                type: string
+              runUID:
+                description: |-
+                  RunUID is that run's UID. A record whose RunUID is not the run's is from
+                  an earlier run of the same name, and is never read as this run's
+                  evidence.
+                minLength: 1
+                type: string
+            required:
+            - node
+            - runName
+            - runUID
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.runName
+      name: Run
+      type: string
+    - jsonPath: .spec.node
+      name: Node
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInResult holds the settled detail of one run's executions on one node.
+          It is written only by the controller and owned by its run.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: BurnInResultSpec is the record itself. It is written only
+              by the controller.
+            properties:
+              node:
+                description: Node is the node this record is about.
+                maxLength: 253
+                minLength: 1
+                type: string
+              nodeMetrics:
+                description: |-
+                  NodeMetrics are this node's OWN readings for every multi-node (Pair or
+                  Group) execution it took part in — issue #121.
+
+                  A Pair or Group execution has one TestResult naming every node, and its
+                  Metrics are the values the thresholds were evaluated against, combined
+                  across the nodes by each metric's registered Combination. That is the
+                  right input to a gate and the wrong place to look for what one node
+                  measured: a reading taken on one node is about that node, and
+                  attributing it to all of them is how one rank's temperature certifies
+                  another's. Each node's own reading is kept here, on that node's record.
+                items:
+                  description: NodeMetricSet is one node's own readings from one multi-node
+                    execution.
+                  properties:
+                    metrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Metrics are this node's readings, keyed by REGISTERED metric name
+                        (pkg/contract's registry). A name the registry does not know is not
+                        recorded here — it stays in the combined TestResult.Metrics — because a
+                        per-node view is only useful when every reader agrees what each key is.
+                        The reserved value "n/a" means the runner on this node declared the
+                        metric unmeasurable.
+                      type: object
+                    nodes:
+                      description: |-
+                        Nodes is the execution's full node set, so the reading can be matched to
+                        the one TestResult it belongs to.
+                      items:
+                        type: string
+                      type: array
+                    test:
+                      description: Test is the test name, as on the execution's TestResult.
+                      minLength: 1
+                      type: string
+                  required:
+                  - nodes
+                  - test
+                  type: object
+                type: array
+              results:
+                description: |-
+                  Results are the settled executions whose FIRST node is Node — the node
+                  itself at Node scope, the server at Pair scope, rank 0 at Group scope —
+                  in full: metrics, gates, attempts, artifacts. Each appears once, keyed by
+                  test name and node set, and is replaced if the execution is recorded
+                  again.
+                items:
+                  description: |-
+                    TestResult is the outcome of one test within a run, aggregated over its
+                    attempts.
+                  properties:
+                    aggregatedMetrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        AggregatedMetrics is the running combination of every clean segment's
+                        metrics, folded by the per-metric rule in pkg/contract.AggregationFor.
+
+                        IT IS PERSISTED, and that is what makes attempt truncation and controller
+                        restarts safe: the verdict is read from here and never from the attempt
+                        list, so attempts may be capped and a manager may die at any point without
+                        the soak losing what it measured. A metric no segment reported is absent
+                        from it — a soak must never manufacture a number it did not measure, and
+                        fail-closed evaluation of the absence at the end is the correct outcome.
+                      type: object
+                    applied:
+                      description: |-
+                        Applied are the thresholds that were evaluated and satisfied — the
+                        positive counterpart to Violations and NotEvaluated, recorded regardless
+                        of Phase (unlike Violations, which is empty unless Phase is Failed) so a
+                        Failed test still shows which OTHER gates it cleared. Without this field
+                        a Passed result could only be described by what did NOT happen — "nothing
+                        failed and one gate did not run" — which reads to a consumer as though the
+                        rest were checked; this is what lets it say "11 of 12 gates applied and
+                        satisfied" instead (#262).
+                      items:
+                        description: |-
+                          AppliedGate is one threshold that was evaluated and satisfied — the
+                          positive counterpart to Violation and NotEvaluated (#262). There is no
+                          Reason: the gate ran and the measurement cleared it, so its own Comparison
+                          and Value are the only things worth recording.
+                        properties:
+                          comparison:
+                            description: |-
+                              Comparison is the threshold's own comparison operator, as written in the
+                              profile.
+                            type: string
+                          index:
+                            description: Index is the threshold's position in the
+                              test's spec.thresholds.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          value:
+                            description: Value is the threshold's own comparison value,
+                              as written in the profile.
+                            type: string
+                        required:
+                        - comparison
+                        - index
+                        - metric
+                        - value
+                        type: object
+                      type: array
+                    artifacts:
+                      description: |-
+                        Artifacts are the non-metric evidence the runner returned, by REFERENCE.
+
+                        The payload lives in a run-owned ConfigMap, never here: a status is read
+                        on every reconcile by every watcher, and a megabyte of dcgmi JSON inlined
+                        into it would be re-transmitted on each one. The reference carries what a
+                        consumer needs in order to decide whether to fetch — what it is, how big,
+                        and a digest to verify what it got.
+
+                        A ref with Dropped set is evidence that was REFUSED, kept deliberately.
+                        Omitting it would make "the runner produced no artifact" and "the artifact
+                        was too large to keep" the same observation, and only one of those is a
+                        reason to go and look at the node.
+                      items:
+                        description: |-
+                          Violation is one threshold a test did not satisfy, as recorded on a result.
+
+                          It mirrors verdict.Violation rather than reusing it, and that is forced
+                          rather than chosen: pkg/verdict imports this package, so importing it back
+                          would be a cycle. The controller maps between them in one place. If a field
+                          is added there, add it here too — a violation the API cannot express is a
+                          violation an operator never sees.
+
+                          Cause and Kind are deliberately NOT +kubebuilder:validation:Enum. An enum on
+                          a STATUS field turns every future violation kind into a rejected status
+                          write, which would wedge the run that discovered it — the failure mode would
+                          be a burn-in that cannot record why it failed. The vocabulary is documented
+                          in pkg/verdict and validated there, where getting it wrong costs a test
+                          rather than a run.
+                          ArtifactRef points at one piece of non-metric evidence a runner returned.
+
+                          It is a POINTER and not the payload; see TestResult.Artifacts for why.
+                        properties:
+                          configMap:
+                            description: |-
+                              ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                              entry within it. Both empty when Dropped is set.
+                            type: string
+                          digest:
+                            description: |-
+                              Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                              fetches it separately can verify it got what this verdict was about.
+                            type: string
+                          dropped:
+                            description: |-
+                              Dropped says why the evidence was not kept, and is empty when it was.
+                              An artifact is evidence ABOUT a verdict and never part of one, so a
+                              failure to store one is recorded here and changes no phase.
+                            type: string
+                          key:
+                            type: string
+                          mediaType:
+                            description: MediaType is what the payload IS, so a renderer
+                              need not sniff it.
+                            type: string
+                          name:
+                            description: Name is what the runner called it, e.g. "dcgmi.json",
+                              after sanitising.
+                            type: string
+                          sizeBytes:
+                            description: |-
+                              SizeBytes is the payload's TRUE size — including for a ref that was
+                              dropped for exceeding a cap, which is the case where it matters most,
+                              because "how much evidence did we lose" is the next question asked.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                        required:
+                        - name
+                        type: object
+                      type: array
+                    attempts:
+                      description: Attempts is the per-execution history, in order.
+                      items:
+                        description: |-
+                          TestAttempt is one execution of a test on a node — one pod, one exit code,
+                          one set of metrics.
+
+                          Attempts are recorded individually rather than collapsed into the final
+                          phase because the shape of the attempt history IS the hardware signal. A node
+                          that passed on the first try and a node that passed on the fourth try after
+                          three errors are both "Passed" at the test level and are very different
+                          parts. Keeping the history is also the only way to audit the retry rule:
+                          every retry's predecessor must be an Error, and that is checkable here.
+                        properties:
+                          attempt:
+                            description: |-
+                              Attempt is the 1-based index of this execution within the test's
+                              attempt sequence on this node.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          exitCode:
+                            description: |-
+                              ExitCode is the runner's raw exit code (0 pass, 1 fail, 2 skip, anything
+                              else Error). Recorded raw so an out-of-contract code stays visible as
+                              the contract violation it is instead of being flattened into Error.
+                            format: int32
+                            type: integer
+                          finishedAt:
+                            format: date-time
+                            type: string
+                          lastCheckpointAt:
+                            description: |-
+                              LastCheckpointAt is when this execution's in-progress metrics were last
+                              refreshed, if BurnInTestSpec.CheckpointIntervalSeconds is enabled. While
+                              the attempt is running, Metrics below are checkpoint evidence, not a
+                              judged result.
+                            format: date-time
+                            type: string
+                          message:
+                            description: |-
+                              Message is a human-readable outcome for this execution. The controller
+                              clamps it to this bound before writing, so the schema never refuses a
+                              status write over a long message.
+                            maxLength: 8192
+                            type: string
+                          metrics:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              Metrics are this execution's parsed metrics. Per-attempt rather than
+                              merged: merging would silently discard the run where the bandwidth
+                              dipped, which is the run that mattered.
+                            type: object
+                          node:
+                            description: |-
+                              Node is the node this execution ran on. For Pair and Group scope it is
+                              the rank-0 / initiating node; Nodes on the TestResult carries the full set.
+                            type: string
+                          phase:
+                            description: |-
+                              Phase is this execution's own outcome. It is not the test's outcome: a
+                              test with repeats is Passed only if EVERY attempt passed, and a test
+                              with retries is Passed if the LAST attempt passed after Errors.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          podName:
+                            description: |-
+                              PodName is the pod that carried this execution, so a stored result can
+                              still be traced back to logs and events.
+                            type: string
+                          startedAt:
+                            format: date-time
+                            type: string
+                          trigger:
+                            description: Trigger says why this execution happened.
+                            enum:
+                            - Initial
+                            - Repeat
+                            - ErrorRetry
+                            - Segment
+                            type: string
+                        required:
+                        - attempt
+                        - trigger
+                        type: object
+                      type: array
+                    errorRetries:
+                      description: |-
+                        ErrorRetries is how many attempts were spent recovering from Error. It
+                        is tracked separately from repeats so retries can never be mistaken for
+                        satisfying RepeatCount: an errored attempt performed no measurement and
+                        therefore owes its repeat again.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    kind:
+                      description: |
+                        Kind is the executed test's kind. It is empty on a SYNTHETIC result — one
+                        that is about the run rather than about any hardware (see IsSynthetic).
+                      type: string
+                    lastCheckpointAt:
+                      description: |-
+                        LastCheckpointAt is when the running attempt last refreshed Metrics.
+                        Non-nil with a nil FinishedAt means the numbers below are a mid-flight
+                        sample and no threshold has been applied to them yet.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        Message is a human-readable outcome (a failing threshold, the real error).
+                        The controller clamps it to this bound before writing, so the schema
+                        never refuses a status write over a long message.
+                      maxLength: 8192
+                      type: string
+                    metrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Metrics are the parsed numeric results the thresholds were evaluated
+                        against (e.g. busBandwidthGBs: "23.4", eccErrors: "0"). With repeats
+                        these are the metrics of the attempt that decided the verdict — the
+                        first failing attempt if the test failed, otherwise the last — so the
+                        numbers here always explain the phase beside them. Per-attempt numbers
+                        are in Attempts.
+                      type: object
+                    name:
+                      type: string
+                    nodes:
+                      items:
+                        type: string
+                      type: array
+                    notEvaluated:
+                      description: |-
+                        NotEvaluated are the thresholds that were neither satisfied nor violated,
+                        because they were never applied — a RequiredIfMeasurable gate on a metric
+                        the runner declared unmeasurable.
+
+                        It is recorded as DATA rather than left in Message because the distinction
+                        it carries is the one a consumer most needs and can least infer from
+                        prose: a gate that did not run is not a gate that passed. A Passed test
+                        whose ECC gate never applied must never be indistinguishable from one whose
+                        ECC gate applied and was satisfied.
+                      items:
+                        description: |-
+                          NotEvaluated is a threshold that was never applied.
+
+                          It mirrors pkg/verdict.NotEvaluated and pkg/contract.NotEvaluated. Three
+                          mirrors is unfortunate and deliberate: pkg/verdict must not import this
+                          package (it would be a cycle) and pkg/contract must stay free of Kubernetes
+                          types so a consumer can decode a verdict without client-go. The three are held
+                          in step by a test rather than by anyone remembering.
+                        properties:
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          reason:
+                            description: Reason is why it was not applied (see pkg/verdict.ReasonUnmeasurable).
+                            type: string
+                        required:
+                        - metric
+                        - reason
+                        type: object
+                      type: array
+                    phase:
+                      description: |-
+                        Phase is the test's verdict across all attempts. With repeats it is the
+                        AND of every attempt; with retries it is the outcome of the last attempt
+                        after the Errors that preceded it.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    repeatsCompleted:
+                      description: |-
+                        RepeatsCompleted is how many of those executions have passed so far.
+                        Passed requires RepeatsCompleted == RepeatsRequired; a test that stopped
+                        short is not passing, it is unfinished.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    repeatsRequired:
+                      description: |-
+                        RepeatsRequired is the resolved BurnInTestSpec.RepeatCount for this run:
+                        how many passing executions this test owes per node. Pinned onto the
+                        result so a verdict stays readable after the BurnInTest is edited.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    scope:
+                      description: |
+                        Scope is the topology the test ran at. It is absent on a synthetic result,
+                        which is about the run and not about a node, a link or a collective.
+                      enum:
+                      - Node
+                      - Pair
+                      - Group
+                      - Rack
+                      type: string
+                    segmentSeconds:
+                      description: |-
+                        SegmentSeconds is the length of one window, pinned from the plan alongside
+                        SegmentsRequired.
+
+                        Recorded because SegmentsCompleted is a count and a count is not a
+                        duration: "40 of 288" says how far a soak got only if the reader also knows
+                        how long a window is, and neither this status nor the delivery envelope
+                        carries the run's spec. Zero for an unsegmented test.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    segmentsCompleted:
+                      description: |-
+                        SegmentsCompleted is how many segments have finished CLEANLY and
+                        contributed to AggregatedMetrics.
+
+                        It does not advance for an errored segment, and that is the property the
+                        whole design rests on: an Error means the segment measured nothing, so it
+                        re-runs the SAME index and contributes nothing. A counter that advanced on
+                        an error would silently shorten the soak by every interruption it suffered
+                        — which is the failure this feature exists to prevent, reintroduced as
+                        bookkeeping.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    segmentsRequired:
+                      description: |-
+                        SegmentsRequired is how many pod executions this test's soak was divided
+                        into, resolved from BurnInTestSpec.Soak at run start and pinned here.
+                        Zero means the test is not segmented and ran as one pod, which is every
+                        test that does not set spec.soak.
+
+                        It is also the flag the reconciler branches on: a result with a positive
+                        SegmentsRequired renders its verdict over AggregatedMetrics rather than
+                        over any one attempt.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    startedAt:
+                      description: |-
+                        StartedAt is when the FIRST attempt began executing, and FinishedAt is
+                        when the LAST attempt ended, so the pair always spans the test's real
+                        occupancy of the hardware — including the time lost to errored attempts
+                        and the gaps between repeats. Anything narrower would under-report how
+                        long a node was actually held.
+
+                        StartedAt is set when execution actually begins, never at scheduling
+                        time: a pod that sat unschedulable for an hour did not test anything for
+                        that hour, and counting the wait as test time would make a stuck run
+                        look like a slow one.
+                      format: date-time
+                      type: string
+                    truncatedAttempts:
+                      description: |-
+                        TruncatedAttempts counts the passing segments dropped from Attempts to
+                        keep the status writable.
+
+                        A 72-hour soak at 15-minute segments is 288 attempt records, each with a
+                        metrics map, in a status that lives in etcd and is copied into a
+                        900 KiB-capped ConfigMap sink. Attempts keeps the first, every
+                        non-passing one, and the most recent passing ones; this says how many
+                        uneventful segments are not shown, so an elided history is visible as
+                        elided rather than as a soak that ran fewer segments than it did.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    unmeasurable:
+                      description: |-
+                        Unmeasurable are the metric names the runner POSITIVELY DECLARED it cannot
+                        measure on this hardware (the reserved `n/a` value).
+
+                        This is a claim about the PART, not about the run, and it is the only thing
+                        that lets a RequiredIfMeasurable gate be reported as not-evaluated rather
+                        than failing a healthy node. It must survive to a consumer intact:
+                        "this part has no ECC" and "this part reported zero ECC errors" are
+                        different statements about different hardware, and a consumer that cannot
+                        tell them apart will eventually treat one as the other.
+                      items:
+                        type: string
+                      type: array
+                    variantAxes:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        VariantAxes are the matrix labels this execution came from — {precision:
+                        fp4}, {class: soak} — or empty for a test with no variants.
+
+                        Echoed so a report can group a sweep's cells without parsing them back out
+                        of test names. Names are result identity and are stable, but they are
+                        STRINGS: recovering "which precision was this" by splitting on a hyphen
+                        works until a variant is called "fp8-dense", and then it works wrongly and
+                        silently.
+                      type: object
+                    violations:
+                      description: |-
+                        Violations lists EVERY threshold the deciding attempt did not satisfy, in
+                        spec order — the same attempt Metrics came from, so the two always explain
+                        the same execution. Empty unless Phase is Failed.
+
+                        Message names only the first, because that field is frozen; this is the
+                        complete picture. Read Cause before acting: a Failed test can mix a
+                        hardware shortfall with a broken threshold, and only the former is a
+                        reason to touch a node.
+                      items:
+                        properties:
+                          cause:
+                            description: |-
+                              Cause says who should act, and is the field to read first:
+
+                                Measurement — the hardware fell short. This one is about the part.
+                                Evidence    — the runner's report could not support a judgement
+                                              (metric missing, unparseable, non-finite, contradictory,
+                                              or declared unmeasurable under a gate that requires it).
+                                              The node is unjudged, not condemned.
+                                Authoring   — the threshold itself is broken. No hardware is implicated
+                                              and no node should be touched; the profile needs fixing.
+                            type: string
+                          index:
+                            description: |-
+                              Index is the threshold's position in the test's spec.thresholds, so a
+                              report can point at the offending entry rather than at the test.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          kind:
+                            description: |-
+                              Kind is the specific route, finer-grained than Cause (e.g. Unsatisfied,
+                              NotReported, ThresholdValueNonNumeric). See pkg/verdict.
+                            type: string
+                          metric:
+                            description: Metric is the threshold's metric name, as
+                              written in the profile.
+                            type: string
+                          reason:
+                            description: |-
+                              Reason is the full sentence explaining this violation. For the first
+                              violation it is exactly the leading text of Message.
+                            type: string
+                        required:
+                        - cause
+                        - index
+                        - kind
+                        - metric
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  - name
+                  - phase
+                  type: object
+                type: array
+              runName:
+                description: RunName is the BurnInRun this record belongs to, in the
+                  same namespace.
+                minLength: 1
+                type: string
+              runUID:
+                description: |-
+                  RunUID is that run's UID. A record whose RunUID is not the run's is from
+                  an earlier run of the same name, and is never read as this run's
+                  evidence.
+                minLength: 1
+                type: string
+            required:
+            - node
+            - runName
+            - runUID
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: false
+    subresources: {}

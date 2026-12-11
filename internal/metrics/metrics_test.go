@@ -478,3 +478,23 @@ func merge(a, b map[string]string) map[string]string {
 	}
 	return out
 }
+
+// burnin_run_stuck is raised while a run cannot write its terminal status and
+// is absent otherwise, including after the run is forgotten or swept.
+func TestStuckIsRaisedClearedAndForgotten(t *testing.T) {
+	e, reg := newExporter(t)
+	labels := map[string]string{"namespace": "burnin", "run": "run-1"}
+
+	e.SetStuck("burnin", "run-1", true)
+	wantValue(t, snapshot(t, reg), "burnin_run_stuck", labels, 1)
+	e.SetStuck("burnin", "run-1", false)
+	wantAbsent(t, snapshot(t, reg), "burnin_run_stuck", labels)
+
+	e.SetStuck("burnin", "run-1", true)
+	e.Forget("burnin", "run-1")
+	wantAbsent(t, snapshot(t, reg), "burnin_run_stuck", labels)
+
+	e.SetStuck("burnin", "run-1", true)
+	e.Sweep(nil)
+	wantAbsent(t, snapshot(t, reg), "burnin_run_stuck", labels)
+}

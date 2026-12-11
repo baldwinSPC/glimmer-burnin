@@ -171,6 +171,8 @@ type Exporter struct {
 	runsTracked    prometheus.Gauge
 	runsEvicted    prometheus.Counter
 	metricsDropped *prometheus.CounterVec
+	stuck          *prometheus.GaugeVec
+	stuckRuns      map[RunID]bool
 
 	collectors []prometheus.Collector
 }
@@ -197,9 +199,10 @@ func Register() error { return Default.Register(ctrlmetrics.Registry) }
 // New builds an unregistered exporter.
 func New() *Exporter {
 	e := &Exporter{
-		runs:    map[RunID]*runState{},
-		maxRuns: DefaultMaxRuns,
-		now:     time.Now,
+		runs:      map[RunID]*runState{},
+		stuckRuns: map[RunID]bool{},
+		maxRuns:   DefaultMaxRuns,
+		now:       time.Now,
 	}
 
 	runPhase := prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -254,9 +257,14 @@ func New() *Exporter {
 		Help: "Runner metrics that were not exposed, by reason. reason=unregistered means the name is not in pkg/contract's registry and is therefore unbounded label input; register the name to chart it.",
 	}, []string{"reason"})
 
+	e.stuck = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "burnin_run_stuck",
+		Help: "1 while a run has decided its terminal phase but cannot write it to status. Its pods and cordons are released regardless; the run's burnin.glimmer.ai/terminating annotation names the phase it is trying to record. Absent otherwise.",
+	}, []string{"namespace", "run"})
+
 	e.collectors = []prometheus.Collector{
 		runPhase, runTests, runStart, runFinish, testPhase, testMetric,
-		e.runsTracked, e.runsEvicted, e.metricsDropped,
+		e.runsTracked, e.runsEvicted, e.metricsDropped, e.stuck,
 	}
 	return e
 }
@@ -494,7 +502,32 @@ func (e *Exporter) Forget(namespace, name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.forgetLocked(RunID{Namespace: namespace, Name: name})
+	e.clearStuckLocked(RunID{Namespace: namespace, Name: name})
 	e.runsTracked.Set(float64(len(e.runs)))
+}
+
+// SetStuck raises burnin_run_stuck for a run whose terminal status cannot be
+// written, and removes the series once it can (issue #631). It is set by the
+// controller rather than from an envelope, because the envelope is exactly
+// what a run in this state cannot produce. Forget and Sweep clear it with the
+// rest of the run's series.
+func (e *Exporter) SetStuck(namespace, name string, stuck bool) {
+	id := RunID{Namespace: namespace, Name: name}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if stuck {
+		e.stuckRuns[id] = true
+		e.stuck.WithLabelValues(namespace, name).Set(1)
+		return
+	}
+	e.clearStuckLocked(id)
+}
+
+func (e *Exporter) clearStuckLocked(id RunID) {
+	if e.stuckRuns[id] {
+		delete(e.stuckRuns, id)
+		e.stuck.DeleteLabelValues(id.Namespace, id.Name)
+	}
 }
 
 // Sweep keeps the runs in live and forgets every other run, returning how many
@@ -512,6 +545,11 @@ func (e *Exporter) Sweep(live []RunID) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	forgotten := 0
+	for id := range e.stuckRuns {
+		if _, ok := keep[id]; !ok {
+			e.clearStuckLocked(id)
+		}
+	}
 	for id := range e.runs {
 		if _, ok := keep[id]; ok {
 			continue

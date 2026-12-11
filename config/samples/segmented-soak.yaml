@@ -145,6 +145,11 @@ kind: BurnInSink
 metadata:
   name: soak-results
 spec:
+  # A ConfigMap holds ~900 KiB for everything delivered to it. This soak sends
+  # 672 checkpoints (checkpointIntervalSeconds: 900 over seven days), each the
+  # whole cumulative envelope; the ConfigMap sink keeps only the NEWEST one per
+  # run, under a single key, and evicts it if the terminal verdict needs the
+  # room. Do not share this ConfigMap with unrelated high-volume profiles.
   type: ConfigMap
   configMap:
     name: burnin-results
