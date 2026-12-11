@@ -63,7 +63,8 @@ func (p RunPhase) IsTerminal() bool {
 const (
 	// ConditionRunAdmitted says whether this run was allowed to take its
 	// targets. False with reason TargetsBusy means another run already holds
-	// one of them; the message names it.
+	// one of them; the message names it, or says only that it is in another
+	// namespace when it is.
 	ConditionRunAdmitted = "Admitted"
 
 	// ReasonRunAdmitted: the targets were free (or the run was forced).
@@ -74,7 +75,29 @@ const (
 	ReasonRunForced = "AdmittedByForce"
 	// ReasonTargetsBusy: refused, because an already-active run holds a target.
 	ReasonTargetsBusy = "TargetsBusy"
+	// ReasonNotPermitted: refused, because the BurnInPolicy does not let this
+	// run's namespace do what the run asks — target one of its nodes, exceed a
+	// namespace ceiling, or set spec.force.
+	ReasonNotPermitted = "NotPermittedByPolicy"
+	// ReasonFacilityCeiling: refused, because admitting the run would take all
+	// admitted runs together past a BurnInPolicy facility ceiling.
+	ReasonFacilityCeiling = "FacilityCeilingReached"
 )
+
+// AdmittedCeilings are the policy ceilings a run was admitted under. They are
+// status, not spec, because they are the operator's decision rather than the
+// run author's: whoever can edit the run's spec must not be able to widen
+// them after admission.
+type AdmittedCeilings struct {
+	// MaxConcurrentNodes caps spec.maxConcurrentNodes for the run's whole
+	// life. Lowering the spec still takes effect; raising it past this does not.
+	// +optional
+	MaxConcurrentNodes *int32 `json:"maxConcurrentNodes,omitempty"`
+	// DeadlineSeconds caps spec.deadlineSeconds, and is the run's deadline
+	// when the spec sets none.
+	// +optional
+	DeadlineSeconds *int32 `json:"deadlineSeconds,omitempty"`
+}
 
 // CancelPolicy decides what happens to work already in flight when a run is
 // cancelled.
@@ -814,6 +837,11 @@ type BurnInRunStatus struct {
 	// exist at start, or a run that began under an older operator) fall back to
 	// reading the node, which is the old behaviour and no worse than it.
 	PriorUnschedulable map[string]bool `json:"priorUnschedulable,omitempty"`
+
+	// AdmittedCeilings are the BurnInPolicy ceilings this run was admitted
+	// under, held for its whole life. Absent when no policy was in force.
+	// +optional
+	AdmittedCeilings *AdmittedCeilings `json:"admittedCeilings,omitempty"`
 
 	// SinkStatus records the last export attempt per sink.
 	SinkStatus         map[string]string  `json:"sinkStatus,omitempty"`

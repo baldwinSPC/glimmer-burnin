@@ -2004,8 +2004,10 @@ func (r *BurnInRunReconciler) deadlineExceeded(run *burninv1alpha1.BurnInRun) bo
 // reserved for an explicit request, so a consumer can tell an operator's
 // decision from a bound being hit.
 func (r *BurnInRunReconciler) expire(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// runDeadline, not spec.deadlineSeconds: a policy ceiling can be the
+	// deadline of a run whose spec sets none.
 	message := fmt.Sprintf("run deadline of %ds expired before this execution completed — the hardware was not judged",
-		*run.Spec.DeadlineSeconds)
+		int64(runDeadline(run)/time.Second))
 	r.settleRemaining(run, p, burninv1alpha1.RunError, message)
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunError)
 }

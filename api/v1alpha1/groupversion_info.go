@@ -34,5 +34,6 @@ func init() {
 		&BurnInSchedule{}, &BurnInScheduleList{},
 		&NodeFingerprint{}, &NodeFingerprintList{},
 		&BurnInSink{}, &BurnInSinkList{},
+		&BurnInPolicy{}, &BurnInPolicyList{},
 	)
 }

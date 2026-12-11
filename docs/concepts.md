@@ -21,7 +21,7 @@ break.
 
 ---
 
-## The six objects
+## The seven objects
 
 | Kind | Short name | What it is for |
 |---|---|---|
@@ -31,6 +31,7 @@ break.
 | `BurnInSchedule` | `bisc` | Creates BurnInRuns on a cron expression, with concurrency and history policy. |
 | `BurnInSink` | `bis` | Where a verdict is exported: a webhook, a ConfigMap, or Prometheus. |
 | `NodeFingerprint` | `nfp` | The captured hardware identity of a node, and the drift signal against it. Created by the operator, not by you. |
+| `BurnInPolicy` | — | Cluster-scoped, optional, one named `default`: which namespaces may burn in which nodes, their ceilings, and facility ceilings across all runs. Written by the cluster administrator. |
 
 ### BurnInTest
 
@@ -105,6 +106,28 @@ Two deliberate departures from `CronJob`:
   versus 3). The successful runs are the boring ones; diagnosing degradation
   means comparing a failure against the ones before it, and that comparison is
   impossible if the evidence was garbage-collected down to the latest failure.
+  It cannot be set below 1.
+
+Ticks must be at least an hour apart. A spec that fires more often (`@every
+1s`, `*/30 * * * *`, or a five-minutely burst inside a weekly window) is
+reported `ScheduleValid=False` and creates nothing: every tick cordons its
+targets and loads them to their limits.
+
+**Who a schedule acts as.** The schedule controller creates and deletes
+BurnInRuns under the **operator's** service account, not its author's. So:
+
+- Being able to create a `BurnInSchedule` in a namespace is being able to
+  create `BurnInRun`s there, on a timer. Grant the two together or not at all.
+- A schedule's runs are created in the schedule's own namespace, and are
+  admitted exactly like hand-made runs — the cross-run conflict check and, when
+  a `BurnInPolicy` exists, that namespace's node allowlist and ceilings apply
+  to every tick. A schedule cannot reach a node its namespace could not.
+- The operator deletes only terminal runs the schedule owns (by owner
+  reference), never an active one, and always keeps at least the newest
+  failure — so a schedule author cannot use history collection to erase
+  evidence.
+- Nothing in the run records which human created the schedule. Audit who may
+  write `BurnInSchedule`s through RBAC and the apiserver audit log.
 
 ### BurnInSink
 
@@ -294,9 +317,54 @@ against hardware somebody is waiting on, and a run that silently waits behind
 another has an unpredictable end time, which is exactly what a maintenance
 window cannot tolerate. A refusal settles the run `Error` with the second
 synthetic result, named `admission`, whose message names the run in the way
-and the contested nodes. `spec.force` admits anyway and is recorded as
+and the contested nodes — or, when that run is in another namespace, says only
+that it is, since its name is another tenant's business (the operator log has
+it). `spec.force` admits anyway and is recorded as
 `Admitted=True` with reason `AdmittedByForce`, so a verdict produced under
 deliberate contention is identifiable as such months later.
+
+**The operator's policy.** Every run field that bounds load is written by
+whoever creates the run. On a shared fleet that is not enough, so a cluster
+administrator can create one cluster-scoped `BurnInPolicy` named `default`.
+With none, nothing changes. With one, admission also refuses — `Error`,
+`Admitted=False`, reason `NotPermittedByPolicy` — a run whose namespace:
+
+- is not listed in `spec.namespaces`;
+- targets a node outside its `nodeSelector` (the message names the namespace
+  and each such node);
+- sets `maxConcurrentNodes` above its `maxConcurrentNodes`, or
+  `deadlineSeconds` above its `maxRunSeconds`;
+- sets `spec.force` without `allowForce: true`.
+
+A run with no deadline is given `maxRunSeconds` as its deadline. The ceilings a
+run was admitted under are recorded in `status.admittedCeilings`, which the
+run's author cannot write, and the run is held to them for its whole life:
+raising `maxConcurrentNodes` or `deadlineSeconds` afterwards does nothing.
+
+`spec.facility` bounds every admitted run together: `maxCordonedNodes`, and
+`maxPowerWatts` with each node's full-load draw given by the first matching
+`nodePower` rule or `nodePowerWatts`. A run counts as the most nodes it can
+drive at once — min(admitted `maxConcurrentNodes`, targets) — and, for power,
+the hungriest that many of its targets. A run that would take the total past a
+ceiling is refused with reason `FacilityCeilingReached`, never queued.
+
+```yaml
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInPolicy
+metadata:
+  name: default
+spec:
+  namespaces:
+    - namespace: team-a
+      nodeSelector:
+        matchLabels: {pool: team-a}
+      maxConcurrentNodes: 4
+      maxRunSeconds: 86400
+  facility:
+    maxCordonedNodes: 16
+    maxPowerWatts: 120000
+    nodePowerWatts: 7000
+```
 
 ### 3. Plan and lint
 

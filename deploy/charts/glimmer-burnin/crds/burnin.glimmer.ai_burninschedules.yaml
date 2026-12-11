@@ -88,7 +88,9 @@ spec:
                 default: 10
                 description: |-
                   FailedRunsHistoryLimit is how many non-passing runs — Failed, Error and
-                  Cancelled — to keep. nil means the default; 0 keeps none.
+                  Cancelled — to keep. nil means the default. At least 1: the operator
+                  deletes these runs under its own identity, and a limit of 0 would let a
+                  schedule's author have it erase every failure as it happened.
 
                   It defaults HIGHER than the successful limit, which is the opposite of
                   CronJob's bias, and deliberately: the successful runs are the boring
@@ -98,7 +100,7 @@ spec:
                   off a cliff on Tuesday? — and that comparison is impossible if the
                   evidence was garbage-collected down to the latest failure.
                 format: int32
-                minimum: 0
+                minimum: 1
                 type: integer
               profileRef:
                 description: ProfileRef names the BurnInProfile each tick runs (same
@@ -167,7 +169,9 @@ spec:
 
                   Pick a window when the fleet can afford to lose the targeted nodes:
                   every tick cordons them and drives them to their power and thermal
-                  limits for the duration of the profile.
+                  limits for the duration of the profile. Ticks must be at least an hour
+                  apart; a schedule that fires more often is reported ScheduleValid=False
+                  and creates nothing.
                 minLength: 1
                 type: string
               startingDeadlineSeconds:

@@ -222,7 +222,8 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
-                     BurnInSchedule, BurnInSink, NodeFingerprint
+                     BurnInSchedule, BurnInSink, NodeFingerprint,
+                     BurnInPolicy (cluster-scoped)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      pods, Pair + Group rendezvous, segmented soaks, delivery),
                      BurnInSchedule, NodeFingerprint
@@ -640,6 +641,19 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
+- **Who may test what is the OPERATOR's word, enforced at admission only.** A
+  cluster-scoped `BurnInPolicy` named `default` lists, per namespace, the nodes
+  its runs may target, its ceilings (`maxConcurrentNodes`, `maxRunSeconds`,
+  `allowForce`), and facility ceilings across all runs (`maxCordonedNodes`,
+  `maxPowerWatts`). It is checked in `admission_policy.go`, from `admit`, before
+  the plan is pinned — never in `burninrun_controller.go`'s step loop. Absent
+  is unrestricted (the pre-policy behaviour); present is FAIL CLOSED: an
+  unlisted namespace, an unreadable node, a node of unknown draw under a power
+  budget all refuse. The ceilings a run was admitted under live in
+  `status.admittedCeilings`, which its author cannot write, and
+  `maxConcurrentNodes()`/`runDeadline()` clamp to them, so a spec edit after
+  admission can lower load but never raise it. A refusal never names a run in
+  another namespace.
 - **A Node verdict describes EVERY accelerator on the node, gated on the
   WORST; a single-device measurement on a multi-device node is a bug.** Every
   CUDA/HIP runner used to take device 0, and every sample requested one GPU,

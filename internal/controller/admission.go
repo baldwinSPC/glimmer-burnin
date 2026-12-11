@@ -105,8 +105,17 @@ type conflict struct {
 	nodes []string
 }
 
-func (c *conflict) String() string {
-	return fmt.Sprintf("%s/%s (holding %s)", c.run.Namespace, c.run.Name, strings.Join(c.nodes, ", "))
+// describeFor names the conflicting run as the run in namespace viewer may see
+// it. A run in the same namespace is named in full. A run in ANOTHER namespace
+// is not: a refusal is written to the refused run's status and delivered to its
+// sinks, and another tenant's run names say what that tenant is doing and
+// when. The nodes are named either way — they are this run's own targets — and
+// the operator log keeps the full name for whoever administers the cluster.
+func (c *conflict) describeFor(viewer string) string {
+	if c.run.Namespace == viewer {
+		return fmt.Sprintf("BurnInRun %s/%s", c.run.Namespace, c.run.Name)
+	}
+	return "a BurnInRun in another namespace"
 }
 
 // findConflict looks for an already-admitted run whose targets overlap this
@@ -183,20 +192,9 @@ func (r *BurnInRunReconciler) overlappingTargets(
 	other *burninv1alpha1.BurnInRun,
 	wanted map[string]bool,
 ) []string {
-	var targets []string
-	if p, pinned, err := loadPlan(other); err == nil && pinned {
-		targets = p.Targets
-	} else {
-		resolved, resolveErr := r.resolveTargets(ctx, other.Spec.Target)
-		if resolveErr != nil {
-			return nil
-		}
-		targets = resolved
-	}
-
 	seen := map[string]bool{}
 	var overlap []string
-	for _, n := range targets {
+	for _, n := range r.targetsOf(ctx, other) {
 		if wanted[n] && !seen[n] {
 			seen[n] = true
 			overlap = append(overlap, n)
@@ -204,6 +202,19 @@ func (r *BurnInRunReconciler) overlappingTargets(
 	}
 	sort.Strings(overlap)
 	return overlap
+}
+
+// targetsOf is the node list another run will execute against: its pinned plan
+// when it has one, else its selector re-resolved (see overlappingTargets).
+func (r *BurnInRunReconciler) targetsOf(ctx context.Context, other *burninv1alpha1.BurnInRun) []string {
+	if p, pinned, err := loadPlan(other); err == nil && pinned {
+		return p.Targets
+	}
+	resolved, err := r.resolveTargets(ctx, other.Spec.Target)
+	if err != nil {
+		return nil
+	}
+	return resolved
 }
 
 // admit is the gate. It returns false when the run must not proceed, having
@@ -218,39 +229,80 @@ func (r *BurnInRunReconciler) admit(
 	targets []string,
 	sinks []string,
 ) (bool, ctrl.Result, error) {
+	// The operator's policy first: whether this namespace may drive these nodes
+	// at all is a question that comes before whether somebody else already is.
+	// See admission_policy.go.
+	policy, err := r.loadPolicy(ctx)
+	if err != nil {
+		return false, ctrl.Result{}, err
+	}
+	run.Status.AdmittedCeilings = nil
+	if policy != nil {
+		message, ceilings, err := r.checkNamespacePolicy(ctx, policy, run, targets)
+		if err != nil {
+			return false, ctrl.Result{}, err
+		}
+		if message != "" {
+			return r.refuseWith(ctx, run, sinks, burninv1alpha1.ReasonNotPermitted, message)
+		}
+		run.Status.AdmittedCeilings = ceilings
+	}
+
 	found, err := r.findConflict(ctx, run, targets)
 	if err != nil {
 		// An admission check that could not be performed is not an admission.
 		// Retrying costs a reconcile; guessing costs a node.
 		return false, ctrl.Result{}, err
 	}
+	if found != nil && !forced(run) {
+		message := fmt.Sprintf(
+			"refused: %s is already testing %s. Two burn-ins on one node are two full-power "+
+				"loads on one machine — the facility interlock (maxConcurrentNodes) bounds only ONE run's "+
+				"fan-out, so neither run can see the other's load — and the measurements contend for the "+
+				"very resources they are measuring. No hardware was tested here. Re-create this run once "+
+				"that run finishes, or set spec.force to accept the contention deliberately",
+			found.describeFor(run.Namespace), strings.Join(found.nodes, ", "))
+		return r.refuseWith(ctx, run, sinks, burninv1alpha1.ReasonTargetsBusy, message)
+	}
+
+	if policy != nil {
+		message, err := r.checkFacility(ctx, policy, run, targets)
+		if err != nil {
+			return false, ctrl.Result{}, err
+		}
+		if message != "" {
+			return r.refuseWith(ctx, run, sinks, burninv1alpha1.ReasonFacilityCeiling, message)
+		}
+	}
+
 	if found == nil {
 		r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunAdmitted,
 			"no other active run holds these targets")
 		return true, ctrl.Result{}, nil
 	}
 
-	if forced(run) {
-		// Say it loudly and record it. A verdict measured while another run was
-		// driving the same node is not comparable to one measured alone, and six
-		// months later the only thing that will still say so is this condition.
-		log.FromContext(ctx).Info("spec.force admitted a run onto nodes another run is already testing",
-			"conflictingRun", found.run.Namespace+"/"+found.run.Name, "nodes", found.nodes)
-		r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunForced,
-			fmt.Sprintf("spec.force admitted this run while %s — results measured under "+
-				"contention are not comparable to results measured alone", found))
-		return true, ctrl.Result{}, nil
-	}
+	// Say it loudly and record it. A verdict measured while another run was
+	// driving the same node is not comparable to one measured alone, and six
+	// months later the only thing that will still say so is this condition.
+	// The log names the other run in full; the condition, which the run's own
+	// namespace reads, does not when that run is in another namespace.
+	log.FromContext(ctx).Info("spec.force admitted a run onto nodes another run is already testing",
+		"conflictingRun", found.run.Namespace+"/"+found.run.Name, "nodes", found.nodes)
+	r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunForced,
+		fmt.Sprintf("spec.force admitted this run while %s is holding %s — results measured under "+
+			"contention are not comparable to results measured alone",
+			found.describeFor(run.Namespace), strings.Join(found.nodes, ", ")))
+	return true, ctrl.Result{}, nil
+}
 
-	message := fmt.Sprintf(
-		"refused: BurnInRun %s/%s is already testing %s. Two burn-ins on one node are two full-power "+
-			"loads on one machine — the facility interlock (maxConcurrentNodes) bounds only ONE run's "+
-			"fan-out, so neither run can see the other's load — and the measurements contend for the "+
-			"very resources they are measuring. No hardware was tested here. Re-create this run once "+
-			"%s finishes, or set spec.force to accept the contention deliberately",
-		found.run.Namespace, found.run.Name, strings.Join(found.nodes, ", "), found.run.Name)
-
-	r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonTargetsBusy, message)
+// refuseWith records a refused admission and drives the run to Error.
+func (r *BurnInRunReconciler) refuseWith(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	sinks []string,
+	reason, message string,
+) (bool, ctrl.Result, error) {
+	r.setAdmitted(run, metav1.ConditionFalse, reason, message)
 	res, err := r.refuse(ctx, run, sinks, message)
 	return false, res, err
 }

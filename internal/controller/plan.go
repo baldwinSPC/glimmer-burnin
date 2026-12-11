@@ -740,12 +740,21 @@ func checkpointInterval(spec *burninv1alpha1.BurnInTestSpec) time.Duration {
 // operator lowering it during a power event needs it to take effect on the next
 // node the run would have started, not on the next run.
 //
-// It never widens on its own: a nil or out-of-range value is 1.
+// It never widens on its own: a nil or out-of-range value is 1. And it never
+// widens past the ceiling a BurnInPolicy admitted the run under: that ceiling
+// lives in status, which the run's author cannot write, so raising the spec
+// after admission cannot defeat the namespace ceiling or the facility count
+// that admission made against it. Lowering it still works live.
 func maxConcurrentNodes(run *burninv1alpha1.BurnInRun) int {
-	if run.Spec.MaxConcurrentNodes == nil || *run.Spec.MaxConcurrentNodes < 1 {
-		return 1
+	n := 1
+	if run.Spec.MaxConcurrentNodes != nil && *run.Spec.MaxConcurrentNodes >= 1 {
+		n = int(*run.Spec.MaxConcurrentNodes)
 	}
-	return int(*run.Spec.MaxConcurrentNodes)
+	if c := run.Status.AdmittedCeilings; c != nil && c.MaxConcurrentNodes != nil && *c.MaxConcurrentNodes >= 1 &&
+		int(*c.MaxConcurrentNodes) < n {
+		n = int(*c.MaxConcurrentNodes)
+	}
+	return n
 }
 
 // retryOnErrorLimit is how many extra attempts an ERRORED execution gets.
@@ -761,12 +770,21 @@ func retryOnErrorLimit(run *burninv1alpha1.BurnInRun) int32 {
 }
 
 // runDeadline is the whole-run time bound, measured from status.startedAt.
-// Zero means unbounded.
+// Zero means unbounded. A BurnInPolicy ceiling recorded at admission bounds it
+// for the same reason it bounds maxConcurrentNodes, and supplies the deadline
+// when the spec sets none.
 func runDeadline(run *burninv1alpha1.BurnInRun) time.Duration {
-	if run.Spec.DeadlineSeconds == nil || *run.Spec.DeadlineSeconds <= 0 {
-		return 0
+	var d time.Duration
+	if run.Spec.DeadlineSeconds != nil && *run.Spec.DeadlineSeconds > 0 {
+		d = time.Duration(*run.Spec.DeadlineSeconds) * time.Second
 	}
-	return time.Duration(*run.Spec.DeadlineSeconds) * time.Second
+	if c := run.Status.AdmittedCeilings; c != nil && c.DeadlineSeconds != nil && *c.DeadlineSeconds > 0 {
+		ceiling := time.Duration(*c.DeadlineSeconds) * time.Second
+		if d == 0 || ceiling < d {
+			d = ceiling
+		}
+	}
+	return d
 }
 
 // isBaseline reports whether this run measures rather than certifies. Read from

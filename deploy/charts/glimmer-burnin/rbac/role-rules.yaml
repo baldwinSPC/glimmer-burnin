@@ -48,6 +48,12 @@
 - apiGroups:
   - burnin.glimmer.ai
   resources:
+  - burninpolicies
+  verbs:
+  - get
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
   - burninprofiles
   - burninsinks
   - burnintests

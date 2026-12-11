@@ -64,7 +64,7 @@ func vendorOf(fp *burninv1alpha1.NodeFingerprint) string {
 	// declare an image for it — the CRD's vendor enum rejects "unknown" — so
 	// carrying it forward would produce a lookup that can never hit, and an
 	// error message blaming a vendor nobody wrote.
-	if v := fp.Status.GPUs[0].Vendor; v != "unknown" {
+	if v := fp.Status.GPUs[0].Vendor; v != unknownVendor {
 		return v
 	}
 	return ""
