@@ -72,6 +72,27 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       dependencies. Even if it built, the resulting binaries would carry the
       licence above.
 
+  runners/rvs-diag
+    - NO RVS IS SHIPPED IN THIS IMAGE. The image contains only our own
+      Apache-2.0 wrapper on a distroless base; the site supplies AMD ROCm
+      Validation Suite at run time or builds its own image on the wrapper.
+
+      ROCm Validation Suite (ROCm/ROCmValidationSuite) rocm-7.2.4
+      (bbbb2699dd534bce6cbf7bb8be7baf1a866937d6) is MIT ("Copyright (c)
+      2018-2025 Advanced Micro Devices, Inc."), verified from its LICENSE and
+      GitHub's licence classification. MIT alone would permit shipping it; two
+      other facts do not. Every RVS build links libpci (GPL-2.0-or-later,
+      pciutils) with no option to build without it (rvs/CMakeLists.txt,
+      PROJECT_LINK_LIBS; src/pci_caps.cpp is compiled into rvslib), which is the
+      same finding that pins linux-rdma/perftest below v4.5 below. And the mem
+      module is rocm_memtest under the University of Illinois/NCSA licence
+      (mem.so/README.md), which is not on this project's allow-list.
+
+      The RVS source is cloned at build time only, pinned by commit, to assert
+      the licence, the two facts above, and that every result key the wrapper
+      reads exists in RVS's own docs/schemas; nothing from that clone is
+      redistributed.
+
   runners/memory-bw
     - NVIDIA nvbandwidth v0.10.0      Apache-2.0, built from source, binary shipped
     - p-ranav/argparse                MIT, header-only, compiled into nvbandwidth

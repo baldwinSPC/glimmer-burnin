@@ -1,0 +1,199 @@
+{
+  "version": "1.0",
+  "gpup": {
+    "rvs_gpup": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "properties": {
+          "simd_count": "256",
+          "vendor_id": "4098",
+          "device_id": "26720",
+          "wave_front_size": "64"
+        }
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "properties": {
+          "simd_count": "256",
+          "vendor_id": "4098",
+          "device_id": "26720",
+          "wave_front_size": "64"
+        }
+      }
+    ]
+  },
+  "peqt": {
+    "rvs_peqt": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "kernel_driver": "amdgpu",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "kernel_driver": "amdgpu",
+        "pass": "true"
+      }
+    ]
+  },
+  "mem": {
+    "rvs_mem": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Test": "Test 10 [Memory stress test]",
+        "Time Taken": "41.2",
+        "errors": "0",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Test": "Test 10 [Memory stress test]",
+        "Time Taken": "41.2",
+        "errors": "0",
+        "pass": "true"
+      }
+    ]
+  },
+  "babel": {
+    "rvs_babel": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Array size": "268.435",
+        "Total size": "805.306",
+        "Iterations": "5000"
+      },
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Function": "Copy",
+        "MBytes/sec": "1721845.2",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Function": "Mul",
+        "MBytes/sec": "1718301.9",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Function": "Add",
+        "MBytes/sec": "1698452.7",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Function": "Triad",
+        "MBytes/sec": "1699010.4",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Function": "Dot",
+        "MBytes/sec": "1522991.3",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Array size": "268.435",
+        "Total size": "805.306",
+        "Iterations": "5000"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Function": "Copy",
+        "MBytes/sec": "1721845.2",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Function": "Mul",
+        "MBytes/sec": "1718301.9",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Function": "Add",
+        "MBytes/sec": "1698452.7",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Function": "Triad",
+        "MBytes/sec": "1699010.4",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Function": "Dot",
+        "MBytes/sec": "1522991.3",
+        "Min(s)": "0.000312",
+        "Max(s)": "0.000351",
+        "Average(s)": "0.000318",
+        "pass": "true"
+      }
+    ]
+  },
+  "pebb": {
+    "rvs_pebb": [
+      {
+        "srccpu": "0",
+        "dstgpu": "33367",
+        "intf": "PCIe",
+        "throughput": "NA",
+        "pass": "true"
+      },
+      {
+        "srccpu": "0",
+        "dstgpu": "3254",
+        "intf": "PCIe",
+        "throughput": "NA",
+        "pass": "true"
+      }
+    ]
+  }
+}

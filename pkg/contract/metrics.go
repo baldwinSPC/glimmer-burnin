@@ -1148,6 +1148,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// rvs-diag's mem module counts errors per device and derives its own pass
+	// from errors == 0. Device memory, so deliberately not memoryErrors (host
+	// memory, from stressapptest). The runner prints the key only when every
+	// mem record carried a readable count, and omits it otherwise, so a gate
+	// on it fails closed on a run that did not measure rather than passing on
+	// a zero nobody read.
+	"deviceMemoryErrors": {
+		Name: "deviceMemoryErrors", Unit: UnitNone,
+		Description:  "count of errors the ROCm Validation Suite memory test (mem) found in device memory, summed over every device it tested; host memory errors are memoryErrors",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	// The count DCGM's own suite reports as WARNED — an observation that did
 	// not cross DCGM's failure line. Registered as Acceptance because the
 	// decision belongs to the profile: the runner deliberately does not promote

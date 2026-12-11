@@ -72,6 +72,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 
 	exempt := map[string]string{
 		"dcgm-diag":         "a node-wide, read-only diagnostic: dcgmi enumerates and diagnoses every device the driver exposes, loads nothing, and reports devices_visible rather than claiming deviceCount",
+		"rvs-diag":          "rvs runs `device: all` and enumerates every device itself; the wrapper holds each module's per-device results against gpup's roster and fails closed on a device that went silent, and reports devices_visible rather than claiming deviceCount",
 		"host-health":       "a node-wide, read-only probe: NVML per GPU already, loads nothing, reports devices_visible rather than claiming deviceCount",
 		"fingerprint-probe": "READS ABOUT accelerators over sysfs and never opens one",
 		"nccl":              "one rank per pod is the measurement at Pair and Group scope; Node scope over all visible devices is its own design (P0.2)",

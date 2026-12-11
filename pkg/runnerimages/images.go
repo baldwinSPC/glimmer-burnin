@@ -513,6 +513,10 @@ func WithoutDefault() []contract.TestKind {
 		contract.KindCustom, contract.KindFingerprintProbe,
 		contract.KindFabricSoak, contract.KindPowerSwing, contract.KindMemoryRetention,
 		contract.KindXPUDiag,
+		// rvs-diag: the image is the wrapper only (RVS links GPL libpci and is
+		// never shipped), so there is nothing a default could point at that
+		// would run a test; the site names the image that carries its RVS.
+		contract.KindRVSDiag,
 		// #542: source and a hardware-verified build (spark-043a), no published
 		// tag yet. It joins defaults the moment one is published.
 		contract.KindCPUBench,
