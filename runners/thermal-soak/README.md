@@ -310,6 +310,18 @@ test in the profile — is never counted against this soak's window.
 byte-identically by all four soak-family runners and unit-tested without a GPU
 in [`kmsg/kmsg_watch_test.cc`](kmsg/kmsg_watch_test.cc).
 
+**Fatal events are classified and attributed by PCI address.** Beyond counting,
+the watch classifies each line with the signature table in
+[`kmsg/kernsig_table.h`](kmsg/kernsig_table.h), generated from `pkg/kernsig` by
+`go run ./hack/kernsigstamp` (the same table host-health uses). A line the table
+classes fatal (for example Xid 48, 79 or 95, an amdgpu ring timeout, RAS poison,
+critical temperature) on a device this run exercised is a **runner-level Fail**.
+`xid_fatal_count` is that number; `xid_fatal_other_devices` counts fatal lines on
+other PCI devices, which are recorded and never attributed to this test;
+`kernel_fatal_devices` names each by address. A fatal line that names no device
+cannot be ruled out and counts against the devices under test. A watch that read
+nothing can never fail a node: only a line that was actually read can.
+
 **It is opt-in, and it degrades honestly.** `/dev/kmsg` is not in a container's
 default `/dev`, and this image runs as uid 65532 with no privileges. The pod
 needs the same three things host-health's README documents at length

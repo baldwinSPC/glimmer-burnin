@@ -132,10 +132,17 @@ const (
 	closingReserveSeconds = 15
 )
 
-// gatedKeys are the counters this runner decides pass/fail on. They are exactly
-// the five the host-health TestKind is defined by (see the alias table in
-// pkg/runner), which is what makes the runner's own exit code agree with the
-// profile thresholds it is written for (each `Equal 0`).
+// gatedKeys are the counters this runner decides pass/fail on. Each is gated at
+// zero, which is what makes the runner's own exit code agree with the profile
+// thresholds it is written for (each `Equal 0`).
+//
+// The row remapper is gated on its two ACTIONABLE states, a remap that FAILED
+// and one that is PENDING (a reset is needed to complete it), and not on the
+// lifetime count. A correctable remap is the repair mechanism doing its job, and
+// a node that once had one would otherwise fail every periodic re-verification
+// forever (#623). The lifetime count, `rows_remapped`, is still emitted as
+// evidence; how many historical remaps a given part model tolerates is policy,
+// so it is a threshold in the BurnInTest rather than a fail baked into the image.
 //
 // Everything else this runner prints is EVIDENCE: real, worth storing, and
 // available to a stricter profile as a threshold, but not something the runner
@@ -143,8 +150,10 @@ const (
 // and policy belongs in the BurnInTest, not baked into an image a fleet pins.
 var gatedKeys = []string{
 	keyXidCount,
+	keyAMDGPUFatalCount,
 	keyECCErrors,
-	keyRowsRemapped,
+	keyRowsRemappedFailure,
+	keyRowsRemappedPending,
 	keyPCIeReplayCount,
 	keyNICLinkDown,
 }
@@ -153,11 +162,20 @@ var gatedKeys = []string{
 // them to canonical names (xid_count -> xidEvents, and so on). They are
 // constants so the gating list above cannot drift from what the probes emit.
 const (
-	keyXidCount        = "xid_count"
-	keyECCErrors       = "ecc_errors"
-	keyRowsRemapped    = "rows_remapped"
-	keyPCIeReplayCount = "pcie_replay_count"
-	keyNICLinkDown     = "nic_link_down"
+	keyXidCount = "xid_count"
+	// Classified kernel-log signatures (kernsig.go). The Xid one is evidence:
+	// xid_count already gates every Xid. The amdgpu one gates, because the
+	// amdgpu path had no gated counter for a ring timeout or a RAS fault.
+	keyXidFatalCount    = "xid_fatal_count"
+	keyAMDGPUFatalCount = "amdgpu_fatal_count"
+	keyECCErrors        = "ecc_errors"
+	keyRowsRemapped     = "rows_remapped"
+	// The two actionable row-remap states. Emitted under their own names so they
+	// can be gated without gating the lifetime total.
+	keyRowsRemappedFailure = "remapped_rows_failure"
+	keyRowsRemappedPending = "remapped_rows_pending"
+	keyPCIeReplayCount     = "pcie_replay_count"
+	keyNICLinkDown         = "nic_link_down"
 )
 
 // unmeasurableValue is the runner contract's reserved metric value: this
@@ -301,6 +319,7 @@ func run(cfg config, w io.Writer) (code int) {
 	st.reached(stageEmit)
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
+	emitNVIDIAPresence(out, nvidiaPCIGPUs(cfg.sysfsRoot), gpu1)
 	emitAMD(out, amd0, amd1)
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
@@ -437,10 +456,20 @@ func decide(out *emitter) (int, string) {
 		if len(unmeasurable) > 0 {
 			msg += "; unmeasurable on this hardware: " + strings.Join(unmeasurable, ", ")
 		}
+		if len(out.unjudged) > 0 {
+			msg += "; " + strings.Join(out.unjudged, "; ")
+		}
 		return exitError, msg
 	}
 	if len(faults) > 0 {
 		return exitFail, "HOST_HEALTH_FAULT: " + strings.Join(faults, " ")
+	}
+	if len(out.unjudged) > 0 {
+		// A measured fault above still wins: it is a real finding. But nothing
+		// measured on the REST of the node may pass it while part of what it
+		// carries could not be looked at.
+		return exitError, "HOST_HEALTH_ERROR: " + strings.Join(out.unjudged, "; ") +
+			" — the node is unjudged, not healthy"
 	}
 	return exitPass, "HOST_HEALTH_OK"
 }
@@ -457,7 +486,14 @@ func decide(out *emitter) (int, string) {
 type emitter struct {
 	order []string
 	vals  map[string]string
+	// unjudged records reasons this node could not be judged at all, as opposed
+	// to a counter simply missing. A non-empty list turns an otherwise clean
+	// verdict into Error: the node is not healthy, it is unknown.
+	unjudged []string
 }
+
+// unjudge records why the node cannot be given a clean bill of health.
+func (e *emitter) unjudge(reason string) { e.unjudged = append(e.unjudged, reason) }
 
 func newEmitter() *emitter {
 	return &emitter{vals: map[string]string{}}

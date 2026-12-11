@@ -57,15 +57,43 @@ canonical name.
 |------------|-----------|--------------------|--------|
 | `xid_count` | `xidEvents` | window | kernel log |
 | `ecc_errors` | `eccErrors` | lifetime (aggregate, **uncorrected only**) | NVML |
-| `rows_remapped` | `remappedRows` | lifetime (correctable + uncorrectable) | NVML |
+| `remapped_rows_failure` | `remappedRowsFailure` | current state (a remap that failed) | NVML |
+| `remapped_rows_pending` | `remappedRowsPending` | current state (a remap awaiting reset) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
 
-These are exactly the five counters the `host-health` kind is defined by, each
-gated at `Equal 0`, so the runner's exit code agrees with the profile it is
-written for.
+Each is gated at `Equal 0`, so the runner's exit code agrees with the profile it
+is written for. The row remapper is gated on its two *actionable* states, a
+failed remap and a pending one, and not on the lifetime count: one correctable
+remap is the repair mechanism working, and gating on it failed a node forever
+under periodic re-verification. `rows_remapped` (`remappedRows`, correctable +
+uncorrectable, lifetime) is still reported as evidence, and a profile can bound
+it with a `LessThanOrEqual` threshold suited to its part model.
+
+AMD parts have no row remapper. The AMD path declares `rows_remapped`,
+`remapped_rows_pending` and `remapped_rows_failure` as `n/a`, so those gates are
+reported as not evaluated instead of failing every AMD node; the bad-page list
+is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
+`amdBadPagesFailed`.
+
+**Unjudged nodes.** If NVIDIA GPUs are present on the PCI bus
+(`nvidia_pci_gpus`) but NVML cannot read them, or the closing NVML sample fails
+after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
+not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
+is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
+accelerator.
 
 ### Gateable, not gated by the runner
+
+**Classified signatures.** `kernsig.go` holds a table of kernel-log signatures
+(pattern, class, severity, device). `xidFatalEvents` counts Xids whose code the
+vendor catalog classes as hardware damage (48, 64, 74, 79, 94, 95, 119, 120, 140)
+and `amdgpuFatalEvents` counts amdgpu ring timeouts, GPU resets, RAS poison
+consumption and uncorrectable errors, bad-page threshold, and SMU failures.
+`amdgpuFatalEvents` is gated; `xid_count` already gates every Xid.
+`xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
+address, `unattributed` when the line names none) are evidence labels. The amdgpu
+strings come from upstream kernel source, not captures from hardware.
 
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
 that report an **uncorrected or fatal** hardware event: a GHES record whose
@@ -201,7 +229,11 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: remappedRows
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable

@@ -940,6 +940,26 @@ var registry = map[string]Metric{
 		// only on the specific SKUs that have no ECC subsystem, not on every
 		// single-device node. See that comment.
 	},
+	// The row remapper's two ACTIONABLE states, as opposed to remappedRows'
+	// lifetime history. Both are CURRENT state read from the driver, so AggLast:
+	// summing them across the windows of a soak would count one outstanding
+	// remap once per window. A part with no ECC subsystem, or AMD (no remapper),
+	// declares them n/a; that is why a gate on them is normally written
+	// RequiredIfMeasurable, but not MayBeUnmeasurable (see remappedRows).
+	"remappedRowsFailure": {
+		Name: "remappedRowsFailure", Unit: UnitNone,
+		Description:  "count of GPUs reporting a row remap that FAILED, meaning the part has no spare rows left to repair itself; non-zero is a part to replace, not a historical count",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"remappedRowsPending": {
+		Name: "remappedRowsPending", Unit: UnitNone,
+		Description:  "count of GPUs with a row remap recorded but not yet applied; a reset is needed to complete it, so a node reporting one is not yet in its repaired state",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
@@ -1472,6 +1492,52 @@ var registry = map[string]Metric{
 	"amdRasUnreadableFiles": {
 		Name: "amdRasUnreadableFiles", Unit: UnitNone,
 		Description:  "the amdgpu RAS counter files that could not be read, comma-joined. A LABEL, and the reason eccErrors is absent rather than zero: without it an omitted counter looks identical to one nobody implemented, and the fail-closed verdict has no reason attached",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Classified kernel-log signatures (runners/host-health/kernsig.go). The two
+	// counts are windowed like xidEvents, hence Sum. xidFatalEvents is the subset
+	// of xidEvents the vendor's catalog classes as hardware damage (double-bit
+	// ECC, failed remap, GPU off the bus, GSP failure) and not an application
+	// fault, so a profile can tell the two apart.
+	"xidFatalEvents": {
+		Name: "xidFatalEvents", Unit: UnitNone,
+		Description:  "count of Xid errors during the window whose code is classed as hardware damage rather than an application fault (for example 48, 64, 74, 79, 94, 95, 119, 120, 140). A subset of xidEvents. host-health counts every such Xid on the node; the soak family counts, over its own load window, fatal Xid and amdgpu events on the devices it exercised (and any line that names no device)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"xidFatalOtherDevices": {
+		Name: "xidFatalOtherDevices", Unit: UnitNone,
+		Description:  "count of fatal Xid or amdgpu kernel-log events during the window on a PCI device this test was NOT exercising. Recorded, never attributed to the test's verdict; the soak family's own fatal count is xidFatalEvents",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuFatalEvents": {
+		Name: "amdgpuFatalEvents", Unit: UnitNone,
+		Description:  "count of amdgpu kernel-log lines during the window that report an unrecovered or damaging fault: ring timeout, GPU reset or failed reset, RAS poison consumption, uncorrectable RAS errors, bad-page threshold reached, SMU failure",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// LABELS: which codes, which classes, which PCI device. Registered Evidence
+	// so a gate on one is reported Unsound.
+	"xidCodes": {
+		Name: "xidCodes", Unit: UnitNone,
+		Description:  "every Xid code seen in the window with its count, e.g. \"48x2,79x1\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuSignatures": {
+		Name: "amdgpuSignatures", Unit: UnitNone,
+		Description:  "every recognised amdgpu kernel-log class seen in the window with its count, e.g. \"ring_timeoutx2\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelFatalDevices": {
+		Name: "kernelFatalDevices", Unit: UnitNone,
+		Description:  "per-device attribution of fatal Xid and amdgpu events by PCI address, e.g. \"0000:01:00.0=xid48:ecc_double_bitx1\"; events whose line names no device are under \"unattributed\". A label; absent when none",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
