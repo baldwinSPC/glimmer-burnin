@@ -228,6 +228,44 @@ inline KernelCoverage kernelCovers(const GfxTarget &t, const int *builtFamilies,
 	return KernelCoverage::WrongFamily;
 }
 
+// MatrixPath is which of this source's two kernels a part runs.
+enum class MatrixPath {
+	Wmma32,  // RDNA3+ (gfx11): v_wmma_f32_16x16x16_*, wave32 (wmma_tile.h)
+	Mfma64,  // CDNA2+ (gfx90a, gfx94x, gfx950): v_mfma_f32_16x16x16{f16,bf16_1k}, wave64
+	         // (tile_layout.h)
+	None,    // in scope for matrix cores, but this source has no kernel for it
+};
+
+// matrixPathFor selects the kernel from the PART, never from the build: the
+// offload list says what code the image carries, this says what the part needs.
+//
+// gfx908 (CDNA1) has MFMA but not the bf16_1k form the bf16 kernel issues
+// (that arrives with gfx90a), so it gets None — an Error from the caller,
+// unjudged — rather than a kernel that compiles out and reads as a FAIL.
+// RDNA4 (gfx12) uses different WMMA builtins than gfx11 and is likewise None.
+inline MatrixPath matrixPathFor(const GfxTarget &t) {
+	if (!t.valid) return MatrixPath::None;
+	const int f = family(t);
+	if (f == 11) return MatrixPath::Wmma32;
+	const GfxTarget bf16_1kFloor = {9, 0, 10, true};  // gfx90a
+	if (f == 9 && t.version() >= bf16_1kFloor.version()) return MatrixPath::Mfma64;
+	return MatrixPath::None;
+}
+
+// waveSizeOf is the wavefront width the path's fragment layout assumes. The
+// launch uses it and the device's reported warpSize is compared against it.
+inline int waveSizeOf(MatrixPath p) {
+	switch (p) {
+	case MatrixPath::Wmma32:
+		return 32;
+	case MatrixPath::Mfma64:
+		return 64;
+	case MatrixPath::None:
+		return 0;
+	}
+	return 0;
+}
+
 // ─────────────────────── question 3: image coverage ──────────────────────────
 
 enum class ArchMatch {
