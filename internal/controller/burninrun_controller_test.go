@@ -845,6 +845,51 @@ func TestRun_RunnerCrashIsErrorNotFail(t *testing.T) {
 	}
 }
 
+// The run-level precedence is Failed beats Error beats Passed (finalize). Two
+// REQUIRED tests on one node: the first measures a failure, the second errors.
+// The run must settle Failed, because a measured failure is a hardware verdict
+// and an errored sibling does not undo it. Pins the rule docs/sinks.md states.
+func TestRun_RequiredFailureBeatsRequiredErrorInTheRunPhase(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("first"),
+		smokeTest("second"),
+		profile("acceptance", nil, false, testRef("first"), testRef("second")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	podFor := func(testName string) *corev1.Pod {
+		t.Helper()
+		for _, pod := range h.allPods("run1") {
+			if pod.Labels[labelTest] == testName {
+				return pod
+			}
+		}
+		t.Fatalf("no pod for test %q", testName)
+		return nil
+	}
+
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(podFor("first"), 1, "FP4_GEMM_FAIL\n", "Error")
+	for i := 0; i < 10 && len(h.allPods("run1")) < 2; i++ {
+		h.reconcile("run1")
+	}
+	h.finishPod(podFor("second"), 137, "", "OOMKilled")
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	phases := map[string]burninv1alpha1.RunPhase{}
+	for _, res := range run.Status.Results {
+		phases[res.Name] = res.Phase
+	}
+	if phases["first"] != burninv1alpha1.RunFailed || phases["second"] != burninv1alpha1.RunError {
+		t.Fatalf("results = %v, want first=Failed second=Error", phases)
+	}
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Errorf("run phase = %q, want Failed: a required Failed must beat a required Error", run.Status.Phase)
+	}
+}
+
 func TestRun_OptionalFailureStillPasses(t *testing.T) {
 	notRequired := false
 	h := newHarness(t,

@@ -293,6 +293,13 @@ func (m Metric) SafeToThresholdOn() bool {
 	return m.ThresholdUse == ThresholdUseAcceptance
 }
 
+// ECCModeUnsupported is the eccMode value a runner emits when the part has NO
+// ECC subsystem at all: every GPU on the node answered N/A for its ECC mode.
+// It is the only state in which an ECC counter may be declared unmeasurable
+// rather than omitted. Runners print it verbatim; a consumer should compare
+// against this constant rather than copy the literal.
+const ECCModeUnsupported = "unsupported"
+
 // registry holds the metrics the project itself emits. It is intentionally not
 // a closed world: a runner may emit a metric that is not registered, and that
 // is allowed so long as the name obeys the grammar. The registry exists to stop
@@ -1427,7 +1434,7 @@ var registry = map[string]Metric{
 	},
 	"eccMode": {
 		Name: "eccMode", Unit: UnitNone,
-		Description:  "whether ECC is enabled on the device, as the driver reports it (\"Enabled\"/\"Disabled\"). A LABEL: a threshold is compared as a float64, so gating on it fails closed on every node forever and reads as a hardware verdict. It is what tells \"this part has no ECC\" from \"ECC was switched off\", and only the first is declarable as unmeasurable",
+		Description:  "the node's ECC mode, as runners report it: \"enabled\", \"disabled\", \"mixed\" (its GPUs disagree) or \"unsupported\" (every GPU answered N/A, so the part has no ECC subsystem; see ECCModeUnsupported). A LABEL: a threshold is compared as a float64, so gating on it fails closed on every node forever and reads as a hardware verdict. It is what tells \"this part has no ECC\" from \"ECC was switched off\", and only the first is declarable as unmeasurable",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

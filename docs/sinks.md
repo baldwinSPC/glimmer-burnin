@@ -33,6 +33,28 @@ verdict should not have to pull in client-go to do it.
    mode and sends `false`. An absent key is an operator or CLI before v0.10.4,
    which left `false` out. See [below](#baseline--a-passed-that-certifies-nothing).
 
+## What each terminal run phase means
+
+A run's phase is derived from its **required** tests only. A test with
+`required: false` still appears in `results[]`, but it cannot move the run's
+phase. Where required tests disagree, the precedence is **Failed beats Error
+beats Passed**:
+
+- **`Failed`** — at least one required test settled `Failed`, which means it
+  measured a failure (a threshold was not met, or the runner reported a fault).
+  An errored sibling does not weaken it. `status.errored` is context for the
+  run, not a reason to call the hardware unjudged.
+- **`Error`** — no required test failed, and at least one required test errored.
+  That test was never measured, so the hardware is unjudged. This includes a
+  result the operator could not resolve from the run's own spec.
+- **`Passed`** — no required test failed or errored. A skipped test counts toward
+  neither outcome: a test the hardware cannot take is not evidence either way,
+  so a required test that skipped does not stop the run passing.
+
+The Pair rule (`Error` > `Fail`, see [invariants §3](dev/invariants.md)) is about
+the two ends of one Pair test. It says nothing about how a run settles. Across
+the devices of one test the precedence is `Fail` > `Error`.
+
 ---
 
 ## A worked envelope
