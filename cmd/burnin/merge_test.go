@@ -361,3 +361,59 @@ func TestMergeDropsOneRanksOwnJudgement(t *testing.T) {
 		t.Errorf("rank 0's notEvaluated survived: %+v", rep.Results[0].NotEvaluated)
 	}
 }
+
+// A bare-metal Group run must be able to fail on bandwidth. Every rank exits 0
+// and the merged metric is below the floor, so only the gate can fail it.
+func TestMergeAppliesTheRecordedThresholdsToTheMergedMetrics(t *testing.T) {
+	gate := map[string][]api.Threshold{"nccl": {{
+		Metric: "busBandwidthGBs", Comparison: api.GTE, Value: "90",
+	}}}
+	for _, tc := range []struct {
+		name  string
+		bw    string
+		phase api.RunPhase
+	}{
+		{"below the floor fails", "40.1", api.RunFailed},
+		{"above the floor passes", "97.2", api.RunPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r0 := rankRec(0, 2, "a", passed("nccl", map[string]string{"busBandwidthGBs": tc.bw}))
+			r1 := rankRec(1, 2, "b", passed("nccl", map[string]string{"busBandwidthGBs": tc.bw}))
+			r0.Thresholds, r1.Thresholds = gate, gate
+			rep, _, err := mergeRanks([]rankRecord{r0, r1}, 2)
+			if err != nil {
+				t.Fatalf("mergeRanks: %v", err)
+			}
+			res := rep.Results[0]
+			if res.Phase != tc.phase {
+				t.Fatalf("phase = %s, want %s (message %q)", res.Phase, tc.phase, res.Message)
+			}
+			if tc.phase == api.RunFailed && (len(res.Violations) != 1 || res.Violations[0].Metric != "busBandwidthGBs") {
+				t.Errorf("violations = %+v", res.Violations)
+			}
+			if tc.phase == api.RunPassed && len(res.Applied) != 1 {
+				t.Errorf("applied = %+v", res.Applied)
+			}
+			if rep.Phase != tc.phase {
+				t.Errorf("report phase = %s, want %s", rep.Phase, tc.phase)
+			}
+		})
+	}
+}
+
+// A gated metric no rank reported fails closed, same as in a single-node run.
+func TestMergeFailsClosedOnAGatedMetricNoRankReported(t *testing.T) {
+	gate := map[string][]api.Threshold{"nccl": {{
+		Metric: "busBandwidthGBs", Comparison: api.GTE, Value: "90",
+	}}}
+	r0 := rankRec(0, 2, "a", passed("nccl", map[string]string{"other": "1"}))
+	r1 := rankRec(1, 2, "b", passed("nccl", map[string]string{"other": "1"}))
+	r0.Thresholds = gate
+	rep, _, err := mergeRanks([]rankRecord{r0, r1}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Results[0].Phase != api.RunFailed {
+		t.Errorf("phase = %s, want Failed", rep.Results[0].Phase)
+	}
+}

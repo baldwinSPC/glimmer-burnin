@@ -600,6 +600,16 @@ func requiredNames(p localrun.Plan) map[string]bool {
 	return out
 }
 
+func thresholdsByName(p localrun.Plan) map[string][]api.Threshold {
+	out := map[string][]api.Threshold{}
+	for _, t := range p.Tests {
+		if len(t.Spec.Thresholds) > 0 {
+			out[t.Name] = t.Spec.Thresholds
+		}
+	}
+	return out
+}
+
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
@@ -634,6 +644,7 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 			FinishedAt:  rep.FinishedAt.UTC(),
 			Results:     rep.Results,
 			Required:    requiredNames(p),
+			Thresholds:  thresholdsByName(p),
 			Fingerprint: fingerprint(rep.Node),
 			Note: "One rank of a collective. NOT a verdict: a group verdict is about the " +
 				"COLLECTIVE, and no single rank knows whether every other rank took part. " +

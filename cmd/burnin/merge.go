@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/group"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // `burnin merge` is the half of Group scope that no rank can do for itself.
@@ -91,7 +93,14 @@ type rankRecord struct {
 	// this field was added to fix: a passing collective exited 2, "nothing was
 	// judged", which a CI job reads as hardware nobody measured.
 	Required map[string]bool `json:"required,omitempty"`
-	Note     string          `json:"note,omitempty"`
+	// Thresholds is each test's acceptance gates, keyed by test name.
+	//
+	// Recorded because the merged metrics are the only ones a collective's gate
+	// may judge, and a merge has no profile to read the gates from. A record
+	// without it (written by an older `burnin run`) gates nothing, exactly as
+	// before.
+	Thresholds map[string][]api.Threshold `json:"thresholds,omitempty"`
+	Note       string                     `json:"note,omitempty"`
 }
 
 type mergeFlags struct {
@@ -382,11 +391,12 @@ func mergeOneTest(seed localrun.TestResult, records []rankRecord, nodes []string
 	// reports one rank's evidence under all N nodes' names.
 	//
 	// Violations and NotEvaluated are one rank's evaluation of its OWN metrics.
-	// They do not describe the collective, and they cannot simply be merged: the
-	// gate belongs to the merged metrics, and re-running it here would need the
-	// thresholds, which a rank record does not carry.
+	// They do not describe the collective, so they are dropped and the gates are
+	// re-run below over the MERGED metrics.
 	out.Violations = nil
 	out.NotEvaluated = nil
+	out.Applied = nil
+	applyThresholds(&out, thresholdsFor(seed.Name, records))
 
 	// ONE attempt, describing the collective — not rank 0's list.
 	//
@@ -410,6 +420,60 @@ func mergeOneTest(seed localrun.TestResult, records []rankRecord, nodes []string
 		Message:    out.Message,
 	}}
 	return out, nil
+}
+
+// thresholdsFor is the union of the gates any rank recorded for a test.
+//
+// Ranks running one profile agree, so this is normally rank 0's list. If they
+// differ, every distinct gate applies: the stricter reading is the one that
+// cannot certify hardware a profile meant to reject.
+func thresholdsFor(name string, records []rankRecord) []api.Threshold {
+	var out []api.Threshold
+	for _, rec := range records {
+		for _, th := range rec.Thresholds[name] {
+			if !slices.Contains(out, th) {
+				out = append(out, th)
+			}
+		}
+	}
+	return out
+}
+
+// applyThresholds gates a merged result with pkg/verdict, the same evaluation
+// the operator and a single-node run use. Only a collective that otherwise
+// passed is gated: a failed, errored or skipped one already has its verdict,
+// and an empty harvest under thresholds is Error, as in localrun.
+func applyThresholds(out *localrun.TestResult, thresholds []api.Threshold) {
+	if len(thresholds) == 0 || out.Phase != api.RunPassed {
+		return
+	}
+	if len(out.Metrics) == 0 && len(out.Unmeasurable) == 0 {
+		out.Phase = api.RunError
+		out.Message = fmt.Sprintf("%s; the ranks reported nothing, with %d threshold(s) to evaluate — "+
+			"the collective was not measured and is UNJUDGED", out.Message, len(thresholds))
+		return
+	}
+	unmeasurable := map[string]bool{}
+	for _, k := range out.Unmeasurable {
+		unmeasurable[k] = true
+	}
+	o := verdict.Evaluate(out.Metrics, unmeasurable, thresholds)
+	for _, n := range o.NotEvaluated {
+		out.NotEvaluated = append(out.NotEvaluated, api.NotEvaluated{Metric: n.Metric, Reason: n.Reason})
+	}
+	if why := o.NotEvaluatedMessage(); why != "" {
+		out.Message += " [" + why + "]"
+	}
+	out.Applied = localrun.AppliedFor(o)
+	if o.Passed {
+		return
+	}
+	out.Phase = api.RunFailed
+	out.Violations = localrun.ViolationsFor(o)
+	out.Message = o.Message + " [" + out.Message + "]"
+	if more := o.ViolationSummary(); more != "" {
+		out.Message += " [" + more + "]"
+	}
 }
 
 func resultNamed(in []localrun.TestResult, name string) (localrun.TestResult, bool) {
