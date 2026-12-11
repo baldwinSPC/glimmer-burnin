@@ -110,10 +110,13 @@ many devices HIP reports — never the mere absence of those variables.
 This is aimed at a **different** AMD SKU than the rest of this file: a
 multi-GPU-per-box part (MI300X-class), which is what AMD's CVF gates intra-node
 all-reduce bandwidth on. This repository has no such hardware. `ranks` is
-reported (Evidence); `ncclTransport` is **not** — unlike NVIDIA's `nccl`, this
-runner has no wrapper process to capture `RCCL_DEBUG=INFO` from, and adding a
-same-process stderr-capture trick was judged not worth the risk for a label
-that never gates anything.
+reported (Evidence); `ncclTransport` and `ncclTransportMatches` are too: with no wrapper
+process, the binary asks RCCL to write its `INFO` log to a file
+(`NCCL_DEBUG_FILE`, unless the operator set `NCCL_DEBUG`), classifies it with
+`burnin::ClassifyTransport` (the same reading as the NVIDIA runner), prints the
+metrics, and replays the log to stderr at exit. `BURNIN_NCCL_EXPECT_TRANSPORT`
+works as for the NVIDIA runner. The classifier is unit-tested; the RCCL wiring
+is compile-checked only by the image build and has not run on AMD hardware.
 
 Same naming decision as NVIDIA's runner: `busBandwidthGBs`/`algBandwidthGBs`
 keep their names at every scope and for every collective — see

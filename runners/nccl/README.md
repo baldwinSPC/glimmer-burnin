@@ -227,7 +227,8 @@ accident. `AllGather`/`ReduceScatter`/`AllToAll` scale by `(n-1)/n` rather than
 | Runner key | Canonical metric | Meaning |
 |---|---|---|
 | `ranks` | `ranks` | how many devices actually joined — the same count that decided whether to run at all |
-| `nccl_transport` | `ncclTransport` | best-effort: `nvlink`\|`p2p`\|`shm`\|`net`, read from `NCCL_DEBUG=INFO`'s own log text. **Absent, never wrong**, if NCCL's wording ever moves — this is the one place this runner reads NCCL's diagnostic output at all, and it can never become a hardware verdict |
+| `nccl_transport` | `ncclTransport` | best-effort: `nvlink`\|`p2p`\|`shm`\|`rdma`\|`tcp`\|`net`, read from `NCCL_DEBUG=INFO`'s own log text (strings cited from NCCL source in `results.go`). A `via P2P/...` line counts as `nvlink` only when NCCL's graph dump types the intra-node path NVL/NVB/XGMI, else `p2p`; `NET/Socket` is `tcp`, `NET/IB*` or `/GDRDMA` is `rdma`. Logged at Node, Pair and Group scope (rank 1 reports at Pair, rank 0 at Group). **Absent, never wrong**, if NCCL's wording ever moves |
+| `nccl_transport_matches` | `ncclTransportMatches` | `1`/`0`, emitted only when the profile sets `BURNIN_NCCL_EXPECT_TRANSPORT` (`nvlink`, `rdma`, `tcp`, `p2p`, `shm`, or `fabric`/`net` meaning any NIC path) AND the transport was readable. Gate with `Equal 1`; absent fails the gate closed. An unrecognised expectation is an Error |
 
 **`BURNIN_DURATION_SECONDS` does not bound this sweep — a fixed 5-size list
 runs regardless of the requested duration**, the same way it always has for
