@@ -83,7 +83,9 @@ func (r *BurnInRunReconciler) deliver(
 		return true
 	}
 	logger := log.FromContext(ctx)
-	env := sink.EnvelopeFor(run, run.Spec.ProfileRef, reason, eventKey, r.now(), r.Cluster,
+	// A large run's settled detail is in its BurnInResult records, not its
+	// status; the envelope carries it either way.
+	env := sink.EnvelopeFor(r.withRecordedDetail(ctx, run), run.Spec.ProfileRef, reason, eventKey, r.now(), r.Cluster,
 		pinnedBaseline(run), pinnedProgress(run))
 
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)

@@ -134,6 +134,12 @@ type BurnInRunReconciler struct {
 	// Recorder emits the StatusWriteFailing Event. Nil is tolerated: the
 	// metric and the terminating annotation still say the run is stuck.
 	Recorder record.EventRecorder
+
+	// ResultsBudgetBytes bounds the settled detail a run keeps in
+	// status.results; the rest is in its BurnInResult records (see results.go).
+	// Zero means whatever statusTarget leaves once the rest of the status is
+	// counted. Tests set it to reach the bounded path with a small run.
+	ResultsBudgetBytes int
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -200,6 +206,8 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/finalizers,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninprofiles;burnintests;burninsinks;nodefingerprints,verbs=get;list;watch
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=get;update;patch
+// A run's per-execution detail lives in BurnInResult records it owns. See results.go.
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninresults,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
@@ -249,6 +257,9 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if !pinned {
 		return r.start(ctx, &run)
 	}
+	// Every decision below reads status.results, so it must see the executions
+	// whose detail has moved to BurnInResult records too. See results.go.
+	hydrate(&run, p)
 	if run.Status.Phase == "" || run.Status.Phase == burninv1alpha1.RunPending {
 		// Crash landed between pinning the plan and writing Running status:
 		// finish the transition.
@@ -1424,6 +1435,10 @@ func (r *BurnInRunReconciler) completeAttempt(
 		res.NotEvaluated = ev.notEvaluated
 		res.Applied = ev.applied
 		res.Unmeasurable = ev.unmeasurable
+		// Each node's own readings from the deciding attempt, for a Pair or
+		// Group execution. Carried in memory to the BurnInResult records and
+		// never written into status (issue #121).
+		res.NodeMetrics = parsed.PerNode
 		recount(run)
 		// One completion per execution unit: the nodes are part of the event
 		// identity, or a second node's completion would dedupe away against
@@ -2223,6 +2238,11 @@ func (r *BurnInRunReconciler) settleRemaining(
 // know" — with the EvidenceSufficient condition naming it, rather than certify
 // hardware no acceptance test ran on.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// Before any rule reads a phase: an execution whose detail cannot be shown
+	// is unknown, and unknown is never a pass. See verifyRecords.
+	if err := r.verifyRecords(ctx, run); err != nil {
+		return ctrl.Result{}, err
+	}
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
 		phase = burninv1alpha1.RunError
@@ -2482,13 +2502,16 @@ func (r *BurnInRunReconciler) setStuck(run *burninv1alpha1.BurnInRun, stuck bool
 // reverts everything the caller wrote into run.Status and the subsequent
 // Status().Update persists the reversion. This exists so that trap is written
 // down once instead of being re-derived at each of the four call sites.
+//
+// The body carries the bounded status.results rather than the hydrated one:
+// the apiserver ignores status on this write, and a large run's stand-ins would
+// otherwise be sent with every metadata write for nothing.
 func (r *BurnInRunReconciler) updateKeepingStatus(ctx context.Context, run *burninv1alpha1.BurnInRun) error {
 	saved := run.Status
-	if err := r.Update(ctx, run); err != nil {
-		return err
-	}
+	run.Status.Results, _ = boundResults(saved.Results, nil, 0)
+	err := r.Update(ctx, run)
 	run.Status = saved
-	return nil
+	return err
 }
 
 // reconcileTerminal serves an already-finished run.

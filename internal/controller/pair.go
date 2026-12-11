@@ -557,6 +557,18 @@ func combinePair(server, client pairSide, logErr error, spec *burninv1alpha1.Bur
 	// printed is not.
 	out.InvalidNames = dedupeStrings(invalid)
 
+	// Each end's own readings, kept apart from the merged map the gates read
+	// (issue #121): the merge is right for judging the link and wrong for
+	// saying what either end measured.
+	for _, s := range []pairSide{server, client} {
+		if m := registeredReadings(s.result); m != nil {
+			if out.PerNode == nil {
+				out.PerNode = map[string]map[string]string{}
+			}
+			out.PerNode[s.node] = m
+		}
+	}
+
 	verdict, exit := pairVerdict(server, client)
 	out.Verdict = verdict
 	out.ExitCode = exit

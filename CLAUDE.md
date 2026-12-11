@@ -222,7 +222,8 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
-                     BurnInSchedule, BurnInSink, NodeFingerprint
+                     BurnInSchedule, BurnInSink, NodeFingerprint,
+                     BurnInResult
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      pods, Pair + Group rendezvous, segmented soaks, delivery),
                      BurnInSchedule, NodeFingerprint

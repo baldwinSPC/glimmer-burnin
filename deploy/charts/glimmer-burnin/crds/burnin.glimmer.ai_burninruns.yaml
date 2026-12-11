@@ -603,16 +603,18 @@ spec:
                 type: object
               results:
                 description: |-
-                  Results is the per-execution detail, one entry per test per node (per
-                  link at Pair scope, per collective at Group scope).
+                  Results is per-execution detail, one entry per test per node (per link
+                  at Pair scope, per collective at Group scope).
 
-                  It is UNBOUNDED, and on a large enough run it will not fit in one object
-                  (#630). The bounded rollups — the counters below, NodeSummaries,
-                  FailingTests and the Complete/Succeeded conditions — are the fields a
-                  reader that only needs the shape of the outcome should use; they are the
-                  half of this status that stays when the detail moves to its own objects.
-                  No schema bound is put on this list on purpose: a refused status write is
-                  a run that cannot record its verdict.
+                  DEPRECATED as the place to read SETTLED detail: read the run's
+                  BurnInResult objects instead (issue #630). Kept populated in the same
+                  shape for v1alpha1 clients, but BOUNDED: every execution still in flight
+                  and every synthetic result is always here, and settled ones are kept
+                  while they fit what is left of a 128 KiB budget for status and
+                  annotations together. Past it, settled executions are left out — Passed
+                  and Skipped first, Failed last — and ResultsElided counts them. A run of
+                  up to roughly 150 executions keeps every one. Every settled execution's
+                  PHASE is always in Settled, and its detail is always in a BurnInResult.
                 items:
                   description: |-
                     TestResult is the outcome of one test within a run, aggregated over its
@@ -1107,6 +1109,45 @@ spec:
                   - phase
                   type: object
                 type: array
+              resultsElided:
+                description: |-
+                  ResultsElided counts settled executions left out of Results to keep this
+                  status writable. Their phases are in Settled and their detail is in the
+                  run's BurnInResult objects.
+                format: int32
+                minimum: 0
+                type: integer
+              settled:
+                description: |-
+                  Settled is the durable record of every settled execution's phase, one
+                  entry per planned test that has any, in plan order. It is what the
+                  verdict is decided from when Results has been bounded, so it is never
+                  truncated.
+
+                  Phases holds one character per execution unit, in the pinned plan's
+                  unit order — the plan's target order at Node scope, a single character
+                  at Pair and Group scope: P Passed, F Failed, E Error, S Skipped,
+                  C Cancelled, and "." for an execution that has not settled.
+                items:
+                  description: SettledTest is one planned test's line in BurnInRunStatus.Settled.
+                  properties:
+                    phases:
+                      description: |-
+                        Phases is one character per execution unit of the test, in plan order.
+                        See BurnInRunStatus.Settled for the alphabet.
+                      type: string
+                    test:
+                      description: Test is the planned test's name.
+                      minLength: 1
+                      type: string
+                  required:
+                  - phases
+                  - test
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - test
+                x-kubernetes-list-type: map
               sinkStatus:
                 additionalProperties:
                   type: string

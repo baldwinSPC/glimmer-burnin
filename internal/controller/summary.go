@@ -47,24 +47,35 @@ const (
 // and a new one cannot forget it. Objects other than a BurnInRun (a sink's
 // delivery record) pass through untouched.
 func (r *BurnInRunReconciler) Status() client.SubResourceWriter {
-	return summarizingStatusWriter{SubResourceWriter: r.Client.Status(), now: r.now}
+	return summarizingStatusWriter{SubResourceWriter: r.Client.Status(), r: r}
 }
 
 type summarizingStatusWriter struct {
 	client.SubResourceWriter
-	now func() time.Time
+	r *BurnInRunReconciler
 }
 
+// Update writes a run's status after prepareRunStatus has written the
+// BurnInResult records it settles, refreshed the summary and bounded
+// status.results. If a record cannot be written, the status is not.
 func (w summarizingStatusWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 	if run, ok := obj.(*burninv1alpha1.BurnInRun); ok {
-		summarize(run, w.now())
+		restore, err := w.r.prepareRunStatus(ctx, run)
+		defer restore()
+		if err != nil {
+			return err
+		}
 	}
 	return w.SubResourceWriter.Update(ctx, obj, opts...)
 }
 
 func (w summarizingStatusWriter) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
 	if run, ok := obj.(*burninv1alpha1.BurnInRun); ok {
-		summarize(run, w.now())
+		restore, err := w.r.prepareRunStatus(ctx, run)
+		defer restore()
+		if err != nil {
+			return err
+		}
 	}
 	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
 }

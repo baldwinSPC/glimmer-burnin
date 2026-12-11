@@ -58,6 +58,7 @@
 - apiGroups:
   - burnin.glimmer.ai
   resources:
+  - burninresults
   - burninruns
   verbs:
   - create

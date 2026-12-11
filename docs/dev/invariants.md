@@ -462,6 +462,20 @@ starts the second manager before the first is gone.
 
 Read that test before reordering any write in `terminate` or `reconcileTerminal`.
 
+**The justifying record stays in the run (#630).** A large run's per-execution
+detail lives in `BurnInResult` objects the run owns, because one status holding
+it all passes the apiserver's object limit. The rule above does not move with
+it. Every settled execution's phase is in the run's own `status.settled`, and
+every in-flight execution is in `status.results` in full, so everything that
+justifies a kill, a release or a verdict is still read from one object, and no
+decision depends on a write that spans two. A record is written *before* the
+status write that settles its execution, so status never refers to detail that
+does not exist. If a record is missing or disagrees when the verdict is
+rendered, the execution is unknown, and unknown is never a pass: a `Passed`
+execution whose detail cannot be shown settles `Error`.
+`internal/controller/results.go` holds the split, and
+`test/envtest/results_test.go` asserts it against a real apiserver.
+
 ---
 
 ## 11. Host access is named, narrow, and never implicit
