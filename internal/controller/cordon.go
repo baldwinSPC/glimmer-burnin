@@ -568,8 +568,9 @@ func (r *BurnInRunReconciler) cordonWave(
 // It mutates run.Status.CordonedNodes; the caller persists it.
 func (r *BurnInRunReconciler) releaseHeldNodes(ctx context.Context, run *burninv1alpha1.BurnInRun, held map[string]bool) (bool, error) {
 	changed := false
+	failed := failedNodes(run)
 	for _, name := range append([]string(nil), run.Status.CordonedNodes...) {
-		if held[name] {
+		if held[name] || keepThroughWave(run, failed, name) {
 			continue
 		}
 		c, err := r.releaseNode(ctx, run, name)
@@ -689,9 +690,24 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 	}
 
 	changed := false
+	failed := failedNodes(run)
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		if node.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner {
+			// A failed node this run is NOT stamping — released by a wave before
+			// the policy kept it, or by an operator version that had none — is
+			// still owed its hold. One that another run stamps is that run's,
+			// and one already held is done.
+			if holdOnRelease(run, failed, node.Name) &&
+				node.Annotations[burninv1alpha1.AnnotationCordonOwner] == "" &&
+				node.Annotations[burninv1alpha1.AnnotationFailureHold] == "" {
+				applyFailureHold(node, run, priorUnschedulable(run, node.Name, node.Spec.Unschedulable))
+				if err := r.Update(ctx, node); err != nil && !apierrors.IsNotFound(err) {
+					return changed, err
+				}
+				logger.Info("held a failed node out of service", "node", node.Name,
+					"action", run.Spec.OnFailure.EffectiveAction())
+			}
 			continue
 		}
 		prior := restoredUnschedulable(run, node)
@@ -702,7 +718,14 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 		// is the unrecoverable state this whole scheme exists to avoid — or one
 		// where it is back in the scheduler with its thermal watchdog still
 		// told to stand down, which is worse.
+		//
+		// Under spec.onFailure the same update turns the stamp into a failure
+		// hold instead (failurehold.go), so the node is never unstamped and
+		// cordoned with no record of why.
 		node.Spec.Unschedulable = prior
+		if holdOnRelease(run, failed, node.Name) {
+			applyFailureHold(node, run, prior)
+		}
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, node, string(run.UID))

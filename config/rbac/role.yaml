@@ -52,6 +52,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - ""
+  resources:
+  - pods/eviction
+  verbs:
+  - create
+- apiGroups:
   - burnin.glimmer.ai
   resources:
   - burninprofiles

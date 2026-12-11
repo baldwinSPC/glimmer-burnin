@@ -299,6 +299,38 @@ and the contested nodes. `spec.force` admits anyway and is recorded as
 `Admitted=True` with reason `AdmittedByForce`, so a verdict produced under
 deliberate contention is identifiable as such months later.
 
+### 2b. Pre-flight and occupancy
+
+Still before anything is held, the run checks its targets. Two parts:
+
+- **`spec.preflight`** (opt-in; `preflight: {}` runs every check, `skip: [...]`
+  drops named ones): `NodeExists`, `NodeReady`, `HostnameLabel` (the
+  `kubernetes.io/hostname` label runner pods select on equals the node name),
+  `NotHeld` (no failure hold from an earlier run, below), and
+  `DevicesAllocatable` (every extended resource a test requests is allocatable
+  in that quantity). A typo'd node name used to cost the scheduling grace
+  period and end as `Error`; it is now refused at once.
+- **Occupancy**, from `spec.target.drain`, which **defaults to `Refuse`**: a
+  target with an *occupant* on it refuses the run. An occupant is, by default, a
+  pod holding a device — any container requesting or limiting an extended
+  resource `<domain>/<name>` outside kubernetes.io; `drain.podSelector` replaces
+  that (`{}` selects every pod). Mirror pods, terminated pods and burn-in runner
+  pods never count; DaemonSet pods do not unless `ignoreDaemonSets: false`.
+
+A failure settles the run `Error` with `Admitted=False`, reason
+`PreflightFailed`, and an `admission` result naming every failing node and
+check. Nothing was cordoned, so there is nothing to undo.
+
+**Draining instead of refusing.** `drain.mode: Evict` evicts occupants through
+the **Eviction API**, after the node is cordoned and before the runner pod is
+created, so a PodDisruptionBudget is honoured: a refused eviction is asked
+again on the next pass, with the node held cordoned and unloaded, until
+`drain.timeoutSeconds` (default 600), when the attempt settles `Error`
+(`DrainTimedOut`) and the node is given back. `drain.mode: None` restores the old
+behaviour of running beside whatever is there. Refuse is also re-checked at each
+wave, so a tenant that landed after admission makes that attempt an `Error`
+(`NodeOccupied`) rather than a contaminated measurement.
+
 ### 3. Plan and lint
 
 `buildPlan` materialises the profile against the resolved targets and refuses
@@ -447,6 +479,30 @@ target and then waits forever for a pod the scheduler will never place — a
 deadlock the operator builds for itself.
 
 ---
+
+## A failed node stays out of service
+
+`spec.onFailure` decides what a run that settles **Failed** does with the nodes
+its failed results name. It **defaults to `KeepCordoned`**: the node stays
+unschedulable after the run, and its cordon stamp is replaced — in the same
+update — by a `burnin.glimmer.ai/failure-hold` annotation recording the run,
+the action, the schedulability the run found, and anything the hold added.
+Because the stamp is gone, the orphaned-cordon reaper and later runs leave the
+node alone, and `preflight`'s `NotHeld` refuses a run on it. `action: Taint`
+restores schedulability but adds a taint (`taint: {key, effect}`, default
+`burnin.glimmer.ai/failed:NoSchedule`); `label: <key>` also writes
+`<key>=Failed`. `action: Release` is the old behaviour.
+
+Only Failed is held. An `Error` is the machinery's fault and says nothing about
+the hardware, and a node that passed in a run that failed elsewhere goes back
+like any other. Under a holding policy a failed node is also kept cordoned
+across the rest of the run's waves rather than released in between.
+
+To return a held node, once it is repaired: `burnin release <node>`, or set the
+`burnin.glimmer.ai/release-hold` annotation on it yourself. The operator then
+restores the schedulability the run found (unless a live run is holding the
+node), removes only the taint and label the hold added, and removes both
+annotations.
 
 ## Declaring the heat
 

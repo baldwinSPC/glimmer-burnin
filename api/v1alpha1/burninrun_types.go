@@ -309,6 +309,19 @@ type BurnInRunSpec struct {
 	// TTLSecondsAfterFinished garbage-collects the run (and its pods) this long
 	// after it reaches a terminal phase. 0 keeps it.
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
+
+	// Preflight checks the targets before the run cordons anything, and
+	// refuses the run when a check fails. Unset runs no checks. See
+	// PreflightSpec.
+	// +optional
+	Preflight *PreflightSpec `json:"preflight,omitempty"`
+
+	// OnFailure decides what a run that settles Failed does with the nodes it
+	// failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+	// `onFailure: {action: Release}` restores the old behaviour. See
+	// FailurePolicy.
+	// +optional
+	OnFailure *FailurePolicy `json:"onFailure,omitempty"`
 }
 
 // The run conditions that say whether it has FINISHED and whether it
@@ -956,6 +969,13 @@ type BurnInRunStatus struct {
 	// exist at start, or a run that began under an older operator) fall back to
 	// reading the node, which is the old behaviour and no worse than it.
 	PriorUnschedulable map[string]bool `json:"priorUnschedulable,omitempty"`
+
+	// DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
+	// on each node, keyed by node name. It is what the drain's timeout is
+	// counted from, and it is durable so a manager restart does not restart the
+	// clock. An entry is removed once that node's drain completes or expires.
+	// +optional
+	DrainStartedAt map[string]metav1.Time `json:"drainStartedAt,omitempty"`
 
 	// SinkStatus records the last export attempt per sink.
 	SinkStatus         map[string]string `json:"sinkStatus,omitempty"`

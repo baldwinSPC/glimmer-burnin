@@ -132,6 +132,7 @@ func main() {
 		// The StatusWriteFailing Event: the one way to say a run is stuck that
 		// does not itself need a status write.
 		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
+		Evict:    controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
 		PodLogs: func(ctx context.Context, namespace, name string) (string, error) {
 			// Keep the TAIL, not the head: runners report progressively and
 			// the parser's contract is last-occurrence-wins, so the settled

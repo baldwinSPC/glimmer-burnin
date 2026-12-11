@@ -131,6 +131,12 @@ type BurnInRunReconciler struct {
 	// package-level exporter.
 	SetStuck func(namespace, name string, stuck bool)
 
+	// Evict asks the Eviction API to remove a pod, for spec.target.drain. Nil
+	// uses the client's eviction subresource; the manager wires
+	// EvictWithoutRetry, because the ordinary client sleeps through a
+	// disruption budget's 429 instead of returning it.
+	Evict func(ctx context.Context, pod *corev1.Pod) error
+
 	// Recorder emits the StatusWriteFailing Event. Nil is tolerated: the
 	// metric and the terminating annotation still say the run is stuck.
 	Recorder record.EventRecorder
@@ -211,6 +217,9 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
+// spec.target.drain evicts through the Eviction API, never a delete, because
+// eviction is what honours a PodDisruptionBudget. See drain.go.
+// +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
 // Pair-scope tests rendezvous through a headless Service, which is the only
 // thing that lets the client name the server. See pair.go.
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;delete
@@ -308,6 +317,22 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
+	}
+	// PRE-FLIGHT, for admission's reason: the run still holds nothing. See
+	// preflight.go.
+	failures, ran, err := r.preflight(ctx, run, p)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(failures) > 0 {
+		message := preflightRefusal(failures)
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonPreflightFailed, message)
+		return r.refuse(ctx, run, p.Sinks, message)
+	}
+	if len(ran) > 0 {
+		if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted); c != nil {
+			r.setAdmitted(run, c.Status, c.Reason, c.Message+"; pre-flight passed ("+strings.Join(ran, ", ")+")")
+		}
 	}
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
@@ -1012,6 +1037,13 @@ func (r *BurnInRunReconciler) advance(
 		if cordonErr != nil {
 			return advancePending, none, cordonErr
 		}
+		// Cordoned, so nothing new lands; now what was already there. See
+		// drain.go.
+		proceed, state, effect, drainErr := r.drainBeforeLoad(ctx, run, p, t, nodes, attempt, busy, cordoned)
+		if !proceed {
+			return state, effect, drainErr
+		}
+		cordoned = effect.dirty
 		if ownErr := controllerutil.SetControllerReference(run, newPod, r.Scheme); ownErr != nil {
 			return advancePending, advanceEffect{dirty: cordoned}, ownErr
 		}

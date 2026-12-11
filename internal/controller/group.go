@@ -307,6 +307,11 @@ func (r *BurnInRunReconciler) startGroup(
 	if cordonErr != nil {
 		return advancePending, advanceEffect{dirty: cordoned}, cordonErr
 	}
+	proceed, state, effect, drainErr := r.drainBeforeLoad(ctx, run, p, t, nodes, attempt, busy, cordoned)
+	if !proceed {
+		return state, effect, drainErr
+	}
+	cordoned = effect.dirty
 	if err := controllerutil.SetControllerReference(run, pod, r.Scheme); err != nil {
 		return advancePending, advanceEffect{dirty: cordoned}, err
 	}

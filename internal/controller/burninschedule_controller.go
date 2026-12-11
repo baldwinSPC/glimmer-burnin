@@ -303,6 +303,12 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			// off the object months later, and inheriting it silently from a
 			// template that has since been edited would leave that unanswerable.
 			Baseline: copyBool(tpl.Baseline),
+			// The node policy rides along deep-copied, so an unattended schedule
+			// checks its targets and holds a failed node exactly as a hand-made
+			// run with the same template would. The drain needs no line here:
+			// it lives in Target, copied whole above.
+			Preflight: tpl.Preflight.DeepCopy(),
+			OnFailure: tpl.OnFailure.DeepCopy(),
 		},
 	}
 	// The owner reference is what makes the Owns() watch, history GC and
