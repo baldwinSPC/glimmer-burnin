@@ -23,8 +23,9 @@ import (
 // holds the files the run wrote, byte for byte, and nothing else: a file edited,
 // removed or added after the run fails `burnin verify`. It does NOT prove who
 // produced them — anyone who can edit a file can also rewrite SHA256SUMS. That
-// is what signing is for (#175). A checksum defends evidence against accident
-// and careless handling, which is most of what happens to evidence.
+// is what `burnin attest` is for (#703): it signs SHA256SUMS's digest. A
+// checksum defends evidence against accident and careless handling, which is
+// most of what happens to evidence.
 //
 // Sealing is last on purpose. A run interrupted before it finished filing has
 // no SHA256SUMS, and `burnin verify` reports it as unsealed rather than
@@ -81,8 +82,10 @@ func sealDir(dir string) error {
 }
 
 // listRegular walks dir without following links and returns every regular
-// file except SHA256SUMS itself (and a sealing temp file), as sorted
-// slash-separated paths relative to dir.
+// file except SHA256SUMS itself and the attestation that signs it (and their
+// temp files), as sorted slash-separated paths relative to dir. Only the
+// top-level names are skipped: an ATTESTATION.dsse.json anywhere else is an
+// ordinary file the seal must cover.
 func listRegular(dir string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -98,7 +101,8 @@ func listRegular(dir string) ([]string, error) {
 		case t.IsDir():
 			return nil
 		case t.IsRegular():
-			if rel == sumsFile || strings.HasPrefix(rel, ".SHA256SUMS-") {
+			if rel == sumsFile || strings.HasPrefix(rel, ".SHA256SUMS-") ||
+				rel == attestFile || strings.HasPrefix(rel, ".ATTESTATION-") {
 				return nil
 			}
 			out = append(out, rel)
@@ -209,7 +213,7 @@ USAGE
   present that SHA256SUMS does not list.
 
   It proves integrity, not origin: anyone able to edit a file can also rewrite
-  SHA256SUMS.
+  SHA256SUMS. 'burnin attest verify' checks origin.
 
 EXIT
   0  sealed and intact
@@ -243,5 +247,10 @@ func runVerify(args []string) error {
 		return exitWith(exitFail, fmt.Errorf("%s: %d problem(s)", dir, len(problems)))
 	}
 	fmt.Println("OK", dir, "is sealed and unchanged")
+	if _, err := os.Stat(filepath.Join(dir, attestFile)); err == nil {
+		// Said because verify deliberately does not check it: integrity and
+		// origin are separate questions, and only one was answered here.
+		fmt.Printf("   %s is present; 'burnin attest verify --key PUB.pem %s' checks who signed it\n", attestFile, dir)
+	}
 	return nil
 }
