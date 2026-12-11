@@ -132,8 +132,8 @@ const (
 	closingReserveSeconds = 15
 )
 
-// gatedKeys are the counters this runner decides pass/fail on. The first five
-// are the ones the host-health TestKind is defined by (see the alias table in
+// gatedKeys are the counters this runner decides pass/fail on. They are exactly
+// the five the host-health TestKind is defined by (see the alias table in
 // pkg/runner), which is what makes the runner's own exit code agree with the
 // profile thresholds it is written for (each `Equal 0`).
 //
