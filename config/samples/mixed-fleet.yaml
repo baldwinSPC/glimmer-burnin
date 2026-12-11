@@ -38,3 +38,55 @@ spec:
     # is meaningless for the other's, which is the deeper reason a mixed-fleet
     # profile should gate on counters rather than rates.
     []
+
+---
+# The same pattern for a precision cell. gemm-sweep has a pinned NVIDIA default,
+# so only the AMD entry is named: an NVIDIA node falls through to the default,
+# an AMD node takes gemm-sweep-rocm. bf16 is the cell every matrix-capable part
+# on both sides runs (tensor cores on NVIDIA; WMMA on RDNA3/3.5, MFMA on
+# MI200/MI300); a precision a part lacks skips cleanly with GEMM_SWEEP_SKIP, per
+# node. The full sweep is the precision variant axis in variant-sweep.yaml;
+# this sets the one cell directly so the example stands alone.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gemm-sweep-bf16-any-vendor
+spec:
+  kind: gemm-sweep
+  durationSeconds: 60
+  runner:
+    env:
+      - name: BURNIN_VARIANT_PRECISION
+        value: bf16
+    imagesByVendor:
+      - vendor: amd
+        # Not published: runners/gemm-sweep-rocm has never run on hardware.
+        image: ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep-rocm:REPLACE-ME
+  thresholds:
+    # None, for the reason above and gemm-sweep's own: no measured baselines,
+    # and a throughput floor for one vendor's part means nothing for the other.
+    []
+
+---
+# power-swing has no published image for EITHER vendor yet, so both entries are
+# placeholders and the kind has no default to fall through to: a node of any
+# other vendor fails at plan time naming it.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: power-swing-any-vendor
+spec:
+  kind: power-swing
+  # At least two full on+off cycles; both images REFUSE a duration that
+  # cannot hold two (10 s on + 10 s off by default).
+  durationSeconds: 300
+  runner:
+    imagesByVendor:
+      - vendor: nvidia
+        image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
+      - vendor: amd
+        image: ghcr.io/baldwinspc/glimmer-burnin-power-swing-rocm:REPLACE-ME
+  thresholds:
+    # Thresholdless on every swing figure on both vendors until a real
+    # transient has been observed on a fleet; correctness still fails a node.
+    []

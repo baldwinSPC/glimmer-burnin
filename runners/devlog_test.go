@@ -27,6 +27,7 @@ var devlogSoaks = map[string]string{
 	"power-swing":       "soak_core.cuh",
 	"thermal-soak-rocm": "thermal_soak_rocm.cc",
 	"gpu-burn-rocm":     "gpu_burn_rocm.cc",
+	"power-swing-rocm":  "power_swing_rocm.cc",
 }
 
 // devlogGoSoaks carry the Go copy, devlog.go; the file named is where each

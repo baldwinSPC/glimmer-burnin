@@ -6,7 +6,10 @@ duration budget and asks: **did the part stay at clock, and cool enough not to
 trip a protective throttle?**
 
 Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`gpu-burn-rocm` (`runners/sharedsource_test.go` fails if the copies drift).
+`gpu-burn-rocm` and `power-swing-rocm` (`runners/sharedsource_test.go` fails
+if the copies drift). power-swing-rocm's duty cycle is an optional trailing
+parameter this runner never passes, so none of its branches or `swing_*` keys
+apply here.
 Two kinds, two assertion sets, one implementation — so both kinds'
 `sustainedThroughputTflops` is the same quantity, on both vendors, and a fleet
 charts them as one series.

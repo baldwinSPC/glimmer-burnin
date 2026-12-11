@@ -57,11 +57,13 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"power-swing":        true,
 		"gpu-burn-rocm":      true,
 		"thermal-soak-rocm":  true,
+		"power-swing-rocm":   true,
 		"clockprobe":         true,
 		"clockprobe-rocm":    true,
 		"compute-smoke":      true,
 		"compute-smoke-rocm": true,
 		"gemm-sweep":         true,
+		"gemm-sweep-rocm":    true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
