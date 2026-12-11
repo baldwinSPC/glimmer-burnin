@@ -35,6 +35,16 @@ cosign verify \
   ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.7.0
 ```
 
+The Helm chart is signed the same way by `publish-chart.yml`, by digest, once a
+release has published it (the first release after this was added):
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-chart\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/baldwinspc/charts/glimmer-burnin@sha256:<digest from the release notes>
+```
+
 Success prints the certificate subject and the claims. Failure exits non-zero —
 which is what you gate on.
 
