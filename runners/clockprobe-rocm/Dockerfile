@@ -38,7 +38,7 @@
 # (HSA_STATUS_ERROR_OUT_OF_RESOURCES). 7.2.x is the userland other workloads
 # already run on that host. The five apt-installed -rocm runners share this
 # pin; nccl-rocm needs 7.12+ for RCCL and copies its runtime instead.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.3-complete
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.3-complete@sha256:ec1b59bf75ec1122e7a091c0be82301ba12458b038499ef96a5c115876bd78d2
 FROM ${ROCM_IMAGE} AS build
 
 # The offload targets this image carries device code for.  HIP has no PTX-style
@@ -89,7 +89,7 @@ RUN ldd /out/clockprobe-rocm | tee /out/ldd.txt \
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
 # NOT the devel image: it carries the whole toolchain and the math libraries,
 # none of which a probe needs on a node.
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG ROCM_VERSION=7.2.3
 RUN apt-get update && apt-get install -y --no-install-recommends \

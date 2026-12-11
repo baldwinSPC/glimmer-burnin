@@ -35,7 +35,7 @@
 # normally also produces a .deb/.rpm installer and a systemd daemon, and needs
 # its own final stage rather than Intel's installer packaging.
 
-ARG GO_IMAGE=golang:1.26
+ARG GO_IMAGE=golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
 # Pinned to the exact base Intel's own builder recipe uses, digest and all —
 # deviating from a known-working recipe blind, with no hardware to notice a
 # build that silently produced something subtly wrong, is not a place to
@@ -43,7 +43,7 @@ ARG GO_IMAGE=golang:1.26
 # done deliberately, with the build re-verified, not as a drive-by "newer is
 # safer" edit.
 ARG BUILDER_IMAGE=ubuntu:jammy-20220801@sha256:34fea4f31bf187bc915536831fd0afc9d214755bf700b5cdb1336c82516d154e
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 FROM ${BUILDER_IMAGE} AS xpumanager-build
 
