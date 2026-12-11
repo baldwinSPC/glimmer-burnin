@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // healthyGPU is one GPU with every queried field present and clean.
@@ -269,8 +271,10 @@ func TestEmitGPUDeclaresECCUnmeasurableWhereThePartHasNone(t *testing.T) {
 			t.Errorf("%s = %q, want %q — a fabricated number would be a lie about an unmeasured counter", key, got, unmeasurableValue)
 		}
 	}
-	if got, _ := out.get("ecc_mode"); got != "unsupported" {
-		t.Errorf("ecc_mode = %q, want unsupported", got)
+	// The emitted value is the exported constant, so a consumer that imports
+	// it and a runner that prints it cannot disagree without a failing test.
+	if got, _ := out.get("ecc_mode"); got != contract.ECCModeUnsupported {
+		t.Errorf("ecc_mode = %q, want %q (contract.ECCModeUnsupported)", got, contract.ECCModeUnsupported)
 	}
 	// Everything the part CAN report still reports.
 	if got, _ := out.get("gpu_temp_c"); got != "41" {
