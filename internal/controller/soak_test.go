@@ -121,10 +121,12 @@ func soakResult(t *testing.T, run *burninv1alpha1.BurnInRun) *burninv1alpha1.Tes
 // expected value is written out rather than derived, so the test cannot agree
 // with a broken fold by computing it the same broken way.
 //
-// The Last rows are the ones with teeth. eccErrors and remappedRows are NVML
-// aggregates SINCE RESET, so summing them multiplies them by the number of
-// windows: a node with four remapped rows would read as 1,152 after a
-// 288-segment soak and be condemned for damage it does not have.
+// The Last rows are the ones with teeth. eccUncorrectedLifetime and
+// remappedRows are NVML aggregates SINCE RESET, so summing them multiplies them
+// by the number of windows: a node with four remapped rows would read as 1,152
+// after a 288-segment soak and be condemned for damage it does not have. The
+// soak family's eccErrors is the opposite case and has teeth the other way: it
+// is a per-window delta, and Last showed the gate only the final window's.
 func TestFoldMetrics_CombinesByTheDeclaredAggregation(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -142,8 +144,12 @@ func TestFoldMetrics_CombinesByTheDeclaredAggregation(t *testing.T) {
 			[]string{"40.5", "83.2", "81"}, "40.5"},
 		{"a ceiling keeps the HIGHEST window", "gpuTempC", contract.AggMax,
 			[]string{"71", "88.5", "70"}, "88.5"},
-		{"a lifetime total takes the last reading, never the sum", "eccErrors", contract.AggLast,
+		{"a lifetime total takes the last reading, never the sum", "eccUncorrectedLifetime", contract.AggLast,
 			[]string{"4", "4", "4"}, "4"},
+		{"the soak family's ECC delta sums, so an error in an early window reaches the gate", "eccErrors", contract.AggSum,
+			[]string{"0", "3", "0"}, "3"},
+		{"a device missing from one window shows in the aggregate", "deviceCount", contract.AggMin,
+			[]string{"8", "7", "8"}, "7"},
 		{"a remapped-row count is a lifetime total too", "remappedRows", contract.AggLast,
 			[]string{"4", "4", "4"}, "4"},
 		{"an unregistered name takes the last reading", "vendorWidgetCount", contract.AggLast,
@@ -158,7 +164,7 @@ func TestFoldMetrics_CombinesByTheDeclaredAggregation(t *testing.T) {
 			}
 			var agg map[string]string
 			for _, v := range c.segments {
-				agg = foldMetrics(agg, map[string]string{c.metric: v})
+				agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, map[string]string{c.metric: v})
 			}
 			if got := agg[c.metric]; got != c.want {
 				t.Errorf("%s over %v = %q, want %q", c.rule, c.segments, got, c.want)
@@ -171,8 +177,8 @@ func TestFoldMetrics_CombinesByTheDeclaredAggregation(t *testing.T) {
 // absence at the end of the soak is the correct outcome; inventing a zero for it
 // would certify hardware nobody measured.
 func TestFoldMetrics_NeverInventsAMeasurement(t *testing.T) {
-	agg := foldMetrics(nil, map[string]string{"elapsedS": "900"})
-	agg = foldMetrics(agg, map[string]string{"elapsedS": "900"})
+	agg := foldMetrics(burninv1alpha1.KindThermalSoak, nil, map[string]string{"elapsedS": "900"})
+	agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, map[string]string{"elapsedS": "900"})
 	if _, present := agg["xidEvents"]; present {
 		t.Errorf("aggregate invented a metric no segment reported: %v", agg)
 	}
@@ -186,9 +192,9 @@ func TestFoldMetrics_NeverInventsAMeasurement(t *testing.T) {
 // fails a non-finite value closed under every comparison, which is where the
 // poison is meant to land.
 func TestFoldMetrics_NonFiniteReadingIsStickyAndFailsClosed(t *testing.T) {
-	agg := foldMetrics(nil, map[string]string{"sustainedClockPct": "83.2"})
-	agg = foldMetrics(agg, map[string]string{"sustainedClockPct": "NaN"})
-	agg = foldMetrics(agg, map[string]string{"sustainedClockPct": "84.0"})
+	agg := foldMetrics(burninv1alpha1.KindThermalSoak, nil, map[string]string{"sustainedClockPct": "83.2"})
+	agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, map[string]string{"sustainedClockPct": "NaN"})
+	agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, map[string]string{"sustainedClockPct": "84.0"})
 	if got := agg["sustainedClockPct"]; got != "NaN" {
 		t.Fatalf("aggregate = %q, want the poisoned reading to survive a later clean window", got)
 	}
@@ -212,7 +218,7 @@ func TestFoldUnmeasurable_AMeasuredMetricLeavesTheDeclaration(t *testing.T) {
 		t.Fatalf("declaration lost: %v", names)
 	}
 
-	agg = foldMetrics(agg, map[string]string{"eccErrors": "0"})
+	agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, map[string]string{"eccErrors": "0"})
 	names = foldUnmeasurable(names, nil, agg)
 	if len(names) != 1 || names[0] != "remappedRows" {
 		t.Errorf("unmeasurable = %v, want only remappedRows — eccErrors was measured in a later window", names)
@@ -577,7 +583,8 @@ func TestProvableViolations_OnlyWhereNoLaterSegmentCouldRetract(t *testing.T) {
 		{"a minimum over a ceiling can be pulled under it", "sustainedClockPct", burninv1alpha1.LTE, "50", "83", false},
 		{"a maximum over its ceiling only rises", "gpuTempC", burninv1alpha1.LTE, "85", "91", true},
 		{"a maximum below a floor can still rise to it", "gpuTempC", burninv1alpha1.GTE, "40", "30", false},
-		{"a lifetime total can move either way", "eccErrors", burninv1alpha1.EQ, "0", "3", false},
+		{"a lifetime total can move either way", "eccUncorrectedLifetime", burninv1alpha1.EQ, "0", "3", false},
+		{"an ECC delta past zero never returns to it", "eccErrors", burninv1alpha1.EQ, "0", "3", true},
 		{"an unregistered name aggregates Last and is never provable",
 			"vendorWidgetCount", burninv1alpha1.LTE, "1", "9", false},
 	}
@@ -860,6 +867,74 @@ func TestSoak_AControllerRestartResumesAtTheRightSegment(t *testing.T) {
 	}
 }
 
+// #619's other half: a REGISTERED metric gated in a segmented soak is planned
+// as before, on a custom kind too — the registry has said how it combines.
+func TestSoak_AGateOnARegisteredMetricIsPlanned(t *testing.T) {
+	spec := soakTest("soak", 2700, 900,
+		burninv1alpha1.Threshold{Metric: "eccErrors", Comparison: burninv1alpha1.EQ, Value: "0"}).Spec
+	spec.Kind = burninv1alpha1.KindCustom
+	if _, err := buildPlan(&burninv1alpha1.BurnInProfile{},
+		[]plannedTest{{Name: "soak", Spec: spec, Required: true}},
+		[]string{"spark-a"}, 1, false); err != nil {
+		t.Fatalf("buildPlan refused a soak gating a registered metric: %v", err)
+	}
+}
+
+// ─── Attribution ──────────────────────────────────────────────────────────────
+
+// #752. worstDeviceIndex names the device behind sustainedClockPct, and across
+// a soak it must name the device behind the AGGREGATED figure: the slowest
+// window was the second, so the slot is the second window's, not the last's.
+func TestFoldMetrics_AttributionTravelsWithTheWindowTheAggregateKept(t *testing.T) {
+	windows := []map[string]string{
+		{"sustainedClockPct": "83", "worstDeviceIndex": "0", "worstDevicePciBusId": "0000:01:00.0"},
+		{"sustainedClockPct": "41", "worstDeviceIndex": "5", "worstDevicePciBusId": "0000:06:00.0"},
+		{"sustainedClockPct": "80", "worstDeviceIndex": "2", "worstDevicePciBusId": "0000:03:00.0"},
+		// A tie with the aggregate keeps the window that set it first, the
+		// same choice combineMetric makes for the value.
+		{"sustainedClockPct": "41", "worstDeviceIndex": "7", "worstDevicePciBusId": "0000:08:00.0"},
+	}
+	var agg map[string]string
+	for _, w := range windows {
+		agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, w)
+	}
+	if agg["sustainedClockPct"] != "41" || agg["worstDeviceIndex"] != "5" || agg["worstDevicePciBusId"] != "0000:06:00.0" {
+		t.Errorf("aggregate = %v, want sustainedClockPct=41 attributed to device 5 at 0000:06:00.0", agg)
+	}
+}
+
+// The attribution moves as a SET. A window that wins without a bus address
+// must not leave the previous window's address beside its own index.
+func TestFoldMetrics_AttributionMovesAsASet(t *testing.T) {
+	agg := foldMetrics(burninv1alpha1.KindGPUBurn, nil,
+		map[string]string{"sustainedClockPct": "83", "worstDeviceIndex": "0", "worstDevicePciBusId": "0000:01:00.0"})
+	agg = foldMetrics(burninv1alpha1.KindGPUBurn, agg,
+		map[string]string{"sustainedClockPct": "50", "worstDeviceIndex": "3"})
+	if agg["worstDeviceIndex"] != "3" {
+		t.Fatalf("worstDeviceIndex = %q, want 3", agg["worstDeviceIndex"])
+	}
+	if bus, left := agg["worstDevicePciBusId"]; left {
+		t.Errorf("worstDevicePciBusId = %q survived from another window; it names a different slot from the index", bus)
+	}
+}
+
+// A window that did not report the subject cannot have set it, and a kind
+// with no subject falls back to the latest window, as Last did.
+func TestFoldMetrics_AttributionWithoutASubject(t *testing.T) {
+	agg := foldMetrics(burninv1alpha1.KindThermalSoak, nil,
+		map[string]string{"sustainedClockPct": "60", "worstDeviceIndex": "1"})
+	agg = foldMetrics(burninv1alpha1.KindThermalSoak, agg, map[string]string{"worstDeviceIndex": "4"})
+	if agg["worstDeviceIndex"] != "1" {
+		t.Errorf("a window with no clock reading moved the attribution to %q", agg["worstDeviceIndex"])
+	}
+
+	agg = foldMetrics(burninv1alpha1.KindCustom, nil, map[string]string{"worstDeviceIndex": "1"})
+	agg = foldMetrics(burninv1alpha1.KindCustom, agg, map[string]string{"worstDeviceIndex": "4"})
+	if agg["worstDeviceIndex"] != "4" {
+		t.Errorf("worstDeviceIndex = %q on a kind with no subject, want the latest window's", agg["worstDeviceIndex"])
+	}
+}
+
 // ─── Plan-time refusals ───────────────────────────────────────────────────────
 
 func TestSoak_PlanRefusals(t *testing.T) {
@@ -902,6 +977,18 @@ func TestSoak_PlanRefusals(t *testing.T) {
 			name: "a repeat and a segment are different claims about the verdict",
 			spec: func(s *burninv1alpha1.BurnInTestSpec) { s.RepeatCount = int32p(3) },
 			want: "repeatCount",
+		},
+		{
+			// #619. Nothing declared how this name combines, so the fold keeps
+			// the last segment's reading and the gate never sees the others.
+			name: "a gate on an unregistered metric would see only the last segment",
+			spec: func(s *burninv1alpha1.BurnInTestSpec) {
+				s.Kind = burninv1alpha1.KindCustom
+				s.Thresholds = []burninv1alpha1.Threshold{
+					{Metric: "vendorWidgetFaults", Comparison: burninv1alpha1.EQ, Value: "0"},
+				}
+			},
+			want: "not in the metric registry",
 		},
 	}
 

@@ -160,7 +160,7 @@ const (
 
 	// KindHostHealth is a Node-scope read of host- and driver-side fault
 	// counters over the test window (xidEvents, pcieReplayErrors,
-	// nicLinkDownEvents, remappedRows, eccErrors).
+	// nicLinkDownEvents, remappedRows, eccUncorrectedLifetime).
 	//
 	// It is passive: it applies no load and measures no throughput, so it is
 	// cheap enough to run alongside every profile. Its value is that these

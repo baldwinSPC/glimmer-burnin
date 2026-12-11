@@ -842,6 +842,8 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// gfx1151's LPDDR5X has no ECC. The hardware positively declares the
 	// absence, which is exactly what RequiredIfMeasurable is for.
 	std::printf("ecc_errors=n/a\n");
+	std::printf("ecc_corrected=n/a\n");
+	std::printf("ecc_uncorrected=n/a\n");
 
 	// xid_source is printed unconditionally, mirroring the NVIDIA engine
 	// (soak_core.cuh) and host-health: it is the label a reader checks FIRST
