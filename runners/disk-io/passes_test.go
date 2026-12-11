@@ -123,7 +123,8 @@ func TestAnExistingFileIsRefusedAndNeverTruncated(t *testing.T) {
 func TestTheWrittenPatternIsNotAllZeroes(t *testing.T) {
 	// All-zeroes would let a compressing or deduplicating layer turn the write
 	// into almost no device traffic, which is the storage equivalent of
-	// measuring the cache.
+	// measuring the cache. The data is pseudo-random now, so a few zero bytes
+	// are expected and a mostly-zero file is the failure.
 	buffered(t)
 	path := filepath.Join(t.TempDir(), fileName)
 	if _, err := writePass(path, 1<<20, 1<<20, time.Now().Add(time.Minute)); err != nil {
@@ -133,13 +134,18 @@ func TestTheWrittenPatternIsNotAllZeroes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var nonZero int
+	var zero int
+	seen := map[byte]bool{}
 	for _, b := range body {
-		if b != 0 {
-			nonZero++
+		if b == 0 {
+			zero++
 		}
+		seen[b] = true
 	}
-	if nonZero != len(body) {
-		t.Errorf("%d of %d bytes were zero", len(body)-nonZero, len(body))
+	if zero > len(body)/100 {
+		t.Errorf("%d of %d bytes were zero", zero, len(body))
+	}
+	if len(seen) < 250 {
+		t.Errorf("only %d distinct byte values: a short-period pattern is what a dedup layer collapses", len(seen))
 	}
 }

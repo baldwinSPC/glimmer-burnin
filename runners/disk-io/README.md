@@ -34,6 +34,13 @@ the rules are stated before anything else. All four defaults fall towards
    data, so pointing this at a directory holding a dataset measures the device
    without reading a byte of the dataset.
 
+   The read also **verifies** it. The data is seeded pseudo-random, stamped per
+   block with the run's seed and the block's index, and the read recomputes and
+   compares every block. A byte flipped on the storage path, a block returned from
+   the wrong offset, or data left by an earlier run is a failed drive (exit 1,
+   counted in `ioErrors`), not a pass. The time spent comparing is excluded from
+   the read bandwidth.
+
 What is deliberately **not** offered is a read-only mode over existing files. It
 sounds safer and is worse: the measurement would depend on whatever happens to
 be lying in the directory — file sizes, extents, page-cache residency — so two
@@ -71,8 +78,37 @@ file, a bad block size) is an **Error**: nothing was measured.
 | `readBandwidthMBs` | sequential read of the file just written |
 | `ioLatencyUs` | mean per-operation latency across both directions |
 | `p99LatencyUs` | 99th percentile, nearest-rank — a value an operation really took |
-| `ioErrors` | I/O errors during the run |
-| `diskIoPath` | the directory measured (evidence) |
+| `ioErrors` | I/O errors during the run: write, read, read-back mismatches and random-read failures, summed |
+| `diskIoPath` | the directories measured (evidence) |
+| `randReadIops`, `randReadP99LatencyUs`, `randReadQueueDepth` | the 4 KiB random-read pass |
+
+The random-read p99 comes from a two-tier histogram: 1 µs resolution to 20 ms,
+100 µs to 2 s, and the slowest read seen beyond that. A tail is therefore always
+reported, never dropped, and can only be overstated.
+
+### NVMe health
+
+For every local PCIe NVMe controller the runner reads the SMART / Health log,
+the firmware revision and the temperature, before and after the measurement:
+
+| Metric | Meaning |
+|---|---|
+| `nvmeSmartDrives` | controllers whose SMART log was read (evidence for the rest) |
+| `nvmeCriticalWarning` | critical-warning bitmask, ORed over drives and both readings. Gate at 0 |
+| `nvmeMediaErrorsDelta` | media errors recorded during the run. Gate at 0 |
+| `nvmeMediaErrors` | lifetime media errors, summed (history, evidence) |
+| `nvmeTempC` | hottest composite temperature seen |
+| `nvmeWearPct` / `nvmeAvailableSparePct` | highest percentage used / lowest available spare |
+| `nvmeUnsafeShutdowns`, `nvmeErrorLogEntries`, `nvmeFirmwareRevisions` | evidence |
+
+**Unreadable is absent, never zero.** The firmware and temperature come from sysfs
+and hwmon and need no privilege. The SMART log is an NVMe admin command, issued
+with the passthrough ioctl on `/dev/nvmeN`; it needs `CAP_SYS_ADMIN` and the
+device node in the pod, and `RunnerSpec` cannot add a capability today (#302).
+Without them the log fields are absent, and a node-level figure is absent unless
+**every** controller supplied it, so one unreadable drive cannot be hidden behind
+its healthy neighbour. A node with no NVMe controller makes no privileged call.
+`nvmeSmartDrives` says how many were read; compare it with `nvmeCount`.
 
 A direction that moved no bytes emits **nothing** for itself rather than a zero:
 a zero MB/s is a measurement nobody took, and a floor gate on it would fail a
@@ -88,7 +124,7 @@ hides exactly that.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DISK_IO_PATH` | — | **required**; absolute directory, mounted via `spec.runner.hostPaths` |
+| `DISK_IO_PATH` | — | **required**; absolute directory, mounted via `spec.runner.hostPaths`. A comma-separated list measures each in turn, with an equal share of the duration, and reports the worst of them |
 | `DISK_IO_SIZE_MB` | 1024 | bytes written, before the free-space check |
 | `DISK_IO_BLOCK_KB` | 1024 | must be a multiple of 4 KiB, the `O_DIRECT` alignment |
 | `BURNIN_DURATION_SECONDS` | 120 | caps the run; a slow device writes less than `DISK_IO_SIZE_MB` |
@@ -109,10 +145,12 @@ image builds with `GOPROXY=off` so a dependency cannot be fetched at all.
 
 ## Not implemented
 
-**SMART / NVMe health counters.** Reading them needs an NVMe admin passthrough
-ioctl, which is real work and unverifiable without the hardware. Rather than
-read a subset badly, this runner reports none — the same rule the ECC path
-follows: report what was positively established, omit what could not be read.
+**Steady-state writes.** The write is `DISK_IO_SIZE_MB` (1 GiB by default), which
+is short of leaving an SLC cache or heating a controller. A sustained mode sized
+to the device, and a drift figure over it, is not here yet (#723).
+
+**Discovering every mounted NVMe.** The directories to test are listed in
+`DISK_IO_PATH`; the runner does not enumerate the node's mounts itself.
 
 ## Status
 

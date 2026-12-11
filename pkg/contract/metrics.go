@@ -1685,7 +1685,7 @@ var registry = map[string]Metric{
 	},
 	"randReadP99LatencyUs": {
 		Name: "randReadP99LatencyUs", Unit: UnitMicroseconds,
-		Description:  "99th-percentile latency of the 4 KiB random reads, at 1 µs resolution; absent when the tail lies beyond 20 ms rather than clamped",
+		Description:  "99th-percentile latency of the 4 KiB random reads: 1 µs resolution up to 20 ms, then 100 µs steps (reported as the bucket's upper edge) to 2 s, and the slowest read seen beyond that. Every case can only overstate the latency, never clamp a slow tail to a smaller number",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -1709,6 +1709,80 @@ var registry = map[string]Metric{
 	"nvmeSerialDigests": {
 		Name: "nvmeSerialDigests", Unit: UnitNone,
 		Description:  "comma-separated first 16 hex of SHA-256 over each NVMe serial, controller order; the serial itself is never emitted. Two nodes sharing a digest are one drive seen twice. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// disk-io's NVMe health (#722): the SMART / Health log, the temperature and
+	// the firmware, for every local NVMe controller. A field that could not be
+	// read is ABSENT, never zero, and a node-level figure is absent unless every
+	// controller supplied it, so a gate on one fails closed on a drive the
+	// runner could not ask. The SMART log needs CAP_SYS_ADMIN, which a runner
+	// pod does not have by default; the temperature and firmware do not.
+	"nvmeSmartDrives": {
+		Name: "nvmeSmartDrives", Unit: UnitNone,
+		Description:  "how many NVMe controllers had their SMART log read. Evidence for how much of the nvme* health metrics could be established: compare it with nvmeCount rather than reading an absent metric as healthy",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvmeCriticalWarning": {
+		Name: "nvmeCriticalWarning", Unit: UnitNone,
+		Description:  "the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. Gate at 0",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeMediaErrors": {
+		Name: "nvmeMediaErrors", Unit: UnitNone,
+		Description:  "lifetime media and data-integrity errors summed over controllers, after the test. A counter since manufacture: a used drive may carry a few it has had for a year, so gate on nvmeMediaErrorsDelta for the failing drive and keep this as the history",
+		Aggregation:  AggLast,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvmeMediaErrorsDelta": {
+		Name: "nvmeMediaErrorsDelta", Unit: UnitNone,
+		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. Gate at 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeTempC": {
+		Name: "nvmeTempC", Unit: UnitCelsius,
+		Description:  "hottest NVMe composite temperature seen across controllers, before and after the test. From the SMART log, which reports Kelvin and is converted here, or the unprivileged hwmon reading when the log is unavailable",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeWearPct": {
+		Name: "nvmeWearPct", Unit: UnitPercent,
+		Description:  "the highest SMART percentage-used across controllers: the drive's own estimate of rated endurance consumed. It may exceed 100",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeAvailableSparePct": {
+		Name: "nvmeAvailableSparePct", Unit: UnitPercent,
+		Description:  "the lowest SMART available-spare percentage across controllers. A floor: the drive raises a critical warning when it falls below its own threshold",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeUnsafeShutdowns": {
+		Name: "nvmeUnsafeShutdowns", Unit: UnitNone,
+		Description:  "lifetime unsafe-shutdown count summed over controllers. Evidence: it depends on the fleet's power history and a threshold needs a model default",
+		Aggregation:  AggLast,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvmeErrorLogEntries": {
+		Name: "nvmeErrorLogEntries", Unit: UnitNone,
+		Description:  "lifetime count of entries in the controllers' error-information logs, summed. Evidence: not every entry is a drive fault",
+		Aggregation:  AggLast,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvmeFirmwareRevisions": {
+		Name: "nvmeFirmwareRevisions", Unit: UnitNone,
+		Description:  "comma-separated controller=firmware-revision pairs, read from sysfs. A label: compare it across nodes in a report rather than gating on it",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

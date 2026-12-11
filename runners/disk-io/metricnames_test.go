@@ -27,7 +27,7 @@ import (
 // lets the non-test sources stay standard-library-only.
 
 func TestEmittedMetricNamesObeyTheContract(t *testing.T) {
-	// The exact set report() can emit, plus the evidence label from run().
+	// The exact set reportAll and reportNVMe can emit.
 	emitted := []string{
 		"writeBandwidthMBs=1234.567",
 		"readBandwidthMBs=2345.678",
@@ -38,6 +38,17 @@ func TestEmittedMetricNamesObeyTheContract(t *testing.T) {
 		"randReadQueueDepth=32",
 		"randReadIops=512345",
 		"randReadP99LatencyUs=84.000",
+		// disk-io's NVMe health, nvme.go.
+		"nvmeSmartDrives=2",
+		"nvmeCriticalWarning=0",
+		"nvmeMediaErrors=0",
+		"nvmeMediaErrorsDelta=0",
+		"nvmeTempC=41",
+		"nvmeWearPct=3",
+		"nvmeAvailableSparePct=100",
+		"nvmeUnsafeShutdowns=12",
+		"nvmeErrorLogEntries=0",
+		"nvmeFirmwareRevisions=nvme0=ABC1,nvme1=ABC1",
 	}
 
 	res := runner.Parse("disk-io", strings.Join(emitted, "\n"), 0)
