@@ -290,6 +290,24 @@ const (
 	// channel passes every accelerator test. Vendor-free: no accelerator is
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
+
+	// KindCPUSoak is a Node-scope SUSTAINED load on the host CPU (#760): one
+	// worker per allowed CPU, each running a deterministic integer and FMA
+	// kernel whose answer is checked against a reference on every iteration,
+	// for the whole window. cpu-bench measures how fast the cores are; this
+	// asks whether they stay correct and keep their throughput while hot,
+	// which is what a mixed-load stage needs beside a GPU soak. It reports the
+	// miscompares and the worst window's throughput as a share of the best.
+	KindCPUSoak TestKind = "cpu-soak"
+
+	// KindDiskSoak is a Node-scope SUSTAINED storage load (#760): write, fsync
+	// and read back a file of its own under a declared path, with the page
+	// cache bypassed, pass after pass for the whole window, verifying every
+	// block it reads. disk-io measures throughput once; this finds the drive
+	// that slows or corrupts once its controller is warm. Same safety rules as
+	// disk-io: no declared path means no test, and it only writes a file it
+	// created.
+	KindDiskSoak TestKind = "disk-soak"
 	KindCustom   TestKind = "custom" // any image; no built-in parsing
 )
 
@@ -331,6 +349,8 @@ var BuiltInKinds = []TestKind{
 	KindMemoryStress,
 	KindMemoryRetention,
 	KindCPUBench,
+	KindCPUSoak,
+	KindDiskSoak,
 }
 
 var builtInKinds = func() map[TestKind]bool {
@@ -423,6 +443,10 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// the CPU package gets hot, which is what a node-local watchdog must read as
 	// this test working (#542).
 	KindCPUBench: true,
+
+	// Every allowed core under a checked integer/FMA kernel for the whole
+	// window: the CPU package is held hot on purpose.
+	KindCPUSoak: true,
 
 	// Levels 3 and 4 run DCGM's targeted_stress and sm_stress plugins for
 	// ~15 minutes, and the level is a runner env var. Whether THIS execution

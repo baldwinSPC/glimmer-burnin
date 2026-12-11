@@ -54,6 +54,9 @@ const maxPlanBytes = 128 * 1024
 type plan struct {
 	// Version guards future shape changes.
 	Version int `json:"version"`
+	// Order is the run's resolved execution order. Empty — every plan pinned
+	// before the field existed — is TestMajor. See stages.go.
+	Order burninv1alpha1.ExecutionOrder `json:"order,omitempty"`
 	// Targets is the resolved node list. Pinned so a node dropping out of a
 	// selector mid-run still owes its results.
 	Targets []string `json:"targets"`
@@ -185,6 +188,7 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			// the pinning exists to isolate it from.
 			Axes:   copyAxes(t.Axes),
 			Parent: t.Parent,
+			Stage:  t.Stage,
 		})
 	}
 	return p, nil

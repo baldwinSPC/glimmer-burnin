@@ -284,6 +284,9 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	}
 
 	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
+	if err == nil {
+		err = planStages(p, profile.Spec.Order, run.Spec.Order) // stages.go
+	}
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
@@ -459,10 +462,10 @@ func (r *BurnInRunReconciler) resolveProfile(ctx context.Context, run *burninv1a
 			if err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: pt.TestRef}, &t); err != nil {
 				return &profile, nil, fmt.Errorf("testRef %q: %w", pt.TestRef, err)
 			}
-			tests = append(tests, expandVariants(t.Name, t.Spec, required, pt.Variants)...)
+			tests = append(tests, inStage(pt.Stage, expandVariants(t.Name, t.Spec, required, pt.Variants))...)
 		case pt.Inline != nil:
-			tests = append(tests, expandVariants(
-				fmt.Sprintf("inline-%d-%s", i, pt.Inline.Kind), *pt.Inline, required, pt.Variants)...)
+			tests = append(tests, inStage(pt.Stage, expandVariants(
+				fmt.Sprintf("inline-%d-%s", i, pt.Inline.Kind), *pt.Inline, required, pt.Variants))...)
 		default:
 			return &profile, nil, fmt.Errorf("profile test %d names no testRef and no inline spec", i)
 		}
@@ -707,6 +710,9 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 	for node := range holdingNodes(run) {
 		busy[node] = true
 	}
+	for node := range nodeMajorHolding(run, p) { // stages.go
+		busy[node] = true
+	}
 	// A pod that exists and has not started keeps the fast cadence: that is the
 	// window where scheduling problems appear — unschedulable, ImagePullBackOff,
 	// a node that went away — and where a fast reaction is worth the traffic.
@@ -771,6 +777,10 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			apply(state, effect)
 		default:
 			for _, node := range p.Targets {
+				if !reachable(run, p, i, node) { // node-major: an earlier step is owed here (stages.go)
+					apply(advancePending, advanceEffect{})
+					continue
+				}
 				state, effect, err := r.advance(ctx, run, p, i, t, node, launch, busy, capNodes)
 				if err != nil {
 					return out, err
@@ -795,10 +805,12 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		// on a node while this one still owes it a result there. Two tests
 		// overlapping on one node would also break the concurrency interlock's
 		// meaning, since the cap counts nodes, not pods.
-		if test.running || test.pending || test.harvested {
+		if (test.running || test.pending || test.harvested) && !sweepOn(p, i) { // stages.go
 			break
 		}
 	}
+
+	out.dirty = foldStages(run, p, r.now()) || out.dirty // stages.go
 
 	// Give back everything this run is holding that it is no longer using.
 	// busy is the wave — nodes with a live pod, plus the ones admitted during
@@ -2555,6 +2567,9 @@ func hasRequiredFailure(run *burninv1alpha1.BurnInRun, p *plan) bool {
 }
 
 func hasRequiredError(run *burninv1alpha1.BurnInRun, p *plan) bool {
+	if hasRequiredStageError(run, p) { // stages.go
+		return true
+	}
 	req := p.requiredByName()
 	for _, res := range run.Status.Results {
 		if res.Phase != burninv1alpha1.RunError {

@@ -30,6 +30,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindFabricSoak, true, "the ib-write-bw measurement iterated over hours, to find what fails once warm"},
 		{contract.KindMemoryStress, true, "stressapptest for the whole window; host RAM, which the watchdog also judges"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
+		{contract.KindCPUSoak, true, "every allowed core under a checked integer/FMA kernel for the whole window"},
 		{contract.KindDCGMDiag, true, "levels 3 and 4 run targeted_stress and sm_stress for ~15 min, and the level is a runner env var this operator must not read"},
 
 		{contract.KindComputeSmoke, false, "one GEMM in milliseconds; burst-only"},
@@ -38,6 +39,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindMemoryBW, false, "nvbandwidth takes a bandwidth measurement and stops"},
 		{contract.KindGemmSweep, false, "one execution per precision; a correctness and throughput measurement, not a held load"},
 		{contract.KindDiskIO, false, "storage throughput and latency; it does not hold the accelerator or the CPU package"},
+		{contract.KindDiskSoak, false, "holds the DRIVE under load; the declaration serves a watchdog judging the accelerator and the CPU package, which it does not heat"},
 		{contract.KindNCCL, false, "a collective bandwidth measurement over the fabric"},
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
@@ -70,6 +72,8 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindMemoryRetention: true,
 		contract.KindXPUDiag:         true,
 		contract.KindCPUBench:        true,
+		contract.KindCPUSoak:         true,
+		contract.KindDiskSoak:        true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {

@@ -49,6 +49,8 @@ const (
 	KindTCPBaseline      = contract.KindTCPBaseline
 	KindDiskIO           = contract.KindDiskIO
 	KindCPUBench         = contract.KindCPUBench
+	KindCPUSoak          = contract.KindCPUSoak
+	KindDiskSoak         = contract.KindDiskSoak
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
 )

@@ -69,6 +69,12 @@ type Test struct {
 	// "fp8-dense", and then it is wrong silently — which is the same reason
 	// TestResult.VariantAxes exists instead of asking a consumer to parse names.
 	Parent string `json:"parent,omitempty"`
+
+	// Stage is the mixed-load stage the profile entry put this execution in,
+	// or empty when it runs on its own. Every cell of a varied entry inherits
+	// it. Only the operator runs a stage concurrently; see
+	// api/v1alpha1.ProfileTest.Stage.
+	Stage string `json:"stage,omitempty"`
 }
 
 // ExpandVariants turns one profile entry into one Test per cell.

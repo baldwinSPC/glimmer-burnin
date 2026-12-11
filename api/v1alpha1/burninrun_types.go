@@ -294,6 +294,13 @@ type BurnInRunSpec struct {
 	// TTLSecondsAfterFinished garbage-collects the run (and its pods) this long
 	// after it reaches a terminal phase. 0 keeps it.
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
+
+	// Order overrides the profile's spec.order for this run: TestMajor or
+	// NodeMajor. Empty takes the profile's, and a profile that sets none is
+	// TestMajor. Pinned into the plan at start, so editing it mid-run changes
+	// nothing in flight.
+	// +optional
+	Order ExecutionOrder `json:"order,omitempty"`
 }
 
 // AttemptTrigger says why an execution happened. It is what keeps the repeat
@@ -819,6 +826,12 @@ type BurnInRunStatus struct {
 	SinkStatus         map[string]string  `json:"sinkStatus,omitempty"`
 	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
 	Conditions         []metav1.Condition `json:"conditions,omitempty"`
+
+	// Stages are the folded verdicts of the profile's mixed-load stages, one
+	// per (stage, node), recorded once every member has settled on the node.
+	// Absent for a profile without stages.
+	// +optional
+	Stages []StageResult `json:"stages,omitempty"`
 }
 
 // +kubebuilder:object:root=true

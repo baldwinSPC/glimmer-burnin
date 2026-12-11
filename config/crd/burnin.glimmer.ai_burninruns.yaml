@@ -209,6 +209,16 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              order:
+                description: |-
+                  Order overrides the profile's spec.order for this run: TestMajor or
+                  NodeMajor. Empty takes the profile's, and a profile that sets none is
+                  TestMajor. Pinned into the plan at start, so editing it mid-run changes
+                  nothing in flight.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               profileRef:
                 description: ProfileRef names the BurnInProfile to run (same namespace).
                 type: string
@@ -979,6 +989,86 @@ spec:
                   failed it.
                 format: int32
                 type: integer
+              stages:
+                description: |-
+                  Stages are the folded verdicts of the profile's mixed-load stages, one
+                  per (stage, node), recorded once every member has settled on the node.
+                  Absent for a profile without stages.
+                items:
+                  description: |-
+                    StageResult is the folded verdict of one stage on one node.
+
+                    A stage is the set of profile tests that share a `stage` name. They are
+                    launched together on a node and held under load at the same time, for one
+                    combined window, so that the accelerators, host memory, storage and fabric
+                    are stressed together rather than one at a time. Each member keeps its OWN
+                    TestResult, judged against its own thresholds exactly as it would be alone;
+                    this record says what the stage as a whole amounted to on the node.
+                  properties:
+                    finishedAt:
+                      description: FinishedAt is when the last member settled.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message explains a non-Passed phase.
+                      type: string
+                    name:
+                      description: Name is the stage name the profile gave its members.
+                      type: string
+                    node:
+                      description: Node is the node the stage ran on.
+                      type: string
+                    overlapEndedAt:
+                      format: date-time
+                      type: string
+                    overlapSeconds:
+                      description: |-
+                        OverlapSeconds is the length of that interval: how long the node was
+                        actually under the stage's combined load.
+                      format: int64
+                      type: integer
+                    overlapStartedAt:
+                      description: |-
+                        OverlapStartedAt and OverlapEndedAt bound the interval during which every
+                        member that applied load (every member not Skipped) was running its final
+                        attempt. Absent when there was no such interval.
+                      format: date-time
+                      type: string
+                    phase:
+                      description: |-
+                        Phase folds the members' verdicts with the precedence a Pair or Group
+                        verdict uses, Error > Failed > Skipped > Passed, with one addition: a
+                        stage whose members all passed but whose final attempts never ran at the
+                        same time is Error. Its mixed-load claim was not measured, and a Pass
+                        for it would certify a combination of loads the node was never under.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    tests:
+                      description: Tests are the members' result names, in plan order.
+                      items:
+                        type: string
+                      type: array
+                    windowSeconds:
+                      description: |-
+                        WindowSeconds is the combined window the members were planned to share:
+                        the longest member duration, pinned onto every member that honours a
+                        duration.
+                      format: int32
+                      type: integer
+                  required:
+                  - name
+                  - node
+                  - phase
+                  - tests
+                  type: object
+                type: array
               startedAt:
                 format: date-time
                 type: string

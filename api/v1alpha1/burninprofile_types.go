@@ -20,6 +20,13 @@ type BurnInProfileSpec struct {
 
 	// Sinks names BurnInSinks (same namespace) that results are exported to.
 	Sinks []string `json:"sinks,omitempty"`
+
+	// Order is how a run walks this profile across its targets: TestMajor
+	// (the default: each test finishes everywhere before the next starts) or
+	// NodeMajor (each node runs the whole profile before its slot goes to the
+	// next target). A BurnInRun may override it with its own spec.order.
+	// +optional
+	Order ExecutionOrder `json:"order,omitempty"`
 }
 
 // ProfileTest references a BurnInTest or inlines one.
@@ -48,6 +55,29 @@ type ProfileTest struct {
 	// plans identically to one written before variants existed.
 	// +optional
 	Variants []TestVariant `json:"variants,omitempty"`
+
+	// Stage names a mixed-load stage this entry belongs to. Entries sharing a
+	// stage name run CONCURRENTLY on each node — say a GPU soak, a memory
+	// stress, a fabric soak and a disk soak together — instead of one after
+	// another, so the node is judged under the combined load it will carry in
+	// service.
+	//
+	// The members of a stage must be adjacent in the profile, Node scope,
+	// neither segmented (spec.soak) nor repeated, and there must be at least
+	// two. They share one combined window: every member that honours a
+	// duration is pinned to the longest member duration. Each member is still
+	// judged on its own thresholds and keeps its own result;
+	// status.stages records the folded verdict per node, and a stage whose
+	// members never actually overlapped is an Error. Members of one stage must
+	// be able to schedule side by side — two members requesting every GPU of
+	// a node cannot, and the second ends as an unschedulable Error.
+	//
+	// Empty means the entry runs on its own, exactly as before. Every cell of
+	// a varied entry joins the entry's stage.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Stage string `json:"stage,omitempty"`
 }
 
 // TestVariant is one cell of a test's matrix.

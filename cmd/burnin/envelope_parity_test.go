@@ -59,6 +59,10 @@ var cliDoesNotDeliver = map[string][]string{
 		// A local run is one invocation on one host with no plan to pin, so there
 		// is no denominator to deliver; the console prints its own.
 		"Progress",
+		// Stages run their members concurrently only under the operator; the
+		// CLI runs a stage's members one after another and warns that no mixed
+		// load was applied, so it has no overlap to report and must not claim one.
+		"Stages",
 	},
 	"TestResult": {
 		// Segmented soaks are pod-lifecycle machinery, and they stay here
@@ -207,6 +211,11 @@ func maximalRun() *api.BurnInRun {
 			Phase:       api.RunCancelled,
 			Fingerprint: map[string]string{"node-a": "kernel=6.8 arch=arm64"},
 			Passed:      1, Failed: 1, Errored: 1, Skipped: 1,
+			Stages: []api.StageResult{{
+				Name: "mix", Node: "node-a", Phase: api.RunPassed, Tests: []string{"ib-write-bw"},
+				WindowSeconds: 600, OverlapSeconds: 600, OverlapStartedAt: &started, OverlapEndedAt: &finished,
+				FinishedAt: &finished, Message: "every member passed together",
+			}},
 			Results: []api.TestResult{{
 				Name: "ib-write-bw", Kind: api.KindIBWriteBW, Scope: api.ScopePair,
 				Phase: api.RunFailed, Nodes: []string{"node-a", "node-b"},
@@ -281,9 +290,10 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// 7 at the start; 6 once variant expansion moved to pkg/plan and both
 	// dispatchers began calling it; 5 once the CLI streamed its runners' stdout
 	// and could publish checkpoints; 6 again for Progress, the operator's pinned
-	// plan, which a local run has none of (#573). Lower this in the same commit
-	// as each entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 6 {
+	// plan, which a local run has none of (#573); 7 for Stages, whose overlap
+	// only the operator's concurrent launch can produce (#760). Lower this in
+	// the same commit as each entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 7 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

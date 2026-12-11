@@ -462,7 +462,7 @@ func (r *BurnInRunReconciler) cordonNode(
 		reasserted := false
 		if declareHeat {
 			reasserted = stampHeatExpected(ctx, &node, run, expiry)
-		} else if dropHeatExpected(ctx, &node, string(run.UID)) {
+		} else if !sustainedLoadOpenOn(run, name) && dropHeatExpected(ctx, &node, string(run.UID)) { // stages.go
 			reasserted = true
 			logger.Info("this test does not hold the part under load; withdrawing the heat declaration",
 				"node", name, "kind", spec.Kind)

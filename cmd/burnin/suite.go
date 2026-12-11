@@ -164,6 +164,14 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		// Every check below (the duplicate-name check, the cluster-only
 		// warnings) then applies PER CELL, which is what makes a cell's name a
 		// result identity here as well.
+		if pt.Stage != "" {
+			// Said rather than refused: each member still runs and is still
+			// judged on its own, which is true here too. What is NOT reproduced
+			// is the combined load, and a report must not imply it was.
+			warnings = append(warnings, fmt.Sprintf(
+				"%s: stage %q runs its members concurrently only under the operator; burnin run executes them "+
+					"one after another, so no mixed load is applied", name, pt.Stage))
+		}
 		for _, cell := range plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants) {
 			// Test name is result identity, and the operator enforces
 			// uniqueness at plan time. Enforced here too, or two results would
