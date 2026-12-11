@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -144,10 +145,26 @@ const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccou
 // rejected status update — is still a node that may be stranded, and stranded
 // capacity is the more urgent of the two.
 func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var node corev1.Node
+	res, err := r.reconcileNode(ctx, req, &node)
+	if node.Name == "" {
+		return res, err
+	}
+	// Last and independent, like the reap is first: a fingerprint that could
+	// not be written does not stop the domain label, nor the reverse.
+	if labelErr := r.labelScaleUpDomain(ctx, &node); labelErr != nil {
+		return res, errors.Join(err, labelErr)
+	}
+	return res, err
+}
+
+// reconcileNode is the reap and the fingerprint. It leaves node empty when
+// there is no node to work on.
+func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.Request, node *corev1.Node) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var node corev1.Node
-	if err := r.Get(ctx, types.NamespacedName{Name: req.Name}, &node); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Name: req.Name}, node); err != nil {
+		*node = corev1.Node{}
 		if apierrors.IsNotFound(err) {
 			// The node is gone. The fingerprint stays: it is the baseline a
 			// past verdict was bound to, and deleting it would destroy the
@@ -165,21 +182,21 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// stop the only thing that ever comes back to look at a stamped node.
 	// A human asking for a failure hold to be cleared (failurehold.go). Before
 	// the reaper, which reads the same node.
-	if err := r.releaseHold(ctx, &node); err != nil {
+	if err := r.releaseHold(ctx, node); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	res, err := r.reapCordon(ctx, &node)
+	res, err := r.reapCordon(ctx, node)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	fp, err := r.ensureFingerprint(ctx, &node)
+	fp, err := r.ensureFingerprint(ctx, node)
 	if err != nil || fp == nil {
 		return res, err
 	}
 
-	desired := observeNode(&node)
+	desired := observeNode(node)
 	desired.Digest = fingerprintDigest(&desired)
 	desired.ObservedGeneration = fp.Generation
 
@@ -220,6 +237,57 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 				node.Name, change))
 	}
 	return res, nil
+}
+
+// scaleUpDomainLabelName is the NAME part of the label an accelerator's own
+// discovery publishes naming its scale-up (NVLink) domain, under any vendor
+// domain — e.g. GPU feature discovery's "<cluster UUID>.<clique ID>". It is
+// already a salient label (the "gpu." prefix), so the fingerprint reads it.
+const scaleUpDomainLabelName = "gpu.clique"
+
+// scaleUpDomainFrom is the domain the node's own discovery labels name, or ""
+// when none does or the value is not a valid label value.
+func scaleUpDomainFrom(labels map[string]string) string {
+	var keys []string
+	for k := range salientLabels(labels) {
+		if _, name := splitLabelKey(k); name == scaleUpDomainLabelName && labels[k] != "" {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys) // deterministic if two publishers both name one
+	v := labels[keys[0]]
+	if len(validation.IsValidLabelValue(v)) > 0 {
+		return ""
+	}
+	return v
+}
+
+// labelScaleUpDomain writes burnin.glimmer.ai/scale-up-domain on a node that
+// has none, from the domain its discovery labels already name. A value that
+// is already there is never overwritten, whoever wrote it: an administrator's
+// label wins, and to re-derive one after recabling, remove it. The label is in
+// this operator's domain, so it is not a fingerprint input and writing it
+// cannot read as drift.
+func (r *NodeFingerprintReconciler) labelScaleUpDomain(ctx context.Context, node *corev1.Node) error {
+	if node.Labels[burninv1alpha1.LabelScaleUpDomain] != "" {
+		return nil
+	}
+	domain := scaleUpDomainFrom(node.Labels)
+	if domain == "" {
+		return nil
+	}
+	patch := client.MergeFrom(node.DeepCopy())
+	if node.Labels == nil {
+		node.Labels = map[string]string{}
+	}
+	node.Labels[burninv1alpha1.LabelScaleUpDomain] = domain
+	if err := r.Patch(ctx, node, patch); err != nil {
+		return fmt.Errorf("label node %s with its scale-up domain: %w", node.Name, err)
+	}
+	return nil
 }
 
 // ensureFingerprint returns the NodeFingerprint for a node, creating it if it

@@ -674,7 +674,12 @@ disagree about the same hardware. One brain, two dispatchers.
   load within the interval from each held node's `loaded-since` stamp, written
   in the same update as the cordon owner and removed with it; the more careful
   side wins. A Rack-scope rack verdict (`status.rackVerdicts`) is derived from
-  the trays' results and must never pass what a tray did not.
+  the trays' results and must never pass what a tray did not; so are the
+  per-domain, per-rail and per-feed roll-ups (`status.topologyVerdicts`).
+  Scale-up domain (label), rails and feeds (annotations) have one
+  `burnin.glimmer.ai/` key each (`api/v1alpha1/topology.go`); a Rack or Group
+  run that takes part of a domain is refused at start, and `scaleUpDomain:
+  Same` fails closed on a target with no domain label.
   Queueing (`spec.admission: Queue`) is admissionOrder applied to contending
   runs, not a stored queue — keep it that way, so a restart has nothing to lose.
 - **A Node verdict describes EVERY accelerator on the node, gated on the
