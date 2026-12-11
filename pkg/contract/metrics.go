@@ -1737,6 +1737,99 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// PHY error deltas and LLDP cabling from fingerprint-probe (#725, #727). Same
+	// rules as the blocks around it: no topology held by the runner, n/a and never
+	// 0 when unreadable. FEC counters and module DOM are not read yet.
+	"ethRxCrcErrorsDelta": {
+		Name: "ethRxCrcErrorsDelta", Unit: UnitNone,
+		Description:  "frame CRC errors received on physical Ethernet interfaces between the runner's two reads of rx_crc_errors, summed over the ports. A marginal optic or cable shows here before it shows in bandwidth. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethRxErrorsDelta": {
+		Name: "ethRxErrorsDelta", Unit: UnitNone,
+		Description:  "rx_errors added on physical Ethernet interfaces over the window, summed. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethTxErrorsDelta": {
+		Name: "ethTxErrorsDelta", Unit: UnitNone,
+		Description:  "tx_errors added on physical Ethernet interfaces over the window, summed. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibSymbolErrorsDelta": {
+		Name: "ibSymbolErrorsDelta", Unit: UnitNone,
+		Description:  "InfiniBand symbol_error added over the window, summed over ports: the signal-integrity counter of the link. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibLinkErrorRecoveryDelta": {
+		Name: "ibLinkErrorRecoveryDelta", Unit: UnitNone,
+		Description:  "InfiniBand link_error_recovery added over the window: the link retrained after errors. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibLinkDownedDelta": {
+		Name: "ibLinkDownedDelta", Unit: UnitNone,
+		Description:  "InfiniBand link_downed added over the window: the link dropped and came back. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortRcvErrorsDelta": {
+		Name: "ibPortRcvErrorsDelta", Unit: UnitNone,
+		Description:  "InfiniBand port_rcv_errors added over the window. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethRxCrcErrorsTotal": {
+		Name: "ethRxCrcErrorsTotal", Unit: UnitNone,
+		Description:  "rx_crc_errors since the counters were last reset (boot or driver load), summed over physical Ethernet interfaces. Evidence: a total says nothing about when, so gate the Delta; n/a when any port lacks the counter",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"ibSymbolErrorsTotal": {
+		Name: "ibSymbolErrorsTotal", Unit: UnitNone,
+		Description:  "symbol_error since the counters were last reset, summed over InfiniBand ports. Evidence for the same reason as ethRxCrcErrorsTotal; n/a when any port lacks the counter",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"phyWindowS": {
+		Name: "phyWindowS", Unit: UnitSeconds,
+		Description:  "seconds between the two counter reads, 0 when no window was configured (the Delta metrics are then n/a). A figure to check that a Delta covers the soak it is meant to",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"phyErrorDetail": {
+		Name: "phyErrorDetail", Unit: UnitNone,
+		Description:  "the ports whose error counters moved over the window, worst first, with the counters and amounts. A label; omitted when nothing moved",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cablingMismatches": {
+		Name: "cablingMismatches", Unit: UnitNone,
+		Description:  "interfaces whose LLDP neighbour's chassis or port differs from what the profile expects through FINGERPRINT_PROBE_EXPECTED_LLDP (<interface>=<chassis>|<port>, comma-separated). Emitted only when that variable is set and well formed. n/a when no mismatch was seen but a port could not be verified: no CAP_NET_RAW, no host network namespace, no frame within the timeout, or NIC firmware consuming LLDP. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cablingPortsChecked": {
+		Name: "cablingPortsChecked", Unit: UnitNone,
+		Description:  "interfaces on which an LLDP frame was received and compared with the expectation. n/a when the runner could not listen at all",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cablingPortsUnverified": {
+		Name: "cablingPortsUnverified", Unit: UnitNone,
+		Description:  "expected interfaces with no LLDP frame received (raw socket refused, interface absent, silence, or firmware consuming the frames). Gate Equal 0 to require every port verified",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cablingDetail": {
+		Name: "cablingDetail", Unit: UnitNone,
+		Description:  "the interfaces counted as mismatched or unverified, with the expected and the heard chassis and port. A label; omitted when every port matched",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// Host platform conformance from fingerprint-probe (#728, #729). The runner
 	// reports what the host says and holds no expectation: the right value for a
 	// platform is a profile threshold. Every figure is n/a, never 0, when it could

@@ -152,6 +152,47 @@ Relation to host-health: its `pcieLinkWidthDeficit` and `pcieLinkGenDeficit`
 are driver-reported, GPU only. These names are distinct on purpose, so a profile
 that runs both gets two independent readings.
 
+## PHY errors and cabling
+
+`phy.go` and `lldp.go` (#725, #727). The runner holds no topology and no
+tolerance; every gate is the profile's. Unreadable is `n/a`, never 0.
+
+- **Error counters, as deltas.** `/sys/class/net/<if>/statistics/{rx_crc_errors,
+  rx_errors,tx_errors}` for physical Ethernet interfaces and
+  `/sys/class/infiniband/<dev>/ports/<n>/counters/{symbol_error,
+  link_error_recovery,link_downed,port_rcv_errors}` for InfiniBand ports (RoCE
+  is counted as Ethernet). The runner reads them, waits
+  `FINGERPRINT_PROBE_PHY_WINDOW_SECONDS` (default 0, at most 600), reads again
+  and reports `ethRxCrcErrorsDelta`, `ethRxErrorsDelta`, `ethTxErrorsDelta`,
+  `ibSymbolErrorsDelta`, `ibLinkErrorRecoveryDelta`, `ibLinkDownedDelta`,
+  `ibPortRcvErrorsDelta` (gate `Equal 0`). With no window the deltas are `n/a`,
+  not 0; a counter that went backwards (driver reload) or a port missing a
+  counter also makes the delta `n/a`. `ethRxCrcErrorsTotal` and
+  `ibSymbolErrorsTotal` are since-reset totals (Evidence), `phyWindowS` the
+  window actually waited and `phyErrorDetail` names the ports that moved.
+  To bracket a soak, set the window to the soak's length, or read the totals
+  before and after it in your own tooling.
+- **Cabling.** Set `FINGERPRINT_PROBE_EXPECTED_LLDP` in `spec.runner.env` to
+  `<interface>=<chassis>|<port>` entries, comma-separated
+  (`eth2=leaf1|Ethernet1/3,eth3=leaf2|Ethernet1/3`). The chassis matches the
+  neighbour's chassis ID or system name, the port its port ID or port
+  description, case-insensitively. The runner listens for one LLDP frame per
+  named interface for `FINGERPRINT_PROBE_LLDP_TIMEOUT_SECONDS` (default 35, at
+  most 120) and reports `cablingMismatches` (gate `Equal 0`),
+  `cablingPortsChecked`, `cablingPortsUnverified` and `cablingDetail`. Without
+  the variable nothing is listened for and nothing is emitted.
+  **Listening needs an AF_PACKET socket**, so `CAP_NET_RAW` and the host's
+  network namespace (`hostNetwork`), neither of which the runner requests. Without
+  them every cabling figure is `n/a` and the ports are unverified. A silent port
+  is unverified, never a pass; NIC firmware that answers or consumes LLDP itself
+  produces exactly that. InfiniBand topology (subnet manager) and lldpd's
+  neighbour table are not read.
+- **Not yet read.** FEC corrected/uncorrected counts and pre/post-FEC bit error
+  rates (driver-keyed ethtool statistics) and optic DOM from the module EEPROM.
+  Neither is in sysfs; both need an ethtool ioctl or netlink client and counter
+  names confirmed per driver on real hardware. No such metric is emitted, so a
+  gate on one fails closed.
+
 ## Environment
 
 | Variable | Default | Meaning |
@@ -159,6 +200,9 @@ that runs both gets two independent readings.
 | `FINGERPRINT_PROBE_SYSFS` | `/host/sys` | where the host's sysfs is mounted |
 | `FINGERPRINT_PROBE_EXPECTED_PORT_GBPS` | unset | the rate every Ethernet and InfiniBand port should run at, set by the profile through `spec.runner.env`; unset means `portsBelowExpectedSpeed` is not emitted |
 | `FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH` | unset | per-device lane expectation from the profile: comma-separated `<PCI address prefix>=<lanes>`, longest prefix wins (`0000:3b=16,0000:5e=16`); unset or malformed means `pcieLinksBelowExpectedWidth` is not emitted |
+| `FINGERPRINT_PROBE_PHY_WINDOW_SECONDS` | `0` | seconds between the two error-counter reads; 0 means the Delta metrics are `n/a`; capped at 600 |
+| `FINGERPRINT_PROBE_EXPECTED_LLDP` | unset | `<interface>=<chassis>\|<port>` list the cabling is compared with; unset means no listening and no cabling metrics |
+| `FINGERPRINT_PROBE_LLDP_TIMEOUT_SECONDS` | `35` | how long to wait for a frame per interface; capped at 120 |
 | `FINGERPRINT_PROBE_PORT_EXCLUDE` | unset | comma-separated globs on interface and InfiniBand device names (`eno*,mlx5_bond*`) left out of every port metric, so management NICs are not fabric ports |
 
 Host access is through `spec.runner.hostPaths` and nothing else, read-only. The

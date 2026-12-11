@@ -58,3 +58,11 @@ spec:
     # - {metric: ibPortsNotActive, comparison: Equal, value: "0"}
     # - {metric: ibPortRateMinGbps, comparison: GreaterThanOrEqual, value: "400"}
     # - {metric: portsBelowExpectedSpeed, comparison: Equal, value: "0"}  # needs spec.runner.env FINGERPRINT_PROBE_EXPECTED_PORT_GBPS
+    #
+    # PHY errors and cabling (#725, #727). The deltas need
+    # FINGERPRINT_PROBE_PHY_WINDOW_SECONDS; cabling needs
+    # FINGERPRINT_PROBE_EXPECTED_LLDP plus CAP_NET_RAW and hostNetwork, and is
+    # n/a without them.
+    # - {metric: ethRxCrcErrorsDelta, comparison: Equal, value: "0"}
+    # - {metric: ibSymbolErrorsDelta, comparison: Equal, value: "0"}
+    # - {metric: cablingMismatches, comparison: Equal, value: "0"}
