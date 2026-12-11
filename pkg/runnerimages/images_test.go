@@ -157,14 +157,14 @@ func TestResolve(t *testing.T) {
 		// ranges from wasteful to catastrophic — compute-smoke v0.1.0 exits 1
 		// for "no usable CUDA device", a permanent hardware indictment, and a
 		// runner exiting 2 with a marker certifies hardware nobody measured.
-		{name: "an unlisted vendor the default CANNOT serve", kind: contract.KindMemoryBW,
+		{name: "an unlisted vendor the default CANNOT serve", kind: contract.KindNCCL,
 			runner: byVendor(api.VendorImage{Vendor: "intel", Image: "x"}), vendor: "amd",
 			wantErr: "amd"},
 
 		// Same refusal with no imagesByVendor at all: an NVIDIA-only image on a
 		// node that positively declared itself AMD is wrong however it was asked
 		// for.
-		{name: "no map, and the default cannot serve this node", kind: contract.KindMemoryBW,
+		{name: "no map, and the default cannot serve this node", kind: contract.KindNCCL,
 			vendor: "amd", wantErr: "amd"},
 
 		// A vendor-neutral image serves anything, which is what the column is

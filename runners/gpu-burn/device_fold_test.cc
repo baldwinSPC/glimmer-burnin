@@ -114,9 +114,12 @@ void testPlan() {
   const Budget unrec{Budget::Unrecognised, 0, "nvidia.com/gpumem"};
   const Budget malformed{Budget::Malformed, 0, "nvidia.com/gpu=x"};
 
-  // No device: skip, whatever the budget said. The runner prints its marker.
+  // A missing allocated device is a setup error, even when no device is visible.
   check(planIteration(0, absent).outcome == Plan::Skip, "no visible device is Skip (absent budget)");
-  check(planIteration(0, eight).outcome == Plan::Skip, "no visible device is Skip (even with a budget)");
+  check(planIteration(0, zero).outcome == Plan::Skip, "no allocated or visible device is Skip");
+  check(planIteration(0, eight).outcome == Plan::Error, "all allocated devices missing is an Error");
+  check(planIteration(0, malformed).outcome == Plan::Error, "zero visibility preserves malformed budget errors");
+  check(planIteration(0, unrec).outcome == Plan::Error, "zero visibility preserves unrecognised resource errors");
 
   // Absent budget: iterate what is visible. Bare metal.
   Plan p = planIteration(8, absent);
@@ -154,6 +157,75 @@ void testPlan() {
   check(p.outcome == Plan::Error && p.message.find("nvidia.com/gpumem") != std::string::npos,
         "unrecognised resource is an Error naming it");
   check(planIteration(8, malformed).outcome == Plan::Error, "malformed budget is an Error");
+}
+
+// ── expected accelerators ──────────────────────────────────────────────────
+
+void testExpected() {
+  const Budget absent{Budget::Absent, 0, ""};
+  const Budget eight{Budget::Established, 8, ""};
+  const Budget one{Budget::Established, 1, ""};
+  const Budget zero{Budget::Established, 0, ""};
+  const Budget unrec{Budget::Unrecognised, 0, "nvidia.com/gpumem"};
+  const Expectation none{Expectation::Absent, 0, ""};
+  const Expectation node8{Expectation::Established, 8, ""};
+
+  check(parseExpected(nullptr).state == Expectation::Absent, "unset expectation is Absent");
+  check(parseExpected("0").state == Expectation::Absent, "an expectation of 0 is Absent: nothing is missing");
+  Expectation e = parseExpected("8");
+  check(e.state == Expectation::Established && e.count == 8, "8 parses");
+  check(parseExpected("").state == Expectation::Malformed, "set but empty is Malformed");
+  check(parseExpected("two").state == Expectation::Malformed, "non-numeric is Malformed");
+  check(parseExpected("-1").state == Expectation::Malformed, "negative is Malformed");
+  check(parseExpected("8 ").state == Expectation::Malformed, "trailing junk is Malformed");
+
+  // THE CASE THE ISSUE NAMES: the node carries accelerators and the runtime
+  // shows none. It was a Skip — terminal, never retried — and is a Fail now.
+  Plan p = planIteration(0, absent, node8);
+  check(p.outcome == Plan::Fail, "none visible on a node known to carry 8 is a Fail (absent budget)");
+  check(p.message.rfind("ExpectedHardwareAbsent", 0) == 0, "the Fail is named ExpectedHardwareAbsent, first");
+  check(p.message.find("devicesMissing=8") != std::string::npos, "the Fail says how many are missing");
+  p = planIteration(0, eight, node8);
+  check(p.outcome == Plan::Fail, "none visible with a full-node budget is a Fail, not the budget Error");
+  // Without the expectation it is still what it was.
+  check(planIteration(0, absent, none).outcome == Plan::Skip, "no expectation: none visible is still Skip");
+  check(planIteration(0, absent).outcome == Plan::Skip, "default expectation is none");
+
+  // A short count.
+  p = planIteration(6, absent, node8);
+  check(p.outcome == Plan::Fail && p.message.find("devicesMissing=2") != std::string::npos,
+        "6 of 8 visible is a Fail missing 2");
+  p = planIteration(7, eight, node8);
+  check(p.outcome == Plan::Fail && p.message.find("devicesMissing=1") != std::string::npos,
+        "a full-node budget with 7 visible is a Fail missing 1");
+
+  // A pod handed ONE card of an eight-card node is not short seven.
+  p = planIteration(1, one, node8);
+  check(p.outcome == Plan::Iterate && p.count == 1, "one allocated of eight carried, one visible: iterate");
+  p = planIteration(0, one, node8);
+  check(p.outcome == Plan::Fail && p.message.find("devicesMissing=1") != std::string::npos,
+        "one allocated and none visible is a Fail missing 1, not 8");
+  // A pod that asked for no accelerator is not failed for the node's.
+  check(planIteration(0, zero, node8).outcome == Plan::Skip, "budget 0: the node's accelerators are not this pod's to miss");
+
+  // Enough devices: the existing rules are untouched.
+  p = planIteration(8, absent, node8);
+  check(p.outcome == Plan::Iterate && p.count == 8, "all 8 visible iterates");
+  p = planIteration(8, eight, node8);
+  check(p.outcome == Plan::Iterate && p.count == 8, "all 8 visible with a budget of 8 iterates");
+  p = planIteration(8, one, node8);
+  check(p.outcome == Plan::Error && p.message.find("allocated 1") != std::string::npos,
+        "the leak is still an Error");
+  // More visible than the node was fingerprinted with is not this check's business.
+  check(planIteration(9, absent, node8).outcome == Plan::Iterate, "an expectation is a floor, not a ceiling");
+
+  // An unreadable allocation is still an Error, whatever the node carries.
+  check(planIteration(0, unrec, node8).outcome == Plan::Error, "unrecognised budget stays an Error");
+  // A garbled expectation is the operator's defect: refuse, do not guess.
+  const Expectation bad{Expectation::Malformed, 0, "two"};
+  p = planIteration(8, absent, bad);
+  check(p.outcome == Plan::Error && p.message.find("BURNIN_EXPECTED_ACCELERATORS=two") != std::string::npos,
+        "a malformed expectation is an Error naming it");
 }
 
 // ── concurrency and window ─────────────────────────────────────────────────
@@ -419,6 +491,7 @@ void testArtifactNumbers() {
 int main() {
   testBudget();
   testPlan();
+  testExpected();
   testConcurrency();
   testFold();
   testSpreads();

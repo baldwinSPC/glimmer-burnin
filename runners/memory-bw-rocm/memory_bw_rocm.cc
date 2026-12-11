@@ -479,11 +479,15 @@ static int runMain() {
 	// ── how many devices, and how ─────────────────────────────────────────────
 	int visible = 0;
 	hipError_t hs = hipGetDeviceCount(&visible);
-	if (hs != hipSuccess) visible = 0;
+	if (hs != hipSuccess && hs != hipErrorNoDevice) {
+		return errored(std::string("hipGetDeviceCount: ") + hipGetErrorString(hs));
+	}
+	if (hs == hipErrorNoDevice) visible = 0;
 
 	const devices::Budget budget =
 	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-	const devices::Plan plan = devices::planIteration(visible, budget);
+	const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Fail) return fail(plan.message);
 	if (plan.outcome == devices::Plan::Skip) return skip(plan.message);
 	if (plan.outcome == devices::Plan::Error) return errored(plan.message);
 	const int planCount = plan.count;

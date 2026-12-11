@@ -2,35 +2,27 @@ package controller
 
 import (
 	"context"
+	"strconv"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
-// vendorFor is the accelerator vendor of a node, for selecting a runner image.
-//
-// It reads the node's NodeFingerprint, which derives the vendor from a device
-// label's DNS domain with no branch on the value. That is the whole reason this
-// is a lookup rather than detection logic living here: the fingerprint
-// controller already answers "what is this machine", and a second answer in the
-// run controller is a second thing to keep true.
-//
-// IT NEVER FAILS THE RUN. An unreadable or absent fingerprint yields the empty
-// vendor, and the empty vendor is handled where the consequence is:
-// runnerImage, which refuses at plan time IF the test actually needs a vendor
-// to resolve an image and answers the default otherwise. Returning an error
-// here would make every single-vendor fleet — which is nearly all of them, and
-// every fleet that worked before this field existed — depend on a fingerprint
-// object that has nothing to contribute.
-func (r *BurnInRunReconciler) vendorFor(ctx context.Context, node string) string {
-	// No namespace means nobody told this operator where fingerprints live, so
-	// there is nothing to read. Not an error: it is the pre-imagesByVendor
-	// behaviour, and a test that actually needs a vendor still fails loudly in
-	// runnerImage rather than silently getting the wrong image.
+// vendorFor reads the node's accelerator inventory. With no fingerprint the
+// shared resolver can still use an explicit GPU resource in the test.
+func (r *BurnInRunReconciler) vendorFor(ctx context.Context, node string) []string {
+	return vendorsOf(r.fingerprintFor(ctx, node))
+}
+
+// fingerprintFor returns the node's NodeFingerprint, or nil when there is none
+// to read.
+func (r *BurnInRunReconciler) fingerprintFor(ctx context.Context, node string) *burninv1alpha1.NodeFingerprint {
 	if node == "" || r.FingerprintNamespace == "" {
-		return ""
+		return nil
 	}
 
 	var fp burninv1alpha1.NodeFingerprint
@@ -43,29 +35,52 @@ func (r *BurnInRunReconciler) vendorFor(ctx context.Context, node string) string
 		// where it happens.
 		log.FromContext(ctx).V(1).Info("no fingerprint for node; runner image will resolve without a vendor",
 			"node", node, "error", err.Error())
-		return ""
+		return nil
 	}
-	return vendorOf(&fp)
+	return &fp
 }
 
-// vendorOf reads the vendor out of a fingerprint.
-//
-// GPUs[0], because a node's accelerators are the same part in every fleet this
-// operator is built for, and a machine with two vendors of accelerator in it is
-// not a case the image-per-vendor model can express anyway — one pod gets one
-// image. Split out from vendorFor so the reading is testable without a client,
-// and so the day a mixed-accelerator node turns up there is one place to change.
-func vendorOf(fp *burninv1alpha1.NodeFingerprint) string {
-	if fp == nil || len(fp.Status.GPUs) == 0 {
-		return ""
+// expectAccelerators tells a device runner how many accelerators the node is
+// known to carry, so "the runtime shows none" or "shows fewer" is a Fail of the
+// node rather than a Skip of the test. Nothing is set when the count is not
+// known: absent is the pre-existing behaviour, and a guessed zero would be a
+// claim the operator cannot back.
+func (r *BurnInRunReconciler) expectAccelerators(ctx context.Context, node string, pod *corev1.Pod) {
+	n := expectedAcceleratorsOf(r.fingerprintFor(ctx, node))
+	if n <= 0 || pod == nil || len(pod.Spec.Containers) == 0 {
+		return
 	}
-	// "unknown" is what the fingerprint records when it saw a device it could
-	// not attribute. Normalised to empty here because a BurnInTest cannot
-	// declare an image for it — the CRD's vendor enum rejects "unknown" — so
-	// carrying it forward would produce a lookup that can never hit, and an
-	// error message blaming a vendor nobody wrote.
-	if v := fp.Status.GPUs[0].Vendor; v != "unknown" {
-		return v
+	c := &pod.Spec.Containers[0]
+	c.Env = append(c.Env, corev1.EnvVar{Name: contract.EnvExpectedAccelerators, Value: strconv.Itoa(n)})
+}
+
+// expectedAcceleratorsOf is how many accelerators the fingerprint says the node
+// carries, or 0 for "not known". A node whose accelerators come from more than
+// one vendor yields 0: the runner counts only its own vendor's devices and the
+// operator does not interpret vendors (see TestTheReconcilerHasNoVendorBranch),
+// so a total could fail a node for hardware the runner was never meant to see.
+func expectedAcceleratorsOf(fp *burninv1alpha1.NodeFingerprint) int {
+	if fp == nil {
+		return 0
 	}
-	return ""
+	vendors := map[string]bool{}
+	for _, gpu := range fp.Status.GPUs {
+		vendors[gpu.Vendor] = true
+	}
+	if len(vendors) != 1 {
+		return 0
+	}
+	return len(fp.Status.GPUs)
+}
+
+func vendorsOf(fp *burninv1alpha1.NodeFingerprint) []string {
+	var vendors []string
+	if fp != nil {
+		for _, gpu := range fp.Status.GPUs {
+			if gpu.Vendor != "" && gpu.Vendor != "unknown" {
+				vendors = append(vendors, gpu.Vendor)
+			}
+		}
+	}
+	return vendors
 }

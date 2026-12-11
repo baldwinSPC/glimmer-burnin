@@ -971,7 +971,8 @@ int main() {
 
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return fail(plan.message);
   if (plan.outcome == devices::Plan::Skip) return skip(plan.message);
   if (plan.outcome == devices::Plan::Error) return errored(plan.message);
   const int planCount = plan.count;

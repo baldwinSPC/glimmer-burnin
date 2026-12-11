@@ -1608,7 +1608,8 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (countErr == cudaErrorNoDevice) visible = 0;
 
   const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return fail(k, plan.message);
   if (plan.outcome == devices::Plan::Skip) return skip(k, plan.message);
   if (plan.outcome == devices::Plan::Error) return errored(k, plan.message);
   const int planCount = plan.count;

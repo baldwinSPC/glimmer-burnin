@@ -556,7 +556,15 @@ int main() {
 			// — never the mere absence of BURNIN_ROLE/BURNIN_NRANKS. See
 			// DecideNodeScope's own doc comment.
 			int devCount = 0;
-			if (hipGetDeviceCount(&devCount) != hipSuccess) devCount = 0;
+			// A failed COUNT is not zero devices: reading it as zero turned a
+			// broken runtime into "this test does not apply". Only the
+			// runtime's own "no device" answer is zero.
+			const hipError_t countErr = hipGetDeviceCount(&devCount);
+			if (countErr == hipErrorNoDevice) devCount = 0;
+			else if (countErr != hipSuccess) {
+				return errored(std::string("hipGetDeviceCount: ") + hipGetErrorString(countErr) +
+				               "; a failed device count is not zero devices — hardware unjudged");
+			}
 			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devCount);
 			if (decision.Skip) return skip(decision.Reason);
 

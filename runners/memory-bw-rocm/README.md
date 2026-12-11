@@ -14,14 +14,6 @@ spec:
   kind: memory-bw
   scope: Node
   durationSeconds: 60          # the triad's sustained window
-  runner:
-    imagesByVendor:
-      - vendor: nvidia
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.6.0
-      # No default is registered for the AMD image yet: publication is
-      # hardware-gated and it has not run on silicon.
-      - vendor: amd
-        image: <registry>/glimmer-burnin-memory-bw-rocm:<version>
   resources:
     limits:
       amd.com/gpu: 1
@@ -172,12 +164,7 @@ iteration, the fold, or the artifact against.
 
 ## Status — read before pinning
 
-- **NOT VERIFIED ON HARDWARE.** The bandwidth arithmetic, aggregation and
-  corruption checks are unit-tested without a GPU (`bw_stats_test.cc`); the HIP
-  path is compile-verified only. Tracked in issue #320.
-- **No published image, no registered default.**
-- **linux/amd64 only** (issue #319).
-- Covers gfx1151, gfx1100 and gfx942 — unlike compute-smoke-rocm this runner has
-  no matrix-instruction dependency, so one image genuinely serves CDNA too.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
 - **Runtime prerequisites**: `/dev/kfd` and `/dev/dri` from the device plugin
   (`amd.com/gpu: 1`). Runs as uid 65532.

@@ -14,13 +14,6 @@ spec:
   kind: clockprobe
   scope: Node
   durationSeconds: 60
-  runner:
-    imagesByVendor:
-      # No default is registered for this image yet: publication is
-      # hardware-gated and it has not run on silicon. Pin it explicitly once
-      # it is published.
-      - vendor: amd
-        image: <registry>/glimmer-burnin-clockprobe-rocm:<version>
   resources:
     limits:
       amd.com/gpu: 1
@@ -111,19 +104,8 @@ correlation against.
 
 ## Status — read before pinning
 
-- **NOT VERIFIED ON HARDWARE.** No Strix Halo unit was available when this was
-  written. The sysfs parsing and the judgement truth table are unit-tested
-  (`sysfs_clocks_test.cc`, run by CI without hardware); the HIP load path is
-  compile-verified only. The floor defaults are conservative choices, not
-  measured numbers — a fleet declares its own thresholds, and nothing here
-  should be tightened until the hardware pass produces measurements.
-- **No published image, no registered default.** Publication is hardware-gated
-  by this repository's policy, and `pkg/runnerimages` lists nothing before it
-  is published.
-- **linux/amd64 only** — the ROCm toolchain ships for amd64 alone, and so does
-  every AMD accelerator host. The CI matrix excludes this runner's arm64 leg;
-  `publish-runner.yml` still asserts two platforms and must learn this
-  exception before a publish is attempted.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
 - **Runtime prerequisites**: `/dev/kfd` and `/dev/dri` from the device plugin
   (`amd.com/gpu: 1`). The image runs as uid 65532, which cannot open a
   group-restricted `/dev/kfd` — measured on a Strix Halo as `0660 root:render`,

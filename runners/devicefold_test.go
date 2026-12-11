@@ -131,6 +131,43 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 	}
 }
 
+// TestEveryConvertedRunnerFailsWhenAnExpectedAcceleratorIsMissing keeps "no
+// accelerator visible" from being a Skip on a node the operator knows carries
+// accelerators. The decision is in planIteration; the part a runner can get
+// wrong is not passing it the expectation, or not turning its Fail outcome into
+// exit 1 (an unhandled outcome would fall through to "iterate").
+func TestEveryConvertedRunnerFailsWhenAnExpectedAcceleratorIsMissing(t *testing.T) {
+	header, err := os.ReadFile(deviceFoldHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `kExpectedEnv = "` + contract.EnvExpectedAccelerators + `"`; !strings.Contains(string(header), want) {
+		t.Errorf("device_fold.h does not read %s (want %s): the operator would set a variable no runner reads",
+			contract.EnvExpectedAccelerators, want)
+	}
+	if !strings.Contains(string(header), `kExpectedHardwareAbsent = "ExpectedHardwareAbsent"`) {
+		t.Errorf("device_fold.h no longer names its Fail ExpectedHardwareAbsent, the word the operator uses for the same fault on the fabric kinds")
+	}
+
+	checked := 0
+	for _, d := range runnerDirs(t) {
+		if !sourceMentions(t, d, `#include "device_fold.h"`) {
+			continue
+		}
+		checked++
+		if !sourceMentions(t, d, "devices::parseExpected(std::getenv(devices::kExpectedEnv))") {
+			t.Errorf("%s plans its iteration without the operator's %s, so a node that lost its accelerators is a Skip there",
+				d, contract.EnvExpectedAccelerators)
+		}
+		if !sourceMentions(t, d, "devices::Plan::Fail") {
+			t.Errorf("%s never handles devices::Plan::Fail, so an expected-but-missing accelerator would fall through to iteration", d)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("found no runner that includes device_fold.h, which cannot be right")
+	}
+}
+
 // sourceMentions reports whether any SOURCE file (never a README) in a runner
 // directory contains needle.
 func sourceMentions(t *testing.T, dir, needle string) bool {

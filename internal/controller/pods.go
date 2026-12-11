@@ -430,34 +430,6 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 	return volumes, initContainers, mounts
 }
 
-// runnerImage resolves the container image for a test on a node of a given
-// accelerator vendor.
-//
-// Three sources, most specific first:
-//
-//	spec.runner.image                 an explicit pin, which means every node
-//	spec.runner.imagesByVendor[v]     this vendor's image
-//	runnerimages.Default(kind)        the kind's built-in
-//
-// The vendor is a LOOKUP KEY and nothing else. There is no branch on its value
-// here or anywhere else in this package — adding support for an accelerator is
-// a new map entry in a BurnInTest, not a new case in the reconciler, and
-// TestTheReconcilerHasNoVendorBranch asserts that stays true.
-//
-// vendor may be empty, which is the ordinary single-vendor case and every case
-// before this field existed: byVendor is simply skipped and the default answers.
-func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, error) {
-	// THE LADDER LIVES IN pkg/runnerimages, not here, and that is the point.
-	//
-	// The bare-metal dispatcher runs the same runner images on hosts that are not
-	// cluster members. When it kept its own copy of this resolution it went on
-	// answering with the kind's default while the operator correctly answered
-	// with the vendor's — the same TestKind resolving to a DIFFERENT image on the
-	// same hardware, which is precisely the drift pkg/runnerimages exists to
-	// prevent and which its own package comment already records once.
-	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
-}
-
 // podForTest builds the pod that executes one attempt of one test on one node.
 //
 // rv is nil for a Node-scope execution and names this pod's place in the
@@ -473,14 +445,11 @@ func podForTest(
 	// test's definition — they are which CELL of it this pod is.
 	axes map[string]string,
 	node string,
-	// vendor is the accelerator vendor of `node`, from its NodeFingerprint. It
-	// selects an image from spec.runner.imagesByVendor and is used for NOTHING
-	// else — no behaviour in this function branches on it.
-	vendor string,
+	vendors []string,
 	target burninv1alpha1.TargetSelector,
 	rv *rendezvous,
 ) (*corev1.Pod, error) {
-	image, err := runnerImage(spec, vendor)
+	selection, err := runnerimages.ResolveTest(spec, vendors)
 	if err != nil {
 		return nil, err
 	}
@@ -494,8 +463,8 @@ func podForTest(
 
 	container := corev1.Container{
 		Name:      "runner",
-		Image:     image,
-		Resources: spec.Resources,
+		Image:     selection.Image,
+		Resources: selection.Resources,
 		// Runners that honour a duration read it from the environment; ones
 		// that do not are still bounded by the pod's activeDeadlineSeconds.
 		Env: []corev1.EnvVar{{
@@ -519,7 +488,7 @@ func podForTest(
 	// way variantEnv copies an axis — because which resource name is the
 	// accelerator is vendor knowledge, and that lives in the runner image.
 	// See docs/dev/multi-device.md.
-	if limits := resourceLimitsEnv(spec.Resources); limits != "" {
+	if limits := resourceLimitsEnv(selection.Resources); limits != "" {
 		container.Env = append(container.Env, corev1.EnvVar{
 			Name:  "BURNIN_RESOURCE_LIMITS",
 			Value: limits,

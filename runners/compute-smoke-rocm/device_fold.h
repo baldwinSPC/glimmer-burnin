@@ -141,7 +141,7 @@ struct VendorResources {
 
 // The allow-sets, one per vendor image, in ONE place. A runner passes the one
 // for the vendor it is built for. Every exact name and every prefix here must
-// also be in pkg/localrun's vendorResources / vendorResourcePrefixes tables
+// also be in pkg/runnerimages' resourceNames / resourcePrefixes tables
 // (the bare-metal CLI reads the same profile), and runners/devicefold_test.go
 // refuses drift between the two.
 inline VendorResources nvidiaResources() { return {"nvidia.com/", {"nvidia.com/gpu"}, {"nvidia.com/mig-"}}; }
@@ -206,6 +206,48 @@ inline Budget parseBudget(const char *csv, const VendorResources &vendor) {
   return {Budget::Established, total, ""};
 }
 
+// ── Expected accelerators ──────────────────────────────────────────────────
+
+// Expectation is what the operator knows about the NODE, from its fingerprint:
+// how many accelerators it carries. It is not the pod's allocation (that is the
+// Budget) and not what the runtime shows (that is `visible`). A runner that
+// sees fewer than the node is known to carry has found a fault, not a test that
+// does not apply — a driver injection that broke, a card that left the bus, a
+// device node that cannot be opened — and Skip would excuse it: Skip is
+// terminal, never retried, and a run of skips still passes.
+//
+// Absent means the operator did not know, and the runner behaves as it always
+// did. Zero is the same as absent: the operator only sets this when it is
+// positive, and a node with no accelerators has nothing to be missing.
+struct Expectation {
+  enum State {
+    Absent,       // variable unset: unknown, so nothing is expected
+    Established,  // a whole number
+    Malformed,    // set, but not a whole number: say so rather than guess
+  };
+  State state;
+  long count;
+  std::string detail;
+};
+
+constexpr const char *kExpectedEnv = "BURNIN_EXPECTED_ACCELERATORS";
+
+// kExpectedHardwareAbsent prefixes the message of a Fail that says "the node
+// carries hardware the runner cannot see". The operator uses the same word for
+// the fabric kinds (an HCA the fingerprint records and the runner cannot find),
+// so one search finds every such verdict.
+constexpr const char *kExpectedHardwareAbsent = "ExpectedHardwareAbsent";
+
+inline Expectation parseExpected(const char *raw) {
+  if (raw == nullptr) return {Expectation::Absent, 0, ""};
+  long n = 0;
+  if (!detail::parseWhole(raw, &n)) {
+    return {Expectation::Malformed, 0, *raw == '\0' ? "(set but empty)" : std::string(raw)};
+  }
+  if (n == 0) return {Expectation::Absent, 0, ""};
+  return {Expectation::Established, n, ""};
+}
+
 // ── Iteration plan ─────────────────────────────────────────────────────────
 
 // Plan is whether the runner may iterate, and over how many devices.
@@ -214,6 +256,7 @@ struct Plan {
     Iterate,  // over `count` devices, indices 0..count-1
     Skip,     // nothing to measure: no device visible (exit 2, with the marker)
     Error,    // the allocation cannot be established (exit 3)
+    Fail,     // the node is known to carry accelerators the runtime cannot show (exit 1)
   };
   Outcome outcome;
   int count;
@@ -225,8 +268,8 @@ struct Plan {
 // otherwise certify hardware it did not measure or measure hardware it did not
 // own:
 //
-//   - visible == 0: Skip. A node with no accelerator has nothing to test; the
-//     runner prints its own marker.
+//   - Zero visible devices: skip only when the allocation is absent or zero.
+//     An allocated device that the runtime cannot see is a setup error.
 //   - Absent budget: iterate every visible device. Safe where the variable is
 //     absent — bare metal, where `--gpus all` is the allocation.
 //   - budget == visible: iterate them all. The intended configuration.
@@ -240,8 +283,41 @@ struct Plan {
 //   - budget == 0 with devices visible: ERROR — the pod asked for no
 //     accelerator and can see some. That is the leak, named.
 //   - Unrecognised / Malformed: ERROR, naming the resource.
-inline Plan planIteration(int visible, const Budget &b) {
-  if (visible <= 0) return {Plan::Skip, 0, "no accelerator visible to this container"};
+//
+// And one fact the pod cannot know about itself, which the operator passes as
+// an Expectation: how many accelerators the NODE carries. It is checked first
+// among the visible-count rules, against the smaller of that and the pod's own
+// allocation, because a pod handed one card of eight is not short seven:
+//
+//   - fewer visible than expected: FAIL (ExpectedHardwareAbsent), including
+//     zero. The node is known to carry the hardware, so "none visible" is a
+//     fault on the node and not a test that does not apply.
+//   - a Malformed expectation: ERROR. The operator wrote it, so garbage here
+//     is a defect, and guessing would either excuse a fault or invent one.
+inline Plan planIteration(int visible, const Budget &b, const Expectation &e = {Expectation::Absent, 0, ""}) {
+  if (visible < 0) return {Plan::Error, 0, "invalid negative visible device count"};
+  if (e.state == Expectation::Malformed) {
+    return {Plan::Error, 0,
+            std::string(kExpectedEnv) + "=" + e.detail + " is not a whole number; what the node carries cannot be established"};
+  }
+  if (e.state == Expectation::Established) {
+    long required = 0;
+    if (b.state == Budget::Absent) required = e.count;
+    if (b.state == Budget::Established) required = std::min(e.count, b.count);
+    if (required > static_cast<long>(visible)) {
+      char buf[384];
+      std::snprintf(buf, sizeof(buf),
+                    "%s: the node is known to carry %ld accelerator(s) (%s) and this pod should reach %ld, "
+                    "but the runtime shows %d; devicesMissing=%ld — a device the node carries and the "
+                    "container cannot see is a fault (driver injection, a card off the bus, an unopenable "
+                    "device node), not a test that does not apply",
+                    kExpectedHardwareAbsent, e.count, kExpectedEnv, required, visible, required - visible);
+      return {Plan::Fail, 0, buf};
+    }
+  }
+  if (visible == 0 && (b.state == Budget::Absent || (b.state == Budget::Established && b.count == 0))) {
+    return {Plan::Skip, 0, "no accelerator visible to this container"};
+  }
   switch (b.state) {
     case Budget::Absent:
       return {Plan::Iterate, visible, ""};

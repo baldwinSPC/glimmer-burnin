@@ -495,7 +495,7 @@ func TestConformance_ImageResolutionAgreesWithTheOperator(t *testing.T) {
 		{name: "an unlisted vendor the default can serve", vendor: "nvidia", spec: api.BurnInTestSpec{
 			Kind: api.KindMemoryBW, Runner: &api.RunnerSpec{ImagesByVendor: []api.VendorImage{rocm}}}},
 		{name: "an unlisted vendor the default cannot serve", vendor: "amd", spec: api.BurnInTestSpec{
-			Kind: api.KindMemoryBW, Runner: &api.RunnerSpec{ImagesByVendor: []api.VendorImage{
+			Kind: api.KindNCCL, Runner: &api.RunnerSpec{ImagesByVendor: []api.VendorImage{
 				{Vendor: "intel", Image: "example.invalid/xe:v1"}}}}},
 		{name: "no map at all on an amd node", vendor: "amd", spec: api.BurnInTestSpec{
 			Kind: api.KindMemoryBW}},
@@ -508,7 +508,7 @@ func TestConformance_ImageResolutionAgreesWithTheOperator(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The operator's answer, through the same function podForTest calls.
-			wantImg, wantErr := runnerimages.Resolve(tc.spec.Kind, tc.spec.Runner, tc.vendor)
+			want, wantErr := runnerimages.ResolveTest(&tc.spec, []string{tc.vendor})
 
 			// This dispatcher's answer, through Translate — the real path, not a
 			// helper, so a Translate that stopped consulting the vendor would be
@@ -525,9 +525,9 @@ func TestConformance_ImageResolutionAgreesWithTheOperator(t *testing.T) {
 			if wantErr != nil {
 				return
 			}
-			if got.Image != wantImg {
+			if got.Image != want.Image {
 				t.Errorf("bare-metal resolved %q, operator resolved %q — the same TestKind on the "+
-					"same hardware is running two different images", got.Image, wantImg)
+					"same hardware is running two different images", got.Image, want.Image)
 			}
 		})
 	}

@@ -312,6 +312,7 @@ func run(cfg config, w io.Writer) (code int) {
 	// The verdict is computed before anything is written, but written last: the
 	// metrics are the evidence for it and must survive a truncated log.
 	code, verdict := decide(out)
+	code, verdict = applyExpectedAccelerators(out, code, verdict)
 	out.set("node_ready", strconv.FormatBool(code == exitPass))
 
 	st.reached(stageDone)
@@ -443,6 +444,37 @@ func decide(out *emitter) (int, string) {
 		return exitFail, "HOST_HEALTH_FAULT: " + strings.Join(faults, " ")
 	}
 	return exitPass, "HOST_HEALTH_OK"
+}
+
+// applyExpectedAccelerators fails a node that is known to carry accelerators
+// (BURNIN_EXPECTED_ACCELERATORS, from its fingerprint) when fewer answered. This
+// runner never skips, so a node whose GPUs left the bus used to pass on the
+// counters of the ones that remained, or on none of them. A Fail outranks an
+// Error: a missing device is a fact about the node, and "we could not read a
+// counter" is not. Unset means unknown and changes nothing.
+func applyExpectedAccelerators(out *emitter, code int, verdict string) (int, string) {
+	visible := 0
+	for _, k := range []string{"devices_visible", "amd_gpus"} {
+		if raw, ok := out.get(k); ok {
+			if n, err := strconv.Atoi(raw); err == nil && n > visible {
+				visible = n
+			}
+		}
+	}
+	msg, err := acceleratorShortfallFromEnv(visible, "nvidia.com/gpu", "amd.com/gpu")
+	if err != nil {
+		if code == exitFail {
+			return code, verdict
+		}
+		return exitError, "HOST_HEALTH_ERROR: " + err.Error()
+	}
+	if msg == "" {
+		return code, verdict
+	}
+	if code == exitFail {
+		return exitFail, verdict + " " + msg
+	}
+	return exitFail, "HOST_HEALTH_FAULT: " + msg
 }
 
 // ---------------------------------------------------------------------------
