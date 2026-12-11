@@ -46,6 +46,7 @@ profile when you want both.
 | Metric | Meaning |
 |---|---|
 | `acceleratorCount` | how many accelerators the PCI bus reports — **always emitted, including zero** |
+| `hcaCount` | RDMA adapters on the PCI bus (class `0x0207`, or `0x0200` from Mellanox/NVIDIA), counted whether or not a driver bound — **always emitted, including zero** |
 | `pciAddresses` | slots, in slot order — what an engineer walking to the rack needs |
 | `pciVendorIds`, `pciDeviceIds` | as the devices report them |
 | `acceleratorVendors` | distinct vendors, resolved where a name is known |

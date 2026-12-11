@@ -144,6 +144,20 @@ var acceleratorClasses = []string{"0x0302", "0x1200"}
 // device exposes a DRM RENDER NODE. See hasRenderNode.
 const displayClass = "0x0300"
 
+// otherDisplayClass is 0x0380, "other display controller". Some parts present
+// there instead of as 0x0300 or 0x0302, and a prefix list that stops at the two
+// documented classes undercounts them. It takes exactly the VGA path: it counts
+// with a render node, is unmeasurable from a known accelerator vendor without
+// one, and is ignored otherwise.
+const otherDisplayClass = "0x0380"
+
+// isDisplay reports whether a PCI class is a display controller this scan has
+// to classify further.
+func isDisplay(class string) bool {
+	c := strings.ToLower(class)
+	return strings.HasPrefix(c, displayClass) || strings.HasPrefix(c, otherDisplayClass)
+}
+
 // hasRenderNode reports whether a PCI device exposes a DRM render node.
 //
 // This is the question "can this thing COMPUTE?", asked of the kernel rather
@@ -369,10 +383,10 @@ func accelerators(sysfsRoot string) []Accelerator {
 		switch {
 		case isAccelerator(class):
 			// An unambiguous accelerator class. No further question.
-		case strings.HasPrefix(strings.ToLower(class), displayClass) && hasRenderNode(dir):
+		case isDisplay(class) && hasRenderNode(dir):
 			// Display class WITH a render node: it computes, so it counts —
 			// the GB10 case (#380).
-		case strings.HasPrefix(strings.ToLower(class), displayClass) && knownAcceleratorVendor(vendorID):
+		case isDisplay(class) && knownAcceleratorVendor(vendorID):
 			// Display class, no render node, from a vendor that makes
 			// accelerators. Unclassifiable from sysfs alone — could be a
 			// display adapter, could be an accelerator whose driver never

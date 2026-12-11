@@ -150,3 +150,16 @@ func TestTheScanIsOrderedBySlotSoTwoReadsMatch(t *testing.T) {
 		}
 	}
 }
+
+// 0x0380 must classify identically in both implementations, not just in this one.
+func TestTheProbeAgreesWithHostinfoOnOtherDisplayClass(t *testing.T) {
+	root := t.TempDir()
+	writeDev(t, root, "0000:41:00.0", map[string]string{"class": "0x038000", "vendor": "0x1002", "device": "0x74a1"}, []string{"card1", "renderD129"}, "amdgpu")
+	writeDev(t, root, "0000:42:00.0", map[string]string{"class": "0x038000", "vendor": "0x10de", "device": "0x2bb1"}, []string{"card2"}, "")
+
+	mine := scanPCI(root)
+	theirs := hostinfo.Probe(hostinfo.Options{SysfsRoot: root}).Accelerators
+	if len(mine) != 1 || len(theirs) != 1 || mine[0].PCIAddress != theirs[0].PCIAddress {
+		t.Errorf("probe = %+v, hostinfo = %+v; want the same single 0x0380 accelerator", mine, theirs)
+	}
+}

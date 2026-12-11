@@ -53,6 +53,20 @@ var acceleratorClasses = []string{"0x0302", "0x1200"}
 // device exposes a DRM RENDER NODE. See hasRenderNode.
 const displayClass = "0x0300"
 
+// otherDisplayClass is 0x0380, "other display controller". Some parts present
+// there instead of as 0x0300 or 0x0302, and a prefix list that stops at the two
+// documented classes undercounts them. It takes exactly the VGA path: it counts
+// with a render node, is unmeasurable from a known accelerator vendor without
+// one, and is ignored otherwise.
+const otherDisplayClass = "0x0380"
+
+// isDisplay reports whether a PCI class is a display controller this scan has
+// to classify further.
+func isDisplay(class string) bool {
+	c := strings.ToLower(class)
+	return strings.HasPrefix(c, displayClass) || strings.HasPrefix(c, otherDisplayClass)
+}
+
 // pciVendors resolves the IDs this project has names for — held to
 // pkg/contract.AcceleratorVendors and to pkg/hostinfo's own copy by
 // pci_vendors_test.go (a _test.go file, since this package's non-test
@@ -145,7 +159,7 @@ func scan(sysfsRoot string) scanResult {
 		vendorID := readTrimmed(filepath.Join(dir, "vendor"))
 
 		accel := isAccelerator(class)
-		display := strings.HasPrefix(strings.ToLower(class), displayClass)
+		display := isDisplay(class)
 		render := display && hasRenderNode(dir)
 
 		switch {
@@ -235,4 +249,45 @@ func readTrimmed(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// hcaClasses are the PCI classes an RDMA adapter presents as.
+//
+// 0x0207 is the InfiniBand controller class and is unambiguous. A ConnectX in
+// Ethernet (RoCE) mode presents as 0x0200 instead, and 0x0200 is every NIC on
+// the bus, so it only counts for a vendor whose 0x0200 devices are HCAs —
+// today Mellanox/NVIDIA. A vendor whose plain NICs also do RDMA is left out
+// rather than guessed at: an undercount is a gate that fails closed, an
+// overcount certifies a fabric that is not there.
+const infinibandClass = "0x0207"
+
+const ethernetClass = "0x0200"
+
+var ethernetHCAVendors = map[string]bool{"0x15b3": true}
+
+// scanHCAs lists the RDMA adapters under a sysfs root, found by class and
+// vendor and never by whether a driver bound, so a card the driver dropped is
+// still on the list.
+func scanHCAs(sysfsRoot string) []device {
+	base := filepath.Join(sysfsRoot, "bus", "pci", "devices")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	var out []device
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		class := strings.ToLower(readTrimmed(filepath.Join(dir, "class")))
+		vendorID := strings.ToLower(readTrimmed(filepath.Join(dir, "vendor")))
+		if !strings.HasPrefix(class, infinibandClass) &&
+			!(strings.HasPrefix(class, ethernetClass) && ethernetHCAVendors[vendorID]) {
+			continue
+		}
+		out = append(out, device{
+			PCIAddress: e.Name(), VendorID: vendorID, Class: class,
+			DeviceID: readTrimmed(filepath.Join(dir, "device")), Driver: driverOf(dir),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PCIAddress < out[j].PCIAddress })
+	return out
 }

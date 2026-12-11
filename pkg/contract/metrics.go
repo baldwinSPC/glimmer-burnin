@@ -1554,6 +1554,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"hcaCount": {
+		Name: "hcaCount", Unit: UnitNone,
+		Description:  "number of RDMA host channel adapters on the PCI bus, by class: InfiniBand controllers (0x0207) from any vendor, plus Ethernet-class (0x0200) devices from a vendor whose adapters present that way in Ethernet mode (Mellanox/NVIDIA 0x15b3). Counted from PCI, so an adapter whose driver never bound is still counted",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"nvmeCount": {
 		Name: "nvmeCount", Unit: UnitNone,
 		Description:  "number of NVMe controllers in the host's sysfs",
