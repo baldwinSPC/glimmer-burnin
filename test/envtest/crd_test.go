@@ -191,6 +191,94 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 		},
 		want: "Duplicate value",
 	}, {
+		name: "runner capability SYS_ADMIN",
+		// #302: SYSLOG is the only capability a runner may add, decided rather
+		// than pending. Any other value is a grant nobody reviewed, refused at
+		// apply time rather than reaching a pod's securityContext.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "cap-sys-admin", map[string]any{
+				"runner": map[string]any{
+					"image": "example.invalid/x:v1", "runAsUser": int64(0),
+					"capabilities": []any{"SYS_ADMIN"},
+				},
+			})
+		},
+		want: "capabilities",
+	}, {
+		name: "runner capability NET_ADMIN",
+		// #302: SYSLOG is the only capability a runner may add, decided rather
+		// than pending. Any other value is a grant nobody reviewed, refused at
+		// apply time rather than reaching a pod's securityContext.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "cap-net-admin", map[string]any{
+				"runner": map[string]any{
+					"image": "example.invalid/x:v1", "runAsUser": int64(0),
+					"capabilities": []any{"NET_ADMIN"},
+				},
+			})
+		},
+		want: "capabilities",
+	}, {
+		name: "runner capability ALL",
+		// #302: SYSLOG is the only capability a runner may add, decided rather
+		// than pending. Any other value is a grant nobody reviewed, refused at
+		// apply time rather than reaching a pod's securityContext.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "cap-all", map[string]any{
+				"runner": map[string]any{
+					"image": "example.invalid/x:v1", "runAsUser": int64(0),
+					"capabilities": []any{"ALL"},
+				},
+			})
+		},
+		want: "capabilities",
+	}, {
+		name: "runner capability CAP_SYSLOG",
+		// #302: SYSLOG is the only capability a runner may add, decided rather
+		// than pending. Any other value is a grant nobody reviewed, refused at
+		// apply time rather than reaching a pod's securityContext.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "cap-cap-syslog", map[string]any{
+				"runner": map[string]any{
+					"image": "example.invalid/x:v1", "runAsUser": int64(0),
+					"capabilities": []any{"CAP_SYSLOG"},
+				},
+			})
+		},
+		want: "capabilities",
+	}, {
+		name: "runner capabilities SYSLOG plus another",
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "cap-two", map[string]any{
+				"runner": map[string]any{
+					"image": "example.invalid/x:v1", "runAsUser": int64(0),
+					"capabilities": []any{"SYSLOG", "SYS_ADMIN"},
+				},
+			})
+		},
+		want: "capabilities",
+	}, {
+		name: "runner capability on an inline profile test",
+		// The enum lives on the type, so an inline test must be held to it too.
+		obj: func() *unstructured.Unstructured {
+			return &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "burnin.glimmer.ai/v1alpha1",
+				"kind":       "BurnInProfile",
+				"metadata":   map[string]any{"name": "inline-cap", "namespace": ns},
+				"spec": map[string]any{"tests": []any{map[string]any{
+					"testRef": "hh",
+					"inline": map[string]any{
+						"kind": "host-health",
+						"runner": map[string]any{
+							"image": "example.invalid/x:v1", "runAsUser": int64(0),
+							"capabilities": []any{"SYS_ADMIN"},
+						},
+					},
+				}}},
+			}}
+		},
+		want: "capabilities",
+	}, {
 		name: "unknown comparison",
 		// verdict.Evaluate switches on this. An unknown comparison would reach
 		// its default arm and decide a node's fate there.
@@ -261,6 +349,27 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 				t.Errorf("rejected, but not for the expected reason (%q not in %q)", tc.want, err.Error())
 			}
 		})
+	}
+}
+
+// TestApiserverAdmitsTheSyslogCapability is the other half of the #302
+// rejection cases: SYSLOG, the one capability a runner may add, is admitted
+// and survives the round trip rather than being pruned — a schema that
+// refused everything, or silently dropped the field, would pass the
+// rejection cases just as well.
+func TestApiserverAdmitsTheSyslogCapability(t *testing.T) {
+	ns := newNamespace(t)
+	zero := int64(0)
+	create(t, customTest(ns, "syslog", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.RunAsUser = &zero
+		bt.Spec.Runner.Capabilities = []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}
+	}))
+	var got burninv1alpha1.BurnInTest
+	if err := admin.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "syslog"}, &got); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if c := got.Spec.Runner.Capabilities; len(c) != 1 || c[0] != burninv1alpha1.CapabilitySYSLOG {
+		t.Errorf("capabilities after the round trip = %v, want [SYSLOG]", c)
 	}
 }
 
