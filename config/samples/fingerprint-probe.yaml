@@ -36,3 +36,17 @@ spec:
     - metric: acceleratorCount
       comparison: GreaterThanOrEqual
       value: "1"
+    # Platform conformance. Every value below is a PLACEHOLDER for the platform
+    # you are accepting; the runner holds none. Unreadable reads n/a and a
+    # Required gate fails closed, so uncomment only what your node exposes
+    # (smbios needs the runner to read /sys/firmware/dmi/tables/DMI, mode 0400).
+    #
+    # - {metric: cpuOnlineCount, comparison: GreaterThanOrEqual, value: "128"}
+    # - {metric: cpuSocketCount, comparison: Equal, value: "2"}
+    # - {metric: smtActive, comparison: Equal, value: "1"}
+    # - {metric: cpuGovernorsDistinct, comparison: Equal, value: "1"}
+    # - {metric: cpuMicrocodeMin, comparison: GreaterThanOrEqual, value: "168825160"}  # decimal of the hex revision
+    # - {metric: kernelTaintFaultBits, comparison: Equal, value: "0"}
+    # - {metric: acceleratorsNumaUnbound, comparison: Equal, value: "0"}
+    # - {metric: dimmCount, comparison: GreaterThanOrEqual, value: "24"}
+    # - {metric: dimmsBelowRatedSpeed, comparison: Equal, value: "0"}
