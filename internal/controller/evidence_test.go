@@ -79,7 +79,7 @@ func TestEvidence_OnePassOneSkipPasses(t *testing.T) {
 	)
 	run := driveRun(t, h, func(test, _ string) (int, string) {
 		if test == "fp8" {
-			return 2, "FP8_GEMM_SKIP: not supported\n"
+			return 2, "WMMA_GEMM_SKIP: not supported\n"
 		}
 		return 0, fp4Stdout
 	})
@@ -180,7 +180,7 @@ func TestEvidence_MinimumEvidenceRaisesTheFloor(t *testing.T) {
 		wantPass bool
 	}{
 		{"two passes clear two", func() (int, string) { return 0, fp4Stdout }, true},
-		{"one pass does not clear two", func() (int, string) { return 2, "FP8_GEMM_SKIP\n" }, false},
+		{"one pass does not clear two", func() (int, string) { return 2, "WMMA_GEMM_SKIP\n" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			two := int32(2)

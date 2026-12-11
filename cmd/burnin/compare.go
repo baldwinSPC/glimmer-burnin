@@ -200,8 +200,7 @@ func runCompare(args []string) error {
 		if err != nil {
 			return exitWith(exitError, err)
 		}
-		emit(compare.Drift(series, o), asJSON)
-		return nil
+		return emit(compare.Drift(series, o), asJSON)
 	}
 
 	cur, err := loadSide(dirs)
@@ -229,7 +228,9 @@ func runCompare(args []string) error {
 		results = compare.Symmetry(cur, peer, o)
 	}
 
-	emit(results, asJSON)
+	if err := emit(results, asJSON); err != nil {
+		return err
+	}
 	for _, r := range results {
 		if r.Enforced {
 			return exitWith(exitFail, fmt.Errorf("an enforceable metric regressed: %s", r.Key))
@@ -238,13 +239,16 @@ func runCompare(args []string) error {
 	return nil
 }
 
-func emit(results []compare.Result, asJSON bool) {
+func emit(results []compare.Result, asJSON bool) error {
 	if asJSON {
 		b, _ := json.MarshalIndent(results, "", "  ")
 		fmt.Println(string(b))
-	} else {
-		printResults(results)
+		return nil
 	}
+	if err := printResults(results); err != nil {
+		return fmt.Errorf("writing the comparison table: %w", err)
+	}
+	return nil
 }
 
 // driftSeries is everything one --drift invocation tests, so that it is one
@@ -277,7 +281,7 @@ func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 	return out, nil
 }
 
-func printResults(rs []compare.Result) {
+func printResults(rs []compare.Result) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(w, "METRIC\tOUTCOME\tCURRENT\tREFERENCE\tCHANGE\tDETAIL")
 	num := func(p *float64) string {
@@ -314,7 +318,7 @@ func printResults(rs []compare.Result) {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, r.Outcome, num(r.Current), num(r.Reference), change, detail)
 	}
-	w.Flush()
+	return w.Flush()
 }
 
 // loadSide reads every envelope in each results directory (or its envelopes/
@@ -349,10 +353,12 @@ func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
 				return err
 			}
 			var env contract.Envelope
-			dec := json.NewDecoder(strings.NewReader(string(data)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&env); err != nil {
+			// Unknown fields are ignored; a newer schema major is refused.
+			if err := json.Unmarshal(data, &env); err != nil {
 				return fmt.Errorf("%s is not an envelope: %w", p, err)
+			}
+			if err := env.CheckReadable(); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
 			}
 			envs = append(envs, &env)
 			return nil

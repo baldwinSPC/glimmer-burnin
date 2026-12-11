@@ -132,7 +132,9 @@ is last-occurrence-wins, so a truncated log still parses into a complete snapsho
 of the burn so far.
 
 **Fail (exit 1)**, in order: `miscompares > 0`, then `nonfiniteCount > 0`, then
-`eccErrors > 0` — the last only when a real ECC delta could be computed. The
+`eccUncorrected > 0` — the last only when a real ECC delta could be computed.
+Corrected ECC errors never fail the runner: they are ECC doing its job, and are
+reported as `eccCorrected` for a profile to gate if it wants to. The
 first wrong or non-finite element, and a device that stops responding after it
 has completed an iteration, end the burn at once with exit 1 and a `fault:` line,
 rather than waiting for the window to close (the soak engine is shared; see
@@ -171,7 +173,9 @@ running this image produce the same canonical metrics.
 | `errors` | `miscompares` | gpu_burn's word for a wrong answer. Kept distinct from `eccErrors`: **a miscompare with no ECC event is the silent-corruption case** |
 | `sdc_detections` | `sdcDetections` | iterations in which at least one element differed; one corrupted region gives many miscompares and one detection |
 | `nonfinite_count` | `nonfiniteCount` | NaN/Inf in a result whose operands are all finite |
-| `ecc_errors` | `eccErrors` | delta over the burn window, **or the `n/a` sentinel** — see below |
+| `ecc_errors` | `eccErrors` | corrected + uncorrected delta over the burn window, **or the `n/a` sentinel** — see below |
+| `ecc_corrected` | `eccCorrected` | corrected-only delta over the burn window, or `n/a` |
+| `ecc_uncorrected` | `eccUncorrected` | uncorrected-only delta over the burn window, or `n/a`; the runner's own ECC gate |
 | `iterations` | `iterationsCompleted` | GEMM+verify iterations, including warm-up |
 | `elapsed_s` | `elapsedS` | wall time the burn body ran |
 | `tflops` | `sustainedThroughputTflops` | **not** `throughputTflops` — see below |

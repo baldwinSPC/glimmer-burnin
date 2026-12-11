@@ -36,6 +36,8 @@ func tagOf(t *testing.T, kind contract.TestKind) string {
 	if !ok {
 		t.Fatalf("%s has no default image", kind)
 	}
+	// Defaults are pinned by digest (repo:tag@sha256:...); the docs quote the tag.
+	ref, _, _ = strings.Cut(ref, "@")
 	i := strings.LastIndex(ref, ":")
 	return ref[i+1:]
 }

@@ -86,6 +86,17 @@ which means, precisely:
 - at least one character before the `_SKIP`, so a bare `SKIP` does not count;
 - a word boundary after it, so `NCCL_SKIPPED` does not count. `NCCL_SKIP:` does.
 
+- on a line the runner printed itself: a line inside a fenced artifact payload
+  never counts, even if it starts with `FOO_SKIP`. The marker may sit on any
+  such line, not only the last, because stderr is merged into the log and
+  runners log prose after printing it.
+
+For a **built-in kind** the marker must also be one that kind's runners can
+print (`pkg/runner.SkipMarkers`, kept equal to the runners' sources by
+`runners/skipregistry_test.go`); any other marker, and any marker from a kind
+with no skip at all, makes exit 2 an `Error`. A custom kind may declare any
+marker.
+
 Shipped examples: `FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`,
 `GPUDIRECT_RDMA_SKIP:`, `STRESSAPPTEST_SKIP:`, `DCGM_DIAG_SKIP:`,
 `MEMORY_BW_SKIP:`, `CLOCKPROBE_SKIP:`.
@@ -330,8 +341,8 @@ Two consequences a runner author should know:
 Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`)
 saying how the number combines when a test runs in segments. The segmented-soak
 path (`internal/controller/soak.go`) folds each window through it. The distinction that bites is lifetime versus windowed: `xidEvents` is
-differenced over the window and sums, while `eccErrors` and `remappedRows` are
-NVML aggregates since reset and take `Last` — summing those would report a node
+differenced over the window and sums, while `eccUncorrectedLifetime` and
+`remappedRows` are NVML aggregates since reset and take `Last` — summing those would report a node
 with four remapped rows as having twelve after a three-segment soak.
 
 ---

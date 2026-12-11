@@ -140,7 +140,8 @@ Three properties make this safe, and none may be relaxed:
 **The worked example is ECC on GB10.** A DGX Spark's unified LPDDR5X has on-die
 ECC only and exposes nothing to NVML, so `nvidia-smi` returns `[N/A]` for every
 ECC and row-remap field on a perfectly healthy part. `eccErrors Equal 0` used to
-fail every node in the fleet. host-health now emits `eccErrors=n/a` — it asked,
+fail every node in the fleet. host-health now emits `ecc_errors=n/a` (published
+as `eccUncorrectedLifetime`) — it asked,
 and the hardware said there is nothing to count — and the gate is reported as not
 evaluated. On an ECC-capable part nothing is relaxed: real counters are reported,
 so a non-zero count still fails, and a GPU whose ECC has been *switched off*
@@ -363,7 +364,8 @@ rather than in a per-metric switch inside the reconciler.
 It is worth knowing about while authoring, because the rule that is wrong in a
 way nothing else catches is lifetime versus windowed, and host-health has both.
 `xidEvents` and `pcieReplayErrors` are differenced over the window and `Sum`;
-`eccErrors` and `remappedRows` are NVML aggregates since reset and are `Last`.
+`eccUncorrectedLifetime` and `remappedRows` are NVML aggregates since reset and
+are `Last`. (The soak family's `eccErrors` is a per-window delta and is `Sum`.)
 Summing a lifetime total across windows multiplies it by the number of windows —
 a node with four remapped rows would read as twelve after a three-segment soak
 and be condemned for damage it does not have. A floor takes `Min`, because the

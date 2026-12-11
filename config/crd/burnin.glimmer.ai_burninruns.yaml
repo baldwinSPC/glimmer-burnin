@@ -35,6 +35,10 @@ spec:
     - jsonPath: .status.failed
       name: Failed
       type: integer
+    - description: Best-case wall-clock in seconds
+      jsonPath: .status.estimate.totalSeconds
+      name: Estimate
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -335,7 +339,6 @@ spec:
             - target
             type: object
           status:
-            description: BurnInRunStatus tracks execution and the exported verdict.
             properties:
               conditions:
                 items:
@@ -413,6 +416,53 @@ spec:
                   ran reads as a clean sweep of hardware nothing actually measured.
                 format: int32
                 type: integer
+              estimate:
+                description: Estimate is computed once when the plan is pinned.
+                properties:
+                  energyKWh:
+                    description: |-
+                      EnergyKWh is set only when the run carries the
+                      burnin.glimmer.ai/node-power-watts annotation.
+                    type: string
+                  nodeHours:
+                    description: NodeHours is every target node's time under load,
+                      across all tests.
+                    type: string
+                  tests:
+                    description: Tests is a short per-test breakdown, capped at 16
+                      entries.
+                    items:
+                      description: TestEstimate is one test's share of a RunEstimate.
+                      properties:
+                        name:
+                          type: string
+                        seconds:
+                          format: int64
+                          type: integer
+                        waves:
+                          format: int32
+                          type: integer
+                      required:
+                      - name
+                      - seconds
+                      - waves
+                      type: object
+                    maxItems: 16
+                    type: array
+                  totalSeconds:
+                    description: TotalSeconds is the best-case wall-clock of the whole
+                      run.
+                    format: int64
+                    type: integer
+                  worstCaseSeconds:
+                    description: WorstCaseSeconds spends the whole retry budget on
+                      every test.
+                    format: int64
+                    type: integer
+                required:
+                - nodeHours
+                - totalSeconds
+                type: object
               failed:
                 format: int32
                 type: integer

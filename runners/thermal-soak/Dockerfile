@@ -24,7 +24,7 @@
 # the assertion below.  The driver's own libnvidia-ml.so.1 is mounted into the
 # container by the toolkit when NVIDIA_DRIVER_CAPABILITIES includes "utility".
 
-ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04
+ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04@sha256:7d2f6a8c2071d911524f95061a0db363e24d27aa51ec831fcccf9e76eb72bc92
 FROM ${CUDA_IMAGE} AS build
 
 # Arch policy, and why it differs from compute-smoke's single narrow target.
@@ -103,7 +103,7 @@ RUN ldd /out/thermal_soak | tee /out/ldd.txt \
 # cc-debian13 carries a glibc at least as new as the ubuntu24.04 build stage.
 # An older base (cc-debian12, glibc 2.36) fails at runtime with GLIBC_2.38 errors.
 # A scratch/musl base will not work: the binary dlopen()s the driver and needs glibc.
-FROM gcr.io/distroless/cc-debian13
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 # The NVIDIA-provided CUDA images set these; leaving that base means we must set
 # them ourselves.  "compute" is what mounts libcuda.so.1 so the binary can see the

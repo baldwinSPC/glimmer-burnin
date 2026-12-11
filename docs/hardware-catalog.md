@@ -38,6 +38,7 @@ Two things read it:
 | `ArchTarget` | compiler target: `sm_*` (CUDA) or `gfx*` (ROCm/LLVM) |
 | `MemoryGB`, `MemoryType`, `MemoryBandwidthGBps` | device memory, decimal GB and GB/s as vendors state them |
 | `DefaultPowerW`, `MaxPowerW` | board power limit as shipped, and the highest the vendor allows |
+| `MaxSMClockMHz`, `MaxMemClockMHz` | highest SM and memory clock as `nvmlDeviceGetMaxClockInfo` reports it; clockprobe compares its rated clocks to these (#655) |
 | `PCIeGen`, `PCIeWidth` | host link |
 | `Interconnect`, `LinkCount`, `LinkRateGBps`, `AggregateLinkGBps` | GPU-to-GPU fabric; rates are bidirectional |
 | `Platform` | reference system: name, GPUs per node, topology |
@@ -126,6 +127,9 @@ Known gaps, left unknown on purpose (each entry's `Notes` says why):
   not links.
 - GB10 memory size: 128 GB and 64 GB configurations share one device ID.
 - Default power limits, except H100 PCIe: datasheets give only the maximum.
+- Max SM and memory clocks, for every part: no entry yet has a value known to
+  be what the driver reports. clockprobe reports its catalog ratios as `n/a`
+  until one is filled in, ideally as a `measured` fact from a real run.
 
 ## Adding or changing an entry
 

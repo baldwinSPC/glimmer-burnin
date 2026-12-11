@@ -74,6 +74,18 @@ int main() {
         "a point with no temperature must omit the field:\n%s", a.substr(0, 400).c_str());
   CHECK(a.find("\"device\": 1") != std::string::npos, "second device missing");
 
+  // Utilization is tallied over load-on samples only (power-swing's idle
+  // phases must not drag the mean under the credibility floor).
+  soakseries::UtilTally ut;
+  CHECK(!ut.known(), "empty tally known");
+  for (int i = 0; i < 10; ++i) ut.add(95, 40, true);
+  for (int i = 0; i < 30; ++i) ut.add(0, 0, false);
+  CHECK(ut.known() && ut.n == 10, "n=%ld", ut.n);
+  CHECK(ut.meanGpu() == 95.0 && ut.meanMem() == 40.0, "means %f %f", ut.meanGpu(), ut.meanMem());
+  soakseries::UtilTally idleOnly;
+  for (int i = 0; i < 5; ++i) idleOnly.add(0, 0, false);
+  CHECK(!idleOnly.known() && idleOnly.meanGpu() == 0.0, "off-phase-only tally must stay unknown");
+
   if (failures) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
     return 1;
