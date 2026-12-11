@@ -123,11 +123,14 @@ RUN grep -q "Redistribution and use in source and binary forms" /src/ompi/LICENS
 
 # --with-rocm builds Open MPI's ROCm accelerator component, so a reduction on a
 # device buffer is done right rather than by dereferencing device memory on
-# the host.  Man pages are disabled because a git checkout carries none
-# prebuilt (upstream's install.sh does the same).
+# the host.  hwloc, libevent, PMIx and PRRTE are forced INTERNAL so whatever
+# the devel image happens to have installed cannot become a runtime
+# dependency the final image lacks.  Man pages are disabled because a git
+# checkout carries none prebuilt (upstream's install.sh does the same).
 RUN cd /src/ompi && ./autogen.pl \
     && mkdir build && cd build \
     && ../configure --prefix=/opt/ompi --with-ucx=/opt/ompi --with-rocm=/opt/rocm \
+         --with-hwloc=internal --with-libevent=internal --with-pmix=internal --with-prrte=internal \
          --without-verbs --disable-man-pages --enable-mca-no-build=btl-uct \
     && make -j"$(nproc)" && make install
 RUN test -x /opt/ompi/bin/mpirun && test -x /opt/ompi/bin/prted \
