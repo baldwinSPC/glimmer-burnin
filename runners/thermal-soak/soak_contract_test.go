@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -40,6 +41,7 @@ const (
 	clockprobeDir      = "../clockprobe"
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
+	powerSwingRocmDir  = "../power-swing-rocm"
 )
 
 // sharedSources are byte-identical in both runner directories. They are copies
@@ -91,8 +93,8 @@ func TestSharedSoakSourcesAreIdentical(t *testing.T) {
 // TestKmsgWatchIsIdenticalAcrossEverySoakRunner is the N-WAY version of the
 // check above, for the one file kmsg/kmsg_watch.h's own header comment
 // promises is identical everywhere: thermal-soak, gpu-burn, power-swing, and
-// BOTH -rocm counterparts. Five today; the count is not the point, agreement
-// is.
+// all three -rocm counterparts. Six today; the count is not the point,
+// agreement is.
 //
 // It lives here rather than in runners/sharedsource_test.go because that
 // guard's scan is deliberately top-level-only (os.ReadDir, no recursion), so a
@@ -114,6 +116,7 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"power-swing":       powerSwingDir,
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
+		"power-swing-rocm":  powerSwingRocmDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))
@@ -444,4 +447,71 @@ func rawFor(m map[string]string, want string) string {
 		}
 	}
 	return ""
+}
+
+// TestPowerSwingRocmSpeaksTheSameSwingVocabulary holds the AMD power-swing image
+// to the NVIDIA one's duty-cycle keys. Both are selected for ONE kind through
+// imagesByVendor and parsed by ONE alias table, so a swing key spelled
+// differently on AMD would land on a different canonical name and a mixed
+// fleet's ramps would chart as two unrelated series. The one deliberate gap is
+// swing_new_throttle_reasons: it renders a throttle-reason mask amdgpu does not
+// publish (the AMD engine prints swing_new_throttle_events=n/a instead).
+func TestPowerSwingRocmSpeaksTheSameSwingVocabulary(t *testing.T) {
+	nvidia := emittedKeys(t, powerSwingDir, "power_swing.cu", "soak_core.cuh")
+	amd := emittedKeys(t, powerSwingRocmDir, "power_swing_rocm.cc", "soak_core_rocm.h")
+
+	notOnAMD := map[string]string{
+		"swing_new_throttle_reasons": "labels a throttle-reason mask amdgpu does not publish",
+	}
+	amdSet := map[string]bool{}
+	for _, k := range amd {
+		amdSet[k] = true
+	}
+	swing := 0
+	for _, k := range nvidia {
+		if !strings.HasPrefix(k, "swing_") {
+			continue
+		}
+		swing++
+		if _, gap := notOnAMD[k]; gap {
+			if amdSet[k] {
+				t.Errorf("%s is declared absent on AMD but power-swing-rocm emits it; remove it from notOnAMD", k)
+			}
+			continue
+		}
+		if !amdSet[k] {
+			t.Errorf("power-swing emits %s and power-swing-rocm does not: the two images for one kind "+
+				"must report the same duty-cycle evidence under the same names", k)
+		}
+	}
+	if swing == 0 {
+		t.Fatal("found no swing_ key in the NVIDIA power-swing sources; the extraction no longer matches")
+	}
+	for _, k := range amd {
+		if strings.HasPrefix(k, "swing_") && !containsString(nvidia, k) {
+			t.Errorf("power-swing-rocm emits %s, which the NVIDIA image does not — a vendor-only swing "+
+				"key is a series only half the fleet reports", k)
+		}
+	}
+
+	// And the AMD vocabulary as a whole survives the parser: no rejected
+	// names, no two keys collapsing onto one canonical name.
+	byRaw := canonicalise(t, "power-swing", amd)
+	owner := map[string]string{}
+	for _, raw := range sortedKeys(byRaw) {
+		name := byRaw[raw]
+		if first, clash := owner[name]; clash {
+			t.Errorf("power-swing-rocm: keys %q and %q both normalise to %q", first, raw, name)
+		}
+		owner[name] = raw
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }

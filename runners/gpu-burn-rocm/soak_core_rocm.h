@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// SHARED FILE. This header is byte-identical in runners/thermal-soak-rocm/ and
-// runners/gpu-burn-rocm/, and runners/sharedsource_test.go fails if the two
-// copies ever drift. It is physically duplicated because each runner is its own
+// SHARED FILE. This header is byte-identical in runners/thermal-soak-rocm/,
+// runners/gpu-burn-rocm/ and runners/power-swing-rocm/, and
+// runners/sharedsource_test.go fails if the copies ever drift. It is physically duplicated because each runner is its own
 // Docker build context and COPY cannot reach outside it; duplication that
 // cannot be removed is duplication that has to be checked.
 //
@@ -153,7 +153,7 @@ constexpr long kPollMillis = 2;
 // those spellings per kind; a key outside those tables falls through to generic
 // snake_case -> lowerCamelCase normalisation.
 struct Keys {
-	const char *markerPrefix;  // "THERMAL_SOAK" | "GPU_BURN"
+	const char *markerPrefix;  // "THERMAL_SOAK" | "GPU_BURN" | "POWER_SWING"
 	const char *elapsed;
 	const char *temp;
 	const char *power;
@@ -459,6 +459,21 @@ __global__ void compareKernel(const float *__restrict__ got, const float *__rest
 	}
 }
 
+// ── the duty cycle (power-swing only) ───────────────────────────────────────
+//
+// Ported from soak_core.cuh's DutyCycle, and ADDITIVE in exactly the same way:
+// run(), runActiveDevices(), buildDeviceReport() and report() take it as a
+// trailing pointer defaulting to nullptr, so thermal-soak-rocm and
+// gpu-burn-rocm — whose call sites never pass one — take none of the branches
+// below and print none of the swing_* keys. power-swing alternates the load on
+// a period and watches the seconds right after each OFF -> ON ramp, which is
+// where a VRM that cannot slew or a PSU that sags shows itself.
+struct DutyCycle {
+	long onSeconds = 10;
+	long offSeconds = 10;
+	long rampWindowSeconds = 3;  // how long after a ramp starts counts as "post-ramp"
+};
+
 // ── what the engine hands back ──────────────────────────────────────────────
 //
 // The fold across devices: every field is the WORST device's reading for a
@@ -504,6 +519,18 @@ struct Measurement {
 	bool xidDropped = false;
 	long xidCount = 0;
 	std::string xidUnavailableReason;
+
+	// Duty-cycle evidence (power-swing only). Every field stays at its zero
+	// value for thermal-soak-rocm and gpu-burn-rocm, which never pass a
+	// DutyCycle. There is no swing_new_throttle_events counterpart: amdgpu
+	// publishes no throttle-reason mask (see the header comment), so "a reason
+	// that was not latched before the ramp" cannot be asked here at all.
+	bool dutyCycleKnown = false;
+	long swingTransitions = 0;  // Fold::Once — every device follows one wall clock
+	bool swingRampClockKnown = false;
+	double swingWorstPostRampClockPct = 0;  // Fold::Min
+	bool swingRampPowerKnown = false;
+	double swingPeakRampPowerW = 0;  // Fold::Max
 };
 
 // amdFaultPatterns is what THIS engine counts as a driver-logged GPU fault on
@@ -575,12 +602,34 @@ struct DeviceCtx {
 	long sclkN = 0;
 	double lastSampleAt = 0;
 
+	// The INSTANTANEOUS readings of the most recent takeSample(), each valid
+	// only when its own flag says this very sample read it. The cumulative
+	// statistics above answer "what was the run like"; the duty cycle needs
+	// "what was the part doing right now, inside this ramp window", and a
+	// stale value from an earlier tick must never stand in for it.
+	bool lastClockOk = false;
+	double lastClockPct = 0;
+	bool lastPowerOk = false;
+	double lastPowerW = 0;
+
 	unsigned long long hostDiffs = 0, hostNonfinite = 0;
 	double totalGemmSeconds = 0.0;
 	long long iterations = 0;
 
 	double started = 0, deadline = 0;
 	bool launched = false;
+
+	// Duty-cycle state (power-swing only). Untouched — and therefore inert —
+	// for every call site that passes no DutyCycle: dutyOn stays true and
+	// nothing reads the rest.
+	bool dutyOn = true;
+	double dutyPhaseUntil = 0;
+	long dutyTransitions = 0;
+	double dutyRampWindowUntil = 0;  // 0 = not inside a ramp window yet
+	bool dutyRampClockSeen = false;
+	double dutyRampWorstClockPct = 100.0;  // lowest instantaneous clock % inside ANY ramp window
+	bool dutyRampPowerSeen = false;
+	double dutyRampPeakPowerW = 0;  // highest instantaneous power inside ANY ramp window
 };
 
 inline void releaseDevice(DeviceCtx *d) {
@@ -687,6 +736,8 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 // missing hwmon file disables just that field, exactly as the NVIDIA engine's
 // takeSample degrades per capability rather than all-or-nothing.
 inline void takeSample(DeviceCtx *d) {
+	d->lastClockOk = false;
+	d->lastPowerOk = false;
 	if (!d->card.found) return;
 	if (const auto t = readTempC(d->card)) {
 		d->tempN++;
@@ -697,6 +748,8 @@ inline void takeSample(DeviceCtx *d) {
 		d->powerN++;
 		d->powerSum += *p;
 		d->powerMax = std::max(d->powerMax, *p);
+		d->lastPowerOk = true;
+		d->lastPowerW = *p;
 	}
 	const Sclk s = readSclk(d->card);
 	if (s.ok && s.ratedMHz > 0 && s.currentMHz > 0) {
@@ -704,11 +757,16 @@ inline void takeSample(DeviceCtx *d) {
 		d->sclkSum += s.currentMHz;
 		d->ratedMHz = s.ratedMHz;
 		d->minSclkPct = std::min(d->minSclkPct, 100.0 * s.currentMHz / s.ratedMHz);
+		d->lastClockOk = true;
+		d->lastClockPct = 100.0 * s.currentMHz / s.ratedMHz;
 	}
 }
 
-// buildDeviceReport mirrors the NVIDIA engine's; see soak_core.cuh.
-inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k) {
+// buildDeviceReport mirrors the NVIDIA engine's; see soak_core.cuh. `duty` is
+// additive and defaults to nullptr, so thermal-soak-rocm and gpu-burn-rocm
+// never get a swing_* key.
+inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k,
+                                               const DutyCycle *duty = nullptr) {
 	devices::DeviceReport r;
 	r.index = d.index;
 	r.busId = d.card.pciAddress;
@@ -734,6 +792,16 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k) {
 	if (d.powerN > 0) r.values[stripEq(k.power)] = d.powerMax;
 	r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostDiffs);
 	r.values["nonfinite_count"] = static_cast<double>(d.hostNonfinite);
+
+	// Duty-cycle evidence. swing_transitions is wall clock alone, so it is a
+	// real count once cycling ran at all; the other two are present only when
+	// a sample inside a ramp window actually read them — never a 0 nobody
+	// measured.
+	if (duty != nullptr) {
+		r.values["swing_transitions"] = static_cast<double>(d.dutyTransitions);
+		if (d.dutyRampClockSeen) r.values["swing_worst_post_ramp_clock_pct"] = d.dutyRampWorstClockPct;
+		if (d.dutyRampPowerSeen) r.values["swing_peak_ramp_power_w"] = d.dutyRampPeakPowerW;
+	}
 	return r;
 }
 
@@ -758,6 +826,14 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
 	if (m->powerKnown) m->peakPowerW = v;
 	if (get("miscompares", &v) || get("errors", &v)) m->miscompares = static_cast<unsigned long long>(v);
 	if (get("nonfinite_count", &v)) m->nonfinite = static_cast<unsigned long long>(v);
+	// Absent from the fold for every kind that passes no DutyCycle, so these
+	// stay at their zero values there.
+	m->dutyCycleKnown = get("swing_transitions", &v);
+	if (m->dutyCycleKnown) m->swingTransitions = static_cast<long>(v);
+	m->swingRampClockKnown = get("swing_worst_post_ramp_clock_pct", &v);
+	if (m->swingRampClockKnown) m->swingWorstPostRampClockPct = v;
+	m->swingRampPowerKnown = get("swing_peak_ramp_power_w", &v);
+	if (m->swingRampPowerKnown) m->swingPeakRampPowerW = v;
 }
 
 // ── reporting ───────────────────────────────────────────────────────────────
@@ -790,11 +866,12 @@ inline int errored(const Keys &k, const std::string &w) {
 // engine reports once, at the end, exactly as it always has.
 inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
                    const std::vector<devices::FoldRule> &foldRules, double elapsedS, int visible,
-                   devices::Concurrency mode, kmsg::Watch &xidWatch, kmsg::Tally &xidTally) {
+                   devices::Concurrency mode, kmsg::Watch &xidWatch, kmsg::Tally &xidTally,
+                   const DutyCycle *duty = nullptr) {
 	std::vector<devices::DeviceReport> reports;
 	for (DeviceCtx *d : reportable) {
 		if (d->iterations == 0 && d->exitCode != kExitPass) continue;
-		reports.push_back(buildDeviceReport(*d, k));
+		reports.push_back(buildDeviceReport(*d, k, duty));
 	}
 	const devices::Folded folded =
 	    devices::fold(reports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);
@@ -843,6 +920,17 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// absence, which is exactly what RequiredIfMeasurable is for.
 	std::printf("ecc_errors=n/a\n");
 
+	// Duty-cycle evidence (power-swing only); never printed for the kinds
+	// that pass no DutyCycle. swing_new_throttle_events is n/a for the same
+	// reason throttle_count is: there is no reason mask to diff.
+	if (m.dutyCycleKnown) {
+		std::printf("swing_transitions=%ld\n", m.swingTransitions);
+		if (m.swingRampClockKnown)
+			std::printf("swing_worst_post_ramp_clock_pct=%.2f\n", m.swingWorstPostRampClockPct);
+		if (m.swingRampPowerKnown) std::printf("swing_peak_ramp_power_w=%.2f\n", m.swingPeakRampPowerW);
+		std::printf("swing_new_throttle_events=n/a\n");
+	}
+
 	// xid_source is printed unconditionally, mirroring the NVIDIA engine
 	// (soak_core.cuh) and host-health: it is the label a reader checks FIRST
 	// when xid_count is absent, to tell "nothing happened" from "nothing was
@@ -887,7 +975,8 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 // launch every still-running device's next iteration, poll without blocking,
 // harvest a finished iteration's counters and relaunch until that device's
 // own deadline.
-inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleIntervalMs) {
+inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleIntervalMs,
+                             const DutyCycle *duty = nullptr) {
 	const double sampleIntervalS = static_cast<double>(sampleIntervalMs) / 1000.0;
 
 	auto launchOne = [&](DeviceCtx *d) {
@@ -917,6 +1006,22 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			if (!d->active) continue;
 			anyActive = true;
 			hipSetDevice(d->index);
+
+			// Duty cycle (power-swing only): flip the phase on wall clock alone,
+			// whether or not a kernel is in flight. Guarded on duty != nullptr,
+			// so the other two kinds never touch dutyOn/dutyPhaseUntil.
+			if (duty != nullptr && nowSeconds() >= d->dutyPhaseUntil) {
+				d->dutyOn = !d->dutyOn;
+				if (d->dutyOn) {
+					// OFF -> ON: a ramp begins.
+					d->dutyPhaseUntil = nowSeconds() + duty->onSeconds;
+					d->dutyTransitions++;
+					d->dutyRampWindowUntil = nowSeconds() + duty->rampWindowSeconds;
+				} else {
+					d->dutyPhaseUntil = nowSeconds() + duty->offSeconds;
+				}
+			}
+
 			if (d->launched) {
 				const hipError_t q = hipStreamQuery(d->stream);
 				if (q == hipSuccess) {
@@ -937,21 +1042,47 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					}
 					d->hostDiffs = diffs;
 					d->hostNonfinite = nonfinite;
-					if (nowSeconds() < d->deadline) {
-						launchOne(d);
-					} else {
+					if (nowSeconds() >= d->deadline) {
 						d->active = false;
+					} else if (duty == nullptr || d->dutyOn) {
+						launchOne(d);
 					}
+					// else: duty cycling and in the OFF phase — stay genuinely
+					// idle, nothing in flight, until the next ON flip.
 				} else if (q != hipErrorNotReady) {
 					d->exitCode = kExitError;
 					d->detail = std::string("gemm kernel failed: ") + hipGetErrorString(q);
 					d->active = false;
+				}
+			} else if (duty != nullptr) {
+				// An idle (OFF-phase) device. The deadline is normally checked
+				// right after a kernel completes; a duty-cycled device can sit
+				// here a whole phase without one, so this is the only place its
+				// window can end — without it the loop would never see
+				// anyActive go false and the run would hang past its deadline.
+				if (nowSeconds() >= d->deadline) {
+					d->active = false;
+				} else if (d->dutyOn) {
+					launchOne(d);  // just flipped back ON
 				}
 			}
 			const double now = nowSeconds();
 			if (now - d->lastSampleAt >= sampleIntervalS) {
 				takeSample(d);
 				d->lastSampleAt = now;
+				// Ramp-window bookkeeping from THIS sample's instantaneous
+				// readings only: a read that failed on this tick contributes
+				// nothing rather than replaying a stale value.
+				if (duty != nullptr && d->dutyRampWindowUntil > 0 && now <= d->dutyRampWindowUntil) {
+					if (d->lastClockOk) {
+						d->dutyRampClockSeen = true;
+						d->dutyRampWorstClockPct = std::min(d->dutyRampWorstClockPct, d->lastClockPct);
+					}
+					if (d->lastPowerOk) {
+						d->dutyRampPowerSeen = true;
+						d->dutyRampPeakPowerW = std::max(d->dutyRampPeakPowerW, d->lastPowerW);
+					}
+				}
 			}
 		}
 		if (!anyActive) break;
@@ -965,8 +1096,11 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 // returns the fold. `ok == false` means the marker is already printed and the
 // caller returns the code unchanged; anything else means the caller may now
 // judge the hardware from the folded fields.
+//
+// `duty` is additive and defaults to nullptr: thermal-soak-rocm and
+// gpu-burn-rocm never pass one.
 inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &foldRules,
-                       long durationSeconds, int matrixNStart) {
+                       long durationSeconds, int matrixNStart, const DutyCycle *duty = nullptr) {
 	// One watch for the whole pod, not per device — see the Measurement
 	// comment. Opened before anything else, for the same reason the NVIDIA
 	// engine opens its own copy first: every hipMalloc/GEMM below takes real
@@ -1008,6 +1142,14 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		warn(std::string("BURNIN_DEVICE_CONCURRENCY=\"") + concEnv +
 		     "\" is neither \"all\" nor \"sequential\"; using this kind's default (all)");
 	}
+	// Sequential concurrency never ramps two devices at once, so it cannot see
+	// the board-wide transient (a PSU sagging as SEVERAL parts ramp together)
+	// power-swing exists for. Said, not refused: each device is still measured.
+	if (duty != nullptr && conc.recognised && conc.mode == devices::Concurrency::Sequential) {
+		warn("BURNIN_DEVICE_CONCURRENCY=sequential duty-cycles each device on its own schedule, "
+		     "one at a time - no two devices ever ramp together, so this run cannot observe a "
+		     "board-wide power-delivery transient. Use the default (all) for that.");
+	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 
 	long sampleIntervalMs = 250;  // fixed; this engine has no env override today
@@ -1026,16 +1168,19 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 			if (!d.active) continue;
 			d.started = nowSeconds();
 			d.deadline = d.started + windowS;
+			// Every device starts ON; its first flip is one on-phase out.
+			if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
 			active.push_back(&d);
 		}
-		if (!active.empty()) runActiveDevices(active, sampleIntervalMs);
+		if (!active.empty()) runActiveDevices(active, sampleIntervalMs, duty);
 	} else {
 		for (auto &d : ctxs) {
 			if (!d.active) continue;
 			std::vector<DeviceCtx *> one = {&d};
 			d.started = nowSeconds();
 			d.deadline = d.started + windowS;
-			runActiveDevices(one, sampleIntervalMs);
+			if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
+			runActiveDevices(one, sampleIntervalMs, duty);
 		}
 	}
 
@@ -1048,12 +1193,12 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);
-	report(k, allPtrs, foldRules, finished - runStart, visible, conc.mode, xidWatch, xidTally);
+	report(k, allPtrs, foldRules, finished - runStart, visible, conc.mode, xidWatch, xidTally, duty);
 
 	std::vector<devices::DeviceReport> finalReports;
 	for (auto &d : ctxs) {
 		if (d.iterations == 0 && d.exitCode != kExitPass) continue;
-		finalReports.push_back(buildDeviceReport(d, k));
+		finalReports.push_back(buildDeviceReport(d, k, duty));
 	}
 	const devices::Folded finalFold =
 	    devices::fold(finalReports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);

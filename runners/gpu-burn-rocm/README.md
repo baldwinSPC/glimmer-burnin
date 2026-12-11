@@ -5,7 +5,9 @@ The AMD runner image for the **`gpu-burn`** TestKind, selected per node with
 **does the part still get the RIGHT ANSWER while it is that hot?**
 
 Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`thermal-soak-rocm` (`runners/sharedsource_test.go` fails if the copies drift).
+`thermal-soak-rocm` and `power-swing-rocm` (`runners/sharedsource_test.go`
+fails if the copies drift; the duty cycle is a trailing parameter this runner
+never passes).
 
 ## No ECC — which makes the arithmetic check matter *more*
 

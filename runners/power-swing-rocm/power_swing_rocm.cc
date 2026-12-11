@@ -1,0 +1,193 @@
+// power_swing_rocm.cc — the AMD runner image for the "power-swing" TestKind,
+// selected per node via spec.runner.imagesByVendor ({vendor: amd}).
+//
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+//
+// This file is original work licensed under Apache-2.0 and uses no third-party
+// source. The load, the sysfs sampler and the reporting engine live in
+// soak_core_rocm.h, shared byte-for-byte with runners/thermal-soak-rocm and
+// runners/gpu-burn-rocm; this file is only the kind's stdout vocabulary, its
+// duty-cycle configuration and its assertions. It is a port of
+// runners/power-swing/power_swing.cu and keeps that file's design: read its
+// header comment for what a duty cycle catches that a sustained soak does not.
+//
+// The short form: the load ALTERNATES between on and off on a period
+// (BURNIN_POWER_SWING_ON_SECONDS / _OFF_SECONDS), and the seconds right after
+// each OFF -> ON ramp (BURNIN_POWER_SWING_RAMP_WINDOW_S) are watched for the
+// worst instantaneous clock and the peak instantaneous power — where a VRM that
+// cannot slew, or a PSU that sags when the board ramps, shows itself.
+//
+// WHAT AMD CANNOT REPORT HERE THAT NVIDIA CAN
+// -------------------------------------------
+// swing_new_throttle_events counts throttle-reason bits that appear during a
+// ramp and were not latched before it. amdgpu's sysfs publishes no reason mask
+// at all (see soak_core_rocm.h), so the engine prints it as n/a — positively
+// "this part has no such register", never a fabricated zero.
+//
+// The clock this samples is pp_dpm_sclk's ACTIVE DPM LEVEL, not a continuous
+// reading: a dip shows up as a step down the ladder, at the 250 ms sampling
+// cadence. A droop shorter than one DPM transition is below what this can see.
+//
+// THRESHOLDLESS ON THE SWING EVIDENCE, EXACTLY AS ON NVIDIA
+// ---------------------------------------------------------
+// This kind gates on CORRECTNESS ONLY — a miscompare or a non-finite value in
+// the SGEMM the engine still runs is a hardware verdict however the load was
+// scheduled. No swing_* figure ever fails a node: nobody has observed a real
+// transient on this project's hardware, so there is no calibrated floor to
+// gate on, and an uncalibrated one fails healthy nodes on noise.
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "soak_core_rocm.h"
+
+namespace {
+
+// Device-fold direction, docs/dev/multi-device.md. The correctness and
+// thermal entries are thermal-soak-rocm's; the swing_* entries follow
+// power-swing's own table on NVIDIA. sustained_clock_pct stays FIRST because
+// soak::run() names the fold's primaryKey from this table's first entry.
+namespace devices = burnin::devices;
+const std::vector<devices::FoldRule> kDeviceFold = {
+    {"sustained_clock_pct", devices::Fold::Min},
+    {"sustained_throughput_tflops", devices::Fold::Min},
+    {"peak_temp_c", devices::Fold::Max},
+    {"peak_power_w", devices::Fold::Max},
+    {"miscompares", devices::Fold::Sum},
+    {"nonfinite_count", devices::Fold::Sum},
+    // Identical across devices by construction (one wall-clock schedule), so
+    // Once; the other two are a floor (Min) and a ceiling (Max).
+    {"swing_transitions", devices::Fold::Once},
+    {"swing_worst_post_ramp_clock_pct", devices::Fold::Min},
+    {"swing_peak_ramp_power_w", devices::Fold::Max},
+};
+
+// The stdout vocabulary: the NVIDIA power-swing image's spellings, so
+// pkg/runner/parse.go's "power-swing" alias table maps both vendors onto the
+// same canonical names and a fleet charts them as one series.
+const soak::Keys kKeys = {
+    /*markerPrefix=*/"POWER_SWING",
+    /*elapsed=*/"soak_seconds=",
+    /*temp=*/"peak_temp_c=",
+    /*power=*/"peak_power_w=",
+    /*throttle=*/"throttle_count=",
+    /*iterations=*/"iterations_completed=",
+    /*miscompares=*/"miscompares=",
+    /*tflops=*/"sustained_throughput_tflops=",
+};
+
+}  // namespace
+
+static int runMain() {
+	std::string cfgErr;
+
+	// ── duty-cycle configuration ────────────────────────────────────────────
+	long onSeconds = 0, offSeconds = 0, rampWindowSeconds = 0, matrixN = 0;
+	if (!soak::envLong("BURNIN_POWER_SWING_ON_SECONDS", 10, &onSeconds, &cfgErr) ||
+	    !soak::envLong("BURNIN_POWER_SWING_OFF_SECONDS", 10, &offSeconds, &cfgErr) ||
+	    !soak::envLong("BURNIN_POWER_SWING_RAMP_WINDOW_S", 3, &rampWindowSeconds, &cfgErr) ||
+	    !soak::envLong("SOAK_MATRIX_N", soak::kDefaultMatrixN, &matrixN, &cfgErr)) {
+		return soak::errored(kKeys, cfgErr);
+	}
+
+	// Raise-and-warn clamps, the same ones power_swing.cu applies: a value
+	// outside these bounds is a configuration slip, not a reason to refuse.
+	if (onSeconds < 1) {
+		soak::warn("BURNIN_POWER_SWING_ON_SECONDS raised to a 1s floor");
+		onSeconds = 1;
+	}
+	if (offSeconds < 1) {
+		soak::warn("BURNIN_POWER_SWING_OFF_SECONDS raised to a 1s floor");
+		offSeconds = 1;
+	}
+	if (rampWindowSeconds < 1) {
+		soak::warn("BURNIN_POWER_SWING_RAMP_WINDOW_S raised to a 1s floor");
+		rampWindowSeconds = 1;
+	}
+	if (rampWindowSeconds > onSeconds) {
+		soak::warn("BURNIN_POWER_SWING_RAMP_WINDOW_S clamped to the on-phase length (" +
+		           std::to_string(onSeconds) +
+		           "s); a ramp window longer than the on-phase itself is nonsensical");
+		rampWindowSeconds = onSeconds;
+	}
+	if (matrixN < soak::kMinMatrixN || matrixN > soak::kMaxMatrixN) {
+		soak::warn("SOAK_MATRIX_N clamped into range");
+		matrixN = std::min<long>(std::max<long>(matrixN, soak::kMinMatrixN), soak::kMaxMatrixN);
+	}
+
+	// ── the duration-vs-cycle refusal ───────────────────────────────────────
+	// REFUSE rather than raise, for power_swing.cu's reason: two independent
+	// knobs are involved, the gap between what was asked and what the cycle
+	// needs can be large, and silently running far past the requested duration
+	// would run past the pod deadline the operator computed from it.
+	long durationSeconds = 0;
+	if (!soak::envLong("BURNIN_DURATION_SECONDS", soak::kDefaultDurationSeconds, &durationSeconds,
+	                   &cfgErr)) {
+		return soak::errored(kKeys, cfgErr);
+	}
+	const long cycleSeconds = onSeconds + offSeconds;
+	const long minDurationForTwoCycles = 2 * cycleSeconds;
+	if (durationSeconds < minDurationForTwoCycles) {
+		char reason[320];
+		std::snprintf(reason, sizeof(reason),
+		              "BURNIN_DURATION_SECONDS=%ld cannot complete two full on+off cycles at "
+		              "%lds on + %lds off (%lds per cycle); request at least %lds, or shorten "
+		              "BURNIN_POWER_SWING_ON_SECONDS/_OFF_SECONDS",
+		              durationSeconds, onSeconds, offSeconds, cycleSeconds, minDurationForTwoCycles);
+		return soak::errored(kKeys, reason);
+	}
+	// The engine's own floor, which thermal-soak-rocm applies the same way. A
+	// two-cycle minimum below it is raised, never refused: the floor is small
+	// and bounded, unlike the cycle refusal above.
+	if (durationSeconds < soak::kMinDurationSeconds) {
+		soak::warn("BURNIN_DURATION_SECONDS raised to the " +
+		           std::to_string(soak::kMinDurationSeconds) + "s floor");
+		durationSeconds = soak::kMinDurationSeconds;
+	}
+
+	// Echoed before the soak so even a run killed at its pod deadline records
+	// what it was going to be judged against.
+	std::printf("duration_requested_s=%ld\n", durationSeconds);
+	std::printf("swing_on_seconds=%ld\n", onSeconds);
+	std::printf("swing_off_seconds=%ld\n", offSeconds);
+	std::printf("swing_ramp_window_s=%ld\n", rampWindowSeconds);
+
+	soak::DutyCycle duty;
+	duty.onSeconds = onSeconds;
+	duty.offSeconds = offSeconds;
+	duty.rampWindowSeconds = rampWindowSeconds;
+
+	const soak::Measurement m =
+	    soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN), &duty);
+	if (m.skip) return soak::skip(kKeys, m.error);
+	if (!m.ok) return soak::errored(kKeys, m.error + "; hardware unjudged");
+
+	// Correctness only. No swing_* gate and no temperature or clock gate: those
+	// are evidence, and this kind is thresholdless on them until a real
+	// transient has been observed on this project's own fleet.
+	if (m.miscompares > 0) {
+		return soak::fail(kKeys, std::to_string(m.miscompares) +
+		                             " bitwise miscompare(s) against the reference under load across " +
+		                             std::to_string(m.swingTransitions) +
+		                             " duty-cycle transition(s) — silent data corruption, not a "
+		                             "power-delivery finding");
+	}
+	if (m.nonfinite > 0) {
+		return soak::fail(kKeys,
+		                  std::to_string(m.nonfinite) + " non-finite value(s) in the result under load");
+	}
+	return soak::pass(kKeys);
+}
+
+// Line-buffered stdout and std::_Exit, for the reason thermal_soak_rocm.cc
+// records (#564): a crash must not take the printed diagnosis with it, and the
+// HIP runtime's teardown must not replace the exit code this runner decided.
+int main() {
+	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	const int rc = runMain();
+	std::fflush(stdout);
+	std::fflush(stderr);
+	std::_Exit(rc);
+}

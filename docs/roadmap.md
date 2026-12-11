@@ -100,11 +100,11 @@ scarce resource, which is time on silicon.
 | TestKind | Measures | Scope | NVIDIA | AMD | Intel | Status |
 |---|---|---|---|---|---|---|
 | `compute-smoke` | FP4 block-scaled GEMM, exact instruction path | Node | shipped | — | — | shipped (burst-only) |
-| `gemm-sweep` | GEMM across FP64→FP4/INT8 | Node | shipped | later | — | shipped (image published, #350) |
+| `gemm-sweep` | GEMM across FP64→FP4/INT8 | Node | shipped | in tree | — | shipped (image published, #350) |
 | `gpu-burn` | Sustained compute, SDC detection | Node | shipped | later | — | shipped |
 | `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | later | — | shipped |
 | `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
-| `power-swing` | Load transients, VRM/PSU behaviour | Node | planned | — | — | [#166] |
+| `power-swing` | Load transients, VRM/PSU behaviour | Node | planned | in tree | — | [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | planned | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |

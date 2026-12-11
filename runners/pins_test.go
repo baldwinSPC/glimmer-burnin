@@ -938,6 +938,8 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"nccl-rocm":          "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
 		"thermal-soak-rocm":  "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
 		"gpu-burn-rocm":      "holds a HIP SGEMM and checks it bitwise; same device-plugin path, no NVIDIA driver injection",
+		"power-swing-rocm":   "duty-cycles a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
+		"gemm-sweep-rocm":    "runs one HIP matrix-instruction GEMM per precision; same device-plugin path, no NVIDIA driver injection",
 	}
 
 	// Runners whose accelerator is Intel's. Same reasoning as amdAccelerator,
