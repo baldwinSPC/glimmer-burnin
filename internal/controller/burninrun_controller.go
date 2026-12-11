@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -98,6 +99,12 @@ type BurnInRunReconciler struct {
 	// controller-runtime's client cannot read subresource logs, so the manager
 	// wires this from a plain clientset; tests stub it.
 	PodLogs func(ctx context.Context, namespace, name string) (string, error)
+
+	// Events records the run's Kubernetes Events (see observe.go). SetupWithManager
+	// fills it from the manager when nil; a unit test that leaves it nil gets no
+	// Events and no failure, because observability must never be the reason a
+	// reconcile does not finish.
+	Events record.EventRecorder
 
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
@@ -216,34 +223,37 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err := r.Get(ctx, req.NamespacedName, &run); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	return r.reconcileObserved(ctx, &run, r.reconcileRun)
+}
 
+func (r *BurnInRunReconciler) reconcileRun(ctx context.Context, run *burninv1alpha1.BurnInRun) (ctrl.Result, error) {
 	// Deletion outranks every other consideration. The run is going away; the
 	// only thing that still matters is that the nodes it took out of the
 	// scheduler are given back, which is what the finalizer is holding
 	// deletion open for.
 	if !run.DeletionTimestamp.IsZero() {
-		return r.reconcileDeleted(ctx, &run)
+		return r.reconcileDeleted(ctx, run)
 	}
 
 	if isTerminal(run.Status.Phase) {
-		return r.reconcileTerminal(ctx, &run)
+		return r.reconcileTerminal(ctx, run)
 	}
 
-	p, pinned, err := loadPlan(&run)
+	p, pinned, err := loadPlan(run)
 	if err != nil {
 		// A pinned plan that no longer decodes is unrecoverable corruption of
 		// our own annotation; the honest verdict is Error.
-		return r.finalizeError(ctx, &run, nil, err)
+		return r.finalizeError(ctx, run, nil, err)
 	}
 	if !pinned {
-		return r.start(ctx, &run)
+		return r.start(ctx, run)
 	}
 	if run.Status.Phase == "" || run.Status.Phase == burninv1alpha1.RunPending {
 		// Crash landed between pinning the plan and writing Running status:
 		// finish the transition.
-		return r.markRunning(ctx, &run, p)
+		return r.markRunning(ctx, run, p)
 	}
-	return r.step(ctx, &run, p)
+	return r.step(ctx, run, p)
 }
 
 // ─── Start: resolve once, pin the plan ────────────────────────────────────────
@@ -1245,6 +1255,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	res, _ := r.beginAttempt(run, t, nodes, attempt, pod)
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
+	metrics.Operator.AttemptFinished(phase)
 
 	a := &res.Attempts[len(res.Attempts)-1]
 	exit := int32(parsed.ExitCode)
@@ -1285,6 +1296,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 		res.Applied = ev.applied
 		res.Unmeasurable = ev.unmeasurable
 		recount(run)
+		r.verdictEvent(run, res, nodes)
 		// One completion per execution unit: the nodes are part of the event
 		// identity, or a second node's completion would dedupe away against
 		// the first's. A pair is one unit and gets one key naming both ends.
@@ -2585,6 +2597,10 @@ func isTerminal(p burninv1alpha1.RunPhase) bool {
 // SetupWithManager wires the reconciler to BurnInRun events and to the pods
 // it owns, so a test pod terminating re-triggers the run's reconcile.
 func (r *BurnInRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Events == nil {
+		r.Events = mgr.GetEventRecorderFor("burnin-operator")
+	}
+	metrics.Operator.Watch(mgr.GetCache())
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&burninv1alpha1.BurnInRun{}).
 		Owns(&corev1.Pod{}).

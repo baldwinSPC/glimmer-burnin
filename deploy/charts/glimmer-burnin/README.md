@@ -41,6 +41,8 @@ please do not add one.
 | `image.tag` | `""` | empty means the chart's `appVersion`, so "which chart" and "which operator" stay one question |
 | `resources.limits` | memory only | no CPU limit: the manager is bursty at run start, and CFS throttling there delays cordons and pod creation on hardware the run is already holding |
 | `metrics.serviceMonitor.enabled` | `false` | needs the Prometheus Operator's CRD, so the chart installs without it |
+| `metrics.prometheusRule.enabled` | `false` | alerts over the operator's own series; same CRD requirement. `runningRunMaxSeconds` (default a week) bounds the stuck-run alert, so set it above your longest soak |
+| `metrics.grafanaDashboard.enabled` | `false` | the operator dashboard as a ConfigMap for Grafana's sidecar. See [`docs/observability.md`](../../../docs/observability.md) |
 
 ## CRDs and upgrades
 

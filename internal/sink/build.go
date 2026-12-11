@@ -19,6 +19,14 @@ import (
 // exist will not start working because we asked six times, and reporting it
 // immediately is what lets an operator fix it before a run finishes.
 func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, timeout time.Duration) (Deliverer, error) {
+	d, err := build(ctx, c, s, timeout)
+	if err != nil {
+		metrics.Operator.DeliveryAttempted(metrics.DeliveryBuildError)
+	}
+	return d, err
+}
+
+func build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, timeout time.Duration) (Deliverer, error) {
 	switch s.Spec.Type {
 	case burninv1alpha1.SinkWebhook:
 		if s.Spec.Webhook == nil {

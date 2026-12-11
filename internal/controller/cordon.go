@@ -522,6 +522,7 @@ func (r *BurnInRunReconciler) cordonNode(
 			}
 		}
 		held[name] = true
+		r.event(run, corev1.EventTypeNormal, EventNodeCordoned, "cordoned node %s", name)
 	}
 
 	updated := sortedNames(held)
@@ -623,6 +624,7 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 			return false, updErr
 		}
 		logger.Info("released burn-in cordon", "node", name, "restoredUnschedulable", prior)
+		r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", name)
 	}
 
 	kept := make([]string, 0, len(run.Status.CordonedNodes))
@@ -718,6 +720,7 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 			return changed, err
 		}
 		logger.Info("released burn-in cordon", "node", node.Name, "restoredUnschedulable", prior)
+		r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", node.Name)
 		changed = true
 	}
 

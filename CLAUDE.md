@@ -229,7 +229,8 @@ internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
 internal/sink/       sink delivery engine: webhook, ConfigMap, Prometheus
                      selection, retry and idempotency
 internal/metrics/    Prometheus exposition of run state, registered on
-                     controller-runtime's registry
+                     controller-runtime's registry; operator.go holds the
+                     always-on burnin_operator_* series (docs/observability.md)
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples

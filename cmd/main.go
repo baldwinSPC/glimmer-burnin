@@ -92,7 +92,10 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
-	opts := zap.Options{Development: true}
+	// Production logging: JSON, info level, sampled. Development mode (console
+	// output, debug level, stack traces on every warning) is one flag away for a
+	// person at a terminal: --zap-devel.
+	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
