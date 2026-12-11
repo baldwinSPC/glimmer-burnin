@@ -210,3 +210,30 @@ func sortedNames(m map[string]map[string][]string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// TestMfmaTileLayoutIsCarriedAndShared holds compute-smoke-rocm's CDNA lane
+// layout to gemm-sweep-rocm's.
+//
+// The drift sweep above is derived, so it would keep passing if one of the two
+// copies were deleted (a file in one runner is "not shared; nothing to keep in
+// step") — and compute-smoke-rocm's MFMA kernels would then be indexing with a
+// layout nothing else checks. A wrong layout does not crash; it fails a healthy
+// part. So the pair is named here and must exist and be byte-identical.
+func TestMfmaTileLayoutIsCarriedAndShared(t *testing.T) {
+	const name = "tile_layout.h"
+	var want []byte
+	for _, dir := range []string{"gemm-sweep-rocm", "compute-smoke-rocm"} {
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s must carry %s (the shared MFMA lane layout): %v", dir, name, err)
+		}
+		if want == nil {
+			want = body
+			continue
+		}
+		if string(body) != string(want) {
+			t.Errorf("%s/%s differs from gemm-sweep-rocm/%s; they are one layout and must stay "+
+				"byte-identical (copy it, do not edit one side)", dir, name, name)
+		}
+	}
+}
