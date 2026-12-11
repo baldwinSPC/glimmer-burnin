@@ -336,6 +336,20 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 			return u
 		},
 		want: "tests",
+	}, {
+		name: "profile asking for zero evidence",
+		obj: func() *unstructured.Unstructured {
+			return &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "burnin.glimmer.ai/v1alpha1",
+				"kind":       "BurnInProfile",
+				"metadata":   map[string]any{"name": "no-evidence", "namespace": ns},
+				"spec": map[string]any{
+					"tests":           []any{map[string]any{"testRef": "smoke"}},
+					"minimumEvidence": int64(0),
+				},
+			}}
+		},
+		want: "minimumEvidence",
 	}}
 
 	for _, tc := range cases {

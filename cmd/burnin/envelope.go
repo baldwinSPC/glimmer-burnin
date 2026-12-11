@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -78,6 +79,22 @@ func NewRunIdentityFor(node string, fp map[string]string) (*RunIdentity, error) 
 		run:         contract.RunRef{Namespace: "local", Name: node, UID: uid},
 		fingerprint: fp,
 	}, nil
+}
+
+// NewCollectiveIdentity is NewRunIdentityFor with the run UID DERIVED from the
+// collective's id instead of minted.
+//
+// Minting a fresh UID per merge meant merging the same ranks twice produced two
+// "runs", defeating the receiver's dedupe on delivery id. The same collective
+// now always yields the same run, so a re-merge is a replay, not a new run.
+func NewCollectiveIdentity(node string, fp map[string]string, collectiveID string) (*RunIdentity, error) {
+	id, err := NewRunIdentityFor(node, fp)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte("collective:" + collectiveID))
+	id.run.UID = hex.EncodeToString(sum[:16])
+	return id, nil
 }
 
 // Checkpoint is the envelope for one in-progress sample.

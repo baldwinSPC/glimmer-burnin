@@ -1212,3 +1212,68 @@ func TestDeclaresSkipIsNotFooledByProse(t *testing.T) {
 		t.Error("a marker on a middle line was not found; stdout and stderr are merged, so it can be anywhere")
 	}
 }
+
+// TestSkipMarkerInsideArtifactPayloadDeclaresNothing: a fenced payload is
+// evidence the runner carried, not something it said. A captured log excerpt
+// that starts a line with FOO_SKIP must not turn a crash's exit 2 into a Skip.
+func TestSkipMarkerInsideArtifactPayloadDeclaresNothing(t *testing.T) {
+	fenced := "-----BEGIN BURNIN ARTIFACT report text/plain-----\n" +
+		"NCCL_SKIP: quoted from a captured tool log\n" +
+		"-----END BURNIN ARTIFACT-----\n"
+	for name, out := range map[string]string{
+		"closed fence":     fenced + "goroutine 1 [running]:\n",
+		"unclosed fence":   "-----BEGIN BURNIN ARTIFACT report text/plain-----\nNCCL_SKIP: swallowed\n",
+		"marker in fence":  "pre\n" + fenced,
+		"marker only here": fenced,
+	} {
+		if DeclaresSkip(out) {
+			t.Errorf("%s: DeclaresSkip = true for a marker inside an artifact payload", name)
+		}
+		got := Parse("nccl", out, 2)
+		if got.Verdict != VerdictError || !got.UndeclaredSkip {
+			t.Errorf("%s: exit 2 parsed as %s (UndeclaredSkip=%v), want Error/true", name, got.Verdict, got.UndeclaredSkip)
+		}
+	}
+
+	// A marker the runner printed itself, outside any fence, still counts, and
+	// its position relative to the fence does not matter.
+	for name, out := range map[string]string{
+		"before": "NCCL_SKIP: no device\n" + fenced,
+		"after":  fenced + "NCCL_SKIP: no device\n",
+	} {
+		if !DeclaresSkip(out) {
+			t.Errorf("%s: a real marker beside an artifact was not recognised", name)
+		}
+		if got := Parse("nccl", out, 2); got.Verdict != VerdictSkip || got.UndeclaredSkip {
+			t.Errorf("%s: parsed as %s (UndeclaredSkip=%v), want Skip/false", name, got.Verdict, got.UndeclaredSkip)
+		}
+	}
+}
+
+// TestSkipMustUseAMarkerTheKindCanPrint: for a built-in kind, a marker outside
+// that kind's registered set is not a skip declaration.
+func TestSkipMustUseAMarkerTheKindCanPrint(t *testing.T) {
+	cases := []struct {
+		name, kind, out string
+		want            Verdict
+	}{
+		{"own marker", "nccl", "NCCL_SKIP: no device\n", VerdictSkip},
+		{"other image's marker", "nccl", "NCCL_PAIR_SKIP: no device\n", VerdictSkip},
+		{"another kind's marker", "nccl", "DISK_IO_SKIP: quoted\n", VerdictError},
+		{"made-up marker", "disk-io", "FOO_SKIP: x\ngoroutine 1 [running]:\n", VerdictError},
+		{"kind with no skip", "host-health", "HOST_HEALTH_SKIP: x\n", VerdictError},
+		{"custom kind, any marker", "custom", "WHATEVER_SKIP: x\n", VerdictSkip},
+		{"unknown kind, any marker", "acme-probe", "WHATEVER_SKIP: x\n", VerdictSkip},
+		{"one registered among several", "nccl", "FOO_SKIP: x\nNCCL_SKIP: y\n", VerdictSkip},
+	}
+	for _, c := range cases {
+		got := Parse(c.kind, c.out, 2)
+		if got.Verdict != c.want {
+			t.Errorf("%s: Parse(%q, %q, 2) = %s, want %s", c.name, c.kind, c.out, got.Verdict, c.want)
+		}
+		if c.want == VerdictError && !strings.Contains(got.Message, "not a skip marker") &&
+			!strings.Contains(got.Message, "no skip at all") {
+			t.Errorf("%s: Error message does not explain the rejected marker: %q", c.name, got.Message)
+		}
+	}
+}

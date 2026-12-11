@@ -183,11 +183,29 @@ func TestExitCodesKeepErrorDistinctFromFail(t *testing.T) {
 		{"an error", []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunError}}, exitError},
 		{"a failure outranks an error", []localrun.TestResult{{Name: "a", Phase: api.RunError}, {Name: "b", Phase: api.RunFailed}}, exitFail},
 		{"everything skipped is not a pass", []localrun.TestResult{{Name: "a", Phase: api.RunSkipped}, {Name: "b", Phase: api.RunSkipped}}, exitNothingJudged},
+		{"one pass beside a skip passes", []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunSkipped}}, exitPass},
 	}
 	for _, r := range rows {
 		if got := codeFor(localrun.Report{Results: r.results}, plan); got != r.want {
 			t.Errorf("%s: exit = %d, want %d", r.name, got, r.want)
 		}
+	}
+}
+
+// spec.minimumEvidence reaches the exit code through the same rule the
+// operator's finalize uses (#611).
+func TestExitCodeHonoursMinimumEvidence(t *testing.T) {
+	plan := localrun.Plan{MinimumEvidence: 2, Tests: []localrun.PlannedTest{
+		{Name: "a", Required: true},
+		{Name: "b", Required: true},
+	}}
+	one := []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunSkipped}}
+	if got := codeFor(localrun.Report{Results: one}, plan); got != exitNothingJudged {
+		t.Errorf("one pass against a floor of two: exit = %d, want %d", got, exitNothingJudged)
+	}
+	two := []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunPassed}}
+	if got := codeFor(localrun.Report{Results: two}, plan); got != exitPass {
+		t.Errorf("two passes against a floor of two: exit = %d, want %d", got, exitPass)
 	}
 }
 

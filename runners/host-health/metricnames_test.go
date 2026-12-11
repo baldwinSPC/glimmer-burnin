@@ -202,7 +202,7 @@ func TestEvidenceMetricNamesAreWellFormed(t *testing.T) {
 // TestALabelValuedMetricIsNotThresholdable pins eccMode on the other side of
 // that line.
 //
-// Its values are "Enabled", "Disabled" and "unsupported" — strings, never
+// Its values are "enabled", "disabled", "mixed" and "unsupported" — strings, never
 // numbers — and a threshold is compared as a float64. So a gate on it does not
 // merely fail to help: it fails CLOSED on every node forever, and reads as a
 // hardware verdict on healthy hardware. That is the same defect the registry

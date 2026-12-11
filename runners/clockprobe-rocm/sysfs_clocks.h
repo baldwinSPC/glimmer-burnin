@@ -25,7 +25,8 @@
 //   class/drm/card*/device/vendor           PCI vendor id; 0x1002 is AMD
 //   class/drm/card*/device/pp_dpm_sclk      DPM levels, "N: <mhz>Mhz [*]"
 //   class/drm/card*/device/gpu_busy_percent utilization, integer percent
-//   .../device/hwmon/hwmon*/temp1_input     edge temperature, millidegree C
+//   .../device/hwmon/hwmon*/temp*_input     temperature by tempN_label (junction,
+//                                           edge, mem), else temp1_input; milli-C
 //   .../device/hwmon/hwmon*/power1_average  board/package power, microwatt
 //   .../device/hwmon/hwmon*/power1_input    fallback for power1_average
 
@@ -39,6 +40,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include "hwmon_temp.h"
 
 namespace sysfsclocks {
 
@@ -233,13 +236,9 @@ inline std::optional<double> ReadNumber(const std::filesystem::path &p) {
 	}
 }
 
-// ReadTempC reads hwmon temp1_input, which is millidegrees Celsius.
-inline std::optional<double> ReadTempC(const Card &c) {
-	if (c.hwmon.empty()) return std::nullopt;
-	const auto v = ReadNumber(c.hwmon / "temp1_input");
-	if (!v) return std::nullopt;
-	return *v / 1000.0;
-}
+// ReadTempC reads the part's temperature by hwmon label (junction, edge, mem),
+// falling back to temp1_input; see hwmon_temp.h.
+inline std::optional<double> ReadTempC(const Card &c) { return hwmontemp::ReadTempC(c.hwmon); }
 
 // ReadPowerW reads hwmon power1_average (microwatt), falling back to
 // power1_input — the same order Glimmer's own sysfs probe uses.

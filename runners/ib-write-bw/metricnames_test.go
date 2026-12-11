@@ -4,6 +4,8 @@
 package main
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -123,5 +125,75 @@ func TestErrorExitCodeIsError(t *testing.T) {
 	res := runner.Parse(kind, "IB_WRITE_BW_ERROR: no client connected\n", exitError)
 	if res.Verdict != runner.VerdictError {
 		t.Errorf("verdict = %v, want Error", res.Verdict)
+	}
+}
+
+// A plan reduced to fit RLIMIT_MEMLOCK still measures a healthy number, so the
+// result itself must say what ran. These cover the whole path a reduction takes
+// from fitToMemlock's notes to canonical, registered metric names and a Message
+// that names the reduction.
+func TestReducedPlanIsVisibleInTheResult(t *testing.T) {
+	_, _, notes, ok := fitToMemlock(1<<20, 4, budgetFor(eightMiB))
+	if !ok || len(notes) == 0 {
+		t.Fatalf("setup: expected a reduced plan, got notes=%v ok=%v", notes, ok)
+	}
+	var out strings.Builder
+	out.WriteString("bw_average=99.60\n")
+	for _, kv := range planMetrics(512<<10, 4, 55, notes) {
+		out.WriteString(kv[0] + "=" + kv[1] + "\n")
+	}
+	out.WriteString("IB_WRITE_BW_PASS: measured 99.60 Gb/s average" + reducedSuffix(notes) + "\n")
+
+	res := runner.Parse(kind, out.String(), 0)
+	for name, want := range map[string]string{
+		"messageBytes":     "524288",
+		"queuePairs":       "4",
+		"bandwidthWindowS": "55",
+		"memlockReduced":   "1",
+	} {
+		if got := res.Metrics[name]; got != want {
+			t.Errorf("metric %q = %q, want %q (metrics %v)", name, got, want, res.Metrics)
+		}
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("%s is emitted but not registered in pkg/contract", name)
+		}
+		if contract.SafeToThresholdOn(name) {
+			t.Errorf("%s is evidence, not an acceptance number", name)
+		}
+	}
+	if len(res.InvalidNames) != 0 {
+		t.Errorf("invalid metric names: %v", res.InvalidNames)
+	}
+	if !strings.Contains(res.Message, "REDUCED TO FIT RLIMIT_MEMLOCK") ||
+		!strings.Contains(res.Message, "message size 1048576 -> 524288 bytes") {
+		t.Errorf("Message does not record the reduction: %q", res.Message)
+	}
+}
+
+func TestUnreducedPlanSaysSoAndAddsNoSuffix(t *testing.T) {
+	got := map[string]string{}
+	for _, kv := range planMetrics(1<<20, 4, 55, nil) {
+		got[kv[0]] = kv[1]
+	}
+	if got["memlock_reduced"] != "0" || got["message_bytes"] != "1048576" || got["queue_pairs"] != "4" {
+		t.Errorf("unreduced plan metrics = %v", got)
+	}
+	if s := reducedSuffix(nil); s != "" {
+		t.Errorf("reducedSuffix(nil) = %q, want empty", s)
+	}
+}
+
+// The notes must survive the control channel, or the client cannot report them.
+func TestReductionNotesCrossTheControlChannel(t *testing.T) {
+	b, err := json.Marshal(message{Kind: kindPhase, Phase: phaseBandwidth, Reduced: []string{"queue pairs 4 -> 2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m message
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Reduced) != 1 || m.Reduced[0] != "queue pairs 4 -> 2" {
+		t.Errorf("Reduced = %v after a round trip", m.Reduced)
 	}
 }

@@ -47,15 +47,59 @@ please do not add one.
 CRDs live in `crds/`, which is Helm's convention and carries Helm's caveat:
 **Helm installs them on first install and never upgrades or deletes them.**
 
-That is stated rather than worked around. To upgrade the CRDs:
+That is stated rather than worked around. To upgrade the CRDs to the version you
+are installing, apply the `crds/` directory of that release. From a checkout of
+the release tag:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/baldwinSPC/glimmer-burnin/v0.6.0/config/crd/
+git checkout v0.10.4
+kubectl apply --server-side -f deploy/charts/glimmer-burnin/crds/
 ```
+
+Or without a checkout, from the chart in the registry. **This works only once
+the chart is published there**, which nothing in this repository does yet
+(#571); until it is, use the checkout form above:
+
+```sh
+helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.10.4 \
+  | kubectl apply --server-side -f -
+```
+
+The full upgrade procedure, including backing up stored runs first and checking
+the CRDs took, is in [`docs/upgrading.md`](../../../docs/upgrading.md).
+
+Use the version of the release you are running. `--server-side` is there because
+client-side apply writes the whole object into an annotation, which the larger
+CRDs exceed.
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing
 them deletes every stored result in the cluster.
+
+## Namespace, Pod Security and NetworkPolicy
+
+The operator's namespace is labelled for Pod Security Admission at the
+`restricted` level. The manager Pod meets that level (non-root, RuntimeDefault
+seccomp, no privilege escalation, all capabilities dropped), so nothing about
+the operator changes. What the label does is refuse Pods in the namespace that do
+not meet it.
+
+**Keep `BurnInRun`, `BurnInTest` and `BurnInProfile` objects out of this
+namespace.** Runner Pods are created in the namespace of their run, and runner
+Pods routinely need privileges restricted does not allow, so admission refuses
+them. Runs belong in their own namespace.
+
+The label is set on the namespace by `kubectl apply -f config/manager/manager.yaml`
+(or `make deploy`). With Helm, set `namespace.create=true` and install without
+`--create-namespace`. Helm then owns the namespace and keeps it on uninstall.
+
+The NetworkPolicy is off by default. Enable it with `networkPolicy.enabled=true`.
+It selects the manager Pod only and needs a CNI that enforces NetworkPolicy.
+Egress allows DNS and TCP 443 and 6443 to any destination, which reaches the
+apiserver and https webhook sinks. A sink on another port, or an apiserver on
+another port, needs `networkPolicy.extraEgress`. Ingress allows the health port
+from anywhere and the metrics port from `networkPolicy.metricsFrom`, which is
+open when empty.
 
 ## Without Helm
 
