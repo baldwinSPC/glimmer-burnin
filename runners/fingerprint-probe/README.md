@@ -115,11 +115,51 @@ graphics, counting one would report hardware the fleet does not have, and
 An unknown vendor ID keeps its raw hex. The ID is true; "unknown" is not, and
 the hex is what lets someone look the part up.
 
+## Link width, link speed and port state
+
+Read from `/sys/bus/pci/devices`, `/sys/class/net` and `/sys/class/infiniband`
+(`links.go`). The runner holds no expectation of what a platform's links should
+be; unreadable reads `n/a`, never 0.
+
+- **PCIe.** For display/3D, network and NVMe devices, `current_link_width`
+  against `max_link_width` of the same device. `pcieGpuLinksDegraded`,
+  `pcieNicLinksDegraded`, `pcieNvmeLinksDegraded` and their sum
+  `pcieLinksDegraded` count links trained narrower than advertised (gate
+  `Equal 0`); `pcieLinkDetail` names them. Speed below maximum is reported
+  separately as `pcie<Class>LinkSpeedBelowMax` and is Evidence: an idle link
+  retrains to a lower generation, so it is not a sound gate. A device that
+  exposes no link files makes a zero count `n/a`.
+- **Upstream port.** The bridge a device hangs off is found from its sysfs
+  path. `pcieUpstreamLinksDegraded` counts devices whose bridge link is
+  narrower than the bridge's maximum or than the device's own width.
+- **AER, per device.** `aer_dev_{correctable,nonfatal,fatal}` totals are read
+  per device: `pcieDevicesAerFatal` and `pcieDevicesAerNonfatal` count devices
+  (gate `Equal 0`), `pcieAerCorrectableTotal` is the sum, and `pcieAerDetail`
+  names the cards. A device without AER counters makes a zero `n/a`.
+- **Per-device expectation.** `FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH` gives
+  `pcieLinksBelowExpectedWidth`.
+- **Ethernet.** Physical interfaces only (a backing device): `ethPortCount`,
+  `ethPortsDown`, `ethPortSpeedMinGbps` (up ports). Management NICs are
+  included.
+- **InfiniBand.** `ibPortCount`, `ibPortsNotActive`, `ibPortsNotLinkUp`,
+  `ibPortRateMinGbps`, `ibPortWidthMin` (ACTIVE ports; width is the `4` of
+  `4X`). RoCE ports are counted as Ethernet, not twice.
+- **Against an expectation.** Gate the minimums against the rate the profile
+  wants, or set `FINGERPRINT_PROBE_EXPECTED_PORT_GBPS` in `spec.runner.env` and
+  gate `portsBelowExpectedSpeed Equal 0` (a down port counts as below).
+
+Relation to host-health: its `pcieLinkWidthDeficit` and `pcieLinkGenDeficit`
+are driver-reported, GPU only. These names are distinct on purpose, so a profile
+that runs both gets two independent readings.
+
 ## Environment
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `FINGERPRINT_PROBE_SYSFS` | `/host/sys` | where the host's sysfs is mounted |
+| `FINGERPRINT_PROBE_EXPECTED_PORT_GBPS` | unset | the rate every Ethernet and InfiniBand port should run at, set by the profile through `spec.runner.env`; unset means `portsBelowExpectedSpeed` is not emitted |
+| `FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH` | unset | per-device lane expectation from the profile: comma-separated `<PCI address prefix>=<lanes>`, longest prefix wins (`0000:3b=16,0000:5e=16`); unset or malformed means `pcieLinksBelowExpectedWidth` is not emitted |
+| `FINGERPRINT_PROBE_PORT_EXCLUDE` | unset | comma-separated globs on interface and InfiniBand device names (`eno*,mlx5_bond*`) left out of every port metric, so management NICs are not fabric ports |
 
 Host access is through `spec.runner.hostPaths` and nothing else, read-only. The
 runner requests **no accelerator** and sets no `NVIDIA_*` environment — it has
