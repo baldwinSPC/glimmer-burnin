@@ -1707,6 +1707,9 @@ spec:
                       - HostnameLabel
                       - NotHeld
                       - DevicesAllocatable
+                      - FabricPrerequisites
+                      - DeviceCount
+                      - ImagesResolve
                       type: string
                     type: array
                 type: object
@@ -2442,8 +2445,11 @@ spec:
                             format: date-time
                             type: string
                           message:
-                            description: Message is a human-readable outcome for this
-                              execution.
+                            description: |-
+                              Message is a human-readable outcome for this execution. The controller
+                              clamps it to this bound before writing, so the schema never refuses a
+                              status write over a long message.
+                            maxLength: 8192
                             type: string
                           metrics:
                             additionalProperties:
@@ -2518,8 +2524,11 @@ spec:
                       format: date-time
                       type: string
                     message:
-                      description: Message is a human-readable outcome (a failing
-                        threshold, the real error).
+                      description: |-
+                        Message is a human-readable outcome (a failing threshold, the real error).
+                        The controller clamps it to this bound before writing, so the schema
+                        never refuses a status write over a long message.
+                      maxLength: 8192
                       type: string
                     metrics:
                       additionalProperties:

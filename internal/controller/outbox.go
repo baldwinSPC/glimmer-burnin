@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -32,13 +34,29 @@ import (
 // per-delivery exponential backoff between attempts. Reconcile never waits on
 // a sink.
 //
-// WHAT IS DURABLE AND WHAT IS NOT. The queue is in memory, on purpose: the one
-// delivery that must not be lost — the terminal envelope — is already made
-// durable by the run's pending-terminal-delivery annotation, which
-// reconcileTerminal keeps re-Submitting until the outbox reports it landed or
-// failed permanently. Everything else is best-effort by contract (a missed
-// Running or TestCompleted is superseded by the cumulative envelopes after it),
-// so a restart losing the queue loses nothing a consumer was promised.
+// WHAT IS DURABLE AND WHAT IS NOT. The queue is in memory; what makes a
+// delivery survive a manager restart is a small marker on the RUN, re-Submitted
+// by its reconcile until the outbox reports how it settled:
+//
+//   - the terminal envelope: the pending-terminal-delivery annotation, which
+//     reconcileTerminal keeps re-Submitting;
+//   - the latest checkpoint: the pending-checkpoint-delivery annotation, one
+//     sequence number, which step replays (see replayCheckpoint).
+//
+// A new manager starts with an empty queue, reconciles every run, and the
+// markers put back exactly what was owed. Everything else is best-effort by
+// contract (a missed Running or TestCompleted is superseded by the cumulative
+// envelopes after it), so a restart losing it loses nothing a consumer was
+// promised.
+//
+// WHAT STOPS IT TRYING. A permanent failure (a 4xx, a refused transport
+// policy) is tried once. A transient one is retried with backoff until it
+// lands or until MaxAge has passed since the delivery became owed — measured
+// from durable state (the run's finishedAt, the checkpoint's window), so a
+// restart does not reset the clock. Giving up is never silent: it settles as
+// deliveryExpired, which the run records as a condition and an Event. A
+// per-sink circuit breaker (outbox_breaker.go) stops a dead sink from eating
+// the workers in the meantime.
 //
 // Delivery state is recorded in three places: on the outbox entry (which
 // reconcileTerminal reads back), on the BurnInSink's status (lastDelivery /
@@ -57,6 +75,13 @@ type DeliveryOutbox struct {
 	// Now is the clock for sink status timestamps. Nil means time.Now.
 	Now func() time.Time
 
+	// Recorder emits the circuit breaker's Events on the BurnInSink. Nil is
+	// tolerated: the sink's CircuitOpen condition still carries the state.
+	Recorder record.EventRecorder
+	// Metrics receives queue depth, attempts, failures and breaker state. Nil
+	// records nothing.
+	Metrics *OutboxMetrics
+
 	// Workers is the number of concurrent deliveries. Zero means 4.
 	Workers int
 	// Capacity bounds the number of entries held. Zero means 4096. A Submit
@@ -72,11 +97,21 @@ type DeliveryOutbox struct {
 	// BaseBackoff and MaxBackoff shape the per-delivery exponential backoff.
 	// Zero means 2 s and 2 min.
 	BaseBackoff, MaxBackoff time.Duration
+	// MaxAge is how long a delivery may stay owed, counted from when it became
+	// owed, before a transient failure gives it up for good. Zero means 24 h.
+	MaxAge time.Duration
+	// BreakerThreshold is how many consecutive transient failures open a
+	// sink's circuit breaker. Zero means 5; negative disables the breaker.
+	BreakerThreshold int
+	// BreakerCooldown is how long an open breaker pauses a sink before one
+	// probe is let through. Zero means 1 min.
+	BreakerCooldown time.Duration
 
-	once  sync.Once
-	mu    sync.Mutex
-	jobs  map[string]*outboxJob
-	queue workqueue.TypedRateLimitingInterface[string]
+	once     sync.Once
+	mu       sync.Mutex
+	jobs     map[string]*outboxJob
+	breakers map[string]*circuitBreaker
+	queue    workqueue.TypedRateLimitingInterface[string]
 }
 
 // deliveryState is what the outbox knows about one Submitted delivery.
@@ -95,6 +130,9 @@ const (
 	deliveryFailedRetryable
 	// deliveryRefused: the outbox is at Capacity and did not take it.
 	deliveryRefused
+	// deliveryExpired: still failing transiently after MaxAge. Given up for
+	// good; Submitting the same envelope again does not restart it.
+	deliveryExpired
 )
 
 type outboxJob struct {
@@ -107,6 +145,8 @@ type outboxJob struct {
 	state     deliveryState
 	attempts  int
 	settledAt time.Time
+	// since is when the delivery became owed; MaxAge counts from it.
+	since time.Time
 }
 
 // settledRetention is how long a tracked outcome is kept for its run to read.
@@ -124,6 +164,7 @@ func (o *DeliveryOutbox) init() {
 			maxB = 2 * time.Minute
 		}
 		o.jobs = map[string]*outboxJob{}
+		o.breakers = map[string]*circuitBreaker{}
 		o.queue = workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.NewTypedItemExponentialFailureRateLimiter[string](base, maxB),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: "sink-delivery"})
@@ -158,6 +199,17 @@ func (o *DeliveryOutbox) attemptTimeout() time.Duration {
 	return deliveryTimeout
 }
 
+func (o *DeliveryOutbox) maxAge() time.Duration {
+	if o.MaxAge > 0 {
+		return o.MaxAge
+	}
+	return 24 * time.Hour
+}
+
+func (o *DeliveryOutbox) expired(j *outboxJob) bool {
+	return o.now().Sub(j.since) >= o.maxAge()
+}
+
 func (o *DeliveryOutbox) maxAttempts() int {
 	if o.MaxAttempts > 0 {
 		return o.MaxAttempts
@@ -181,23 +233,36 @@ func outboxKey(run *burninv1alpha1.BurnInRun, sinkName string, reason contract.R
 // Submit hands a delivery to the outbox and reports what is known about it.
 // It never blocks on the network.
 //
+// since is when the delivery became owed, for MaxAge; zero means now. Callers
+// pass a time derived from durable state where there is one, so a restart
+// does not hand a dead sink a fresh MaxAge.
+//
 // A key already pending has its envelope replaced (the newest snapshot wins)
-// and stays pending. A tracked key that has settled reports how; one that ran
-// out of attempts is started over.
-func (o *DeliveryOutbox) Submit(key string, run types.NamespacedName, sinkName string, env *contract.Envelope, tracked bool) deliveryState {
+// and stays pending. A tracked key that has settled reports how, unless the
+// envelope is a different delivery (a newer checkpoint under the same key),
+// which starts fresh; one that ran out of attempts is started over.
+func (o *DeliveryOutbox) Submit(key string, run types.NamespacedName, sinkName string, env *contract.Envelope, tracked bool, since time.Time) deliveryState {
 	o.init()
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	defer o.updateDepthLocked()
 	o.sweepLocked()
+	if since.IsZero() {
+		since = o.now()
+	}
 
 	if j, ok := o.jobs[key]; ok {
-		switch j.state {
-		case deliveryPending:
+		switch {
+		case j.state == deliveryPending:
+			if j.env.DeliveryID != env.DeliveryID {
+				j.since = since
+			}
 			j.env = env
 			j.tracked = j.tracked || tracked
 			return deliveryPending
-		case deliveryFailedRetryable:
-			j.env, j.state, j.attempts, j.settledAt = env, deliveryPending, 0, time.Time{}
+		case j.state == deliveryFailedRetryable || j.env.DeliveryID != env.DeliveryID:
+			j.env, j.state, j.attempts, j.settledAt, j.since = env, deliveryPending, 0, time.Time{}, since
+			j.tracked = j.tracked || tracked
 			o.queue.Forget(key)
 			o.queue.Add(key)
 			return deliveryPending
@@ -210,9 +275,37 @@ func (o *DeliveryOutbox) Submit(key string, run types.NamespacedName, sinkName s
 			"run", run.String(), "reason", string(env.Reason), "capacity", o.capacity())
 		return deliveryRefused
 	}
-	o.jobs[key] = &outboxJob{run: run, sinkName: sinkName, env: env, tracked: tracked}
+	o.jobs[key] = &outboxJob{run: run, sinkName: sinkName, env: env, tracked: tracked, since: since}
 	o.queue.Add(key)
 	return deliveryPending
+}
+
+// Drop forgets a delivery that is no longer owed — a checkpoint once its run
+// has reached a verdict, which supersedes it. One already in flight finishes
+// its attempt and is then discarded.
+func (o *DeliveryOutbox) Drop(key string) {
+	o.init()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, ok := o.jobs[key]; ok {
+		delete(o.jobs, key)
+		o.queue.Forget(key)
+		o.updateDepthLocked()
+	}
+}
+
+// updateDepthLocked publishes how many deliveries have not settled.
+func (o *DeliveryOutbox) updateDepthLocked() {
+	if o.Metrics == nil {
+		return
+	}
+	n := 0
+	for _, j := range o.jobs {
+		if j.state == deliveryPending {
+			n++
+		}
+	}
+	o.Metrics.setDepth(n)
 }
 
 // sweepLocked forgets tracked outcomes nobody came back for.
@@ -266,44 +359,96 @@ func (o *DeliveryOutbox) processNext(ctx context.Context) bool {
 		return true
 	}
 	run, sinkName, env := j.run, j.sinkName, j.env
+	admitted, wait, tr := o.admitLocked(run.Namespace, sinkName)
+	if !admitted {
+		// The sink's breaker is open. Waiting costs no attempt, but it does
+		// age the delivery, and one owed for longer than MaxAge is given up
+		// here rather than held behind a sink that never comes back.
+		if o.expired(j) {
+			o.expireLocked(key, j, fmt.Errorf("the sink's circuit breaker is open"))
+		} else {
+			if untilExpiry := j.since.Add(o.maxAge()).Sub(o.now()); untilExpiry < wait {
+				wait = untilExpiry
+			}
+			o.queue.AddAfter(key, wait)
+		}
+		o.updateDepthLocked()
+		o.mu.Unlock()
+		return true
+	}
 	o.mu.Unlock()
+	o.announce(ctx, tr)
 
 	err := o.attempt(ctx, run.Namespace, sinkName, env)
 
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	j, ok = o.jobs[key]
-	if !ok {
-		return true
+	result := attemptSucceeded
+	switch {
+	case err == nil:
+	case sink.IsPermanent(err):
+		result = attemptPermanent
+	case ctx.Err() != nil:
+		result = attemptAborted
+	default:
+		result = attemptTransient
 	}
+	if result != attemptAborted {
+		o.Metrics.attempt(run.Namespace, sinkName, [...]string{"success", "transient", "permanent"}[result])
+	}
+
+	o.mu.Lock()
+	tr = o.recordLocked(run.Namespace, sinkName, result)
+	o.settleAttemptLocked(key, env, err, result)
+	o.updateDepthLocked()
+	o.mu.Unlock()
+	o.announce(ctx, tr)
+	return true
+}
+
+// settleAttemptLocked decides what happens to a delivery after one attempt.
+func (o *DeliveryOutbox) settleAttemptLocked(key string, env *contract.Envelope, err error, result attemptResult) {
+	j, ok := o.jobs[key]
+	if !ok {
+		return // dropped while in flight
+	}
+	run, sinkName := j.run, j.sinkName
 	j.attempts++
 	switch {
-	case err == nil && j.env.DeliveryID != env.DeliveryID:
+	case result == attemptSucceeded && j.env.DeliveryID != env.DeliveryID:
 		// Superseded while in flight (a newer checkpoint arrived): what landed
 		// is already stale, so send the newer one straight away.
 		j.attempts = 0
 		o.queue.Forget(key)
 		o.queue.Add(key)
-		return true
-	case err == nil:
+	case result == attemptSucceeded:
 		o.settleLocked(key, j, deliveryDelivered)
-	case sink.IsPermanent(err):
+	case result == attemptPermanent:
 		o.Log.Error(err, "delivery failed permanently", "sink", sinkName, "run", run.String(), "reason", string(env.Reason))
+		o.Metrics.failure(run.Namespace, sinkName, "permanent")
 		o.settleLocked(key, j, deliveryFailedPermanent)
-	case ctx.Err() != nil:
-		// Shutting down: leave it pending; a terminal one is re-Submitted by
-		// the next manager, everything else is best-effort.
-		return true
+	case result == attemptAborted:
+		// Shutting down: leave it pending; the run's durable marker has the
+		// next manager re-Submit it.
+	case o.expired(j):
+		o.expireLocked(key, j, err)
 	case j.attempts >= o.maxAttempts():
 		o.Log.Error(err, "delivery abandoned after retries", "sink", sinkName, "run", run.String(),
 			"reason", string(env.Reason), "attempts", j.attempts)
+		o.Metrics.failure(run.Namespace, sinkName, "exhausted")
 		o.settleLocked(key, j, deliveryFailedRetryable)
 	default:
 		o.Log.V(1).Info("delivery failed; will retry", "sink", sinkName, "run", run.String(),
 			"reason", string(env.Reason), "attempt", j.attempts, "error", err.Error())
 		o.queue.AddRateLimited(key)
 	}
-	return true
+}
+
+// expireLocked gives a delivery up for good after MaxAge.
+func (o *DeliveryOutbox) expireLocked(key string, j *outboxJob, cause error) {
+	o.Log.Error(cause, "delivery given up: still failing after the maximum age", "sink", j.sinkName,
+		"run", j.run.String(), "reason", string(j.env.Reason), "maxAge", o.maxAge().String(),
+		"owedSince", j.since.UTC().Format(time.RFC3339))
+	o.Metrics.failure(j.run.Namespace, j.sinkName, "expired")
+	o.settleLocked(key, j, deliveryExpired)
 }
 
 // settleLocked records an outcome. Untracked jobs are forgotten; tracked ones
