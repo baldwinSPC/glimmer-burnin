@@ -61,6 +61,15 @@ type ConfigMapSink struct {
 type BurnInSinkStatus struct {
 	LastDelivery *metav1.Time `json:"lastDelivery,omitempty"`
 	LastError    string       `json:"lastError,omitempty"`
+
+	// Conditions carries the operator's delivery circuit breaker for this sink
+	// as type CircuitOpen: True (reason Open or HalfOpen) while deliveries to it
+	// are paused after consecutive transient failures, False (reason Closed)
+	// once a delivery lands again.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true

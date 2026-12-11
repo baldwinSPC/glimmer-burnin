@@ -9,6 +9,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -18,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	corev1 "k8s.io/api/core/v1"
@@ -86,6 +88,8 @@ func main() {
 	var metricsAddr, probeAddr, clusterName string
 	var enableLeaderElection bool
 	var sinkPolicy sink.TransportPolicy
+	var sinkMaxAge, sinkBreakerCooldown time.Duration
+	var sinkBreakerThreshold int
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&clusterName, "cluster-name", "",
@@ -102,6 +106,14 @@ func main() {
 		"Allow Webhook sinks with an http:// URL. Never with a token or userinfo, which are refused over plain HTTP regardless.")
 	flag.BoolVar(&sinkPolicy.AllowInsecureSkipVerify, "sink-allow-insecure-skip-verify", false,
 		"Honour insecureSkipVerify on Webhook sinks. Without it such a sink is refused rather than silently verified.")
+	flag.DurationVar(&sinkMaxAge, "sink-delivery-max-age", 24*time.Hour,
+		"How long a delivery may keep failing transiently, counted from when it became owed (a terminal "+
+			"envelope: the run's finishedAt), before it is given up. A given-up terminal delivery is recorded on "+
+			"the run as the TerminalDeliveryFailed condition; the verdict itself is unaffected.")
+	flag.IntVar(&sinkBreakerThreshold, "sink-breaker-threshold", 5,
+		"Consecutive transient delivery failures that open a sink's circuit breaker. Negative disables the breaker.")
+	flag.DurationVar(&sinkBreakerCooldown, "sink-breaker-cooldown", time.Minute,
+		"How long an open circuit breaker pauses deliveries to a sink before one probe is sent.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -128,6 +140,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Delivery metrics, on controller-runtime's registry so they are served
+	// from the manager's existing /metrics endpoint.
+	outboxMetrics := controller.NewOutboxMetrics()
+	if err := outboxMetrics.Register(ctrlmetrics.Registry); err != nil {
+		setupLog.Error(err, "unable to register sink outbox metrics")
+		os.Exit(1)
+	}
+
 	if err := (&controller.BurnInRunReconciler{
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
@@ -136,9 +156,14 @@ func main() {
 		// reconcile: a slow webhook must not delay a pod kill or a cordon
 		// release on any run. SetupWithManager starts it with the manager.
 		Outbox: &controller.DeliveryOutbox{
-			Client: mgr.GetClient(),
-			Policy: sinkPolicy,
-			Log:    ctrl.Log.WithName("sink-outbox"),
+			Client:           mgr.GetClient(),
+			Policy:           sinkPolicy,
+			Log:              ctrl.Log.WithName("sink-outbox"),
+			Recorder:         mgr.GetEventRecorderFor("sink-outbox"),
+			Metrics:          outboxMetrics,
+			MaxAge:           sinkMaxAge,
+			BreakerThreshold: sinkBreakerThreshold,
+			BreakerCooldown:  sinkBreakerCooldown,
 		},
 		SinkPolicy: sinkPolicy,
 		// The same namespace the NodeFingerprint controller writes to, so a run

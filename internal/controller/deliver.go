@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -36,8 +37,7 @@ func (r *BurnInRunReconciler) deliverPhase(
 	sinks []string,
 	phase burninv1alpha1.RunPhase,
 ) bool {
-	ok, _ := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), false)
-	return ok
+	return r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), false, time.Time{}).ok
 }
 
 // conditionDeliveryFailed marks a terminal delivery that was given up on.
@@ -45,30 +45,43 @@ const conditionDeliveryFailed = "TerminalDeliveryFailed"
 
 // deliverTerminal delivers a terminal phase and reports whether the caller may
 // stop retrying: true when every sink accepted it, and ALSO true when the
-// failure is permanent. A permanent failure (a size overflow, a misconfigured
-// sink, a receiver's 4xx) cannot be fixed by sending the same envelope again,
-// so requeueing every few minutes forever would only bury the cause. The
-// give-up is recorded on the run as a condition and an Event, and the verdict
-// itself is untouched.
+// delivery has been given up on. A permanent failure (a size overflow, a
+// misconfigured sink, a receiver's 4xx) cannot be fixed by sending the same
+// envelope again, so requeueing every few minutes forever would only bury the
+// cause; and a sink still failing transiently once the outbox's MaxAge has
+// passed since the run finished is treated the same way, so a dead sink cannot
+// hold the run (and its TTL) forever. The give-up is recorded on the run as a
+// condition and an Event, and the verdict itself is untouched.
 //
 // With an Outbox the call does not wait for the network: false means "not yet",
-// and the outbox wakes the run when the delivery settles.
+// and the outbox wakes the run when the delivery settles. MaxAge counts from
+// status.finishedAt, which is durable, so a manager restart does not reset it.
 func (r *BurnInRunReconciler) deliverTerminal(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
 	sinks []string,
 	phase burninv1alpha1.RunPhase,
 ) bool {
-	ok, permanent := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), true)
-	if ok || !permanent {
-		return ok
+	var since time.Time
+	if run.Status.FinishedAt != nil {
+		since = run.Status.FinishedAt.Time
 	}
+	out := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), true, since)
+	if out.ok || !out.final() {
+		return out.ok
+	}
+	reason := "PermanentSinkError"
 	msg := fmt.Sprintf("terminal %s delivery failed permanently and will not be retried: see the sink's status.lastError", phase)
+	if out.expired > 0 {
+		reason = "DeliveryMaxAgeExceeded"
+		msg = fmt.Sprintf("terminal %s delivery was given up after still failing past the outbox's maximum age "+
+			"(--sink-delivery-max-age) and will not be retried: see the sink's status.lastError and CircuitOpen condition", phase)
+	}
 	log.FromContext(ctx).Error(errors.New(msg), "giving up on terminal delivery", "phase", string(phase))
 	meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
 		Type:               conditionDeliveryFailed,
 		Status:             metav1.ConditionTrue,
-		Reason:             "PermanentSinkError",
+		Reason:             reason,
 		Message:            msg,
 		ObservedGeneration: run.Generation,
 	})
@@ -91,8 +104,7 @@ func (r *BurnInRunReconciler) deliverTestCompleted(
 	sinks []string,
 	key string,
 ) bool {
-	ok, _ := r.deliver(ctx, run, sinks, contract.ReasonTestCompleted, sink.TestKey(key), false)
-	return ok
+	return r.deliver(ctx, run, sinks, contract.ReasonTestCompleted, sink.TestKey(key), false, time.Time{}).ok
 }
 
 // deliverCheckpoint sends the cumulative mid-run snapshot.
@@ -104,18 +116,124 @@ func (r *BurnInRunReconciler) deliverTestCompleted(
 // included, with their latest parsed metrics — evidence, not a verdict, and no
 // threshold has been applied to any of it.
 //
-// Failures are not retried. A checkpoint that does not land is superseded by
-// the next one, since each carries the whole cumulative state; scheduling a
-// retry would only queue a stale snapshot behind a fresher one.
+// A checkpoint that does not land is superseded by the next one, since each
+// carries the whole cumulative state; a newer one replaces an older one still
+// waiting in the outbox rather than queueing behind it.
+//
+// With an Outbox the latest undelivered sequence is also kept on the run, in
+// pendingCheckpointAnnotation, so a manager restart does not lose it: the new
+// manager's first pass over the run replays it (replayCheckpoint). The marker
+// is one integer, overwritten in place, and cleared once the checkpoint has
+// settled — so it cannot grow with the run.
 func (r *BurnInRunReconciler) deliverCheckpoint(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
 	sinks []string,
 	sequence int,
 ) bool {
-	ok, _ := r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence), false)
-	return ok
+	if r.Outbox == nil || len(sinks) == 0 {
+		return r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence), false, time.Time{}).ok
+	}
+	out := r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence),
+		true, checkpointOwedSince(run, sequence))
+
+	want, mark := strconv.Itoa(sequence), true
+	if out.ok || out.final() {
+		mark = false
+		if !out.ok {
+			// Never silent: the sink's status and the log already say why;
+			// the run says that this one checkpoint was not delivered.
+			msg := fmt.Sprintf("checkpoint %d was not delivered to every sink and will not be retried; "+
+				"the next checkpoint or the verdict carries the same cumulative state", sequence)
+			log.FromContext(ctx).Info(msg)
+			if r.Recorder != nil {
+				r.Recorder.Event(run, corev1.EventTypeWarning, "CheckpointDeliveryFailed", msg)
+			}
+		}
+	}
+	cur, has := run.Annotations[pendingCheckpointAnnotation]
+	if mark == has && (!mark || cur == want) {
+		return out.ok
+	}
+	if mark {
+		if run.Annotations == nil {
+			run.Annotations = map[string]string{}
+		}
+		run.Annotations[pendingCheckpointAnnotation] = want
+	} else {
+		delete(run.Annotations, pendingCheckpointAnnotation)
+	}
+	if err := r.updateKeepingStatus(ctx, run); err != nil {
+		// Not fatal: the delivery itself is queued. A lost marker only costs
+		// this checkpoint's survival across a restart, and the next pass or
+		// checkpoint writes it again.
+		log.FromContext(ctx).V(1).Info("could not record the pending checkpoint on the run", "error", err.Error())
+	}
+	return out.ok
 }
+
+// replayCheckpoint re-Submits the checkpoint a run's marker says is still
+// owed. After a manager restart the outbox is empty and this is what puts the
+// checkpoint back; otherwise the Submit finds it already queued (and only
+// refreshes its envelope) or settled, and the marker is cleared.
+func (r *BurnInRunReconciler) replayCheckpoint(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) {
+	v, ok := run.Annotations[pendingCheckpointAnnotation]
+	if !ok || r.Outbox == nil {
+		return
+	}
+	seq, err := strconv.Atoi(v)
+	if err != nil || seq < 0 {
+		delete(run.Annotations, pendingCheckpointAnnotation)
+		if err := r.updateKeepingStatus(ctx, run); err != nil {
+			log.FromContext(ctx).V(1).Info("could not clear a malformed checkpoint marker", "error", err.Error())
+		}
+		return
+	}
+	r.deliverCheckpoint(ctx, run, p.Sinks, seq)
+}
+
+// dropCheckpoints forgets any checkpoint a terminal run still has queued: the
+// terminal envelope supersedes it, and one landing after the verdict would
+// put a stale snapshot back next to it.
+func (r *BurnInRunReconciler) dropCheckpoints(run *burninv1alpha1.BurnInRun, sinks []string) {
+	delete(run.Annotations, pendingCheckpointAnnotation)
+	if r.Outbox == nil {
+		return
+	}
+	for _, name := range sinks {
+		r.Outbox.Drop(outboxKey(run, name, contract.ReasonCheckpoint, ""))
+	}
+}
+
+// checkpointOwedSince is when checkpoint sequence became owed: the start of
+// its window, derived from the run's start and the pinned plan's interval —
+// durable state, so the outbox's MaxAge survives a restart. Zero (meaning
+// "now") when it cannot be derived.
+func checkpointOwedSince(run *burninv1alpha1.BurnInRun, sequence int) time.Time {
+	p, ok, err := loadPlan(run)
+	if err != nil || !ok || p == nil || run.Status.StartedAt == nil {
+		return time.Time{}
+	}
+	interval := p.checkpointInterval()
+	if interval <= 0 {
+		return time.Time{}
+	}
+	return run.Status.StartedAt.Add(time.Duration(sequence) * interval)
+}
+
+// deliveryOutcome is what deliver knows about one envelope across its sinks.
+type deliveryOutcome struct {
+	// ok: every sink accepted it.
+	ok bool
+	// retryable: at least one sink may still accept it.
+	retryable bool
+	// expired counts sinks the outbox gave up on after MaxAge; the rest of
+	// the failures were permanent.
+	expired int
+}
+
+// final reports a failure that no retry will change.
+func (o deliveryOutcome) final() bool { return !o.ok && !o.retryable }
 
 // deliver builds the envelope for (reason, eventKey) and sends it to every
 // named sink. It reports whether EVERY sink accepted it and, when not, whether
@@ -127,8 +245,10 @@ func (r *BurnInRunReconciler) deliverCheckpoint(
 // With an Outbox the envelope is Submitted, one entry per sink, and the answer
 // is what the outbox knows so far: a pending delivery is "not ok, retryable".
 // tracked asks the outbox to keep the outcome for a later call to read back;
-// only the terminal envelope needs that. With no Outbox (unit tests, and any
-// caller that has not wired one) delivery happens inline, as it always did.
+// the terminal envelope and checkpoints need that. since is when the delivery
+// became owed (zero: now), for the outbox's MaxAge. With no Outbox (unit
+// tests, and any caller that has not wired one) delivery happens inline, as
+// it always did.
 func (r *BurnInRunReconciler) deliver(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -136,27 +256,31 @@ func (r *BurnInRunReconciler) deliver(
 	reason contract.Reason,
 	eventKey string,
 	tracked bool,
-) (ok bool, permanent bool) {
+	since time.Time,
+) deliveryOutcome {
 	if len(sinks) == 0 {
-		return true, false
+		return deliveryOutcome{ok: true}
 	}
 	logger := log.FromContext(ctx)
 	env := sink.EnvelopeFor(run, run.Spec.ProfileRef, reason, eventKey, r.now(), r.Cluster,
 		pinnedBaseline(run), pinnedProgress(run))
 
 	if r.Outbox != nil {
-		allOK, retryable := true, false
+		out := deliveryOutcome{ok: true}
 		nn := types.NamespacedName{Namespace: run.Namespace, Name: run.Name}
 		for _, name := range sinks {
-			switch r.Outbox.Submit(outboxKey(run, name, reason, eventKey), nn, name, env, tracked) {
+			switch r.Outbox.Submit(outboxKey(run, name, reason, eventKey), nn, name, env, tracked, since) {
 			case deliveryDelivered:
 			case deliveryFailedPermanent:
-				allOK = false
+				out.ok = false
+			case deliveryExpired:
+				out.ok = false
+				out.expired++
 			default:
-				allOK, retryable = false, true
+				out.ok, out.retryable = false, true
 			}
 		}
-		return allOK, !allOK && !retryable
+		return out
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
@@ -197,7 +321,7 @@ func (r *BurnInRunReconciler) deliver(
 			logger.V(1).Info("could not record delivery on sink status", "sink", name, "error", statusErr.Error())
 		}
 	}
-	return allOK, !allOK && !retryable
+	return deliveryOutcome{ok: allOK, retryable: retryable}
 }
 
 // pinnedBaseline reports whether the run that EXECUTED applied no gates, read

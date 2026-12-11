@@ -590,6 +590,10 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	if r.deadlineExceeded(run) {
 		return r.expire(ctx, run, p)
 	}
+	// A checkpoint still owed — after a manager restart, the one the old
+	// manager's outbox lost — goes back into the outbox before anything else
+	// is sent, and a settled one has its marker cleared.
+	r.replayCheckpoint(ctx, run, p)
 
 	pass, err := r.execute(ctx, run, p, !suspended(run))
 	if err != nil {
@@ -2370,6 +2374,8 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[pendingDeliveryAnnotation] = string(phase)
+	// The verdict supersedes any checkpoint still owed.
+	r.dropCheckpoints(run, sinks)
 	if holds {
 		run.Annotations[terminatingAnnotation] = string(phase)
 	}

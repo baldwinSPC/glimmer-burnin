@@ -34,6 +34,14 @@ const planAnnotation = "burnin.glimmer.ai/plan"
 // loop; the annotation is cleared once every sink has taken it.
 const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 
+// pendingCheckpointAnnotation holds the sequence number of the run's latest
+// checkpoint that has not yet settled at every sink. It is what makes a
+// checkpoint survive a manager restart: the outbox's queue is in memory, and
+// the run's first pass under a new manager re-Submits what this names. One
+// integer, overwritten by each newer checkpoint and cleared once it settles or
+// the run reaches a verdict.
+const pendingCheckpointAnnotation = "burnin.glimmer.ai/pending-checkpoint-delivery"
+
 // cancellingAnnotation records that the controller has OBSERVED spec.cancel and
 // has begun stopping the run. Its value is the reason the cancel carried.
 //

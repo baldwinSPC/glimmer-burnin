@@ -2,20 +2,25 @@ package envtest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // pendingTerminal is the annotation a run carries while its terminal envelope
@@ -218,5 +223,172 @@ func TestSinkDelivery_PlainHTTPRefusedUnlessAllowed(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Errorf("the receiver was contacted %d times; a token sink over http must never connect", hits.Load())
+	}
+}
+
+// pendingCheckpoint is the annotation a run carries while its latest
+// checkpoint is owed to a sink.
+const pendingCheckpoint = "burnin.glimmer.ai/pending-checkpoint-delivery"
+
+// switchableReceiver answers 503 until healthy is set, and records the
+// checkpoint sequences it accepted.
+type switchableReceiver struct {
+	*httptest.Server
+	healthy atomic.Bool
+	hits    atomic.Int32
+	mu      sync.Mutex
+	seqs    []int64
+}
+
+func newSwitchableReceiver(t *testing.T) *switchableReceiver {
+	r := &switchableReceiver{}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.hits.Add(1)
+		if !r.healthy.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var env contract.Envelope
+		_ = json.NewDecoder(req.Body).Decode(&env)
+		if env.Reason == contract.ReasonCheckpoint {
+			r.mu.Lock()
+			r.seqs = append(r.seqs, int64(env.CheckpointSequence))
+			r.mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func (r *switchableReceiver) gotCheckpoint(seq string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.seqs {
+		if strconv.FormatInt(s, 10) == seq {
+			return true
+		}
+	}
+	return false
+}
+
+// A checkpoint owed when the manager goes away survives the restart, against
+// a real apiserver: the marker is written through the real metadata path, and
+// a new reconciler with a new, empty outbox replays it.
+func TestSinkDelivery_CheckpointReplayedAfterRestart(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "ckpt-restart")
+	newNode(t, node)
+	recv := newSwitchableReceiver(t)
+
+	create(t,
+		webhookSinkObj(ns, "results", recv.URL, nil),
+		customTest(ns, "soak", func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.DurationSeconds = 3600
+			bt.Spec.CheckpointIntervalSeconds = int32p(60)
+		}),
+		profile(ns, "acceptance", []string{"results"}, burninv1alpha1.ProfileTest{TestRef: "soak"}),
+		runFor(ns, "run", "acceptance", []string{node}, nil),
+	)
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "miscompares=0\n", linger: true})
+	r := d.reconcilerOver(admin)
+	r.Outbox = &controller.DeliveryOutbox{
+		Client:      admin,
+		Policy:      sink.TransportPolicy{AllowPlainHTTP: true},
+		BaseBackoff: time.Hour, MaxBackoff: time.Hour, // one attempt, then it waits
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { _ = r.Outbox.Start(ctx); close(stopped) }()
+	t.Cleanup(func() { stop(); <-stopped })
+
+	var seq string
+	for i := 0; i < 20 && seq == ""; i++ {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile %d: %v", i, err)
+		}
+		d.playKubelet("run")
+		d.advanceClock(90 * time.Second)
+		seq = getRun(t, ns, "run").Annotations[pendingCheckpoint]
+	}
+	if seq == "" {
+		t.Fatalf("no checkpoint was marked pending while the sink was down: %s", summarise(getRun(t, ns, "run")))
+	}
+	eventually(t, "the first manager to try the sink", func() bool { return recv.hits.Load() > 0 })
+
+	// The manager goes away; the sink recovers while nobody is running.
+	stop()
+	<-stopped
+	recv.healthy.Store(true)
+
+	r2 := d.reconcilerOver(admin)
+	r2.Outbox = &controller.DeliveryOutbox{Client: admin, Policy: sink.TransportPolicy{AllowPlainHTTP: true}}
+	startOutbox(t, r2.Outbox)
+	eventually(t, "the replayed checkpoint to land and its marker to clear", func() bool {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		_, pending := getRun(t, ns, "run").Annotations[pendingCheckpoint]
+		return recv.gotCheckpoint(seq) && !pending
+	})
+}
+
+// A sink that never answers, against a real apiserver: its breaker opens and
+// says so on the sink's status (through the CRD's real schema and status
+// subresource), and once MaxAge has passed since the run finished the terminal
+// delivery is given up — recorded on the run, the marker cleared, the verdict
+// untouched.
+func TestSinkDelivery_BreakerAndMaxAge(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "dead-sink")
+	newNode(t, node)
+	recv := newSwitchableReceiver(t)
+
+	create(t,
+		webhookSinkObj(ns, "dead", recv.URL, nil),
+		customTest(ns, "a", nil),
+		profile(ns, "acceptance", []string{"dead"}, burninv1alpha1.ProfileTest{TestRef: "a"}),
+		runFor(ns, "run", "acceptance", []string{node}, nil),
+	)
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "miscompares=0\n"})
+	r := d.reconcilerOver(admin)
+	r.Outbox = &controller.DeliveryOutbox{
+		Client:           admin,
+		Policy:           sink.TransportPolicy{AllowPlainHTTP: true},
+		BreakerThreshold: 2,
+		BreakerCooldown:  time.Hour,
+		MaxAge:           3 * time.Second,
+		BaseBackoff:      10 * time.Millisecond, MaxBackoff: 20 * time.Millisecond,
+	}
+	startOutbox(t, r.Outbox)
+	run := d.run("run", 40)
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("phase = %q, want Passed: %s", run.Status.Phase, summarise(run))
+	}
+
+	eventually(t, "the sink's breaker to open on its status", func() bool {
+		var s burninv1alpha1.BurnInSink
+		if err := admin.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: "dead"}, &s); err != nil {
+			t.Fatal(err)
+		}
+		c := meta.FindStatusCondition(s.Status.Conditions, "CircuitOpen")
+		return c != nil && c.Status == metav1.ConditionTrue && c.Reason == "Open"
+	})
+	eventually(t, "the terminal delivery to be given up at MaxAge", func() bool {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		_, pending := getRun(t, ns, "run").Annotations[pendingTerminal]
+		return !pending
+	})
+	run = getRun(t, ns, "run")
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Errorf("phase = %q; giving up a delivery must not touch the verdict", run.Status.Phase)
+	}
+	c := meta.FindStatusCondition(run.Status.Conditions, "TerminalDeliveryFailed")
+	if c == nil || c.Reason != "DeliveryMaxAgeExceeded" {
+		t.Errorf("TerminalDeliveryFailed = %+v, want reason DeliveryMaxAgeExceeded", c)
 	}
 }

@@ -171,11 +171,11 @@ func TestOutbox_RetriesATransientFailure(t *testing.T) {
 	key := outboxKey(run, "flaky", contract.ReasonPhaseChanged, "Passed")
 	nn := types.NamespacedName{Namespace: "burnin", Name: "run1"}
 
-	if st := o.Submit(key, nn, "flaky", env, true); st != deliveryPending {
+	if st := o.Submit(key, nn, "flaky", env, true, time.Time{}); st != deliveryPending {
 		t.Fatalf("first Submit = %v, want pending", st)
 	}
 	waitFor(t, "the retried delivery to land", func() bool {
-		return o.Submit(key, nn, "flaky", env, true) == deliveryDelivered
+		return o.Submit(key, nn, "flaky", env, true, time.Time{}) == deliveryDelivered
 	})
 	if n := hits.Load(); n != 3 {
 		t.Errorf("attempts = %d, want 3 (two 503s, then success)", n)
@@ -215,17 +215,17 @@ func TestOutbox_PermanentAndExhaustedFailures(t *testing.T) {
 	nn := types.NamespacedName{Namespace: "burnin", Name: "run1"}
 
 	kr := outboxKey(run, "reject", contract.ReasonPhaseChanged, "Failed")
-	o.Submit(kr, nn, "reject", env, true)
-	waitFor(t, "the rejection to settle", func() bool { return o.Submit(kr, nn, "reject", env, true) == deliveryFailedPermanent })
+	o.Submit(kr, nn, "reject", env, true, time.Time{})
+	waitFor(t, "the rejection to settle", func() bool { return o.Submit(kr, nn, "reject", env, true, time.Time{}) == deliveryFailedPermanent })
 	if n := rejected.Load(); n != 1 {
 		t.Errorf("a 400 was attempted %d times, want once", n)
 	}
 
 	kd := outboxKey(run, "down", contract.ReasonPhaseChanged, "Failed")
-	o.Submit(kd, nn, "down", env, true)
+	o.Submit(kd, nn, "down", env, true, time.Time{})
 	waitFor(t, "MaxAttempts to run out", func() bool { return down.Load() == 3 })
 	// The next Submit sees the retryable failure and starts a fresh round.
-	waitFor(t, "a fresh round", func() bool { o.Submit(kd, nn, "down", env, true); return down.Load() > 3 })
+	waitFor(t, "a fresh round", func() bool { o.Submit(kd, nn, "down", env, true, time.Time{}); return down.Load() > 3 })
 }
 
 // A newer checkpoint replaces an older one still waiting, rather than queueing
@@ -250,16 +250,16 @@ func TestOutbox_CheckpointsSupersedeAndCapacityBounds(t *testing.T) {
 	e1 := sink.EnvelopeFor(run, "p", contract.ReasonCheckpoint, "1", time.Now(), nil, false, nil)
 	e2 := sink.EnvelopeFor(run, "p", contract.ReasonCheckpoint, "2", time.Now(), nil, false, nil)
 	ck := outboxKey(run, "s", contract.ReasonCheckpoint, "")
-	o.Submit(ck, nn, "s", e1, false)
-	o.Submit(ck, nn, "s", e2, false)
+	o.Submit(ck, nn, "s", e1, false, time.Time{})
+	o.Submit(ck, nn, "s", e2, false, time.Time{})
 	if o.Len() != 1 {
 		t.Fatalf("two checkpoints occupy %d entries, want 1", o.Len())
 	}
 	if got := o.jobs[ck].env.DeliveryID; got != e2.DeliveryID {
 		t.Error("the queued checkpoint is the older one")
 	}
-	o.Submit("k2", nn, "s", e1, false)
-	if st := o.Submit("k3", nn, "s", e1, false); st != deliveryRefused {
+	o.Submit("k2", nn, "s", e1, false, time.Time{})
+	if st := o.Submit("k3", nn, "s", e1, false, time.Time{}); st != deliveryRefused {
 		t.Errorf("Submit past capacity = %v, want refused", st)
 	}
 }
