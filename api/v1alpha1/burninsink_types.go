@@ -60,7 +60,8 @@ type S3Sink struct {
 	// Prefix is prepended to every key. Include a trailing slash.
 	Prefix string `json:"prefix,omitempty"`
 	// CredentialsSecretRef names a Secret in the sink's namespace holding
-	// accessKeyId and secretAccessKey, and optionally sessionToken.
+	// accessKeyId and secretAccessKey, and optionally sessionToken. The Secret must carry the label
+	// burnin.glimmer.ai/sink-credential: "true"; an unlabelled one is refused.
 	// +kubebuilder:validation:Required
 	CredentialsSecretRef corev1.LocalObjectReference `json:"credentialsSecretRef"`
 }

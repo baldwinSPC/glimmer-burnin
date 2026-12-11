@@ -65,7 +65,8 @@ spec:
                   credentialsSecretRef:
                     description: |-
                       CredentialsSecretRef names a Secret in the sink's namespace holding
-                      accessKeyId and secretAccessKey, and optionally sessionToken.
+                      accessKeyId and secretAccessKey, and optionally sessionToken. The Secret must carry the label
+                      burnin.glimmer.ai/sink-credential: "true"; an unlabelled one is refused.
                     properties:
                       name:
                         default: ""

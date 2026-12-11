@@ -177,7 +177,9 @@ S3-compatible bucket (path-style, `https` only). The key is derived from the
 envelope, so a retry overwrites its own object. Requests are signed with AWS
 Signature V4, implemented on the standard library; credentials are read from the
 Secret named by `credentialsSecretRef`, keys `accessKeyId`, `secretAccessKey` and
-optionally `sessionToken`. `burnin history ingest` reads a synced copy of the
+optionally `sessionToken`. The Secret must be labelled
+`burnin.glimmer.ai/sink-credential: "true"`; an unlabelled one is refused with a
+permanent error naming the label. `burnin history ingest` reads a synced copy of the
 bucket as it is.
 
 ```yaml
@@ -189,6 +191,11 @@ spec:
     region: eu-west-1
     prefix: fleet-a/
     credentialsSecretRef: {name: burnin-s3}
+```
+
+```sh
+kubectl create secret generic burnin-s3 --from-literal=accessKeyId=... --from-literal=secretAccessKey=...
+kubectl label secret burnin-s3 burnin.glimmer.ai/sink-credential=true
 ```
 
 

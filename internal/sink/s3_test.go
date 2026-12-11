@@ -2,55 +2,109 @@ package sink
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
-// Known answers published by AWS: the "get-vanilla" and "post-vanilla" cases of
-// the Signature V4 test suite, and the "GET Object" example from the S3 API
-// reference. If the signer is wrong these fail; nothing here is derived from the
-// implementation.
+// Known answers published by AWS, vendored under testdata/sigv4 with their
+// sources (see the README there). Nothing here is derived from the implementation.
 func TestSignV4KnownAnswers(t *testing.T) {
 	empty := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	suite := S3Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}
-	s3ref := S3Credentials{AccessKeyID: "AKIAIOSFODNN7EXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
 
-	cases := []struct {
-		name, method, rawURL string
-		headers              map[string]string
-		creds                S3Credentials
-		region, service      string
-		want                 string
-	}{
-		{"get-vanilla", "GET", "https://example.amazonaws.com/", map[string]string{"X-Amz-Date": "20150830T123600Z"},
-			suite, "us-east-1", "service",
-			"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"},
-		{"post-vanilla", "POST", "https://example.amazonaws.com/", map[string]string{"X-Amz-Date": "20150830T123600Z"},
-			suite, "us-east-1", "service",
-			"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b"},
-		{"s3 get object", "GET", "https://examplebucket.s3.amazonaws.com/test.txt",
-			map[string]string{"Range": "bytes=0-9", "x-amz-content-sha256": empty, "x-amz-date": "20130524T000000Z"},
-			s3ref, "us-east-1", "s3",
-			"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			u, _ := url.Parse(c.rawURL)
-			h := http.Header{}
-			for k, v := range c.headers {
-				h.Set(k, v)
+	// AWS's SigV4 test suite: one directory per case.
+	for _, name := range []string{"get-vanilla", "post-vanilla"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join("testdata", "sigv4", name)
+			var ctx struct {
+				Credentials struct {
+					ID     string `json:"access_key_id"`
+					Secret string `json:"secret_access_key"`
+				} `json:"credentials"`
+				Region, Service, Timestamp string
 			}
-			if got := signV4(c.method, u, h, empty, c.creds, c.region, c.service); got != c.want {
-				t.Errorf("\n got %s\nwant %s", got, c.want)
+			readJSON(t, filepath.Join(dir, "context.json"), &ctx)
+			req := strings.Fields(readFile(t, filepath.Join(dir, "request.txt")))
+			host := strings.TrimPrefix(strings.SplitN(readFile(t, filepath.Join(dir, "request.txt")), "\n", 3)[1], "Host:")
+			ts, err := time.Parse(time.RFC3339, ctx.Timestamp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want string
+			for _, l := range strings.Split(readFile(t, filepath.Join(dir, "header-signed-request.txt")), "\n") {
+				if v, ok := strings.CutPrefix(l, "Authorization:"); ok {
+					want = v
+				}
+			}
+			if want == "" {
+				t.Fatal("no Authorization line in the vendored vector")
+			}
+			u, _ := url.Parse("https://" + strings.TrimSpace(host) + req[1])
+			h := http.Header{}
+			h.Set("X-Amz-Date", ts.UTC().Format(sigV4Time))
+			got := signV4(req[0], u, h, empty, S3Credentials{AccessKeyID: ctx.Credentials.ID, SecretAccessKey: ctx.Credentials.Secret}, ctx.Region, ctx.Service)
+			if got != want {
+				t.Errorf("\n got %s\nwant %s", got, want)
 			}
 		})
+	}
+
+	t.Run("s3 get object", func(t *testing.T) {
+		var v struct {
+			ID, Secret, Region, Service, Method, URL string
+			Headers                                  map[string]string
+			Payload, Signature, SignedHeaders        string
+		}
+		var raw map[string]any
+		readJSON(t, filepath.Join("testdata", "sigv4", "s3-get-object.json"), &raw)
+		b, _ := json.Marshal(map[string]any{
+			"ID": raw["access_key_id"], "Secret": raw["secret_access_key"], "Region": raw["region"], "Service": raw["service"],
+			"Method": raw["method"], "URL": raw["url"], "Headers": raw["headers"], "Payload": raw["payload_sha256"],
+			"Signature": raw["signature"], "SignedHeaders": raw["signed_headers"],
+		})
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(v.URL)
+		h := http.Header{}
+		for k, val := range v.Headers {
+			h.Set(k, val)
+		}
+		got := signV4(v.Method, u, h, v.Payload, S3Credentials{AccessKeyID: v.ID, SecretAccessKey: v.Secret}, v.Region, v.Service)
+		if !strings.HasSuffix(got, "Signature="+v.Signature) || !strings.Contains(got, "SignedHeaders="+v.SignedHeaders+",") {
+			t.Errorf("got %s, want signature %s over %s", got, v.Signature, v.SignedHeaders)
+		}
+	})
+}
+
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func readJSON(t *testing.T, p string, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(readFile(t, p)), v); err != nil {
+		t.Fatalf("%s: %v", p, err)
 	}
 }
 
@@ -105,5 +159,41 @@ func TestS3RefusesPlainHTTPAndClassifiesErrors(t *testing.T) {
 		if err == nil || IsPermanent(err) != permanent {
 			t.Errorf("status %d: err=%v permanent=%v, want permanent=%v", code, err, IsPermanent(err), permanent)
 		}
+	}
+}
+
+func TestBuildS3RequiresTheCredentialLabel(t *testing.T) {
+	mk := func(labels map[string]string, data map[string][]byte) client.Client {
+		return fake.NewClientBuilder().WithObjects(&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "creds", Labels: labels}, Data: data,
+		}).Build()
+	}
+	sink := &burninv1alpha1.BurnInSink{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "s"},
+		Spec: burninv1alpha1.BurnInSinkSpec{Type: burninv1alpha1.SinkS3, S3: &burninv1alpha1.S3Sink{
+			Endpoint: "https://s3.example.com", Bucket: "b", CredentialsSecretRef: corev1.LocalObjectReference{Name: "creds"},
+		}},
+	}
+	data := map[string][]byte{"accessKeyId": []byte("AK"), "secretAccessKey": []byte("SK")}
+
+	for name, labels := range map[string]map[string]string{
+		"unlabelled":  nil,
+		"wrong value": {SinkCredentialLabel: "false"},
+	} {
+		_, err := Build(context.Background(), mk(labels, data), sink, time.Second)
+		if err == nil || !IsPermanent(err) || !strings.Contains(err.Error(), SinkCredentialLabel) {
+			t.Errorf("%s: want a permanent error naming the label, got %v", name, err)
+		}
+	}
+
+	d, err := Build(context.Background(), mk(map[string]string{SinkCredentialLabel: "true"}, data), sink, time.Second)
+	if err != nil || !strings.HasPrefix(d.Describe(), "s3 ") {
+		t.Fatalf("labelled secret: %v", err)
+	}
+	if strings.Contains(d.Describe(), "SK") {
+		t.Error("Describe leaks the secret")
+	}
+	if _, err := Build(context.Background(), mk(map[string]string{SinkCredentialLabel: "true"}, nil), sink, time.Second); err == nil || !IsPermanent(err) {
+		t.Errorf("missing keys must be permanent, got %v", err)
 	}
 }

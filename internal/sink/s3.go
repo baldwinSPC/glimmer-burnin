@@ -222,6 +222,9 @@ func uriEncode(s string, encodeSlash bool) string {
 	return b.String()
 }
 
+// SinkCredentialLabel must be "true" on any Secret a sink reads credentials from.
+const SinkCredentialLabel = "burnin.glimmer.ai/sink-credential"
+
 func buildS3(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, timeout time.Duration) (Deliverer, error) {
 	if s.Spec.S3 == nil {
 		return nil, Permanent(fmt.Errorf("sink %s/%s has type S3 but no s3 config", s.Namespace, s.Name))
@@ -230,6 +233,13 @@ func buildS3(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink,
 	var secret corev1.Secret
 	if err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: cfg.CredentialsSecretRef.Name}, &secret); err != nil {
 		return nil, Permanent(fmt.Errorf("read credentials secret %s/%s: %w", s.Namespace, cfg.CredentialsSecretRef.Name, err))
+	}
+	// A Secret is only usable as a sink credential if someone labelled it so. The
+	// operator can read any Secret in the namespace, and a BurnInSink must not be
+	// a way to point it at one that was never meant for export.
+	if secret.Labels[SinkCredentialLabel] != "true" {
+		return nil, Permanent(fmt.Errorf("secret %s/%s is not labelled %s=%q; label it to allow sinks to use it",
+			s.Namespace, cfg.CredentialsSecretRef.Name, SinkCredentialLabel, "true"))
 	}
 	get := func(key string, required bool) (string, error) {
 		v := string(secret.Data[key])
