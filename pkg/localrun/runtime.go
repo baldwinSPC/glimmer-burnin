@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -269,13 +270,49 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 			"container exceeded its %s deadline %s %s", spec.Timeout, killed, out.Stderr))
 
 	case isExitError(err, &out):
-		// A non-zero exit is the runner's verdict, delivered.
+		if out.ExitCode == 1 && strings.TrimSpace(out.Stdout) == "" {
+			if diagnostic := runtimeLaunchDiagnostic(r.Binary, stderr.String()); diagnostic != "" {
+				return out, errors.New(diagnostic)
+			}
+		}
 
 	default:
 		return Execution{}, fmt.Errorf("running %s: %w", r.Binary, err)
 	}
 
 	return out, nil
+}
+
+// Some runtimes use exit 1 for launch failures as well as for a runner's
+// verdict. Match the CLI's own diagnostic so an ordinary runner error still
+// reaches the verdict evaluator.
+func runtimeLaunchDiagnostic(binary, stderr string) string {
+	engine := strings.TrimSuffix(filepath.Base(binary), ".exe")
+	if engine == "docker" && strings.Contains(stderr, podmanDockerBanner) {
+		engine = "podman"
+	}
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		switch engine {
+		case "nerdctl":
+			if strings.HasPrefix(line, "FATA[") ||
+				(strings.HasPrefix(line, `time="`) && strings.Contains(line, ` level=fatal msg=`)) {
+				return line
+			}
+		case "podman":
+			lower := strings.ToLower(line)
+			for _, prefix := range []string{
+				"error: initializing source ", "error: copying system image ",
+				"error: oci runtime error", "error: unable to start container",
+				"error: creating container ", "error: netavark:",
+			} {
+				if strings.HasPrefix(lower, prefix) {
+					return line
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // liveBuffer accumulates a command's stdout and announces each write.

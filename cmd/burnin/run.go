@@ -293,6 +293,23 @@ func runRun(args []string) error {
 
 	hooks := Hooks(os.Stderr)
 	hooks.OnCheckpoint = checkpointHook(ctx, os.Stderr, id, resolved, sender, rz)
+	if f.resultsDir != "" {
+		raw, err := openRawRun(f.resultsDir, id.run.UID)
+		if err != nil {
+			warn("raw output will not be written: %v", err)
+		} else {
+			defer raw.Close()
+			ordinal := 0
+			hooks.OnExecution = func(test string, attempt int32, execution localrun.Execution) {
+				if attempt == 1 {
+					ordinal++
+				}
+				if err := writeRawExecution(raw, ordinal, attempt, execution); err != nil {
+					warn("raw output for %s attempt %d was not written: %v", test, attempt, err)
+				}
+			}
+		}
+	}
 
 	report, runErr := localrun.Run(ctx, resolved, rt, hooks)
 	if runErr != nil && ctx.Err() == nil {
