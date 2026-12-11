@@ -96,10 +96,10 @@ func parseWatts(s string) (int64, bool) {
 // which start records as the run's Error) or, separately, a transient read
 // error to retry.
 func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
-	ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan,
+	ctx context.Context, run *burninv1alpha1.BurnInRun, tests []plannedTest, targets []string,
 ) (refusal error, transient error) {
 	var rack []plannedTest
-	for _, t := range p.Tests {
+	for _, t := range tests {
 		if isRackPulse(t) {
 			rack = append(rack, t)
 		}
@@ -125,7 +125,7 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 			"test %q steps all %d target nodes' power at one instant, and this run declares no power budget for that — "+
 				"set the BurnInRun annotation %s to the watts the facility has agreed this step may draw; the sum of "+
 				"the targets' %s annotations must fit it",
-			rack[0].Name, len(p.Targets), rackPulseBudgetAnnotation, rackPulseNodeWattsAnnotation), nil
+			rack[0].Name, len(targets), rackPulseBudgetAnnotation, rackPulseNodeWattsAnnotation), nil
 	}
 	budget, ok := parseWatts(raw)
 	if !ok || budget == 0 {
@@ -135,7 +135,7 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 
 	var total int64
 	var unknown []string
-	for _, name := range p.Targets {
+	for _, name := range targets {
 		var node corev1.Node
 		if err := r.uncached().Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -166,7 +166,7 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 		return fmt.Errorf(
 			"test %q would step %d nodes drawing %d W together, over this run's power budget of %d W (%s) — "+
 				"target fewer nodes, or raise the budget once the facility agrees",
-			rack[0].Name, len(p.Targets), total, budget, rackPulseBudgetAnnotation), nil
+			rack[0].Name, len(targets), total, budget, rackPulseBudgetAnnotation), nil
 	}
 	return nil, nil
 }
