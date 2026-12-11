@@ -71,6 +71,11 @@ type plan struct {
 	ProfileEntries int `json:"profileEntries,omitempty"`
 	// Tests are the materialised test specs, in execution order.
 	Tests []plannedTest `json:"tests"`
+	// FaultWatch is the run-scoped watcher's spec (#717), or nil when the
+	// profile asked for none. Pinned like the tests, so editing the profile or
+	// the BurnInTest it names mid-run cannot change what a watcher already
+	// running is judged against. See faultwatch.go.
+	FaultWatch *plannedTest `json:"faultWatch,omitempty"`
 }
 
 // variantSummary is what the profile ASKED FOR versus what the plan holds.
@@ -677,6 +682,9 @@ func (p *plan) requiredByName() map[string]bool {
 	m := make(map[string]bool, len(p.Tests))
 	for _, t := range p.Tests {
 		m[t.Name] = t.Required
+	}
+	if p.FaultWatch != nil {
+		m[p.FaultWatch.Name] = p.FaultWatch.Required
 	}
 	return m
 }

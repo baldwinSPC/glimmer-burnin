@@ -20,6 +20,41 @@ type BurnInProfileSpec struct {
 
 	// Sinks names BurnInSinks (same namespace) that results are exported to.
 	Sinks []string `json:"sinks,omitempty"`
+
+	// FaultWatch watches every target node for the WHOLE run, not one test's
+	// window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+	// NIC and InfiniBand link state, and GPU error counters. Each fault is
+	// recorded with the time it happened and attributed to the test that was
+	// running on that node at that moment.
+	//
+	// Unset (the default) runs no watcher. When set, the operator starts one
+	// watcher pod per node as the run first puts work on it, reads it when the
+	// run ends, and records one result per node named "fault-watch" (a name
+	// the profile's own tests may then not use). The watcher is a host-health
+	// runner in its run-scoped mode, so the spec's thresholds are written in
+	// host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+	// and judged over the whole run.
+	// +optional
+	FaultWatch *FaultWatchSpec `json:"faultWatch,omitempty"`
+}
+
+// FaultWatchSpec is the run-scoped watcher a profile asks for. Exactly one of
+// TestRef and Inline is set, and the spec must be of kind host-health (or
+// custom, for an image that speaks the same contract): it is a host-health pod
+// in every respect — image, hostPaths, privilege, thresholds — except that it
+// runs until the run ends rather than for its own duration.
+type FaultWatchSpec struct {
+	// TestRef names an existing BurnInTest of kind host-health.
+	TestRef string `json:"testRef,omitempty"`
+	// Inline defines the watcher's spec directly (mutually exclusive with
+	// TestRef).
+	Inline *BurnInTestSpec `json:"inline,omitempty"`
+	// Required marks whether the watch's verdict counts towards the run's
+	// (default true), exactly as ProfileTest.required does. A watch that could
+	// not cover the run is an Error, and with required it leaves the run
+	// unjudged rather than passing it.
+	// +kubebuilder:default=true
+	Required *bool `json:"required,omitempty"`
 }
 
 // ProfileTest references a BurnInTest or inlines one.

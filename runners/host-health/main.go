@@ -79,9 +79,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -167,7 +169,23 @@ const (
 const unmeasurableValue = "n/a"
 
 func main() {
-	os.Exit(run(configFromEnv(time.Now()), os.Stdout))
+	cfg := configFromEnv(time.Now())
+	if wc := watchConfigFromEnv(); wc.enabled {
+		// Run-scoped watch (#717): no deadline of its own — the operator ends
+		// it, after reading it, when the run ends. See watch.go.
+		cfg.deadline = time.Time{}
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+		os.Exit(watch(cfg, wc, os.Stdout, func() bool {
+			select {
+			case <-sig:
+				return true
+			default:
+				return false
+			}
+		}))
+	}
+	os.Exit(run(cfg, os.Stdout))
 }
 
 // config is everything the probes need. It is a struct rather than a pile of

@@ -617,3 +617,54 @@ stamped into every Go runner. This probe adds the per-class windowed counters
 `kmsg_*_events` and `kmsg_event_detail` to what it already emitted. The
 fixtures in `testdata/kmsg` and the counts in `testdata/kmsg/expected.tsv` are
 the contract any other implementation of the matcher is asserted against.
+
+## Run-scoped watch (`BURNIN_FAULT_WATCH=1`)
+
+The ordinary run samples twice, 15 to 30 seconds apart, usually first in a
+profile and on an idle node, so a fault during a LATER test only ever shows up
+as `*_preexisting` on the next run. A profile's `spec.faultWatch` asks the
+operator to run this same image in watch mode on every target node for the
+whole run instead:
+
+```yaml
+spec:
+  faultWatch:
+    inline:
+      kind: host-health
+      runner:
+        privileged: true
+        runAsUser: 0
+        hostPaths: [{path: /dev/kmsg, mountPath: /dev/kmsg, type: CharDevice}]
+      hostNetwork: true
+      thresholds:
+        - {metric: xidEvents, comparison: Equal, value: "0"}
+        - {metric: kernelFatalErrors, comparison: Equal, value: "0"}
+```
+
+In watch mode the runner opens the kernel log once, takes its first counter
+sample, and then keeps going until it is stopped: it drains the log every two
+seconds and re-reads the AER, NIC/InfiniBand, AMD RAS and NVML counters every
+`BURNIN_FAULT_WATCH_INTERVAL_SECONDS` (15). Every counter keeps its ordinary
+name and meaning, windowed over the whole watch, and the gate is the same.
+
+Two things are new:
+
+- **Events with times.** Every kernel-log match, and every movement of an AER,
+  NIC link-down or AMD RAS counter between two reads, is kept as an event with
+  the time it happened: the kernel's own timestamp mapped onto the wall clock
+  through `/proc/uptime` for a `/dev/kmsg` record, the read time otherwise (the
+  event's `source` says which). The operator attributes each to the test that
+  was running on the node at that moment and stores the list as the
+  `fault-events.json` artifact of the node's `fault-watch` result.
+- **`BURNIN_FAULT_WATCH_SINCE`.** The run starts before this pod does. A kernel
+  record stamped at or after this time is counted in the window rather than as
+  pre-existing, so the first test's faults are not lost in the gap. Without a
+  readable `/proc/uptime` the ring cannot be split, and the block says so by
+  omitting `fault_watch_since_unix`.
+
+The report format — self-contained blocks, read from the last one, with
+heartbeats between — is specified in `pkg/runner/faultwatch.go`. An image built
+before this mode ignores `BURNIN_FAULT_WATCH`, runs its ordinary sample and
+exits; the operator records that node as **not watched** (Error), never as
+clean. The published pin does not include this mode until host-health is
+republished and re-verified from this source.

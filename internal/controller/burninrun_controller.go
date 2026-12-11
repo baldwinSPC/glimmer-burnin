@@ -255,6 +255,10 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.BurnInRun) (ctrl.Result, error) {
 	profile, tests, resolveErr := r.resolveProfile(ctx, run)
 	var targets []string
+	var watch *plannedTest
+	if resolveErr == nil {
+		watch, resolveErr = r.resolveFaultWatch(ctx, run, profile)
+	}
 	if resolveErr == nil {
 		targets, resolveErr = r.resolveTargets(ctx, run.Spec.Target)
 	}
@@ -284,6 +288,9 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	}
 
 	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
+	if err == nil {
+		err = attachFaultWatch(p, watch)
+	}
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
@@ -800,6 +807,15 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		}
 	}
 
+	// The run-scoped fault watch follows the wave onto each node, in the same
+	// pass as the node's first test pod. A watcher is not load and is not in
+	// busy; see faultwatch.go.
+	if launch {
+		if err := r.ensureFaultWatchers(ctx, run, p, busy); err != nil {
+			return out, err
+		}
+	}
+
 	// Give back everything this run is holding that it is no longer using.
 	// busy is the wave — nodes with a live pod, plus the ones admitted during
 	// this pass — so anything cordoned and not in it is capacity the run is
@@ -1228,9 +1244,11 @@ func (r *BurnInRunReconciler) beginAttempt(
 //
 // This stays the ONLY place a verdict is decided, for Node, Pair and Group scope
 // and for segmented and unsegmented tests alike. attemptOutcome and gateOutcome
-// are called from here and from nowhere else; a second decision point would be
-// two answers to one question, and the answer that matters is which hardware
-// gets shipped.
+// are called from here and from one other place: the run-scoped fault watch
+// (faultWatchResult), which has a verdict but no ATTEMPT — no retry, no repeat,
+// no segment — and so takes the same verdict rules without the attempt
+// bookkeeping around them. A second decision point would be two answers to one
+// question, and the answer that matters is which hardware gets shipped.
 func (r *BurnInRunReconciler) completeAttempt(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -1982,6 +2000,10 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 	}
 
 	r.settleRemaining(run, p, burninv1alpha1.RunCancelled, message)
+	// A cancelled run is stopped now, so the watch is read as it stands.
+	if _, err := r.harvestFaultWatch(ctx, run, p, false); err != nil {
+		return ctrl.Result{}, err
+	}
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunCancelled)
 }
 
@@ -2007,6 +2029,9 @@ func (r *BurnInRunReconciler) expire(ctx context.Context, run *burninv1alpha1.Bu
 	message := fmt.Sprintf("run deadline of %ds expired before this execution completed — the hardware was not judged",
 		*run.Spec.DeadlineSeconds)
 	r.settleRemaining(run, p, burninv1alpha1.RunError, message)
+	if _, err := r.harvestFaultWatch(ctx, run, p, false); err != nil {
+		return ctrl.Result{}, err
+	}
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunError)
 }
 
@@ -2060,6 +2085,19 @@ func (r *BurnInRunReconciler) settleRemaining(
 // the hardware unjudged, which must not be called Passed. Skips count toward
 // neither — a test the hardware cannot take is not evidence either way.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// The fault watch is read BEFORE the phase is derived, because a required
+	// watch that saw a fault fails the run like any required test. It may ask
+	// to wait for a report that reaches past the last test; the wait is
+	// bounded by faultWatchSettle. Status is written while waiting so whatever
+	// the pass changed (a released cordon) is not held only in memory.
+	if wait, err := r.harvestFaultWatch(ctx, run, p, true); err != nil {
+		return ctrl.Result{}, err
+	} else if wait > 0 {
+		if err := r.Status().Update(ctx, run); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
 		phase = burninv1alpha1.RunError
@@ -2407,7 +2445,10 @@ func (r *BurnInRunReconciler) deleteLivePods(ctx context.Context, run *burninv1a
 			return err
 		}
 	}
-	return nil
+	// The fault watchers carry their own label (they are not load, so nothing
+	// that counts a run's pods may see them) and are swept here, on every
+	// terminal path, for the same reason as the runners: after the verdict.
+	return r.deleteFaultWatchers(ctx, run)
 }
 
 // handleTTL garbage-collects a finished run after TTLSecondsAfterFinished.
