@@ -138,12 +138,18 @@ inline bool ParseErrCount(const std::string &body, unsigned long long *ue, unsig
 }
 
 inline bool ReadAll(const std::filesystem::path &p, std::string *out) {
-	std::ifstream f(p, std::ios::binary);
-	if (!f) return false;
-	std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-	if (f.bad()) return false;
-	*out = std::move(s);
-	return true;
+	// libstdc++ throws from underflow when the "file" is a directory or the
+	// read fails with EIO; an unreadable counter is Unknown, not a crash.
+	try {
+		std::ifstream f(p, std::ios::binary);
+		if (!f) return false;
+		std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+		if (f.bad()) return false;
+		*out = std::move(s);
+		return true;
+	} catch (...) {
+		return false;
+	}
 }
 
 }  // namespace detail
@@ -162,7 +168,8 @@ inline RasCounts ReadRas(const std::filesystem::path &device) {
 		return r;
 	}
 	std::vector<std::filesystem::path> files;
-	for (const auto &e : std::filesystem::directory_iterator(ras, ec)) {
+	for (std::filesystem::directory_iterator it(ras, ec), end; !ec && it != end; it.increment(ec)) {
+		const auto &e = *it;
 		const std::string name = e.path().filename().string();
 		const std::string suffix = "_err_count";
 		if (name.size() > suffix.size() &&
