@@ -582,9 +582,18 @@ type Threshold struct {
 	// ("twenty"). Every one of those is a gate that fails on every node forever
 	// and reports it in the shape of a hardware verdict, so the apiserver is the
 	// right place to say no — while the author is still holding the file.
-	// +kubebuilder:validation:Required
+	//
+	// Exactly one of Value and FromBaseline is set in a spec. A threshold
+	// written with FromBaseline gets its Value when the plan is pinned, and
+	// the pinned plan carries both, so the verdict never re-reads a baseline.
 	// +kubebuilder:validation:Pattern=`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`
-	Value string `json:"value"`
+	// +optional
+	Value string `json:"value,omitempty"`
+
+	// FromBaseline derives Value from a per-model baseline at plan time
+	// instead of from a hand-typed number. See BaselineRule.
+	// +optional
+	FromBaseline *BaselineRule `json:"fromBaseline,omitempty"`
 
 	// Applicability decides what happens when the hardware cannot produce this
 	// metric. Defaults to Required, which is today's fail-closed behaviour.
@@ -602,13 +611,124 @@ type Threshold struct {
 // metav1.Time. That is the correct refusal, and the right answer is these six
 // lines rather than reshaping a neutral package around a generator.
 //
-// Threshold is four string-typed fields, so a shallow copy IS a deep copy —
-// which is exactly what controller-gen produced when the type lived in
-// api/v1alpha1 (`*out = *in`). If a reference-typed field is ever added here,
-// this must be updated, and api/v1alpha1's own generated code will not catch it
-// for you.
+// Threshold was four string-typed fields, for which a shallow copy IS a deep
+// copy. FromBaseline (#699) is the first reference-typed field, and it and its
+// own Resolved pointer are copied below; api/v1alpha1's generated code will
+// not catch a field added here and forgotten there, so add it here too.
 func (in *Threshold) DeepCopyInto(out *Threshold) {
 	*out = *in
+	if in.FromBaseline != nil {
+		fb := *in.FromBaseline
+		if in.FromBaseline.Resolved != nil {
+			r := *in.FromBaseline.Resolved
+			fb.Resolved = &r
+		}
+		out.FromBaseline = &fb
+	}
+}
+
+// BaselineRule derives a threshold's value from a per-model baseline
+// (pkg/modelbaseline) when the plan is pinned (#699).
+//
+// The rule must agree with the threshold's comparison: GreaterThanOrEqual
+// takes the LOW side of the distribution (a floor), LessThanOrEqual the HIGH
+// side (a ceiling). Equal and NotEqual are refused, because a counter's gate is
+// a fact ("zero"), not a measurement. Exactly one of Quantile, Sigma and
+// RelativeTolerance is set:
+//
+//	quantile q            floor = Q(q), ceiling = Q(q), type-7 over the values
+//	sigma k               floor = median - k*1.4826*MAD, ceiling = median + k*1.4826*MAD
+//	relativeTolerance r   floor = median*(1-r), ceiling = median*(1+r)
+//
+// A floor is rounded DOWN and a ceiling UP to six significant figures, so the
+// rounding never tightens a gate. A metric the baseline holds fewer than five
+// values of is not enforceable, and the run is refused rather than gated on it.
+//
+// "Exactly one" is enforced when the plan is built, not by a CEL rule here:
+// thresholds sit in lists nested inside lists (profile tests, variants), and
+// the apiserver's cost estimate multiplies a per-item rule by every level's
+// worst-case length. A threshold with neither value nor fromBaseline is
+// refused at plan time as Malformed, before any node is touched.
+type BaselineRule struct {
+	// Baseline names the baseline: a BurnInBaseline in the run's namespace for
+	// the operator, a library entry key for `burnin run --baseline-library`.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	Baseline string `json:"baseline"`
+	// Key is the baseline metric to read, "test/metric" as burnin compare
+	// names it. Defaults to this execution's own test name and the threshold's
+	// metric, with the variant suffix when it is a variant cell.
+	// +optional
+	Key string `json:"key,omitempty"`
+	// Quantile is a fraction in (0,1).
+	// +kubebuilder:validation:Pattern=`^0?\.[0-9]*[1-9][0-9]*$`
+	// +optional
+	Quantile string `json:"quantile,omitempty"`
+	// Sigma is a positive multiple of the robust sigma, 1.4826*MAD.
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]*)?|\.[0-9]+)$`
+	// +optional
+	Sigma string `json:"sigma,omitempty"`
+	// RelativeTolerance is a fraction of the median in [0,1).
+	// +kubebuilder:validation:Pattern=`^0?\.[0-9]+$|^0$`
+	// +optional
+	RelativeTolerance string `json:"relativeTolerance,omitempty"`
+	// Resolved is written by the planner, never by an author: which baseline
+	// revision the value came from. A spec that sets it is refused.
+	// +optional
+	Resolved *ResolvedBaseline `json:"resolved,omitempty"`
+}
+
+// ResolvedBaseline records, in the pinned plan, exactly what a fromBaseline
+// threshold was resolved against, so the verdict can be traced to a digest.
+type ResolvedBaseline struct {
+	Name          string `json:"name"`
+	Key           string `json:"key"`
+	MetricKey     string `json:"metricKey"`
+	Revision      int32  `json:"revision"`
+	ContentDigest string `json:"contentDigest"`
+	InputDigest   string `json:"inputDigest"`
+	// N is how many values the distribution held.
+	N int32 `json:"n"`
+}
+
+// FleetGateSpec declares a fleet-relative outlier gate on a test (#699): at the
+// end of the run, each node's value of Metric is judged against its peers of
+// the same hardware model in the same run, by robust z-score. The rule,
+// defaults and fail-closed behaviour are pkg/verdict.EvaluateFleet's. Numbers
+// are decimal strings, as Threshold.Value is, because a CRD carries no float.
+type FleetGateSpec struct {
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^[a-z][a-zA-Z0-9]*$`
+	Metric string `json:"metric"`
+	// Tail is the bad side: Low, High or Both.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Enum=Low;High;Both
+	Tail string `json:"tail"`
+	// MaxRobustZ is the outlier bound in robust sigmas. Default 3.5.
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]*)?|\.[0-9]+)$`
+	// +optional
+	MaxRobustZ string `json:"maxRobustZ,omitempty"`
+	// MinPeers is the least usable values a model group needs. Default 5.
+	// +kubebuilder:validation:Minimum=3
+	// +optional
+	MinPeers int32 `json:"minPeers,omitempty"`
+	// MinRelScale is the least scale, as a fraction of the median. Default 0.02.
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]*)?|\.[0-9]+)$`
+	// +optional
+	MinRelScale string `json:"minRelScale,omitempty"`
+}
+
+// DeepCopyInto is hand-written for the reason Threshold's is. All value fields.
+func (in *FleetGateSpec) DeepCopyInto(out *FleetGateSpec) { *out = *in }
+
+// DeepCopy returns a new FleetGateSpec with the same value.
+func (in *FleetGateSpec) DeepCopy() *FleetGateSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(FleetGateSpec)
+	*out = *in
+	return out
 }
 
 // DeepCopy returns a new Threshold with the same value.

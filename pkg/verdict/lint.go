@@ -126,6 +126,10 @@ func ValidateThresholdsForKind(kind contract.TestKind, thresholds []contract.Thr
 
 		want, valErr := strconv.ParseFloat(th.Value, 64)
 		switch {
+		case th.Value == "" && th.FromBaseline != nil:
+			// Resolution happens when the plan is pinned; reaching here means
+			// nothing resolved it, and an empty value gates nothing.
+			add(SeverityMalformed, "fromBaseline %q was never resolved to a value; a dispatcher resolves it when the plan is pinned", th.FromBaseline.Baseline)
 		case valErr != nil:
 			add(SeverityMalformed, "value %q is not numeric; a threshold value is compared as float64", th.Value)
 		case math.IsNaN(want) || math.IsInf(want, 0):

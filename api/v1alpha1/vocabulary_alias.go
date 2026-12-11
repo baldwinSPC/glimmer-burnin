@@ -66,3 +66,10 @@ const (
 
 // BuiltInKinds is the hand-kept list of kinds this project ships a runner for.
 var BuiltInKinds = contract.BuiltInKinds
+
+// The per-model baseline vocabulary (#699), aliased for the same reason.
+type (
+	BaselineRule     = contract.BaselineRule
+	ResolvedBaseline = contract.ResolvedBaseline
+	FleetGate        = contract.FleetGateSpec
+)

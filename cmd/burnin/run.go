@@ -52,6 +52,9 @@ FLAGS
   --node            this machine's name in the results (default: hostname)
   --results-dir     where to write envelopes and raw runner output; sealed
                     with SHA256SUMS last (check with "burnin verify")
+  --baseline-library  the per-model baseline library (burnin library build) a
+                    fromBaseline threshold reads; its baseline is an entry key,
+                    and the newest revision is resolved and recorded in the plan
   --runtime         auto|docker|podman|nerdctl (default auto); auto runs podman
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
@@ -145,6 +148,7 @@ type runFlags struct {
 	profile    string
 	node       string
 	resultsDir string
+	library    string
 	runtime    string
 	retries    int
 	dryRun     bool
@@ -170,6 +174,7 @@ func runRun(args []string) error {
 	fs.StringVar(&f.profile, "profile", "", "which profile to run")
 	fs.StringVar(&f.node, "node", "", "this machine's name in the results")
 	fs.StringVar(&f.resultsDir, "results-dir", "", "where to write envelopes and raw output")
+	fs.StringVar(&f.library, "baseline-library", "", "baseline library for fromBaseline thresholds")
 	fs.StringVar(&f.runtime, "runtime", "auto", "auto|docker|podman|nerdctl")
 	fs.IntVar(&f.retries, "retry-on-error", 0, "retries per test, Error only")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the resolved plan and stop")
@@ -228,6 +233,7 @@ func runRun(args []string) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
+	s.library = f.library
 	resolved, warnings, err := s.buildPlan(f.profile, node, int32(f.retries), rz)
 	if err != nil {
 		return exitWith(exitError, err)

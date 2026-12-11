@@ -64,6 +64,9 @@ var kubernetesFree = []string{
 	// started depending on something only the operator has, and the two
 	// dispatchers are about to disagree about a collective's verdict.
 	"pkg/group",
+	// Kubernetes-free so the operator and the bare-metal CLI build and read
+	// the same per-model baseline files (#699).
+	"pkg/modelbaseline",
 	// Kubernetes-free because a sanitised result is shared with people who do
 	// not run this operator — an RMA desk, another site — and the tool that
 	// makes it runs on a bare host.

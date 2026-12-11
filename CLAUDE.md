@@ -222,7 +222,8 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
-                     BurnInSchedule, BurnInSink, NodeFingerprint
+                     BurnInSchedule, BurnInSink, NodeFingerprint,
+                     BurnInBaseline (a library entry's exact bytes + digest)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      pods, Pair + Group rendezvous, segmented soaks, delivery),
                      BurnInSchedule, NodeFingerprint
@@ -244,8 +245,19 @@ pkg/contract/        versioned delivery envelope + metric-name registry
                      NO Kubernetes dependency. Measured: 0 k8s modules.
 pkg/runner/          runner exit-code + key=value stdout parsing
                      NO Kubernetes dependency. Measured: 0 k8s modules.
-pkg/verdict/         threshold evaluation, no I/O
+pkg/verdict/         threshold evaluation, no I/O; also the fleet-relative
+                     outlier gate, EvaluateFleet (robust z by median/MAD
+                     within one run and one model, minimum peer count)
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/modelbaseline/   the per-model baseline library: one entry per hardware
+                     signature, built from sealed envelopes, stored as
+                     never-overwritten revisions with input digests;
+                     Resolve (fromBaseline -> a value, called by
+                     pkg/plan.ResolveFromBaseline at plan-pin time in BOTH
+                     dispatchers) and JudgeFleet (the run-end fleet gate both
+                     internal/controller/fleetgate.go and
+                     pkg/localrun.ApplyFleetGates call)
+                     NO Kubernetes dependency (hack/invariants).
 pkg/group/           folds N ranks' reports into the ONE result a collective is
                      judged on: the verdict precedence and the per-metric
                      Combination election

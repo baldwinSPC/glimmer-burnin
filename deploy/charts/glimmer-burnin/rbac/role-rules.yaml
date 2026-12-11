@@ -48,6 +48,7 @@
 - apiGroups:
   - burnin.glimmer.ai
   resources:
+  - burninbaselines
   - burninprofiles
   - burninsinks
   - burnintests
