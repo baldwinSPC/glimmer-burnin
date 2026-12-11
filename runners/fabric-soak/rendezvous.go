@@ -40,8 +40,10 @@ import (
 // tracking issue for why fabric-soak did not already share it. fabric-soak
 // needs none of ib-write-bw's phase negotiation (bandwidth then latency, over
 // the SAME connection): every window here is its own independent ib_write_bw
-// invocation that the wrapper already orchestrates, so this channel only ever
-// carries one message, one way — a hello — and nothing else.
+// invocation that the wrapper already orchestrates, so this channel carries a
+// hello at the start and, after the client's last window, one request for the
+// server's port counters and its reply (#726). Each is its own short
+// connection.
 //
 // # Why it is also the readiness port
 //
@@ -55,17 +57,33 @@ import (
 
 const protocolVersion = 1
 
-// message is the one thing this channel ever says.
+// message is everything this channel ever says.
 type message struct {
 	Version int    `json:"version"`
 	Kind    string `json:"kind"`
+	// Before and After are the server's port-counter snapshots, carried only
+	// by kindCounterReply. Raw snapshots rather than a computed delta, so the
+	// client differences both ends with the same code (railDelta) and the same
+	// rules about resets and vanished rails.
+	Before railCounters `json:"before,omitempty"`
+	After  railCounters `json:"after,omitempty"`
 }
 
-// kindHello is the only message kind this channel needs: the client
-// identifying itself so the server can read conn.RemoteAddr and know who it
-// is talking to. There is no phase negotiation to acknowledge and nothing to
-// abort — a handshake that fails is reported by its caller, not over the wire.
+// kindHello is the client identifying itself so the server can read
+// conn.RemoteAddr and know who it is talking to. There is no phase negotiation
+// to acknowledge and nothing to abort — a handshake that fails is reported by
+// its caller, not over the wire.
 const kindHello = "hello"
+
+// kindCounters is the client asking, after its last window, for the server's
+// port counters; kindCounterReply is the answer (#726). The server is the
+// receiving end of the data direction, so its counters are half of the
+// evidence about the link, and the client is the side that decides the pair:
+// a reading that stayed in the server's own result could never be gated.
+const (
+	kindCounters     = "counters"
+	kindCounterReply = "counter-reply"
+)
 
 // channel is one end of the control connection.
 type channel struct {
@@ -122,7 +140,7 @@ func (c *channel) peerIP() net.IP {
 // itself as this runner's client, and returns the address it connected from.
 // The listener itself is left OPEN on return: the soak has not started yet,
 // and the readinessProbe must keep answering for the rest of this pod's life —
-// see tolerateProbes, which the caller starts once this returns.
+// see serveControl, which the caller starts once this returns.
 //
 // Connections that are NOT the client are expected and are not errors. The
 // operator does not create the client pod at all until this probe first
@@ -160,19 +178,72 @@ func awaitPeer(ln *net.TCPListener, within time.Duration, log func(string, ...an
 	}
 }
 
-// tolerateProbes keeps accepting and immediately closing every connection to
-// ln for the rest of the process's life, so the kubelet's readinessProbe keeps
-// succeeding after the one real handshake awaitPeer already consumed. Meant to
-// run in its own goroutine; it returns (and so exits) only once ln itself is
-// closed, which happens when the process does.
-func tolerateProbes(ln *net.TCPListener) {
+// serveControl keeps accepting connections to ln for the rest of the process's
+// life, so the kubelet's readinessProbe keeps succeeding after the one real
+// handshake awaitPeer already consumed, and answers the client's end-of-soak
+// request for this end's port counters. snapshot returns the baseline and a
+// reading taken now. Meant to run in its own goroutine; it returns only once ln
+// itself is closed, which happens when the process does.
+//
+// Each connection is handled on its own goroutine: a probe that connects and
+// sends nothing must not hold up the client's request behind its read deadline.
+func serveControl(ln *net.TCPListener, snapshot func() (before, after railCounters)) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		_ = conn.Close()
+		go func() {
+			ch := newChannel(conn)
+			defer func() { _ = ch.Close() }()
+			m, err := ch.recv(5 * time.Second)
+			if err != nil || m.Kind != kindCounters {
+				return
+			}
+			before, after := snapshot()
+			_ = ch.send(message{Kind: kindCounterReply, Before: before, After: after})
+		}()
 	}
+}
+
+// fetchPeerCounters asks the server for its port-counter snapshots.
+//
+// A few attempts, briefly: the server outlives the client's last window by
+// design (serverDeadline), so it is listening, and a peer that does not answer
+// within this budget is reported by the caller as an unread server end, never
+// as a zero.
+func fetchPeerCounters(host string, port int, timeout time.Duration) (before, after railCounters, err error) {
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Second)
+		}
+		before, after, err = fetchPeerCountersOnce(addr, timeout)
+		if err == nil {
+			return before, after, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("asking the %s endpoint at %s for its port counters: %w", pairRoleServer, addr, err)
+}
+
+func fetchPeerCountersOnce(addr string, timeout time.Duration) (railCounters, railCounters, error) {
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	ch := newChannel(conn)
+	defer func() { _ = ch.Close() }()
+	if err := ch.send(message{Kind: kindCounters}); err != nil {
+		return nil, nil, err
+	}
+	m, err := ch.recv(timeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.Kind != kindCounterReply {
+		return nil, nil, fmt.Errorf("unexpected control message %q", m.Kind)
+	}
+	return m.Before, m.After, nil
 }
 
 // dialPeer connects to the server's readiness listener and says hello,
