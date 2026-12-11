@@ -122,6 +122,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 	}
 }
 
+// probeHost reads the machine the CLI is running on. A variable so a test can
+// hand it a simulated machine (internal/simdevice) instead: the vendor that
+// picks a runner image, and the fingerprint an envelope carries, both come from
+// here, and a test that could only ever see the CI runner's own hardware could
+// exercise neither for any part that runner is not.
+var probeHost = func() hostinfo.Host { return hostinfo.Probe(hostinfo.Options{}) }
+
 // buildPlan resolves a profile into something localrun can execute.
 func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.Rendezvous) (localrun.Plan, []string, error) {
 	profile, err := s.profile(profileName)
@@ -133,7 +140,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// alternative — probing inside Translate — would make translation depend on
 	// the machine it happens to run on, and would re-answer the same question
 	// per test.
-	h := hostinfo.Probe(hostinfo.Options{})
+	h := probeHost()
 	p := localrun.Plan{
 		Node:              node,
 		Vendor:            vendorOf(h),

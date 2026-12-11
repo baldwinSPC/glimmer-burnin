@@ -9,7 +9,6 @@ import (
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 )
 
@@ -195,7 +194,7 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 // Best effort. A field the probe could not establish is left out rather than
 // filled with a placeholder, which is the same rule the probe itself follows.
 func fingerprint(node string) map[string]string {
-	h := hostinfo.Probe(hostinfo.Options{})
+	h := probeHost()
 
 	var parts []string
 	add := func(k, v string) {
