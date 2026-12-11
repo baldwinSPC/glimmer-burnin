@@ -35,7 +35,7 @@
 # normally also produces a .deb/.rpm installer and a systemd daemon, and needs
 # its own final stage rather than Intel's installer packaging.
 
-ARG GO_IMAGE=golang:1.26@sha256:98dc4a39d88634c37cc1565446b1d092147901a8bfee448ebb7c8b361c0216a1
+ARG GO_IMAGE=golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
 # Pinned to the exact base Intel's own builder recipe uses, digest and all —
 # deviating from a known-working recipe blind, with no hardware to notice a
 # build that silently produced something subtly wrong, is not a place to

@@ -48,7 +48,7 @@
 # PATH, refuses to guess, and reports Error (unjudged) rather than a verdict when
 # it is absent. See README.md for the three supported ways to provide it.
 
-ARG GO_IMAGE=golang:1.26@sha256:98dc4a39d88634c37cc1565446b1d092147901a8bfee448ebb7c8b361c0216a1
+ARG GO_IMAGE=golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
 
 # The base of the shipped image. Declared here, in the global scope, because an
 # ARG a FROM expands must be declared before the first FROM — one declared after
