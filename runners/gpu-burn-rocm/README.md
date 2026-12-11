@@ -7,14 +7,28 @@ The AMD runner image for the **`gpu-burn`** TestKind, selected per node with
 Its engine is `soak_core_rocm.h`, shared **byte-identically** with
 `thermal-soak-rocm` (`runners/sharedsource_test.go` fails if the copies drift).
 
-## No ECC — which makes the arithmetic check matter *more*
+## ECC where there is some, `n/a` where there is none
 
-The NVIDIA gpu-burn watches ECC counters alongside the arithmetic. **gfx1151's
-LPDDR5X has no ECC at all**, so `eccErrors` is emitted as **`n/a`** rather than
-zero. That is exactly the case the contract's `RequiredIfMeasurable`
-applicability exists for: the hardware *positively declares* it has no such
-counter, which is different from a counter that could not be read. A fabricated
-`0` would satisfy an `eccErrors == 0` gate on a part with nothing to count.
+The runner reads amdgpu's RAS counters (`/sys/class/drm/cardN/device/ras/<block>_err_count`,
+`ue`/`ce`/`de` lines) at the start and end of each device's window and reports
+the delta: `eccErrors` is uncorrectable plus deferred, `ecc_corrected` is the
+correctable count. A positive `eccErrors` fails the run. Three states, never
+conflated:
+
+- **read**: a number.
+- **no `ras/` directory** on the card (gfx1151's LPDDR5X has no ECC): `n/a`,
+  the driver positively saying this ASIC has no RAS block, which
+  `RequiredIfMeasurable` exists for. A RAS-capable part booted with RAS
+  disabled also has no `ras/` directory and reads the same; the driver offers
+  nothing to tell them apart.
+- **could not be read** (unreadable or unparseable file, a counter that went
+  backwards): the key is omitted, so a gate on it fails closed, and
+  `nvml_unsupported` names `eccCounters`.
+
+On a multi-device node the node's answer needs every device's: all `n/a` is
+`n/a`, a mixture is omitted. The parsing lives in `amd_health.h`, shared
+byte-identically with `thermal-soak-rocm` and unit-tested without hardware.
+Not yet verified on an Instinct part.
 
 The arithmetic half is untouched, and it carries **more** weight here than on a
 part with ECC: with no ECC to catch a flipped bit in memory, the bitwise

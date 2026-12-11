@@ -65,22 +65,23 @@
 //
 // WHAT AMD CANNOT MEASURE, AND WHY IT IS DECLARED RATHER THAN ZEROED
 // ------------------------------------------------------------------
-// Two of the NVIDIA engine's signals have no equivalent here, and both are
-// emitted as the `n/a` sentinel rather than as a number:
+// ECC and throttle status are READ, per device, and the `n/a` sentinel is
+// printed only when the kernel interface is positively not there:
 //
-//   throttleEvents  NVML publishes a throttle-REASON MASK. amdgpu's sysfs has
-//                   no equivalent: it exposes clocks and temperature, from
-//                   which throttling can be inferred but not enumerated. A
-//                   fabricated throttle_count=0 would satisfy a
-//                   `throttleEvents == 0` threshold on a node whose throttle
-//                   state was never read.
-//   eccErrors       gfx1151's LPDDR5X has no ECC at all. This is the case the
-//                   contract's RequiredIfMeasurable applicability exists for:
-//                   the hardware positively declares it has no such counter,
-//                   which is different from a counter that could not be read.
+//   eccErrors       amdgpu's RAS counters (device/ras/<block>_err_count) are
+//   eccCorrected    read at the start and end of each device's window and the
+//                   delta reported. A card with no `ras/` directory (gfx1151's
+//                   LPDDR5X has no ECC) is `n/a`; a counter that could not be
+//                   read is omitted.
+//   throttleEvents  device/gpu_metrics throttle status, sampled with the other
+//   throttledSamples sysfs readings, for the revisions amd_health.h knows. A
+//   throttleReasonsMask card with no gpu_metrics file is `n/a`; an
+//                   unrecognised revision is omitted, never "not throttled".
 //
-// Everything else is emitted only when sysfs actually answered. Omitting a key
-// makes a threshold on it fail closed, which is the correct direction.
+// On a multi-device node the answer is the node's only if EVERY device gave it:
+// all Absent is `n/a`, all read is the fold, anything else is omitted. See
+// amd_health.h for the three states and the layouts. Omitting a key makes a
+// threshold on it fail closed, which is the correct direction.
 //
 // OUTPUT CONTRACT
 //   metrics as key=value lines, emitted PERIODICALLY during the run and always
@@ -108,6 +109,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_health.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "hwmon_temp.h"
@@ -496,6 +498,11 @@ struct Measurement {
 	double minSclkPct = 100.0;  // device 0's; evidence, not folded
 	double sustainedClockPct = 0;
 
+	// ECC uncorrectable (+deferred) delta over the window, summed across
+	// devices; eccKnown only when EVERY reporting device's counters were read.
+	bool eccKnown = false;
+	unsigned long long eccErrors = 0;
+
 	// Devices that ran and produced iterations but delivered no temperature /
 	// no clock sample ("0,2"), empty when every such device read one. The fold
 	// above drops a device with no value, so tempKnown/clockKnown alone cannot
@@ -581,6 +588,11 @@ struct DeviceCtx {
 	double sclkSum = 0, ratedMHz = 0, minSclkPct = 100.0;
 	long sclkN = 0;
 	double lastSampleAt = 0;
+
+	// RAS counters at the window's two ends, and the gpu_metrics throttle
+	// samples in between. See amd_health.h.
+	amdhealth::RasCounts rasStart, rasEnd;
+	amdhealth::ThrottleAcc throttle;
 
 	unsigned long long hostDiffs = 0, hostNonfinite = 0;
 	double totalGemmSeconds = 0.0;
@@ -706,6 +718,7 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 // takeSample degrades per capability rather than all-or-nothing.
 inline void takeSample(DeviceCtx *d) {
 	if (!d->card.found) return;
+	d->throttle.Add(amdhealth::ReadThrottle(d->card.device));
 	if (const auto t = readTempC(d->card)) {
 		d->tempN++;
 		d->tempSum += *t;
@@ -798,6 +811,42 @@ inline int errored(const Keys &k, const std::string &w) {
 	return emitMarker(k, "_ERROR", w, kExitError);
 }
 
+// NodeHealth is the node-level answer for ECC and throttle: the per-device
+// states folded (all Absent -> Absent, all Value -> Value, else Unknown) and,
+// for Value, the worst/total figures. Only devices that took part in the
+// report are counted; a device refused before its first launch measured
+// nothing and says nothing either way.
+struct NodeHealth {
+	amdhealth::State ecc = amdhealth::State::Unknown;
+	unsigned long long eccErrors = 0, eccCorrected = 0;
+	amdhealth::State throttle = amdhealth::State::Unknown;
+	long throttleEvents = 0, throttledSamples = 0;
+	unsigned long long throttleMask = 0;
+};
+
+inline NodeHealth foldNodeHealth(const std::vector<DeviceCtx *> &devs) {
+	NodeHealth h;
+	std::vector<amdhealth::State> eccStates, thStates;
+	for (const DeviceCtx *d : devs) {
+		if (d->iterations == 0 && d->exitCode != kExitPass) continue;
+		const amdhealth::RasDelta rd = amdhealth::RasWindow(d->rasStart, d->rasEnd);
+		eccStates.push_back(rd.state);
+		if (rd.state == amdhealth::State::Value) {
+			h.eccErrors += rd.uncorrected;
+			h.eccCorrected += rd.corrected;
+		}
+		thStates.push_back(d->throttle.state());
+		if (d->throttle.state() == amdhealth::State::Value) {
+			h.throttleEvents += d->throttle.events;
+			h.throttledSamples += d->throttle.throttled;
+			h.throttleMask |= d->throttle.mask;
+		}
+	}
+	h.ecc = amdhealth::FoldStates(eccStates);
+	h.throttle = amdhealth::FoldStates(thStates);
+	return h;
+}
+
 // report prints every metric the fold actually measured, plus the
 // multi-device bookkeeping and (when more than one device reported) the
 // per-device.json artifact — the same shape as the NVIDIA engine's
@@ -854,12 +903,26 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 		std::printf("min_sm_clock_pct=%.2f\n", m.minSclkPct);
 	}
 
-	// amdgpu publishes no throttle-reason mask; a zero here would satisfy a
-	// `throttleEvents == 0` gate on a node whose throttle state was never read.
-	std::printf("%sn/a\n", k.throttle);
-	// gfx1151's LPDDR5X has no ECC. The hardware positively declares the
-	// absence, which is exactly what RequiredIfMeasurable is for.
-	std::printf("ecc_errors=n/a\n");
+	// ECC and throttle: a number when read, `n/a` only when the kernel
+	// interface is positively absent, omitted when it could not be read.
+	const NodeHealth health = foldNodeHealth(reportable);
+	if (health.ecc == amdhealth::State::Value) {
+		std::printf("ecc_errors=%llu\n", health.eccErrors);
+		std::printf("ecc_corrected=%llu\n", health.eccCorrected);
+	} else if (health.ecc == amdhealth::State::Absent) {
+		std::printf("ecc_errors=n/a\necc_corrected=n/a\n");
+	} else if (!reports.empty()) {
+		noteUnsupported("eccCounters");
+	}
+	if (health.throttle == amdhealth::State::Value) {
+		std::printf("%s%ld\n", k.throttle, health.throttleEvents);
+		std::printf("throttled_samples=%ld\n", health.throttledSamples);
+		std::printf("throttle_reasons_mask=%llu\n", health.throttleMask);
+	} else if (health.throttle == amdhealth::State::Absent) {
+		std::printf("%sn/a\n", k.throttle);
+	} else if (!reports.empty()) {
+		noteUnsupported("gpuMetricsThrottle");
+	}
 
 	// xid_source is printed unconditionally, mirroring the NVIDIA engine
 	// (soak_core.cuh) and host-health: it is the label a reader checks FIRST
@@ -927,6 +990,9 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 		d->launched = true;
 	};
 
+	for (DeviceCtx *d : active) {
+		d->rasStart = d->card.found ? amdhealth::ReadRas(d->card.device) : amdhealth::RasCounts{};
+	}
 	for (DeviceCtx *d : active) launchOne(d);
 
 	for (;;) {
@@ -974,6 +1040,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 		}
 		if (!anyActive) break;
 		sleepMillis(kPollMillis);
+	}
+
+	for (DeviceCtx *d : active) {
+		d->rasEnd = d->card.found ? amdhealth::ReadRas(d->card.device) : amdhealth::RasCounts{};
 	}
 }
 
@@ -1078,6 +1148,11 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	const devices::Folded finalFold =
 	    devices::fold(finalReports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);
 	fillMeasurementFromFold(&m, finalFold);
+	{
+		const NodeHealth health = foldNodeHealth(allPtrs);
+		m.eccKnown = health.ecc == amdhealth::State::Value;
+		m.eccErrors = health.eccErrors;
+	}
 	m.elapsedSeconds = finished - runStart;
 	if (!ctxs.empty()) m.iterations = ctxs.front().iterations;
 

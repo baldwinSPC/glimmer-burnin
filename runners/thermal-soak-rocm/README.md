@@ -38,11 +38,16 @@ before heat is a factor.
 
 ## What AMD cannot measure here
 
-`throttleEvents` is emitted as **`n/a`**, not zero. NVML publishes a
-throttle-reason mask; amdgpu's sysfs has no equivalent, so throttling can be
-inferred from clocks but not enumerated. A fabricated `throttle_count=0` would
-satisfy a `throttleEvents == 0` gate on a node whose throttle state was never
-read. `eccErrors` is `n/a` for the same discipline — see gpu-burn-rocm's README.
+Throttle status is read from `device/gpu_metrics` (`throttle_status`, and
+`indep_throttle_status` where the revision has it) on every sample.
+`throttleEvents` counts transitions into a throttled state, `throttled_samples`
+the samples spent throttled, `throttle_reasons_mask` the union of reason bits.
+Only the `gpu_metrics` revisions whose layout was checked are parsed (format 1
+content 1-3, format 2 content 1-4); any other revision (v1_4 and later, v3_0,
+which report residency counters) is **omitted**, never reported as zero. A card
+with no `gpu_metrics` file at all is `n/a`. `eccErrors` follows the same
+discipline, reading amdgpu's RAS counters — see gpu-burn-rocm's README. Both
+need every device on the node to answer; see `amd_health.h`.
 
 ## The kernel-log fault watch (`xidEvents`)
 
