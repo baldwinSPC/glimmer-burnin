@@ -142,7 +142,7 @@ func TestSymmetryBetweenTwoNodes(t *testing.T) {
 		b = append(b, run("spark-85a9", gb10, "b"+strconv.Itoa(i), "Passed", map[string]float64{"bandwidthGbps": v - 12}))
 	}
 	rs := Symmetry(side(t, b...), side(t, a...), Options{DefaultTolerance: 0.02, Alpha: 0.05})
-	if r := outcomeOf(rs, "fabric/bandwidthGbps"); r.Outcome != Regression || r.Method != "bootstrap_diff" {
+	if r := outcomeOf(rs, "fabric/bandwidthGbps"); r.Outcome != Regression || r.Method != "welch_diff" {
 		t.Errorf("a node 12 Gb/s slower: %+v", r)
 	}
 	rs = Symmetry(side(t, a...), side(t, a...), Options{DefaultTolerance: 0.02, Alpha: 0.05})
@@ -325,7 +325,7 @@ func TestTwoRunsPerNodeAreNotAConclusiveRegression(t *testing.T) {
 	}
 }
 
-func TestBootstrapNeedsFiveRunsPerSideAndIsSeeded(t *testing.T) {
+func TestNodeComparisonNeedsTwoRunsPerSideAndIsDeterministic(t *testing.T) {
 	mk := func(node string, n int, base float64) *Side {
 		var es []*contract.Envelope
 		for i := 0; i < n; i++ {
@@ -333,17 +333,22 @@ func TestBootstrapNeedsFiveRunsPerSideAndIsSeeded(t *testing.T) {
 		}
 		return side(t, es...)
 	}
-	o := Options{DefaultTolerance: 0.01, Alpha: 0.05, Seed: 42}
-	if r := outcomeOf(Symmetry(mk("a", 4, 80), mk("b", 9, 97), o), "fabric/bandwidthGbps"); r.Method != "welch_diff" {
-		t.Errorf("4 v 9 should use Welch, got %+v", r)
+	o := Options{DefaultTolerance: 0.01, Alpha: 0.05}
+	// One run on a side is not a verdict, however large the difference: 80
+	// against 97 with no spread on the left could be one unlucky run.
+	if r := outcomeOf(Symmetry(mk("a", 1, 80), mk("b", 9, 97), o), "fabric/bandwidthGbps"); r.Outcome != InsufficientPrecision || r.Interval != nil || r.P != nil {
+		t.Errorf("1 v 9 should be INSUFFICIENT_PRECISION, got %+v", r)
 	}
-	if r := outcomeOf(Symmetry(mk("a", 1, 80), mk("b", 9, 97), o), "fabric/bandwidthGbps"); r.Method != "point_only" {
-		t.Errorf("1 v 9 should be a point comparison, got %+v", r)
+	if r := outcomeOf(Symmetry(mk("a", 1, 97), mk("b", 1, 97), o), "fabric/bandwidthGbps"); r.Outcome != InsufficientPrecision {
+		t.Errorf("1 v 1, equal, is still not a MATCH: %+v", r)
 	}
-	r1 := outcomeOf(Symmetry(mk("a", 5, 80), mk("b", 5, 97), o), "fabric/bandwidthGbps")
-	r2 := outcomeOf(Symmetry(mk("a", 5, 80), mk("b", 5, 97), o), "fabric/bandwidthGbps")
-	if r1.Method != "bootstrap_diff" || r1.Outcome != Regression || *r1.P != *r2.P || r1.Interval[0] != r2.Interval[0] || r1.Interval[1] != r2.Interval[1] {
-		t.Errorf("5 v 5: %+v / %+v", r1, r2)
+	for _, n := range []int{2, 4, 5, 12} {
+		r1 := outcomeOf(Symmetry(mk("a", n, 80), mk("b", n, 97), o), "fabric/bandwidthGbps")
+		r2 := outcomeOf(Symmetry(mk("a", n, 80), mk("b", n, 97), o), "fabric/bandwidthGbps")
+		if r1.Method != "welch_diff" || r1.Outcome != Regression || r1.P == nil || *r1.P != *r2.P ||
+			r1.Interval[0] != r2.Interval[0] || r1.Interval[1] != r2.Interval[1] {
+			t.Errorf("%d v %d: %+v / %+v", n, n, r1, r2)
+		}
 	}
 }
 
