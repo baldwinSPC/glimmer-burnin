@@ -416,6 +416,26 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"peerLatencyMaxUs": {
+		Name: "peerLatencyMaxUs", Unit: UnitMicroseconds,
+		Description:       "worst cell of the all-pairs small peer-copy latency matrix, each cell the median issue-to-completion time of a 64-byte hipMemcpyPeer. It is the runtime's copy latency as an application sees it (API, queue and link together), not a wire latency, so it is evidence: a cell an order of magnitude above its neighbours is a path that went the long way. Unmeasurable (n/a) under the same conditions as peerReadBandwidthGBs",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"peerLinkFloorGBs": {
+		Name: "peerLinkFloorGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "the per-direction floor the ROCm memory-bw runner held each direct XGMI link to: half of one direction of one link's datasheet rate. PREDICTED from a datasheet, never measured, and recorded so a reader can see which bar a link failed. Unmeasurable (n/a) when no link had a floor established (an uncatalogued part, a partitioned part, or no direct XGMI link)",
+		Aggregation:       AggLast,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"peerLinksBelowFloor": {
+		Name: "peerLinksBelowFloor", Unit: UnitNone,
+		Description:  "count of link directions in the peer matrix whose worst pass fell under peerLinkFloorGBs; any nonzero count is already a runner Fail. Evidence: the gate is the runner's own, and the count says how many links it covered",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"deviceToDeviceBandwidthGBs": {
 		Name: "deviceToDeviceBandwidthGBs", Unit: UnitGigabytesPerSecond,
 		Description:  "on-device copy bandwidth, device memory to device memory; bounded by the memory subsystem rather than by the host link",

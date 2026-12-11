@@ -63,17 +63,20 @@
 // another device's fault, and a measured data-corruption FAIL on one device
 // does not stop another device's measurement.
 //
-// PEER BANDWIDTH ACROSS DEVICES remains unimplemented here — there is no HIP
-// peer-copy measurement in this runner, matching its state before this
-// conversion — so peer_read/peer_write_bandwidth_gbs are still only ever
-// DECLARED UNMEASURABLE (fewer than two devices allocated) or left unreported
-// (two or more allocated; implementing a real cross-device peer measurement is
-// hardware-gated work this conversion does not attempt — see #402).
+// PEER BANDWIDTH ACROSS DEVICES (#667). With two or more devices allocated, an
+// all-pairs hipMemcpyPeer matrix runs after every device's own pipeline:
+// each ordered pair in both directions (write: issued on the source; read:
+// issued on the destination), each copy verified, plus a small-copy latency.
+// peer_read/peer_write_bandwidth_gbs are the worst cell, as on NVIDIA. A
+// direct XGMI link on a catalogued Instinct part is held to a PREDICTED
+// per-link floor (peer_matrix.h); a link under it is a Fail. Fewer than two
+// devices, or no pair with peer access, is DECLARED UNMEASURABLE (n/a).
 //
 // OUTPUT CONTRACT
 //   metrics as key=value lines, ALWAYS printed before the decision, then one of
 //     MEMORY_BW_PASS               exit 0
-//     MEMORY_BW_FAIL:  <why>       exit 1   bytes did not survive a transfer
+//     MEMORY_BW_FAIL:  <why>       exit 1   bytes did not survive a transfer,
+//                                           or a peer link is under its floor
 //     MEMORY_BW_SKIP:  <why>       exit 2   not applicable to this hardware
 //     MEMORY_BW_ERROR: <why>       exit 3   unjudged; NOT a hardware verdict
 
@@ -91,6 +94,7 @@
 #include "bw_stats.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "peer_matrix.h"
 
 namespace {
 
@@ -430,6 +434,224 @@ void processDevice(int index, long windowSecondsTotal, long bufferMiB, long copy
 	out->exitCode = kExitPass;
 }
 
+// ── the all-pairs peer matrix (#667) ─────────────────────────────────────────
+//
+// Run AFTER every device's own pipeline has finished, never alongside it: a
+// peer copy shares the copy engines and the memory a device-local figure is
+// measuring, and each would understate the other.
+
+// PeerOutcome is the matrix stage's result. Its exit code joins the per-device
+// codes in the same Fail > Error > Skip > Pass combination.
+struct PeerOutcome {
+	int exitCode = kExitPass;
+	std::string reason;
+	std::vector<peermatrix::Cell> cells;
+	bool floorsDisabled = false;
+	double elapsedS = 0;
+};
+
+// readSmallFile returns the first line-sized chunk of a sysfs file, or "".
+std::string readSmallFile(const std::string &path) {
+	std::FILE *f = std::fopen(path.c_str(), "r");
+	if (f == nullptr) return "";
+	char buf[64];
+	const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+	std::fclose(f);
+	return std::string(buf, n);
+}
+
+// The small copy whose issue-to-completion time is reported as a cell's
+// latency. It is the runtime's peer-copy latency as an application sees it —
+// API, queue and link together — not a wire latency, and is evidence.
+constexpr std::size_t kLatencyBytes = 64;
+constexpr int kLatencyIterations = 50;
+
+void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, PeerOutcome *out) {
+	const auto start = std::chrono::steady_clock::now();
+	const auto secondsSince = [](std::chrono::steady_clock::time_point t0) {
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	};
+	out->floorsDisabled = floorsDisabled;
+	const std::size_t bytes = static_cast<std::size_t>(bufferMiB) * 1024 * 1024;
+	const std::size_t elems = bytes / sizeof(float);
+	const std::size_t n = static_cast<std::size_t>(count);
+
+	std::vector<peermatrix::DeviceInfo> devs(n);
+	std::vector<float *> src(n, nullptr), dst(n, nullptr);
+	std::vector<hipStream_t> streams(n, nullptr);
+	float *host = nullptr;
+
+	auto cleanup = [&]() {
+		for (std::size_t d = 0; d < n; d++) {
+			(void)hipSetDevice(static_cast<int>(d));
+			if (streams[d]) (void)hipStreamDestroy(streams[d]);
+			if (src[d]) (void)hipFree(src[d]);
+			if (dst[d]) (void)hipFree(dst[d]);
+		}
+		if (host) (void)hipHostFree(host);
+		out->elapsedS = secondsSince(start);
+	};
+	auto setError = [&](const std::string &where, hipError_t err) {
+		out->exitCode = kExitError;
+		out->reason = "peer matrix: " + where + ": " + hipGetErrorString(err) + "; hardware unjudged";
+		cleanup();
+	};
+
+	hipError_t e;
+	if ((e = hipHostMalloc(&host, bytes)) != hipSuccess) { setError("hipHostMalloc", e); return; }
+
+	// Identity, buffers and one stream per device. Each device's source buffer
+	// carries its own pattern, so a destination proves which device it came
+	// from.
+	for (std::size_t d = 0; d < n; d++) {
+		const int di = static_cast<int>(d);
+		const std::string tag = "device " + std::to_string(di) + ": ";
+		if ((e = hipSetDevice(di)) != hipSuccess) { setError(tag + "hipSetDevice", e); return; }
+		hipDeviceProp_t props;
+		std::memset(&props, 0, sizeof(props));
+		if ((e = hipGetDeviceProperties(&props, di)) != hipSuccess) {
+			setError(tag + "hipGetDeviceProperties", e);
+			return;
+		}
+		char addr[32];
+		std::snprintf(addr, sizeof(addr), "%04x:%02x:%02x.0", props.pciDomainID, props.pciBusID,
+		              props.pciDeviceID);
+		devs[d].pciAddress = addr;
+		devs[d].pciIdKnown = peermatrix::parsePciId(
+		    readSmallFile(std::string("/sys/bus/pci/devices/") + addr + "/device"), &devs[d].pciDevice);
+
+		if ((e = hipMalloc(&src[d], bytes)) != hipSuccess) { setError(tag + "hipMalloc src", e); return; }
+		if ((e = hipMalloc(&dst[d], bytes)) != hipSuccess) { setError(tag + "hipMalloc dst", e); return; }
+		if ((e = hipStreamCreate(&streams[d])) != hipSuccess) { setError(tag + "hipStreamCreate", e); return; }
+		for (std::size_t k = 0; k < elems; k++) host[k] = peermatrix::patternValue(di, k);
+		if ((e = hipMemcpy(src[d], host, bytes, hipMemcpyHostToDevice)) != hipSuccess) {
+			setError(tag + "hipMemcpy pattern", e);
+			return;
+		}
+	}
+
+	// Peer access, enabled once per ordered pair. A cell needs both ways: the
+	// write direction runs on the source and touches the destination's memory,
+	// the read direction the reverse. Without it hipMemcpyPeer silently stages
+	// through host memory, and that would be measured as the link.
+	std::vector<std::vector<bool>> enabled(n, std::vector<bool>(n, false));
+	for (std::size_t a = 0; a < n; a++) {
+		for (std::size_t b = 0; b < n; b++) {
+			if (a == b) continue;
+			int can = 0;
+			if (hipDeviceCanAccessPeer(&can, static_cast<int>(a), static_cast<int>(b)) != hipSuccess || !can) {
+				(void)hipGetLastError();
+				continue;
+			}
+			if ((e = hipSetDevice(static_cast<int>(a))) != hipSuccess) { setError("hipSetDevice", e); return; }
+			e = hipDeviceEnablePeerAccess(static_cast<int>(b), 0);
+			if (e == hipSuccess || e == hipErrorPeerAccessAlreadyEnabled) {
+				enabled[a][b] = true;
+			}
+			(void)hipGetLastError();
+		}
+	}
+
+	for (std::size_t s = 0; s < n; s++) {
+		for (std::size_t d = 0; d < n; d++) {
+			if (s == d) continue;
+			const int si = static_cast<int>(s), dI = static_cast<int>(d);
+			peermatrix::Cell c;
+			c.src = si;
+			c.dst = dI;
+			std::uint32_t linkType = 0, hops = 0;
+			if (hipExtGetLinkTypeAndHopCount(si, dI, &linkType, &hops) == hipSuccess) {
+				c.linkType = static_cast<int>(linkType);
+				c.hops = static_cast<int>(hops);
+			} else {
+				(void)hipGetLastError();
+			}
+			c.reachable = enabled[s][d] && enabled[d][s];
+			if (!c.reachable) {
+				out->cells.push_back(c);
+				continue;
+			}
+			const peermatrix::XgmiPart *part = nullptr;
+			c.floorGBs = peermatrix::floorFor(devs, si, dI, c.linkType, c.hops, &part, &c.noFloorWhy);
+			if (floorsDisabled) {
+				c.floorGBs = 0;
+				c.noFloorWhy = "floors disabled by MEMORY_BW_PEER_FLOOR=off";
+			}
+			const std::string pair = peermatrix::pairName(si, dI);
+
+			// Two directions, each into a cleared destination, each verified.
+			struct Dir {
+				const char *name;
+				int streamDevice;
+				burnin::Samples *samples;
+			} dirs[] = {{"write", si, &c.write}, {"read", dI, &c.read}};
+			for (const Dir &dir : dirs) {
+				if ((e = hipSetDevice(dI)) != hipSuccess) { setError(pair + " hipSetDevice", e); return; }
+				if ((e = hipMemset(dst[d], 0, bytes)) != hipSuccess) { setError(pair + " hipMemset", e); return; }
+				if ((e = hipDeviceSynchronize()) != hipSuccess) { setError(pair + " sync after memset", e); return; }
+				if ((e = hipSetDevice(dir.streamDevice)) != hipSuccess) {
+					setError(pair + " hipSetDevice", e);
+					return;
+				}
+				hipStream_t st = streams[static_cast<std::size_t>(dir.streamDevice)];
+				for (long p = 0; p < passes; p++) {
+					const auto t0 = std::chrono::steady_clock::now();
+					if ((e = hipMemcpyPeerAsync(dst[d], dI, src[s], si, bytes, st)) != hipSuccess) {
+						setError(pair + " " + dir.name + " hipMemcpyPeerAsync", e);
+						return;
+					}
+					if ((e = hipStreamSynchronize(st)) != hipSuccess) {
+						setError(pair + " " + dir.name + " sync", e);
+						return;
+					}
+					double gbs = 0;
+					if (burnin::bandwidthGBs(bytes, secondsSince(t0), &gbs)) dir.samples->add(gbs);
+				}
+				// THE FAIL CONDITION this runner already has, applied to the
+				// link: bytes that did not survive a peer copy.
+				if ((e = hipMemcpy(host, dst[d], bytes, hipMemcpyDeviceToHost)) != hipSuccess) {
+					setError(pair + " readback", e);
+					return;
+				}
+				const long bad = peermatrix::firstPatternMismatch(host, elems, si);
+				if (bad >= 0) {
+					char why[256];
+					std::snprintf(why, sizeof(why),
+					              "data corruption: peer copy %s (%s) element %ld came back as %g, expected %g",
+					              pair.c_str(), dir.name, bad, static_cast<double>(host[bad]),
+					              static_cast<double>(peermatrix::patternValue(si, static_cast<std::size_t>(bad))));
+					out->cells.push_back(c);
+					out->exitCode = kExitFail;
+					out->reason = why;
+					cleanup();
+					return;
+				}
+			}
+
+			// Latency: the median issue-to-completion time of a small copy.
+			if ((e = hipSetDevice(si)) != hipSuccess) { setError(pair + " hipSetDevice", e); return; }
+			std::vector<double> us;
+			us.reserve(kLatencyIterations);
+			for (int it = 0; it < kLatencyIterations; it++) {
+				const auto t0 = std::chrono::steady_clock::now();
+				if ((e = hipMemcpyPeerAsync(dst[d], dI, src[s], si, kLatencyBytes, streams[s])) != hipSuccess) {
+					setError(pair + " latency hipMemcpyPeerAsync", e);
+					return;
+				}
+				if ((e = hipStreamSynchronize(streams[s])) != hipSuccess) {
+					setError(pair + " latency sync", e);
+					return;
+				}
+				const double sec = secondsSince(t0);
+				if (sec >= burnin::kMinTimedSeconds) us.push_back(sec * 1e6);
+			}
+			c.latencyMeasured = peermatrix::median(us, &c.latencyUs);
+			out->cells.push_back(c);
+		}
+	}
+	cleanup();
+}
+
 devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 	devices::DeviceReport rep;
 	rep.index = r.index;
@@ -445,11 +667,29 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 
 static int runMain() {
 	std::string cfgErr;
-	long durationSeconds, bufferMiB, copyPasses;
+	long durationSeconds, bufferMiB, copyPasses, peerPasses;
 	if (!envLong("BURNIN_DURATION_SECONDS", 60, &durationSeconds, &cfgErr) ||
 	    !envLong("MEMORY_BW_BUFFER_MIB", 512, &bufferMiB, &cfgErr) ||
-	    !envLong("MEMORY_BW_COPY_PASSES", 10, &copyPasses, &cfgErr)) {
+	    !envLong("MEMORY_BW_COPY_PASSES", 10, &copyPasses, &cfgErr) ||
+	    !envLong("MEMORY_BW_PEER_PASSES", 5, &peerPasses, &cfgErr)) {
 		return errored(cfgErr);
+	}
+	if (peerPasses < 2) {
+		warn("MEMORY_BW_PEER_PASSES raised to 2");
+		peerPasses = 2;
+	}
+	// The per-link floor is a datasheet prediction (peer_matrix.h). "off"
+	// leaves the matrix measured and reported but judged only by a profile's
+	// own gates; anything else unrecognised keeps the floor, since dropping a
+	// check on a typo would be the quiet direction.
+	bool peerFloorsOff = false;
+	if (const char *f = std::getenv("MEMORY_BW_PEER_FLOOR"); f != nullptr && *f != '\0') {
+		if (std::strcmp(f, "off") == 0) {
+			peerFloorsOff = true;
+		} else if (std::strcmp(f, "predicted") != 0) {
+			warn(std::string("MEMORY_BW_PEER_FLOOR=\"") + f +
+			     "\" is neither \"predicted\" nor \"off\"; keeping the predicted floor");
+		}
 	}
 	if (durationSeconds < 5) {
 		warn("BURNIN_DURATION_SECONDS raised to the 5s floor");
@@ -534,12 +774,76 @@ static int runMain() {
 	}
 
 	// The peer cases the NVIDIA runner reports across a multi-GPU node. A
-	// single-device ALLOCATION has no peer, so they are DECLARED UNMEASURABLE
-	// rather than omitted — see the file header. Two or more devices remain an
-	// unimplemented gap this conversion does not attempt to close (#402).
-	if (planCount < 2) {
+	// single-device ALLOCATION has no peer, and neither does a node where no
+	// pair could enable peer access: both are DECLARED UNMEASURABLE rather than
+	// omitted — see the file header. Two or more devices run the all-pairs
+	// matrix after every device's own pipeline has finished.
+	PeerOutcome peer;
+	if (planCount >= 2) {
+		runPeerMatrix(planCount, bufferMiB, peerPasses, peerFloorsOff, &peer);
+		for (const peermatrix::Cell &c : peer.cells) {
+			std::printf("%s\n", peermatrix::cellLine(c).c_str());
+		}
+	}
+	const peermatrix::Summary ps = peermatrix::summarize(peer.cells);
+	if (ps.readMeasured) {
+		std::printf("peer_read_bandwidth_gbs=%.2f\npeerReadBandwidthMaxGBs=%.2f\n", ps.readMin, ps.readMax);
+	} else {
 		std::printf("peer_read_bandwidth_gbs=n/a\npeerReadBandwidthMaxGBs=n/a\n");
+	}
+	if (ps.writeMeasured) {
+		std::printf("peer_write_bandwidth_gbs=%.2f\npeerWriteBandwidthMaxGBs=%.2f\n", ps.writeMin, ps.writeMax);
+	} else {
 		std::printf("peer_write_bandwidth_gbs=n/a\npeerWriteBandwidthMaxGBs=n/a\n");
+	}
+	if (ps.latencyMeasured) {
+		std::printf("peerLatencyMaxUs=%.2f\n", ps.latencyMaxUs);
+	} else {
+		std::printf("peerLatencyMaxUs=n/a\n");
+	}
+	if (planCount >= 2) {
+		std::printf("peer_pairs=%d\npeer_pairs_reachable=%d\npeer_passes=%ld\n", ps.cells, ps.reachable,
+		            peerPasses);
+		// The floor is a prediction from a datasheet, and says so in its
+		// own key; n/a when no cell had one established.
+		if (ps.floored > 0) {
+			std::printf("peerLinkFloorGBs=%.2f\npeer_link_floor_provenance=predicted\n", ps.floorGBs);
+		} else {
+			std::printf("peerLinkFloorGBs=n/a\n");
+		}
+		std::printf("peer_links_floored=%d\npeerLinksBelowFloor=%d\n", ps.floored, ps.belowFloor);
+		std::printf("peer_matrix_elapsed_s=%.1f\n", peer.elapsedS);
+	}
+
+	// The matrix's own verdict, in the same precedence as a device's. A
+	// corrupted peer copy is already a Fail. Otherwise: a pair that could not
+	// be measured while others could is Error — a dead link and a container
+	// that hides peer access look the same from here, and neither may pass as
+	// a smaller matrix — and a link under its predicted floor is a Fail.
+	if (planCount >= 2 && peer.exitCode == kExitPass) {
+		if (ps.reachable > 0 && !ps.unreachable.empty()) {
+			std::string pairs;
+			for (const std::string &p : ps.unreachable) pairs += (pairs.empty() ? "" : ", ") + p;
+			peer.exitCode = kExitError;
+			peer.reason = "peer matrix: peer access unavailable for " + pairs + " while " +
+			              std::to_string(ps.reachable) + " pair(s) had it; hardware unjudged";
+		} else {
+			std::string untimed;
+			for (const peermatrix::Cell &c : peer.cells) {
+				if (c.reachable && (!c.read.measured() || !c.write.measured())) {
+					untimed += (untimed.empty() ? "" : ", ") + peermatrix::pairName(c.src, c.dst);
+				}
+			}
+			if (!untimed.empty()) {
+				peer.exitCode = kExitError;
+				peer.reason = "peer matrix: no pass could be timed for " + untimed + "; hardware unjudged";
+			} else if (!ps.violations.empty()) {
+				std::string v;
+				for (const std::string &s : ps.violations) v += (v.empty() ? "" : "; ") + s;
+				peer.exitCode = kExitFail;
+				peer.reason = "peer link below floor: " + v;
+			}
+		}
 	}
 
 	// ── fold and report ──────────────────────────────────────────────────────
@@ -620,6 +924,7 @@ static int runMain() {
 	// ── combine per-device outcomes into the machinery/verdict exit code ─────
 	std::vector<int> codes;
 	for (auto &r : results) codes.push_back(r.exitCode);
+	codes.push_back(peer.exitCode);
 	const int combined = devices::combineExitCodes(codes);
 
 	if (combined == kExitPass) return pass();
@@ -633,6 +938,10 @@ static int runMain() {
 			if (!reasons.empty()) reasons += "; ";
 			reasons += r.reason;
 		}
+	}
+	if (peer.exitCode == combined && !peer.reason.empty()) {
+		if (!reasons.empty()) reasons += "; ";
+		reasons += peer.reason;
 	}
 	if (reasons.empty()) reasons = "no device could be measured";
 	if (combined == kExitFail) return fail(reasons);

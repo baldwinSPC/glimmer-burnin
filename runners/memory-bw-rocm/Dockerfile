@@ -14,7 +14,7 @@
 # per-runner platform awareness before this is ever published (issue #319).
 #
 # Licensing:
-#   - our source        Apache-2.0   (memory_bw_rocm.cc, bw_stats.h)
+#   - our source        Apache-2.0   (memory_bw_rocm.cc, bw_stats.h, peer_matrix.h)
 #   - third-party       none linked beyond the HIP runtime
 #   - shipped runtime   MIT          (ROCm HIP runtime and its ROCm deps)
 #
@@ -49,7 +49,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY memory_bw_rocm.cc bw_stats.h device_fold.h gfx_offload.h rocm_targets check_offload.sh /src/
+COPY memory_bw_rocm.cc bw_stats.h device_fold.h gfx_offload.h peer_matrix.h rocm_targets check_offload.sh /src/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.
