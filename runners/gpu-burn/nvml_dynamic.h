@@ -272,6 +272,30 @@ inline bool Library::open(std::string *err) {
   return true;
 }
 
+// Session is the scope-bound form of nvmlInit/nvmlShutdown: construct it after
+// Library::open succeeds, test ok(), and shutdown runs on EVERY exit path —
+// including the early returns that a hand-written init ... shutdown pair has
+// to remember. NVML reference-counts init, so a Session nested inside a
+// Library::close() is balanced, not double-freed. It does not dlclose.
+class Session {
+public:
+  explicit Session(const Library &lib) : lib_(&lib) {
+    rc_ = lib.init != nullptr ? lib.init() : kErrorFunctionNotFound;
+  }
+  ~Session() {
+    if (rc_ == kSuccess && lib_->shutdown != nullptr) lib_->shutdown();
+  }
+  Session(const Session &) = delete;
+  Session &operator=(const Session &) = delete;
+
+  bool ok() const { return rc_ == kSuccess; }
+  Return result() const { return rc_; }
+
+private:
+  const Library *lib_;
+  Return rc_ = kErrorFunctionNotFound;
+};
+
 } // namespace nvmlrt
 
 #endif // GLIMMER_BURNIN_NVML_DYNAMIC_H

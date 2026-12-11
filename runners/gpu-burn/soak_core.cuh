@@ -915,6 +915,66 @@ struct DeviceCtx {
   bool dutyRampReasonCounted = false;           // guards against double-counting within one ramp window
 };
 
+// RAII owners for the CUDA handles DeviceCtx otherwise frees by hand in
+// releaseDevice (#733). NOT COMPILED: device code needs nvcc and these were
+// written without one. Nothing below is used yet; DeviceCtx still owns its raw
+// pointers, and moving it onto these is a follow-up to do where it can be built
+// and run on a GPU. Each is move-only, and its destructor tolerates a null
+// handle, so a half-finished setupDevice cannot leak.
+class DeviceBuffer {
+public:
+  DeviceBuffer() = default;
+  ~DeviceBuffer() { reset(); }
+  DeviceBuffer(const DeviceBuffer &) = delete;
+  DeviceBuffer &operator=(const DeviceBuffer &) = delete;
+  DeviceBuffer(DeviceBuffer &&o) noexcept : p_(o.p_) { o.p_ = nullptr; }
+  DeviceBuffer &operator=(DeviceBuffer &&o) noexcept {
+    if (this != &o) { reset(); p_ = o.p_; o.p_ = nullptr; }
+    return *this;
+  }
+  cudaError_t alloc(size_t bytes) { reset(); return cudaMalloc(&p_, bytes); }
+  void reset() { if (p_ != nullptr) { cudaFree(p_); p_ = nullptr; } }
+  void *get() const { return p_; }
+private:
+  void *p_ = nullptr;
+};
+
+class Stream {
+public:
+  Stream() = default;
+  ~Stream() { reset(); }
+  Stream(const Stream &) = delete;
+  Stream &operator=(const Stream &) = delete;
+  Stream(Stream &&o) noexcept : s_(o.s_) { o.s_ = nullptr; }
+  Stream &operator=(Stream &&o) noexcept {
+    if (this != &o) { reset(); s_ = o.s_; o.s_ = nullptr; }
+    return *this;
+  }
+  cudaError_t create() { reset(); return cudaStreamCreate(&s_); }
+  void reset() { if (s_ != nullptr) { cudaStreamDestroy(s_); s_ = nullptr; } }
+  cudaStream_t get() const { return s_; }
+private:
+  cudaStream_t s_ = nullptr;
+};
+
+class Event {
+public:
+  Event() = default;
+  ~Event() { reset(); }
+  Event(const Event &) = delete;
+  Event &operator=(const Event &) = delete;
+  Event(Event &&o) noexcept : e_(o.e_) { o.e_ = nullptr; }
+  Event &operator=(Event &&o) noexcept {
+    if (this != &o) { reset(); e_ = o.e_; o.e_ = nullptr; }
+    return *this;
+  }
+  cudaError_t create() { reset(); return cudaEventCreate(&e_); }
+  void reset() { if (e_ != nullptr) { cudaEventDestroy(e_); e_ = nullptr; } }
+  cudaEvent_t get() const { return e_; }
+private:
+  cudaEvent_t e_ = nullptr;
+};
+
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
 // (any pointer may still be null).
 inline void releaseDevice(DeviceCtx *d) {

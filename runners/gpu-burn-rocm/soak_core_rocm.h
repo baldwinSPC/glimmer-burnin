@@ -583,6 +583,66 @@ struct DeviceCtx {
 	bool launched = false;
 };
 
+// RAII owners for the HIP handles DeviceCtx otherwise frees by hand in
+// releaseDevice (#733). NOT COMPILED: device code needs hipcc and these were
+// written without one. Nothing below is used yet; DeviceCtx still owns its raw
+// pointers, and moving it onto these is a follow-up to do where it can be built
+// and run on a GPU. Each is move-only, and its destructor tolerates a null
+// handle, so a half-finished setupDevice cannot leak.
+class DeviceBuffer {
+public:
+	DeviceBuffer() = default;
+	~DeviceBuffer() { reset(); }
+	DeviceBuffer(const DeviceBuffer &) = delete;
+	DeviceBuffer &operator=(const DeviceBuffer &) = delete;
+	DeviceBuffer(DeviceBuffer &&o) noexcept : p_(o.p_) { o.p_ = nullptr; }
+	DeviceBuffer &operator=(DeviceBuffer &&o) noexcept {
+		if (this != &o) { reset(); p_ = o.p_; o.p_ = nullptr; }
+		return *this;
+	}
+	hipError_t alloc(size_t bytes) { reset(); return hipMalloc(&p_, bytes); }
+	void reset() { if (p_ != nullptr) { hipFree(p_); p_ = nullptr; } }
+	void *get() const { return p_; }
+private:
+	void *p_ = nullptr;
+};
+
+class Stream {
+public:
+	Stream() = default;
+	~Stream() { reset(); }
+	Stream(const Stream &) = delete;
+	Stream &operator=(const Stream &) = delete;
+	Stream(Stream &&o) noexcept : s_(o.s_) { o.s_ = nullptr; }
+	Stream &operator=(Stream &&o) noexcept {
+		if (this != &o) { reset(); s_ = o.s_; o.s_ = nullptr; }
+		return *this;
+	}
+	hipError_t create() { reset(); return hipStreamCreate(&s_); }
+	void reset() { if (s_ != nullptr) { hipStreamDestroy(s_); s_ = nullptr; } }
+	hipStream_t get() const { return s_; }
+private:
+	hipStream_t s_ = nullptr;
+};
+
+class Event {
+public:
+	Event() = default;
+	~Event() { reset(); }
+	Event(const Event &) = delete;
+	Event &operator=(const Event &) = delete;
+	Event(Event &&o) noexcept : e_(o.e_) { o.e_ = nullptr; }
+	Event &operator=(Event &&o) noexcept {
+		if (this != &o) { reset(); e_ = o.e_; o.e_ = nullptr; }
+		return *this;
+	}
+	hipError_t create() { reset(); return hipEventCreate(&e_); }
+	void reset() { if (e_ != nullptr) { hipEventDestroy(e_); e_ = nullptr; } }
+	hipEvent_t get() const { return e_; }
+private:
+	hipEvent_t e_ = nullptr;
+};
+
 inline void releaseDevice(DeviceCtx *d) {
 	hipSetDevice(d->index);
 	if (d->dA) hipFree(d->dA);

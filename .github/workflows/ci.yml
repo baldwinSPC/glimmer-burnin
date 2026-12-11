@@ -115,6 +115,26 @@ jobs:
           BURNIN_ENVTEST: required
         run: go test ./... -count=1
 
+      # The host-only C++ unit tests again, rebuilt under ASan + UBSan (#733).
+      # The Test step above runs them plain; this is the same harness with
+      # BURNIN_CXX_SANITIZE set, so a memory error or undefined behaviour in the
+      # parsing/folding headers fails the build instead of exiting 0.
+      - name: C++ unit tests (ASan + UBSan)
+        env:
+          BURNIN_CXX_SANITIZE: "1"
+        run: go test ./runners -run TestCxxUnitTests -count=1 -v
+
+      # Advisory until it has had a clean run on main: the check set in
+      # .clang-tidy was written without a local clang-tidy to baseline it. Drop
+      # continue-on-error once this is green.
+      - name: clang-tidy (host-only C++)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y --no-install-recommends clang-tidy
+          find runners -name '*_test.cc' -print0 | while IFS= read -r -d '' f; do
+            clang-tidy --quiet "$f" -- -std=c++17 -I"$(dirname "$f")" || exit 1
+          done
+
       # The standalone invariant: this OSS operator must never depend on the
       # private Glimmer control plane. Integration is via BurnInSink only.
       - name: No Glimmer import (standalone guard)
