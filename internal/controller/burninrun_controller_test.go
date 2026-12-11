@@ -5305,7 +5305,7 @@ func TestRunAsUserIsSeparateFromPrivileged(t *testing.T) {
 			Runner: &burninv1alpha1.RunnerSpec{Image: "example.invalid/hh:v1"},
 		}
 		mutate(spec.Runner)
-		pod, err := podForTest(newRun("r", "p", "spark-a"), 0, 1, "t", &spec, nil, "spark-a", "",
+		pod, err := podForTest(newRun("r", "p", "spark-a"), 0, 1, "t", &spec, nil, "spark-a", nil,
 			burninv1alpha1.TargetSelector{}, nil)
 		if err != nil {
 			t.Fatalf("podForTest: %v", err)
@@ -5459,7 +5459,7 @@ func TestSupplementalGroupsReachThePodAndGrantNothingElse(t *testing.T) {
 			Kind:   burninv1alpha1.KindClockProbe,
 			Runner: &burninv1alpha1.RunnerSpec{Image: "example.invalid/cp:v1", SupplementalGroups: groups},
 		}
-		pod, err := podForTest(newRun("r", "p", "halo"), 0, 1, "t", &spec, nil, "halo", "",
+		pod, err := podForTest(newRun("r", "p", "halo"), 0, 1, "t", &spec, nil, "halo", nil,
 			burninv1alpha1.TargetSelector{}, nil)
 		if err != nil {
 			t.Fatalf("podForTest: %v", err)

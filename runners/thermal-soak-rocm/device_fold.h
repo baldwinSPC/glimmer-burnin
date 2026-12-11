@@ -141,7 +141,7 @@ struct VendorResources {
 
 // The allow-sets, one per vendor image, in ONE place. A runner passes the one
 // for the vendor it is built for. Every exact name and every prefix here must
-// also be in pkg/localrun's vendorResources / vendorResourcePrefixes tables
+// also be in pkg/runnerimages' resourceNames / resourcePrefixes tables
 // (the bare-metal CLI reads the same profile), and runners/devicefold_test.go
 // refuses drift between the two.
 inline VendorResources nvidiaResources() { return {"nvidia.com/", {"nvidia.com/gpu"}, {"nvidia.com/mig-"}}; }
@@ -225,8 +225,8 @@ struct Plan {
 // otherwise certify hardware it did not measure or measure hardware it did not
 // own:
 //
-//   - visible == 0: Skip. A node with no accelerator has nothing to test; the
-//     runner prints its own marker.
+//   - Zero visible devices: skip only when the allocation is absent or zero.
+//     An allocated device that the runtime cannot see is a setup error.
 //   - Absent budget: iterate every visible device. Safe where the variable is
 //     absent — bare metal, where `--gpus all` is the allocation.
 //   - budget == visible: iterate them all. The intended configuration.
@@ -241,7 +241,10 @@ struct Plan {
 //     accelerator and can see some. That is the leak, named.
 //   - Unrecognised / Malformed: ERROR, naming the resource.
 inline Plan planIteration(int visible, const Budget &b) {
-  if (visible <= 0) return {Plan::Skip, 0, "no accelerator visible to this container"};
+  if (visible < 0) return {Plan::Error, 0, "invalid negative visible device count"};
+  if (visible == 0 && (b.state == Budget::Absent || (b.state == Budget::Established && b.count == 0))) {
+    return {Plan::Skip, 0, "no accelerator visible to this container"};
+  }
   switch (b.state) {
     case Budget::Absent:
       return {Plan::Iterate, visible, ""};

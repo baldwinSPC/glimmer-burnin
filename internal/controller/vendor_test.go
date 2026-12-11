@@ -9,8 +9,17 @@ import (
 	"strings"
 	"testing"
 
+	"sigs.k8s.io/yaml"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
+
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
+
+func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, error) {
+	selection, err := runnerimages.ResolveTest(spec, []string{vendor})
+	return selection.Image, err
+}
 
 func TestOneProfileServesAMixedFleet(t *testing.T) {
 	// The whole point: the same BurnInTestSpec, two nodes, two images.
@@ -144,7 +153,7 @@ func TestTheVendorComesFromTheFingerprintAndUnknownMeansNone(t *testing.T) {
 		{"a device it could not attribute", fingerprintWith("unknown"), ""},
 	}
 	for _, r := range rows {
-		if got := vendorOf(r.fp); got != r.want {
+		if got := strings.Join(vendorsOf(r.fp), ","); got != r.want {
 			t.Errorf("%s: vendor = %q, want %q", r.name, got, r.want)
 		}
 	}
@@ -214,5 +223,39 @@ func TestTheReconcilerHasNoVendorBranch(t *testing.T) {
 	// the guard passing while inspecting nothing.
 	if checked == 0 {
 		t.Fatal("found no non-test .go files in this package, which cannot be right")
+	}
+}
+
+func TestMixedFleetSampleAllocatesTheGPUForItsImage(t *testing.T) {
+	raw, err := os.ReadFile("../../config/samples/mixed-fleet.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var test burninv1alpha1.BurnInTest
+	if err := yaml.UnmarshalStrict(raw, &test); err != nil {
+		t.Fatal(err)
+	}
+	for _, vendor := range []string{"amd", "nvidia"} {
+		t.Run(vendor, func(t *testing.T) {
+			pod, err := podForTest(newRun("r", "p", "node"), 0, 1, test.Name, &test.Spec, nil, "node", []string{vendor}, burninv1alpha1.TargetSelector{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			container := pod.Spec.Containers[0]
+			want, err := runnerimages.Resolve(test.Spec.Kind, nil, vendor)
+			if err != nil || container.Image != want {
+				t.Fatalf("image = %q, want %q (%v)", container.Image, want, err)
+			}
+			resource := vendor + ".com/gpu"
+			if got := resourceLimitsEnv(container.Resources); got != resource+"=1" {
+				t.Errorf("limits = %s", got)
+			}
+			if got := envOf(pod, "BURNIN_RESOURCE_LIMITS"); got != resource+"=1" {
+				t.Errorf("runner budget = %s", got)
+			}
+		})
+	}
+	if _, err := podForTest(newRun("r", "p", "node"), 0, 1, test.Name, &test.Spec, nil, "node", nil, burninv1alpha1.TargetSelector{}, nil); err == nil {
+		t.Fatal("unidentified node dispatched without vendor-specific resources")
 	}
 }

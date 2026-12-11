@@ -90,6 +90,9 @@ PASS on a pod handed one card, which is the case that gate exists to fail. So:
   guarantee: the run cordons the node and runner pods are the only pods that
   tolerate that taint, so nothing new lands mid-run; only a pre-existing pod
   is exposed.
+- A positive allocation with zero visible devices is an Error. With no
+  allocation and no visible device the runner can report Skip. An unusable
+  driver or an unreadable allocation leaves the hardware unjudged.
 - The runner reports both figures: `deviceCount` (measured) and
   `devicesVisible` (what the runtime showed). Absent the variable entirely —
   bare metal, where `--gpus all` genuinely IS the allocation — the runner

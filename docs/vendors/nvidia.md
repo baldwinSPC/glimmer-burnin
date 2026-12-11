@@ -1,8 +1,7 @@
 # NVIDIA
 
-The reference implementation, and the only vendor whose runners have been
-executed on real silicon. Everything else in `docs/vendors/` is measured against
-what is written here.
+The project records NVIDIA qualification on DGX Spark (GB10). Each runner
+has its own architecture coverage and pinned image. [Hardware results](../../README.md#qualified-on-hardware--and-which-tags-that-covers)
 
 ## Coverage
 
@@ -63,9 +62,9 @@ emulated.
 Do not widen a gencode list to make a build succeed. A widened target turns a
 proof into a plausible number.
 
-Compute capabilities outside `12.x` are reported as a **skip**, not a failure —
-the kernel does not exist for them, which is a fact about the part and not a
-fault in it.
+Pre-Blackwell parts outside the NVFP4 test's scope skip. An NVFP4-capable
+part whose instruction family or cubin the image does not implement (for
+example, B200) reports an Error and leaves the hardware unjudged. [Architecture checks](../../runners/compute-smoke/arch_match.h)
 
 ## dcgm-diag: site-supplied
 

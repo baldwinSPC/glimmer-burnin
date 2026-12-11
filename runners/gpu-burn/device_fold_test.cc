@@ -114,9 +114,12 @@ void testPlan() {
   const Budget unrec{Budget::Unrecognised, 0, "nvidia.com/gpumem"};
   const Budget malformed{Budget::Malformed, 0, "nvidia.com/gpu=x"};
 
-  // No device: skip, whatever the budget said. The runner prints its marker.
+  // A missing allocated device is a setup error, even when no device is visible.
   check(planIteration(0, absent).outcome == Plan::Skip, "no visible device is Skip (absent budget)");
-  check(planIteration(0, eight).outcome == Plan::Skip, "no visible device is Skip (even with a budget)");
+  check(planIteration(0, zero).outcome == Plan::Skip, "no allocated or visible device is Skip");
+  check(planIteration(0, eight).outcome == Plan::Error, "all allocated devices missing is an Error");
+  check(planIteration(0, malformed).outcome == Plan::Error, "zero visibility preserves malformed budget errors");
+  check(planIteration(0, unrec).outcome == Plan::Error, "zero visibility preserves unrecognised resource errors");
 
   // Absent budget: iterate what is visible. Bare metal.
   Plan p = planIteration(8, absent);

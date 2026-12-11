@@ -348,6 +348,10 @@ declares in `pkg/contract`. See [docs/soaks.md](./docs/soaks.md) and
 
 ### Qualified on hardware — and which tags that covers
 
+Five ROCm runners have published Linux amd64 images built from the revision
+qualified on AMD Strix Halo (gfx1151). The AMD guide lists the tested kinds,
+compiled targets, and device permissions. [AMD coverage](docs/vendors/amd.md)
+
 Two NVIDIA DGX Sparks (GB10, `sm_121`), Kubernetes v1.32.0, ConnectX-7 over
 200G RoCE. Node-scope: **10/10 passed** across both nodes. Pair-scope:
 `ib-write-bw` 99.61 Gb/s at 1.56 µs, `nccl` 12.02 GB/s bus bandwidth with zero
