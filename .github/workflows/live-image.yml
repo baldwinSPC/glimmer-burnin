@@ -35,6 +35,10 @@ jobs:
         working-directory: deploy/live
         run: sudo ./build.sh
 
+      # The build ran as root; later steps (SBOM, checksums, upload) do not.
+      - name: Take ownership of the outputs
+        run: sudo chown -R "$(id -u):$(id -g)" deploy/live/out deploy/live/mkosi.output
+
       # SBOM of the ROOT FILESYSTEM (what is actually in the image), so it is
       # taken here where the tree exists. Skipped on PRs; signed in `sign`.
       - name: SBOM of the image tree
