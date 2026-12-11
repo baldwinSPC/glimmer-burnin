@@ -54,9 +54,16 @@ const (
 	conditionFacilityCeiling = "FacilityCeiling"
 )
 
-// facilityAdmits says whether launching on nodes keeps every ceiling, and if
-// not, why. No ceilings, or no ceiling CRD installed, admits everything.
-func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, nodes []string) (bool, string, error) {
+// facilityAdmits says whether run may launch on nodes now, and if not, why. No
+// ceilings, or no ceiling CRD installed, admits everything.
+//
+// Two things must both hold: the launch keeps every ceiling, and no run that
+// has been waiting LONGER for room in one of the same power domains is still
+// waiting (see olderWaiter). The second is what makes the waiting fair: without
+// it, every pass of every held run races for the next free slot, and a unit
+// that needs two nodes loses every race to units that need one, forever.
+func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, run *burninv1alpha1.BurnInRun,
+	nodes []string) (bool, string, error) {
 	var ceilings burninv1alpha1.BurnInFacilityCeilingList
 	if err := r.List(ctx, &ceilings); err != nil {
 		if apimeta.IsNoMatchError(err) {
@@ -69,7 +76,11 @@ func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, nodes []string
 	if len(ceilings.Items) == 0 {
 		return true, "", nil
 	}
-	loaded, err := r.loadedNodes(ctx)
+	var runs burninv1alpha1.BurnInRunList
+	if err := r.List(ctx, &runs); err != nil {
+		return false, "", err
+	}
+	loaded, err := r.loadedNodes(ctx, runs.Items)
 	if err != nil {
 		return false, "", err
 	}
@@ -87,12 +98,111 @@ func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, nodes []string
 			return false, why, nil
 		}
 	}
+	if why := olderWaiter(run, runs.Items, ceilings.Items, byName, loaded, nodes, r.now()); why != "" {
+		return false, why, nil
+	}
 	return true, "", nil
 }
 
+// waitingSince is when a run's current hold by a ceiling began: the
+// LastTransitionTime of its FacilityCeiling=False condition, which the
+// apiserver keeps for as long as the hold lasts. ok is false for a run that is
+// not being held.
+func waitingSince(run *burninv1alpha1.BurnInRun) (time.Time, bool) {
+	c := apimeta.FindStatusCondition(run.Status.Conditions, conditionFacilityCeiling)
+	if c == nil || c.Status != metav1.ConditionFalse {
+		return time.Time{}, false
+	}
+	return c.LastTransitionTime.Time, true
+}
+
+// waitsBefore orders two held runs: the one held first goes first, and a tie
+// goes by namespace/name so every reconcile breaks it the same way.
+func waitsBefore(a *burninv1alpha1.BurnInRun, aSince time.Time, b *burninv1alpha1.BurnInRun, bSince time.Time) bool {
+	if !aSince.Equal(bSince) {
+		return aSince.Before(bSince)
+	}
+	return a.Namespace+"/"+a.Name < b.Namespace+"/"+b.Name
+}
+
+// olderWaiter names a run that has waited longer than run for room in a power
+// domain this launch would add load to, or returns "" when there is none.
+//
+// "Longer" is read from status (waitingSince), so it survives a manager
+// restart. A run not yet held is treated as starting to wait now, so it queues
+// behind every run already held. A waiter only claims the domains its own
+// not-yet-loaded targets are in: a run waiting on another rack does not hold
+// this one up. Suspended and cancelling runs launch nothing and claim nothing.
+func olderWaiter(run *burninv1alpha1.BurnInRun, runs []burninv1alpha1.BurnInRun,
+	ceilings []burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*corev1.Node, loaded map[string]bool,
+	candidates []string, now time.Time) string {
+	mySince, held := waitingSince(run)
+	if !held {
+		mySince = now
+	}
+	var best *burninv1alpha1.BurnInRun
+	var bestSince time.Time
+	for i := range runs {
+		w := &runs[i]
+		if w.Namespace == run.Namespace && w.Name == run.Name {
+			continue
+		}
+		if w.Status.Phase != burninv1alpha1.RunRunning || suspended(w) || cancelRequested(w) {
+			continue
+		}
+		since, ok := waitingSince(w)
+		if !ok || !waitsBefore(w, since, run, mySince) {
+			continue
+		}
+		if best != nil && !waitsBefore(w, since, best, bestSince) {
+			continue
+		}
+		p, ok, err := loadPlan(w)
+		if err != nil || !ok {
+			continue
+		}
+		if sharesADomain(ceilings, nodes, loaded, p.Targets, candidates) {
+			best, bestSince = w, since
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return fmt.Sprintf("waiting behind BurnInRun %s/%s, held by a facility ceiling since %s for room in the same "+
+		"power domain; held runs are admitted oldest first", best.Namespace, best.Name,
+		bestSince.UTC().Format(time.RFC3339))
+}
+
+// sharesADomain says whether any not-yet-loaded node of theirs and any node
+// this launch would add sit in the same domain of some ceiling governing both.
+func sharesADomain(ceilings []burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*corev1.Node,
+	loaded map[string]bool, theirs, candidates []string) bool {
+	for i := range ceilings {
+		c := &ceilings[i]
+		mine := map[string]bool{}
+		for _, n := range candidates {
+			if loaded[n] || !governs(c, nodes[n]) {
+				continue
+			}
+			if d, ok := domainOf(c, nodes, n); ok {
+				mine[d] = true
+			}
+		}
+		for _, n := range theirs {
+			if loaded[n] || !governs(c, nodes[n]) {
+				continue
+			}
+			if d, ok := domainOf(c, nodes, n); ok && mine[d] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // loadedNodes is every node under burn-in load from any run: a live runner pod
-// on it, or a result still owed on it.
-func (r *BurnInRunReconciler) loadedNodes(ctx context.Context) (map[string]bool, error) {
+// on it, or a result a running run still owes on it.
+func (r *BurnInRunReconciler) loadedNodes(ctx context.Context, runs []burninv1alpha1.BurnInRun) (map[string]bool, error) {
 	loaded := map[string]bool{}
 	var pods corev1.PodList
 	if err := r.uncached().List(ctx, &pods, client.HasLabels{labelRun}); err != nil {
@@ -111,19 +221,31 @@ func (r *BurnInRunReconciler) loadedNodes(ctx context.Context) (map[string]bool,
 			loaded[node] = true
 		}
 	}
-	var runs burninv1alpha1.BurnInRunList
-	if err := r.List(ctx, &runs); err != nil {
-		return nil, err
-	}
-	for i := range runs.Items {
-		if runs.Items[i].Status.Phase != burninv1alpha1.RunRunning {
+	for i := range runs {
+		if runs[i].Status.Phase != burninv1alpha1.RunRunning {
 			continue
 		}
-		for node := range holdingNodes(&runs.Items[i]) {
+		for node := range holdingNodes(&runs[i]) {
 			loaded[node] = true
 		}
 	}
 	return loaded, nil
+}
+
+// domainOf is the power domain a node is in under a ceiling: the value of its
+// topology label, or "" for every node when the ceiling has no topologyKey.
+// ok is false when the ceiling needs a label the node does not have, or the
+// node cannot be seen.
+func domainOf(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*corev1.Node, name string) (string, bool) {
+	if c.Spec.TopologyKey == "" {
+		return "", true
+	}
+	n := nodes[name]
+	if n == nil {
+		return "", false
+	}
+	v, ok := n.Labels[c.Spec.TopologyKey]
+	return v, ok
 }
 
 // governs says whether a ceiling applies to a node. A node it cannot see is
@@ -173,17 +295,6 @@ func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*co
 	refuse := func(format string, a ...any) (bool, string) {
 		return false, fmt.Sprintf("BurnInFacilityCeiling %s: "+format, append([]any{c.Name}, a...)...)
 	}
-	domainOf := func(name string) (string, bool) {
-		if c.Spec.TopologyKey == "" {
-			return "", true
-		}
-		n := nodes[name]
-		if n == nil {
-			return "", false
-		}
-		v, ok := n.Labels[c.Spec.TopologyKey]
-		return v, ok
-	}
 
 	// The nodes this launch would ADD to the load, per domain. A node already
 	// loaded — this run's own next segment, say — adds nothing.
@@ -195,7 +306,7 @@ func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*co
 		if nodes[name] == nil && (len(c.Spec.NodeSelector) > 0 || c.Spec.TopologyKey != "") {
 			return refuse("node %s is not in the cluster, so its power domain is unknown", name)
 		}
-		d, ok := domainOf(name)
+		d, ok := domainOf(c, nodes, name)
 		if !ok {
 			return refuse("node %s has no %s label, so its power domain is unknown", name, c.Spec.TopologyKey)
 		}
@@ -216,7 +327,7 @@ func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*co
 			if !governs(c, nodes[name]) {
 				continue
 			}
-			if nd, ok := domainOf(name); ok && nd == d {
+			if nd, ok := domainOf(c, nodes, name); ok && nd == d {
 				current = append(current, name)
 			}
 		}

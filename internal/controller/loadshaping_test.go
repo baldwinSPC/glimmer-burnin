@@ -394,3 +394,120 @@ func TestFacilityCeilingHoldsAGroupAsAWhole(t *testing.T) {
 		t.Errorf("FacilityCeiling condition = %+v, want False", cond)
 	}
 }
+
+// Held runs get room oldest first. The younger run is reconciled first once the
+// rack frees up and would fit, but it waits behind the run held before it —
+// otherwise whichever run happened to be reconciled next would win, and a unit
+// needing more room than the next gap would lose every race forever.
+func TestFacilityCeilingAdmitsHeldRunsOldestFirst(t *testing.T) {
+	max := int32(1)
+	c := ceiling("rack-feed", func(s *burninv1alpha1.BurnInFacilityCeilingSpec) {
+		s.TopologyKey = "rack"
+		s.MaxLoadedNodes = &max
+	})
+	other := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "other-pod",
+			Labels: map[string]string{labelRun: "other", labelNode: "a"}},
+		Spec:   corev1.PodSpec{NodeName: "a"},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	h := newHarness(t, withNodeCap(newRun("old", "p", "b"), 1), withNodeCap(newRun("young", "p", "c"), 1),
+		smokeTest("smoke"), profile("p", nil, false, testRef("smoke")),
+		rackNode("a", "r1", ""), rackNode("b", "r1", ""), rackNode("c", "r1", ""), c, other)
+
+	h.reconcile("old")
+	h.reconcile("old")
+	h.nowVal = h.nowVal.Add(time.Minute)
+	h.reconcile("young")
+	h.reconcile("young")
+	for _, name := range []string{"old", "young"} {
+		if since, held := waitingSince(h.run(name)); !held {
+			t.Fatalf("%s is not recorded as held", name)
+		} else if name == "young" && !since.After(mustSince(t, h.run("old"))) {
+			t.Fatalf("young's wait start %s is not after old's", since)
+		}
+	}
+
+	other.Status.Phase = corev1.PodSucceeded
+	if err := h.c.Status().Update(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
+	h.nowVal = h.nowVal.Add(time.Minute)
+	h.reconcile("young")
+	if n := len(h.allPods("young")); n != 0 {
+		t.Fatalf("the younger held run took the room first (%d pods)", n)
+	}
+	cond := apimeta.FindStatusCondition(h.run("young").Status.Conditions, conditionFacilityCeiling)
+	if cond == nil || !strings.Contains(cond.Message, "burnin/old") {
+		t.Fatalf("young's condition = %+v, want it to name the run it waits behind", cond)
+	}
+	h.reconcile("old")
+	if _, ok := h.pods("old")["b"]; !ok {
+		t.Fatal("the oldest held run was not admitted when the rack had room")
+	}
+	h.reconcile("young")
+	if n := len(h.allPods("young")); n != 0 {
+		t.Fatalf("young launched past the ceiling (%d pods)", n)
+	}
+}
+
+func mustSince(t *testing.T, run *burninv1alpha1.BurnInRun) time.Time {
+	t.Helper()
+	since, ok := waitingSince(run)
+	if !ok {
+		t.Fatalf("%s is not held", run.Name)
+	}
+	return since
+}
+
+// A run waiting for room in ANOTHER domain does not hold this one up, and
+// neither does a run that started waiting later, nor a suspended one.
+func TestOlderWaiterClaimsOnlyItsOwnDomains(t *testing.T) {
+	max := int32(1)
+	c := *ceiling("rack-feed", func(s *burninv1alpha1.BurnInFacilityCeilingSpec) {
+		s.TopologyKey = "rack"
+		s.MaxLoadedNodes = &max
+	})
+	nodes := map[string]*corev1.Node{"a": rackNode("a", "r1", ""), "b": rackNode("b", "r1", ""),
+		"x": rackNode("x", "r2", "")}
+	t0 := time.Unix(1750000000, 0).UTC()
+	held := func(name string, since time.Time, targets ...string) burninv1alpha1.BurnInRun {
+		r := newRun(name, "p", targets...)
+		r.Status.Phase = burninv1alpha1.RunRunning
+		apimeta.SetStatusCondition(&r.Status.Conditions, metav1.Condition{Type: conditionFacilityCeiling,
+			Status: metav1.ConditionFalse, Reason: "Waiting", LastTransitionTime: metav1.NewTime(since)})
+		p, err := buildPlan(profile("p", nil, false, testRef("smoke")),
+			[]plannedTest{{Name: "smoke", Spec: smokeTest("smoke").Spec}}, targets, 1, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pinPlan(r, p); err != nil {
+			t.Fatal(err)
+		}
+		return *r
+	}
+	me := held("me", t0.Add(time.Minute), "a")
+	cases := []struct {
+		name   string
+		waiter burninv1alpha1.BurnInRun
+		blocks bool
+	}{
+		{"older, same rack", held("w", t0, "b"), true},
+		{"older, other rack", held("w", t0, "x"), false},
+		{"younger, same rack", held("w", t0.Add(time.Hour), "b"), false},
+		{"older, suspended", func() burninv1alpha1.BurnInRun {
+			w := held("w", t0, "b")
+			w.Spec.Suspend = boolp(true)
+			return w
+		}(), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			why := olderWaiter(&me, []burninv1alpha1.BurnInRun{me, tc.waiter},
+				[]burninv1alpha1.BurnInFacilityCeiling{c}, nodes, map[string]bool{}, []string{"a"}, t0.Add(2*time.Hour))
+			if (why != "") != tc.blocks {
+				t.Errorf("blocked = %q, want blocking=%v", why, tc.blocks)
+			}
+		})
+	}
+}

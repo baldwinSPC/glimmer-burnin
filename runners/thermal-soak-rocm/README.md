@@ -123,3 +123,14 @@ confirm.
 
 The per-device sysfs correlation above is unverified for the same reason: no
 second AMD device to test it against.
+
+## Load ramp (#761)
+
+`BURNIN_LOAD_RAMP_SECONDS` and `BURNIN_LOAD_RAMP_STEPS` (default 4) bring each
+device up to full load in equal steps instead of at once, with the same
+stepping as the NVIDIA soak engine (`load_ramp.h`, shared byte for byte). The
+operator stamps them from a run's `burnin.glimmer.ai/load-shaping` annotation.
+The ramp is inside the window, shortened to half of it if longer; nothing is
+sampled and no kernel is timed during it, so every reported figure is about
+full load. Echoed as `load_ramp_s` and `load_ramp_steps`. A malformed value is
+an Error.

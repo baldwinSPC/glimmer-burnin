@@ -110,6 +110,7 @@
 
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
 
 namespace soak {
@@ -166,6 +167,11 @@ struct Keys {
 // ── configuration plumbing ──────────────────────────────────────────────────
 
 inline std::string configWarnings;
+
+// loadRamp is this process's stepwise load ramp (#761), parsed once in run().
+// Inactive — and therefore inert — unless BURNIN_LOAD_RAMP_SECONDS asked for
+// one. The same load_ramp.h, and the same stepping, as the NVIDIA engine.
+inline loadramp::Ramp loadRamp;
 
 inline void warn(const std::string &s) {
 	if (!configWarnings.empty()) configWarnings += "; ";
@@ -581,7 +587,28 @@ struct DeviceCtx {
 
 	double started = 0, deadline = 0;
 	bool launched = false;
+
+	// The load ramp (#761). measuredIterations counts only the iterations
+	// launched after it, which are the ones totalGemmSeconds times; without a
+	// ramp it equals iterations.
+	double rampPhase = 0.0;
+	bool measuringThisLaunch = true;
+	long long measuredIterations = 0;
 };
+
+// inLoadRamp says whether a device is still inside its load ramp (#761). It is
+// not sampled there, and its kernels are not timed: every figure this engine
+// reports is a claim about FULL load, and a device idling for part of each ramp
+// period would drag clock, power and throughput down on healthy hardware.
+inline bool inLoadRamp(const DeviceCtx *d, double now) {
+	return loadRamp.active() && now - d->started < loadRamp.seconds;
+}
+
+// loadAllowed is the ramp's gate on starting a kernel. Always true without a
+// ramp.
+inline bool loadAllowed(const DeviceCtx *d, double now) {
+	return loadramp::allowsLaunch(loadRamp, now - d->started, d->rampPhase);
+}
 
 inline void releaseDevice(DeviceCtx *d) {
 	hipSetDevice(d->index);
@@ -722,9 +749,9 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k) {
 		return x;
 	};
 
-	if (d.iterations > 0 && d.totalGemmSeconds > 0.0) {
+	if (d.measuredIterations > 0 && d.totalGemmSeconds > 0.0) {
 		const double flop =
-		    2.0 * static_cast<double>(d.n) * d.n * d.n * static_cast<double>(d.iterations);
+		    2.0 * static_cast<double>(d.n) * d.n * d.n * static_cast<double>(d.measuredIterations);
 		r.values[stripEq(k.tflops)] = flop / d.totalGemmSeconds / 1e12;
 	}
 	if (d.sclkN > 0 && d.ratedMHz > 0) {
@@ -892,6 +919,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 
 	auto launchOne = [&](DeviceCtx *d) {
 		hipSetDevice(d->index);
+		d->measuringThisLaunch = !inLoadRamp(d, nowSeconds());
 		hipEventRecord(d->evStart, d->stream);
 		const dim3 block(kBlockDim, kBlockDim);
 		const dim3 grid((d->n + kTileN - 1) / kTileN, (d->n + kTileM - 1) / kTileM);
@@ -909,7 +937,11 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 		d->launched = true;
 	};
 
-	for (DeviceCtx *d : active) launchOne(d);
+	// A device the load ramp (#761) holds back starts in the idle branch below
+	// instead, as soon as its own share of the ramp period comes round.
+	for (DeviceCtx *d : active) {
+		if (loadAllowed(d, nowSeconds())) launchOne(d);
+	}
 
 	for (;;) {
 		bool anyActive = false;
@@ -923,8 +955,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					d->launched = false;
 					d->iterations++;
 					float ms = 0.0f;
-					if (hipEventElapsedTime(&ms, d->evStart, d->evStop) == hipSuccess && ms > 0.0f) {
+					if (d->measuringThisLaunch &&
+					    hipEventElapsedTime(&ms, d->evStart, d->evStop) == hipSuccess && ms > 0.0f) {
 						d->totalGemmSeconds += ms / 1000.0;
+						d->measuredIterations++;
 					}
 					unsigned long long diffs = 0, nonfinite = 0;
 					if (hipMemcpy(&diffs, d->dDiffs, sizeof(diffs), hipMemcpyDeviceToHost) != hipSuccess ||
@@ -937,19 +971,29 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					}
 					d->hostDiffs = diffs;
 					d->hostNonfinite = nonfinite;
-					if (nowSeconds() < d->deadline) {
-						launchOne(d);
-					} else {
+					if (nowSeconds() >= d->deadline) {
 						d->active = false;
+					} else if (loadAllowed(d, nowSeconds())) {
+						launchOne(d);
 					}
+					// else: the load ramp is holding it — idle until its share.
 				} else if (q != hipErrorNotReady) {
 					d->exitCode = kExitError;
 					d->detail = std::string("gemm kernel failed: ") + hipGetErrorString(q);
 					d->active = false;
 				}
+			} else {
+				// Held back by the load ramp (#761), the only way a device is
+				// ever idle here; without a ramp this is unreachable. It has to
+				// end its own window here too.
+				if (nowSeconds() >= d->deadline) {
+					d->active = false;
+				} else if (loadAllowed(d, nowSeconds())) {
+					launchOne(d);
+				}
 			}
 			const double now = nowSeconds();
-			if (now - d->lastSampleAt >= sampleIntervalS) {
+			if (now - d->lastSampleAt >= sampleIntervalS && !inLoadRamp(d, now)) {
 				takeSample(d);
 				d->lastSampleAt = now;
 			}
@@ -979,15 +1023,16 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	m.xidAvailable = xidWatch.Available();
 	m.xidUnavailableReason = xidWatch.Why();
 
-	// A load ramp (#761) is implemented by the NVIDIA soak engine only
-	// (runners/gpu-burn/load_ramp.h). Refused rather than ignored: a node told
-	// to ramp that steps to full load at once is the event the request exists
-	// to prevent, and an Error says so where a silent full-load run would not.
-	if (const char *ramp = std::getenv("BURNIN_LOAD_RAMP_SECONDS");
-	    ramp != nullptr && *ramp != '\0' && std::string(ramp) != "0") {
-		m.error = std::string("BURNIN_LOAD_RAMP_SECONDS=") + ramp +
-		          " asks for a load ramp, which this engine does not implement";
-		return m;
+	// ── the load ramp (#761) ────────────────────────────────────────────────
+	// Malformed is an Error rather than "no ramp": a node that silently steps
+	// to full load is exactly what the request was made to prevent.
+	{
+		std::string rampErr;
+		if (!loadramp::parse(std::getenv("BURNIN_LOAD_RAMP_SECONDS"), std::getenv("BURNIN_LOAD_RAMP_STEPS"),
+		                     &loadRamp, &rampErr)) {
+			m.error = rampErr;
+			return m;
+		}
 	}
 
 	int visible = 0;
@@ -1020,6 +1065,15 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		     "\" is neither \"all\" nor \"sequential\"; using this kind's default (all)");
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
+	if (loadRamp.active() && loadRamp.seconds > static_cast<double>(windowS) / 2.0) {
+		loadRamp.seconds = static_cast<double>(windowS) / 2.0;
+		warn("BURNIN_LOAD_RAMP_SECONDS shortened to half of the " + std::to_string(windowS) +
+		     "s device window; the window must mostly be measured at full load");
+	}
+	if (loadRamp.active()) {
+		std::printf("load_ramp_s=%.0f\n", loadRamp.seconds);
+		std::printf("load_ramp_steps=%ld\n", loadRamp.steps);
+	}
 
 	long sampleIntervalMs = 250;  // fixed; this engine has no env override today
 
@@ -1037,6 +1091,7 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 			if (!d.active) continue;
 			d.started = nowSeconds();
 			d.deadline = d.started + windowS;
+			d.rampPhase = loadramp::phaseFor(static_cast<int>(active.size()), planCount);
 			active.push_back(&d);
 		}
 		if (!active.empty()) runActiveDevices(active, sampleIntervalMs);

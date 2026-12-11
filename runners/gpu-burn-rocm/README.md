@@ -81,3 +81,14 @@ fires if ANY device returned a wrong answer, not just device 0.
 
 **Not verified on hardware** (#320). No published image, no registered default;
 amd64-only (#319). Covers gfx1151, gfx1100 and gfx942.
+
+## Load ramp (#761)
+
+`BURNIN_LOAD_RAMP_SECONDS` and `BURNIN_LOAD_RAMP_STEPS` (default 4) bring each
+device up to full load in equal steps instead of at once, with the same
+stepping as the NVIDIA soak engine (`load_ramp.h`, shared byte for byte). The
+operator stamps them from a run's `burnin.glimmer.ai/load-shaping` annotation.
+The ramp is inside the window, shortened to half of it if longer; nothing is
+sampled and no kernel is timed during it, so every reported figure is about
+full load. Echoed as `load_ramp_s` and `load_ramp_steps`. A malformed value is
+an Error.

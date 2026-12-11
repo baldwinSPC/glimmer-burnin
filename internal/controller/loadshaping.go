@@ -169,10 +169,9 @@ func validateLoadShaping(s loadShapingSpec, p *plan) error {
 // pinLoadShaping validates the run's load-shaping request, if it has one, and
 // pins the result beside the plan. Called from start, before the pinning write.
 //
-// Which IMAGE honours a ramp is not decided here: the reconciler has no vendor
-// branch (vendor_test.go). The NVIDIA soak engine ramps, and the ROCm soak
-// engine refuses a ramp it cannot perform with an Error rather than stepping to
-// full load anyway.
+// Both soak engines, NVIDIA and ROCm, ramp the same way from the same
+// load_ramp.h, so nothing here depends on which image a node resolves to — the
+// reconciler has no vendor branch (vendor_test.go).
 func pinLoadShaping(run *burninv1alpha1.BurnInRun, p *plan) error {
 	raw, ok := run.Annotations[loadShapingAnnotation]
 	if !ok {
@@ -269,7 +268,7 @@ func (r *BurnInRunReconciler) gateLaunch(ctx context.Context, run *burninv1alpha
 		}
 	}
 
-	admitted, why, err := r.facilityAdmits(ctx, nodes)
+	admitted, why, err := r.facilityAdmits(ctx, run, nodes)
 	if err != nil {
 		return g, err
 	}
