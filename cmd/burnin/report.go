@@ -178,7 +178,7 @@ func write(outputs []report.Output, dest string, stdout io.Writer) error {
 		return err
 	}
 
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := privateDir(dest); err != nil {
 		return fmt.Errorf("creating %s: %w", dest, err)
 	}
 	for _, o := range outputs {
@@ -189,7 +189,7 @@ func write(outputs []report.Output, dest string, stdout io.Writer) error {
 			return fmt.Errorf("renderer produced an unusable filename %q", o.Filename)
 		}
 		path := filepath.Join(dest, name)
-		if err := os.WriteFile(path, o.Data, 0o644); err != nil {
+		if err := createPrivateFile(path, o.Data); err != nil {
 			return fmt.Errorf("writing %s: %w", path, err)
 		}
 		fmt.Fprintln(os.Stderr, "wrote", path)

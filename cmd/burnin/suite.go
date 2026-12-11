@@ -276,7 +276,7 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 		if rz == nil || rz.Rank == nil {
 			out = append(out, fmt.Sprintf(
 				"%s is Group-scope and no --rank was given: it will run with BURNIN_RANK unset, which a "+
-					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
+					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n --run-nonce N on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
 	}

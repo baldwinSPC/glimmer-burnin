@@ -35,9 +35,10 @@ const mergeUsage = `burnin merge — fold every rank's record into the collectiv
 USAGE
   burnin merge --results-dir DIR [flags]
 
-  DIR holds every rank's record, as written by ` + "`burnin run --rank i`" + `. Copy
-  each machine's <results-dir>/ranks/rank-NN.json into one directory, or point
-  --results-dir at a shared filesystem every rank wrote to.
+  Each DIR is one rank's own sealed results directory, as written by
+  ` + "`burnin run --rank i --run-nonce N`" + `: copy each machine's whole directory here
+  and pass each with --results-dir. A directory that fails ` + "`burnin verify`" + `, or
+  whose records do not all carry the same run nonce, is refused.
 
 FLAGS
   --results-dir   directory holding ranks/rank-NN.json (repeatable)
@@ -66,6 +67,10 @@ EXIT CODES
 // silently drop a rank — which the refusal below would then report as a machine
 // that never ran.
 type rankRecord struct {
+	// RunNonce is the value every rank of one run was given with --run-nonce.
+	// Merge refuses records that do not all carry the same one, so a record
+	// from an earlier or different run cannot be folded into this verdict.
+	RunNonce   string                `json:"runNonce"`
 	Rank       int                   `json:"rank"`
 	NRanks     int                   `json:"nranks"`
 	Node       string                `json:"node"`
@@ -123,8 +128,14 @@ func runMerge(args []string) error {
 		return exitWith(exitError, fmt.Errorf("no --results-dir: where are the rank records?"))
 	}
 
+	if err := verifyInputs(f.dirs); err != nil {
+		return exitWith(exitError, err)
+	}
 	records, err := loadRankRecords(f.dirs)
 	if err != nil {
+		return exitWith(exitError, err)
+	}
+	if err := checkRunNonces(records); err != nil {
 		return exitWith(exitError, err)
 	}
 	if len(records) == 0 {
@@ -202,6 +213,51 @@ func requiredPlan(records []rankRecord) localrun.Plan {
 		p.Tests = append(p.Tests, localrun.PlannedTest{Name: r.Name, Required: required[r.Name]})
 	}
 	return p
+}
+
+// verifyInputs refuses any input directory that is not sealed or has changed
+// since it was: a rank's record is evidence, and an edited one is not.
+// Each rank's own results directory is the input; copying a bare rank-NN.json
+// out of it drops the seal and is refused.
+func verifyInputs(dirs []string) error {
+	for _, dir := range dirs {
+		problems, err := verifyDir(dir)
+		if err != nil {
+			return fmt.Errorf("verifying %s: %w", dir, err)
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("%s fails `burnin verify`, so its records are not trusted: %s",
+				dir, strings.Join(problems, "; "))
+		}
+	}
+	return nil
+}
+
+// checkRunNonces requires every record to carry one nonce, the same across all.
+func checkRunNonces(records []rankRecord) error {
+	var missing []int
+	byNonce := map[string][]int{}
+	for _, r := range records {
+		if r.RunNonce == "" {
+			missing = append(missing, r.Rank)
+			continue
+		}
+		byNonce[r.RunNonce] = append(byNonce[r.RunNonce], r.Rank)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("rank(s) %v carry no run nonce; start every rank with the same --run-nonce", missing)
+	}
+	if len(byNonce) > 1 {
+		var parts []string
+		for n, ranks := range byNonce {
+			sort.Ints(ranks)
+			parts = append(parts, fmt.Sprintf("ranks %v: %s", ranks, n))
+		}
+		sort.Strings(parts)
+		return fmt.Errorf("the records are from different runs (%s); one verdict over them would mix collectives",
+			strings.Join(parts, "; "))
+	}
+	return nil
 }
 
 // expectedRanks decides how many ranks the collective HAD, which is the number

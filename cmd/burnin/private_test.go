@@ -22,7 +22,7 @@ func mode(t *testing.T, path string) os.FileMode {
 func TestResultsAreCreatedPrivate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "results")
 	plan := localrun.Plan{Tests: []localrun.PlannedTest{{Name: "compute-smoke", Required: true}}}
-	if err := writeResults(dir, sampleReport(), nil, plan); err != nil {
+	if err := writeResults(dir, sampleReport(), nil, plan, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := sealDir(dir); err != nil {
@@ -170,5 +170,78 @@ func TestPolicyFlagsRefuseAnUnusableVerifierConfiguration(t *testing.T) {
 	f = policyFlags{}
 	if pol, err := f.build(); err != nil || pol.Verify != nil {
 		t.Errorf("no flags: err=%v verify=%v, want no verification", err, pol.Verify)
+	}
+}
+
+func TestMergeRefusesUnsealedOrEditedInputs(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeJSON(filepath.Join(dir, "ranks", "rank-00.json"), rankRec(0, 2, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyInputs([]string{dir}); err == nil || !strings.Contains(err.Error(), "not sealed") {
+		t.Errorf("unsealed input: err = %v", err)
+	}
+	if err := sealDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyInputs([]string{dir}); err != nil {
+		t.Errorf("sealed input refused: %v", err)
+	}
+	if err := writeJSON(filepath.Join(dir, "ranks", "rank-00.json"), rankRec(0, 2, "tampered")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyInputs([]string{dir}); err == nil || !strings.Contains(err.Error(), "has changed") {
+		t.Errorf("edited input: err = %v", err)
+	}
+}
+
+func TestMergeRequiresOneRunNonce(t *testing.T) {
+	rec := func(rank int, nonce string) rankRecord {
+		r := rankRec(rank, 3, "n")
+		r.RunNonce = nonce
+		return r
+	}
+	if err := checkRunNonces([]rankRecord{rec(0, "run-aaaaaaaa"), rec(1, "run-aaaaaaaa")}); err != nil {
+		t.Errorf("matching nonces refused: %v", err)
+	}
+	if err := checkRunNonces([]rankRecord{rec(0, "run-aaaaaaaa"), rec(1, "run-bbbbbbbb")}); err == nil || !strings.Contains(err.Error(), "different runs") {
+		t.Errorf("differing nonces: err = %v", err)
+	}
+	if err := checkRunNonces([]rankRecord{rec(0, "run-aaaaaaaa"), rec(2, "")}); err == nil || !strings.Contains(err.Error(), "no run nonce") {
+		t.Errorf("missing nonce: err = %v", err)
+	}
+}
+
+func TestRankRecordsCarryTheRunNonceAndRunRequiresOne(t *testing.T) {
+	dir := t.TempDir()
+	rank, rz := int32(1), &localrun.Rendezvous{NRanks: 2, RootHost: "h"}
+	rz.Rank = &rank
+	plan := localrun.Plan{Tests: []localrun.PlannedTest{{Name: "compute-smoke", Required: true}}}
+	if err := writeResults(dir, sampleReport(), rz, plan, "run-12345678"); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := loadRankRecords([]string{dir})
+	if err != nil || len(recs) != 1 || recs[0].RunNonce != "run-12345678" {
+		t.Fatalf("records = %+v, err %v", recs, err)
+	}
+	if checkRunNonce("") == nil || checkRunNonce("short") == nil || checkRunNonce("has space 12345") == nil {
+		t.Error("an unusable nonce was accepted")
+	}
+	if err := checkRunNonce("run-12345678"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestReportAndSanitizeWritePrivately(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "rep", "sub")
+	if err := privateDir(out); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(out, "x.html")
+	if err := createPrivateFile(f, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if mode(t, f) != 0o600 || mode(t, out) != 0o700 {
+		t.Errorf("modes %o %o", mode(t, f), mode(t, out))
 	}
 }

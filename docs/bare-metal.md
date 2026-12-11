@@ -116,11 +116,12 @@ before any container starts:
   any directory containing one of those (such as `/var`) are refused even if
   allowed. Mounts are passed as `--mount type=bind,source=,target=`, so a path
   cannot add runtime options.
-- **Results.** `--results-dir` is created `0700` and its files `0600`, and a
-  result is never written through a symlink.
+- **Results.** `--results-dir`, and what `report` and `sanitize` write, are
+  created `0700` with files `0600`, and a result is never written through a
+  symlink.
 
-Not yet covered: `burnin merge` does not require a shared run nonce in rank
-files, and `--pull` policy is not exposed.
+- **Pulls.** `--pull always|missing|never` (default `missing`) is passed to the
+  runtime. `never` is refused for an image not pinned by digest.
 
 ---
 
@@ -248,13 +249,19 @@ than reporting a fabric fault. If the test declares a `tcpSocket`
 A collective needs N machines, and none of them has to be in a cluster.
 
 ```sh
-spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --node spark-a --results-dir r/
-spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --root 10.0.0.11 --node spark-b --results-dir r/
-spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --root 10.0.0.11 --node spark-c --results-dir r/
+spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --run-nonce "$N" --node spark-a --results-dir r/
+spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --run-nonce "$N" --root 10.0.0.11 --node spark-b --results-dir r/
+spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --run-nonce "$N" --root 10.0.0.11 --node spark-c --results-dir r/
 
-# then, with every rank's ranks/rank-NN.json copied into one directory:
-$ burnin merge --results-dir merged/ --nranks 3
+# then, with each rank's whole (sealed) results directory copied here:
+$ burnin merge --results-dir a/ --results-dir b/ --results-dir c/ --nranks 3
 ```
+
+`$N` is one string chosen once (for example `uuidgen`) and given to every rank.
+`burnin merge` refuses a rank whose directory fails `burnin verify` (unsealed or
+edited), and records whose nonces are missing or differ, so a record from an
+earlier run cannot be folded into this verdict. Give each rank its own results
+directory: ranks sealing one shared directory overwrite each other's seal.
 
 **There is no `--role`, and that is not an omission.** Group scope has no roles.
 The contract is `BURNIN_RANK`, `BURNIN_NRANKS`, `BURNIN_ROOT_HOST` and

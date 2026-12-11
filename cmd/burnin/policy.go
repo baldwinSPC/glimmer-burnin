@@ -12,6 +12,7 @@ import (
 // host paths a suite may use. A suite file is trusted code, but "trusted" is
 // the operator's decision, and these flags are where it is made.
 type policyFlags struct {
+	pull      string
 	hostPaths multiFlag
 	images    multiFlag
 	key       string
@@ -21,6 +22,7 @@ type policyFlags struct {
 }
 
 func (p *policyFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&p.pull, "pull", "missing", "image pull policy: always|missing|never")
 	fs.Var(&p.hostPaths, "allow-host-path", "extra host directory a test may mount from (repeatable)")
 	fs.Var(&p.images, "allow-image", "tag-pinned image reference to accept as written (repeatable)")
 	fs.StringVar(&p.key, "cosign-key", "", "cosign public key to verify image signatures with")
@@ -30,7 +32,14 @@ func (p *policyFlags) register(fs *flag.FlagSet) {
 }
 
 func (p *policyFlags) build() (*localrun.Policy, error) {
+	if p.pull == "" {
+		p.pull = "missing"
+	}
+	if err := localrun.ValidatePull(p.pull); err != nil {
+		return nil, err
+	}
 	pol := &localrun.Policy{
+		Pull:             p.pull,
 		AllowedHostPaths: append([]string(nil), p.hostPaths...),
 		AllowedImages:    append([]string(nil), p.images...),
 	}

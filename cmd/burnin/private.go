@@ -39,6 +39,12 @@ func writePrivateFile(path string, data []byte) error {
 	if err := privateSubdir(filepath.Dir(path)); err != nil {
 		return err
 	}
+	return createPrivateFile(path, data)
+}
+
+// createPrivateFile is writePrivateFile for a directory the caller has already
+// made, such as one the user named on the command line.
+func createPrivateFile(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err

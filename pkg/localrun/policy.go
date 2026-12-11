@@ -72,6 +72,11 @@ type Policy struct {
 	AllowedImages []string
 	// Verify, when non-nil, requires every image to carry a valid signature.
 	Verify *Verifier
+	// Pull is passed to the runtime as --pull: always, missing or never. Empty
+	// leaves the runtime's own default. "never" is refused for an image that
+	// is not pinned by digest, because it would run whatever an earlier pull
+	// left under that tag.
+	Pull string
 
 	mu     sync.Mutex
 	pinned map[string]string
@@ -126,6 +131,19 @@ func (p *Policy) Apply(ctx context.Context, spec RunSpec) (RunSpec, error) {
 	return spec, nil
 }
 
+// PullPolicies are the values --pull accepts.
+var PullPolicies = []string{"always", "missing", "never"}
+
+// ValidatePull refuses a pull policy the runtime would not understand.
+func ValidatePull(v string) error {
+	for _, ok := range PullPolicies {
+		if v == ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("--pull %q: must be one of %s", v, strings.Join(PullPolicies, ", "))
+}
+
 func (p *Policy) checkImage(ref string) error {
 	if ref == "" {
 		return errors.New("image: empty reference")
@@ -135,6 +153,12 @@ func (p *Policy) checkImage(ref string) error {
 	}
 	if digestRef.MatchString(ref) {
 		return nil
+	}
+	// With verification on, Apply replaces the tag with the verified digest
+	// before the runtime sees it, so "never" has nothing floating to run.
+	if p.Pull == "never" && p.Verify == nil {
+		return fmt.Errorf("image %q is not pinned by digest, so --pull never would run whatever "+
+			"a previous pull left under that tag; pin it by digest or use --pull missing|always", ref)
 	}
 	for _, a := range p.AllowedImages {
 		if a == ref {
@@ -150,9 +174,15 @@ func (p *Policy) checkImage(ref string) error {
 		"pin it, or accept this exact reference with --allow-image", ref)
 }
 
+// checkDevice allows device nodes under /dev only: character devices declared
+// by a profile (/dev/kmsg, /dev/infiniband/*) and the AMD nodes the runner
+// grants itself (/dev/kfd, /dev/dri/renderD*).
 func checkDevice(d string) error {
 	if err := checkPathText("device", d); err != nil {
 		return err
+	}
+	if !within(d, "/dev") {
+		return fmt.Errorf("device %q: only device nodes under /dev may be passed to the runtime", d)
 	}
 	if strings.Contains(d, ":") {
 		return fmt.Errorf("device %q: ':' would add a container path or permissions to the --device argument", d)

@@ -400,6 +400,9 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRun+"="+r.RunID)
 	}
+	if r.Policy != nil && r.Policy.Pull != "" {
+		args = append(args, "--pull", r.Policy.Pull)
+	}
 
 	if spec.HostNetwork {
 		args = append(args, "--network", "host")

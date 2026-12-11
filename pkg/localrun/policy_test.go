@@ -247,3 +247,39 @@ func runnerImagesForTest() []string {
 	}
 	return out
 }
+
+func TestPullNeverIsRefusedForUnpinnedImages(t *testing.T) {
+	p := &Policy{Pull: "never", AllowedImages: []string{"r.example/x:v1"}}
+	refused(t, p, RunSpec{Image: "r.example/x:v1"}, "--pull never")
+	if err := p.Check(RunSpec{Image: "r.example/x@" + digest}); err != nil {
+		t.Errorf("pinned image with --pull never refused: %v", err)
+	}
+	// With verification the tag becomes a verified digest before the runtime sees it.
+	p.Verify = &Verifier{Key: "k"}
+	if err := p.Check(RunSpec{Image: "r.example/x:v1"}); err != nil {
+		t.Errorf("verified tag with --pull never refused: %v", err)
+	}
+	if err := ValidatePull("sometimes"); err == nil {
+		t.Error("an unknown pull policy was accepted")
+	}
+}
+
+func TestPullPolicyReachesTheRuntime(t *testing.T) {
+	r := &CLIRuntime{Binary: "docker", Policy: &Policy{Pull: "always"}}
+	if got := strings.Join(r.args(RunSpec{Image: "i"}, "n"), " "); !strings.Contains(got, "--pull always") {
+		t.Errorf("args %q lack --pull always", got)
+	}
+}
+
+func TestDevicesMustBeUnderDev(t *testing.T) {
+	p := &Policy{}
+	img := "r.example/x@" + digest
+	for _, d := range []string{"/dev/kfd", "/dev/dri/renderD128", "/dev/kmsg", "/dev/infiniband/uverbs0"} {
+		if err := p.Check(RunSpec{Image: img, Devices: []string{d}}); err != nil {
+			t.Errorf("device %s refused: %v", d, err)
+		}
+	}
+	for _, d := range []string{"/dev", "/etc/passwd", "/devious", "/var/run/docker.sock"} {
+		refused(t, p, RunSpec{Image: img, Devices: []string{d}}, "under /dev")
+	}
+}

@@ -60,6 +60,8 @@ FLAGS
                     Defaults: /dev /sys /opt /mnt. /, /etc, /root, /boot, /proc,
                     /run, /var/run, container-runtime state and *.sock files
                     are refused whatever is allowed
+  --pull            always|missing|never (default missing). never is refused
+                    for an image not pinned by digest
   --allow-image     a tag-pinned image reference to accept as written
                     (repeatable). Any other image must be name@sha256:<digest>
   --cosign-key      verify every image's signature with this cosign public key
@@ -125,10 +127,12 @@ N MACHINES (Group-scope tests)
   and BURNIN_ROLE is deliberately never set, so a runner cannot mistake rank 4
   for a client.
 
-    spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --node spark-a --results-dir r/
-    spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --root 10.0.0.11 \
+    spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --run-nonce "$N" --node spark-a --results-dir r/
+    spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --run-nonce "$N" --root 10.0.0.11 \
                         --node spark-b --results-dir r/
 
+  --run-nonce s     one string, identical on every rank of this run (for
+                    example from uuidgen); merge refuses records that differ
   --rank i          this machine's 0-based rank
   --nranks n        how many ranks the collective has
   --root <ip|host>  rank 0's address; required on every rank but 0
@@ -159,6 +163,7 @@ type runFlags struct {
 	group      groupFlags
 	sink       sinkFlags
 	policy     policyFlags
+	nonce      string
 }
 
 type multiFlag []string
@@ -192,6 +197,7 @@ func runRun(args []string) error {
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
 
 	f.policy.register(fs)
+	fs.StringVar(&f.nonce, "run-nonce", "", "with --rank: a value shared by every rank of this run")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -222,6 +228,13 @@ func runRun(args []string) error {
 	rz, err := f.rendezvous(node)
 	if err != nil {
 		return exitWith(exitError, err)
+	}
+	if f.group.isGroup() {
+		if err := checkRunNonce(f.nonce); err != nil {
+			return exitWith(exitError, err)
+		}
+	} else if f.nonce != "" {
+		return exitWith(exitError, fmt.Errorf("--run-nonce is for --rank runs; nothing else records one"))
 	}
 
 	// The sink is built BEFORE anything runs. A missing token file or a
@@ -330,7 +343,7 @@ func runRun(args []string) error {
 	}
 
 	if f.resultsDir != "" {
-		if err := writeResults(f.resultsDir, report, rz, resolved); err != nil {
+		if err := writeResults(f.resultsDir, report, rz, resolved, f.nonce); err != nil {
 			// The run happened and its verdict stands; failing to file it is
 			// worth saying loudly and is not a reason to discard the verdict.
 			warn("results were not written: %v", err)
@@ -630,7 +643,7 @@ func requiredNames(p localrun.Plan) map[string]bool {
 	return out
 }
 
-func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
+func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan, nonce string) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
 	if err := privateDir(dir); err != nil {
@@ -661,6 +674,7 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 		rec := rankRecord{
 			Rank:        int(*rz.Rank),
 			NRanks:      int(rz.NRanks),
+			RunNonce:    nonce,
 			Node:        rep.Node,
 			Phase:       string(rep.Phase),
 			StartedAt:   rep.StartedAt.UTC(),

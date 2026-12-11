@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/group"
@@ -117,6 +118,23 @@ func (f runFlags) rendezvous(node string) (*localrun.Rendezvous, error) {
 //
 // Doing it any other way would mean rank 0 declaring a verdict for machines it
 // never heard from, which is exactly what pkg/group.Verdict refuses.
+// runNonceRE is what a run nonce may look like: long enough to be chosen on
+// purpose, and plain enough to be typed and compared by eye.
+var runNonceRE = regexp.MustCompile(`^[A-Za-z0-9._-]{8,128}$`)
+
+// checkRunNonce refuses a rank started without the value that ties its record
+// to the other ranks of the same run.
+func checkRunNonce(n string) error {
+	if n == "" {
+		return fmt.Errorf("--rank needs --run-nonce <value>: one string, the same on every rank of this run " +
+			"(for example `uuidgen`), so `burnin merge` can refuse records from different runs")
+	}
+	if !runNonceRE.MatchString(n) {
+		return fmt.Errorf("--run-nonce must be 8-128 characters of letters, digits, '.', '_' or '-'")
+	}
+	return nil
+}
+
 func groupDeciding(*localrun.Rendezvous) bool { return false }
 
 // rankRecordName is where one rank writes its record inside --results-dir.
