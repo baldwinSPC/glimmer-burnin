@@ -23,7 +23,7 @@ import (
 const profileUsage = `burnin profile — generate a profile for a named platform
 
 USAGE
-  burnin profile generate --platform NAME [--profile acceptance|extended|soak] [--gpus N]
+  burnin profile generate --platform NAME [--profile acceptance|extended|soak] [--gpus N] [--guide]
   burnin profile platforms
 
   Renders BurnInProfile objects (inline tests) from the hardware catalog:
@@ -34,6 +34,7 @@ USAGE
   number: a datasheet value is a peak, not an acceptance bar.
 
   Without --profile, all three are written as one multi-document stream.
+  --guide writes the platform's markdown quick-start instead (docs/platforms/).
   --gpus overrides the device count for a platform whose catalog entry does not
   state one (workstation cards default to 1).
 `
@@ -105,13 +106,19 @@ func runProfileGenerate(args []string, w io.Writer) error {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, profileUsage) }
 	var name, which string
 	var gpus int
+	var guide bool
 	fs.StringVar(&name, "platform", "", "platform name")
 	fs.StringVar(&which, "profile", "", "acceptance, extended or soak (default: all)")
+	fs.BoolVar(&guide, "guide", false, "write the platform's quick-start guide (markdown) instead of the profiles")
 	fs.IntVar(&gpus, "gpus", 0, "device count override")
 	if err := fs.Parse(args); err != nil {
 		return &exitErr{code: 2}
 	}
-	out, err := generateProfiles(name, which, gpus)
+	gen := generateProfiles
+	if guide {
+		gen = generateGuide
+	}
+	out, err := gen(name, which, gpus)
 	if err != nil {
 		return err
 	}
@@ -124,60 +131,16 @@ var profileKinds = []string{"acceptance", "extended", "soak"}
 // generateProfiles renders the requested profiles for a platform as a
 // multi-document YAML stream. It is pure, so a golden test can pin its output.
 func generateProfiles(name, which string, gpusOverride int) ([]byte, error) {
-	var pl *platform
-	for i := range platforms {
-		if platforms[i].name == name {
-			pl = &platforms[i]
-		}
+	r, err := resolvePlatform(name, which, gpusOverride)
+	if err != nil {
+		return nil, err
 	}
-	if pl == nil {
-		if name == "" {
-			return nil, errors.New("--platform is required; try: " + strings.Join(platformNames(), ", "))
-		}
-		hint := ""
-		if name == "helios" {
-			hint = " (helios has no entry in the hardware catalog, so its device count and resources cannot be stated without guessing)"
-		}
-		return nil, fmt.Errorf("unknown platform %q%s; known: %s", name, hint, strings.Join(platformNames(), ", "))
-	}
-	if which != "" {
-		found := false
-		for _, k := range profileKinds {
-			found = found || k == which
-		}
-		if !found {
-			return nil, fmt.Errorf("unknown --profile %q; one of %s", which, strings.Join(profileKinds, ", "))
-		}
-	}
-
-	entry, ok := hwcatalog.Lookup(pl.vendor, pl.device)
-	if !ok {
-		return nil, fmt.Errorf("platform %q names %s, which is not in the hardware catalog", name, hwcatalog.Key{Vendor: pl.vendor, Device: pl.device})
-	}
-	count, countSrc := pl.defaultGPU, "generator default for a single-device platform"
-	if pl.defaultGPU != 0 && pl.vendor == hwcatalog.VendorAMD {
-		countSrc = "generator default: eight OAM modules per node, as in the platform name"
-	}
-	if g := entry.Platform.GPUsPerNode; g.Known() && g.Value > 0 {
-		count, countSrc = g.Value, "hwcatalog "+g.Provenance.String()+": "+g.Source
-	}
-	if gpusOverride > 0 {
-		count, countSrc = gpusOverride, "--gpus"
-	}
-	if count == 0 {
-		return nil, fmt.Errorf("the catalog does not state a device count for %q; pass --gpus", name)
-	}
-	resName := corev1.ResourceName("nvidia.com/gpu")
-	if pl.vendor == hwcatalog.VendorAMD {
-		resName = "amd.com/gpu"
-	}
-
 	var buf bytes.Buffer
 	for _, pk := range profileKinds {
 		if which != "" && which != pk {
 			continue
 		}
-		prof := buildProfile(name, pk, entry, count, countSrc, resName)
+		prof := buildProfile(name, pk, r.entry, r.count, r.countSrc, r.res)
 		b, err := yaml.Marshal(prof)
 		if err != nil {
 			return nil, err
@@ -191,6 +154,65 @@ func generateProfiles(name, which string, gpusOverride int) ([]byte, error) {
 		buf.Write(b)
 	}
 	return buf.Bytes(), nil
+}
+
+type resolved struct {
+	entry    hwcatalog.Entry
+	count    int
+	countSrc string
+	res      corev1.ResourceName
+}
+
+func resolvePlatform(name, which string, gpusOverride int) (resolved, error) {
+	var pl *platform
+	for i := range platforms {
+		if platforms[i].name == name {
+			pl = &platforms[i]
+		}
+	}
+	if pl == nil {
+		if name == "" {
+			return resolved{}, errors.New("--platform is required; try: " + strings.Join(platformNames(), ", "))
+		}
+		hint := ""
+		if name == "helios" {
+			hint = " (helios has no entry in the hardware catalog, so its device count and resources cannot be stated without guessing)"
+		}
+		return resolved{}, fmt.Errorf("unknown platform %q%s; known: %s", name, hint, strings.Join(platformNames(), ", "))
+	}
+	if which != "" {
+		found := false
+		for _, k := range profileKinds {
+			found = found || k == which
+		}
+		if !found {
+			return resolved{}, fmt.Errorf("unknown --profile %q; one of %s", which, strings.Join(profileKinds, ", "))
+		}
+	}
+
+	entry, ok := hwcatalog.Lookup(pl.vendor, pl.device)
+	if !ok {
+		return resolved{}, fmt.Errorf("platform %q names %s, which is not in the hardware catalog", name, hwcatalog.Key{Vendor: pl.vendor, Device: pl.device})
+	}
+	count, countSrc := pl.defaultGPU, "generator default for a single-device platform"
+	if pl.defaultGPU != 0 && pl.vendor == hwcatalog.VendorAMD {
+		countSrc = "generator default: eight OAM modules per node, as in the platform name"
+	}
+	if g := entry.Platform.GPUsPerNode; g.Known() && g.Value > 0 {
+		count, countSrc = g.Value, "hwcatalog "+g.Provenance.String()+": "+g.Source
+	}
+	if gpusOverride > 0 {
+		count, countSrc = gpusOverride, "--gpus"
+	}
+	if count == 0 {
+		return resolved{}, fmt.Errorf("the catalog does not state a device count for %q; pass --gpus", name)
+	}
+	resName := corev1.ResourceName("nvidia.com/gpu")
+	if pl.vendor == hwcatalog.VendorAMD {
+		resName = "amd.com/gpu"
+	}
+
+	return resolved{entry, count, countSrc, resName}, nil
 }
 
 type testPlan struct {
@@ -212,6 +234,11 @@ var profilePlans = map[string][]testPlan{
 		{"clock", contract.KindClockProbe, 600, true},
 		{"burn", contract.KindGPUBurn, 1800, true},
 		{"thermal", contract.KindThermalSoak, 1800, true},
+		// Host RAM, which the catalog does not describe (it holds DEVICE memory),
+		// so no size is set: the runner sizes its own region to 70 percent of
+		// the smaller of the cgroup limit and MemAvailable, leaving headroom
+		// against an OOM kill. There is no device-memory fill runner yet.
+		{"host-memory", contract.KindMemoryStress, 900, false},
 	},
 	"soak": {
 		{"host-health", contract.KindHostHealth, 30, false},
@@ -232,7 +259,7 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 			DurationSeconds: tp.duration,
 			Thresholds:      th,
 		}
-		if tp.kind != contract.KindHostHealth {
+		if tp.kind != contract.KindHostHealth && tp.kind != contract.KindMemoryStress {
 			q := resource.MustParse(fmt.Sprint(count))
 			spec.Resources = corev1.ResourceRequirements{Limits: corev1.ResourceList{res: q}}
 		}
@@ -251,4 +278,43 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 		},
 		Spec: burninv1alpha1.BurnInProfileSpec{Tests: tests},
 	}
+}
+
+// generateGuide renders the platform's quick-start from the same data as the
+// profiles, so the two cannot drift: the device count, resource name and every
+// gate the guide lists are read out of the generated objects.
+func generateGuide(name, _ string, gpusOverride int) ([]byte, error) {
+	r, err := resolvePlatform(name, "", gpusOverride)
+	if err != nil {
+		return nil, err
+	}
+	e := r.entry
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "<!-- GENERATED by `burnin profile generate --platform %s --guide`. Do not edit; regenerate. -->\n\n", name)
+	fmt.Fprintf(&b, "# Acceptance in 30 minutes: %s\n\n", name)
+	fmt.Fprintf(&b, "Part: %s (PCI `%s`). Devices per node: **%d** (%s).\n", e.Model, e.Key, r.count, r.countSrc)
+	fmt.Fprintf(&b, "GPU resource requested: `%s`.\n\n", r.res)
+	b.WriteString("These profiles carry no baseline. Their gates compare a node with itself (peer spread across its\n")
+	b.WriteString("devices) and with limits its own devices report. The numbers are loose defaults, not measurements;\n")
+	b.WriteString("after the first fleet runs, pin your own with `burnin baseline`.\n\n")
+	b.WriteString("## Steps\n\n")
+	fmt.Fprintf(&b, "1. Generate and apply: `burnin profile generate --platform %s | kubectl apply -f -`\n", name)
+	fmt.Fprintf(&b, "2. Start the acceptance run (about 15 minutes of test time): create a `BurnInRun` with `profileRef: %s-acceptance` and `target.nodeNames: [<node>]`.\n", name)
+	b.WriteString("3. Read the result: `kubectl burnin report --run <namespace>/<name>`. Every violation is classified as hardware, not measured, or profile error.\n")
+	fmt.Fprintf(&b, "4. For a longer look run `%s-extended` (about 90 minutes) or `%s-soak` (4 hours).\n\n", name, name)
+	b.WriteString("## What the acceptance profile checks\n\n")
+	b.WriteString("| kind | seconds | gate | applicability |\n|---|---|---|---|\n")
+	prof := buildProfile(name, "acceptance", e, r.count, r.countSrc, r.res)
+	for _, pt := range prof.Spec.Tests {
+		for _, th := range pt.Inline.Thresholds {
+			app := string(th.Applicability)
+			if app == "" {
+				app = "Required"
+			}
+			fmt.Fprintf(&b, "| `%s` | %d | `%s %s %s` | %s |\n", pt.Inline.Kind, pt.Inline.DurationSeconds, th.Metric, th.Comparison, th.Value, app)
+		}
+	}
+	b.WriteString("\n`RequiredIfMeasurable` gates are skipped, and reported as not evaluated, where the driver does not expose the figure. ")
+	b.WriteString("`extended` adds a thermal soak and a host-memory stress run; host memory is sized by the runner itself (70 percent of what is available), because the catalog describes device memory.\n")
+	return b.Bytes(), nil
 }

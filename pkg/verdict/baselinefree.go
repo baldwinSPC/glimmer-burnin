@@ -69,6 +69,11 @@ func BaselineFreeGates(kind contract.TestKind) []contract.Threshold {
 			Applicability: contract.RequiredIfMeasurable,
 		})
 	}
+	if kind == contract.KindMemoryStress {
+		// Host-memory hardware incidents. Required: a run that did not report
+		// the count has not shown the memory is clean.
+		out = append(out, contract.Threshold{Metric: "memoryErrors", Comparison: contract.EQ, Value: "0"})
+	}
 	if kind == contract.KindHostHealth {
 		out = append(out,
 			contract.Threshold{Metric: "xidEvents", Comparison: contract.EQ, Value: "0"},

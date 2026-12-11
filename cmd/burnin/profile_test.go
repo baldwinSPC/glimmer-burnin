@@ -96,3 +96,43 @@ func TestGenerateRefusesWhatItCannotBack(t *testing.T) {
 		t.Error("bogus --profile accepted")
 	}
 }
+
+// The guides are generated from the same data and committed under docs/platforms.
+func TestGeneratedGuidesMatchCommitted(t *testing.T) {
+	for _, name := range platformNames() {
+		got, err := generateGuide(name, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join("..", "..", "docs", "platforms", name+".md")
+		if os.Getenv("UPDATE_GOLDEN") != "" {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, got, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%v (run with UPDATE_GOLDEN=1)", err)
+		}
+		if string(want) != string(got) {
+			t.Errorf("%s differs from the generator's output; regenerate with UPDATE_GOLDEN=1", path)
+		}
+	}
+}
+
+func TestExtendedProfileLeavesHostMemorySizeToTheRunner(t *testing.T) {
+	out, err := generateProfiles("hgx-h100", "extended", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "kind: memory-stress") || !strings.Contains(s, "memoryErrors") {
+		t.Errorf("extended profile lacks the host-memory test:\n%s", s)
+	}
+	if strings.Contains(s, "BURNIN_MEMORY_MB") {
+		t.Error("the generator must not size host memory from device memory")
+	}
+}
