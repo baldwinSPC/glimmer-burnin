@@ -87,3 +87,20 @@ func TestNoRunIsAnError(t *testing.T) {
 		t.Error("rendered nothing without error")
 	}
 }
+
+func TestLogsOnlyForVerdictEvents(t *testing.T) {
+	in := input(results...)
+	in.Envelopes[0].Reason = contract.ReasonCheckpoint
+	if b, _ := Logs(in); b != nil {
+		t.Error("a checkpoint produced logs")
+	}
+	in.Envelopes[0].Reason = contract.ReasonPhaseChanged
+	b, err := Logs(in)
+	if err != nil || !strings.Contains(string(b), `"burnin.run.settled"`) || !strings.Contains(string(b), `"ERROR"`) {
+		t.Errorf("run.settled log wrong: %v\n%s", err, b)
+	}
+	in.Envelopes[0].Phase = "Running"
+	if b, _ := Logs(in); b != nil {
+		t.Error("a non-terminal phase change produced logs")
+	}
+}

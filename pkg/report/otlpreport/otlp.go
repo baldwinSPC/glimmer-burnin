@@ -16,6 +16,8 @@
 //	                      own name is the attribute burnin.metric.name
 //	burnin.run.tests      gauge, count of results per phase, from the summary
 //
+// Verdict events are available as OTLP logs through Logs.
+//
 // Error and Failed are different attribute values and are never merged. A metric
 // that is not a number, or was never captured, produces NO point: absence is not
 // zero. The JSON-encoded int64 values are strings, per the proto3 JSON mapping.
@@ -30,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report"
 )
 
@@ -97,6 +100,16 @@ func one() *string { s := "1"; return &s }
 
 // Render produces one OTLP/JSON document for the whole run.
 func (Renderer) Render(in report.Input) ([]report.Output, error) {
+	b, err := Metrics(in)
+	if err != nil {
+		return nil, err
+	}
+	return []report.Output{{Filename: "otlp-metrics.json", Data: b}}, nil
+}
+
+// Metrics is the OTLP/JSON ExportMetricsServiceRequest body for the run. The
+// OTLP sink posts it to /v1/metrics.
+func Metrics(in report.Input) ([]byte, error) {
 	verdict, final := in.Verdict()
 	if verdict == nil || verdict.Run.UID == "" {
 		return nil, fmt.Errorf("no run to render")
@@ -154,21 +167,7 @@ func (Renderer) Render(in report.Input) ([]report.Output, error) {
 			Attributes: []kv{str("burnin.test.phase", p.phase)}, TimeUnixNano: nano(sent), AsInt: &n})
 	}
 
-	attrs := []kv{
-		str("service.name", "glimmer-burnin"),
-		str("burnin.run.namespace", verdict.Run.Namespace),
-		str("burnin.run.name", verdict.Run.Name),
-		str("burnin.run.uid", verdict.Run.UID),
-		str("burnin.run.phase", verdict.Phase),
-		{"burnin.run.final", boolVal{final}},
-		{"burnin.run.baseline", boolVal{verdict.Baseline}},
-	}
-	if in.Meta.Version != "" {
-		attrs = append(attrs, str("service.version", in.Meta.Version))
-	}
-	if verdict.Run.Profile != "" {
-		attrs = append(attrs, str("burnin.run.profile", verdict.Run.Profile))
-	}
+	attrs := resourceAttrs(verdict, final, in.Meta.Version)
 	metrics := []metric{}
 	for _, m := range []metric{result, duration, values, summary} {
 		if len(m.Gauge.DataPoints) > 0 {
@@ -187,7 +186,7 @@ func (Renderer) Render(in report.Input) ([]report.Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []report.Output{{Filename: "otlp-metrics.json", Data: append(b, '\n')}}, nil
+	return append(b, '\n'), nil
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -198,4 +197,23 @@ func sortedKeys(m map[string]string) []string {
 	// insertion via sort would add an import; use the standard one.
 	sort.Strings(out)
 	return out
+}
+
+func resourceAttrs(verdict *contract.Envelope, final bool, version string) []kv {
+	attrs := []kv{
+		str("service.name", "glimmer-burnin"),
+		str("burnin.run.namespace", verdict.Run.Namespace),
+		str("burnin.run.name", verdict.Run.Name),
+		str("burnin.run.uid", verdict.Run.UID),
+		str("burnin.run.phase", verdict.Phase),
+		{"burnin.run.final", boolVal{final}},
+		{"burnin.run.baseline", boolVal{verdict.Baseline}},
+	}
+	if version != "" {
+		attrs = append(attrs, str("service.version", version))
+	}
+	if verdict.Run.Profile != "" {
+		attrs = append(attrs, str("burnin.run.profile", verdict.Run.Profile))
+	}
+	return attrs
 }
