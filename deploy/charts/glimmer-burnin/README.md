@@ -56,12 +56,17 @@ git checkout v0.10.4
 kubectl apply --server-side -f deploy/charts/glimmer-burnin/crds/
 ```
 
-Or without a checkout, straight from the chart in the registry:
+Or without a checkout, from the chart in the registry. **This works only once
+the chart is published there**, which nothing in this repository does yet
+(#571); until it is, use the checkout form above:
 
 ```sh
 helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.10.4 \
   | kubectl apply --server-side -f -
 ```
+
+The full upgrade procedure, including backing up stored runs first and checking
+the CRDs took, is in [`docs/upgrading.md`](../../../docs/upgrading.md).
 
 Use the version of the release you are running. `--server-side` is there because
 client-side apply writes the whole object into an annotation, which the larger
