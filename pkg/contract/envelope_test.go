@@ -291,3 +291,33 @@ func TestProgressIsOptionalAndRoundTrips(t *testing.T) {
 		t.Fatalf("round trip: %v, progress %+v", err, back.Progress)
 	}
 }
+
+// A reader of v1 must ignore fields it does not know. The envelope only grows
+// within a version, so a decoder that rejected an extra property would break on
+// the first additive change. This pins that the contract types themselves are
+// tolerant: no custom UnmarshalJSON may start refusing unknowns.
+func TestEnvelopeDecodeIgnoresUnknownFields(t *testing.T) {
+	doc := `{
+	  "version": "` + Version + `",
+	  "baseline": false,
+	  "deliveryId": "d1",
+	  "reason": "Checkpoint",
+	  "sentAt": "2026-01-02T03:04:05Z",
+	  "run": {"namespace": "ns", "name": "r", "uid": "u1", "futureRunField": 1},
+	  "phase": "Running",
+	  "futureTopLevel": {"a": [1, 2]},
+	  "results": [{"name": "t", "kind": "k", "phase": "Passed", "futureResultField": "x",
+	    "violations": [{"index": 0, "metric": "m", "cause": "Measurement", "kind": "k", "futureViolationField": true}]}],
+	  "summary": {"passed": 1, "failed": 0, "errored": 0, "skipped": 0, "futureCounter": 9}
+	}`
+	var env Envelope
+	if err := json.Unmarshal([]byte(doc), &env); err != nil {
+		t.Fatalf("a v1 envelope with extra fields must decode: %v", err)
+	}
+	if err := env.Validate(); err != nil {
+		t.Fatalf("extra fields must not affect validation: %v", err)
+	}
+	if env.Run.UID != "u1" || env.Summary.Passed != 1 || env.Results[0].Violations[0].Metric != "m" {
+		t.Fatalf("known fields were not decoded alongside unknown ones: %+v", env)
+	}
+}
