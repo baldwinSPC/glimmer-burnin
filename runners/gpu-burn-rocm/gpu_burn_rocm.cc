@@ -88,6 +88,8 @@ static int runMain() {
 	std::printf("duration_requested_s=%ld\n", durationSeconds);
 
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
+	// #755: the bucketed series and event log, whatever the outcome below.
+	if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 	if (m.skip) return soak::skip(kKeys, m.error);
 	if (!m.ok) return soak::errored(kKeys, m.error + "; hardware unjudged");
 

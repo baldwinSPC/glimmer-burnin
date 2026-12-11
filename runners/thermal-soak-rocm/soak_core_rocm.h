@@ -108,6 +108,7 @@
 #include <thread>
 #include <vector>
 
+#include "devlog.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "kmsg/kmsg_watch.h"
@@ -935,6 +936,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 						d->active = false;
 						continue;
 					}
+					if (diffs > d->hostDiffs) {
+						devlog::process().event(d->index, devlog::wallNow(), "miscompare",
+						                        std::to_string(diffs - d->hostDiffs) + " new miscompare(s)");
+					}
 					d->hostDiffs = diffs;
 					d->hostNonfinite = nonfinite;
 					if (nowSeconds() < d->deadline) {
@@ -950,8 +955,20 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			}
 			const double now = nowSeconds();
 			if (now - d->lastSampleAt >= sampleIntervalS) {
+				// #755: takeSample folds each read into running sums, so this
+				// sample's own values are what the sums moved by.
+				const long tempN = d->tempN, powerN = d->powerN, sclkN = d->sclkN;
+				const double tempSum = d->tempSum, powerSum = d->powerSum, sclkSum = d->sclkSum;
 				takeSample(d);
 				d->lastSampleAt = now;
+				devlog::Sample ds;
+				ds.haveTemp = d->tempN > tempN;
+				ds.tempC = d->tempSum - tempSum;
+				ds.havePower = d->powerN > powerN;
+				ds.powerW = d->powerSum - powerSum;
+				ds.haveSm = d->sclkN > sclkN;
+				ds.smMHz = d->sclkSum - sclkSum;
+				if (ds.haveTemp || ds.havePower || ds.haveSm) devlog::process().sample(d->index, devlog::wallNow(), ds);
 			}
 		}
 		if (!anyActive) break;

@@ -35,6 +35,8 @@ FROM ${ROCM_IMAGE} AS build
 #   gfx942   Instinct MI300X/MI325X
 ARG GPU_TARGETS="gfx1151 gfx1100 gfx942"
 
+COPY devlog.h /src/devlog.h
+
 RUN set -eu; \
     hipcc=/opt/rocm/bin/hipcc; \
     if [ ! -x "$hipcc" ]; then \

@@ -685,3 +685,30 @@ how long a soak runs is a scheduling choice, not a property of the part.
 
 Shared byte-for-byte with gpu-burn and power-swing through `soak_series.h`,
 whose unit test lives in `runners/gpu-burn/soak_series_test.cc`.
+
+## The device log: buckets and events, in UTC
+
+Beside `telemetry.jsonl`, every soak engine (this one, gpu-burn, power-swing
+and both ROCm soaks) emits a fenced `devlog.ndjson` artifact (#755), bounded to
+96 KiB. Its first line is a header carrying `"schema":1`; every other line is
+either
+
+- a **bucket**: one device's count and `[min, mean, max]` of temperature,
+  power and SM clock over a window, with the OR of the throttle masks seen in
+  it and the window's first and last sample as UTC timestamps; or
+- an **event**: a throttle-mask transition, a gap in the sampler, new data
+  miscompares, or a kernel Xid line verbatim (NVIDIA engines), each with the
+  UTC time it was observed.
+
+When a device's buckets fill, neighbours merge and the width doubles, so a
+week-long soak keeps the whole run at a coarser resolution, and a short
+excursion is still the max of whatever bucket now covers it, which plain
+subsampling cannot promise. Events keep the first and the last of the run and
+count what was dropped between them; throttle transitions are kept apart so a
+chattering power cap cannot push a miscompare out. A field the driver did not
+return is omitted, never written as zero. ROCm buckets carry no throttle mask
+and the ROCm engines record no Xid events yet.
+
+Shared byte-for-byte through `devlog.h`, unit-tested by
+`runners/gpu-burn/devlog_test.cc` and, through the real `pkg/runner` parser and
+a JSON decoder, by `runners/devlog_test.go`.
