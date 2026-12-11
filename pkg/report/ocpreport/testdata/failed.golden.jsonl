@@ -1,0 +1,14 @@
+{"schemaVersion":{"major":2,"minor":0},"sequenceNumber":0,"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":1,"testRunArtifact":{"testRunStart":{"commandLine":"burnin report --format ocp","dutInfo":{"dutInfoId":"burnin/acceptance","hardwareInfos":[{"computerSystem":"n1","hardwareInfoId":"n1/gpu0","name":"GB10","partType":"GPU","serialNumber":"SN123"}],"name":"acceptance","softwareInfos":[{"computerSystem":"n1","name":"gpu-driver","softwareInfoId":"n1/gpu0/driver","softwareType":"FIRMWARE","version":"580.1"},{"computerSystem":"n1","name":"kernel","softwareInfoId":"n1/kernel","softwareType":"SYSTEM","version":"6.8.0"}]},"name":"glimmer-burnin","parameters":{"baseline":false,"final":true,"phase":"Failed","profile":"node-acceptance","runName":"acceptance","runNamespace":"burnin","runUid":"uid-1"},"version":"v0.0.0-test"}},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":2,"testStepArtifact":{"testStepId":"0","testStepStart":{"name":"compute-smoke @ n1"}},"timestamp":"2026-08-06T11:00:00.000000Z"}
+{"sequenceNumber":3,"testStepArtifact":{"measurement":{"metadata":{"nodes":["n1"]},"name":"driver","value":"abc"},"testStepId":"0"},"timestamp":"2026-08-06T11:05:00.000000Z"}
+{"sequenceNumber":4,"testStepArtifact":{"measurement":{"metadata":{"nodes":["n1"]},"name":"throughputTflops","validators":[{"name":"threshold-0","type":"GREATER_THAN_OR_EQUAL","value":90}],"value":101.99},"testStepId":"0"},"timestamp":"2026-08-06T11:05:00.000000Z"}
+{"sequenceNumber":5,"testStepArtifact":{"diagnosis":{"type":"PASS","verdict":"pass"},"testStepId":"0"},"timestamp":"2026-08-06T11:05:00.000000Z"}
+{"sequenceNumber":6,"testStepArtifact":{"testStepEnd":{"status":"COMPLETE"},"testStepId":"0"},"timestamp":"2026-08-06T11:05:00.000000Z"}
+{"sequenceNumber":7,"testStepArtifact":{"testStepId":"1","testStepStart":{"name":"ib-write-bw @ n1,n2"}},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":8,"testStepArtifact":{"diagnosis":{"message":"[Measurement] 42.1 \u003c 89","type":"FAIL","verdict":"violation-bandwidthGbps"},"testStepId":"1"},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":9,"testStepArtifact":{"testStepEnd":{"status":"COMPLETE"},"testStepId":"1"},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":10,"testStepArtifact":{"testStepId":"2","testStepStart":{"name":"thermal @ n1"}},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":11,"testStepArtifact":{"error":{"message":"ImagePullBackOff","symptom":"test-error"},"testStepId":"2"},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":12,"testStepArtifact":{"testStepEnd":{"status":"ERROR"},"testStepId":"2"},"timestamp":"2026-08-06T12:00:00.000000Z"}
+{"sequenceNumber":13,"testRunArtifact":{"testRunEnd":{"result":"FAIL","status":"COMPLETE"}},"timestamp":"2026-08-06T12:00:00.000000Z"}
