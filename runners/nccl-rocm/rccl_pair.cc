@@ -840,6 +840,17 @@ int main() {
 	const burnin::devices::Budget budget =
 	    burnin::devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), burnin::devices::amdResources());
 
+	// What the NODE carries, from its fingerprint (#870). Fewer visible than
+	// that — within this pod's allocation — is a fault on the node at every
+	// scope, so it is a Fail before any scope's own rules, never a Skip; a
+	// malformed value is the operator's defect and an error.
+	namespace devices = burnin::devices;
+	const devices::Expectation expected = devices::parseExpected(std::getenv(devices::kExpectedEnv));
+	if (expected.state != devices::Expectation::Absent) {
+		const devices::Plan held = devices::planIteration(visible, budget, expected);
+		if (held.outcome == devices::Plan::Fail) return fail(held.message);
+		if (expected.state == devices::Expectation::Malformed) return errored(held.message);
+	}
 
 	if (nranks == 0) {
 		// Pair scope: two ranks, server is rank 0 and the client fetches from
@@ -853,7 +864,7 @@ int main() {
 			// budget that does not match what is visible is an error.
 			int devices = visible;
 			if (visible > 0) {
-				const burnin::devices::Plan plan = burnin::devices::planIteration(visible, budget);
+				const burnin::devices::Plan plan = burnin::devices::planIteration(visible, budget, expected);
 				if (plan.outcome == burnin::devices::Plan::Error) return errored(plan.message);
 				devices = plan.count;
 			}

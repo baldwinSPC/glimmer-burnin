@@ -99,3 +99,62 @@ func envOr(key, fallback string) string {
 	}
 	return fallback
 }
+
+// expectedHardwareAbsent prefixes the message of a Fail that says "the node is
+// known to carry accelerators this runner cannot see". It is the word the
+// operator and the device_fold.h runners use for the same fault.
+const expectedHardwareAbsent = "ExpectedHardwareAbsent"
+
+// acceleratorShortfall decides whether a runner that SAW `visible` accelerators
+// has found a fault instead of a test that does not apply. expectedRaw is
+// BURNIN_EXPECTED_ACCELERATORS (how many the operator knows the node carries;
+// unset or 0 means unknown, and nothing is expected); limitsRaw and
+// limitNames are BURNIN_RESOURCE_LIMITS and this runner's vendor's accelerator
+// resource names, so a pod handed one card of eight is not short seven. Mirrors
+// planIteration in device_fold.h, which the C++ runners use.
+//
+// It returns the Fail message, or "" when nothing is missing. A non-nil error
+// means the expectation itself is garbled: an Error, never a guess.
+func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limitsRaw string, limitNames ...string) (string, error) {
+	expectedRaw = strings.TrimSpace(expectedRaw)
+	if expectedRaw == "" {
+		return "", nil
+	}
+	expected, err := strconv.Atoi(expectedRaw)
+	if err != nil || expected < 0 {
+		return "", fmt.Errorf("BURNIN_EXPECTED_ACCELERATORS=%q is not a whole number; what the node carries cannot be established", expectedRaw)
+	}
+	required := expected
+	if limitsSet {
+		allocated := 0
+		for _, item := range strings.Split(limitsRaw, ",") {
+			name, qty, ok := strings.Cut(item, "=")
+			if !ok {
+				continue
+			}
+			for _, want := range limitNames {
+				if name == want {
+					if n, err := strconv.Atoi(qty); err == nil && n > 0 {
+						allocated += n
+					}
+				}
+			}
+		}
+		if allocated < required {
+			required = allocated
+		}
+	}
+	if required <= visible {
+		return "", nil
+	}
+	return fmt.Sprintf("%s: the node is known to carry %d accelerator(s) (BURNIN_EXPECTED_ACCELERATORS) and this pod should reach %d, "+
+		"but %d are visible; devicesMissing=%d — a device the node carries and the container cannot see is a fault, "+
+		"not a test that does not apply", expectedHardwareAbsent, expected, required, visible, required-visible), nil
+}
+
+// acceleratorShortfallFromEnv is acceleratorShortfall over the process
+// environment.
+func acceleratorShortfallFromEnv(visible int, limitNames ...string) (string, error) {
+	limits, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
+	return acceleratorShortfall(visible, os.Getenv("BURNIN_EXPECTED_ACCELERATORS"), set, limits, limitNames...)
+}
