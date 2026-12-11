@@ -200,3 +200,77 @@ func TestMakeDeployExists(t *testing.T) {
 			"cluster along with them. A verdict is worth more than a tidy uninstall.")
 	}
 }
+
+// The chart's admission policies are the ones config/admission ships, and they
+// stay off unless asked for.
+//
+// Same rule as the RBAC and CRD guards above: two copies of a security control
+// is one that drifts. The template renders admission/policies.yaml verbatim, so
+// the copy is compared byte for byte. The values default matters as much as the
+// content — a policy set that denies by default (a namespace with no node-pool
+// label may not start a run) would break every existing install on upgrade.
+func TestTheChartShipsTheAdmissionPoliciesOptIn(t *testing.T) {
+	shipped := read(t, "config/admission/policies.yaml")
+	if strings.Count(shipped, "kind: ValidatingAdmissionPolicy\n") < 3 {
+		t.Fatalf("config/admission/policies.yaml has fewer than three policies; " +
+			"this guard is reading the wrong file")
+	}
+	if got := read(t, "deploy/charts/glimmer-burnin/admission/policies.yaml"); got != shipped {
+		t.Error("the chart's admission/policies.yaml differs from config/admission/policies.yaml. " +
+			"Copy the config/ file over it.")
+	}
+	tmpl := read(t, "deploy/charts/glimmer-burnin/templates/admissionpolicies.yaml")
+	if !strings.Contains(tmpl, "if .Values.admissionPolicies.enabled") ||
+		!strings.Contains(tmpl, `.Files.Get "admission/policies.yaml"`) {
+		t.Error("templates/admissionpolicies.yaml must render admission/policies.yaml " +
+			"only under admissionPolicies.enabled")
+	}
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	i := strings.Index(values, "\nadmissionPolicies:\n")
+	if i < 0 || !strings.HasPrefix(values[i+len("\nadmissionPolicies:\n"):], "  enabled: false\n") {
+		t.Error("values.yaml must declare admissionPolicies.enabled: false (opt in)")
+	}
+}
+
+// The aggregated view/edit/admin ClusterRoles ship in the chart unchanged, and
+// the rules a tenant gets are the ones docs/tenancy.md promises: no write access
+// to the operator's evidence.
+func TestTheChartShipsTheAggregatedRoles(t *testing.T) {
+	shipped := read(t, "config/rbac/aggregate.yaml")
+	if got := read(t, "deploy/charts/glimmer-burnin/rbac/aggregate-roles.yaml"); got != shipped {
+		t.Error("the chart's rbac/aggregate-roles.yaml differs from config/rbac/aggregate.yaml. " +
+			"Copy the config/ file over it.")
+	}
+	if !strings.Contains(read(t, "deploy/charts/glimmer-burnin/templates/aggregated-roles.yaml"),
+		`.Files.Get "rbac/aggregate-roles.yaml"`) {
+		t.Error("templates/aggregated-roles.yaml does not render rbac/aggregate-roles.yaml")
+	}
+	for _, l := range []string{"aggregate-to-view", "aggregate-to-edit", "aggregate-to-admin"} {
+		if !strings.Contains(shipped, "rbac.authorization.k8s.io/"+l) {
+			t.Errorf("config/rbac/aggregate.yaml never sets %s", l)
+		}
+	}
+}
+
+// The limit policies ship in the chart unchanged, and the chart's default limits
+// are the ones config/ documents. The ConfigMap is rendered from values, so the
+// defaults exist twice; this is what stops them drifting.
+func TestTheChartShipsTheAdmissionLimits(t *testing.T) {
+	if got, want := read(t, "deploy/charts/glimmer-burnin/admission/limits.yaml"),
+		read(t, "config/admission/limits.yaml"); got != want {
+		t.Error("the chart's admission/limits.yaml differs from config/admission/limits.yaml")
+	}
+	cm := read(t, "config/admission/limits-configmap.yaml")
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	for _, key := range []string{"allowedRegistries", "hostPathPrefixes", "allowedCapabilities", "maxDurationSeconds"} {
+		want := field(t, cm, "  "+key+":")
+		if got := field(t, values, "    "+key+":"); got != want {
+			t.Errorf("values.yaml admissionPolicies.limits.%s is %s but config/admission/limits-configmap.yaml has %s",
+				key, got, want)
+		}
+	}
+	if !strings.Contains(read(t, "deploy/charts/glimmer-burnin/templates/admissionpolicies.yaml"),
+		`.Files.Get "admission/limits.yaml"`) {
+		t.Error("templates/admissionpolicies.yaml does not render admission/limits.yaml")
+	}
+}

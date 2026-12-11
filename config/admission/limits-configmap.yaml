@@ -1,0 +1,21 @@
+# Default limits read by limits.yaml. Comma-separated lists; no spaces.
+#
+#   allowedRegistries      image prefixes; an image must start with one of them
+#   hostPathPrefixes       absolute path prefixes (no trailing slash); a hostPath
+#                          must equal one or sit under it, and may not contain ".."
+#   allowedCapabilities    values the runner.capabilities enum accepts
+#   maxDurationSeconds     ceiling for durationSeconds x repeatCount (7 days)
+#
+# The defaults cover the project's own runners and the fabric and kernel-log
+# tests. A test that mounts /sys or a scratch path (see config/samples) needs
+# its prefix added here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: burnin-admission-limits
+  namespace: glimmer-burnin-system
+data:
+  allowedRegistries: "ghcr.io/baldwinspc/,nvcr.io/nvidia/"
+  hostPathPrefixes: "/dev/infiniband,/dev/kmsg,/sys/class/infiniband"
+  allowedCapabilities: "SYSLOG"
+  maxDurationSeconds: "604800"

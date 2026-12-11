@@ -1,0 +1,173 @@
+# Parameterised admission limits (docs/tenancy.md): which registries runner images
+# may come from, which host path prefixes a runner may mount, which capabilities
+# it may add, and how long one test may run (durationSeconds x repeatCount).
+#
+# OPT IN, like policies.yaml. The limits live in ONE ConfigMap,
+# glimmer-burnin-system/burnin-admission-limits (limits-configmap.yaml ships the
+# defaults), so changing a limit is a ConfigMap edit and not a policy edit.
+# parameterNotFoundAction is Deny: delete the ConfigMap and every burn-in test
+# and profile write is refused, rather than silently becoming unlimited. An
+# empty list denies everything it governs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: burnin-test-limits
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["burnin.glimmer.ai"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["burnintests"]
+  variables:
+    - name: runners
+      expression: >-
+        has(object.spec.runner) ? [object.spec.runner] : []
+    - name: registries
+      expression: >-
+        params.data[?"allowedRegistries"].orValue("").split(",").filter(p, p != "")
+    - name: hostPathPrefixes
+      expression: >-
+        params.data[?"hostPathPrefixes"].orValue("").split(",").filter(p, p != "")
+    - name: capabilities
+      expression: >-
+        params.data[?"allowedCapabilities"].orValue("").split(",").filter(p, p != "")
+    - name: maxDurationSeconds
+      expression: >-
+        int(params.data[?"maxDurationSeconds"].orValue("0"))
+  validations:
+    - expression: >-
+        variables.runners.all(r,
+          (!has(r.image) || r.image == "" || variables.registries.exists(p, r.image.startsWith(p))) &&
+          (!has(r.imagesByVendor) || r.imagesByVendor.all(v, variables.registries.exists(p, v.image.startsWith(p)))) &&
+          (!has(r.prepare) || r.prepare.all(s, variables.registries.exists(p, s.image.startsWith(p)))))
+      reason: Forbidden
+      message: >-
+        runner images must come from a registry prefix listed in allowedRegistries
+        of the burnin-admission-limits ConfigMap
+    - expression: >-
+        variables.runners.all(r, !has(r.hostPaths) || r.hostPaths.all(h,
+          !h.path.contains("..") &&
+          variables.hostPathPrefixes.exists(p, h.path == p || h.path.startsWith(p + "/"))))
+      reason: Forbidden
+      message: >-
+        runner.hostPaths[].path must equal or sit under a prefix listed in
+        hostPathPrefixes of the burnin-admission-limits ConfigMap
+    - expression: >-
+        variables.runners.all(r, !has(r.capabilities) ||
+          r.capabilities.all(c, variables.capabilities.exists(a, a == string(c))))
+      reason: Forbidden
+      message: >-
+        runner.capabilities must be listed in allowedCapabilities of the
+        burnin-admission-limits ConfigMap
+    - expression: >-
+        int(has(object.spec.durationSeconds) ? object.spec.durationSeconds : 0) *
+        int(has(object.spec.repeatCount) ? object.spec.repeatCount : 1)
+        <= variables.maxDurationSeconds
+      reason: Forbidden
+      message: >-
+        durationSeconds multiplied by repeatCount exceeds maxDurationSeconds of
+        the burnin-admission-limits ConfigMap
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: burnin-test-limits
+spec:
+  policyName: burnin-test-limits
+  validationActions: ["Deny"]
+  paramRef:
+    name: burnin-admission-limits
+    namespace: glimmer-burnin-system
+    parameterNotFoundAction: Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: burnin-profile-limits
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["burnin.glimmer.ai"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["burninprofiles"]
+  variables:
+    - name: runners
+      expression: >-
+        object.spec.tests
+          .filter(t, has(t.inline) && has(t.inline.runner))
+          .map(t, t.inline.runner)
+    - name: registries
+      expression: >-
+        params.data[?"allowedRegistries"].orValue("").split(",").filter(p, p != "")
+    - name: hostPathPrefixes
+      expression: >-
+        params.data[?"hostPathPrefixes"].orValue("").split(",").filter(p, p != "")
+    - name: capabilities
+      expression: >-
+        params.data[?"allowedCapabilities"].orValue("").split(",").filter(p, p != "")
+    - name: maxDurationSeconds
+      expression: >-
+        int(params.data[?"maxDurationSeconds"].orValue("0"))
+  validations:
+    - expression: >-
+        variables.runners.all(r,
+          (!has(r.image) || r.image == "" || variables.registries.exists(p, r.image.startsWith(p))) &&
+          (!has(r.imagesByVendor) || r.imagesByVendor.all(v, variables.registries.exists(p, v.image.startsWith(p)))) &&
+          (!has(r.prepare) || r.prepare.all(s, variables.registries.exists(p, s.image.startsWith(p)))))
+      reason: Forbidden
+      message: >-
+        runner images must come from a registry prefix listed in allowedRegistries
+        of the burnin-admission-limits ConfigMap
+    - expression: >-
+        variables.runners.all(r, !has(r.hostPaths) || r.hostPaths.all(h,
+          !h.path.contains("..") &&
+          variables.hostPathPrefixes.exists(p, h.path == p || h.path.startsWith(p + "/"))))
+      reason: Forbidden
+      message: >-
+        runner.hostPaths[].path must equal or sit under a prefix listed in
+        hostPathPrefixes of the burnin-admission-limits ConfigMap
+    - expression: >-
+        variables.runners.all(r, !has(r.capabilities) ||
+          r.capabilities.all(c, variables.capabilities.exists(a, a == string(c))))
+      reason: Forbidden
+      message: >-
+        runner.capabilities must be listed in allowedCapabilities of the
+        burnin-admission-limits ConfigMap
+    - expression: >-
+        object.spec.tests.all(t, !has(t.inline) || (
+          int(has(t.inline.durationSeconds) ? t.inline.durationSeconds : 0) *
+          int(has(t.inline.repeatCount) ? t.inline.repeatCount : 1)
+          <= variables.maxDurationSeconds &&
+          (!has(t.variants) || t.variants.all(v,
+            int(has(v.durationSeconds) ? v.durationSeconds :
+                (has(t.inline.durationSeconds) ? t.inline.durationSeconds : 0)) *
+            int(has(v.repeatCount) ? v.repeatCount :
+                (has(t.inline.repeatCount) ? t.inline.repeatCount : 1))
+            <= variables.maxDurationSeconds))))
+      reason: Forbidden
+      message: >-
+        durationSeconds multiplied by repeatCount exceeds maxDurationSeconds of
+        the burnin-admission-limits ConfigMap
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: burnin-profile-limits
+spec:
+  policyName: burnin-profile-limits
+  validationActions: ["Deny"]
+  paramRef:
+    name: burnin-admission-limits
+    namespace: glimmer-burnin-system
+    parameterNotFoundAction: Deny

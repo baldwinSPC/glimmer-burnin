@@ -38,6 +38,22 @@ rbac:
   # fails at runtime as permission errors that read like bugs.
   create: true
 
+# Admission policies for the tenancy model (docs/tenancy.md): which namespaces
+# may target which nodes, who may run privileged runners, and digest-pinned
+# runner images. OFF by default — with it on, a namespace with no
+# burnin.glimmer.ai/node-pool label cannot start a run. Needs Kubernetes 1.30+.
+#
+# limits are the defaults of config/admission/limits-configmap.yaml, rendered
+# into the ConfigMap the limit policies read. Comma-separated, no spaces. An
+# empty list denies everything it governs.
+admissionPolicies:
+  enabled: false
+  limits:
+    allowedRegistries: "ghcr.io/baldwinspc/,nvcr.io/nvidia/"
+    hostPathPrefixes: "/dev/infiniband,/dev/kmsg,/sys/class/infiniband"
+    allowedCapabilities: "SYSLOG"
+    maxDurationSeconds: "604800"
+
 # Tolerations that matter, and why.
 #
 # This operator CORDONS the nodes it tests. On a small cluster the manager may
