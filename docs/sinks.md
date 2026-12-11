@@ -506,14 +506,21 @@ spec:
     name: burnin-results
 ```
 
-Each envelope is stored as one entry keyed by its `deliveryId`, in the sink's
-namespace. That makes it idempotent by construction — a redelivery overwrites
-the same key rather than appending a duplicate.
+Each phase or test envelope is stored as one entry keyed by its `deliveryId`, in
+the sink's namespace. That makes it idempotent by construction — a redelivery
+overwrites the same key rather than appending a duplicate.
+
+Checkpoints are different: each carries the whole cumulative state, so a run
+keeps ONE entry, `checkpoint-<run uid>`, that every checkpoint overwrites. A
+checkpoint is also evictable. If a phase or test delivery would not fit, the
+sink deletes checkpoints (any run's) to make room, so a long soak's mid-flight
+evidence can never cause its final verdict to be refused.
 
 The limit is the one to plan for. etcd caps an object at about 1 MiB, and this
-sink refuses **permanently** once the ConfigMap would exceed ~900 KiB, with an
-error telling you to rotate or shard it. It fails loudly rather than writing an
-object the apiserver will reject or silently dropping a verdict to make room.
+sink refuses **permanently** once the ConfigMap would exceed ~900 KiB even after
+every checkpoint is evicted, with an error telling you to rotate or shard it. It
+fails loudly rather than writing an object the apiserver will reject or silently
+dropping a verdict to make room.
 The ConfigMap is not owned by any run, so it accumulates across runs until
 something rotates it. Point long-lived or high-volume profiles at separate
 sinks.

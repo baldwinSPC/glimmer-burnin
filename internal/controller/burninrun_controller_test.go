@@ -2039,13 +2039,17 @@ func TestRun_CheckpointDeliversMidRunEvidence(t *testing.T) {
 		t.Errorf("checkpoint envelope does not carry the in-flight evidence: %+v", checkpoints[0].Results)
 	}
 
-	// A second window produces a second, distinct delivery rather than
-	// overwriting the first.
+	// A second window is delivered too, but the ConfigMap sink keeps one
+	// checkpoint per run, so it replaces the first rather than adding to it.
 	h.logs[pod.Name] = "tflops=49.8\nmax_rel_error=0.001\n"
 	h.nowVal = h.nowVal.Add(90 * time.Second)
 	h.reconcile("run1")
-	if got := len(h.envelopesWithReason("burnin-results", contract.ReasonCheckpoint)); got != 2 {
-		t.Errorf("checkpoint deliveries after a second window = %d, want 2", got)
+	second := h.envelopesWithReason("burnin-results", contract.ReasonCheckpoint)
+	if len(second) != 1 {
+		t.Fatalf("checkpoint entries after a second window = %d, want 1 (overwritten in place)", len(second))
+	}
+	if second[0].CheckpointSequence <= checkpoints[0].CheckpointSequence {
+		t.Errorf("stored checkpoint sequence %d did not advance past %d", second[0].CheckpointSequence, checkpoints[0].CheckpointSequence)
 	}
 	if got := h.run("run1").Status.Results[0].Metrics["throughputTflops"]; got != "49.8" {
 		t.Errorf("checkpoint metrics = %q, want the latest sample; checkpoints overwrite in place", got)
