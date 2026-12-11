@@ -378,8 +378,11 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"memory-stress": {
+		// memory_covered_pct is NOT a measurand: it is the planned region
+		// as a share of MemTotal, read from /proc/meminfo before the tool
+		// runs — sizing evidence, true even when stressapptest never starts.
 		measurands: []string{"hardware_incidents", "miscompares", "sdc_count", "read_bandwidth_mbs",
-			"write_bandwidth_mbs", "memory_covered_pct"},
+			"write_bandwidth_mbs"},
 		exec: []execCase{
 			{
 				// Host-independent by construction: without /proc/meminfo the
