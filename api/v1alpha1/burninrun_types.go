@@ -761,6 +761,24 @@ const (
 	ReasonUnsoundThresholds = "UnsoundThresholds"
 )
 
+// Evidence condition.
+//
+// Like admission, a run without enough evidence settles Error rather than
+// taking a phase of its own, and the condition is what makes the cause
+// machine-readable. It is set only when the rule fires: a condition every
+// passing run carried would be one nobody reads.
+const (
+	// ConditionEvidenceSufficient False means no required test failed or
+	// errored, but on at least one target node fewer required tests settled
+	// Passed than spec.minimumEvidence asks for — typically because every
+	// required test skipped there. The message names the nodes.
+	ConditionEvidenceSufficient = "EvidenceSufficient"
+
+	// ReasonNoEvidence is the only reason ConditionEvidenceSufficient carries.
+	// Equal to pkg/verdict.ReasonNoEvidence, which the CLI reports.
+	ReasonNoEvidence = "NoEvidence"
+)
+
 // BurnInRunStatus tracks execution and the exported verdict.
 type BurnInRunStatus struct {
 	// +kubebuilder:default=Pending
