@@ -926,6 +926,83 @@ var registry = map[string]Metric{
 		// only on the specific SKUs that have no ECC subsystem, not on every
 		// single-device node. See that comment.
 	},
+	// --- Extended NVML telemetry the soak kinds read (thermal-soak, gpu-burn, power-swing).
+	// Each is n/a when every device's driver has nothing to report, and omitted when a read failed.
+	"peakMemTempC": {
+		Name: "peakMemTempC", Unit: UnitCelsius,
+		Description:  "peak memory (HBM or GDDR) temperature observed during the test, from NVML's memory-temperature field. n/a on parts and drivers that do not expose it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"minThermalMarginC": {
+		Name: "minThermalMarginC", Unit: UnitCelsius,
+		Description:  "the smallest distance, in degrees, between the GPU and its nearest slowdown threshold seen during the test (negative once past it). A part that spends the soak a few degrees from slowdown is one hot day from throttling even if it never throttled here. n/a on drivers before the margin query",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"peakFanSpeedPct": {
+		Name: "peakFanSpeedPct", Unit: UnitPercent,
+		Description:  "highest commanded fan speed, as a percentage of the product's maximum, across the part's fans during the test (can exceed 100); per-fan peaks are in per-device.json. A cooling-policy reading rather than a health one, so it explains a thermal verdict and does not decide one. n/a on a part with no fans",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"powerViolationS": {
+		Name: "powerViolationS", Unit: UnitSeconds,
+		Description:  "seconds the driver held the clock below its request because of the power limit during this test, from NVML's cumulative violation counter differenced over the window; it catches events shorter than a sample interval. Evidence: a full-load soak is expected to sit at its power cap, so the figure depends on the configured limit",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"thermalViolationS": {
+		Name: "thermalViolationS", Unit: UnitSeconds,
+		Description:  "seconds the driver held the clock below its request because of software thermal slowdown during this test, from NVML's cumulative counter differenced over the window; it catches events shorter than a sample interval. n/a on drivers without the counter",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"boardLimitViolationS": {
+		Name: "boardLimitViolationS", Unit: UnitSeconds,
+		Description:  "seconds the clock was held down by a board-level limit during this test, from NVML's cumulative counter differenced over the window. n/a on drivers without the counter",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"reliabilityViolationS": {
+		Name: "reliabilityViolationS", Unit: UnitSeconds,
+		Description:  "seconds the clock was held down for reliability (voltage and frequency limits) during this test, from NVML's cumulative counter differenced over the window. n/a on drivers without the counter",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"minPcieLinkGen": {
+		Name: "minPcieLinkGen", Unit: UnitNone,
+		Description:  "lowest PCIe link generation the device trained to while under load. Absolute and SKU-specific: compare it with maxPcieLinkGen, not with a fleet constant. n/a where the link is not PCIe",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"minPcieLinkWidth": {
+		Name: "minPcieLinkWidth", Unit: UnitNone,
+		Description:  "lowest PCIe link width (lanes) the device trained to while under load; a link that trained narrow reads low here. n/a where the link is not PCIe",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"maxPcieLinkGen": {
+		Name: "maxPcieLinkGen", Unit: UnitNone,
+		Description:  "highest PCIe link generation the device and its slot can train to, read back so minPcieLinkGen can be audited against it; a capability, not a health reading",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"maxPcieLinkWidth": {
+		Name: "maxPcieLinkWidth", Unit: UnitNone,
+		Description:  "widest PCIe link the device and its slot can train to, read back so minPcieLinkWidth can be audited against it; a capability, not a health reading",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
