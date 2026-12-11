@@ -20,7 +20,7 @@ import (
 
 // PreflightCheck names one check spec.preflight runs before the run holds
 // anything.
-// +kubebuilder:validation:Enum=NodeExists;NodeReady;HostnameLabel;NotHeld;DevicesAllocatable
+// +kubebuilder:validation:Enum=NodeExists;NodeReady;HostnameLabel;NotHeld;DevicesAllocatable;FabricPrerequisites;DeviceCount;ImagesResolve
 type PreflightCheck string
 
 const (
@@ -41,9 +41,59 @@ const (
 	// PreflightDevicesAllocatable: every extended resource (a device, named
 	// <domain>/<name>) a test's runner requests is allocatable on every target
 	// in at least the requested quantity. A pod asking for more devices than the
-	// node advertises is never scheduled.
+	// node advertises is never scheduled. The fabric resources of a Pair- or
+	// Group-scope test are PreflightFabricPrerequisites' business instead, so
+	// each missing resource is reported by exactly one check.
 	PreflightDevicesAllocatable PreflightCheck = "DevicesAllocatable"
+	// PreflightFabricPrerequisites: every NON-accelerator extended resource a
+	// Pair- or Group-scope test requests — an RDMA device, a NIC virtual
+	// function — is allocatable on every target. A fabric test has to land on
+	// every node of its pair or group, so one node missing its RDMA resource
+	// leaves the whole collective unschedulable. Locked-memory limits are a
+	// container-runtime setting the apiserver cannot see and are not checked.
+	PreflightFabricPrerequisites PreflightCheck = "FabricPrerequisites"
+	// PreflightDeviceCount: the number of accelerators each target can
+	// allocate equals the number its NodeFingerprint records. Fewer means a
+	// device fell off the bus or out of the device plugin since the node was
+	// fingerprinted, and a run would measure — and certify — a smaller machine
+	// than the one on record. A node with no fingerprint is not compared, and
+	// the condition says so.
+	PreflightDeviceCount PreflightCheck = "DeviceCount"
+	// PreflightImagesResolve: the runner image of every planned test resolves
+	// for every target's accelerator vendor, through the same ladder the pod
+	// builder uses (pkg/runnerimages.Resolve). A test with no image for a
+	// node's vendor otherwise fails only when its pod is built, after the node
+	// was cordoned. Resolution only: it does not ask a registry whether the
+	// image exists or carries the node's architecture.
+	PreflightImagesResolve PreflightCheck = "ImagesResolve"
 )
+
+// PreflightOccupancyCheck is the name the drain policy's occupancy check
+// reports under. It is not a PreflightCheck — spec.preflight.skip cannot name
+// it — because it runs whenever drain mode is Refuse, whether or not
+// spec.preflight is set.
+const PreflightOccupancyCheck = "NodeOccupied"
+
+// Every pre-flight check that ran is recorded as its OWN condition on the run,
+// of type PreflightConditionType(check) — PreflightNodeReady,
+// PreflightNodeOccupied, … — True when it passed on every target and False,
+// with every failing node in its message, when it did not. A check that did not
+// run has no condition. Admitted carries only the decision.
+const (
+	// PreflightConditionPrefix prefixes the check's name to form its
+	// condition type.
+	PreflightConditionPrefix = "Preflight"
+	// ReasonPreflightCheckPassed: the check passed on every target.
+	ReasonPreflightCheckPassed = "CheckPassed"
+	// ReasonPreflightCheckFailed: the check failed on at least one target.
+	ReasonPreflightCheckFailed = "CheckFailed"
+)
+
+// PreflightConditionType is the condition type a pre-flight check is recorded
+// under.
+func PreflightConditionType(check string) string {
+	return PreflightConditionPrefix + check
+}
 
 // AllPreflightChecks is every check spec.preflight runs unless skipped.
 var AllPreflightChecks = []PreflightCheck{
@@ -52,6 +102,9 @@ var AllPreflightChecks = []PreflightCheck{
 	PreflightHostnameLabel,
 	PreflightNotHeld,
 	PreflightDevicesAllocatable,
+	PreflightFabricPrerequisites,
+	PreflightDeviceCount,
+	PreflightImagesResolve,
 }
 
 // PreflightSpec turns on the checks a run makes against its targets before it
@@ -59,9 +112,10 @@ var AllPreflightChecks = []PreflightCheck{
 // AllPreflightChecks; Skip removes named ones.
 //
 // A failing check REFUSES the run exactly as admission does: terminal Error,
-// Admitted=False with reason PreflightFailed, a synthetic admission result
-// naming every failing (node, check), and nothing held — no finalizer, no
-// cordon, no pod. A refusal costs the fleet nothing to undo.
+// Admitted=False with reason PreflightFailed, a False Preflight<Check>
+// condition per failing check, a synthetic admission result naming every
+// failing (node, check), and nothing held — no finalizer, no cordon, no pod. A
+// refusal costs the fleet nothing to undo.
 //
 // The occupancy check is not listed here because it belongs to the drain
 // policy: spec.target.drain.mode Refuse runs it whether or not preflight is set.
@@ -88,7 +142,8 @@ func (p *PreflightSpec) Enabled(c PreflightCheck) bool {
 const (
 	// ReasonPreflightFailed: refused, because at least one pre-flight check
 	// (spec.preflight, or the occupancy check of drain mode Refuse) failed on a
-	// target. The message names every failing node and check.
+	// target. The message names the failing checks; each one's
+	// Preflight<Check> condition names the failing nodes.
 	ReasonPreflightFailed = "PreflightFailed"
 )
 

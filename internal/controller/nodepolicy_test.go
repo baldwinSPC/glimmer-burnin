@@ -97,9 +97,112 @@ func TestUnallocatableDevices(t *testing.T) {
 		test("fits", corev1.ResourceList{"example.com/accelerator": resource.MustParse("4"), "cpu": resource.MustParse("64")}),
 		test("too-many", corev1.ResourceList{"example.com/accelerator": resource.MustParse("8")}),
 		test("absent", corev1.ResourceList{"other.example/nic": resource.MustParse("1")}),
-	}, node)
+	}, node, nil)
 	if len(got) != 2 || !strings.Contains(got[0], "absent") || !strings.Contains(got[1], "too-many") {
 		t.Errorf("unallocatableDevices = %q, want the absent and the oversized device only (cpu is not a device)", got)
+	}
+}
+
+// TestFabricResourcesAreCheckedByExactlyOneCheck: the NIC/RDMA resources of a
+// Pair or Group test belong to FabricPrerequisites, and everything else —
+// every accelerator, and every resource of a Node-scope test — to
+// DevicesAllocatable. No missing resource is reported twice or not at all.
+func TestFabricResourcesAreCheckedByExactlyOneCheck(t *testing.T) {
+	node := &corev1.Node{Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+		"nvidia.com/gpu": resource.MustParse("1"),
+	}}}
+	test := func(name string, scope burninv1alpha1.TestScope) plannedTest {
+		var pt plannedTest
+		pt.Name = name
+		pt.Spec.Scope = scope
+		pt.Spec.Resources.Limits = corev1.ResourceList{
+			"nvidia.com/gpu":            resource.MustParse("2"),
+			"rdma/rdma_shared_device_a": resource.MustParse("1"),
+		}
+		return pt
+	}
+	tests := []plannedTest{
+		test("node", burninv1alpha1.ScopeNode),
+		test("pair", burninv1alpha1.ScopePair),
+		test("group", burninv1alpha1.ScopeGroup),
+	}
+	devices := unallocatableDevices(tests, node, isFabricResourceOf)
+	fabric := unallocatableDevices(tests, node, func(t *plannedTest, r corev1.ResourceName) bool { return !isFabricResourceOf(t, r) })
+
+	for _, want := range []string{"test group requests 2 nvidia.com/gpu", "test node requests 1 rdma/", "test node requests 2 nvidia.com/gpu", "test pair requests 2 nvidia.com/gpu"} {
+		if !containsLine(devices, want) {
+			t.Errorf("DevicesAllocatable = %q, missing %q", devices, want)
+		}
+	}
+	if len(devices) != 4 {
+		t.Errorf("DevicesAllocatable = %q, want exactly the three accelerators and the Node test's RDMA resource", devices)
+	}
+	if len(fabric) != 2 || !containsLine(fabric, "test group requests 1 rdma/") || !containsLine(fabric, "test pair requests 1 rdma/") {
+		t.Errorf("FabricPrerequisites = %q, want the RDMA resource of the Pair and the Group test only", fabric)
+	}
+}
+
+func containsLine(lines []string, sub string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestUnresolvableImages: a test whose runner image cannot resolve for the
+// node's vendor is named; an explicit image, or an unknown vendor with a
+// default, is not.
+func TestUnresolvableImages(t *testing.T) {
+	var pinned, byVendor plannedTest
+	pinned.Name = "pinned"
+	pinned.Spec.Kind = burninv1alpha1.KindCustom
+	pinned.Spec.Runner = &burninv1alpha1.RunnerSpec{Image: "registry.invalid/x:v1"}
+	byVendor.Name = "by-vendor"
+	byVendor.Spec.Kind = burninv1alpha1.KindCustom
+	byVendor.Spec.Runner = &burninv1alpha1.RunnerSpec{ImagesByVendor: []burninv1alpha1.VendorImage{{Vendor: "nvidia", Image: "registry.invalid/n:v1"}}}
+	tests := []plannedTest{pinned, byVendor}
+
+	if got := unresolvableImages(tests, "nvidia"); len(got) != 0 {
+		t.Errorf("nvidia node: %q, want every image to resolve", got)
+	}
+	got := unresolvableImages(tests, "amd")
+	if len(got) != 1 || !strings.HasPrefix(got[0], "test by-vendor: ") {
+		t.Errorf("amd node: %q, want only by-vendor named", got)
+	}
+}
+
+// TestPreflightConditionsAreOnePerCheck: every check that ran becomes its own
+// condition, True or False, and a check that did not run has none.
+func TestPreflightConditionsAreOnePerCheck(t *testing.T) {
+	r := &BurnInRunReconciler{}
+	run := &burninv1alpha1.BurnInRun{}
+	o := &preflightOutcome{
+		ran:      []string{"NodeReady", "DeviceCount", "NodeOccupied"},
+		failures: map[string][]string{"NodeReady": {"a: NodeReady: not ready"}},
+		notes:    map[string][]string{"DeviceCount": {"b (no NodeFingerprint)"}},
+	}
+	r.applyPreflightConditions(run, o, 2)
+
+	want := map[string]metav1.ConditionStatus{
+		"PreflightNodeReady":    metav1.ConditionFalse,
+		"PreflightDeviceCount":  metav1.ConditionTrue,
+		"PreflightNodeOccupied": metav1.ConditionTrue,
+	}
+	if len(run.Status.Conditions) != len(want) {
+		t.Fatalf("conditions = %+v, want exactly %d", run.Status.Conditions, len(want))
+	}
+	for _, c := range run.Status.Conditions {
+		if want[c.Type] != c.Status {
+			t.Errorf("%s = %s, want %s", c.Type, c.Status, want[c.Type])
+		}
+	}
+	if c := run.Status.Conditions[1]; !strings.Contains(c.Message, "not compared on b") {
+		t.Errorf("DeviceCount passed without saying what it could not compare: %q", c.Message)
+	}
+	if m := preflightAdmittedMessage(o); !strings.Contains(m, "NodeReady failed") || !strings.Contains(m, "PreflightNodeReady") {
+		t.Errorf("Admitted message %q does not point at the failing check's condition", m)
 	}
 }
 
@@ -187,14 +290,14 @@ func TestNoPreflightMeansNoRefusal(t *testing.T) {
 	run := &burninv1alpha1.BurnInRun{}
 	run.Spec.Target.Drain = &burninv1alpha1.DrainSpec{Mode: burninv1alpha1.DrainNone}
 	h := newHarness(t)
-	failures, ran, err := h.r.preflight(context.Background(), run, &plan{Targets: []string{"no-such-node"}})
-	if err != nil || failures != nil || ran != nil {
-		t.Errorf("preflight with no spec = %v, %v, %v; want nothing run", failures, ran, err)
+	o, err := h.r.preflight(context.Background(), run, &plan{Targets: []string{"no-such-node"}})
+	if err != nil || o.failed() || len(o.ran) != 0 {
+		t.Errorf("preflight with no spec = %+v, %v; want nothing run", o, err)
 	}
 	run.Spec.Preflight = &burninv1alpha1.PreflightSpec{}
-	failures, _, err = h.r.preflight(context.Background(), run, &plan{Targets: []string{"no-such-node"}})
-	if err != nil || len(failures) != 1 || !strings.Contains(failures[0], "NodeExists") {
-		t.Errorf("preflight = %v, %v; want one NodeExists failure", failures, err)
+	o, err = h.r.preflight(context.Background(), run, &plan{Targets: []string{"no-such-node"}})
+	if err != nil || len(o.lines()) != 1 || !strings.Contains(o.lines()[0], "NodeExists") {
+		t.Errorf("preflight = %+v, %v; want one NodeExists failure", o, err)
 	}
 }
 

@@ -69,13 +69,16 @@ func TestAPreflightRefusalLeavesNothingCordoned(t *testing.T) {
 	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != burninv1alpha1.ReasonPreflightFailed {
 		t.Fatalf("Admitted condition = %+v, want False/%s", c, burninv1alpha1.ReasonPreflightFailed)
 	}
-	for _, want := range []string{notReady + ": NodeReady", missing + ": NodeExists"} {
-		if !strings.Contains(c.Message, want) {
-			t.Errorf("admission message does not name %q: %s", want, c.Message)
+	for check, want := range map[burninv1alpha1.PreflightCheck]string{
+		burninv1alpha1.PreflightNodeReady:  notReady + ": NodeReady",
+		burninv1alpha1.PreflightNodeExists: missing + ": NodeExists",
+	} {
+		pc := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.PreflightConditionType(string(check)))
+		if pc == nil || pc.Status != metav1.ConditionFalse || !strings.Contains(pc.Message, want) {
+			t.Errorf("%s condition = %+v, want False naming %q", check, pc, want)
+		} else if strings.Contains(pc.Message, ready+":") {
+			t.Errorf("%s condition names the healthy node %s: %s", check, ready, pc.Message)
 		}
-	}
-	if strings.Contains(c.Message, ready+":") {
-		t.Errorf("admission message names the healthy node %s: %s", ready, c.Message)
 	}
 	for _, f := range run.Finalizers {
 		if f == burninv1alpha1.FinalizerCordonCleanup {
@@ -110,9 +113,11 @@ func TestAPreflightThatPassesRunsTheBurnIn(t *testing.T) {
 	if run.Status.Phase != burninv1alpha1.RunPassed {
 		t.Fatalf("phase = %q, want Passed: %s", run.Status.Phase, summarise(run))
 	}
-	c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted)
-	if c == nil || !strings.Contains(c.Message, "pre-flight passed") {
-		t.Errorf("Admitted condition does not record the pre-flight: %+v", c)
+	for _, check := range append(burninv1alpha1.AllPreflightChecks, burninv1alpha1.PreflightOccupancyCheck) {
+		pc := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.PreflightConditionType(string(check)))
+		if pc == nil || pc.Status != metav1.ConditionTrue || pc.Reason != burninv1alpha1.ReasonPreflightCheckPassed {
+			t.Errorf("%s condition = %+v, want True/%s", check, pc, burninv1alpha1.ReasonPreflightCheckPassed)
+		}
 	}
 	assertFullyReleased(t, run, node)
 }
@@ -435,8 +440,12 @@ func TestByDefaultAnOccupiedNodeIsRefused(t *testing.T) {
 		t.Fatalf("phase = %q, want Error: %s", run.Status.Phase, summarise(run))
 	}
 	c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted)
-	if c == nil || c.Reason != burninv1alpha1.ReasonPreflightFailed || !strings.Contains(c.Message, node+": NodeOccupied") {
-		t.Fatalf("Admitted condition = %+v, want PreflightFailed naming %s: NodeOccupied", c, node)
+	if c == nil || c.Reason != burninv1alpha1.ReasonPreflightFailed {
+		t.Fatalf("Admitted condition = %+v, want PreflightFailed", c)
+	}
+	pc := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.PreflightConditionType(burninv1alpha1.PreflightOccupancyCheck))
+	if pc == nil || pc.Status != metav1.ConditionFalse || !strings.Contains(pc.Message, node+": NodeOccupied") {
+		t.Fatalf("PreflightNodeOccupied condition = %+v, want False naming %s: NodeOccupied", pc, node)
 	}
 	if pods := d.pods("run"); len(pods) != 0 {
 		t.Errorf("a runner pod was created beside the tenant")

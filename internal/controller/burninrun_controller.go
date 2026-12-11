@@ -368,19 +368,16 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	}
 	// PRE-FLIGHT, for admission's reason: the run still holds nothing. See
 	// preflight.go.
-	failures, ran, err := r.preflight(ctx, run, p)
+	// Each check that ran is its own Preflight<Check> condition, passed or
+	// failed; Admitted carries only the decision.
+	outcome, err := r.preflight(ctx, run, p)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if len(failures) > 0 {
-		message := preflightRefusal(failures)
-		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonPreflightFailed, message)
-		return r.refuse(ctx, run, p.Sinks, message)
-	}
-	if len(ran) > 0 {
-		if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted); c != nil {
-			r.setAdmitted(run, c.Status, c.Reason, c.Message+"; pre-flight passed ("+strings.Join(ran, ", ")+")")
-		}
+	r.applyPreflightConditions(run, outcome, len(p.Targets))
+	if outcome.failed() {
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonPreflightFailed, preflightAdmittedMessage(outcome))
+		return r.refuse(ctx, run, p.Sinks, preflightRefusal(outcome))
 	}
 	if err := r.checkRackFit(ctx, run, p); err != nil {
 		if !isConfigError(err) {

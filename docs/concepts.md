@@ -306,10 +306,19 @@ Still before anything is held, the run checks its targets. Two parts:
 - **`spec.preflight`** (opt-in; `preflight: {}` runs every check, `skip: [...]`
   drops named ones): `NodeExists`, `NodeReady`, `HostnameLabel` (the
   `kubernetes.io/hostname` label runner pods select on equals the node name),
-  `NotHeld` (no failure hold from an earlier run, below), and
+  `NotHeld` (no failure hold from an earlier run, below),
   `DevicesAllocatable` (every extended resource a test requests is allocatable
-  in that quantity). A typo'd node name used to cost the scheduling grace
-  period and end as `Error`; it is now refused at once.
+  in that quantity), `FabricPrerequisites` (the non-accelerator resources of a
+  Pair or Group test — RDMA devices, NIC functions — are allocatable on every
+  target; each missing resource is reported by exactly one of these two),
+  `DeviceCount` (the accelerators a node can allocate number what its
+  NodeFingerprint records; a node with no fingerprint is not compared, and the
+  condition says which) and `ImagesResolve` (every test's runner image resolves
+  for each node's fingerprinted vendor, by the same ladder the pod builder
+  uses). A typo'd node name used to cost the scheduling grace period and end as
+  `Error`; it is now refused at once. Not checked: locked-memory limits (a
+  container-runtime setting the apiserver cannot see) and whether an image
+  exists in its registry or carries the node's architecture.
 - **Occupancy**, from `spec.target.drain`, which **defaults to `Refuse`**: a
   target with an *occupant* on it refuses the run. An occupant is, by default, a
   pod holding a device — any container requesting or limiting an extended
@@ -317,9 +326,12 @@ Still before anything is held, the run checks its targets. Two parts:
   that (`{}` selects every pod). Mirror pods, terminated pods and burn-in runner
   pods never count; DaemonSet pods do not unless `ignoreDaemonSets: false`.
 
-A failure settles the run `Error` with `Admitted=False`, reason
-`PreflightFailed`, and an `admission` result naming every failing node and
-check. Nothing was cordoned, so there is nothing to undo.
+Every check that ran is recorded as its own condition, `Preflight<Check>`
+(`PreflightNodeReady`, `PreflightNodeOccupied`, …): `True`/`CheckPassed`, or
+`False`/`CheckFailed` naming every failing node. A failure settles the run
+`Error` with `Admitted=False`, reason `PreflightFailed` (its message names the
+failing checks), and an `admission` result naming every failing node and check.
+Nothing was cordoned, so there is nothing to undo.
 
 **Draining instead of refusing.** `drain.mode: Evict` evicts occupants through
 the **Eviction API**, after the node is cordoned and before the runner pod is
