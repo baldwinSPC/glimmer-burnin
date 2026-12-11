@@ -207,7 +207,7 @@ type BurnInTestSpec struct {
 }
 
 // PairPattern is which pairs a PairSchedule produces from the run's targets.
-// +kubebuilder:validation:Enum=AllPairs;Ring;Bipartite
+// +kubebuilder:validation:Enum=AllPairs;Ring;Bipartite;RailByRail
 type PairPattern string
 
 const (
@@ -222,6 +222,18 @@ const (
 	// matching Right, and never two nodes on the same side: |L|*|R| pairs in
 	// max(|L|,|R|) waves. The Left node is the server.
 	PairBipartite PairPattern = "Bipartite"
+	// PairRailByRail measures rail k of every target against rail k of every
+	// other target, for each rail in Rails: AllPairs once PER RAIL, rails one
+	// after another, so a node is never under two rails' tests at once. The
+	// rail reaches the runner as BURNIN_VARIANT_RAIL (an opaque label, echoed
+	// as the variant axis "rail"), and each rail gets its own fold.
+	//
+	// The runner must SELECT the device for that rail. No shipped default
+	// image reads BURNIN_VARIANT_RAIL — they pick the port carrying the route
+	// to the peer — so a RailByRail test that would fall back to a default
+	// image is refused at run start: it would measure the same port N times
+	// and report it under N rail labels.
+	PairRailByRail PairPattern = "RailByRail"
 )
 
 // PairSchedule expands one Pair test into a set of pair units.
@@ -238,6 +250,16 @@ type PairSchedule struct {
 	Left map[string]string `json:"left,omitempty"`
 	// +optional
 	Right map[string]string `json:"right,omitempty"`
+
+	// Rails names the rails of a RailByRail schedule, in the order they run.
+	// Required for RailByRail and refused for every other pattern. Each is an
+	// opaque label the runner maps to a device, and appears in result names
+	// and ConfigMap keys, so it is a lowercase DNS label.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:items:MaxLength=20
+	Rails []string `json:"rails,omitempty"`
 }
 
 // SoakSpec turns ONE long execution into a SEQUENCE of shorter ones.

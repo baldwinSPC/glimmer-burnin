@@ -14,7 +14,7 @@ spec:
   kind: ib-write-bw
   scope: Pair
   pairSchedule:
-    pattern: AllPairs        # or Ring, or Bipartite (below)
+    pattern: AllPairs        # or Ring, Bipartite, RailByRail (below)
   thresholds:
     - metric: bandwidthGbps
       comparison: GreaterThanOrEqual
@@ -33,6 +33,7 @@ other number.
 | `AllPairs` | every unordered pair: N(N-1)/2 | N-1 (N even) or N (N odd) | the earlier target in target order |
 | `Ring` | target *i* with target *i+1*, and the last with the first: N (one pair when N=2) | 2 (N even) or 3 (N odd) | target *i* |
 | `Bipartite` | every `left` node with every `right` node: \|L\|x\|R\| | max(\|L\|, \|R\|) | the `left` node |
+| `RailByRail` | AllPairs once per rail in `rails`: R x N(N-1)/2 | R x the AllPairs count, one rail after another | as AllPairs |
 
 `Bipartite` picks its two sides from the run's resolved targets by node label:
 
@@ -48,6 +49,26 @@ refused. A target that matches neither is not paired by this test, though
 other tests in the profile still run on it. The labels are read ONCE, at run
 start, and each pair's endpoints are pinned in the plan, so relabelling a node
 mid-run changes nothing in flight.
+
+`RailByRail` measures rail *k* of every node against rail *k* of every other
+node:
+
+```yaml
+  pairSchedule:
+    pattern: RailByRail
+    rails: [rail0, rail1, rail2, rail3]   # lowercase DNS labels, at most 16
+```
+
+Each pair is named `<test>-<rail>-pair-<k>`. It carries the variant axis
+`rail`, which reaches the runner as `BURNIN_VARIANT_RAIL` and is echoed on the
+result. The rails run one after another, never side by side, so a node is never
+under two rails' link tests at once. **The runner must select the device for the
+rail it is given.** No shipped default image does this: each one picks the port
+that carries the route to its peer. A `RailByRail` test with no
+`spec.runner.image` is therefore refused at run start. Without that refusal,
+every rail would measure the same port and report it under a different rail
+label. Each rail is folded on its own (below), because a node that is bad on one
+rail is not bad on the others.
 
 `burnin plan -f suite.yaml --nodes a,b,c,d` prints the pairs and waves a
 cluster would run over those nodes, computed by the same function the operator
@@ -130,14 +151,45 @@ The fold is recomputed from the recorded results whenever a pair settles.
 a cancel are recorded as `Error`/`Cancelled` and, being unmeasured, never feed
 the fold.
 
-## What is not here yet
+## Comparing links: worst link, spread, and the matrix artifact
 
-- The delivery envelope does not carry `pairMatrix`. A consumer can recompute
-  the fold from the per-pair results, which name both nodes, and
-  `pkg/plan.FoldPairMatrix` is the function to do it with.
-- A `RailByRail` pattern, which pairs rail *k* of every node with rail *k* of
-  every other node, needs a notion of rails per node that the target list does
-  not have.
-- Suspicion is evidence about a link's verdict, never a node verdict. A suspect
-  node has not failed any test of its own, and turning suspicion into a cordon
-  or a fail is a decision for the consumer.
+The matrix also compares links on one number. That number is the test's
+**first threshold with an ordering comparison**: `GreaterThanOrEqual` (higher
+is better) or `LessThanOrEqual` (lower is better). An `Equal` gate has no
+direction, so a test without an ordering gate reports no worst link. The matrix
+does not guess which way is better; a guess would name the best link as the
+worst on every latency test.
+
+`status.pairMatrix[]` gains the following fields:
+
+- `metric`: the gated metric being compared.
+- `links[]`: every settled pair, with its phase and its value. A pair that did
+  not report the metric has no value. A value that is not a number is never
+  read as zero.
+- `worstLink`, `worstValue` and `bestValue`.
+- `spreadPercent`: (best − worst) / |best| × 100.
+
+When every pair of a matrix (or of a rail) has settled, the full node-by-node
+table is written as an **artifact**. It goes in the run's artifact ConfigMap
+under `<test>.matrix.pair-matrix[-<rail>].json`, and the ref is recorded as
+`pairMatrix[].artifact`. The table has `values[i][j]` and `phases[i][j]` for
+every pair of nodes, and null or "" where the schedule did not pair them. The
+document also carries the suspects and the summary. Like any artifact, it is
+evidence about verdicts and never part of one. A failure to store it is recorded
+as a dropped ref and changes no phase.
+
+## Where it appears
+
+- **The delivery envelope** carries `pairMatrix` as an optional, additive field
+  with the same shape (see [sinks.md](sinks.md)). It is absent when the run had
+  no matrix, which never means the run had no suspects. The `burnin` CLI never
+  sends it, because a single machine is not a matrix.
+- **`burnin report -o markdown`** renders each matrix as a node-by-node table.
+  Each cell shows the value and the phase word, or `·` where the two nodes were
+  not paired. The table follows the suspects, which are stated in words first
+  together with the rule. The HTML report does not render the table yet. Every
+  pair still appears there under Links.
+
+Suspicion is evidence about link verdicts, never a node verdict. A suspect node
+has not failed any test of its own, and turning suspicion into a cordon or a
+fail is a decision for the consumer.

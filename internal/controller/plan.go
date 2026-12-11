@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -215,6 +218,7 @@ func buildPlanWithLabels(
 			PairNodes: append([]string(nil), t.PairNodes...),
 			Matrix:    t.Matrix,
 			Wave:      t.Wave,
+			Rail:      t.Rail,
 		})
 	}
 	return p, nil
@@ -259,43 +263,110 @@ func (r *BurnInRunReconciler) pairScheduleLabels(
 // the results so far. Pure and idempotent: it is a function of what is already
 // recorded, so recomputing it after any settle — or after a restart — gives the
 // same answer, and it never feeds back into a verdict.
+//
+// One summary per matrix, or per (matrix, rail) for RailByRail: a node bad on
+// one rail is not bad on the others, and folding the rails together would
+// spread one rail's fault across every rail's verdict.
+//
+// An artifact ref already recorded for a summary is CARRIED OVER, never
+// recomputed: the payload is in the ConfigMap, and losing the ref would make it
+// unreachable (and would write it again on the next settle).
 func pairMatrixSummaries(run *burninv1alpha1.BurnInRun, p *plan) []burninv1alpha1.PairMatrixSummary {
+	type key struct{ test, rail string }
 	var out []burninv1alpha1.PairMatrixSummary
-	index := map[string]int{}
-	outcomes := map[string][]burninplan.PairOutcome{}
-	waves := map[string]int{}
+	index := map[key]int{}
+	outcomes := map[key][]burninplan.PairOutcome{}
+	minWave, maxWave := map[key]int{}, map[key]int{}
+	direction := map[key]bool{}
 	for _, t := range p.Tests {
 		if t.Matrix == "" {
 			continue
 		}
-		i, ok := index[t.Matrix]
+		k := key{t.Matrix, t.Rail}
+		i, ok := index[k]
 		if !ok {
 			i = len(out)
-			index[t.Matrix] = i
-			s := burninv1alpha1.PairMatrixSummary{Test: t.Matrix}
+			index[k] = i
+			s := burninv1alpha1.PairMatrixSummary{Test: t.Matrix, Rail: t.Rail}
 			if t.Spec.PairSchedule != nil {
 				s.Pattern = t.Spec.PairSchedule.Pattern
 			}
+			if m, higher, ok := burninplan.MatrixMetric(t.Spec); ok {
+				s.Metric, direction[k] = m, higher
+			}
 			out = append(out, s)
+			minWave[k] = t.Wave
 		}
 		out[i].Pairs++
-		if t.Wave > waves[t.Matrix] {
-			waves[t.Matrix] = t.Wave
+		if t.Wave > maxWave[k] {
+			maxWave[k] = t.Wave
+		}
+		if t.Wave < minWave[k] {
+			minWave[k] = t.Wave
 		}
 		res := resultFor(run, t.Name, "")
 		if res == nil || !res.Phase.IsTerminal() {
 			continue
 		}
 		out[i].Settled++
-		outcomes[t.Matrix] = append(outcomes[t.Matrix], burninplan.PairOutcome{
-			Server: t.PairNodes[0], Client: t.PairNodes[1], Phase: res.Phase,
-		})
+		o := burninplan.PairOutcome{Server: t.PairNodes[0], Client: t.PairNodes[1], Phase: res.Phase}
+		if out[i].Metric != "" {
+			o.Value = res.Metrics[out[i].Metric]
+		}
+		outcomes[k] = append(outcomes[k], o)
+	}
+	prior := map[key]*burninv1alpha1.ArtifactRef{}
+	for _, s := range run.Status.PairMatrix {
+		if s.Artifact != nil {
+			prior[key{s.Test, s.Rail}] = s.Artifact
+		}
 	}
 	for i := range out {
-		out[i].Waves = int32(waves[out[i].Test])
-		out[i].Nodes, out[i].SuspectNodes, out[i].SuspectLinks = burninplan.FoldPairMatrix(outcomes[out[i].Test])
+		k := key{out[i].Test, out[i].Rail}
+		out[i].Waves = int32(maxWave[k] - minWave[k] + 1)
+		out[i].Nodes, out[i].SuspectNodes, out[i].SuspectLinks = burninplan.FoldPairMatrix(outcomes[k])
+		for _, o := range outcomes[k] {
+			out[i].Links = append(out[i].Links, burninv1alpha1.PairMatrixLink{
+				Server: o.Server, Client: o.Client, Phase: o.Phase, Value: o.Value,
+			})
+		}
+		if out[i].Metric != "" {
+			if w, wv, bv, spread, ok := burninplan.WorstLink(out[i].Links, direction[k]); ok {
+				out[i].WorstLink = w.Server + "<->" + w.Client
+				out[i].WorstValue = burninplan.FormatValue(wv)
+				out[i].BestValue = burninplan.FormatValue(bv)
+				out[i].SpreadPercent = burninplan.FormatValue(spread)
+			}
+		}
+		out[i].Artifact = prior[k]
 	}
 	return out
+}
+
+// storePairMatrixArtifacts writes the node-by-node matrix of every summary
+// whose pairs have ALL settled and which has no artifact yet, and records the
+// ref on the summary. Like every artifact, a failure to store it is recorded
+// as a dropped ref and never changes a phase.
+func (r *BurnInRunReconciler) storePairMatrixArtifacts(ctx context.Context, run *burninv1alpha1.BurnInRun) {
+	for i := range run.Status.PairMatrix {
+		s := &run.Status.PairMatrix[i]
+		if s.Artifact != nil || s.Settled < s.Pairs || s.Pairs == 0 {
+			continue
+		}
+		payload, err := burninplan.MatrixArtifact(*s)
+		name := burninplan.MatrixArtifactName(s.Rail)
+		a := runner.Artifact{Name: name, MediaType: "application/json"}
+		if err != nil {
+			a.Dropped = fmt.Sprintf("could not render the matrix: %v", err)
+		} else {
+			sum := sha256.Sum256([]byte(payload))
+			a.Payload, a.SizeBytes, a.Digest = payload, len(payload), "sha256:"+hex.EncodeToString(sum[:])
+		}
+		refs := r.storeArtifacts(ctx, run, s.Test, "matrix", []runner.Artifact{a})
+		if len(refs) == 1 {
+			s.Artifact = &refs[0]
+		}
+	}
 }
 
 // validateTopology enforces what a multi-node test needs from the run.
@@ -428,6 +499,20 @@ func validatePairTopology(t plannedTest, targets []string, nodeCap int) error {
 				t.Name, t.Matrix, t.PairNodes)
 		}
 		targets = t.PairNodes
+		// THE RAIL IS A PROPERTY OF THE IMAGE, the same argument as
+		// groupCapableKinds. Every shipped fabric runner picks the port that
+		// carries the route to its peer and never reads BURNIN_VARIANT_RAIL,
+		// so a RailByRail test on a default image would measure ONE port N
+		// times and report it under N rail labels — a confident wrong answer
+		// per rail. An explicit image is the author saying theirs reads it.
+		if t.Rail != "" && (t.Spec.Runner == nil || t.Spec.Runner.Image == "") {
+			return fmt.Errorf(
+				"test %q is a RailByRail pair schedule and names no spec.runner.image, so it would fall back to "+
+					"the default image for kind %q — which selects its device from the route to the peer and "+
+					"never reads %s. Every rail would measure the same port and be reported under a different "+
+					"rail label. Set spec.runner.image to a runner that selects the device for the rail it is given",
+				t.Matrix, t.Spec.Kind, burninplan.VariantEnvName(burninplan.RailAxis))
+		}
 	} else if t.Spec.PairSchedule != nil {
 		// Unreachable through buildPlan, which expands every schedule first;
 		// kept so a caller that skipped expansion is refused, not run as one pair.

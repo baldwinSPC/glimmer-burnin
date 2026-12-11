@@ -60,7 +60,11 @@ func printPairSchedules(w io.Writer, p localrun.Plan, nodes []string) {
 			var line []string
 			for _, pr := range pairs {
 				if pr.Wave == wave {
-					line = append(line, pr.Server+"<->"+pr.Client)
+					l := pr.Server + "<->" + pr.Client
+					if pr.Rail != "" {
+						l = pr.Rail + ":" + l
+					}
+					line = append(line, l)
 				}
 			}
 			_, _ = fmt.Fprintf(w, "  wave %d: %s\n", wave, strings.Join(line, "  "))

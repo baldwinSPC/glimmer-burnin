@@ -826,18 +826,19 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 
 // persistPass writes whatever the pass produced and schedules the next wake-up.
 func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, pass passResult) (ctrl.Result, error) {
-	if pass.dirty || pass.harvested || pass.checkpointed {
+	if pass.dirty || pass.harvested || pass.checkpointed || len(pass.kill) > 0 {
 		if err := r.Status().Update(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
-		// The record is durable, so a pod this pass condemned may now go
-		// (#247). A pass can harvest one unit while another is still in
-		// flight — two pairs of one matrix wave — and without this a lingering
-		// server condemned by the first stayed live, holding its node's slot
-		// against the second until its own activeDeadlineSeconds.
-		if err := r.killPods(ctx, pass.kill); err != nil {
-			return ctrl.Result{}, err
-		}
+	}
+	// Issue #616 (fixed in full, with afterDurableWrite, by the pod-lifecycle
+	// change; this is the same call in this arm so a pair-matrix wave is not
+	// stalled meanwhile): this arm is taken whenever ANY execution is still
+	// running or pending, and it used to write status and drop the kill list,
+	// so a lingering pair server condemned beside a pending sibling pair stayed
+	// alive and held its node's slot until its own deadline.
+	if err := r.killPods(ctx, pass.kill); err != nil {
+		return ctrl.Result{}, err
 	}
 	if pass.checkpointed {
 		// Delivered after the status write, unlike a phase change: a checkpoint

@@ -388,6 +388,10 @@ type TestAttempt struct {
 type PairMatrixSummary struct {
 	// Test is the PairSchedule test's name (the prefix of its pairs' names).
 	Test string `json:"test"`
+	// Rail is the rail this summary covers, for a RailByRail schedule; each
+	// rail is folded on its own, because a node bad on one rail is not bad on
+	// the others.
+	Rail string `json:"rail,omitempty"`
 	// Pattern is the schedule that produced the pairs.
 	Pattern PairPattern `json:"pattern,omitempty"`
 	// Pairs is how many pairs the schedule planned; Waves how many node-disjoint
@@ -404,6 +408,35 @@ type PairMatrixSummary struct {
 	SuspectLinks []string `json:"suspectLinks,omitempty"`
 	// Nodes is the per-node evidence the fold was computed from.
 	Nodes []PairMatrixNode `json:"nodes,omitempty"`
+
+	// Metric is the measurement the matrix compares links on: the test's
+	// first threshold with an ordering comparison (>= or <=), whose direction
+	// decides which link is worst. Empty when the test has no such gate, and
+	// then the fields below are empty too — the matrix will not guess which
+	// way is better.
+	Metric string `json:"metric,omitempty"`
+	// Links are the settled pairs and the metric each reported.
+	Links []PairMatrixLink `json:"links,omitempty"`
+	// WorstLink and WorstValue are the measured link furthest in the wrong
+	// direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+	// percentage. Strings, as every measured value in this API is.
+	WorstLink     string `json:"worstLink,omitempty"`
+	WorstValue    string `json:"worstValue,omitempty"`
+	BestValue     string `json:"bestValue,omitempty"`
+	SpreadPercent string `json:"spreadPercent,omitempty"`
+	// Artifact is the full node-by-node matrix, written to the run's artifact
+	// ConfigMap once every pair has settled.
+	// +optional
+	Artifact *ArtifactRef `json:"artifact,omitempty"`
+}
+
+// PairMatrixLink is one settled pair of a matrix.
+type PairMatrixLink struct {
+	Server string   `json:"server"`
+	Client string   `json:"client"`
+	Phase  RunPhase `json:"phase"`
+	// Value is the pair's Metric, absent when the pair did not report it.
+	Value string `json:"value,omitempty"`
 }
 
 // PairMatrixNode is one node's links within a pair matrix. Partners whose pair

@@ -448,6 +448,91 @@ spec:
                     is a suspect; a node that fails with exactly one partner is not condemned on
                     that alone. The full rule is in docs/pair-matrix.md.
                   properties:
+                    artifact:
+                      description: |-
+                        Artifact is the full node-by-node matrix, written to the run's artifact
+                        ConfigMap once every pair has settled.
+                      properties:
+                        configMap:
+                          description: |-
+                            ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                            entry within it. Both empty when Dropped is set.
+                          type: string
+                        digest:
+                          description: |-
+                            Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                            fetches it separately can verify it got what this verdict was about.
+                          type: string
+                        dropped:
+                          description: |-
+                            Dropped says why the evidence was not kept, and is empty when it was.
+                            An artifact is evidence ABOUT a verdict and never part of one, so a
+                            failure to store one is recorded here and changes no phase.
+                          type: string
+                        key:
+                          type: string
+                        mediaType:
+                          description: MediaType is what the payload IS, so a renderer
+                            need not sniff it.
+                          type: string
+                        name:
+                          description: Name is what the runner called it, e.g. "dcgmi.json",
+                            after sanitising.
+                          type: string
+                        sizeBytes:
+                          description: |-
+                            SizeBytes is the payload's TRUE size — including for a ref that was
+                            dropped for exceeding a cap, which is the case where it matters most,
+                            because "how much evidence did we lose" is the next question asked.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    bestValue:
+                      type: string
+                    links:
+                      description: Links are the settled pairs and the metric each
+                        reported.
+                      items:
+                        description: PairMatrixLink is one settled pair of a matrix.
+                        properties:
+                          client:
+                            type: string
+                          phase:
+                            description: |-
+                              RunPhase is the lifecycle of a BurnInRun, and doubles as the phase of an
+                              individual TestResult.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          server:
+                            type: string
+                          value:
+                            description: Value is the pair's Metric, absent when the
+                              pair did not report it.
+                            type: string
+                        required:
+                        - client
+                        - phase
+                        - server
+                        type: object
+                      type: array
+                    metric:
+                      description: |-
+                        Metric is the measurement the matrix compares links on: the test's
+                        first threshold with an ordering comparison (>= or <=), whose direction
+                        decides which link is worst. Empty when the test has no such gate, and
+                        then the fields below are empty too — the matrix will not guess which
+                        way is better.
+                      type: string
                     nodes:
                       description: Nodes is the per-node evidence the fold was computed
                         from.
@@ -485,10 +570,19 @@ spec:
                       - AllPairs
                       - Ring
                       - Bipartite
+                      - RailByRail
+                      type: string
+                    rail:
+                      description: |-
+                        Rail is the rail this summary covers, for a RailByRail schedule; each
+                        rail is folded on its own, because a node bad on one rail is not bad on
+                        the others.
                       type: string
                     settled:
                       format: int32
                       type: integer
+                    spreadPercent:
+                      type: string
                     suspectLinks:
                       description: |-
                         SuspectLinks are failing pairs ("server<->client") that neither endpoint's
@@ -510,6 +604,14 @@ spec:
                     waves:
                       format: int32
                       type: integer
+                    worstLink:
+                      description: |-
+                        WorstLink and WorstValue are the measured link furthest in the wrong
+                        direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+                        percentage. Strings, as every measured value in this API is.
+                      type: string
+                    worstValue:
+                      type: string
                   required:
                   - pairs
                   - settled

@@ -35,6 +35,12 @@ func TestPrintPairSchedules_PreviewsTheWaves(t *testing.T) {
 	}
 
 	out.Reset()
+	printPairSchedules(&out, matrixPlan(api.PairSchedule{Pattern: api.PairRailByRail, Rails: []string{"r0", "r1"}}), splitNodes("a,b,c"))
+	if got := out.String(); !strings.Contains(got, "6 pairs over 3 nodes in 6 waves") || !strings.Contains(got, "r1:a<->") {
+		t.Errorf("rail-by-rail preview:\n%s", got)
+	}
+
+	out.Reset()
 	printPairSchedules(&out, matrixPlan(api.PairSchedule{Pattern: api.PairRing}), nil)
 	if !strings.Contains(out.String(), "pass --nodes") {
 		t.Errorf("without --nodes the preview must say how to get one:\n%s", out.String())

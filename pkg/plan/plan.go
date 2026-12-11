@@ -79,6 +79,8 @@ type Test struct {
 	// its 1-based wave: no node appears twice within one wave of one matrix.
 	Matrix string `json:"matrix,omitempty"`
 	Wave   int    `json:"wave,omitempty"`
+	// Rail is the rail a RailByRail pair measures (also its "rail" axis).
+	Rail string `json:"rail,omitempty"`
 }
 
 // ExpandVariants turns one profile entry into one Test per cell.

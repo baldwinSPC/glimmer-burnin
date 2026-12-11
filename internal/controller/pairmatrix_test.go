@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -146,7 +148,57 @@ func TestPairMatrix_AllPairsRunsDisjointWavesAndFoldsToTheBadNode(t *testing.T) 
 	if len(m.SuspectLinks) != 0 {
 		t.Errorf("suspect links = %v, want none: every failure is explained by spark-d", m.SuspectLinks)
 	}
+
+	// The comparison: bandwidth is gated >=, so the lowest link is the worst.
+	if m.Metric != "bandwidthGbps" || len(m.Links) != 6 || m.WorstValue != "41.2" || m.BestValue != "99.63" ||
+		!strings.Contains(m.WorstLink, "spark-d") || m.SpreadPercent == "" {
+		t.Errorf("link comparison = metric %q worst %q=%q best %q spread %q links %d",
+			m.Metric, m.WorstLink, m.WorstValue, m.BestValue, m.SpreadPercent, len(m.Links))
+	}
+	// The full matrix is evidence, stored like any artifact once every pair settled.
+	a := m.Artifact
+	if a == nil || a.Dropped != "" || a.ConfigMap == "" || !strings.HasPrefix(a.Digest, "sha256:") {
+		t.Fatalf("matrix artifact = %+v", a)
+	}
+	var cm corev1.ConfigMap
+	if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: "burnin", Name: a.ConfigMap}, &cm); err != nil {
+		t.Fatalf("artifact ConfigMap: %v", err)
+	}
+	if body := cm.Data[a.Key]; !strings.Contains(body, `"suspectNodes"`) || !strings.Contains(body, `"values"`) {
+		t.Errorf("artifact %s does not hold the matrix: %q", a.Key, body)
+	}
 	h.assertNoStrandedCordons()
+}
+
+// RailByRail: one AllPairs per rail, rails in sequence, each pod told its rail,
+// and each rail folded on its own.
+func TestPairMatrix_RailByRailFoldsEachRailSeparately(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"), gb10Node("spark-b"), gb10Node("spark-c"),
+		matrixTest("ib", burninv1alpha1.PairSchedule{Pattern: burninv1alpha1.PairRailByRail, Rails: []string{"r0", "r1"}}),
+		profile("fabric", nil, false, testRef("ib")),
+		withNodeCap(newRun("run1", "fabric", "spark-a", "spark-b", "spark-c"), 4),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	for _, pod := range h.livePods("run1") {
+		if got := envOf(pod, "BURNIN_VARIANT_RAIL"); got != "r0" {
+			t.Errorf("first-wave pod %s has BURNIN_VARIANT_RAIL=%q, want r0", pod.Name, got)
+		}
+	}
+	driveMatrix(t, h, nil)
+	run := h.run("run1")
+	if len(run.Status.Results) != 6 {
+		t.Fatalf("%d results, want 3 pairs x 2 rails", len(run.Status.Results))
+	}
+	if m := run.Status.PairMatrix; len(m) != 2 || m[0].Rail != "r0" || m[1].Rail != "r1" || m[0].Pairs != 3 || m[1].Waves != 3 {
+		t.Fatalf("pairMatrix = %+v, want one summary per rail", m)
+	}
+	for _, m := range run.Status.PairMatrix {
+		if m.Artifact == nil || !strings.Contains(m.Artifact.Key, "pair-matrix-"+m.Rail) {
+			t.Errorf("rail %s artifact = %+v", m.Rail, m.Artifact)
+		}
+	}
 }
 
 // At cap 2 a wave's pairs still never overlap a node, and they queue behind
@@ -218,6 +270,11 @@ func TestPairMatrix_RefusalsAtStart(t *testing.T) {
 		want string
 	}{
 		{"plain pair over three nodes", pairTest("ib"), "pairSchedule"},
+		{"RailByRail on a default image", func() *burninv1alpha1.BurnInTest {
+			t := matrixTest("ib", burninv1alpha1.PairSchedule{Pattern: burninv1alpha1.PairRailByRail, Rails: []string{"r0"}})
+			t.Spec.Runner.Image = ""
+			return t
+		}(), "BURNIN_VARIANT_RAIL"},
 		{"schedule on a Node test", func() *burninv1alpha1.BurnInTest {
 			t := matrixTest("ib", burninv1alpha1.PairSchedule{Pattern: burninv1alpha1.PairRing})
 			t.Spec.Scope = burninv1alpha1.ScopeNode

@@ -158,6 +158,7 @@ func (r *BurnInRunReconciler) advancePair(
 		// A pair of a matrix just settled: refold. Attribution only — the
 		// pair's own result is already the verdict and this cannot change it.
 		run.Status.PairMatrix = pairMatrixSummaries(run, p)
+		r.storePairMatrixArtifacts(ctx, run)
 		effect.dirty = true
 	}
 	return state, effect, err

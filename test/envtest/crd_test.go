@@ -242,6 +242,15 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 		},
 		want: "pattern",
 	}, {
+		name: "a rail that is not a DNS label",
+		// Rails become result names and ConfigMap keys.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "bad-rail", map[string]any{
+				"scope": "Pair", "pairSchedule": map[string]any{"pattern": "RailByRail", "rails": []any{"Rail_A"}},
+			})
+		},
+		want: "rails",
+	}, {
 		name: "pair schedule with no pattern",
 		obj: func() *unstructured.Unstructured {
 			return rawTest(ns, "no-pattern", map[string]any{
@@ -406,8 +415,11 @@ func TestPairMatrixStatusSurvivesTheApiserver(t *testing.T) {
 	got := getRun(t, ns, "matrix")
 	got.Status.Phase = burninv1alpha1.RunRunning
 	got.Status.PairMatrix = []burninv1alpha1.PairMatrixSummary{{
-		Test: "ib", Pattern: burninv1alpha1.PairAllPairs, Pairs: 3, Waves: 3, Settled: 3,
-		SuspectNodes: []string{"node-c"},
+		Test: "ib", Rail: "r0", Pattern: burninv1alpha1.PairRailByRail, Pairs: 3, Waves: 3, Settled: 3,
+		SuspectNodes: []string{"node-c"}, Metric: "bandwidthGbps",
+		WorstLink: "node-a<->node-c", WorstValue: "41.2", BestValue: "99.6", SpreadPercent: "58.6",
+		Links:    []burninv1alpha1.PairMatrixLink{{Server: "node-a", Client: "node-c", Phase: burninv1alpha1.RunFailed, Value: "41.2"}},
+		Artifact: &burninv1alpha1.ArtifactRef{Name: "pair-matrix-r0.json", ConfigMap: "matrix-artifacts", Key: "ib.matrix.pair-matrix-r0.json"},
 		Nodes: []burninv1alpha1.PairMatrixNode{
 			{Node: "node-a", FailedWith: []string{"node-c"}, PassedWith: []string{"node-b"}},
 			{Node: "node-c", FailedWith: []string{"node-a", "node-b"}, Suspect: true},
@@ -421,7 +433,8 @@ func TestPairMatrixStatusSurvivesTheApiserver(t *testing.T) {
 		t.Fatalf("pairMatrix did not survive the round trip: %+v", after.Status.PairMatrix)
 	}
 	m := after.Status.PairMatrix[0]
-	if m.Pattern != burninv1alpha1.PairAllPairs || m.Settled != 3 || len(m.SuspectNodes) != 1 ||
+	if m.Pattern != burninv1alpha1.PairRailByRail || m.Rail != "r0" || m.WorstValue != "41.2" ||
+		len(m.Links) != 1 || m.Artifact == nil || m.Artifact.Key == "" || m.Settled != 3 || len(m.SuspectNodes) != 1 ||
 		len(m.Nodes) != 2 || !m.Nodes[1].Suspect || len(m.Nodes[1].FailedWith) != 2 {
 		t.Errorf("pairMatrix was altered by the round trip: %+v", m)
 	}

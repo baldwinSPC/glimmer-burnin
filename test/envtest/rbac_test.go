@@ -227,6 +227,10 @@ func TestGeneratedRBACIsEnoughForABipartitePairMatrix(t *testing.T) {
 	}
 	if m := run.Status.PairMatrix; len(m) != 1 || m[0].Pairs != 4 || m[0].Settled != 4 || m[0].Waves != 2 || len(m[0].SuspectNodes) != 0 {
 		t.Errorf("status.pairMatrix = %+v, want 4 settled pairs in 2 waves and no suspects", m)
+	} else if a := m[0].Artifact; a == nil || a.Dropped != "" || a.Key == "" {
+		// Written under the shipped service account, so a missing configmaps
+		// verb shows up here as a dropped ref rather than passing silently.
+		t.Errorf("matrix artifact = %+v, want it stored", a)
 	}
 }
 

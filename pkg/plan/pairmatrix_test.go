@@ -4,6 +4,7 @@
 package plan
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -257,33 +258,33 @@ func TestFoldPairMatrix(t *testing.T) {
 		{
 			name: "a node failing with every partner is the suspect, its partners are not",
 			outcomes: []PairOutcome{
-				{"a", "b", pass}, {"a", "c", pass}, {"a", "d", fail},
-				{"b", "c", pass}, {"b", "d", fail}, {"c", "d", fail},
+				{"a", "b", pass, ""}, {"a", "c", pass, ""}, {"a", "d", fail, ""},
+				{"b", "c", pass, ""}, {"b", "d", fail, ""}, {"c", "d", fail, ""},
 			},
 			wantSuspects: []string{"d"},
 		},
 		{
 			name: "one failing link between otherwise healthy nodes condemns neither",
 			outcomes: []PairOutcome{
-				{"a", "b", fail}, {"a", "c", pass}, {"b", "c", pass},
+				{"a", "b", fail, ""}, {"a", "c", pass, ""}, {"b", "c", pass, ""},
 			},
 			wantLinks: []string{"a<->b"},
 		},
 		{
 			name: "failing with its only partner, who passes elsewhere",
 			// Bipartite-shaped: d was measured only against a; a passed with b.
-			outcomes:     []PairOutcome{{"a", "d", fail}, {"a", "b", pass}},
+			outcomes:     []PairOutcome{{"a", "d", fail, ""}, {"a", "b", pass, ""}},
 			wantSuspects: []string{"d"},
 		},
 		{
 			name:      "a lone pair that fails names the link, not either end",
-			outcomes:  []PairOutcome{{"a", "b", fail}},
+			outcomes:  []PairOutcome{{"a", "b", fail, ""}},
 			wantLinks: []string{"a<->b"},
 		},
 		{
 			name: "errored pairs are not evidence either way",
 			outcomes: []PairOutcome{
-				{"a", "b", errd}, {"a", "c", errd}, {"a", "d", fail}, {"b", "d", pass},
+				{"a", "b", errd, ""}, {"a", "c", errd, ""}, {"a", "d", fail, ""}, {"b", "d", pass, ""},
 			},
 			// a failed with its only MEASURED partner d, but d passed with b.
 			wantSuspects: []string{"a"},
@@ -291,7 +292,7 @@ func TestFoldPairMatrix(t *testing.T) {
 		{
 			name: "two distinct failing partners is enough even with passes",
 			outcomes: []PairOutcome{
-				{"a", "b", fail}, {"a", "c", fail}, {"a", "d", pass}, {"b", "c", pass},
+				{"a", "b", fail, ""}, {"a", "c", fail, ""}, {"a", "d", pass, ""}, {"b", "c", pass, ""},
 			},
 			wantSuspects: []string{"a"},
 		},
@@ -314,5 +315,106 @@ func TestFoldPairMatrix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSchedulePairs_RailByRailIsAllPairsPerRailOneRailAtATime(t *testing.T) {
+	s := api.PairSchedule{Pattern: api.PairRailByRail, Rails: []string{"r0", "r1"}}
+	pairs, err := SchedulePairs(s, nodes(4), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs) != 12 {
+		t.Fatalf("%d pairs, want 6 per rail x 2", len(pairs))
+	}
+	if w := assertWavesDisjoint(t, pairs); w != 6 {
+		t.Errorf("%d waves, want 3 per rail, rails sequential", w)
+	}
+	for _, p := range pairs {
+		if (p.Rail == "r0") != (p.Wave <= 3) {
+			t.Errorf("pair %+v: rail r1 must not start before every wave of r0", p)
+		}
+	}
+
+	units, err := ExpandPairSchedule(Test{Name: "ib", Spec: api.BurnInTestSpec{Scope: api.ScopePair, PairSchedule: &s}}, nodes(4), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if units[0].Name != "ib-r0-pair-1" || units[6].Name != "ib-r1-pair-1" || units[6].Rail != "r1" || units[6].Axes[RailAxis] != "r1" {
+		t.Errorf("units = %+v / %+v", units[0], units[6])
+	}
+
+	for _, tc := range []struct {
+		name string
+		s    api.PairSchedule
+		axes map[string]string
+		want string
+	}{
+		{"no rails", api.PairSchedule{Pattern: api.PairRailByRail}, nil, "needs pairSchedule.rails"},
+		{"rails on AllPairs", api.PairSchedule{Pattern: api.PairAllPairs, Rails: []string{"a"}}, nil, "only mean something"},
+		{"duplicate rail", api.PairSchedule{Pattern: api.PairRailByRail, Rails: []string{"a", "a"}}, nil, "twice"},
+		{"bad rail", api.PairSchedule{Pattern: api.PairRailByRail, Rails: []string{"Rail_A"}}, nil, "DNS label"},
+		{"axis clash", api.PairSchedule{Pattern: api.PairRailByRail, Rails: []string{"a"}}, map[string]string{"rail": "x"}, "overwrite"},
+	} {
+		s := tc.s
+		_, err := ExpandPairSchedule(Test{Name: "ib", Axes: tc.axes, Spec: api.BurnInTestSpec{Scope: api.ScopePair, PairSchedule: &s}}, nodes(3), nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestMatrixMetricAndWorstLink(t *testing.T) {
+	if _, _, ok := MatrixMetric(api.BurnInTestSpec{Thresholds: []api.Threshold{{Metric: "x", Comparison: api.EQ, Value: "0"}}}); ok {
+		t.Error("an Equal gate has no direction and must not name a worst link")
+	}
+	m, higher, ok := MatrixMetric(api.BurnInTestSpec{Thresholds: []api.Threshold{
+		{Metric: "x", Comparison: api.EQ, Value: "0"}, {Metric: "latencyUs", Comparison: api.LTE, Value: "3"},
+	}})
+	if !ok || m != "latencyUs" || higher {
+		t.Fatalf("got %q higher=%v ok=%v", m, higher, ok)
+	}
+	links := []api.PairMatrixLink{
+		{Server: "a", Client: "b", Value: "1.5"},
+		{Server: "a", Client: "c", Value: "n/a"}, // never read as zero
+		{Server: "b", Client: "c", Value: "2.5"},
+		{Server: "c", Client: "d", Value: ""},
+	}
+	w, wv, bv, spread, ok := WorstLink(links, false)
+	if !ok || w.Client != "c" || wv != 2.5 || bv != 1.5 || FormatValue(spread) != "66.6667" {
+		t.Errorf("lower-is-better: worst %+v %v best %v spread %v", w, wv, bv, spread)
+	}
+	w, _, _, _, _ = WorstLink(links, true)
+	if w.Client != "b" {
+		t.Errorf("higher-is-better worst = %+v, want a<->b", w)
+	}
+	if _, _, _, _, ok := WorstLink(links[3:], true); ok {
+		t.Error("no parsable value must report no worst link")
+	}
+}
+
+func TestMatrixArtifactIsSymmetric(t *testing.T) {
+	payload, err := MatrixArtifact(api.PairMatrixSummary{
+		Test: "ib", Metric: "bw",
+		Links: []api.PairMatrixLink{
+			{Server: "a", Client: "b", Phase: api.RunPassed, Value: "99"},
+			{Server: "b", Client: "c", Phase: api.RunFailed},
+		},
+	})
+	if err != nil || !strings.HasSuffix(payload, "}\n") {
+		t.Fatalf("%q %v", payload, err)
+	}
+	var doc MatrixDocument
+	if err := json.Unmarshal([]byte(payload), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(doc.Nodes, []string{"a", "b", "c"}) {
+		t.Fatalf("nodes = %v", doc.Nodes)
+	}
+	if *doc.Values[0][1] != "99" || *doc.Values[1][0] != "99" || doc.Values[1][2] != nil || doc.Values[0][2] != nil {
+		t.Errorf("values = %v", doc.Values)
+	}
+	if doc.Phases[2][1] != "Failed" || doc.Phases[0][2] != "" {
+		t.Errorf("phases = %v", doc.Phases)
 	}
 }

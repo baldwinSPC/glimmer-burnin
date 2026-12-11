@@ -124,7 +124,20 @@ spec:
                     - AllPairs
                     - Ring
                     - Bipartite
+                    - RailByRail
                     type: string
+                  rails:
+                    description: |-
+                      Rails names the rails of a RailByRail schedule, in the order they run.
+                      Required for RailByRail and refused for every other pattern. Each is an
+                      opaque label the runner maps to a device, and appears in result names
+                      and ConfigMap keys, so it is a lowercase DNS label.
+                    items:
+                      maxLength: 20
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 16
+                    type: array
                   right:
                     additionalProperties:
                       type: string

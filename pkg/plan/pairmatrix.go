@@ -4,8 +4,12 @@
 package plan
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"regexp"
 	"sort"
+	"strconv"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -16,6 +20,8 @@ type Pair struct {
 	Server string
 	Client string
 	Wave   int
+	// Rail is the rail this pair measures, for RailByRail; empty otherwise.
+	Rail string
 }
 
 // SchedulePairs turns a PairSchedule and the run's resolved targets into the
@@ -41,6 +47,11 @@ func SchedulePairs(s api.PairSchedule, targets []string, labels map[string]map[s
 		return nil, fmt.Errorf("node %q appears in the target list more than once — a link test needs two DISTINCT endpoints, "+
 			"and a node paired with itself would measure a loopback, not the fabric", dup)
 	}
+	if s.Pattern != api.PairRailByRail && len(s.Rails) > 0 {
+		return nil, fmt.Errorf("pairSchedule.rails only mean something for pattern %s, and this schedule is %s — "+
+			"remove them, or the reader of this profile will believe rails are being measured separately",
+			api.PairRailByRail, s.Pattern)
+	}
 	if s.Pattern != api.PairBipartite && (len(s.Left) > 0 || len(s.Right) > 0) {
 		return nil, fmt.Errorf("pairSchedule.left/right only mean something for pattern %s, and this schedule is %s — "+
 			"remove them, or the reader of this profile will believe a partition is in force that is not",
@@ -53,8 +64,10 @@ func SchedulePairs(s api.PairSchedule, targets []string, labels map[string]map[s
 		return ring(targets), nil
 	case api.PairBipartite:
 		return bipartite(s, targets, labels)
+	case api.PairRailByRail:
+		return railByRail(s, targets)
 	}
-	return nil, fmt.Errorf("pair schedule pattern %q is not one this version knows (AllPairs, Ring, Bipartite)", s.Pattern)
+	return nil, fmt.Errorf("pair schedule pattern %q is not one this version knows (AllPairs, Ring, Bipartite, RailByRail)", s.Pattern)
 }
 
 // allPairs is the circle method: fix the first node, rotate the rest one place
@@ -108,6 +121,49 @@ func ring(targets []string) []Pair {
 	sort.SliceStable(out, func(a, b int) bool { return out[a].Wave < out[b].Wave })
 	return out
 }
+
+// railByRail is AllPairs once per rail, the rails one after another: rail r's
+// waves follow every wave of rail r-1. Running two rails of one node at once
+// would be two link tests on one node, which the waves exist to rule out.
+func railByRail(s api.PairSchedule, targets []string) ([]Pair, error) {
+	if len(s.Rails) == 0 {
+		return nil, fmt.Errorf("a %s pair schedule needs pairSchedule.rails — the labels of the rails to measure, "+
+			"which the runner receives as BURNIN_VARIANT_RAIL", api.PairRailByRail)
+	}
+	seen := map[string]bool{}
+	for _, r := range s.Rails {
+		if !railName.MatchString(r) || len(r) > 20 {
+			return nil, fmt.Errorf("rail %q is not a lowercase DNS label of at most 20 characters — it becomes part of "+
+				"result names and artifact keys", r)
+		}
+		if seen[r] {
+			return nil, fmt.Errorf("rail %q is listed twice — the second would overwrite the first's results", r)
+		}
+		seen[r] = true
+	}
+	base := allPairs(targets)
+	perRail := 0
+	for _, p := range base {
+		if p.Wave > perRail {
+			perRail = p.Wave
+		}
+	}
+	out := make([]Pair, 0, len(base)*len(s.Rails))
+	for i, r := range s.Rails {
+		for _, p := range base {
+			p.Wave += i * perRail
+			p.Rail = r
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+var railName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+// RailAxis is the variant axis a RailByRail pair carries its rail under, and so
+// the environment variable the runner reads it from (BURNIN_VARIANT_RAIL).
+const RailAxis = "rail"
 
 func bipartite(s api.PairSchedule, targets []string, labels map[string]map[string]string) ([]Pair, error) {
 	if len(s.Left) == 0 || len(s.Right) == 0 {
@@ -184,7 +240,14 @@ func firstDuplicate(targets []string) string {
 // is capped at 63 characters, and two FQDN node names would blow through that
 // on any real fleet. Which nodes a pair joined is recorded where it belongs —
 // TestResult.Nodes — not parsed back out of a name.
-func PairUnitName(test string, k int) string { return fmt.Sprintf("%s-pair-%d", test, k) }
+//
+// A RailByRail pair is "<test>-<rail>-pair-<k>", k counted within the rail.
+func PairUnitName(test, rail string, k int) string {
+	if rail != "" {
+		return fmt.Sprintf("%s-%s-pair-%d", test, rail, k)
+	}
+	return fmt.Sprintf("%s-pair-%d", test, k)
+}
 
 // ExpandPairSchedule turns one Pair test carrying a PairSchedule into one
 // ordinary Pair test per scheduled pair, in wave order. A test without a
@@ -205,21 +268,35 @@ func ExpandPairSchedule(t Test, targets []string, labels map[string]map[string]s
 			"nodes and has no meaning at any other scope; set scope: Pair, or remove pairSchedule",
 			t.Name, t.Spec.Scope)
 	}
+	if _, clash := t.Axes[RailAxis]; clash && s.Pattern == api.PairRailByRail {
+		return nil, fmt.Errorf("test %q already carries a variant axis %q, and a RailByRail schedule sets that axis "+
+			"per pair — one of the two would silently overwrite the other", t.Name, RailAxis)
+	}
 	pairs, err := SchedulePairs(*s, targets, labels)
 	if err != nil {
 		return nil, fmt.Errorf("test %q: %w", t.Name, err)
 	}
 	out := make([]Test, 0, len(pairs))
-	for k, pr := range pairs {
+	k := map[string]int{}
+	for _, pr := range pairs {
+		k[pr.Rail]++
+		axes := CopyAxes(t.Axes)
+		if pr.Rail != "" {
+			if axes == nil {
+				axes = map[string]string{}
+			}
+			axes[RailAxis] = pr.Rail
+		}
 		out = append(out, Test{
-			Name:      PairUnitName(t.Name, k+1),
+			Name:      PairUnitName(t.Name, pr.Rail, k[pr.Rail]),
 			Required:  t.Required,
 			Spec:      *t.Spec.DeepCopy(),
-			Axes:      CopyAxes(t.Axes),
+			Axes:      axes,
 			Parent:    t.Parent,
 			PairNodes: []string{pr.Server, pr.Client},
 			Matrix:    t.Name,
 			Wave:      pr.Wave,
+			Rail:      pr.Rail,
 		})
 	}
 	return out, nil
@@ -230,6 +307,8 @@ func ExpandPairSchedule(t Test, targets []string, labels map[string]map[string]s
 type PairOutcome struct {
 	Server, Client string
 	Phase          api.RunPhase
+	// Value is the pair's matrix metric as reported, or "" if it did not.
+	Value string
 }
 
 // FoldPairMatrix says which ENDPOINT a matrix's failing links point at.
@@ -324,3 +403,134 @@ func sortedKeys(m map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// MatrixMetric is the measurement a matrix compares its links on: the test's
+// first threshold with an ORDERING comparison, and whether higher is better.
+// An Equal/NotEqual gate says nothing about which link is worse, and a matrix
+// that guessed a direction would name the BEST link as the worst on every
+// latency test, so ok is false and no worst link is reported.
+func MatrixMetric(spec api.BurnInTestSpec) (metric string, higherIsBetter, ok bool) {
+	for _, th := range spec.Thresholds {
+		switch th.Comparison {
+		case api.GTE:
+			return th.Metric, true, true
+		case api.LTE:
+			return th.Metric, false, true
+		}
+	}
+	return "", false, false
+}
+
+// WorstLink finds the measured link furthest in the wrong direction, the best
+// one, and the spread between them as a percentage of the best. Values that do
+// not parse as numbers are skipped — never read as zero, which would make an
+// unmeasured link the worst one. ok is false when fewer than one link parsed.
+func WorstLink(links []api.PairMatrixLink, higherIsBetter bool) (worst api.PairMatrixLink, worstV, bestV, spreadPct float64, ok bool) {
+	first := true
+	for _, l := range links {
+		v, err := strconv.ParseFloat(l.Value, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		worse := func(a, b float64) bool {
+			if higherIsBetter {
+				return a < b
+			}
+			return a > b
+		}
+		if first {
+			worst, worstV, bestV, first = l, v, v, false
+			continue
+		}
+		if worse(v, worstV) {
+			worst, worstV = l, v
+		}
+		if worse(bestV, v) {
+			bestV = v
+		}
+	}
+	if first {
+		return api.PairMatrixLink{}, 0, 0, 0, false
+	}
+	if bestV != 0 {
+		spreadPct = math.Abs(bestV-worstV) / math.Abs(bestV) * 100
+	}
+	return worst, worstV, bestV, spreadPct, true
+}
+
+// MatrixDocument is the artifact a settled matrix writes: every node, and every
+// pair's phase and value in both directions of an N-by-N table, so a reader can
+// see a bad row (a node) or a bad cell (a link) at a glance.
+type MatrixDocument struct {
+	Test    string   `json:"test"`
+	Rail    string   `json:"rail,omitempty"`
+	Pattern string   `json:"pattern,omitempty"`
+	Metric  string   `json:"metric,omitempty"`
+	Nodes   []string `json:"nodes"`
+	// Values[i][j] is the metric of the pair joining Nodes[i] and Nodes[j], or
+	// null where the schedule did not pair them or the pair reported nothing.
+	Values [][]*string `json:"values"`
+	// Phases[i][j] is that pair's phase, "" where unpaired.
+	Phases       [][]string           `json:"phases"`
+	SuspectNodes []string             `json:"suspectNodes,omitempty"`
+	SuspectLinks []string             `json:"suspectLinks,omitempty"`
+	Links        []api.PairMatrixLink `json:"links"`
+	Summary      map[string]string    `json:"summary,omitempty"`
+}
+
+// MatrixArtifact renders a summary as the MatrixDocument JSON, newline
+// terminated (the artifact channel is line-oriented).
+func MatrixArtifact(s api.PairMatrixSummary) (string, error) {
+	seen := map[string]bool{}
+	var nodes []string
+	for _, l := range s.Links {
+		for _, n := range []string{l.Server, l.Client} {
+			if !seen[n] {
+				seen[n] = true
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	sort.Strings(nodes)
+	idx := indexOf(nodes)
+	doc := MatrixDocument{
+		Test: s.Test, Rail: s.Rail, Pattern: string(s.Pattern), Metric: s.Metric, Nodes: nodes,
+		Values: make([][]*string, len(nodes)), Phases: make([][]string, len(nodes)),
+		SuspectNodes: s.SuspectNodes, SuspectLinks: s.SuspectLinks, Links: s.Links,
+	}
+	for i := range nodes {
+		doc.Values[i] = make([]*string, len(nodes))
+		doc.Phases[i] = make([]string, len(nodes))
+	}
+	for _, l := range s.Links {
+		a, b := idx[l.Server], idx[l.Client]
+		doc.Phases[a][b], doc.Phases[b][a] = string(l.Phase), string(l.Phase)
+		if l.Value != "" {
+			v := l.Value
+			doc.Values[a][b], doc.Values[b][a] = &v, &v
+		}
+	}
+	if s.WorstLink != "" {
+		doc.Summary = map[string]string{
+			"worstLink": s.WorstLink, "worstValue": s.WorstValue,
+			"bestValue": s.BestValue, "spreadPercent": s.SpreadPercent,
+		}
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(b) + "\n", nil
+}
+
+// MatrixArtifactName is the artifact name a matrix (or one rail of it) is
+// stored under; a valid ConfigMap key fragment by construction.
+func MatrixArtifactName(rail string) string {
+	if rail != "" {
+		return "pair-matrix-" + rail + ".json"
+	}
+	return "pair-matrix.json"
+}
+
+// FormatValue renders a float the way the matrix summary stores it.
+func FormatValue(v float64) string { return strconv.FormatFloat(v, 'g', 6, 64) }
