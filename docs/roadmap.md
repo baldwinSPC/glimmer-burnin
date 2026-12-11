@@ -111,7 +111,7 @@ scarce resource, which is time on silicon.
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
 | `rvs-diag` | AMD vendor diagnostic suite | Node | — | planned | — | [#169] |
-| `xpum-diag` | Intel vendor diagnostic suite | Node | — | — | spike | [#172] |
+| `xpu-diag` | Intel vendor diagnostic suite | Node | — | — | parked (unverified, unpublished) | [#172] · [#474] · [#695] |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
 | `nccl` | Collective bandwidth | Pair, Group | shipped | in tree | later | shipped · [#118] · [#170] |

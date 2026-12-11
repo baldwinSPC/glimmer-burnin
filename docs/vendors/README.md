@@ -181,4 +181,4 @@ explicitly rather than relying on a built-in default that does not exist.
 
 - [NVIDIA](nvidia.md) — CUDA runners and qualification on DGX Spark
 - [AMD](amd.md) — published ROCm runners, GPU targets and Strix Halo qualification
-- [Intel](intel.md) — vendor-neutral kinds today, a diagnostic spike planned
+- [Intel](intel.md) — **parked**: vendor-neutral kinds only, no supported Intel runner
