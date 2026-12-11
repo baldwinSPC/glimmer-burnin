@@ -37,15 +37,23 @@ const (
 	maxFailingTests  = 32
 	// maxFailingTestLen mirrors items:MaxLength on FailingTests.
 	maxFailingTestLen = 1024
+	// maxStatusMessageLen mirrors MaxLength on TestResult.Message,
+	// TestAttempt.Message and BurnInSink's status.lastError. The schema counts
+	// characters and the clamp counts bytes, so a clamped string always fits.
+	maxStatusMessageLen = 8192
 )
 
+// statusMessageTruncated is appended to a clamped message, so a reader can
+// tell a cut message from a short one.
+const statusMessageTruncated = "… (truncated)"
+
 // Status returns the run's status writer: the client's own, with the bounded
-// summary refreshed on every BurnInRun written through it.
+// summary refreshed and the free-form messages clamped on every BurnInRun
+// written through it, and a BurnInSink's lastError clamped.
 //
 // It shadows the embedded client.Client's Status so that every existing
 // r.Status().Update(ctx, run) call site gets the summary without being edited,
-// and a new one cannot forget it. Objects other than a BurnInRun (a sink's
-// delivery record) pass through untouched.
+// and a new one cannot forget it. Any other object passes through untouched.
 func (r *BurnInRunReconciler) Status() client.SubResourceWriter {
 	return summarizingStatusWriter{SubResourceWriter: r.Client.Status(), now: r.now}
 }
@@ -56,17 +64,48 @@ type summarizingStatusWriter struct {
 }
 
 func (w summarizingStatusWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-	if run, ok := obj.(*burninv1alpha1.BurnInRun); ok {
-		summarize(run, w.now())
-	}
+	w.prepare(obj)
 	return w.SubResourceWriter.Update(ctx, obj, opts...)
 }
 
 func (w summarizingStatusWriter) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
-	if run, ok := obj.(*burninv1alpha1.BurnInRun); ok {
-		summarize(run, w.now())
-	}
+	w.prepare(obj)
 	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
+}
+
+func (w summarizingStatusWriter) prepare(obj client.Object) {
+	switch o := obj.(type) {
+	case *burninv1alpha1.BurnInRun:
+		clampResultMessages(o)
+		summarize(o, w.now())
+	case *burninv1alpha1.BurnInSink:
+		o.Status.LastError = clampStatusMessage(o.Status.LastError)
+	}
+}
+
+// clampResultMessages bounds every free-form message in status.results to the
+// schema's MaxLength. A message over the bound would have the apiserver refuse
+// the WHOLE status write — a run that cannot record its verdict over a long
+// kubelet message — so the bound is applied here, never left to the schema.
+// Today's messages are built from parts already capped well below it (pod
+// detail, rank summaries); this is the backstop for the next one that is not.
+func clampResultMessages(run *burninv1alpha1.BurnInRun) {
+	for i := range run.Status.Results {
+		res := &run.Status.Results[i]
+		res.Message = clampStatusMessage(res.Message)
+		for j := range res.Attempts {
+			res.Attempts[j].Message = clampStatusMessage(res.Attempts[j].Message)
+		}
+	}
+}
+
+// clampStatusMessage cuts s on a rune boundary so that, with the marker
+// appended, it is at most maxStatusMessageLen bytes.
+func clampStatusMessage(s string) string {
+	if len(s) <= maxStatusMessageLen {
+		return s
+	}
+	return truncateAtRune(s, maxStatusMessageLen-len(statusMessageTruncated), statusMessageTruncated)
 }
 
 // summarize refreshes the bounded summary fields and the Complete/Succeeded

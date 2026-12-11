@@ -72,7 +72,11 @@ type ConfigMapSink struct {
 
 type BurnInSinkStatus struct {
 	LastDelivery *metav1.Time `json:"lastDelivery,omitempty"`
-	LastError    string       `json:"lastError,omitempty"`
+	// LastError is the last delivery failure, clamped by the controller to
+	// this bound before it is written.
+	// +kubebuilder:validation:MaxLength=8192
+	// +optional
+	LastError string `json:"lastError,omitempty"`
 }
 
 // +kubebuilder:object:root=true

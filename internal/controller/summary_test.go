@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -165,5 +166,59 @@ func TestFailingKey_IsClampedToTheSchema(t *testing.T) {
 	}
 	if k := failingKey(&burninv1alpha1.TestResult{Name: "nccl-all", Nodes: nodes}); len(k) > maxFailingTestLen {
 		t.Errorf("key is %d bytes, schema allows %d", len(k), maxFailingTestLen)
+	}
+}
+
+func TestStatusWriter_ClampsMessagesToTheSchema(t *testing.T) {
+	// A multi-byte rune straddling the cut, so a byte slice would leave
+	// invalid UTF-8 in a stored status and a delivered envelope.
+	long := strings.Repeat("é", maxStatusMessageLen)
+	run := &burninv1alpha1.BurnInRun{}
+	run.Status.Results = []burninv1alpha1.TestResult{{
+		Name: "smoke", Phase: burninv1alpha1.RunError, Message: long,
+		Attempts: []burninv1alpha1.TestAttempt{{Message: long}, {Message: "short"}},
+	}}
+	sink := &burninv1alpha1.BurnInSink{}
+	sink.Status.LastError = long
+
+	w := summarizingStatusWriter{now: time.Now}
+	w.prepare(run)
+	w.prepare(sink)
+
+	res := run.Status.Results[0]
+	for name, got := range map[string]string{
+		"result.message":      res.Message,
+		"attempts[0].message": res.Attempts[0].Message,
+		"sink lastError":      sink.Status.LastError,
+	} {
+		if len(got) > maxStatusMessageLen {
+			t.Errorf("%s is %d bytes, schema allows %d", name, len(got), maxStatusMessageLen)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("%s was cut inside a rune", name)
+		}
+		if !strings.HasSuffix(got, statusMessageTruncated) {
+			t.Errorf("%s does not say it was truncated", name)
+		}
+		if !strings.HasPrefix(long, strings.TrimSuffix(got, statusMessageTruncated)) {
+			t.Errorf("%s is not a prefix of the original", name)
+		}
+	}
+	if res.Attempts[1].Message != "short" {
+		t.Errorf("a message under the bound was changed: %q", res.Attempts[1].Message)
+	}
+
+	// Idempotent: a second write through the writer changes nothing.
+	again := res.Message
+	w.prepare(run)
+	if run.Status.Results[0].Message != again {
+		t.Error("clamping a clamped message changed it")
+	}
+}
+
+func TestClampStatusMessage_LeavesTheBoundItself(t *testing.T) {
+	exact := strings.Repeat("x", maxStatusMessageLen)
+	if got := clampStatusMessage(exact); got != exact {
+		t.Errorf("a message exactly at the bound was cut to %d bytes", len(got))
 	}
 }

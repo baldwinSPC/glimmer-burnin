@@ -145,6 +145,10 @@ spec:
                 format: date-time
                 type: string
               lastError:
+                description: |-
+                  LastError is the last delivery failure, clamped by the controller to
+                  this bound before it is written.
+                maxLength: 8192
                 type: string
             type: object
         type: object
