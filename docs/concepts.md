@@ -31,6 +31,7 @@ break.
 | `BurnInSchedule` | `bisc` | Creates BurnInRuns on a cron expression, with concurrency and history policy. |
 | `BurnInSink` | `bis` | Where a verdict is exported: a webhook, a ConfigMap, or Prometheus. |
 | `NodeFingerprint` | `nfp` | The captured hardware identity of a node, and the drift signal against it. Created by the operator, not by you. |
+| `BurnInResult` | `bires` | The per-execution detail of one run on one node: metrics, gates, attempts, and that node's own readings from Pair and Group tests. Owned by the run, written by the operator, never read as a reason to pass. |
 
 ### BurnInTest
 
@@ -869,9 +870,17 @@ and the Passed/Failed/Errored/Skipped counters. `kubectl wait
 `Succeeded` condition is True only for `Passed` (its reason is the phase, so a
 `Cancelled` run is told apart from a `Failed` one). `status.nodeSummaries`
 (per-node counts, nodes with a failure or error first, at most 512) and
-`status.failingTests` (at most 32) are the bounded rollups; `status.results[]`
-carries each execution's metrics, message, violations, `notEvaluated` gates and
-artifact references. `status.conditions` also carries the admission decision and
+`status.failingTests` (at most 32) are the bounded rollups; `status.settled`
+records every settled execution's phase, one character each, and is what the
+verdict is decided from. Each execution's metrics, message, violations,
+`notEvaluated` gates and artifact references are in the run's `BurnInResult`
+objects (`kubectl get bires -l burnin.glimmer.ai/run=<name>`), one per node, and
+the delivered envelope carries them too. `status.results[]` still holds them in
+the same shape on a run small enough to fit (roughly 150 executions); on a larger
+one it keeps the in-flight executions and as many settled ones as fit, Failed
+first, and `status.resultsElided` counts the rest. It is deprecated as the place
+to read settled detail and will hold only in-flight executions in a later API
+version. `status.conditions` also carries the admission decision and
 the threshold advisory. See [reports](reports.md) for the rendered forms.
 
 ## The profile library

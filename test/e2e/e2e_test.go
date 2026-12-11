@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -73,6 +74,7 @@ func TestTheShippedManifestsAreInstalledAndTheOperatorIsRunning(t *testing.T) {
 		"burninsinks.burnin.glimmer.ai",
 		"burninschedules.burnin.glimmer.ai",
 		"nodefingerprints.burnin.glimmer.ai",
+		"burninresults.burnin.glimmer.ai",
 	} {
 		// Read as unstructured: the CRD type lives in apiextensions-apiserver,
 		// and this repository has no reason to take a direct dependency on it
@@ -181,6 +183,38 @@ func TestANodeScopeRunSchedulesOntoTheNodeItCordoned(t *testing.T) {
 			"interaction this test exists for was not exercised", node)
 	}
 	assertNoStrandedCordon(t, ns, "run", node)
+	assertResultRecordsAreOwnedAndCollected(t, ns, run, node)
+}
+
+// assertResultRecordsAreOwnedAndCollected checks the run's BurnInResult record
+// for node holds the result, and that deleting the run takes it away (issue
+// #630). envtest runs no garbage collector, so this is the tier that can see
+// the owner reference actually do its job.
+func assertResultRecordsAreOwnedAndCollected(t *testing.T, ns string, run *burninv1alpha1.BurnInRun, node string) {
+	t.Helper()
+	ctx := context.Background()
+	list := func() []burninv1alpha1.BurnInResult {
+		var recs burninv1alpha1.BurnInResultList
+		if err := k8s.List(ctx, &recs, client.InNamespace(ns),
+			client.MatchingLabels{"burnin.glimmer.ai/run": run.Name}); err != nil {
+			t.Fatalf("list BurnInResults: %v", err)
+		}
+		return recs.Items
+	}
+	recs := list()
+	if len(recs) != 1 || recs[0].Spec.Node != node || len(recs[0].Spec.Results) != 1 ||
+		recs[0].Spec.Results[0].Phase != run.Status.Phase {
+		t.Fatalf("records = %+v, want one for %s holding the %s result", recs, node, run.Status.Phase)
+	}
+	if err := k8s.Delete(ctx, run); err != nil {
+		t.Fatalf("delete run: %v", err)
+	}
+	eventually(t, 2*time.Minute, "the run's BurnInResult records to be garbage-collected", func() error {
+		if n := len(list()); n > 0 {
+			return fmt.Errorf("%d record(s) outlived their run", n)
+		}
+		return nil
+	})
 }
 
 // TestAThresholdViolationIsAHardwareFailAndNotAnError keeps the two apart.

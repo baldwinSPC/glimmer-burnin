@@ -159,6 +159,11 @@ type Result struct {
 	// It is the only non-metric output that counts as the runner having said
 	// something; see Silent.
 	DeclaredPass bool
+	// PerNode is each node's OWN readings, keyed by node, when this Result is
+	// the combination of several nodes' reports (a Pair or Group execution).
+	// A runner's own output never sets it; the operator's fold does. Metrics
+	// above is what thresholds are judged on; this is what each node said.
+	PerNode map[string]map[string]string
 }
 
 // IsUnmeasurable reports whether the runner declared this metric unmeasurable

@@ -581,6 +581,18 @@ func combineGroup(members []groupMember, logErr error, spec *burninv1alpha1.Burn
 		Verdict:      c.Verdict,
 		ExitCode:     c.ExitCode,
 	}
+	// Each rank's own readings, on its own node (issue #121). out.Metrics is
+	// the per-key election the gates are judged on — a collective figure, or
+	// the worst of a per-node one by its registered Combination — and is not a
+	// statement about any one node; this is.
+	for _, m := range members {
+		if readings := registeredReadings(m.result); readings != nil {
+			if out.PerNode == nil {
+				out.PerNode = map[string]map[string]string{}
+			}
+			out.PerNode[m.node] = readings
+		}
+	}
 	// A pass marker from any rank counts as the group having said something,
 	// exactly as a metric from any rank does: Silent is about TOTAL absence.
 	for _, m := range members {

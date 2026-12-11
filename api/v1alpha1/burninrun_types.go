@@ -620,6 +620,18 @@ type TestResult struct {
 
 	// Attempts is the per-execution history, in order.
 	Attempts []TestAttempt `json:"attempts,omitempty"`
+
+	// NodeMetrics is each node's OWN readings for a Pair or Group execution,
+	// keyed by node and then by registered metric name (issue #121). It is
+	// never serialised into a run's status: the controller carries it in
+	// memory from the harvest to the BurnInResult records, where it is stored
+	// as BurnInResult.spec.nodeMetrics on each node's own record.
+	NodeMetrics map[string]map[string]string `json:"-"`
+
+	// Elided marks an in-memory stand-in for a settled result whose detail is
+	// held only in its BurnInResult record: name, kind, scope, nodes and the
+	// phase recorded in status.settled, and nothing else. Never serialised.
+	Elided bool `json:"-"`
 }
 
 // The names of the two SYNTHETIC results — results the controller mints about
@@ -823,19 +835,43 @@ type BurnInRunStatus struct {
 	Fingerprint map[string]string `json:"fingerprint,omitempty"`
 	StartedAt   *metav1.Time      `json:"startedAt,omitempty"`
 	FinishedAt  *metav1.Time      `json:"finishedAt,omitempty"`
-	// Results is the per-execution detail, one entry per test per node (per
-	// link at Pair scope, per collective at Group scope).
+	// Results is per-execution detail, one entry per test per node (per link
+	// at Pair scope, per collective at Group scope).
 	//
-	// It is UNBOUNDED, and on a large enough run it will not fit in one object
-	// (#630). The bounded rollups — the counters below, NodeSummaries,
-	// FailingTests and the Complete/Succeeded conditions — are the fields a
-	// reader that only needs the shape of the outcome should use; they are the
-	// half of this status that stays when the detail moves to its own objects.
-	// No schema bound is put on this list on purpose: a refused status write is
-	// a run that cannot record its verdict.
+	// DEPRECATED as the place to read SETTLED detail: read the run's
+	// BurnInResult objects instead (issue #630). Kept populated in the same
+	// shape for v1alpha1 clients, but BOUNDED: every execution still in flight
+	// and every synthetic result is always here, and settled ones are kept
+	// while they fit what is left of a 128 KiB budget for status and
+	// annotations together. Past it, settled executions are left out — Passed
+	// and Skipped first, Failed last — and ResultsElided counts them. A run of
+	// up to roughly 150 executions keeps every one. Every settled execution's
+	// PHASE is always in Settled, and its detail is always in a BurnInResult.
 	Results []TestResult `json:"results,omitempty"`
-	Passed  int32        `json:"passed,omitempty"`
-	Failed  int32        `json:"failed,omitempty"`
+
+	// ResultsElided counts settled executions left out of Results to keep this
+	// status writable. Their phases are in Settled and their detail is in the
+	// run's BurnInResult objects.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	ResultsElided int32 `json:"resultsElided,omitempty"`
+
+	// Settled is the durable record of every settled execution's phase, one
+	// entry per planned test that has any, in plan order. It is what the
+	// verdict is decided from when Results has been bounded, so it is never
+	// truncated.
+	//
+	// Phases holds one character per execution unit, in the pinned plan's
+	// unit order — the plan's target order at Node scope, a single character
+	// at Pair and Group scope: P Passed, F Failed, E Error, S Skipped,
+	// C Cancelled, and "." for an execution that has not settled.
+	// +listType=map
+	// +listMapKey=test
+	// +optional
+	Settled []SettledTest `json:"settled,omitempty"`
+
+	Passed int32 `json:"passed,omitempty"`
+	Failed int32 `json:"failed,omitempty"`
 	// Errored counts tests that produced no verdict because the machinery
 	// malfunctioned. It is counted separately from Failed and must never be
 	// folded into it: a summary that shows "0 failed" while eight tests never
@@ -931,6 +967,16 @@ type BurnInRunStatus struct {
 	// +kubebuilder:validation:MaxItems=32
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// SettledTest is one planned test's line in BurnInRunStatus.Settled.
+type SettledTest struct {
+	// Test is the planned test's name.
+	// +kubebuilder:validation:MinLength=1
+	Test string `json:"test"`
+	// Phases is one character per execution unit of the test, in plan order.
+	// See BurnInRunStatus.Settled for the alphabet.
+	Phases string `json:"phases"`
 }
 
 // NodeSummary is one node's line in BurnInRunStatus.NodeSummaries: how many of
