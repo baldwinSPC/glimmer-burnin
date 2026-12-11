@@ -89,7 +89,7 @@ func Generate() ([]byte, error) {
 // typeSchema returns the schema for t, hoisting named structs into defs and
 // referring to them by $ref.
 func typeSchema(t reflect.Type, defs obj) obj {
-	for t.Kind() == reflect.Ptr {
+	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	switch {
@@ -127,7 +127,7 @@ func structSchema(t reflect.Type, defs obj) obj {
 			name = f.Name
 		}
 		ft := f.Type
-		for ft.Kind() == reflect.Ptr {
+		for ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
 		}
 		var s obj
@@ -141,7 +141,7 @@ func structSchema(t reflect.Type, defs obj) obj {
 			s = typeSchema(f.Type, defs)
 		}
 		props[name] = s
-		if !strings.Contains(opts, "omitempty") && f.Type.Kind() != reflect.Ptr &&
+		if !strings.Contains(opts, "omitempty") && f.Type.Kind() != reflect.Pointer &&
 			!addedAfterFirstRelease[t.Name()+"."+name] {
 			required = append(required, name)
 		}
