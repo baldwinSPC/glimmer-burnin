@@ -56,6 +56,37 @@ profile when you want both.
 | `nvmeCount`, `nvmeTotalCapacityGB` | NVMe controllers and the total size of their namespaces |
 | `nvmeModels`, `nvmePciAddresses` | model strings and slot addresses, in controller order |
 
+Platform conformance (#728, #729) adds the settings a fleet is meant to share.
+The runner holds **no expectation**: it reports, and the value that is right for
+a platform is a profile threshold. Anything it could not read is `n/a` (so a
+default-`Required` gate fails closed), never `0`.
+
+| Metric | Meaning |
+|---|---|
+| `cpuOnlineCount`, `cpuOfflineCount` | CPUs online, and present minus online |
+| `cpuSocketCount` | distinct `physical_package_id` |
+| `smtActive` | 1 or 0 (`cpu/smt/active`) |
+| `cpuMicrocodeMin`, `cpuMicrocodeDistinct` | lowest microcode revision (decimal; the hex is `cpuMicrocode`) and how many differ; x86 only |
+| `cpuGovernorsDistinct`, `cpuPerformanceGovernorCount` | cpufreq governors across CPUs |
+| `cpuBoostEnabled` | turbo/boost on (1) or off (0) |
+| `numaNodeCount`, `numaNodeCpusMin`, `acceleratorsNumaUnbound` | NUMA layout; accelerators with `numa_node -1` on a multi-node host |
+| `kernelTaintMask`, `kernelTaintFaultBits` | `/proc/sys/kernel/tainted`; the second keeps only machine check, bad page, oops and soft lockup, so `Equal 0` is a sound gate on a GPU host that is tainted by design |
+| `hugepagesTotal`, `hugepagesFree`, `hugepagesReservedGB` | default-size hugepages from `/proc/meminfo` |
+| `dimmCount`, `dimmSlotCount`, `dimmTotalGB`, `dimmsBelowRatedSpeed` | SMBIOS type 17: modules installed, sockets, their summed size, modules whose configured speed is below rated |
+
+Strings (`cpuModel`, `cpuStepping`, `cpuGovernors`, `kernelTaintFlags`,
+`transparentHugepages`, `dimmManufacturers`, `dimmPartNumbers`,
+`dimmConfiguredSpeeds`, `dimmSerialDigests`) are Evidence and omitted when
+unknown. DIMM serials are emitted only as a 16-hex SHA-256 digest.
+
+`/proc` is read from the container's own `/proc` (it shows the host's CPU,
+memory and taint); override with `FINGERPRINT_PROBE_PROCFS`. The SMBIOS table
+`/sys/firmware/dmi/tables/DMI` is mode 0400 root: run as an unprivileged user
+and every `dimm*` figure is `n/a`, which is correct, not an error. There is no
+per-channel DIMM count, because SMBIOS locators are vendor free text; cpu-bench
+reads channels from EDAC. Not yet read: `adjtimex` clock sync state and
+`/proc/cmdline`.
+
 The host fields (#541) come from the same read-only sysfs mount and answer "is
 this the machine we bought". On a DGX Spark they read `cpuCount=20`,
 `performanceCoreCount=10` (the Cortex-X925 cluster; **cpu0 is an efficiency
