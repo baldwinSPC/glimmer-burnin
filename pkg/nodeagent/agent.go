@@ -177,13 +177,13 @@ func persist(dir string, s Snapshot) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -222,14 +222,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(a.cfg.Socket)
+	defer func() { _ = os.Remove(a.cfg.Socket) }()
 
 	if r := a.cfg.Kmsg; r != nil {
 		go a.klog.follow("injected", r)
 	} else if f, err := openKmsg(a.cfg.KmsgPath); err != nil {
 		a.klog.unavailable(fmt.Sprintf("opening %s: %v", a.cfg.KmsgPath, err))
 	} else {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		go a.klog.follow(a.cfg.KmsgPath, f)
 	}
 
@@ -280,12 +280,12 @@ func listenUnix(path string, gid int) (net.Listener, error) {
 		return nil, err
 	}
 	if err := os.Chmod(path, 0o660); err != nil {
-		ln.Close()
+		_ = ln.Close()
 		return nil, err
 	}
 	if gid > 0 {
 		if err := os.Chown(path, -1, gid); err != nil {
-			ln.Close()
+			_ = ln.Close()
 			return nil, err
 		}
 	}

@@ -202,7 +202,7 @@ func run(out io.Writer) int {
 	if err != nil {
 		return finish(out, rep, exitError, markerError, "could not create a scratch directory: "+err.Error())
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	confPath := cfg.siteConfig
 	if confPath == "" {
 		confPath = filepath.Join(work, "rvs.conf")
