@@ -92,6 +92,38 @@ mirrors.
 
 ---
 
+## A suite file is trusted code
+
+`burnin run` starts privileged containers from whatever the suite names, as the
+user running it. Treat a suite file like a script: read it, and take it only
+from a source you trust. What the CLI adds is a refusal of the careless cases,
+before any container starts:
+
+- **Images.** A reference must be a plain registry reference (it cannot start
+  with `-`, so it can never be read as a runtime option) and must be pinned by
+  digest, `name@sha256:<64 hex>`. A tag is accepted only for the images this
+  project ships, or when you accept that exact reference with `--allow-image`.
+- **Signatures.** With `--cosign-key`, or `--cosign-identity` (or
+  `--cosign-identity-regexp`) plus `--cosign-issuer`, every image is checked
+  with `cosign verify` and the container runs the verified digest, not
+  whatever the tag points at a moment later. The CLI adds no dependency: it runs
+  `cosign` if it is on `PATH`, and **refuses to run** if verification was asked
+  for and it is not. See [verifying-images.md](verifying-images.md).
+- **Host mounts.** A source must be a clean absolute path under `/dev`, `/sys`,
+  `/opt` or `/mnt`, or a root you add with `--allow-host-path`, after symlinks
+  are followed. `/`, `/etc`, `/root`, `/boot`, `/proc`, `/run`, `/var/run`,
+  container-runtime state directories, any `*.sock` of a container runtime, and
+  any directory containing one of those (such as `/var`) are refused even if
+  allowed. Mounts are passed as `--mount type=bind,source=,target=`, so a path
+  cannot add runtime options.
+- **Results.** `--results-dir` is created `0700` and its files `0600`, and a
+  result is never written through a symlink.
+
+Not yet covered: `burnin merge` does not require a shared run nonce in rank
+files, and `--pull` policy is not exposed.
+
+---
+
 ## What the CLI does not deliver, and why
 
 `cmd/burnin/envelope_parity_test.go` holds a **ledger** — the exact list of

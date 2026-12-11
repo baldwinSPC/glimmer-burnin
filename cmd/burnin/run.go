@@ -56,6 +56,17 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --allow-host-path extra host directory a test may mount from (repeatable).
+                    Defaults: /dev /sys /opt /mnt. /, /etc, /root, /boot, /proc,
+                    /run, /var/run, container-runtime state and *.sock files
+                    are refused whatever is allowed
+  --allow-image     a tag-pinned image reference to accept as written
+                    (repeatable). Any other image must be name@sha256:<digest>
+  --cosign-key      verify every image's signature with this cosign public key
+  --cosign-identity, --cosign-identity-regexp, --cosign-issuer
+                    verify keyless signatures instead. Verification shells out
+                    to cosign and refuses to run without it; the image that
+                    runs is the verified digest, not the tag
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
@@ -147,6 +158,7 @@ type runFlags struct {
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
+	policy     policyFlags
 }
 
 type multiFlag []string
@@ -178,6 +190,8 @@ func runRun(args []string) error {
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
+
+	f.policy.register(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -259,7 +273,15 @@ func runRun(args []string) error {
 	// hardware hours later.
 	lintPlan(resolved)
 
+	policy, err := f.policy.build()
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+
 	if f.dryRun {
+		if err := checkPolicy(resolved, policy); err != nil {
+			return exitWith(exitError, err)
+		}
 		printPlan(resolved)
 		return nil
 	}
@@ -268,6 +290,14 @@ func runRun(args []string) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
+
+	// Every image and mount is checked, and every image verified, before the
+	// first container starts: a refusal in the first second, not after the
+	// first test of a long suite has run.
+	if err := verifyPolicy(context.Background(), resolved, policy); err != nil {
+		return exitWith(exitError, err)
+	}
+	rt.Policy = policy
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -603,7 +633,10 @@ func requiredNames(p localrun.Plan) map[string]bool {
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
-	if err := os.MkdirAll(filepath.Join(dir, "raw"), 0o755); err != nil {
+	if err := privateDir(dir); err != nil {
+		return err
+	}
+	if err := privateSubdir(filepath.Join(dir, "raw")); err != nil {
 		return err
 	}
 
@@ -672,12 +705,9 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 }
 
 func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return writePrivateFile(path, append(b, '\n'))
 }
