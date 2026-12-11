@@ -15,6 +15,7 @@ import (
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
@@ -59,6 +60,10 @@ FLAGS
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
+  --sign-key        PKCS#8 PEM private key (Ed25519 or ECDSA P-256). Signs the
+                    sealed --results-dir into ATTESTATION.dsse.json and every
+                    --sink-url delivery into its Burnin-Attestation header
+                    (check with "burnin verify --key PUB.pem DIR")
 
 VARIANTS
 
@@ -147,6 +152,7 @@ type runFlags struct {
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
+	signKey    string
 }
 
 type multiFlag []string
@@ -178,6 +184,7 @@ func runRun(args []string) error {
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
+	fs.StringVar(&f.signKey, "sign-key", "", "private key that signs the results and deliveries")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -216,6 +223,22 @@ func runRun(args []string) error {
 	sender, err := f.sink.deliverer()
 	if err != nil {
 		return exitWith(exitError, err)
+	}
+	// The signing key too: an unreadable key found after the soak would leave
+	// results that cannot be signed by anyone but whoever holds it now.
+	var signer attest.Signer
+	if f.signKey != "" {
+		if f.resultsDir == "" && sender == nil {
+			return exitWith(exitError, fmt.Errorf("--sign-key signs --results-dir and --sink-url deliveries; neither was given"))
+		}
+		if signer, err = attest.LoadSigner(f.signKey); err != nil {
+			return exitWith(exitError, err)
+		}
+		if sender != nil {
+			if wh, ok := sender.Deliverer.(*sink.Webhook); ok {
+				wh.Signer = signer
+			}
+		}
 	}
 
 	s, err := loadSuite(f.files)
@@ -300,15 +323,7 @@ func runRun(args []string) error {
 	}
 
 	if f.resultsDir != "" {
-		if err := writeResults(f.resultsDir, report, rz, resolved); err != nil {
-			// The run happened and its verdict stands; failing to file it is
-			// worth saying loudly and is not a reason to discard the verdict.
-			warn("results were not written: %v", err)
-		} else if err := sealDir(f.resultsDir); err != nil {
-			// Unsealed is visible: `burnin verify` says so. Nothing is lost
-			// but the proof, so this is a warning and not a changed verdict.
-			warn("results were written but not sealed: %v", err)
-		}
+		fileResults(f.resultsDir, report, rz, resolved, signer)
 	}
 
 	if sender != nil {
@@ -598,6 +613,31 @@ func requiredNames(p localrun.Plan) map[string]bool {
 		out[t.Name] = t.Required
 	}
 	return out
+}
+
+// fileResults writes, seals and (with a signer) signs a run's results. Each
+// step's failure is a warning, never a changed verdict: the run happened, and
+// what is missing — unsealed, unsigned — is visible to 'burnin verify'.
+func fileResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan, signer attest.Signer) {
+	if err := writeResults(dir, rep, rz, p); err != nil {
+		warn("results were not written: %v", err)
+		return
+	}
+	if err := sealDir(dir); err != nil {
+		warn("results were written but not sealed: %v", err)
+		return
+	}
+	if signer == nil {
+		return
+	}
+	// Signed only after the seal, and only a directory verifyDir accepts:
+	// the signature is over SHA256SUMS, so it covers every file the run wrote.
+	dst, _, err := signTarget(dir, "", signer)
+	if err != nil {
+		warn("results were sealed but not signed: %v", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "burnin: signed %s with key %s\n", dst, signer.KeyID())
 }
 
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {

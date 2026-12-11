@@ -261,9 +261,14 @@ pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      Both NO Kubernetes dependency (hack/invariants).
 pkg/attest/          DSSE envelope + in-toto Statement v1 over a sealed
                      results directory (its SHA256SUMS) or one envelope's
-                     bytes; Ed25519 PEM keys; standard library only. The
-                     predicate is DERIVED from the subject and re-derived on
-                     verify. NO Kubernetes dependency (hack/invariants).
+                     bytes; Ed25519 / ECDSA P-256 keys behind a Signer
+                     interface (PEM file, or any crypto.Signer such as a KMS
+                     handle); standard library only. The predicate is DERIVED
+                     from the subject and re-derived on verify. The operator's
+                     --envelope-signing-key and `burnin run --sign-key` sign
+                     webhook bodies into the Burnin-Attestation header (a
+                     process-wide signer in internal/sink, never a sink
+                     field). NO Kubernetes dependency (hack/invariants).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):

@@ -38,11 +38,31 @@ nodes, the hardware fingerprint and the producer. `burnin attest verify --key
 PUB.pem DIR` checks the signature, re-runs `burnin verify`, compares the
 digest, and re-derives the predicate from the directory, refusing one that
 disagrees. A single envelope file is signed the same way, over its exact
-bytes, into `FILE.dsse.json`. Keys are Ed25519 PEM (`burnin attest keygen
---out PREFIX`, or `openssl genpkey -algorithm ed25519`). The attestation is
-not listed in `SHA256SUMS`, which it signs; a directory resealed after signing
-fails `attest verify`, which is the point. Keyless (Sigstore) or KMS signing,
-operator-side signing and signed webhook deliveries are not here yet (#703).
+bytes, into `FILE.dsse.json`. Keys are Ed25519 or ECDSA P-256 PEM (`burnin
+attest keygen --out PREFIX`, `openssl genpkey`, or a public key exported from a
+KMS). The attestation is not listed in `SHA256SUMS`, which it signs; a
+directory resealed after signing fails `attest verify`, which is the point.
+
+**`burnin run --sign-key KEY.pem` signs as it files.** After sealing
+`--results-dir` it writes the attestation above, and every `--sink-url`
+delivery carries one over its exact body in the `Burnin-Attestation` header
+(see below). The key is read before anything runs, so a bad path fails in the
+first second, not after the soak. `burnin verify --key PUB.pem DIR` then checks
+integrity and origin together, and fails a directory with no attestation:
+unsigned never passes for signed.
+
+**Signed deliveries.** With `--sign-key` on the CLI, or `--envelope-signing-key`
+on the operator (Helm: `envelopeSigning.secretName`), every webhook POST
+carries `Burnin-Attestation: base64(DSSE JSON)`, an attestation whose subject
+is the sha256 of the request body. The body is unchanged, so a receiver that
+ignores the header sees no difference. To check one, save the body as
+`FILE`, `base64 -d` the header into `FILE.dsse.json`, and run `burnin attest
+verify --key PUB.pem FILE`. A signing failure (a KMS briefly unreachable) is
+retried; a delivery is never sent unsigned by a signer that is configured.
+A key held in a KMS or HSM plugs in through `pkg/attest`'s `Signer`
+interface, which adapts any `crypto.Signer`. Keyless (Sigstore) signing,
+signed ConfigMap-sink entries and runner image digests in the predicate are
+not here yet (#703).
 
 [dsse]: https://github.com/secure-systems-lab/dsse
 [intoto]: https://github.com/in-toto/attestation

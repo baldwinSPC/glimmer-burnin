@@ -25,6 +25,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -32,6 +33,14 @@ var (
 	scheme   = runtime.NewScheme()
 	setupLog = ctrl.Log.WithName("setup")
 )
+
+// envelopeSigningKey is an operator flag, never a BurnInSink field: a sink
+// author may not choose — or drop — the key that vouches for this operator's
+// verdicts. Mount it from a Secret.
+var envelopeSigningKey = flag.String("envelope-signing-key", "",
+	"PKCS#8 PEM private key (Ed25519 or ECDSA P-256), typically a mounted Secret. When set, every "+
+		"Webhook delivery carries a DSSE/in-toto attestation of its exact body in the "+
+		sink.AttestationHeader+" header, and a key that cannot be read stops the operator from starting.")
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
@@ -101,6 +110,17 @@ func main() {
 	// Projected by config/manager through the downward API. Two things need it:
 	// leader election above, and the NodeFingerprint capture below.
 	podNamespace := os.Getenv("POD_NAMESPACE")
+
+	// Fail closed: an operator told to sign that cannot must not run and
+	// deliver unsigned verdicts that look exactly like an unconfigured one's.
+	if *envelopeSigningKey != "" {
+		keyID, err := sink.LoadEnvelopeSigner(*envelopeSigningKey)
+		if err != nil {
+			setupLog.Error(err, "unable to load the envelope signing key")
+			os.Exit(1)
+		}
+		setupLog.Info("signing webhook deliveries", "keyID", keyID)
+	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(),
 		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace))
