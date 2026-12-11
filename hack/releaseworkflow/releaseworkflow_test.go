@@ -177,7 +177,7 @@ func TestSyftDownloadIsChecksumVerified(t *testing.T) {
 // credentials that can push an image or a release and mint a signing identity:
 // whatever any of them gets wrong is signed with the project's name on it.
 
-var publishWorkflows = []string{"publish-operator.yml", "publish-runner.yml", "release-cli.yml"}
+var publishWorkflows = []string{"publish-operator.yml", "publish-runner.yml", "publish-chart.yml", "release-cli.yml"}
 
 // wantPermissions is the exact permission set each publishing job may hold, and
 // the only place a write scope or an OIDC token may appear. A job missing from
@@ -195,6 +195,11 @@ var wantPermissions = map[string]map[string]map[string]string{
 		"build":   {"contents": "read", "packages": "write"},
 		"scan":    {"packages": "read"},
 		"merge":   {"packages": "write", "id-token": "write", "attestations": "write"},
+	},
+	"publish-chart.yml": {
+		"guard":   {},
+		"check":   {"contents": "read"},
+		"publish": {"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"},
 	},
 	"release-cli.yml": {
 		"guard":   {},
@@ -346,7 +351,7 @@ func TestGuardRefusesEverythingButMainAndReleaseTags(t *testing.T) {
 }
 
 func TestPrivilegedJobsAreGatedByAnEnvironmentAndGuardsComeFirst(t *testing.T) {
-	want := map[string]string{"publish-operator.yml": "publish", "publish-runner.yml": "publish", "release-cli.yml": "release"}
+	want := map[string]string{"publish-operator.yml": "publish", "publish-runner.yml": "publish", "publish-chart.yml": "publish", "release-cli.yml": "release"}
 	for _, f := range publishWorkflows {
 		w := loadFile(t, f)
 		for name, j := range w.Jobs {
@@ -372,7 +377,7 @@ func TestConcurrencyQueuesAndNeverCancels(t *testing.T) {
 			t.Errorf("%s: cancel-in-progress would stop a publish midway", f)
 		}
 	}
-	for f, in := range map[string]string{"publish-operator.yml": "inputs.version", "publish-runner.yml": "inputs.version"} {
+	for f, in := range map[string]string{"publish-operator.yml": "inputs.version", "publish-runner.yml": "inputs.version", "publish-chart.yml": "inputs.version"} {
 		if g := loadFile(t, f).Concurrency.Group; !strings.Contains(g, in) {
 			t.Errorf("%s: concurrency group %q must include %s so one version publishes at a time", f, g, in)
 		}
@@ -404,7 +409,7 @@ func TestPublishActionsArePinned(t *testing.T) {
 }
 
 func TestImagesAreSignedByDigestAndAttested(t *testing.T) {
-	for f, signer := range map[string]string{"publish-operator.yml": "publish", "publish-runner.yml": "merge"} {
+	for f, signer := range map[string]string{"publish-operator.yml": "publish", "publish-runner.yml": "merge", "publish-chart.yml": "publish"} {
 		w := loadFile(t, f)
 		attested := false
 		for name, j := range w.Jobs {
@@ -432,14 +437,15 @@ func TestImagesAreSignedByDigestAndAttested(t *testing.T) {
 }
 
 func TestImmutabilityCheckFailsClosedAgainstTheRegistry(t *testing.T) {
-	for _, f := range []string{"publish-operator.yml", "publish-runner.yml"} {
+	for _, f := range []string{"publish-operator.yml", "publish-runner.yml", "publish-chart.yml"} {
 		found := false
 		for _, j := range loadFile(t, f).Jobs {
 			for _, s := range j.Steps {
 				if strings.Contains(s.Run, "user/packages") {
 					t.Errorf("%s: step %q queries the user-scoped packages API, which a repository token cannot read", f, s.Name)
 				}
-				if strings.Contains(s.Run, "imagetools inspect") && strings.Contains(s.Run, "already exists") ||
+				if strings.Contains(s.Run, "crane@") && strings.Contains(s.Run, "already exists") ||
+					strings.Contains(s.Run, "imagetools inspect") && strings.Contains(s.Run, "already exists") ||
 					strings.Contains(s.Run, "imagetools inspect") && strings.Contains(s.Run, "appeared while") {
 					found = true
 					if !strings.Contains(s.Run, "could not tell whether") {
@@ -526,5 +532,142 @@ func TestRunnerIsScannedBeforeAnyTagIsCreated(t *testing.T) {
 		if strings.Contains(s.Run, "govulncheck") {
 			t.Error("merge still scans after creating the tag; the scan belongs before it")
 		}
+	}
+}
+
+// ---- The chart workflow -----------------------------------------------------
+
+func chartStepRun(t *testing.T, jobName, nameContains string) string {
+	t.Helper()
+	for _, s := range loadFile(t, "publish-chart.yml").Jobs[jobName].Steps {
+		if strings.Contains(s.Name, nameContains) {
+			return s.Run
+		}
+	}
+	t.Fatalf("publish-chart.yml: no step containing %q in job %q", nameContains, jobName)
+	return ""
+}
+
+// The chart version must equal the tag. The guard refuses anything that is not
+// a release tag, and a tag dispatch whose ref differs from the requested version.
+func TestChartVersionMustBeTheTag(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	script := chartStepRun(t, "guard", "The version is a release tag")
+	cases := []struct {
+		ref, version string
+		ok           bool
+	}{
+		{"refs/heads/main", "v0.10.5", true},
+		{"refs/tags/v0.10.5", "v0.10.5", true},
+		{"refs/tags/v1.0.0-rc.1", "v1.0.0-rc.1", true},
+		{"refs/tags/v0.10.4", "v0.10.5", false},
+		{"refs/heads/main", "0.10.5", false},
+		{"refs/heads/main", "v0.10", false},
+		{"refs/heads/main", "latest", false},
+		{"refs/heads/main", "v0.10.5;touch /tmp/pwn", false},
+		{"refs/heads/main", "", false},
+	}
+	for _, c := range cases {
+		cmd := exec.Command(bash, "-c", script)
+		cmd.Env = []string{"REF=" + c.ref, "VERSION=" + c.version, "PATH=" + os.Getenv("PATH")}
+		err := cmd.Run()
+		if c.ok && err != nil {
+			t.Errorf("ref %q version %q refused: %v", c.ref, c.version, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("ref %q version %q accepted", c.ref, c.version)
+		}
+	}
+}
+
+// The check job fails when Chart.yaml's version or appVersion, or the operator
+// image the manifest pins, differs from the tag.
+func TestChartCheckFailsWhenTheTreeDisagreesWithTheTag(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	script := chartStepRun(t, "check", "equal the tag")
+	root := filepath.Join("..", "..")
+	chart, err := os.ReadFile(filepath.Join(root, "deploy/charts/glimmer-burnin/Chart.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ver := regexp.MustCompile(`(?m)^version:\s*(\S+)`).FindSubmatch(chart)
+	if ver == nil {
+		t.Fatal("Chart.yaml has no version")
+	}
+	tag := "v" + string(ver[1])
+
+	run := func(dir, version string) error {
+		cmd := exec.Command(bash, "-c", script)
+		cmd.Dir = dir
+		cmd.Env = []string{"VERSION=" + version, "PATH=" + os.Getenv("PATH")}
+		return cmd.Run()
+	}
+	// Work in a scratch copy so a mismatch can be built without touching the tree.
+	dir := t.TempDir()
+	for _, f := range []string{"deploy/charts/glimmer-burnin/Chart.yaml", "config/manager/manager.yaml"} {
+		b, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run(dir, tag); err != nil {
+		t.Errorf("tree at its own tag %s was refused: %v", tag, err)
+	}
+	if err := run(dir, "v99.0.0"); err == nil {
+		t.Error("a tag the chart and manifest do not carry was accepted")
+	}
+}
+
+// The chart is only published once its pieces are all gated: helm is
+// checksum-verified, the operator image it pulls must exist, and the registry
+// is only written by the one privileged job.
+func TestChartPublishIsVerifiedAndConfined(t *testing.T) {
+	w := loadFile(t, "publish-chart.yml")
+	helmChecked := 0
+	for name, j := range w.Jobs {
+		for _, s := range j.Steps {
+			if strings.Contains(s.Run, "get.helm.sh") {
+				helmChecked++
+				if !strings.Contains(s.Run, "sha256sum -c") {
+					t.Errorf("job %q downloads helm without a sha256 check", name)
+				}
+			}
+			if strings.Contains(s.Run, "helm push") && name != "publish" {
+				t.Errorf("job %q pushes the chart; only publish may", name)
+			}
+			if strings.HasPrefix(s.Uses, "docker/login-action@") && name != "publish" {
+				t.Errorf("job %q logs in to the registry; only publish may", name)
+			}
+		}
+	}
+	if helmChecked == 0 {
+		t.Error("no step installs helm")
+	}
+	if !strings.Contains(chartStepRun(t, "publish", "operator image this chart pulls exists"), "could not confirm") {
+		t.Error("publish does not fail closed when the operator image cannot be confirmed")
+	}
+	needsCheck := false
+	for _, n := range needs(w.Jobs["publish"]) {
+		if n == "check" {
+			needsCheck = true
+		}
+	}
+	if !needsCheck {
+		t.Error("publish does not need check")
+	}
+	if !strings.Contains(chartStepRun(t, "publish", "Sign the chart"), `cosign sign --yes "${CHART}@${DIGEST}"`) {
+		t.Error("the chart is not signed by digest")
 	}
 }

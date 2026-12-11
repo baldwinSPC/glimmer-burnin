@@ -53,6 +53,28 @@ That is stated rather than worked around. To upgrade the CRDs:
 kubectl apply -f https://raw.githubusercontent.com/baldwinSPC/glimmer-burnin/v0.6.0/config/crd/
 ```
 
+From the first release that publishes the chart (see below), the CRDs of a
+given chart version can also be read straight from the registry, without a
+clone or a `raw.githubusercontent.com` URL, and applied:
+
+```sh
+helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version <version> | kubectl apply -f -
+```
+
+## Where the chart is published
+
+`.github/workflows/publish-chart.yml` pushes the chart to
+`oci://ghcr.io/baldwinspc/charts/glimmer-burnin` at a chart version equal to the
+release tag without its `v` (tag `v0.10.5` is chart `0.10.5`), once the operator
+image for that tag exists. The chart is signed by digest with cosign (keyless)
+and carries SLSA provenance, verified as in
+[`docs/verifying-images.md`](../../../docs/verifying-images.md) with the
+`publish-chart.yml` workflow path. The release notes record the digest, so a
+consumer can pin `--version` and the digest.
+
+**No release has published the chart yet**, so the `oci://` commands in this
+README work from the next release onward; until then install from a clone.
+
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing
 them deletes every stored result in the cluster.

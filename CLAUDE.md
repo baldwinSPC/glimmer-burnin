@@ -915,6 +915,10 @@ the invariants; the playbook is the procedure, and it does not restate them.
   (`workflow_dispatch`), never automatically. A runner image is executed by a
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
   only after the kernel has been verified on real hardware.
+- The chart is published **manually** via `publish-chart.yml`, after the
+  operator image of the same tag exists, at a chart version equal to the tag
+  without its `v`. It follows the same publish-path rules as the other publish
+  workflows and is covered by `hack/releaseworkflow`.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
