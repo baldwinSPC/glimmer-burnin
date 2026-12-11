@@ -42,6 +42,11 @@ please do not add one.
 | `image.digest` | `""` | optional `sha256:<64 hex>`; when set the image renders as `repository:tag@digest` so the pull is content-pinned |
 | `resources.limits` | memory only | no CPU limit: the manager is bursty at run start, and CFS throttling there delays cordons and pod creation on hardware the run is already holding |
 | `metrics.serviceMonitor.enabled` | `false` | needs the Prometheus Operator's CRD, so the chart installs without it |
+| `scale.maxConcurrentReconciles` | `1` | BurnInRun workers; admission and the cordon stamp keep runs that share a node apart, so raising it only stops unrelated runs queueing |
+| `scale.cacheOwnedOnly` | `true` | caches only the Pods and Services the operator created, and reads ConfigMaps directly, instead of holding every one in the cluster |
+| `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run |
+| `gc.reapRendezvous` | `true` | deletes a Pair or Group attempt's Service once recorded, and its pods when it passed with its logs read; failing attempts keep their pods until the run's TTL |
+| `gc.scheduleRunTTL` | `168h` | TTL for schedule-created runs whose template sets none; `0s` keeps them until the schedule's history limits remove them |
 
 ## CRDs and upgrades
 
@@ -54,7 +59,7 @@ the release tag:
 
 ```sh
 git checkout v0.10.4
-kubectl apply --server-side -f deploy/charts/glimmer-burnin/crds/
+kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/
 ```
 
 Or without a checkout, from the chart in the registry. **This works only once
@@ -63,15 +68,17 @@ the chart is published there**, which nothing in this repository does yet
 
 ```sh
 helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.10.4 \
-  | kubectl apply --server-side -f -
+  | kubectl apply --server-side --force-conflicts -f -
 ```
 
 The full upgrade procedure, including backing up stored runs first and checking
 the CRDs took, is in [`docs/upgrading.md`](../../../docs/upgrading.md).
 
-Use the version of the release you are running. `--server-side` is there because
-client-side apply writes the whole object into an annotation, which the larger
-CRDs exceed.
+Use the version of the release you are running. Server-side, because the CRDs
+serve two API versions (`v1alpha1` and `v1beta1`) and are too large to be a
+comfortable fit for client-side apply's annotation. What each version promises,
+which one is stored, and how a version is retired is in
+[`docs/api-versioning.md`](../../../docs/api-versioning.md).
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing

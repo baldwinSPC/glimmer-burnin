@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,14 @@ const planAnnotation = "burnin.glimmer.ai/plan"
 // loop; the annotation is cleared once every sink has taken it.
 const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 
+// pendingCheckpointAnnotation holds the sequence number of the run's latest
+// checkpoint that has not yet settled at every sink. It is what makes a
+// checkpoint survive a manager restart: the outbox's queue is in memory, and
+// the run's first pass under a new manager re-Submits what this names. One
+// integer, overwritten by each newer checkpoint and cleared once it settles or
+// the run reaches a verdict.
+const pendingCheckpointAnnotation = "burnin.glimmer.ai/pending-checkpoint-delivery"
+
 // cancellingAnnotation records that the controller has OBSERVED spec.cancel and
 // has begun stopping the run. Its value is the reason the cancel carried.
 //
@@ -46,6 +55,23 @@ const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 // cordons have been released, which would put test load back onto nodes the
 // scheduler has already been given back.
 const cancellingAnnotation = "burnin.glimmer.ai/cancelling"
+
+// terminatingAnnotation records that the run has DECIDED its terminal phase and
+// is releasing what it holds — issue #631. Its value is that phase.
+//
+// It is the small metadata write terminate makes BEFORE it kills pods and
+// releases cordons, which is what lets those two happen before the terminal
+// status write rather than after it. The order used to be status first, and a
+// status write that kept failing — an object grown past what the apiserver
+// will store, a webhook refusing it — returned before either, so the run held
+// its nodes until somebody deleted it, on the deadline path as much as any.
+//
+// Writing it first keeps issue #84's rule intact. #84 is a run whose terminal
+// write was lost going back to Running and harvesting the pod it had just
+// killed as a hardware Error. With this mark durable, a pass that finds it never
+// executes again: step goes straight back to the terminal decision, which reads
+// only durable results, so a killed pod is never read as evidence.
+const terminatingAnnotation = "burnin.glimmer.ai/terminating"
 
 // maxPlanBytes bounds the serialized plan. Annotations share a 256KiB budget
 // per object; refusing an oversized plan at start beats an unwritable run.
@@ -608,6 +634,10 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[planAnnotation] = stored
+	// Pinned in the same write as the plan, before any pod exists, so every
+	// pod this run ever creates is named under one scheme. See
+	// podNameSchemeAnnotation.
+	run.Annotations[podNameSchemeAnnotation] = podNameSchemeWide
 	run.Status.Estimate = estimateFor(run, p)
 	return nil
 }
@@ -688,6 +718,47 @@ func loadPlan(run *burninv1alpha1.BurnInRun) (*plan, bool, error) {
 		return nil, true, fmt.Errorf("pinned plan has unknown version %d", p.Version)
 	}
 	return &p, true, nil
+}
+
+// pinnedPlanKey carries the plan a reconcile has already decoded, so the
+// readers further down the same pass — envelope building, chiefly — do not
+// decompress and parse it again (issue #636). See contextWithPlan.
+type pinnedPlanKey struct{}
+
+type pinnedPlanMemo struct {
+	raw string
+	p   *plan
+}
+
+// contextWithPlan records p as the decoding of run's pinned plan annotation.
+//
+// It is keyed by the annotation's TEXT, not by the run: a plan is pinned once
+// and never rewritten, but a reader handed some other run, or this run after
+// a re-read that somehow changed it, gets a fresh decode rather than this one.
+func contextWithPlan(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) context.Context {
+	raw, ok := run.Annotations[planAnnotation]
+	if !ok || p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pinnedPlanKey{}, pinnedPlanMemo{raw: raw, p: p})
+}
+
+// pinnedPlanFor is the run's pinned plan, or nil when it has none that
+// decodes. Callers that only READ the plan use it; it never returns a plan
+// whose decoding failed.
+func pinnedPlanFor(ctx context.Context, run *burninv1alpha1.BurnInRun) *plan {
+	raw, ok := run.Annotations[planAnnotation]
+	if !ok {
+		return nil
+	}
+	if m, ok := ctx.Value(pinnedPlanKey{}).(pinnedPlanMemo); ok && m.raw == raw {
+		return m.p
+	}
+	p, pinned, err := loadPlan(run)
+	if err != nil || !pinned {
+		return nil
+	}
+	return p
 }
 
 // isRawJSONPlan is the format sniff: legacy plans are a JSON object, and the
