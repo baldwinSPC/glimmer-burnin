@@ -372,6 +372,16 @@ inverted. An unregistered name aggregates `Last`, because inventing `Sum`
 semantics for a name nothing declared would be this operator deciding what
 somebody else's measurement means.
 
+**Row remapping: gate the states, bound the history per model.** `remappedRowsFailure`
+and `remappedRowsPending` are current states and are gated at `Equal 0` in the
+sample. `remappedRows` (the lifetime count) is evidence: a part with spare-row
+capacity that has repaired a few rows is working, and how many is too many is a
+property of the part model and its vendor guidance, so the runner does not
+decide it. Where you want a bound, add `remappedRows LessThanOrEqual <N>` with an
+`N` taken from that guidance for the model in the fleet. Do not use `Equal 0`
+for it under periodic re-verification, which fails the node forever after its
+first repair.
+
 ---
 
 ## See also

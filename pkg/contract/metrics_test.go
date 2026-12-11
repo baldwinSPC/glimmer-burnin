@@ -63,6 +63,8 @@ func TestUnitOf(t *testing.T) {
 		{"testsWarned", UnitNone},
 		{"lastXidCode", UnitNone},
 		{"remappedRows", UnitNone},
+		{"remappedRowsFailure", UnitNone},
+		{"remappedRowsPending", UnitNone},
 		{"pcieReplayErrors", UnitNone},
 		{"nicLinkDownEvents", UnitNone},
 		{"tcpRetransmits", UnitNone},
@@ -155,6 +157,10 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"deviceToHostBandwidthGBs":   {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"deviceToDeviceBandwidthGBs": {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"memoryBandwidthGBs":         {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"messageBytes":               {UnitNone, ThresholdUseEvidence},
+		"queuePairs":                 {UnitNone, ThresholdUseEvidence},
+		"bandwidthWindowS":           {UnitSeconds, ThresholdUseEvidence},
+		"memlockReduced":             {UnitNone, ThresholdUseEvidence},
 		"bandwidthGbps":              {UnitGigabitsPerSecond, ThresholdUseAcceptance},
 		"peerReadBandwidthGBs":       {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"minBandwidthGbps":           {UnitGigabitsPerSecond, ThresholdUseAcceptance},
@@ -235,6 +241,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
 		"lastXidCode":                {UnitNone, ThresholdUseEvidence},
 		"remappedRows":               {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsFailure":        {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsPending":        {UnitNone, ThresholdUseAcceptance},
 		"pcieReplayErrors":           {UnitNone, ThresholdUseAcceptance},
 		"nicLinkDownEvents":          {UnitNone, ThresholdUseAcceptance},
 		"tcpRetransmits":             {UnitNone, ThresholdUseAcceptance},
@@ -483,9 +491,11 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		// The soak family's eccErrors is the OTHER measurand: the difference of
 		// the volatile counters across its own load window (#628, #752). Last
 		// would show a segmented soak only its final window's errors.
-		"eccErrors":      {AggSum, "a per-window delta, so segments add"},
-		"eccCorrected":   {AggSum, "its corrected half, a delta too"},
-		"eccUncorrected": {AggSum, "its uncorrected half, a delta too"},
+		"eccErrors":           {AggSum, "a per-window delta, so segments add"},
+		"eccCorrected":        {AggSum, "its corrected half, a delta too"},
+		"eccUncorrected":      {AggSum, "its uncorrected half, a delta too"},
+		"remappedRowsFailure": {AggLast, "current state, not an event: summing windows would count one outstanding failure once per window"},
+		"remappedRowsPending": {AggLast, "current state, not an event"},
 
 		// WINDOWED events from the same runner, which DO sum.
 		"xidEvents":            {AggSum, "counted from the kernel log over the window"},

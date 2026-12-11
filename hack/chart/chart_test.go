@@ -218,3 +218,227 @@ func TestMakeDeployExists(t *testing.T) {
 			"cluster along with them. A verdict is worth more than a tidy uninstall.")
 	}
 }
+
+// readmeSection returns the body of a "## " section of the chart README, from
+// its heading up to the next one.
+func readmeSection(t *testing.T, readme, heading string) string {
+	t.Helper()
+	i := strings.Index(readme, "\n"+heading+"\n")
+	if i < 0 {
+		t.Fatalf("the chart README has no %q section", heading)
+	}
+	body := readme[i+1+len(heading):]
+	if j := strings.Index(body, "\n## "); j >= 0 {
+		body = body[:j]
+	}
+	return body
+}
+
+// shellCommands returns the commands in the sh fences of doc, with backslash
+// continuations joined onto one line.
+func shellCommands(doc string) []string {
+	var cmds []string
+	var cur strings.Builder
+	in := false
+	pending := false
+	for _, line := range strings.Split(doc, "\n") {
+		switch {
+		case strings.HasPrefix(line, "```sh"):
+			in = true
+			continue
+		case strings.HasPrefix(line, "```"):
+			in = false
+			continue
+		}
+		if !in {
+			continue
+		}
+		if pending {
+			cur.WriteString(" ")
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasSuffix(trimmed, "\\") {
+			cur.WriteString(strings.TrimSpace(strings.TrimSuffix(trimmed, "\\")))
+			pending = true
+			continue
+		}
+		cur.WriteString(trimmed)
+		pending = false
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			cmds = append(cmds, s)
+		}
+		cur.Reset()
+	}
+	return cmds
+}
+
+// argAfter returns the word following flag in words, or "".
+func argAfter(words []string, flag string) string {
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] == flag {
+			return words[i+1]
+		}
+	}
+	return ""
+}
+
+// The CRD upgrade commands in the chart README must be runnable as written.
+//
+// The README once pointed kubectl at a directory URL on a stale tag, which
+// kubectl cannot apply and which described CRDs from another release. This
+// checks each documented command against what the chart actually ships: a local
+// path must exist, a version must be this chart's, and a tag must be its tag.
+func TestTheCRDUpgradeCommandsAreValid(t *testing.T) {
+	chart := read(t, "deploy/charts/glimmer-burnin/Chart.yaml")
+	version := field(t, chart, "version:")
+	appVersion := strings.Trim(field(t, chart, "appVersion:"), `"`)
+	if appVersion != "v"+version {
+		t.Fatalf("Chart.yaml has version %s and appVersion %s; the README commands "+
+			"are written for version %s, whose tag is v%s", version, appVersion, version, version)
+	}
+
+	cmds := shellCommands(readmeSection(t, read(t, "deploy/charts/glimmer-burnin/README.md"), "## CRDs and upgrades"))
+	var applies, shows, checkouts int
+	for _, cmd := range cmds {
+		words := strings.Fields(cmd)
+		if strings.Contains(cmd, "kubectl apply") {
+			applies++
+			path := argAfter(words, "-f")
+			switch {
+			case path == "":
+				t.Errorf("the README's kubectl apply has no -f argument: %q", cmd)
+			case strings.Contains(path, "://"):
+				t.Errorf("the README applies the URL %q. kubectl apply -f takes a file or a "+
+					"local directory, not a directory URL, so this command fails as written.", path)
+			case path == "-":
+				// Standard input: the piped `helm show crds` is checked below.
+			default:
+				if path != "deploy/charts/glimmer-burnin/crds/" {
+					t.Errorf("the README applies %q; the CRDs the chart ships are in deploy/charts/glimmer-burnin/crds/", path)
+				}
+				info, err := os.Stat(filepath.Join("..", "..", path))
+				if err != nil || !info.IsDir() {
+					t.Errorf("the README applies %q, which is not a directory in this checkout (%v)", path, err)
+				}
+			}
+		}
+		if strings.Contains(cmd, "helm show crds") {
+			shows++
+			if !strings.Contains(cmd, "oci://ghcr.io/baldwinspc/charts/glimmer-burnin ") {
+				t.Errorf("helm show crds names a chart other than the published one: %q", cmd)
+			}
+			if v := argAfter(words, "--version"); v != version {
+				t.Errorf("the README's helm show crds asks for version %q; Chart.yaml is %s", v, version)
+			}
+		}
+		if strings.HasPrefix(cmd, "git checkout ") {
+			checkouts++
+			if got := words[len(words)-1]; got != "v"+version {
+				t.Errorf("the README checks out tag %s; Chart.yaml is version %s, tag v%s", got, version, version)
+			}
+		}
+	}
+	if applies == 0 || shows == 0 || checkouts == 0 {
+		t.Fatalf("the CRD upgrade section documents %d apply, %d helm show crds and %d "+
+			"checkout command(s); this guard expects all three forms and is not reading them",
+			applies, shows, checkouts)
+	}
+}
+
+// The operator namespace is labelled for the restricted Pod Security profile,
+// both where config/ creates it and where the chart does.
+func TestTheNamespaceIsLabelledRestricted(t *testing.T) {
+	labels := []string{
+		"pod-security.kubernetes.io/enforce: restricted",
+		"pod-security.kubernetes.io/audit: restricted",
+		"pod-security.kubernetes.io/warn: restricted",
+	}
+	for _, doc := range strings.Split(read(t, "config/manager/manager.yaml"), "\n---\n") {
+		if !strings.Contains(doc, "kind: Namespace") {
+			continue
+		}
+		for _, l := range labels {
+			if !strings.Contains(doc, l) {
+				t.Errorf("config/manager/manager.yaml's Namespace lacks %q", l)
+			}
+		}
+		return
+	}
+	t.Fatal("config/manager/manager.yaml has no Namespace; this guard is not reading what it thinks it is")
+}
+
+// The chart's namespace template carries the same labels, is off by default,
+// and is kept on uninstall: deleting the namespace deletes every BurnInRun.
+func TestTheChartNamespaceIsOptInAndKept(t *testing.T) {
+	ns := read(t, "deploy/charts/glimmer-burnin/templates/namespace.yaml")
+	for _, l := range []string{
+		"pod-security.kubernetes.io/enforce: restricted",
+		"pod-security.kubernetes.io/audit: restricted",
+		"pod-security.kubernetes.io/warn: restricted",
+		"helm.sh/resource-policy: keep",
+	} {
+		if !strings.Contains(ns, l) {
+			t.Errorf("templates/namespace.yaml lacks %q", l)
+		}
+	}
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	if !strings.Contains(values, "namespace:\n  create: false\n") {
+		t.Error("values.yaml must default namespace.create to false: a chart-owned namespace " +
+			"conflicts with --create-namespace")
+	}
+}
+
+// The manager Pod must meet the restricted profile the namespace enforces, in
+// both the generated manifest and the chart. Restricted is what makes the
+// labels safe to turn on: a manager that fails it is refused on its own
+// rolling update.
+func TestTheManagerPodMeetsRestricted(t *testing.T) {
+	for _, f := range []string{
+		"config/manager/manager.yaml",
+		"deploy/charts/glimmer-burnin/templates/deployment.yaml",
+	} {
+		body := read(t, f)
+		for _, want := range []string{
+			"runAsNonRoot: true",
+			"type: RuntimeDefault",
+			"allowPrivilegeEscalation: false",
+			`drop: ["ALL"]`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q, which the restricted profile requires of the manager Pod", f, want)
+			}
+		}
+		for _, bad := range []string{"privileged: true", "hostNetwork: true", "hostPath:", "hostPID: true"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s contains %q, which the restricted profile refuses", f, bad)
+			}
+		}
+	}
+}
+
+// The NetworkPolicy is opt-in, selects the manager Pod, and allows what the
+// manager needs: DNS, the apiserver port, the health and metrics ports.
+func TestTheNetworkPolicyIsOptInAndScopedToTheManager(t *testing.T) {
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	if !strings.Contains(values, "networkPolicy:\n  enabled: false\n") {
+		t.Error("values.yaml must default networkPolicy.enabled to false: a wrong NetworkPolicy " +
+			"cuts the manager off from the apiserver, and that must be a choice")
+	}
+	np := read(t, "deploy/charts/glimmer-burnin/templates/networkpolicy.yaml")
+	if !strings.HasPrefix(np, "{{- if .Values.networkPolicy.enabled }}") {
+		t.Error("templates/networkpolicy.yaml must render only when networkPolicy.enabled is set")
+	}
+	for _, want := range []string{
+		"kind: NetworkPolicy",
+		"glimmer-burnin.selectorLabels",
+		"port: 53",
+		"port: 6443",
+		"port: {{ .Values.health.port }}",
+		"port: {{ .Values.metrics.port }}",
+		"metricsFrom",
+	} {
+		if !strings.Contains(np, want) {
+			t.Errorf("templates/networkpolicy.yaml lacks %q", want)
+		}
+	}
+}

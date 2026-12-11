@@ -353,6 +353,13 @@ func (m Metric) SafeToThresholdOn() bool {
 	return m.ThresholdUse == ThresholdUseAcceptance
 }
 
+// ECCModeUnsupported is the eccMode value a runner emits when the part has NO
+// ECC subsystem at all: every GPU on the node answered N/A for its ECC mode.
+// It is the only state in which an ECC counter may be declared unmeasurable
+// rather than omitted. Runners print it verbatim; a consumer should compare
+// against this constant rather than copy the literal.
+const ECCModeUnsupported = "unsupported"
+
 // registry holds the metrics the project itself emits. It is intentionally not
 // a closed world: a runner may emit a metric that is not registered, and that
 // is allowed so long as the name obeys the grammar. The registry exists to stop
@@ -365,6 +372,30 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"messageBytes": {
+		Name: "messageBytes", Unit: UnitNone,
+		Description:  "the RDMA message size, in bytes, the bandwidth phase actually ran. It differs from the requested size when the runner reduced the plan to fit RLIMIT_MEMLOCK (see memlockReduced). Evidence: the figure beside it is only as meaningful as the plan that produced it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"queuePairs": {
+		Name: "queuePairs", Unit: UnitNone,
+		Description:  "the number of RDMA queue pairs the bandwidth phase actually ran, after any reduction to fit RLIMIT_MEMLOCK. Evidence, not a gate",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"bandwidthWindowS": {
+		Name: "bandwidthWindowS", Unit: UnitSeconds,
+		Description:  "the seconds the bandwidth phase actually ran, which is the run's duration less the slice reserved for the latency phase. Evidence: elapsedS and durationRequestedS describe the whole execution, this one the bandwidth window",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memlockReduced": {
+		Name: "memlockReduced", Unit: UnitNone,
+		Description:  "1 when the runner shrank the message size or queue-pair count to fit the container's RLIMIT_MEMLOCK, 0 when the requested plan ran. A reduced run still measures a healthy bandwidthGbps, so this is the only machine-readable sign that the node's memlock ceiling will make a real RDMA workload fail. Evidence: a flag has no ordering a threshold could use",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"tcpThroughputGbps": {
 		Name: "tcpThroughputGbps", Unit: UnitGigabitsPerSecond,
@@ -1052,6 +1083,26 @@ var registry = map[string]Metric{
 		// only on the specific SKUs that have no ECC subsystem, not on every
 		// single-device node. See that comment.
 	},
+	// The row remapper's two ACTIONABLE states, as opposed to remappedRows'
+	// lifetime history. Both are CURRENT state read from the driver, so AggLast:
+	// summing them across the windows of a soak would count one outstanding
+	// remap once per window. A part with no ECC subsystem, or AMD (no remapper),
+	// declares them n/a; that is why a gate on them is normally written
+	// RequiredIfMeasurable, but not MayBeUnmeasurable (see remappedRows).
+	"remappedRowsFailure": {
+		Name: "remappedRowsFailure", Unit: UnitNone,
+		Description:  "count of GPUs reporting a row remap that FAILED, meaning the part has no spare rows left to repair itself; non-zero is a part to replace, not a historical count",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"remappedRowsPending": {
+		Name: "remappedRowsPending", Unit: UnitNone,
+		Description:  "count of GPUs with a row remap recorded but not yet applied; a reset is needed to complete it, so a node reporting one is not yet in its repaired state",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
@@ -1553,7 +1604,7 @@ var registry = map[string]Metric{
 	},
 	"eccMode": {
 		Name: "eccMode", Unit: UnitNone,
-		Description:  "whether ECC is enabled on the device, as the driver reports it (\"Enabled\"/\"Disabled\"). A LABEL: a threshold is compared as a float64, so gating on it fails closed on every node forever and reads as a hardware verdict. It is what tells \"this part has no ECC\" from \"ECC was switched off\", and only the first is declarable as unmeasurable",
+		Description:  "the node's ECC mode, as runners report it: \"enabled\", \"disabled\", \"mixed\" (its GPUs disagree) or \"unsupported\" (every GPU answered N/A, so the part has no ECC subsystem; see ECCModeUnsupported). A LABEL: a threshold is compared as a float64, so gating on it fails closed on every node forever and reads as a hardware verdict. It is what tells \"this part has no ECC\" from \"ECC was switched off\", and only the first is declarable as unmeasurable",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

@@ -124,6 +124,9 @@ type Rendezvous struct {
 	NRanks   int32
 	RootHost string
 	RootNode string
+	// CollectiveID names the collective this rank belongs to. It is recorded in
+	// the rank's record for `burnin merge` and never reaches a runner.
+	CollectiveID string
 }
 
 // Roles.
@@ -705,7 +708,7 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 				if prior := strings.TrimSpace(parsed.Message); prior != "" {
 					message = strings.TrimSpace(message + " [" + prior + "]")
 				}
-				ev.violations = violationsFor(out)
+				ev.violations = ViolationsFor(out)
 				if more := out.ViolationSummary(); more != "" {
 					message = strings.TrimSpace(message + " [" + more + "]")
 				}
@@ -718,7 +721,7 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 			}
 			// Unconditional like NotEvaluated above and unlike violations: a
 			// Failed attempt still cleared some OTHER gates (#262).
-			ev.applied = appliedFor(out)
+			ev.applied = AppliedFor(out)
 		}
 
 	case runner.VerdictFail:
@@ -801,7 +804,9 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-func violationsFor(out verdict.Outcome) []api.Violation {
+// ViolationsFor converts an Outcome's violations to the stored shape. Exported so
+// `burnin merge` records a merged collective's gates exactly as a run does.
+func ViolationsFor(out verdict.Outcome) []api.Violation {
 	if len(out.Violations) == 0 {
 		return nil
 	}
@@ -818,7 +823,8 @@ func violationsFor(out verdict.Outcome) []api.Violation {
 	return vs
 }
 
-func appliedFor(out verdict.Outcome) []api.AppliedGate {
+// AppliedFor is ViolationsFor's counterpart for the satisfied gates.
+func AppliedFor(out verdict.Outcome) []api.AppliedGate {
 	if len(out.Applied) == 0 {
 		return nil
 	}

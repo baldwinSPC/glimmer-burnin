@@ -31,6 +31,7 @@
 package runner
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -103,7 +104,39 @@ var skipMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_SKIP\b`)
 // shape of a legitimate skip, whose normal form is exactly "no metrics". The
 // stored Message becomes a stack frame like "/src/main.go:132 +0x1d", which
 // reads as nothing in particular.
-func DeclaresSkip(stdout string) bool { return skipMarker.MatchString(stdout) }
+//
+// The marker is looked for in the runner's OWN lines only. Fenced artifact
+// payloads are evidence the runner carried out, not statements it made, so a
+// line inside one that happens to start with FOO_SKIP (a log excerpt, a captured
+// tool report) declares nothing. It is the same split Parse applies before the
+// metric scan.
+//
+// The marker is still honoured on ANY such line, not only the last: a container
+// log merges stderr into stdout and every runner here logs prose to stderr after
+// printing its marker, so demanding it be last would turn honest skips into
+// Errors.
+func DeclaresSkip(stdout string) bool {
+	_, lines := extractArtifacts(stdout)
+	return declaresSkipIn(lines)
+}
+
+// declaresSkipIn is DeclaresSkip over lines extractArtifacts already separated
+// from the artifact payloads.
+func declaresSkipIn(lines []string) bool {
+	return skipMarker.MatchString(strings.Join(lines, "\n"))
+}
+
+// passMarker matches a runner's positive declaration that it passed: an
+// upper-case token ending in _PASS at the start of a line — FP4_GEMM_PASS,
+// NCCL_PASS, CPU_BENCH_PASS. The pass-side twin of skipMarker.
+var passMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_PASS\b`)
+
+// DeclaresPass reports whether the runner's output positively declares a pass.
+//
+// It is what lets a runner with nothing to MEASURE still say it looked: a pass
+// marker is a statement the runner chose to print, which a process killed
+// before its first line never makes. See Result.Silent.
+func DeclaresPass(stdout string) bool { return passMarker.MatchString(stdout) }
 
 // passMarker matches a runner's positive declaration that it passed: an
 // upper-case token ending in _PASS at the start of a line — FP4_GEMM_PASS,
@@ -455,19 +488,34 @@ func Parse(kind, stdout string, exitCode int) Result {
 	// recoverable mistake — a runner that skips honestly but forgets the marker
 	// is reported as unjudged and retried, which is visible and cheap. The
 	// opposite mistake certifies a fleet nobody looked at.
-	if exitCode == 2 && !DeclaresSkip(stdout) {
+	//
+	// Fenced artifacts are lifted out FIRST, and their payload lines never reach
+	// the skip check or the scanner below. A dcgmi JSON document is full of
+	// `"key": value` lines and several would parse as metrics — so without this,
+	// a runner returning evidence would silently rewrite its own measurements —
+	// and a payload line that looks like a marker must not declare a skip.
+	artifacts, lines := extractArtifacts(stdout)
+	res.Artifacts = artifacts
+	if exitCode == 2 && !declaresSkipIn(lines) {
 		res.Verdict = VerdictError
 		res.UndeclaredSkip = true
 	}
 	res.DeclaredPass = DeclaresPass(stdout)
 	kindAliases := aliases[kind]
 
-	// Fenced artifacts are lifted out FIRST, and their payload lines never reach
-	// the scanner below. A dcgmi JSON document is full of `"key": value` lines
-	// and several would parse as metrics — so without this, a runner returning
-	// evidence would silently rewrite its own measurements.
-	artifacts, lines := extractArtifacts(stdout)
-	res.Artifacts = artifacts
+	unregistered := ""
+	if exitCode == 2 && res.Verdict == VerdictSkip {
+		if ok, want := skipAllowedFor(kind, declaredSkipMarkers(lines)); !ok {
+			// A marker, but not one this built-in kind's runners can print (see
+			// SkipMarkers). Exit 2 beside it is as likely a crash as a skip, so
+			// it is an Error; the message is set after the scan below, which
+			// would otherwise overwrite it with the runner's last line.
+			res.Verdict = VerdictError
+			unregistered = fmt.Sprintf("runner exited 2 declaring %s, which is not a skip marker the %q runner "+
+				"can print (%s) — not a recognised skip, so the hardware is UNJUDGED",
+				strings.Join(declaredSkipMarkers(lines), ", "), kind, describeSet(want))
+		}
+	}
 
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -506,7 +554,18 @@ func Parse(kind, stdout string, exitCode int) Result {
 		delete(res.Unmeasurable, name)
 		res.Metrics[name] = value
 	}
+	if unregistered != "" {
+		res.Message = unregistered
+	}
 	return res
+}
+
+// describeSet renders a kind's marker set for a message.
+func describeSet(set []string) string {
+	if len(set) == 0 {
+		return "this kind has no skip at all"
+	}
+	return "expected " + strings.Join(set, " or ")
 }
 
 // isUnmeasurable recognises the reserved value. Only this exact spelling counts:
