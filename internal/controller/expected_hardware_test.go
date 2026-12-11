@@ -151,7 +151,7 @@ func TestPair_IfPresentApplicabilityKeepsTheSkip(t *testing.T) {
 	}
 }
 
-func probeTest() *burninv1alpha1.BurnInTest {
+func expectedHardwareProbeTest() *burninv1alpha1.BurnInTest {
 	return &burninv1alpha1.BurnInTest{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "probe"},
 		Spec: burninv1alpha1.BurnInTestSpec{Kind: burninv1alpha1.KindFingerprintProbe, Scope: burninv1alpha1.ScopeNode,
@@ -165,7 +165,7 @@ func runProbe(t *testing.T, allocatable int, stdout string) *burninv1alpha1.Node
 	if allocatable >= 0 {
 		node.Status.Allocatable = corev1.ResourceList{"nvidia.com/gpu": *resource.NewQuantity(int64(allocatable), resource.DecimalSI)}
 	}
-	h := newHarness(t, node, probeTest(),
+	h := newHarness(t, node, expectedHardwareProbeTest(),
 		profile("p", nil, false, testRef("probe")),
 		newRun("run1", "p", "spark-a"),
 		nodeFingerprintWithHCA("spark-a"))
