@@ -280,7 +280,7 @@ func (hostLinks) setUp(iface string, up bool) error {
 	if err != nil {
 		return err
 	}
-	defer syscall.Close(fd)
+	defer func() { _ = syscall.Close(fd) }() // a query socket
 	var req ifreqFlags
 	copy(req.name[:], iface)
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocGIFFLAGS, uintptr(unsafe.Pointer(&req))); e != 0 {

@@ -705,7 +705,7 @@ func printCalibration(w io.Writer, res *calibrated, data *calibData, o calibrate
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Test, r.Metric, dash(shortCmp(r.Comparison)),
 			dash(r.Predicted), dash(r.P5), dash(r.Median), dash(r.P95), dash(r.Proposed), n, r.Flag, r.Note)
 	}
-	tw.Flush()
+	_ = tw.Flush() // a printed report, as fmt.Fprint* to it is
 	if len(res.Outliers) > 0 {
 		fmt.Fprintln(w, "\nOUTLIER NODES (left out of the band for that metric; they will not pass the gate it sets)")
 		for _, ou := range res.Outliers {

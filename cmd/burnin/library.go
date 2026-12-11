@@ -284,7 +284,9 @@ func runOutliers(args []string) error {
 		for _, f := range all {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", f.Metric, f.Group, f.Node, f.Outcome, f.Reason)
 		}
-		tw.Flush()
+		if err := tw.Flush(); err != nil {
+			return fmt.Errorf("writing the outlier table: %w", err)
+		}
 	}
 	failed, unjudged := 0, 0
 	for _, f := range all {

@@ -195,7 +195,7 @@ func (c *Client) Do(ctx context.Context, r Request) (Response, error) {
 		// construction (userinfo is refused above).
 		return Response{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return Response{}, err

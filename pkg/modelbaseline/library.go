@@ -125,12 +125,12 @@ func Write(dir string, e *Entry) (string, error) {
 		return "", err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(path)
+		_ = f.Close()       // the write error being returned is the one that matters
+		_ = os.Remove(path) // best-effort: a partial revision must not be left behind
 		return "", err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(path)
+		_ = os.Remove(path) // best-effort: a partial revision must not be left behind
 		return "", err
 	}
 	return path, nil

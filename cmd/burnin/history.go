@@ -290,7 +290,7 @@ func runHistoryDashboard(args []string) error {
 		return exitWith(exitError, err)
 	}
 	if err := history.Dashboard(w, fleet, time.Now()); err != nil {
-		w.Close()
+		_ = w.Close() // the dashboard error being returned is the one that matters
 		return exitWith(exitError, err)
 	}
 	return w.Close()

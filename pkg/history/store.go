@@ -183,7 +183,7 @@ func appendFile(path string, b []byte) error {
 		return err
 	}
 	if _, err := f.Write(b); err != nil {
-		f.Close()
+		_ = f.Close() // the write error being returned is the one that matters
 		return err
 	}
 	return f.Close()
@@ -261,7 +261,7 @@ func readLines(path string, fn func(line []byte, n int) error) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only
 	r := bufio.NewReaderSize(f, 1<<20)
 	for n := 1; ; n++ {
 		line, err := r.ReadBytes('\n')

@@ -161,7 +161,7 @@ func (c *redfishClient) get(ctx context.Context, ref string) (resource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", u.Path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %v", u.Path, err)

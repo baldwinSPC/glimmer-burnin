@@ -214,7 +214,7 @@ func (c *bmcClient) do(ctx context.Context, method, ref string, body any) (map[s
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s %s: %w", method, u.Path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("%s %s: %v", method, u.Path, err)
