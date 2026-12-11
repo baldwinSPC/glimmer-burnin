@@ -82,10 +82,10 @@ const (
 	// UNVERIFIED on hardware: the runner in runners/rvs-diag builds and its
 	// decision logic is tested against fixtures built from RVS's documented
 	// result schema, but it has not run against a real part, has no published
-	// image, and pkg/runnerimages carries no default for it. RVS itself is
-	// never in the image: every RVS build links libpci (GPL-2.0), so the
-	// image is the wrapper alone and RVS is the site's to supply. See
-	// runners/rvs-diag/README.md.
+	// image, and pkg/runnerimages carries no default for it. The image builds
+	// RVS from source at a pinned commit and carries it, with its licence
+	// texts (MIT, NCSA, BabelStream) and the distro libpci it links; see
+	// runners/rvs-diag/README.md, "Licensing".
 	KindRVSDiag TestKind = "rvs-diag"
 
 	KindThermalSoak TestKind = "thermal-soak"   // Node: hold load, assert no throttle/trip

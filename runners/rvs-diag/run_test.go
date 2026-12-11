@@ -156,7 +156,7 @@ func TestAbsentRVSIsAnErrorNeverASkip(t *testing.T) {
 	if code != exitError || res.Verdict != runner.VerdictError {
 		t.Fatalf("code %d verdict %v\n%s", code, res.Verdict, out)
 	}
-	if !strings.Contains(res.Message, "not in this image") {
+	if !strings.Contains(res.Message, "was not found") {
 		t.Errorf("message = %q", res.Message)
 	}
 }

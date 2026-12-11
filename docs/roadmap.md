@@ -110,7 +110,7 @@ scarce resource, which is time on silicon.
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
-| `rvs-diag` | AMD vendor diagnostic suite | Node | — | in tree (unverified; site-supplied RVS) | — | [#169] · [#668] |
+| `rvs-diag` | AMD vendor diagnostic suite | Node | — | in tree (unverified; RVS bundled) | — | [#169] · [#668] |
 | `xpum-diag` | Intel vendor diagnostic suite | Node | — | — | spike | [#172] |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |

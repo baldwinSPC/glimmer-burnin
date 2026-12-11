@@ -181,9 +181,9 @@ func run(out io.Writer) int {
 	// says nothing about the hardware, and it has a fix.
 	bin, err := exec.LookPath(cfg.rvsBin)
 	if err != nil {
-		msg := "ROCm Validation Suite is not in this image (" + cfg.rvsBin + " not found on PATH). " +
-			"This image ships the wrapper only; RVS is supplied by the site — see the README, " +
-			"\"Supplying RVS\""
+		msg := "ROCm Validation Suite was not found: " + cfg.rvsBin + " is not on PATH. " +
+			"This image bundles it at /opt/rocm/bin/rvs; a BURNIN_RVS_BIN override must be mounted " +
+			"(README, \"Using a site-supplied RVS\")"
 		rep.set(keyReason, msg)
 		return finish(out, rep, exitError, markerError, msg)
 	}

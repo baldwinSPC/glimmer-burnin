@@ -20,9 +20,10 @@ on:
           - compute-smoke
           - clockprobe
           - dcgm-diag
-          # UNVERIFIED on hardware, and the image is the wrapper ONLY (RVS is
-          # site-supplied; see runners/rvs-diag/README.md). Do not publish
-          # until a real run has produced the captures the README asks for.
+          # UNVERIFIED on hardware (RVS is built into the image; see
+          # runners/rvs-diag/README.md). linux/amd64 only, so it also needs
+          # the per-runner platform awareness of #319. Do not publish until a
+          # real run has produced the captures the README asks for.
           - rvs-diag
           - host-health
           - memory-bw

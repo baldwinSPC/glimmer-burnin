@@ -605,6 +605,10 @@ jobs:
             platform: linux/arm64
           - runner: gpu-burn-rocm
             platform: linux/arm64
+          # rvs-diag builds AMD's ROCm Validation Suite from source against
+          # the ROCm devel image, which AMD publishes for amd64 only.
+          - runner: rvs-diag
+            platform: linux/arm64
           # xpu-diag (#172, UNVERIFIED): its Dockerfile hardcodes amd64 Level
           # Zero .deb URLs and Intel Data Center GPUs pair with x86_64 hosts
           # only, so an arm64 leg would build an image for a machine that

@@ -18,9 +18,11 @@ style follow `dcgm-diag` deliberately.
 > `pkg/runnerimages` has no default for it, so a `BurnInTest` of this kind must
 > name `spec.runner.image`.
 
-> **This image does not contain RVS.** It contains our Apache-2.0 wrapper and
-> nothing else. RVS is supplied by the site; see
-> [Supplying RVS](#supplying-rvs) and [Licensing](#licensing) for why.
+> **This image contains RVS**, built from source at a pinned upstream commit
+> (`rocm-7.2.4`) on the ROCm 7.2.4 userland, next to our Apache-2.0 wrapper.
+> Nothing has to be supplied by the site. See [Licensing](#licensing) for what
+> that carries, and [Using a site-supplied RVS](#using-a-site-supplied-rvs) for
+> the override.
 
 ## The workload
 
@@ -165,7 +167,7 @@ figure itself in a profile once the capture says what it looks like.
 | `BURNIN_RVS_TST_TARGET_TEMP_C`, `BURNIN_RVS_TST_THROTTLE_TEMP_C` | *(unset)* | Both required when `tst` is named |
 | `BURNIN_RVS_STRESS_SECONDS` | `120` | Duration of each stress module's own run (min 10) |
 | `BURNIN_RVS_CONFIG` | *(unset)* | A site-written RVS config, passed as `-c`. Requires `BURNIN_RVS_MODULES` naming the modules it runs, so there is a list to hold the results against |
-| `BURNIN_RVS_BIN` | `rvs` | Path to the binary |
+| `BURNIN_RVS_BIN` | `rvs` | The RVS binary; `rvs` resolves to the bundled `/opt/rocm/bin/rvs`. See [Using a site-supplied RVS](#using-a-site-supplied-rvs) |
 | `BURNIN_RVS_KFD_PATH` | `/dev/kfd` | The device node the pre-flight check looks for |
 
 The generated config uses the parameter blocks RVS ships as its own examples
@@ -174,53 +176,18 @@ and the GST/IET examples in `docs/ug1main.md`), trimmed, not tuned. `peqt` asser
 only `kernel_driver: ^amdgpu$`; link speed and width are properties of the
 platform, so a profile that wants them supplies a site config.
 
-## Supplying RVS
+## Running it
 
-The image ships no RVS, so one of these is required. Without it the runner prints
-its metrics, says why, and exits `3` (**unjudged**).
-
-**1. Build a site image (the supported route).** The wrapper is a static binary
-and the Dockerfile's `RUNTIME_IMAGE` build arg replaces the base, so a site that
-already builds a ROCm image with RVS in it adds the wrapper to that image:
-
-```sh
-docker build --build-arg RUNTIME_IMAGE=registry.example.com/site-rocm-rvs:7.2.4 \
-  -t registry.example.com/site-rvs-diag:dev runners/rvs-diag
-```
-
-Install RVS into that base from AMD's `rocm-validation-suite` package in a ROCm
-apt/yum repository, or from the tarball the upstream README documents
-(`amdrocm7-rvs-…-Linux.tar.gz`, extracted into `$ROCM_PATH/extras-7`), or build
-it from source. `rvs` must be on `PATH` (the image prepends `/opt/rocm/bin`).
-The resulting image carries libpci (GPL-2.0-or-later) and the NCSA-licensed `mem`
-module: it is **for the site's own use and must not be published or
-redistributed from this project**.
-
-**2. Copy RVS out of the site's image at run time**, with `spec.runner.prepare`
-(the same mechanism `dcgm-diag` documents), onto the published wrapper image:
-
-```yaml
-spec:
-  runner:
-    prepare:
-      - image: registry.example.com/site-rocm-rvs:7.2.4
-        copyFrom: /opt/rocm
-        mountPath: /opt/rocm
-```
-
-This is **not verified** and needs care: the wrapper's base is distroless, which
-has neither `libpci` nor a ROCm-matching userland, so RVS would also need its
-shared-library dependencies copied. Route 1 does not have this problem.
-
-Either way the pod needs the devices, declared under `spec.runner.hostPaths`
-(`/dev/kfd` and `/dev/dri`, type `CharDevice`), and a uid that can open them:
+The pod needs the devices, declared under `spec.runner.hostPaths` (`/dev/kfd`
+and `/dev/dri`) unless the cluster's device plugin injects them, and a uid that
+can open them:
 
 ```yaml
 spec:
   kind: rvs-diag
   durationSeconds: 3600
   runner:
-    image: registry.example.com/site-rvs-diag:dev
+    image: registry.example.com/glimmer-burnin-rvs-diag:dev   # no published tag yet
     hostPaths:
       - {path: /dev/kfd, mountPath: /dev/kfd, readOnly: false, type: CharDevice}
       - {path: /dev/dri, mountPath: /dev/dri, readOnly: false, type: Directory}
@@ -231,56 +198,88 @@ spec:
       amd.com/gpu: 1
 ```
 
-(See `docs/vendors/amd.md` for the AMD node requirements; if the cluster's device
-plugin already injects the device nodes, drop the `hostPaths`.)
+(See `docs/vendors/amd.md` for the AMD node requirements.)
+
+## Using a site-supplied RVS
+
+The bundled RVS is the default. A site that must run its own build instead
+(a different ROCm line, a patched RVS) points `BURNIN_RVS_BIN` at it:
+
+```yaml
+    env:
+      - {name: BURNIN_RVS_BIN, value: /site-rocm/bin/rvs}
+```
+
+and mounts that tree with `spec.runner.hostPaths` or copies it in with
+`spec.runner.prepare`. That RVS loads its modules relative to its own binary
+(`../lib/rvs/`, `../share/rocm-validation-suite/conf/`), so the whole install
+tree is needed, and its shared libraries must resolve in this image (the
+bundled ROCm 7.2.4 userland, or the site's own on `LD_LIBRARY_PATH`). This
+override is **not verified**. If `BURNIN_RVS_BIN` does not resolve, the run is
+an `Error`, never a skip.
 
 ## Licensing
 
-**Verdict: RVS is MIT, and it still cannot be bundled.**
+**Decision: RVS is bundled.** It was first kept out of the image (the site
+supplied it, like DCGM for `dcgm-diag`) because of the libpci and NCSA findings
+below; the maintainer has since decided to bundle it and accept the
+obligations, which this image meets as follows. CLAUDE.md ("Licensing rules")
+records the decision and its limits.
 
-- **RVS itself is MIT.** `LICENSE` at `rocm-7.2.4`
-  (`bbbb2699dd534bce6cbf7bb8be7baf1a866937d6`) is the MIT License, "Copyright (c)
-  2018-2025 Advanced Micro Devices, Inc.", and GitHub's licence API classifies the
-  repository `MIT`. The Dockerfile re-reads `LICENSE` on every build.
-- **Every RVS build links libpci, GPL-2.0-or-later (pciutils).**
-  `rvs/CMakeLists.txt` puts `libpci.so` in `PROJECT_LINK_LIBS`, `rvslib` compiles
-  `src/pci_caps.cpp` into every module, and the upstream packages declare a
-  runtime dependency on `libpci3`. There is no option to build without it. This is
-  the same finding that pins `ib-write-bw`'s perftest below v4.5 (see `NOTICE`),
-  and the policy ("a GPL library may not ship in an image this project
-  publishes") gives the same answer.
-- **The `mem` module is rocm_memtest, University of Illinois/NCSA licence**
-  (`mem.so/README.md`) — permissive, but not on `hack/licenses-allowed.txt`.
-- RVS also needs a matching ROCm userland (HIP, rocBLAS, amd_smi) that the
-  distroless base does not have.
+| Component | Licence | How it is in the image | Obligation, and how it is met |
+|-----------|---------|------------------------|-------------------------------|
+| RVS (`rvs`, `librvslib`, modules) | MIT, © Advanced Micro Devices | built from source at `rocm-7.2.4` (`bbbb2699dd534bce6cbf7bb8be7baf1a866937d6`) | notice + licence text: `/usr/share/licenses/rocm-validation-suite/LICENSE-rocm-validation-suite-MIT.txt` |
+| `mem` module (rocm_memtest, a cuda_memtest fork) and `babel.so/include/rvs_memkernel.h` | University of Illinois/NCSA | compiled into `libmem.so` / `libbabel.so` | reproduce the copyright and licence in the documentation: `LICENSE-mem-rocm_memtest-NCSA.txt`, `LICENSE-babel-rvs_memkernel-NCSA.txt`, extracted from the pinned source at build time |
+| `babel` module (BabelStream, © Tom Deakin, Simon McIntosh-Smith, University of Bristol) | BabelStream's own STREAM-derived licence (not OSI; GitHub classifies it `NOASSERTION`) | compiled into `libbabel.so` | free to use and redistribute; **published** results from modified code must be labelled (e.g. "based on a variant of the BabelStream benchmark code"). Text: `LICENSE-babel-BabelStream.txt`, carried in this repository (`licenses/`) from `UoB-HPC/BabelStream` at `5913391d80cd54b6a509c587fe7cec31f8005a1d` because RVS does not carry it |
+| mxDataGenerator | MIT, © Advanced Micro Devices | header-only, fetched by RVS's configure at the commit RVS pins (`12c016dc…`), asserted by the build | `LICENSE-mxDataGenerator-MIT.txt` |
+| libpci (pciutils) | **GPL-2.0-or-later** | the Ubuntu archive's unmodified `libpci3`, **dynamically linked** by every RVS binary; not compiled in | source availability: the exact package and source-package version are written to `libpci-SOURCE.txt` at build time, and that source is in the Ubuntu archive; the licence is `/usr/share/doc/libpci3/copyright` |
+| ROCm userland (HIP, ROCr, rocBLAS, hipBLASLt, hipRAND, rocRAND, amd_smi, …) and other distro libraries | each package's own (mostly MIT/NCSA) | installed unmodified from `repo.radeon.com/rocm/apt/7.2.4` and the Ubuntu archive | each package's copyright files as dpkg installs them; the full list with versions is `RUNTIME-PACKAGES.txt` |
 
-So the image is the wrapper alone, like `dcgm-diag`'s. The first two facts are
-re-asserted at build time as a **tripwire**: if upstream stops linking libpci or
-the `mem` module changes licence, the build fails and says to re-read this
-section, so the decision does not outlive its premises. The tripwire is not a
-promise that bundling becomes acceptable — it is a prompt to look.
+How the image keeps this true:
+
+- The runtime packages are **derived**, not hand-listed: the build maps every
+  library the shipped RVS binaries resolve to the dpkg package that owns it,
+  and the runtime stage installs exactly that set. A new link dependency shows
+  up as a new line in `RUNTIME-PACKAGES.txt` (and the build log), not as a
+  silent addition.
+- Every licence fact above is **re-asserted on every build** from the pinned
+  source: RVS's `LICENSE` is MIT, `mem` is Illinois/NCSA, `babel` still carries
+  the BabelStream copyright, mxDataGenerator is the pinned commit and MIT, and
+  libpci is still linked. If one changes, the build fails and says to update
+  this section and `NOTICE`.
+- Only `rvs`, `librvslib`, the module libraries and their `conf/` ship; no RVS
+  source, headers or test scripts.
+
+Our own wrapper is Apache-2.0, stdlib-only, and links none of the above: it
+runs `rvs` as a separate process.
 
 ## Build
 
 ```sh
-docker build -t glimmer-burnin-rvs-diag:dev .
+docker build --platform linux/amd64 -t glimmer-burnin-rvs-diag:dev .
 ```
 
-Build args: `RVS_REF` (`rocm-7.2.4`), `RVS_SHA`, `RVS_REPO`, `GO_IMAGE`,
-`RUNTIME_IMAGE`. `RVS_SHA` is the **peeled** commit of an annotated tag
+**linux/amd64 only**: AMD publishes the ROCm devel image and userland for amd64
+alone, and every AMD accelerator host is amd64. CI excludes the arm64 leg. The
+build is heavy (the ROCm devel image, and RVS's device code for every offload
+target upstream lists).
+
+Build args: `RVS_REF` (`rocm-7.2.4`), `RVS_SHA`, `RVS_REPO`,
+`MXDATAGENERATOR_SHA`, `ROCM_IMAGE` (the ROCm 7.2.4 devel image, pinned by
+digest), `ROCM_VERSION` (`7.2.4`, the apt repository the runtime installs
+from), `RUNTIME_BASE`, `GO_IMAGE`. `RVS_REF`, `ROCM_IMAGE` and `ROCM_VERSION`
+must name the same ROCm release. `RVS_SHA` is the **peeled** commit of an
+annotated tag
 (`git ls-remote https://github.com/ROCm/ROCmValidationSuite 'refs/tags/rocm-7.2.4^{}'`),
-not the tag object's id (`fe54196e…`). The clone is for the assertions only and
-nothing from it is shipped.
+not the tag object's id (`fe54196e…`).
 
-The build asserts, besides the pin: the `LICENSE` is still MIT; the libpci/NCSA
-tripwire above; and that **every key the reader depends on appears in RVS's own
-result schema** (`docs/schemas/<module>.schema`) at the pinned commit — the
-analogue of `dcgm-diag`'s field-id check. A key renamed upstream fails the build
-instead of reading as "no measurement" on a fleet.
-
-The wrapper is a `CGO_ENABLED=0` Go binary and every stage is
-`--platform=$BUILDPLATFORM`, so both `linux/amd64` and `linux/arm64` cross-compile
-natively. AMD parts pair with x86 hosts, so only amd64 matters in practice.
+Besides the pins and the licence assertions above, the build asserts that
+**every key the reader depends on appears in RVS's own result schema**
+(`docs/schemas/<module>.schema`) at the pinned commit — the analogue of
+`dcgm-diag`'s field-id check. A key renamed upstream fails the build instead of
+reading as "no measurement" on a fleet. The final stage then checks that every
+shipped RVS binary resolves all its libraries and that the licence files are in
+place.
 
 ## Unverified
 
@@ -298,7 +297,7 @@ source at `rocm-7.2.4`, and checked only against fixtures constructed from them
 - Whether a `peqt` run with `kernel_driver: ^amdgpu$` passes on such a part.
 - What RVS exits with on each failure path beyond what the source shows.
 
-**To close it:** on an AMD node with RVS installed, run each of levels 1–3 and the
+**To close it:** on an AMD node, with this image, run each of levels 1–3 and the
 stress modules with `rvs -c <generated conf> -j out.json` and keep `out.json`,
 stdout and stderr; write the parser test and the gateable throughput metrics
 against those captures; record the real budgets; then, and only then, consider a

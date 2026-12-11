@@ -16,7 +16,7 @@ suggests.
 | `memory-bw` | device bandwidth | planned — TransferBench image |
 | `nccl` | collective bandwidth | planned — rccl-tests image |
 | `host-health` | amdgpu RAS counters | planned |
-| `rvs-diag` | ROCm Validation Suite wrapper | **in tree, unverified** — wrapper only; RVS is site-supplied ([why](../../runners/rvs-diag/README.md#licensing)) |
+| `rvs-diag` | ROCm Validation Suite wrapper | **in tree, unverified** — RVS built from source and bundled ([licensing](../../runners/rvs-diag/README.md#licensing)) |
 | `gpu-burn`, `thermal-soak`, `clockprobe` | compute and thermal soak | later — RVS `gst`/`iet` wrappers |
 | `compute-smoke`, `gpudirect-rdma`, `dcgm-diag` | — | not applicable; NVIDIA-specific |
 
@@ -60,7 +60,7 @@ licensed, and a site can use them directly today:
 
 | Tool | Licence | Becomes |
 |---|---|---|
-| ROCm Validation Suite (RVS) | MIT, but links GPL libpci — wrapper only, see [`rvs-diag`](../../runners/rvs-diag/README.md) | `rvs-diag` (site supplies RVS) |
+| ROCm Validation Suite (RVS) | MIT; its `mem` module NCSA, `babel` BabelStream; links the distro's GPL libpci — see [`rvs-diag`](../../runners/rvs-diag/README.md#licensing) | `rvs-diag` (RVS bundled) |
 | rccl-tests | BSD-3-Clause | the `nccl` AMD image |
 | TransferBench | MIT | the `memory-bw` AMD image |
 

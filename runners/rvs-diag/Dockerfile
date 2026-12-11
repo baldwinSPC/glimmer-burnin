@@ -3,48 +3,46 @@
 # burn-in runner contract — key=value metrics on stdout and an exit code of
 # 0 (pass) / 1 (fail) / 3 (unjudged).  There is no exit 2; see main.go.
 #
-# ── What this image contains, and what it deliberately does not ───────────────
+# ── What this image contains ──────────────────────────────────────────────────
 #
-# It contains one thing: our Apache-2.0 Go wrapper, statically linked, on the
-# same distroless base dcgm-diag ships.  It contains NO RVS.
+#   - our Apache-2.0 Go wrapper, statically linked
+#   - RVS itself (`rvs`, librvslib, the module .so files and their conf),
+#     BUILT FROM SOURCE here at a pinned commit of ROCm/ROCmValidationSuite
+#   - the ROCm userland and distro libraries those binaries link, installed
+#     unmodified from AMD's ROCm apt repository and the Ubuntu archive
 #
-# RVS is MIT licensed (verified below, from the fetched LICENSE), and that is
-# NOT the whole story, which is why this image does not carry it:
+# RVS is bundled by a deliberate licensing decision, recorded in CLAUDE.md
+# ("Licensing rules"), NOTICE and README.md ("Licensing").  In short:
 #
-#   - Every RVS build links libpci (GPL-2.0-or-later, pciutils) unconditionally:
-#     rvs/CMakeLists.txt sets PROJECT_LINK_LIBS to include libpci.so, rvslib
-#     compiles src/pci_caps.cpp into every module, and the upstream packages
-#     declare a runtime dependency on libpci3.  There is no configure switch to
-#     turn it off.  A GPL library may not ship in an image this project
-#     publishes (CLAUDE.md, "Licensing rules"); the same finding is why
-#     ib-write-bw pins perftest below v4.5.
-#   - Its mem module is rocm_memtest, under the University of Illinois/NCSA
-#     licence, which is not on this project's allow-list (mem.so/README.md).
-#   - The runtime also needs a matching ROCm userland (HIP, rocBLAS, amd_smi).
+#   - RVS is MIT (Advanced Micro Devices).  Asserted below from LICENSE.
+#   - Its mem module (and one babel header) is rocm_memtest/cuda_memtest code
+#     under the University of Illinois/NCSA licence.  Permissive; its text
+#     travels in the image.  Asserted below.
+#   - Its babel module is BabelStream code (University of Bristol) under
+#     BabelStream's own STREAM-style licence: free redistribution, with a
+#     labelling condition on PUBLISHED results.  Its text travels in the image.
+#   - Every RVS binary links libpci (pciutils, GPL-2.0-or-later).  It is NOT
+#     compiled in: it is the Ubuntu archive's unmodified `libpci3` package,
+#     linked dynamically, whose corresponding source the Ubuntu archive
+#     carries.  The exact package version is recorded in the image.
 #
-# So RVS is supplied by the SITE, from an image or install it has already
-# accepted those licences for, and this wrapper runs next to it.  The tripwire
-# below re-reads the upstream facts the decision rests on on every build, so
-# the decision is revisited if they change rather than silently outliving them.
-# See README.md, "Supplying RVS".
+# Licence texts land in /usr/share/licenses/rocm-validation-suite/.  The ROCm
+# and Ubuntu packages keep their own copyright files where dpkg puts them.
+#
+# PLATFORM: linux/amd64 ONLY.  AMD publishes the ROCm toolchain and userland for
+# amd64 alone, and every AMD accelerator host is amd64 — the same reasoning as
+# the -rocm runners.  ci.yml excludes the arm64 leg.
 
+# Every ARG a FROM expands is declared here, before the first FROM.
 ARG GO_IMAGE=golang:1.26
+# The ROCm line this image is built on.  RVS_REF below MUST be the same ROCm
+# release: RVS is versioned with ROCm and builds against its headers.  Pinned
+# by digest as well as tag, because the build stage's contents decide which
+# packages the runtime stage installs.
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.4-complete@sha256:92f309c51b52cef8762867848f1529dee821624f23cd5df38455e819538f762f
+ARG RUNTIME_BASE=docker.io/library/ubuntu:24.04
 
-# The base of the shipped image, declared in the global scope because an ARG a
-# FROM expands must be declared before the first FROM.
-#
-# Overriding it is the supported way for a SITE to build a self-contained image
-# for its own use: point it at an image that already carries RVS and its ROCm
-# userland.
-#
-#   docker build --build-arg RUNTIME_IMAGE=registry.example.com/site-rocm-rvs:7.2.4 .
-#
-# The wrapper is a static, CGO-free binary, so it runs on any base.  An image
-# built that way carries libpci and MUST NOT be published or redistributed by
-# this project.
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13
-
-# ── stage 1: the wrapper, and the upstream assertions ─────────────────────────
+# ── stage 1: the wrapper ──────────────────────────────────────────────────────
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gobuild
 ARG TARGETOS
 ARG TARGETARCH
@@ -60,20 +58,35 @@ RUN rm -f ./*_test.go
 # design, which is what makes a synthesised module correct here.
 RUN go mod init glimmer-burnin-rvs-diag
 
-# Built for the BUILD platform so the assertions below can execute it.  Never
-# shipped.
-RUN CGO_ENABLED=0 go build -o /out/rvs-diag-check .
+# Built for the TARGET platform: it ships, and the RVS stage (which is that
+# platform) also runs it for the schema assertion.  CGO_ENABLED=0 keeps it
+# independent of the runtime image's libc.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/rvs-diag .
 
-# ── the upstream assertions ───────────────────────────────────────────────────
-# Only source is read, only at build time, and nothing from this clone is
-# shipped.
+# ── stage 2: RVS, from source ─────────────────────────────────────────────────
+FROM ${ROCM_IMAGE} AS rvsbuild
+
+# Build-only tools and the -dev halves of what RVS links.  libpci-dev and
+# libyaml-cpp-dev come from the Ubuntu archive; the ROCm libraries (rocBLAS,
+# hipBLASLt, hipRAND, rocRAND, amd_smi, HIP) are already in the -complete image.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates git cmake make g++ libpci-dev libyaml-cpp-dev \
+  && rm -rf /var/lib/apt/lists/*
+
 ARG RVS_REPO=https://github.com/ROCm/ROCmValidationSuite.git
-# A real tag, never a branch.  Verified against the release the README documents.
+# A real tag, never a branch, and the same ROCm release as ROCM_IMAGE.
 ARG RVS_REF=rocm-7.2.4
 # ROCm tags RVS with ANNOTATED tags, so this is the COMMIT the tag peels to
 # (`git ls-remote <repo> 'refs/tags/rocm-7.2.4^{}'`), which is what a shallow
 # clone leaves at HEAD — not the tag object's own sha, fe54196e.
 ARG RVS_SHA=bbbb2699dd534bce6cbf7bb8be7baf1a866937d6
+# RVS's configure step fetches one dependency itself (ExternalProject, in
+# CMakeMXDataGeneratorDownload.cmake): ROCm/mxDataGenerator, header-only, MIT,
+# pinned upstream by commit.  The build asserts upstream still names this
+# commit and that the checkout really is it, so that fetch is pinned here too.
+ARG MXDATAGENERATOR_SHA=12c016dc694139317feb2e23c59028fde70beaf4
+
 RUN set -eu; \
     GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 -b "${RVS_REF}" "${RVS_REPO}" /rvs-src; \
     got="$(git -C /rvs-src rev-parse HEAD)"; \
@@ -88,26 +101,56 @@ RUN set -eu; \
     fi; \
     echo "RVS ${RVS_REF} = ${got}: OK"; \
     \
+    echo "-- the configure-time fetch must still be the pinned mxDataGenerator commit"; \
+    grep -q "GIT_TAG[[:space:]]*${MXDATAGENERATOR_SHA}" /rvs-src/CMakeMXDataGeneratorDownload.cmake || { \
+      echo "PIN ASSERTION FAILED: CMakeMXDataGeneratorDownload.cmake no longer fetches" >&2; \
+      echo "  mxDataGenerator at ${MXDATAGENERATOR_SHA}. Read what it fetches now, check its" >&2; \
+      echo "  licence, and update MXDATAGENERATOR_SHA and NOTICE together." >&2; \
+      exit 1; }
+
+# ── the licence facts NOTICE records, re-read from the pinned source ──────────
+# Each is a fact the bundling decision rests on.  If one stops being true the
+# build fails and says what to re-read, so NOTICE never outlives its premises.
+RUN set -eu; \
     echo "-- licence: RVS itself must still be MIT"; \
     head -n 1 /rvs-src/LICENSE | grep -qx 'MIT License' || { \
       echo "LICENCE ASSERTION FAILED: /rvs-src/LICENSE no longer begins 'MIT License'." >&2; \
       echo "  Read it, then update README.md (Licensing) and NOTICE before changing this." >&2; \
       exit 1; }; \
-    \
-    echo "-- tripwire: RVS must still link libpci unconditionally"; \
-    grep -q 'libpci\.so' /rvs-src/rvs/CMakeLists.txt || { \
-      echo "TRIPWIRE: rvs/CMakeLists.txt no longer links libpci.so." >&2; \
-      echo "  That was one of the two reasons this image does not bundle RVS (the other is the" >&2; \
-      echo "  NCSA-licensed mem module). Re-read README.md, 'Licensing', before deciding anything;" >&2; \
-      echo "  do NOT just delete this check." >&2; \
+    echo "-- licence: the mem module must still be Illinois/NCSA"; \
+    grep -q 'University of Illinois/NCSA' /rvs-src/mem.so/README.md || { \
+      echo "LICENCE ASSERTION FAILED: mem.so/README.md no longer names the Illinois/NCSA licence." >&2; \
+      echo "  Read it, then update README.md (Licensing) and NOTICE." >&2; \
       exit 1; }; \
-    grep -q 'Illinois' /rvs-src/mem.so/README.md || { \
-      echo "TRIPWIRE: mem.so/README.md no longer names the Illinois/NCSA licence." >&2; \
-      echo "  Re-read README.md, 'Licensing', before deciding anything." >&2; \
+    echo "-- licence: the babel module must still be the BabelStream code NOTICE names"; \
+    grep -q 'Tom Deakin, Simon McIntosh-Smith' /rvs-src/babel.so/src/rvs_stress.cpp || { \
+      echo "LICENCE ASSERTION FAILED: babel.so/src/rvs_stress.cpp no longer carries the BabelStream" >&2; \
+      echo "  copyright. Read its header, then update README.md (Licensing) and NOTICE." >&2; \
       exit 1; }; \
-    \
-    echo "-- result schema: every key the reader depends on is in RVS's own schema"; \
-    /out/rvs-diag-check --print-modules > /tmp/modules.txt; \
+    echo "-- the licence texts that travel in the image"; \
+    mkdir -p /out/licenses; \
+    cp /rvs-src/LICENSE /out/licenses/LICENSE-rocm-validation-suite-MIT.txt; \
+    sed -n '/^Illinois Open Source License/,/^DEALINGS WITH THE SOFTWARE\./p' /rvs-src/mem.so/README.md \
+      > /out/licenses/LICENSE-mem-rocm_memtest-NCSA.txt; \
+    grep -q 'University of Illinois\.  All rights reserved' /out/licenses/LICENSE-mem-rocm_memtest-NCSA.txt \
+      && grep -q 'DEALINGS WITH THE SOFTWARE' /out/licenses/LICENSE-mem-rocm_memtest-NCSA.txt || { \
+      echo "LICENCE ASSERTION FAILED: could not extract the whole NCSA text from mem.so/README.md." >&2; \
+      exit 1; }; \
+    sed -n '1,/\*\//p' /rvs-src/babel.so/include/rvs_memkernel.h \
+      > /out/licenses/LICENSE-babel-rvs_memkernel-NCSA.txt; \
+    grep -q 'University of Illinois' /out/licenses/LICENSE-babel-rvs_memkernel-NCSA.txt || { \
+      echo "LICENCE ASSERTION FAILED: babel.so/include/rvs_memkernel.h lost its NCSA header." >&2; \
+      exit 1; }
+
+# The BabelStream licence text.  RVS carries the code but not the LICENSE its
+# headers refer to, so this repository carries it, taken from
+# UoB-HPC/BabelStream at 5913391d80cd54b6a509c587fe7cec31f8005a1d.
+COPY licenses/BabelStream-LICENSE.txt /out/licenses/LICENSE-babel-BabelStream.txt
+
+# ── the result schema: every key the reader depends on is in RVS's own schema ─
+COPY --from=gobuild /out/rvs-diag /out/rvs-diag
+RUN set -eu; \
+    /out/rvs-diag --print-modules > /tmp/modules.txt; \
     while read -r mod keys; do \
       [ -n "$mod" ] || continue; \
       schema=/rvs-src/docs/schemas/${mod}.schema; \
@@ -119,29 +162,144 @@ RUN set -eu; \
           exit 1; }; \
         echo "  ok ${mod}.${key}"; \
       done; \
-    done < /tmp/modules.txt; \
-    rm -rf /rvs-src
+    done < /tmp/modules.txt
 
-# The binary that ships.  CGO_ENABLED=0 lets one binary run on the distroless
-# default AND on a site's own RVS image.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/rvs-diag .
+# ── build ─────────────────────────────────────────────────────────────────────
+# RVS_BUILD_TESTS=FALSE also turns off the configure-time googletest download.
+# Doxygen is not installed, so no documentation is generated.  The offload
+# targets are upstream's own list (HCC_CXX_FLAGS in CMakeLists.txt).
+RUN set -eu; \
+    cd /rvs-src; \
+    cmake -B build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DRVS_BUILD_TESTS=FALSE \
+      -DROCM_PATH=/opt/rocm \
+      -DCMAKE_INSTALL_PREFIX=/opt/rocm \
+      -DCPACK_PACKAGING_INSTALL_PREFIX=/opt/rocm; \
+    got="$(git -C build/mxDataGenerator-src rev-parse HEAD)"; \
+    [ "${got}" = "${MXDATAGENERATOR_SHA}" ] || { \
+      echo "refusing to build: mxDataGenerator is ${got}, expected ${MXDATAGENERATOR_SHA}" >&2; exit 1; }; \
+    head -n 1 build/mxDataGenerator-src/LICENSE | grep -q 'MIT' || { \
+      echo "LICENCE ASSERTION FAILED: mxDataGenerator's LICENSE is no longer MIT. Update NOTICE." >&2; \
+      exit 1; }; \
+    cp build/mxDataGenerator-src/LICENSE /out/licenses/LICENSE-mxDataGenerator-MIT.txt; \
+    make -C build -j"$(nproc)"; \
+    DESTDIR=/rvs-install cmake --install build
+
+# ── stage what ships, and work out what it needs at run time ──────────────────
+# Only the executable, its library, the modules and their conf ship: no
+# headers, cmake config, test scripts or the source tree.
+#
+# The runtime packages are DERIVED, not hand-listed: every library the shipped
+# binaries resolve is mapped to the dpkg package that owns it, and the runtime
+# stage installs exactly that set.  A new upstream link dependency therefore
+# arrives as a new package in a visible list, never as a silently missing .so.
+RUN set -eu; \
+    mkdir -p /stage/opt/rocm/bin /stage/opt/rocm/lib /stage/opt/rocm/share/rocm-validation-suite; \
+    src=/rvs-install/opt/rocm; \
+    cp -a "$src/bin/rvs" /stage/opt/rocm/bin/; \
+    cp -a "$src"/lib/librvslib.so* /stage/opt/rocm/lib/; \
+    cp -a "$src/lib/rvs" /stage/opt/rocm/lib/rvs; \
+    cp -a "$src/share/rocm-validation-suite/conf" /stage/opt/rocm/share/rocm-validation-suite/conf; \
+    test -f /stage/opt/rocm/share/rocm-validation-suite/conf/.rvsmodules.config; \
+    for m in gpup peqt mem babel pebb pbqt gst iet tst; do \
+      test -e "/stage/opt/rocm/lib/rvs/lib${m}.so" || { echo "module lib${m}.so was not built" >&2; exit 1; }; \
+    done; \
+    \
+    export LD_LIBRARY_PATH="/stage/opt/rocm/lib:/opt/rocm/lib:/opt/rocm/lib/llvm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"; \
+    : > /tmp/libs; \
+    for f in /stage/opt/rocm/bin/rvs /stage/opt/rocm/lib/librvslib.so /stage/opt/rocm/lib/rvs/*.so; do \
+      if ldd "$f" | grep -q 'not found'; then echo "unresolved in $f:" >&2; ldd "$f" >&2; exit 1; fi; \
+      ldd "$f" | awk '/=> \//{print $3}' >> /tmp/libs; \
+    done; \
+    echo "-- libpci is linked, as NOTICE records"; \
+    grep -q '/libpci\.so' /tmp/libs || { \
+      echo "NOTICE ASSERTION: no shipped RVS binary links libpci any more. Good news, but NOTICE," >&2; \
+      echo "  README.md (Licensing) and CLAUDE.md say it does: update them, then this check." >&2; \
+      exit 1; }; \
+    : > /tmp/pkgs; \
+    for l in $(sort -u /tmp/libs); do \
+      case "$l" in /stage/*) continue ;; esac; \
+      r="$(readlink -f "$l")"; \
+      owner=""; \
+      for p in "$r" "$l" "${r#/usr}" "/usr$r"; do \
+        owner="$(dpkg -S "$p" 2>/dev/null | head -n 1 | cut -d: -f1)"; \
+        [ -z "$owner" ] || break; \
+      done; \
+      [ -n "$owner" ] || { echo "no dpkg package owns $l ($r); cannot ship it reproducibly" >&2; exit 1; }; \
+      echo "  $l -> $owner"; \
+      echo "$owner" >> /tmp/pkgs; \
+    done; \
+    sort -u /tmp/pkgs > /stage/runtime-packages.txt; \
+    echo "-- runtime packages derived from the shipped binaries:"; cat /stage/runtime-packages.txt
 
 # ── final ─────────────────────────────────────────────────────────────────────
-FROM ${RUNTIME_IMAGE}
+FROM ${RUNTIME_BASE}
 
-# /opt/rocm/bin is where a ROCm install (and RVS inside it) lives.  Prepending
-# costs nothing when it is absent.  The ${VAR:+:${VAR}} form keeps an unset
-# LD_LIBRARY_PATH from leaving a trailing colon, which ld.so reads as "also
-# search the current directory".  No NVIDIA_* variables: AMD devices (/dev/kfd,
-# /dev/dri) arrive from the device plugin or spec.runner.hostPaths.
-ENV TMPDIR=/tmp
-ENV PATH=/opt/rocm/bin:${PATH}
-ENV LD_LIBRARY_PATH=/opt/rocm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
+# Must name the same ROCm release as ROCM_IMAGE and RVS_REF.
+ARG ROCM_VERSION=7.2.4
 
+COPY --from=rvsbuild /stage/runtime-packages.txt /tmp/runtime-packages.txt
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates wget gnupg; \
+    wget -qO- https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor > /usr/share/keyrings/rocm.gpg; \
+    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
+      > /etc/apt/sources.list.d/rocm.list; \
+    # The origin pin: Ubuntu ships its own builds of some ROCm package names,
+    # and the runtime RVS loads must be the one it was compiled against.  See
+    # clockprobe-rocm's README for the build this rule was learned from.
+    printf 'Package: *\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' > /etc/apt/preferences.d/rocm; \
+    apt-get update; \
+    xargs -a /tmp/runtime-packages.txt apt-get install -y --no-install-recommends; \
+    apt-get purge -y wget gnupg; apt-get autoremove -y; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=rvsbuild /stage/opt/rocm/ /opt/rocm/
+COPY --from=rvsbuild /out/licenses/ /usr/share/licenses/rocm-validation-suite/
 COPY --from=gobuild /out/rvs-diag /usr/local/bin/rvs-diag
 
-# Non-root, like every other image here.  A site whose RVS needs a uid that can
+# Where libpci's corresponding source is, and every runtime package with its
+# version: recorded from what was installed, not asserted in prose.
+RUN set -eu; \
+    lic=/usr/share/licenses/rocm-validation-suite; \
+    pci="$(dpkg-query -W -f='${binary:Package} ${Version} (source package: ${source:Package} ${source:Version})' libpci3)"; \
+    { echo "libpci (pciutils) is GPL-2.0-or-later. RVS links it dynamically; it is not compiled in."; \
+      echo "This image carries the Ubuntu archive's unmodified package:"; \
+      echo "  ${pci}"; \
+      echo "Its complete corresponding source is in the Ubuntu archive"; \
+      echo "(apt-get source pciutils=<version>, or https://launchpad.net/ubuntu/+source/pciutils),"; \
+      echo "and its licence is at /usr/share/doc/libpci3/copyright."; } > "$lic/libpci-SOURCE.txt"; \
+    test -f /usr/share/doc/libpci3/copyright; \
+    dpkg-query -W -f='${Package} ${Version}\n' $(cat /tmp/runtime-packages.txt) > "$lic/RUNTIME-PACKAGES.txt"; \
+    rm /tmp/runtime-packages.txt; \
+    cat "$lic/libpci-SOURCE.txt" "$lic/RUNTIME-PACKAGES.txt"
+
+# The ${VAR:+:${VAR}} form keeps an unset LD_LIBRARY_PATH from leaving a
+# trailing colon, which ld.so reads as "also search the current directory".  No
+# NVIDIA_* variables: AMD devices (/dev/kfd, /dev/dri) arrive from the device
+# plugin or spec.runner.hostPaths.
+ENV TMPDIR=/tmp
+ENV PATH=/opt/rocm/bin:${PATH}
+ENV LD_LIBRARY_PATH=/opt/rocm/lib:/opt/rocm/lib/llvm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
+
+# Everything RVS needs resolves in THIS stage, it can find its modules, and the
+# licence texts are where NOTICE says.  Written as `if …; then fail; fi` so no
+# `|| true` can swallow a fault.
+RUN set -eu; \
+    for f in /opt/rocm/bin/rvs /opt/rocm/lib/librvslib.so /opt/rocm/lib/rvs/*.so; do \
+      if ldd "$f" | grep -q 'not found'; then \
+        echo "ERROR: unresolved libraries in the runtime stage for $f:" >&2; ldd "$f" >&2; exit 1; \
+      fi; \
+    done; \
+    test -f /opt/rocm/share/rocm-validation-suite/conf/.rvsmodules.config; \
+    for f in LICENSE-rocm-validation-suite-MIT.txt LICENSE-mem-rocm_memtest-NCSA.txt \
+             LICENSE-babel-rvs_memkernel-NCSA.txt LICENSE-babel-BabelStream.txt \
+             LICENSE-mxDataGenerator-MIT.txt libpci-SOURCE.txt RUNTIME-PACKAGES.txt; do \
+      test -s "/usr/share/licenses/rocm-validation-suite/$f" || { echo "missing licence file $f" >&2; exit 1; }; \
+    done
+
+# Non-root, like every other image here.  A site whose nodes need a uid that can
 # open /dev/kfd (the render/video group) sets it on the pod.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/rvs-diag"]
