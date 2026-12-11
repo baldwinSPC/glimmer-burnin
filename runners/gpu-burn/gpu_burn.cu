@@ -121,10 +121,11 @@ int main() {
   // Only when a real delta was computed. A part that declared it has no ECC
   // subsystem reported the "n/a" sentinel instead, and is judged on the
   // miscompare count alone — which is the whole reason this test exists on such
-  // a part.
-  if (m.eccKnown && m.eccErrors > 0) {
-    std::snprintf(reason, sizeof(reason), "%llu ECC error(s) accumulated during the burn",
-                  m.eccErrors);
+  // a part. Only UNCORRECTED errors fail the runner: a corrected error is ECC
+  // doing its job, reported as ecc_corrected for a profile to gate if it wants.
+  if (m.eccKnown && m.eccUncorrected > 0) {
+    std::snprintf(reason, sizeof(reason), "%llu uncorrected ECC error(s) accumulated during the burn",
+                  m.eccUncorrected);
     return soak::fail(kKeys, reason);
   }
 
