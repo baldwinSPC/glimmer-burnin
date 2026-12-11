@@ -622,6 +622,36 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"powerLimitCatalogPct": {
+		Name: "powerLimitCatalogPct", Unit: UnitPercent,
+		Description:  "enforcedPowerLimitW as a percentage of the default power limit the hardware catalog (pkg/hwcatalog) records for this PCI device ID — the check that a 600 W card is not quietly capped at 300 W, which powerLimitRatioPct cannot make where the driver reports no default. The runner itself fails the device below CLOCKPROBE_MIN_SPEC_PCT (default 95). n/a when the catalog has no default for this part (most parts: datasheets give only a maximum); omitted when the PCI ID or the enforced limit could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"smClockCatalogPct": {
+		Name: "smClockCatalogPct", Unit: UnitPercent,
+		Description:  "ratedBoostClockMHz — the maximum SM clock the driver reports — as a percentage of the maximum SM clock the hardware catalog records for this PCI device ID. It checks the identity and configuration of the part, not its behaviour under load (that is sustainedClockPct); well under 100 means the driver describes a slower part than the one the node is meant to have. n/a when the catalog has no value for this part; omitted when it could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memClockCatalogPct": {
+		Name: "memClockCatalogPct", Unit: UnitPercent,
+		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained; memClockPct remains Evidence until someone has watched a wedged part's memory clock (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"smAppClockDefaultPct": {
+		Name: "smAppClockDefaultPct", Unit: UnitPercent,
+		Description:  "the SM applications clock currently set on the device (nvmlDeviceGetApplicationsClock) as a percentage of its default (nvmlDeviceGetDefaultApplicationsClock): below 100 means an operator or a tool lowered the clock ceiling. It needs no catalog entry, so it covers every part. Those two NVML calls are deprecated since NVML 13.0, so it is omitted — never fabricated — where the driver lacks them or does not answer. The runner fails a device below CLOCKPROBE_MIN_SPEC_PCT (default 95)",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"memAppClockDefaultPct": {
+		Name: "memAppClockDefaultPct", Unit: UnitPercent,
+		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement: memClockPct remains Evidence (#301)",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"clockFloorPct": {
 		Name: "clockFloorPct", Unit: UnitPercent,
 		Description:  "the sustained-clock floor the runner was configured with, echoed back so a verdict can be read against the bar it was judged by; a configured input, not a measurement",

@@ -120,6 +120,13 @@ type Entry struct {
 	DefaultPowerW Fact[int]
 	// MaxPowerW is the highest board power (TDP/TGP/TBP) the source allows.
 	MaxPowerW Fact[int]
+	// MaxSMClockMHz and MaxMemClockMHz are the highest SM and memory clocks
+	// the part supports, in the sense of nvmlDeviceGetMaxClockInfo (the value
+	// clockprobe reads back as its rated clock). A datasheet boost clock
+	// belongs here only where it is the figure the driver reports; where
+	// that is unconfirmed the fact stays unknown (#655).
+	MaxSMClockMHz  Fact[int]
+	MaxMemClockMHz Fact[int]
 	// PCIeGen and PCIeWidth describe the host link.
 	PCIeGen   Fact[int]
 	PCIeWidth Fact[int]
@@ -168,6 +175,8 @@ func (e Entry) Facts() []NamedFact {
 		named("memoryBandwidthGBps", e.MemoryBandwidthGBps),
 		named("defaultPowerW", e.DefaultPowerW),
 		named("maxPowerW", e.MaxPowerW),
+		named("maxSMClockMHz", e.MaxSMClockMHz),
+		named("maxMemClockMHz", e.MaxMemClockMHz),
 		named("pcieGen", e.PCIeGen),
 		named("pcieWidth", e.PCIeWidth),
 		named("interconnect", e.Interconnect),
