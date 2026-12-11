@@ -686,6 +686,8 @@ func TestSchedule_StampsTemplateOntoCreatedRun(t *testing.T) {
 		DeadlineSeconds:         &deadline,
 		MaxConcurrentNodes:      &maxNodes,
 		RetryOnErrorLimit:       &retries,
+		Preflight:               &burninv1alpha1.PreflightSpec{Skip: []burninv1alpha1.PreflightCheck{burninv1alpha1.PreflightNodeReady}},
+		OnFailure:               &burninv1alpha1.FailurePolicy{Action: burninv1alpha1.FailureTaint, Label: "verdict"},
 	}))
 	h := newSchedHarness(t, s)
 	h.at(schedBase.Add(3 * time.Hour)).reconcile("weekly")
@@ -717,6 +719,12 @@ func TestSchedule_StampsTemplateOntoCreatedRun(t *testing.T) {
 	if int32OrDefault(run.Spec.RetryOnErrorLimit, -1) != retries {
 		t.Errorf("RetryOnErrorLimit = %v, want %d", run.Spec.RetryOnErrorLimit, retries)
 	}
+	if p := run.Spec.Preflight; p == nil || len(p.Skip) != 1 || p.Skip[0] != burninv1alpha1.PreflightNodeReady {
+		t.Errorf("Preflight = %+v, want the template's", p)
+	}
+	if f := run.Spec.OnFailure; f == nil || f.Action != burninv1alpha1.FailureTaint || f.Label != "verdict" {
+		t.Errorf("OnFailure = %+v, want the template's", f)
+	}
 	if run.Labels[labelSchedule] != "weekly" {
 		t.Errorf("schedule label = %q, want weekly", run.Labels[labelSchedule])
 	}
@@ -741,6 +749,50 @@ func TestSchedule_UnsetTemplateGetsTheSafeFloor(t *testing.T) {
 	}
 	if run.Spec.RetryOnErrorLimit == nil || *run.Spec.RetryOnErrorLimit != 0 {
 		t.Errorf("RetryOnErrorLimit = %v, want an explicit 0", run.Spec.RetryOnErrorLimit)
+	}
+}
+
+// A scheduled tick QUEUES behind a run holding its nodes rather than being
+// refused, because nobody is at the keyboard at 03:00 to re-create it — and the
+// wait is bounded by the schedule's own starting deadline, so a queued tick
+// that cannot start in time is a missed tick, not a run waiting forever.
+func TestSchedule_CreatedRunQueuesWithinTheStartingDeadline(t *testing.T) {
+	deadline := int32(1800)
+	s := newSchedule("weekly", "0 3 * * 0")
+	s.Spec.StartingDeadlineSeconds = &deadline
+	h := newSchedHarness(t, s)
+
+	run, err := h.r.runForTick(s, schedBase)
+	if err != nil {
+		t.Fatalf("runForTick: %v", err)
+	}
+	if run.Spec.Admission != burninv1alpha1.AdmissionQueue {
+		t.Errorf("Admission = %q, want Queue for a scheduled run", run.Spec.Admission)
+	}
+	if int32OrDefault(run.Spec.StartingDeadlineSeconds, -1) != deadline {
+		t.Errorf("StartingDeadlineSeconds = %v, want the schedule's %d", run.Spec.StartingDeadlineSeconds, deadline)
+	}
+
+	// The template can still choose Refuse, and a zero schedule deadline is
+	// not stamped as a zero-length queue.
+	zero := int32(0)
+	s.Spec.StartingDeadlineSeconds = &zero
+	s.Spec.RunTemplate.Admission = burninv1alpha1.AdmissionRefuse
+	nodes := int32(2)
+	s.Spec.RunTemplate.Racks = &burninv1alpha1.RackPolicy{MaxConcurrentNodesPerRack: &nodes}
+	run, err = h.r.runForTick(s, schedBase)
+	if err != nil {
+		t.Fatalf("runForTick: %v", err)
+	}
+	if run.Spec.Admission != burninv1alpha1.AdmissionRefuse {
+		t.Errorf("Admission = %q, want the template's Refuse", run.Spec.Admission)
+	}
+	if run.Spec.StartingDeadlineSeconds != nil {
+		t.Errorf("StartingDeadlineSeconds = %d, want unset for a zero schedule deadline", *run.Spec.StartingDeadlineSeconds)
+	}
+	if run.Spec.Racks == nil || run.Spec.Racks == s.Spec.RunTemplate.Racks ||
+		int32OrDefault(run.Spec.Racks.MaxConcurrentNodesPerRack, -1) != 2 {
+		t.Errorf("Racks = %+v, want a copy of the template's", run.Spec.Racks)
 	}
 }
 
@@ -1076,4 +1128,43 @@ func TestAddMissed_SaturatesInsteadOfWrapping(t *testing.T) {
 func cronFor(spec string) (cron.Schedule, error) {
 	s := &burninv1alpha1.BurnInSchedule{Spec: burninv1alpha1.BurnInScheduleSpec{Schedule: spec}}
 	return parseSchedule(s)
+}
+
+// --schedule-run-ttl (issue #645): a run the template gives no TTL gets the
+// manager's default; a template that says anything, including 0, is obeyed;
+// and with no default, a run carries no TTL, which is what it always did.
+func TestSchedule_DefaultRunTTLFillsOnlyAnUnsetTemplate(t *testing.T) {
+	zero := int32(0)
+	hour := int32(3600)
+	for _, tc := range []struct {
+		name     string
+		template *int32
+		def      time.Duration
+		want     *int32
+	}{
+		{"unset template, no default", nil, 0, nil},
+		{"unset template, default 7d", nil, 168 * time.Hour, int32p(604800)},
+		{"template wins over the default", &hour, 168 * time.Hour, &hour},
+		{"an explicit 0 is a decision and wins", &zero, 168 * time.Hour, &zero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSchedule("weekly", "0 3 * * 0", withRunTemplate(burninv1alpha1.BurnInRunTemplate{
+				TTLSecondsAfterFinished: tc.template,
+			}))
+			h := newSchedHarness(t, s)
+			h.r.DefaultRunTTL = tc.def
+			h.at(schedBase.Add(3 * time.Hour)).reconcile("weekly")
+			runs := h.runs("weekly")
+			if len(runs) != 1 {
+				t.Fatalf("expected 1 run, got %d", len(runs))
+			}
+			got := runs[0].Spec.TTLSecondsAfterFinished
+			switch {
+			case tc.want == nil && got != nil:
+				t.Errorf("TTLSecondsAfterFinished = %d, want unset", *got)
+			case tc.want != nil && (got == nil || *got != *tc.want):
+				t.Errorf("TTLSecondsAfterFinished = %v, want %d", got, *tc.want)
+			}
+		})
+	}
 }

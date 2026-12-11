@@ -9,7 +9,9 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -441,6 +443,7 @@ func (r *BurnInRunReconciler) cordonNode(
 		return false, err
 	}
 
+	orig := node.DeepCopy()
 	switch existing := node.Annotations[burninv1alpha1.AnnotationCordonOwner]; {
 	case existing == owner:
 		// Ours already. Re-assert the cordon in case a crash landed between the
@@ -472,7 +475,7 @@ func (r *BurnInRunReconciler) cordonNode(
 			reasserted = true
 		}
 		if reasserted {
-			if err := r.Update(ctx, &node); err != nil {
+			if err := patchNode(ctx, r.Client, orig, &node); err != nil {
 				return false, err
 			}
 		}
@@ -500,6 +503,9 @@ func (r *BurnInRunReconciler) cordonNode(
 			node.Annotations = map[string]string{}
 		}
 		node.Annotations[burninv1alpha1.AnnotationCordonOwner] = owner
+		// When this node went from idle to burn-in load, for the rack ramp.
+		// In the same update as the stamp, so a held node never lacks it.
+		node.Annotations[burninv1alpha1.AnnotationLoadedSince] = r.now().UTC().Format(time.RFC3339)
 		node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] =
 			strconv.FormatBool(priorUnschedulable(run, name, node.Spec.Unschedulable))
 		if declareHeat {
@@ -512,12 +518,13 @@ func (r *BurnInRunReconciler) cordonNode(
 			// test cannot justify.
 			dropHeatExpected(ctx, &node, string(run.UID))
 		}
-		if err := r.Update(ctx, &node); err != nil {
+		if err := patchNode(ctx, r.Client, orig, &node); err != nil {
 			return false, err
 		}
 		if !node.Spec.Unschedulable {
+			stamped := node.DeepCopy()
 			node.Spec.Unschedulable = true
-			if err := r.Update(ctx, &node); err != nil {
+			if err := patchNode(ctx, r.Client, stamped, &node); err != nil {
 				return false, err
 			}
 		}
@@ -569,8 +576,9 @@ func (r *BurnInRunReconciler) cordonWave(
 // It mutates run.Status.CordonedNodes; the caller persists it.
 func (r *BurnInRunReconciler) releaseHeldNodes(ctx context.Context, run *burninv1alpha1.BurnInRun, held map[string]bool) (bool, error) {
 	changed := false
+	failed := failedNodes(run)
 	for _, name := range append([]string(nil), run.Status.CordonedNodes...) {
-		if held[name] {
+		if held[name] || keepThroughWave(run, failed, name) {
 			continue
 		}
 		c, err := r.releaseNode(ctx, run, name)
@@ -615,12 +623,14 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 	case node.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner:
 		// Not ours (any more). Drop the claim rather than the node's state.
 	default:
+		orig := node.DeepCopy()
 		prior := restoredUnschedulable(run, &node)
 		node.Spec.Unschedulable = prior
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, &node, string(run.UID))
-		if updErr := r.Update(ctx, &node); updErr != nil && !apierrors.IsNotFound(updErr) {
+		if updErr := patchNode(ctx, r.Client, orig, &node); updErr != nil && !apierrors.IsNotFound(updErr) {
 			return false, updErr
 		}
 		logger.Info("released burn-in cordon", "node", name, "restoredUnschedulable", prior)
@@ -685,17 +695,66 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 	logger := log.FromContext(ctx)
 	owner := cordonOwnerID(run)
 
-	var nodes corev1.NodeList
-	if err := r.uncached().List(ctx, &nodes); err != nil {
+	// METADATA ONLY, and still uncached. The stamp is an annotation, so the
+	// scan needs nothing else, and a node's status — its image list above all —
+	// is most of its bytes: a full list of a 1,000-node fleet on every release
+	// moved tens of megabytes to find the handful this run holds (issue #636).
+	// The nodes that match are then read in full, one by one, uncached.
+	var metas metav1.PartialObjectMetadataList
+	metas.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("NodeList"))
+	if err := r.uncached().List(ctx, &metas); err != nil {
 		return false, err
 	}
 
 	changed := false
-	for i := range nodes.Items {
-		node := &nodes.Items[i]
-		if node.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner {
+	failed := failedNodes(run)
+	for i := range metas.Items {
+		meta := &metas.Items[i]
+		if meta.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner {
+			// A failed node this run is NOT stamping — released by a wave before
+			// the policy kept it, or by an operator version that had none — is
+			// still owed its hold. One that another run stamps is that run's,
+			// and one already held is done.
+			if holdOnRelease(run, failed, meta.Name) &&
+				meta.Annotations[burninv1alpha1.AnnotationCordonOwner] == "" &&
+				meta.Annotations[burninv1alpha1.AnnotationFailureHold] == "" {
+				node := &corev1.Node{}
+				if err := r.uncached().Get(ctx, types.NamespacedName{Name: meta.Name}, node); err != nil {
+					if apierrors.IsNotFound(err) {
+						continue
+					}
+					return changed, err
+				}
+				if node.Annotations[burninv1alpha1.AnnotationCordonOwner] != "" ||
+					node.Annotations[burninv1alpha1.AnnotationFailureHold] != "" {
+					// Stamped or held since the list; the fresh read decides.
+					continue
+				}
+				orig := node.DeepCopy()
+				applyFailureHold(node, run, priorUnschedulable(run, node.Name, node.Spec.Unschedulable))
+				if err := patchNode(ctx, r.Client, orig, node); err != nil && !apierrors.IsNotFound(err) {
+					return changed, err
+				}
+				logger.Info("held a failed node out of service", "node", node.Name,
+					"action", run.Spec.OnFailure.EffectiveAction())
+			}
 			continue
 		}
+		node := &corev1.Node{}
+		if err := r.uncached().Get(ctx, types.NamespacedName{Name: metas.Items[i].Name}, node); err != nil {
+			if apierrors.IsNotFound(err) {
+				// Deleted between the list and the read: nothing to restore,
+				// exactly as a NotFound on the write below.
+				changed = true
+				continue
+			}
+			return changed, err
+		}
+		if node.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner {
+			// Released or re-owned since the list; the fresh read decides.
+			continue
+		}
+		orig := node.DeepCopy()
 		prior := restoredUnschedulable(run, node)
 
 		// One update carries the restored schedulability, the removal of the
@@ -704,11 +763,19 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 		// is the unrecoverable state this whole scheme exists to avoid — or one
 		// where it is back in the scheduler with its thermal watchdog still
 		// told to stand down, which is worse.
+		//
+		// Under spec.onFailure the same update turns the stamp into a failure
+		// hold instead (failurehold.go), so the node is never unstamped and
+		// cordoned with no record of why.
 		node.Spec.Unschedulable = prior
+		if holdOnRelease(run, failed, node.Name) {
+			applyFailureHold(node, run, prior)
+		}
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, node, string(run.UID))
-		if err := r.Update(ctx, node); err != nil {
+		if err := patchNode(ctx, r.Client, orig, node); err != nil {
 			if apierrors.IsNotFound(err) {
 				// The node was deleted under us. There is nothing left to
 				// restore, and refusing to move on would leave the run holding
@@ -741,4 +808,21 @@ func sortedNames(set map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// patchNode writes the change from orig to node as a merge patch that carries
+// orig's resourceVersion.
+//
+// It replaces a full Update, for two reasons (issue #636). An Update sends the
+// whole node back, status included, which at fleet scale is most of the bytes
+// this controller writes; and it is written from this binary's copy of the
+// Node type, so a field a newer apiserver added and this client does not know
+// would be dropped on every cordon. The patch names only what changed.
+//
+// The resourceVersion precondition is kept deliberately: every caller decided
+// what to write from a read, and a node that moved since — another owner's
+// stamp, a release — must refuse the write exactly as Update refused it, so
+// the next pass re-reads before deciding again.
+func patchNode(ctx context.Context, c client.Client, orig, node *corev1.Node) error {
+	return c.Patch(ctx, node, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{}))
 }

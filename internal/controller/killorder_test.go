@@ -316,3 +316,54 @@ func TestKillOrder_APairClientTimeoutRecordsBeforeTakingDownBothEnds(t *testing.
 		t.Errorf("issue #247 on the Pair client-timeout path: %s", v)
 	}
 }
+
+// TestKillOrder_AnOverduePodIsKilledWhileOtherTargetsArePending is issue #616.
+//
+// Every test above has ONE target, so the pass that condemns the overdue pod
+// has nothing else in flight and takes step's harvested arm, which kills. With
+// a second target waiting behind maxConcurrentNodes 1, the same pass is also
+// PENDING, and the running-or-pending arm used to write status and drop the
+// kill list. The overdue pod then stayed alive, kept its node in the busy set,
+// and the second node waited behind it until the run was deleted.
+func TestKillOrder_AnOverduePodIsKilledWhileOtherTargetsArePending(t *testing.T) {
+	w := &killOrderWatcher{}
+	run := withNodeCap(newRun("run1", "acceptance", "spark-a", "spark-b"), 1)
+	// The day this test skips ahead would otherwise outlast the run's default
+	// deadline, and the run would end on that before the pod's own overdue
+	// path is reached. 0 opts out.
+	noDeadline := int32(0)
+	run.Spec.DeadlineSeconds = &noDeadline
+	h := newHarnessWithInterceptor(t, func(inner client.Client) interceptor.Funcs { return w.funcs(inner) },
+		gb10Node("spark-a"), gb10Node("spark-b"),
+		smokeTest("fp4"),
+		profile("acceptance", nil, false, testRef("fp4")),
+		run,
+	)
+
+	h.reconcile("run1")
+	h.reconcile("run1")
+	pods := h.pods("run1")
+	if len(pods) != 1 || pods["spark-a"] == nil {
+		t.Fatalf("setup: expected one pod on spark-a at cap 1, got %v", pods)
+	}
+	// Never started — the ImagePullBackOff / unschedulable shape.
+	backdate(t, h, pods["spark-a"], h.nowVal)
+	h.nowVal = h.nowVal.Add(24 * time.Hour)
+
+	for i := 0; i < 4; i++ {
+		h.reconcile("run1")
+	}
+
+	for _, pod := range h.livePods("run1") {
+		if pod.Labels[labelNode] == "spark-a" {
+			t.Errorf("spark-a's overdue pod %s is still alive after its Error was recorded — the kill "+
+				"list was dropped because another target was pending (#616)", pod.Name)
+		}
+	}
+	if h.pods("run1")["spark-b"] == nil {
+		t.Error("spark-b never got a pod: the overdue pod on spark-a still holds the only slot at cap 1")
+	}
+	for _, v := range w.violations {
+		t.Errorf("issue #247: %s", v)
+	}
+}

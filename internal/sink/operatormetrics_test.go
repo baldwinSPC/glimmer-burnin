@@ -42,7 +42,7 @@ func TestBuildFailureIsCountedAsABuildError(t *testing.T) {
 	before := testutil.ToFloat64(deliveries(metrics.DeliveryBuildError))
 	s := &burninv1alpha1.BurnInSink{}
 	s.Spec.Type = burninv1alpha1.SinkWebhook // no webhook config: a permanent build error
-	if _, err := Build(context.Background(), nil, s, time.Second); err == nil {
+	if _, err := Build(context.Background(), nil, s, time.Second, TransportPolicy{}); err == nil {
 		t.Fatal("want a build error")
 	}
 	if d := testutil.ToFloat64(deliveries(metrics.DeliveryBuildError)) - before; d != 1 {

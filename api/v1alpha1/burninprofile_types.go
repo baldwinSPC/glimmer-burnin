@@ -11,7 +11,11 @@ import (
 type BurnInProfileSpec struct {
 	// Tests are executed in order. Each references a BurnInTest by name (same
 	// namespace) or inlines a spec.
+	//
+	// The ceiling is generous (an acceptance suite is a dozen entries) and
+	// exists so the apiserver can bound the cost of the per-entry rules below.
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
 	Tests []ProfileTest `json:"tests"`
 
 	// FailFast stops the run at the first failing test (default false — a full
@@ -34,6 +38,8 @@ type BurnInProfileSpec struct {
 	MinimumEvidence *int32 `json:"minimumEvidence,omitempty"`
 
 	// Sinks names BurnInSinks (same namespace) that results are exported to.
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=253
 	Sinks []string `json:"sinks,omitempty"`
 
 	// Order is how a run walks this profile across its targets: TestMajor
@@ -45,8 +51,15 @@ type BurnInProfileSpec struct {
 }
 
 // ProfileTest references a BurnInTest or inlines one.
+//
+// Exactly one of the two is refused by the apiserver as well as by the
+// reconciler: before the rule existed, a profile naming both (or neither) was
+// accepted and every run of it ended as a terminal configuration Error, which
+// told the author nothing until a run had already been created against it.
+// +kubebuilder:validation:XValidation:rule="(has(self.testRef) && size(self.testRef) > 0) != has(self.inline)",message="exactly one of testRef or inline must be set"
 type ProfileTest struct {
 	// TestRef names an existing BurnInTest.
+	// +kubebuilder:validation:MaxLength=253
 	TestRef string `json:"testRef,omitempty"`
 	// Inline defines the test directly (mutually exclusive with TestRef).
 	Inline *BurnInTestSpec `json:"inline,omitempty"`
@@ -69,6 +82,7 @@ type ProfileTest struct {
 	// Empty means one execution, exactly as before. A profile with no variants
 	// plans identically to one written before variants existed.
 	// +optional
+	// +kubebuilder:validation:MaxItems=64
 	Variants []TestVariant `json:"variants,omitempty"`
 
 	// Stage names a mixed-load stage this entry belongs to. Entries sharing a
@@ -164,11 +178,19 @@ type BurnInProfileStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bip,categories=burnin
-// +kubebuilder:printcolumn:name="Tests",type=integer,JSONPath=`.spec.tests[*]`
+// +kubebuilder:printcolumn:name="FailFast",type=boolean,JSONPath=`.spec.failFast`
+// +kubebuilder:printcolumn:name="MinEvidence",type=integer,JSONPath=`.spec.minimumEvidence`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // BurnInProfile is an ordered acceptance suite of BurnInTests.
+//
+// There is no Tests column. One used to point an integer column at the tests
+// LIST, which the apiserver cannot count and so rendered blank on every row; a
+// count would need a status field, and nothing reconciles a profile to write
+// one.
 type BurnInProfile struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -194,10 +216,29 @@ type TargetSelector struct {
 	// a Pair test against one node, or three, is a terminal configuration Error
 	// naming the count it got, never a run that quietly measures something
 	// else.
+	//
+	// Bounded by Kubernetes' documented per-cluster node limit; the bound is
+	// what lets the apiserver price the run's immutability rule.
+	// +kubebuilder:validation:MaxItems=5000
+	// +kubebuilder:validation:items:MaxLength=253
 	NodeNames []string `json:"nodeNames,omitempty"`
 	// NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
 	// The same exactly-two rule applies to what it resolves to.
+	// +kubebuilder:validation:MaxProperties=64
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// Rack selects every node whose rack label (the run's racks.topologyKey,
+	// else the operator's --rack-topology-key, else
+	// topology.kubernetes.io/zone) has this value. It is ANDed with
+	// NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+	// when NodeNames is set.
+	// +optional
+	Rack string `json:"rack,omitempty"`
 	// Tolerations applied to every test pod so it can land on tainted GPU nodes.
+	// +kubebuilder:validation:MaxItems=64
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+	// Drain decides what the run does about pods already on a node before it
+	// puts load there: refuse the node (default), evict them through the
+	// Eviction API honouring PodDisruptionBudgets, or nothing. See DrainSpec.
+	// +optional
+	Drain *DrainSpec `json:"drain,omitempty"`
 }

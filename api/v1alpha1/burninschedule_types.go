@@ -46,12 +46,14 @@ const (
 	//
 	// It is no longer the last line of defence, and that is worth knowing
 	// before choosing it: a created run whose targets DO overlap an active one
-	// is now refused at its own admission, terminally, naming the run that
-	// holds the node. So the failure mode of getting this wrong changed from
-	// "two soaks on one machine and a wrong verdict" to "a tick that produces a
-	// refused run". The refusal is loud and costs no hardware, but a schedule
-	// that keeps producing them is still misconfigured — Forbid is the answer,
-	// not spec.force on the template.
+	// is stopped at its own admission. By default a scheduled run QUEUES there
+	// (runTemplate.admission) until the run holding the node finishes, or is
+	// refused once the starting deadline passes; with admission Refuse it is
+	// refused at once, naming the run that holds the node. Either way the
+	// failure mode of getting this wrong is no longer "two soaks on one machine
+	// and a wrong verdict". A schedule whose runs keep queueing behind each
+	// other is still misconfigured — Forbid is the answer, not spec.force on
+	// the template.
 	ConcurrencyAllow ScheduleConcurrencyPolicy = "Allow"
 )
 
@@ -95,6 +97,7 @@ type BurnInRunTemplate struct {
 	// the room at 03:00.
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=5000
 	MaxConcurrentNodes *int32 `json:"maxConcurrentNodes,omitempty"`
 
 	// RetryOnErrorLimit re-runs ERRORED tests only, never Failed ones.
@@ -112,6 +115,27 @@ type BurnInRunTemplate struct {
 	// runs against an acceptance profile.
 	// +kubebuilder:default=false
 	Baseline *bool `json:"baseline,omitempty"`
+
+	// Preflight is copied onto every created run. See BurnInRunSpec.Preflight.
+	// +optional
+	Preflight *PreflightSpec `json:"preflight,omitempty"`
+
+	// OnFailure is copied onto every created run. Unset leaves the run's own
+	// default, KeepCordoned. See BurnInRunSpec.OnFailure.
+	// +optional
+	OnFailure *FailurePolicy `json:"onFailure,omitempty"`
+	// Admission is stamped onto each created run. Empty means Queue for a
+	// scheduled run — unlike a hand-made run, which defaults to Refuse — so a
+	// tick that lands while another run holds a node waits its turn instead
+	// of producing a refusal somebody has to re-create by hand. The wait is
+	// bounded by the schedule's startingDeadlineSeconds, which is stamped onto
+	// the run as its own starting deadline.
+	// +optional
+	Admission AdmissionPolicy `json:"admission,omitempty"`
+
+	// Racks is stamped onto each created run. See RackPolicy.
+	// +optional
+	Racks *RackPolicy `json:"racks,omitempty"`
 }
 
 // BurnInScheduleSpec runs a BurnInProfile against a target on a cron schedule.
@@ -129,8 +153,17 @@ type BurnInScheduleSpec struct {
 	// Pick a window when the fleet can afford to lose the targeted nodes:
 	// every tick cordons them and drives them to their power and thermal
 	// limits for the duration of the profile.
+	//
+	// The apiserver checks the SHAPE — five fields of cron characters, a
+	// descriptor such as @daily, or "@every <duration>" — and refuses a
+	// TZ=/CRON_TZ= prefix, so a typo is refused at apply time rather than
+	// surfacing later as a schedule that never fires. Field RANGES (minute 61)
+	// are still checked by the controller, whose parser is the one that runs.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:XValidation:rule="!self.trim().startsWith('TZ=') && !self.trim().startsWith('CRON_TZ=')",message="schedule must not carry a TZ=/CRON_TZ= prefix; use spec.timeZone"
+	// +kubebuilder:validation:XValidation:rule="self.trim().matches('^(@(annually|yearly|monthly|weekly|daily|midnight|hourly)|@every\\\\s+\\\\S+|[0-9A-Za-z*,/?-]+(\\\\s+[0-9A-Za-z*,/?-]+){4})$')",message="schedule must be a 5-field cron expression, a descriptor such as @daily, or @every <duration>"
 	Schedule string `json:"schedule"`
 
 	// TimeZone is an IANA name ("America/Los_Angeles") the schedule is
@@ -144,6 +177,7 @@ type BurnInScheduleSpec struct {
 
 	// ProfileRef names the BurnInProfile each tick runs (same namespace).
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MaxLength=253
 	ProfileRef string `json:"profileRef"`
 
 	// Target selects the node(s) each created run tests. It is re-resolved at
@@ -244,6 +278,7 @@ type BurnInScheduleStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bisc,categories=burnin
 // +kubebuilder:printcolumn:name="Schedule",type=string,JSONPath=`.spec.schedule`

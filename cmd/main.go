@@ -7,17 +7,24 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"io"
+	"math"
 	"os"
+	"time"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/selection"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +32,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -43,6 +51,11 @@ func init() {
 // that both believe they are the leader.
 const leaderElectionID = "burnin.glimmer.ai"
 
+// defaultScheduleRunTTL is how long a schedule-created run is kept after it
+// finishes when its template says nothing: a week, long enough to cover a
+// weekly schedule's previous run and the post-mortem of a failing one.
+const defaultScheduleRunTTL = 7 * 24 * time.Hour
+
 // managerOptions builds the manager's configuration.
 //
 // It is a function rather than an inline literal so it can be tested. Each of
@@ -59,16 +72,49 @@ const leaderElectionID = "burnin.glimmer.ai"
 //     everything else in this operator that needs a namespace refuses to guess
 //     (see the NodeFingerprint wiring below). An empty value keeps the old
 //     inference, so nothing regresses for a pod that does not project it.
-func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, podNamespace string) ctrl.Options {
+//
+// With ownedOnly (--cache-owned-only, on by default) the cache holds only what
+// the operator reconciles over (issue #636). Without it, the first Pod,
+// Service or ConfigMap read starts an informer over every one of them in the
+// cluster, and on a busy fleet that is most of a 512 Mi limit spent on other
+// people's workloads:
+//
+//   - Pods and Services are cached only when they carry OwnedObjectLabel, which
+//     every pod and rendezvous Service this operator creates has always
+//     carried. Nothing here reads a pod or Service it did not create.
+//   - ConfigMaps are not cached at all. They are read twice per artifact
+//     harvest or ConfigMap-sink delivery, and the sink's ConfigMap is named by
+//     the user and carries no label, so a label-scoped cache would answer
+//     NotFound for it. A direct read is both correct and cheap at that rate.
+//   - managedFields are stripped from every cached object; nothing here reads
+//     them, and on a Node they are a large share of the bytes.
+func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, podNamespace string, ownedOnly bool) ctrl.Options {
+	// Secrets are read once per delivery to resolve a sink's bearer token.
+	// Reading them through the cache would lazily start a cluster-wide
+	// Secret informer, which needs list+watch RBAC on every secret — a
+	// needlessly broad grant. Bypass the cache so a plain namespaced get
+	// suffices.
+	uncached := []client.Object{&corev1.Secret{}}
+	var cacheOpts cache.Options
+	if ownedOnly {
+		uncached = append(uncached, &corev1.ConfigMap{})
+		owned := labels.SelectorFromSet(nil)
+		req, err := labels.NewRequirement(controller.OwnedObjectLabel, selection.Exists, nil)
+		if err != nil {
+			panic(err) // a constant label key; unreachable
+		}
+		owned = owned.Add(*req)
+		cacheOpts.ByObject = map[client.Object]cache.ByObject{
+			&corev1.Pod{}:     {Label: owned},
+			&corev1.Service{}: {Label: owned},
+		}
+		cacheOpts.DefaultTransform = cache.TransformStripManagedFields()
+	}
 	return ctrl.Options{
 		Scheme: scheme,
-		// Secrets are read once per delivery to resolve a sink's bearer token.
-		// Reading them through the cache would lazily start a cluster-wide
-		// Secret informer, which needs list+watch RBAC on every secret — a
-		// needlessly broad grant. Bypass the cache so a plain namespaced get
-		// suffices.
+		Cache:  cacheOpts,
 		Client: client.Options{
-			Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}},
+			Cache: &client.CacheOptions{DisableFor: uncached},
 		},
 		Metrics: metricsserver.Options{
 			BindAddress: metricsAddr,
@@ -84,6 +130,12 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName string
 	var enableLeaderElection bool
+	var maxConcurrentReconciles int
+	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
+	var scheduleRunTTL time.Duration
+	var sinkPolicy sink.TransportPolicy
+	var sinkMaxAge, sinkBreakerCooldown time.Duration
+	var sinkBreakerThreshold int
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&clusterName, "cluster-name", "",
@@ -92,12 +144,78 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	// Fleet scale (issue #636) and garbage collection (issue #645). Every one
+	// of these can be turned off; the defaults are the maintained behaviour.
+	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", 1,
+		"How many BurnInRuns are reconciled at once. One run is never reconciled twice at once, and runs "+
+			"that want the same node are kept apart by admission and the cordon stamp, so raising this "+
+			"only stops unrelated runs queueing behind one another.")
+	flag.BoolVar(&cacheOwnedOnly, "cache-owned-only", true,
+		"Cache only the Pods and Services this operator created (by label), and read ConfigMaps directly. "+
+			"Off caches every Pod, Service and ConfigMap in the cluster.")
+	flag.BoolVar(&admissionIndex, "admission-index", true,
+		"Admit a run by asking a cache index which runs hold its target nodes and re-reading only those "+
+			"from the apiserver, instead of listing every BurnInRun in the cluster uncached. "+
+			"Off restores the uncached list.")
+	// Garbage collection (issue #645).
+	flag.BoolVar(&reapRendezvous, "reap-rendezvous", true,
+		"Delete a Pair or Group attempt's rendezvous Service once its result is recorded, and its pods too "+
+			"when it passed and its logs were read. Failing attempts keep their pods until the run's TTL. "+
+			"Off keeps every Service and pod until the run is collected.")
+	flag.DurationVar(&scheduleRunTTL, "schedule-run-ttl", defaultScheduleRunTTL,
+		"ttlSecondsAfterFinished for runs a BurnInSchedule creates when its runTemplate sets none. "+
+			"0 sets none, and the schedule's history limits are then what removes old runs.")
+	var racks controller.RackDefaults
+	var rackNodes int
+	flag.StringVar(&racks.TopologyKey, "rack-topology-key", "",
+		"Node label whose value names a node's rack, for per-rack burn-in limits and target.rack. "+
+			"Empty means topology.kubernetes.io/zone. A run's spec.racks.topologyKey overrides it.")
+	flag.IntVar(&rackNodes, "max-concurrent-nodes-per-rack", 0,
+		"Facility limit on nodes under burn-in load in any one rack, counted across every BurnInRun. "+
+			"0 sets no limit. A run may set a lower one, never a higher one.")
+	flag.Int64Var(&racks.PowerBudgetWatts, "rack-power-budget-watts", 0,
+		"Facility limit on the summed estimated draw of nodes under burn-in in any one rack, counted "+
+			"across every BurnInRun. 0 sets no budget. Node draw comes from the burnin.glimmer.ai/power-watts "+
+			"node annotation or the run's spec.racks.nodePowerWatts; an unknown draw fails closed.")
+	// Both default off, and neither can be turned on from a BurnInSink: a sink
+	// author may ASK for plain HTTP or certificate skipping, only whoever
+	// installs the operator can GRANT it. A credential over plain HTTP is
+	// refused regardless.
+	flag.BoolVar(&sinkPolicy.AllowPlainHTTP, "sink-allow-plain-http", false,
+		"Allow Webhook sinks with an http:// URL. Never with a token or userinfo, which are refused over plain HTTP regardless.")
+	flag.BoolVar(&sinkPolicy.AllowInsecureSkipVerify, "sink-allow-insecure-skip-verify", false,
+		"Honour insecureSkipVerify on Webhook sinks. Without it such a sink is refused rather than silently verified.")
+	flag.DurationVar(&sinkMaxAge, "sink-delivery-max-age", 24*time.Hour,
+		"How long a delivery may keep failing transiently, counted from when it became owed (a terminal "+
+			"envelope: the run's finishedAt), before it is given up. A given-up terminal delivery is recorded on "+
+			"the run as the TerminalDeliveryFailed condition; the verdict itself is unaffected.")
+	flag.IntVar(&sinkBreakerThreshold, "sink-breaker-threshold", 5,
+		"Consecutive transient delivery failures that open a sink's circuit breaker. Negative disables the breaker.")
+	flag.DurationVar(&sinkBreakerCooldown, "sink-breaker-cooldown", time.Minute,
+		"How long an open circuit breaker pauses deliveries to a sink before one probe is sent.")
+	var rampNodes int
+	flag.IntVar(&rampNodes, "rack-ramp-nodes", 0,
+		"Facility ramp: at most this many nodes in any one rack may be brought to burn-in load per "+
+			"--rack-ramp-interval, counted across every BurnInRun. 0 sets no ramp. Set both or neither.")
+	flag.DurationVar(&racks.RampInterval, "rack-ramp-interval", 0,
+		"Facility ramp interval; see --rack-ramp-nodes. A run may ramp more slowly, never faster.")
 	// Production logging: JSON, info level, sampled. Development mode (console
 	// output, debug level, stack traces on every warning) is one flag away for a
 	// person at a terminal: --zap-devel.
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	if rackNodes < 0 || rackNodes > math.MaxInt32 || racks.PowerBudgetWatts < 0 {
+		fmt.Fprintln(os.Stderr, "--max-concurrent-nodes-per-rack and --rack-power-budget-watts must be >= 0")
+		os.Exit(2)
+	}
+	racks.MaxConcurrentNodesPerRack = int32(rackNodes)
+	if rampNodes < 0 || rampNodes > math.MaxInt32 || racks.RampInterval < 0 ||
+		(rampNodes > 0) != (racks.RampInterval > 0) {
+		fmt.Fprintln(os.Stderr, "--rack-ramp-nodes and --rack-ramp-interval must be >= 0 and set together")
+		os.Exit(2)
+	}
+	racks.RampNodes = int32(rampNodes)
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
@@ -106,10 +224,17 @@ func main() {
 	podNamespace := os.Getenv("POD_NAMESPACE")
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(),
-		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace))
+		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace, cacheOwnedOnly))
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
+	}
+
+	if admissionIndex {
+		if err := controller.SetupIndexes(context.Background(), mgr.GetFieldIndexer()); err != nil {
+			setupLog.Error(err, "unable to register cache indexes")
+			os.Exit(1)
+		}
 	}
 
 	// A plain clientset for pod logs: controller-runtime's client does not
@@ -121,10 +246,32 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Delivery metrics, on controller-runtime's registry so they are served
+	// from the manager's existing /metrics endpoint.
+	outboxMetrics := controller.NewOutboxMetrics()
+	if err := outboxMetrics.Register(ctrlmetrics.Registry); err != nil {
+		setupLog.Error(err, "unable to register sink outbox metrics")
+		os.Exit(1)
+	}
+
 	if err := (&controller.BurnInRunReconciler{
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		// Sink delivery runs on the outbox's own workers, never inside a
+		// reconcile: a slow webhook must not delay a pod kill or a cordon
+		// release on any run. SetupWithManager starts it with the manager.
+		Outbox: &controller.DeliveryOutbox{
+			Client:           mgr.GetClient(),
+			Policy:           sinkPolicy,
+			Log:              ctrl.Log.WithName("sink-outbox"),
+			Recorder:         mgr.GetEventRecorderFor("sink-outbox"),
+			Metrics:          outboxMetrics,
+			MaxAge:           sinkMaxAge,
+			BreakerThreshold: sinkBreakerThreshold,
+			BreakerCooldown:  sinkBreakerCooldown,
+		},
+		SinkPolicy: sinkPolicy,
 		// The same namespace the NodeFingerprint controller writes to, so a run
 		// can read a node's accelerator vendor and pick that vendor's runner
 		// image. Empty (no downward API) simply means the vendor is never read.
@@ -132,6 +279,16 @@ func main() {
 		// The uncached reader, for the two node reads whose staleness costs the
 		// fleet a node rather than a reconcile. See BurnInRunReconciler.APIReader.
 		APIReader: mgr.GetAPIReader(),
+		// The StatusWriteFailing Event (the one way to say a run is stuck that
+		// does not itself need a status write) and the given-up delivery Event.
+		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
+		Evict:    controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
+		// Issues #636 and #645; see the flags above.
+		MaxConcurrentReconciles: maxConcurrentReconciles,
+		AdmissionIndex:          admissionIndex,
+		ReapRendezvous:          reapRendezvous,
+		// Operator-wide rack limits. The zero value bounds nothing.
+		Racks: racks,
 		PodLogs: func(ctx context.Context, namespace, name string) (string, error) {
 			// Tail window and client-side cap, never both server-side; see
 			// controller.ReadRunnerLogs.
@@ -145,8 +302,9 @@ func main() {
 	}
 
 	if err := (&controller.BurnInScheduleReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:        mgr.GetClient(),
+		Scheme:        mgr.GetScheme(),
+		DefaultRunTTL: scheduleRunTTL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "BurnInSchedule")
 		os.Exit(1)

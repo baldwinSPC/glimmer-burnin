@@ -443,10 +443,14 @@ Two ordering facts that follow from the code and are worth designing around:
 
 | | |
 |---|---|
-| **In-process retry** | 2 attempts, ~1 s apart, bounded by a 15 s timeout that covers the *whole fan-out across every sink named by the profile*. Size your handler accordingly. |
-| **Non-terminal deliveries** | Not re-scheduled. A missed `Running` phase change or a missed `TestCompleted` is not replayed; the next checkpoint and the terminal envelope carry the cumulative state anyway. |
-| **Checkpoints** | Deliberately not retried. Each carries the whole cumulative state, so a retry would only queue a stale snapshot behind a fresher one. |
-| **The terminal envelope** | **Is** retried, because it is the one delivery with no later transition to carry it. The run records it as pending on itself and re-sends every 5 minutes until a sink accepts. |
+| **Off the reconcile path** | Deliveries are queued to a bounded in-memory outbox and sent by its own workers, one entry per sink. A slow or black-holed endpoint never delays a run's reconcile — not its own, and not any other run's pod kill or cordon release. |
+| **Retry** | Each attempt to each sink is bounded by 15 s on its own. Transient failures (transport errors, 5xx, 408, 429) are retried with per-delivery exponential backoff from 2 s up to 2 min, for up to 6 attempts. Permanent failures are not retried. |
+| **Non-terminal deliveries** | Retried within those 6 attempts, then dropped. A missed `Running` phase change or a missed `TestCompleted` is not replayed after that; the next checkpoint and the terminal envelope carry the cumulative state anyway. |
+| **Checkpoints** | A newer checkpoint *replaces* an older one still waiting in the outbox, so a stale snapshot is never queued behind a fresher one. The latest undelivered checkpoint's sequence is kept on the run (annotation `burnin.glimmer.ai/pending-checkpoint-delivery`, one integer), so a manager restart re-sends it rather than losing it; the envelope re-sent carries the run's state at that moment under the same `deliveryId`. The marker is cleared when the checkpoint settles or the run reaches a verdict, which supersedes it. |
+| **The terminal envelope** | **Is** retried until a sink accepts it or the maximum age passes, because it is the one delivery with no later transition to carry it. The run records it as pending on itself — durably, so a manager restart that loses the in-memory outbox loses nothing — and re-submits it every 5 minutes; the outbox wakes the run as soon as it settles. A permanent failure is recorded on the run as a `TerminalDeliveryFailed` condition (reason `PermanentSinkError`) and Event, and not retried. |
+| **Maximum age** | A delivery still failing transiently `--sink-delivery-max-age` (default 24 h) after it became owed is given up — never silently: it is logged and counted, and for the terminal envelope the run gets `TerminalDeliveryFailed` with reason `DeliveryMaxAgeExceeded` and an Event, and stops owing it, so its TTL is no longer held by a dead sink. The age counts from the run's `finishedAt` (terminal) or the checkpoint's window, so a manager restart does not reset it. The verdict itself is never affected. |
+| **Circuit breaker** | Per sink. `--sink-breaker-threshold` (default 5) consecutive transient failures open it; while open nothing is sent to that sink and waiting deliveries spend no attempts. After `--sink-breaker-cooldown` (default 1 min) one delivery goes through as a probe: success closes the breaker, a transient failure opens it for another cooldown. Permanent failures neither trip nor reset it. The state is on the BurnInSink as the `CircuitOpen` condition (`True`/`Open` or `HalfOpen`, `False`/`Closed`) and as `CircuitOpen`/`CircuitHalfOpen`/`CircuitClosed` Events on the sink. |
+| **Metrics** | On the manager's `/metrics`: `burnin_operator_sink_outbox_depth` (deliveries not yet settled), `burnin_operator_sink_outbox_attempts_total{namespace,sink,result}` (`success`, `transient`, `permanent`), `burnin_operator_sink_outbox_failures_total{namespace,sink,reason}` (`permanent`, `exhausted`, `expired`) and `burnin_operator_sink_circuit_state{namespace,sink}` (0 closed, 1 half-open, 2 open). |
 | **A failed delivery never fails the run.** | A broken webhook must not stop hardware acceptance. The error lands on the BurnInSink's `status.lastError`, and `status.lastDelivery` records the last success — that is where an operator looks for delivery health, not the controller log. |
 
 ---
@@ -492,7 +496,7 @@ its verdict lives only on the BurnInRun object.
 
 | Type | Direction | Use it for | Hard limit |
 |---|---|---|---|
-| `Webhook` | push, over HTTPS | The real integration. An external control plane, an ingest service, anything that must not lose a verdict. | Your endpoint must answer within the 15 s fan-out budget. |
+| `Webhook` | push, over HTTPS | The real integration. An external control plane, an ingest service, anything that must not lose a verdict. | Your endpoint must answer one attempt within 15 s. |
 | `ConfigMap` | write, in-cluster | Fleets with no egress. | ~900 KiB for the **whole ConfigMap**, across every run delivering to it. |
 | `Prometheus` | pull, scraped | Dashboards and alerts. | Not durable. Never gate acceptance on it. |
 
@@ -526,13 +530,26 @@ How the operator reads your response status:
 | other 4xx | **permanent**. Retrying sends identical bytes and gets an identical answer while hiding the cause behind attempt counts. Bad credentials land here, which is exactly the case worth surfacing on attempt one rather than attempt six. |
 | 5xx, transport failure (DNS, refused, timeout) | retryable |
 
-Up to 2048 bytes of your response body are quoted back in the operator's error
-message and onto the sink's `status.lastError`, so a useful error string is
+Up to 256 bytes of your response body are quoted back in the operator's error
+message and onto the sink's `status.lastError` — control characters removed and
+the bearer token scrubbed should you echo it — so a short, useful error string is
 worth returning.
 
-`insecureSkipVerify: true` disables TLS verification and exists for development.
-It is a field on the CRD rather than a hidden flag so that using it is visible
-in the object anybody can read.
+**Transport security is the operator's call, not the sink author's.**
+
+| | Default | Operator flag |
+|---|---|---|
+| `https://` | allowed | — |
+| `http://` with no credential | **refused** | `--sink-allow-plain-http` |
+| `http://` with `tokenSecretRef`, or userinfo in the URL | **refused** | none: a credential is never sent in clear text |
+| `insecureSkipVerify: true` | **refused** (not silently ignored) | `--sink-allow-insecure-skip-verify` |
+
+A refusal is a permanent error on the sink's `status.lastError`, and the token
+Secret is not even read. Pass the flags through the chart's `extraArgs`.
+
+**URLs are redacted to scheme and host** everywhere the operator writes about a
+sink — `status.lastError`, Events, logs and the CLI's output — because a path,
+query string or userinfo frequently carries a credential of its own.
 
 **A misconfigured sink fails immediately, not slowly.** A `Webhook` type with no
 `webhook` block, a Secret that does not exist, a missing key, or an empty value
@@ -549,14 +566,21 @@ spec:
     name: burnin-results
 ```
 
-Each envelope is stored as one entry keyed by its `deliveryId`, in the sink's
-namespace. That makes it idempotent by construction — a redelivery overwrites
-the same key rather than appending a duplicate.
+Each phase or test envelope is stored as one entry keyed by its `deliveryId`, in
+the sink's namespace. That makes it idempotent by construction — a redelivery
+overwrites the same key rather than appending a duplicate.
+
+Checkpoints are different: each carries the whole cumulative state, so a run
+keeps ONE entry, `checkpoint-<run uid>`, that every checkpoint overwrites. A
+checkpoint is also evictable. If a phase or test delivery would not fit, the
+sink deletes checkpoints (any run's) to make room, so a long soak's mid-flight
+evidence can never cause its final verdict to be refused.
 
 The limit is the one to plan for. etcd caps an object at about 1 MiB, and this
-sink refuses **permanently** once the ConfigMap would exceed ~900 KiB, with an
-error telling you to rotate or shard it. It fails loudly rather than writing an
-object the apiserver will reject or silently dropping a verdict to make room.
+sink refuses **permanently** once the ConfigMap would exceed ~900 KiB even after
+every checkpoint is evicted, with an error telling you to rotate or shard it. It
+fails loudly rather than writing an object the apiserver will reject or silently
+dropping a verdict to make room.
 The ConfigMap is not owned by any run, so it accumulates across runs until
 something rotates it. Point long-lived or high-volume profiles at separate
 sinks.
@@ -592,7 +616,12 @@ The series (all gauges):
 | `burnin_test_metric` | `namespace`, `run`, `test`, `kind`, `scope`, `node`, `metric`, `unit`, `threshold_use` |
 
 Plus `burnin_exporter_runs_tracked`, `burnin_exporter_runs_evicted_total` and
-`burnin_exporter_metrics_dropped_total{reason=…}` for the exporter's own health.
+`burnin_exporter_metrics_dropped_total{reason=…}` for the exporter's own health,
+and `burnin_run_stuck{namespace,run}`, which is 1 while a run has decided its
+terminal phase but cannot write it to status (its pods and cordons are released
+regardless; the run's `burnin.glimmer.ai/terminating` annotation names the
+phase). It is set by the controller, not from an envelope, and is absent
+otherwise. Alert on it. The run also gets a Warning Event `StatusWriteFailing`.
 
 Four things that will surprise you if nobody says them:
 
