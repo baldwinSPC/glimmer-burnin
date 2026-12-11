@@ -1315,6 +1315,17 @@ func (r *BurnInRunReconciler) completeAttempt(
 	res, _ := r.beginAttempt(run, t, nodes, attempt, pod)
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
+	if phase == burninv1alpha1.RunPassed {
+		r.recordProbeObservation(ctx, t, nodes, parsed.Metrics)
+	}
+	if phase == burninv1alpha1.RunSkipped {
+		// A skip the node's own fingerprint refutes is a fault, not "not
+		// applicable". Fail rather than Error: the hardware was looked at and is
+		// not what the fingerprint says it is, and a retry cannot change that.
+		if msg, contradicted := r.skipContradictedByFingerprint(ctx, t, nodes, message); contradicted {
+			phase, message = burninv1alpha1.RunFailed, msg
+		}
+	}
 
 	a := &res.Attempts[len(res.Attempts)-1]
 	exit := int32(parsed.ExitCode)

@@ -101,6 +101,18 @@ const (
 	ScopeGroup TestScope = "Group"
 )
 
+// HardwareApplicability is how a skip for absent hardware is judged against what
+// the node is known to carry.
+type HardwareApplicability string
+
+const (
+	// ApplicabilityExpected: the hardware is expected, so a skip for its absence
+	// is a Fail when the node is known to have it. The default.
+	ApplicabilityExpected HardwareApplicability = "Expected"
+	// ApplicabilityIfPresent: the skip is honoured whatever the fingerprint says.
+	ApplicabilityIfPresent HardwareApplicability = "IfPresent"
+)
+
 // BurnInTestSpec defines one acceptance test.
 type BurnInTestSpec struct {
 	// Kind selects built-in runner defaults + result parsing.
@@ -110,6 +122,19 @@ type BurnInTestSpec struct {
 	// Scope is the topology the test needs.
 	// +kubebuilder:default=Node
 	Scope TestScope `json:"scope,omitempty"`
+
+	// Applicability says what a runner's "this node has no such hardware" skip
+	// means when the node is known to carry that hardware.
+	//
+	// Expected (the default) makes the skip a Fail with reason
+	// ExpectedHardwareAbsent, for the fabric kinds (ib-write-bw, fabric-soak) in a
+	// Pair, when the node's NodeFingerprint records an RDMA device or the
+	// fingerprint-probe's hcaCount. A dead or missing HCA on a node that has a
+	// fabric is a fault. IfPresent keeps the skip, for fleets where only some
+	// nodes are meant to have one.
+	// +kubebuilder:validation:Enum=Expected;IfPresent
+	// +optional
+	Applicability HardwareApplicability `json:"applicability,omitempty"`
 
 	// DurationSeconds bounds a single execution (0 = the kind's default).
 	//

@@ -179,6 +179,7 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	before := fp.Status.DeepCopy()
 	desired.Conditions = slices.Clone(before.Conditions)
+	desired.PCI = before.PCI.DeepCopy() // recorded by probe runs, not observable from the Node
 
 	// CapturedAt marks the last CHANGE, not the last look: nodes emit status
 	// heartbeats constantly, and a timestamp that moved with them would rewrite
