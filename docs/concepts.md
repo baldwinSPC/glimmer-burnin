@@ -882,7 +882,7 @@ rather than an invented one:
 | `extended` | 2-8 h | a maintenance-window acceptance sweep |
 | `soak` | 24-72 h, segmented | CoreWeave's 24-hour validation stage |
 | `post-maintenance` | varies | Crusoe's "a targeted subset scoped to what changed" — four small profiles, one per change category, not one profile with every test in it |
-| `inference-readiness` | varies | ships with the cells this repo cannot build yet named as comments, not silently omitted — see that file's header and #425 |
+| `inference-readiness` | varies | the cells that have a kind are real (power-swing and memory-retention need `spec.runner.image`, #532); the three kinds that do not exist yet are named as comments, not silently omitted — see that file's header and #425 |
 | *periodic* | recurring | `periodic-reverification.yaml` already covers this class (a `BurnInSchedule` with `concurrencyPolicy: Forbid`); no separate `profile-periodic.yaml` duplicates it |
 
 Every file names, in its own header, which of the OTHER sample files it
