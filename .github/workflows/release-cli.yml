@@ -9,7 +9,9 @@ name: release-cli
 # is the right trigger — nothing degrades a fleet because a tag was cut.
 on:
   push:
-    tags: ["v*"]
+    # Release tags only: v, a digit, then anything. No branch filter is needed
+    # because there is no `branches:`; a push to a branch never starts this.
+    tags: ["v[0-9]*"]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,12 +22,42 @@ on:
 permissions:
   contents: read
 
+# One release per ref at a time, queued and never cancelled: stopping a run
+# between "create the release" and "upload the archives" leaves a release with
+# half its assets.
+concurrency:
+  group: release-cli-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  # Only main and release tags may run this, whatever started it. A manual
+  # dispatch offers every branch; refused here, before any job holds a token and
+  # before the release environment asks a reviewer to approve it. The ref is
+  # matched from an env: value, never interpolated into the script.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Only main and release tags may publish
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "${REF}" in
+            refs/heads/main | refs/tags/v[0-9]*) echo "running from ${REF}" ;;
+            *)
+              echo "::error::refusing to publish from '${REF}'. Dispatch this workflow on main or on a release tag (v*)."
+              exit 1
+              ;;
+          esac
+
   # Read-only. Everything here runs code from the tagged commit — the test
   # binaries and the vulnerability scanner's module graph — so it gets a token
   # that can only read the repository, and no OIDC token to mint a signing
   # certificate with.
   test:
+    needs: guard
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -85,7 +117,7 @@ jobs:
   # token and the only OIDC token in this workflow, so nothing that merely
   # verifies the commit can reach them.
   release:
-    needs: test
+    needs: [guard, test]
     runs-on: ubuntu-latest
     # A tag push publishes a non-draft release, so the job waits for whoever
     # the `release` environment names as a required reviewer. The environment
