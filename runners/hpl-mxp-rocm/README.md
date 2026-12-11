@@ -89,13 +89,25 @@ the box not on the list is exit 3 before launch.
 
 ## Why there is no NVIDIA image
 
-Every HPL-MxP class implementation available — NVIDIA's own (in the
-HPC-Benchmarks container, under NVIDIA's licence), the ICL reference, the
-open-source OpenMxP — computes through cuBLAS on NVIDIA hardware. cuBLAS is a
-CUDA toolkit redistributable, and a runner image here may not ship one (the
-same reason gpu-burn wrote its own SGEMM). An NVIDIA image therefore needs a
-solver over a GEMM this project can ship — CUTLASS is the candidate — which is
-its own piece of work.
+No permissively licensed HPL-MxP implementation has a CUDA backend an image
+here could ship:
+
+- NVIDIA's own (`xhpl_mxp`, HPC-Benchmarks container) is under NVIDIA's
+  licence and is binary-only.
+- OpenMxP (MIT, with RIKEN BSD-2 and Higham BSD files) nominally has one, but
+  it is abandoned at commit 7beec06. CMake enables CUDA only on ppc64le, and
+  `device_macros.h` hard-codes `ROCM_OLCF_PLATFORM`. `cuda_device_macros.h`
+  lacks about twenty macros the solver now uses (events, daxpy, dscal, dtrsv,
+  setValue, ...). The solver files also call the HIP API directly. Like every
+  other GPU path, it computes through cuBLAS and cuSOLVER.
+- The HPL-AI forks with a cuBLAS path (wu-kan, schuangs) are built on hpl-2.3,
+  so they carry HPL's advertising clause. The ICL reference is CPU-only.
+
+cuBLAS and cuSOLVER are CUDA toolkit redistributables, and a runner image here
+may not ship one. That is the same rule that has gemm-sweep, gpu-burn and
+power-swing use their own kernels. An NVIDIA image therefore needs a solver
+over a GEMM and an LU this project can ship. CUTLASS is the GEMM candidate.
+That is its own piece of work.
 
 Netlib HPL and rocHPL were also rejected: both carry HPL's licence, whose
 third clause is an advertising clause, which is not on the allow-list.

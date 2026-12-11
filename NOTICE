@@ -197,7 +197,8 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
   implementation computes through cuBLAS on NVIDIA hardware, and a runner
   image may not redistribute it. NVIDIA's own HPL-MxP ships only in its
   HPC-Benchmarks container under NVIDIA's licence and was not considered for
-  redistribution.
+  redistribution. OpenMxP (MIT) nominally has a CUDA path, but it is
+  abandoned upstream and does not build (runners/hpl-mxp-rocm/README.md).
 
 linux-rdma/perftest
   Copyright (c) 2005-2023 Mellanox Technologies Ltd. and contributors.
