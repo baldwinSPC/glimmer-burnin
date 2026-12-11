@@ -630,7 +630,7 @@ inline void releaseDevice(DeviceCtx *d) {
 // self-verifying the reference GEMM. On any failure it sets
 // d->exitCode/detail and returns; the caller excludes this device from the
 // load loop.
-inline void setupDevice(DeviceCtx *d, int matrixN) {
+inline void setupDevice(DeviceCtx *d, int matrixN, unsigned int segmentSeed = 0) {
 	if (hipSetDevice(d->index) != hipSuccess) {
 		d->exitCode = kExitError;
 		d->detail = "hipSetDevice failed";
@@ -697,9 +697,11 @@ inline void setupDevice(DeviceCtx *d, int matrixN) {
 	// #564: every launch is checked where it is made. A synchronize does not
 	// report a launch that never started: on gfx1151 hipStreamSynchronize
 	// returned success after hipErrorNoBinaryForGpu.
-	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, d->dA, d->elems, 0x9E3779B9u);
+	unsigned int seedA = 0, seedB = 0;
+	devices::operandSeeds(segmentSeed, &seedA, &seedB);
+	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, d->dA, d->elems, seedA);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
-	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, d->dB, d->elems, 0x85EBCA6Bu);
+	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream, d->dB, d->elems, seedB);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
 	if ((e = hipStreamSynchronize(d->stream)) != hipSuccess) return fail("fill", e);
 
@@ -1036,6 +1038,15 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	m.xidAvailable = xidWatch.Available();
 	m.xidUnavailableReason = xidWatch.Why();
 
+	// This segment's operand seed, derived by the operator from the run and the
+	// segment index. Unset is seed 0: the operands every earlier image used.
+	unsigned int segmentSeed = 0;
+	bool haveSegmentSeed = false;
+	if (!devices::parseSegmentSeed(std::getenv("BURNIN_SOAK_SEGMENT_SEED"), &segmentSeed, &haveSegmentSeed)) {
+		m.error = "BURNIN_SOAK_SEGMENT_SEED is not a decimal integer below 2^32";
+		return m;
+	}
+
 	int visible = 0;
 	const hipError_t countErr = hipGetDeviceCount(&visible);
 	if (countErr != hipSuccess && countErr != hipErrorNoDevice) {
@@ -1072,7 +1083,7 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	std::vector<DeviceCtx> ctxs(planCount);
 	for (int i = 0; i < planCount; ++i) {
 		ctxs[i].index = i;
-		setupDevice(&ctxs[i], matrixNStart);
+		setupDevice(&ctxs[i], matrixNStart, segmentSeed);
 	}
 
 	const double runStart = nowSeconds();
@@ -1117,7 +1128,7 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		}
 		if (!digests.empty() && digests.size() == ctxs.size()) {
 			devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests),
-			                              haveCarriedDigest, carriedDigest);
+			                              segmentSeed, haveCarriedDigest, carriedDigest);
 		}
 	}
 

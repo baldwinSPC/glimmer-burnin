@@ -597,12 +597,40 @@ inline bool parseReferenceDigest(const char *env, unsigned long long *out, bool 
   return true;
 }
 
-// printReferenceDigest writes the three keys. The digest is always printed;
+// The operator derives a per-segment seed (BURNIN_SOAK_SEGMENT_SEED) so that
+// successive segments run on different operands and a part cannot pass by
+// being good at one fixed matrix. The digest is then per seed: the operator
+// carries the digest of the last segment that used the SAME seed, so the
+// comparison is always like with like. Seed 0 (unset) is the original operands.
+inline bool parseSegmentSeed(const char *env, unsigned int *out, bool *present) {
+  *present = false;
+  *out = 0;
+  if (env == nullptr || *env == '\0') return true;
+  unsigned long long v = 0;
+  for (const char *p = env; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9') return false;
+    v = v * 10 + static_cast<unsigned long long>(*p - '0');
+    if (v > 0xFFFFFFFFULL) return false;
+  }
+  *out = static_cast<unsigned int>(v);
+  *present = true;
+  return true;
+}
+
+// operandSeeds maps a segment seed to the two operand fill seeds. Seed 0 gives
+// exactly the constants every earlier image used.
+inline void operandSeeds(unsigned int segmentSeed, unsigned int *a, unsigned int *b) {
+  *a = 0x9E3779B9u ^ segmentSeed;
+  *b = 0x85EBCA6Bu ^ (segmentSeed * 0x9E3779B1u);
+}
+
+// printReferenceDigest writes the keys. The digest is always printed;
 // reference_checked and reference_drift only when something was carried to
 // compare against: a 0 for a comparison that never happened would let a drift
 // gate pass on a run that checked nothing.
-inline void printReferenceDigest(std::FILE *out, unsigned long long digest, bool havePrior,
+inline void printReferenceDigest(std::FILE *out, unsigned long long digest, unsigned int seed, bool havePrior,
                                  unsigned long long prior) {
+  std::fprintf(out, "reference_seed=%u\n", seed);
   std::fprintf(out, "reference_digest=%llu\n", digest);
   if (!havePrior) return;
   std::fprintf(out, "reference_checked=1\n");

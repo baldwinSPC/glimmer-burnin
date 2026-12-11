@@ -966,7 +966,8 @@ inline void releaseDevice(DeviceCtx *d) {
 // the caller excludes this device from the load loop but keeps whatever was
 // read. This is the single-device engine's old top half, unchanged in what it
 // checks, now scoped to one device among several instead of the whole process.
-inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml) {
+inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml,
+                        unsigned int segmentSeed = 0) {
   if (cudaSetDevice(d->index) != cudaSuccess ||
       cudaGetDeviceProperties(&d->props, d->index) != cudaSuccess) {
     d->exitCode = kExitError;
@@ -1115,8 +1116,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   }
 
   const int fillBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dA, d->elems, 0x9E3779B9u);
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dB, d->elems, 0x85EBCA6Bu);
+  unsigned int seedA = 0, seedB = 0;
+  devices::operandSeeds(segmentSeed, &seedA, &seedB);
+  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dA, d->elems, seedA);
+  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dB, d->elems, seedB);
   cudaError_t e = cudaGetLastError();
   if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
   if (e != cudaSuccess) {
@@ -1638,6 +1641,13 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
                                      &haveCarriedDigest)) {
     return errored(k, "BURNIN_SOAK_REFERENCE_DIGEST is not a decimal integer below 2^52");
   }
+  // This segment's operand seed, derived by the operator from the run and the
+  // segment index. Unset is seed 0: the operands every earlier image used.
+  unsigned int segmentSeed = 0;
+  bool haveSegmentSeed = false;
+  if (!devices::parseSegmentSeed(std::getenv("BURNIN_SOAK_SEGMENT_SEED"), &segmentSeed, &haveSegmentSeed)) {
+    return errored(k, "BURNIN_SOAK_SEGMENT_SEED is not a decimal integer below 2^32");
+  }
   const long durationRequested = durationSeconds;
   if (durationSeconds < kMinDurationSeconds) {
     warn("BURNIN_DURATION_SECONDS raised to the " + std::to_string(kMinDurationSeconds) +
@@ -1738,7 +1748,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::vector<DeviceCtx> ctxs(planCount);
   for (int i = 0; i < planCount; ++i) {
     ctxs[i].index = i;
-    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml);
+    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, segmentSeed);
   }
 
   std::vector<DeviceCtx *> allPtrs;
@@ -1915,7 +1925,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       if (d.referenceKnown) digests.push_back(d.referenceDigest);
     }
     if (!digests.empty() && digests.size() == ctxs.size()) {
-      devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests), haveCarriedDigest,
+      devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests), segmentSeed, haveCarriedDigest,
                                     carriedDigest);
     }
   }

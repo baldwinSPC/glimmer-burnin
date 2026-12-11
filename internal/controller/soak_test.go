@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -1319,41 +1320,149 @@ func TestSoak_ACheckpointDoesNotPublishOverTheFold(t *testing.T) {
 
 // ─── Cross-segment reference ──────────────────────────────────────────────────
 
-func TestReferenceCarryEnv(t *testing.T) {
+func TestSegmentRunnerEnv(t *testing.T) {
 	seg := soakTest("s", 3600, 900).Spec
 	unseg := soakTest("u", 3600, 0)
 	unseg.Spec.Soak = nil
-	res := func(v string) *burninv1alpha1.TestResult {
-		return &burninv1alpha1.TestResult{AggregatedMetrics: map[string]string{"referenceDigest": v}}
+	const uid = "run-uid-1"
+	seedFor := func(i int32) string { return strconv.FormatUint(uint64(segmentSeed(uid, i)), 10) }
+	pass := func(seed, digest string) burninv1alpha1.TestAttempt {
+		return burninv1alpha1.TestAttempt{
+			Phase:   burninv1alpha1.RunPassed,
+			Metrics: map[string]string{"referenceSeed": seed, "referenceDigest": digest},
+		}
 	}
-	max := strconv.FormatUint(maxReferenceDigest, 10)
-	for _, tc := range []struct {
-		name string
-		spec *burninv1alpha1.BurnInTestSpec
-		res  *burninv1alpha1.TestResult
-		want string
-	}{
-		{"carries the aggregate's digest", &seg, res("123456789"), "123456789"},
-		{"largest 52-bit value", &seg, res(max), max},
-		{"first segment has nothing to carry", &seg, nil, ""},
-		{"no digest reported yet", &seg, &burninv1alpha1.TestResult{AggregatedMetrics: map[string]string{"elapsedS": "900"}}, ""},
-		{"unsegmented test never carries", &unseg.Spec, res("5"), ""},
-		{"value above 52 bits is not carried", &seg, res(strconv.FormatUint(maxReferenceDigest+1, 10)), ""},
-		{"non-integer is not carried", &seg, res("1e3"), ""},
-		{"negative is not carried", &seg, res("-1"), ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := referenceCarryEnv(tc.spec, tc.res)
-			if tc.want == "" {
-				if len(got) != 0 {
-					t.Fatalf("carried %v, want nothing", got)
-				}
-				return
+	envMap := func(e []corev1.EnvVar) map[string]string {
+		m := map[string]string{}
+		for _, v := range e {
+			m[v.Name] = v.Value
+		}
+		return m
+	}
+
+	t.Run("first segment gets a seed and nothing to compare", func(t *testing.T) {
+		got := envMap(segmentRunnerEnv(uid, &seg, &burninv1alpha1.TestResult{}))
+		if got["BURNIN_SOAK_SEGMENT_SEED"] != seedFor(0) || len(got) != 1 {
+			t.Fatalf("got %v", got)
+		}
+	})
+	t.Run("seeds differ between segments and repeat every seedVariants", func(t *testing.T) {
+		seen := map[string]bool{}
+		for i := int32(0); i < seedVariants; i++ {
+			seen[seedFor(i)] = true
+		}
+		if len(seen) != seedVariants {
+			t.Fatalf("expected %d distinct seeds, got %d", seedVariants, len(seen))
+		}
+		if seedFor(0) != seedFor(seedVariants) {
+			t.Fatal("the seed must repeat so a digest has something like-for-like to compare with")
+		}
+		if segmentSeed("other-run", 0) == segmentSeed(uid, 0) {
+			t.Fatal("two runs should not share operands")
+		}
+		for i := int32(0); i < 64; i++ {
+			if segmentSeed(uid, i) == 0 {
+				t.Fatal("0 means the original operands to a runner")
 			}
-			if len(got) != 1 || got[0].Name != "BURNIN_SOAK_REFERENCE_DIGEST" || got[0].Value != tc.want {
-				t.Fatalf("got %v, want BURNIN_SOAK_REFERENCE_DIGEST=%s", got, tc.want)
+		}
+	})
+	t.Run("carries the digest of the last segment with the SAME seed", func(t *testing.T) {
+		res := &burninv1alpha1.TestResult{SegmentsCompleted: seedVariants, Attempts: []burninv1alpha1.TestAttempt{
+			pass(seedFor(0), "111"), pass(seedFor(1), "222"), pass(seedFor(2), "333"), pass(seedFor(3), "444"),
+		}}
+		got := envMap(segmentRunnerEnv(uid, &seg, res))
+		if got["BURNIN_SOAK_REFERENCE_DIGEST"] != "111" || got["BURNIN_SOAK_SEGMENT_SEED"] != seedFor(0) {
+			t.Fatalf("got %v, want the segment-0 digest for the repeated seed", got)
+		}
+	})
+	t.Run("newest same-seed digest wins and failed attempts are ignored", func(t *testing.T) {
+		bad := pass(seedFor(0), "999")
+		bad.Phase = burninv1alpha1.RunError
+		res := &burninv1alpha1.TestResult{SegmentsCompleted: 2 * seedVariants, Attempts: []burninv1alpha1.TestAttempt{
+			pass(seedFor(0), "111"), pass(seedFor(0), "555"), bad,
+		}}
+		if got := envMap(segmentRunnerEnv(uid, &seg, res)); got["BURNIN_SOAK_REFERENCE_DIGEST"] != "555" {
+			t.Fatalf("got %v", got)
+		}
+	})
+	t.Run("unsegmented tests get nothing", func(t *testing.T) {
+		if got := segmentRunnerEnv(uid, &unseg.Spec, &burninv1alpha1.TestResult{}); len(got) != 0 {
+			t.Fatalf("got %v", got)
+		}
+	})
+	t.Run("an unreadable or oversized digest is not carried", func(t *testing.T) {
+		for _, bad := range []string{"1e3", "-1", "", strconv.FormatUint(maxReferenceDigest+1, 10)} {
+			res := &burninv1alpha1.TestResult{Attempts: []burninv1alpha1.TestAttempt{pass(seedFor(0), bad)}}
+			if got := envMap(segmentRunnerEnv(uid, &seg, res)); got["BURNIN_SOAK_REFERENCE_DIGEST"] != "" {
+				t.Fatalf("carried %q: %v", bad, got)
 			}
-		})
+		}
+	})
+}
+
+// Slopes are least squares over the segment points, in percent of the mean per
+// hour, absent below three points, and the fit matches a hand computation.
+func TestFoldSlopes(t *testing.T) {
+	const segS = 3600 // one-hour segments: x midpoints 0.5, 1.5, ...
+	fold := func(ys ...float64) map[string]string {
+		agg := map[string]string{}
+		for i, y := range ys {
+			agg = foldSlopes(agg, map[string]string{
+				"sustainedClockPct": strconv.FormatFloat(y, 'f', -1, 64),
+				"gpuTempC":          "70",
+			}, int32(i), segS)
+		}
+		return agg
+	}
+	// y falls 2 points per hour from 90: mean 88 over 3 points, slope -2/88.
+	agg := fold(90, 88, 86)
+	got, err := strconv.ParseFloat(agg["clockSlopePctPerHour"], 64)
+	if err != nil || math.Abs(got-(-100.0*2/88)) > 1e-9 {
+		t.Fatalf("clock slope = %q, want %v", agg["clockSlopePctPerHour"], -100.0*2/88)
+	}
+	if v, _ := strconv.ParseFloat(agg["tempSlopePctPerHour"], 64); v != 0 {
+		t.Fatalf("flat temperature slope = %v, want 0", v)
+	}
+	if _, ok := agg["throughputSlopePctPerHour"]; ok {
+		t.Fatal("a series nothing reported must stay absent, not become 0")
+	}
+	if _, ok := fold(90, 88)["clockSlopePctPerHour"]; ok {
+		t.Fatal("two points fit any line; no slope may be reported")
+	}
+	// A rising series is positive, and gpu-burn's throughput name feeds the same series.
+	up := foldSlopes(foldSlopes(foldSlopes(nil, map[string]string{"throughputTflops": "10"}, 0, segS),
+		map[string]string{"throughputTflops": "11"}, 1, segS), map[string]string{"throughputTflops": "12"}, 2, segS)
+	if v, _ := strconv.ParseFloat(up["throughputSlopePctPerHour"], 64); v <= 0 {
+		t.Fatalf("rising throughput slope = %q", up["throughputSlopePctPerHour"])
+	}
+	// A non-finite or missing reading adds no point.
+	if same := foldSlopes(agg, map[string]string{"sustainedClockPct": "NaN"}, 3, segS); same["clockSlopeState"] != agg["clockSlopeState"] {
+		t.Fatal("a non-finite reading must not enter the fit")
+	}
+	// An unsegmented fold (segment length 0) never regresses.
+	if same := foldSlopes(agg, map[string]string{"sustainedClockPct": "1"}, 3, 0); len(same) != len(agg) {
+		t.Fatal("no segment length, no slope")
+	}
+}
+
+// The gate: a soak whose clock slides 1.5%/hour fails a floor on the slope even
+// though every window passes its own floor.
+func TestSlopeGate_FailsASlidingSoak(t *testing.T) {
+	agg := map[string]string{}
+	for i, y := range []string{"90", "89", "88", "87", "86"} {
+		agg = foldSlopes(agg, map[string]string{"sustainedClockPct": y}, int32(i), 3600)
+	}
+	phase, _, _ := gateOutcome(agg, nil, []burninv1alpha1.Threshold{
+		{Metric: "clockSlopePctPerHour", Comparison: burninv1alpha1.GTE, Value: "-1"},
+	}, "")
+	if phase != burninv1alpha1.RunFailed {
+		t.Fatalf("phase = %s, want Failed", phase)
+	}
+	phase, _, _ = gateOutcome(map[string]string{}, nil, []burninv1alpha1.Threshold{
+		{Metric: "clockSlopePctPerHour", Comparison: burninv1alpha1.GTE, Value: "-1"},
+	}, "")
+	if phase == burninv1alpha1.RunPassed {
+		t.Fatal("an absent slope must fail closed")
 	}
 }
 

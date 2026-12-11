@@ -1516,6 +1516,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"referenceSeed": {
+		Name: "referenceSeed", Unit: UnitNone,
+		Description:  "the operand seed this window's reference was computed from (0 is the original operands). The operator varies it per segment and carries a digest only between segments of the SAME seed, so this is what makes referenceDigest comparable; an identifier, with no order a threshold could use",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"referenceChecked": {
 		Name: "referenceChecked", Unit: UnitNone,
 		Description:  "1 when this window's reference digest was compared with one carried from an earlier segment, absent otherwise; summed across a segmented soak. Pair a gate on referenceDrift with a floor on this (segments minus one) so a soak whose comparisons were lost does not pass",
@@ -1529,6 +1535,47 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// Operator-side trends across a segmented soak. A soak that holds clock and
+	// throughput for hours and then slides is a part that is degrading, and a floor
+	// on the worst window only fires once it has slid far enough. These are
+	// derived by internal/controller from each clean segment, never printed by a
+	// runner.
+	"throughputSlopePctPerHour": {
+		Name: "throughputSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment sustained throughput across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedThroughputTflops (or throughputTflops) once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. It is the WORST device's series, because each segment's value is already folded across devices",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"throughputSlopeState": {
+		Name: "throughputSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind throughputSlopePctPerHour (n,sumX,sumY,sumXX,sumXY), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempSlopePctPerHour": {
+		Name: "tempSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment peak temperature (gpuTempC) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from gpuTempC once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. It is the WORST device's series, because each segment's value is already folded across devices",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tempSlopeState": {
+		Name: "tempSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind tempSlopePctPerHour (n,sumX,sumY,sumXX,sumXY), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"clockSlopePctPerHour": {
+		Name: "clockSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment sustained clock (sustainedClockPct) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedClockPct once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. It is the WORST device's series, because each segment's value is already folded across devices",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"clockSlopeState": {
+		Name: "clockSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind clockSlopePctPerHour (n,sumX,sumY,sumXX,sumXY), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	// host-health's count of Xids already in the kernel log when its window
 	// OPENED — this boot's earlier history, as distinct from xidEvents' "during

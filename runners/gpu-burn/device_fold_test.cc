@@ -434,19 +434,31 @@ void testReferenceDigest() {
   check(a <= kReferenceDigestMask, "the node digest fits 52 bits");
   check(mixReferenceWord(0) != mixReferenceWord(1), "the mix separates neighbours");
 
+  unsigned int sd = 9;
+  bool sp = true;
+  check(parseSegmentSeed(nullptr, &sd, &sp) && !sp && sd == 0, "unset seed is 0, not present");
+  check(parseSegmentSeed("4294967295", &sd, &sp) && sp && sd == 4294967295u, "the largest 32-bit seed parses");
+  check(!parseSegmentSeed("4294967296", &sd, &sp), "a seed above 32 bits is refused");
+  check(!parseSegmentSeed("7z", &sd, &sp), "a junk seed is refused");
+  unsigned int a0, b0, a1, b1;
+  operandSeeds(0, &a0, &b0);
+  operandSeeds(1, &a1, &b1);
+  check(a0 == 0x9E3779B9u && b0 == 0x85EBCA6Bu, "seed 0 is the original operands");
+  check(a1 != a0 && b1 != b0, "a different seed changes both operands");
+
   char buf[256];
   auto render = [&](bool have, unsigned long long prior) {
     std::FILE *f = std::tmpfile();
-    printReferenceDigest(f, 77, have, prior);
+    printReferenceDigest(f, 77, 5, have, prior);
     std::rewind(f);
     const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
     buf[n] = '\0';
     std::fclose(f);
     return std::string(buf);
   };
-  check(render(false, 0) == "reference_digest=77\n", "nothing carried: digest only, no vacuous drift=0");
-  check(render(true, 77) == "reference_digest=77\nreference_checked=1\nreference_drift=0\n", "a match is checked with no drift");
-  check(render(true, 78) == "reference_digest=77\nreference_checked=1\nreference_drift=1\n", "a mismatch is drift");
+  check(render(false, 0) == "reference_seed=5\nreference_digest=77\n", "nothing carried: digest only, no vacuous drift=0");
+  check(render(true, 77) == "reference_seed=5\nreference_digest=77\nreference_checked=1\nreference_drift=0\n", "a match is checked with no drift");
+  check(render(true, 78) == "reference_seed=5\nreference_digest=77\nreference_checked=1\nreference_drift=1\n", "a mismatch is drift");
 }
 
 }  // namespace

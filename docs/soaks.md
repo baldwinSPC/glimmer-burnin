@@ -180,27 +180,55 @@ ROCm siblings) compute a reference result from deterministic operands in every
 process and compare each later iteration to it. Within one pod the reference can
 only agree with itself, so a part that computes a different answer in segment 40
 than in segment 1 is invisible. The runner therefore prints a digest of the
-reference (`referenceDigest`), and on a segmented soak the operator hands the last
-clean segment's digest to the next pod in `BURNIN_SOAK_REFERENCE_DIGEST`. That pod
-reports `referenceChecked` (1) and `referenceDrift` (0 or 1).
+reference (`referenceDigest`).
+
+On a segmented soak the operator gives each pod two variables. `BURNIN_SOAK_SEGMENT_SEED`
+is derived from the run's UID and the segment index and cycles through four values,
+so the operands change between segments and a part cannot pass by being good at one
+fixed matrix; the runner echoes it as `referenceSeed`. `BURNIN_SOAK_REFERENCE_DIGEST`
+is the digest of the last clean segment that used the **same** seed, so the comparison
+is always like with like. The pod reports `referenceChecked` (1) and `referenceDrift`
+(0 or 1).
 
 ```yaml
 thresholds:
   - metric: referenceDrift          # Sum: any disagreement fails the soak
     comparison: Equal
     value: "0"
-  - metric: referenceChecked        # the coverage pair: segments - 1
+  - metric: referenceChecked        # the coverage pair: segments - 4
     comparison: GreaterThanOrEqual
-    value: "671"
+    value: "668"
 ```
 
-Both keys are absent on a segment with nothing to compare against, so a gate on
-`referenceDrift` fails closed on an unsegmented run or a one-segment soak, and the
-`referenceChecked` floor refuses a soak whose comparisons were lost to errored
-segments. For a golden value, gate `referenceDigest Equal <value>` in a profile
-selected for that model; it is only meaningful per GPU model, driver and runner
-image. `burnin run` executes a soak as one process, so it has no earlier segment
-and reports `referenceDigest` only; the golden gate behaves the same on both paths.
+Both keys are absent on a segment with nothing to compare against (the first four
+segments, and any segment whose same-seed predecessor is no longer in the attempt
+history), so a gate on `referenceDrift` fails closed on an unsegmented run and the
+`referenceChecked` floor refuses a soak whose comparisons were lost. For a golden
+value, gate `referenceDigest Equal <value>`; it is only meaningful for one GPU model,
+driver and runner image, **and for the seed of the final segment**, so a golden is
+practical on an unsegmented run (seed 0, the original operands). `burnin run`
+executes a soak as one process with the original operands, so it reports
+`referenceDigest` only.
+
+### Is it sliding? (`…SlopePctPerHour`)
+
+For each clean segment the operator takes the segment's throughput
+(`sustainedThroughputTflops` or `throughputTflops`), peak temperature (`gpuTempC`)
+and sustained clock (`sustainedClockPct`) and keeps a running least-squares fit over
+hours of soak. `throughputSlopePctPerHour`, `tempSlopePctPerHour` and
+`clockSlopePctPerHour` are the fitted slope as a percentage of the series mean per
+hour (negative is falling), reported once three segments have, and gateable:
+
+```yaml
+  - metric: clockSlopePctPerHour
+    comparison: GreaterThanOrEqual
+    value: "-0.5"
+```
+
+Each segment's value is already folded across the node's devices (the worst device),
+so this is the slope of the worst device's series, not one slope per device. The
+running sums are persisted as `…SlopeState`, which is why the history cap does not
+affect the fit.
 
 ### Reading a segmented soak
 

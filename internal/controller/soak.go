@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"sort"
 	"strconv"
@@ -101,42 +102,70 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 	return defaultDurationSeconds
 }
 
-// ─── Reference carry ──────────────────────────────────────────────────────────
+// ─── Reference carry and operand seeds ────────────────────────────────────────
 
-// referenceDigestEnv names the variable that carries the previous clean
-// segment's reference digest into the next segment's pod.
-const referenceDigestEnv = "BURNIN_SOAK_REFERENCE_DIGEST"
+const (
+	referenceDigestEnv = "BURNIN_SOAK_REFERENCE_DIGEST"
+	segmentSeedEnv     = "BURNIN_SOAK_SEGMENT_SEED"
+)
 
 // maxReferenceDigest is the largest value the runner emits: 52 bits, so the
 // digest is an exact integer in a float64 and survives the metric pipeline.
 const maxReferenceDigest = uint64(1)<<52 - 1
 
-// referenceCarryEnv is the env that hands a segmented soak's last reference
-// digest to its next segment, or nil when there is nothing to carry.
+// seedVariants is how many distinct operand sets a soak cycles through. A
+// digest is only comparable with one computed from the SAME operands, so the
+// seed repeats every seedVariants segments and each segment is compared with
+// the last one that used its seed. It has to stay below the passing attempts
+// the history keeps (keptPassingSegments) or the previous same-seed segment
+// would already be truncated away.
+const seedVariants = 4
+
+// segmentSeed derives a segment's operand seed from the run's identity and the
+// segment index. Stable across a retry of the same segment, different between
+// runs, and never 0 (0 means "the original operands" to a runner).
+func segmentSeed(uid string, index int32) uint32 {
+	h := fnv.New32a()
+	_, _ = fmt.Fprintf(h, "%s/%d", uid, index%seedVariants)
+	if v := h.Sum32(); v != 0 {
+		return v
+	}
+	return 1
+}
+
+// segmentRunnerEnv is the env a segmented soak's next pod gets: this segment's
+// operand seed, and the digest the last segment with the SAME seed produced.
 //
 // The reference GEMM is recomputed from deterministic operands in every pod, so
 // within one process it can only agree with itself; carrying it across
 // segments is what lets a part that starts computing a different answer be seen
-// at all. The digest rides in the persisted aggregate (referenceDigest folds
-// Last), so an errored segment, which contributes nothing, leaves the retry
-// comparing against the same prior and a controller restart loses nothing.
+// at all, and varying the operands stops a part passing by being good at one
+// fixed matrix. The digest is read from the attempt history (each attempt
+// records the seed it ran), so an errored segment, which contributes nothing,
+// leaves its retry comparing against the same prior.
 //
-// A value that does not parse as a digest is not carried: handing a runner
-// something it cannot read would turn a bookkeeping gap into an Error, and the
-// missing comparison already fails closed at a gate on referenceChecked.
-func referenceCarryEnv(spec *burninv1alpha1.BurnInTestSpec, res *burninv1alpha1.TestResult) []corev1.EnvVar {
+// A digest that does not parse is not carried: handing a runner something it
+// cannot read would turn a bookkeeping gap into an Error, and the missing
+// comparison already fails closed at a gate on referenceChecked.
+func segmentRunnerEnv(uid string, spec *burninv1alpha1.BurnInTestSpec, res *burninv1alpha1.TestResult) []corev1.EnvVar {
 	if res == nil || segmentSeconds(spec) == 0 {
 		return nil
 	}
-	raw, ok := res.AggregatedMetrics["referenceDigest"]
-	if !ok {
-		return nil
+	seed := segmentSeed(uid, res.SegmentsCompleted)
+	seedStr := strconv.FormatUint(uint64(seed), 10)
+	env := []corev1.EnvVar{{Name: segmentSeedEnv, Value: seedStr}}
+	for i := len(res.Attempts) - 1; i >= 0; i-- {
+		a := res.Attempts[i]
+		if a.Phase != burninv1alpha1.RunPassed || a.Metrics["referenceSeed"] != seedStr {
+			continue
+		}
+		v, err := strconv.ParseUint(a.Metrics["referenceDigest"], 10, 64)
+		if err == nil && v <= maxReferenceDigest {
+			env = append(env, corev1.EnvVar{Name: referenceDigestEnv, Value: strconv.FormatUint(v, 10)})
+		}
+		break
 	}
-	v, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil || v > maxReferenceDigest {
-		return nil
-	}
-	return []corev1.EnvVar{{Name: referenceDigestEnv, Value: strconv.FormatUint(v, 10)}}
+	return env
 }
 
 // ─── Folding ──────────────────────────────────────────────────────────────────
