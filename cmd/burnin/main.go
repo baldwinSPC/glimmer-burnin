@@ -52,6 +52,7 @@ COMMANDS
   calibrate  replace a predicted profile's thresholds with measured ones
   verify     check that a sealed results directory is unchanged
   sanitize   write a copy of a result that can leave the site
+  history    keep envelopes in a local store; trends and a fleet dashboard
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -85,6 +86,8 @@ func main() {
 		err = runVerify(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
+	case "history":
+		err = runHistory(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

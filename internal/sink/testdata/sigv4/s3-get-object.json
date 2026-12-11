@@ -1,0 +1,13 @@
+{
+  "source": "Amazon S3 API Reference, SigV4 'Example: GET Object' (see README.md)",
+  "access_key_id": "AKIAIOSFODNN7EXAMPLE",
+  "secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+  "region": "us-east-1",
+  "service": "s3",
+  "method": "GET",
+  "url": "https://examplebucket.s3.amazonaws.com/test.txt",
+  "headers": {"Range": "bytes=0-9", "x-amz-content-sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "x-amz-date": "20130524T000000Z"},
+  "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "signature": "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
+  "signed_headers": "host;range;x-amz-content-sha256;x-amz-date"
+}
