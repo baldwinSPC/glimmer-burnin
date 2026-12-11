@@ -314,6 +314,15 @@ spec:
   # Re-measure before reusing these on any other SKU. On GB10 the host and
   # device share one physical memory pool over NVLink-C2C, so these numbers
   # describe unified-memory bandwidth and do not transfer to a discrete part.
+  #
+  # Pinned against ONE configuration. #456 saw host<->device read 51.3-51.6
+  # GB/s on these same nodes 20 days after the baseline above; a re-measure on
+  # 2026-09-28 read ~58.7 GB/s again. The runner is not the variable: it runs
+  # nvbandwidth at nvbandwidth's own defaults (pinned host memory, 512 MiB
+  # buffer, 3 samples) every time, so a shift of this size came from the node
+  # (kernel, container-injection path or similar), not from how memory-bw
+  # measures. Record the kernel and driver beside any floor you pin, and use
+  # `burnin compare` to tell a configuration change from a regression.
   thresholds:
     - metric: hostToDeviceBandwidthGBs
       comparison: GreaterThanOrEqual
