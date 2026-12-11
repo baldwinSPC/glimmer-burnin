@@ -14,7 +14,7 @@
 # per-runner platform awareness before this is ever published (issue #319).
 #
 # Licensing:
-#   - our source        Apache-2.0   (thermal_soak_rocm.cc, soak_core_rocm.h)
+#   - our source        Apache-2.0   (thermal_soak_rocm.cc, soak_core_rocm.h, thermal_ceiling.h)
 #   - third-party       none linked beyond the HIP runtime
 #   - shipped runtime   MIT          (ROCm HIP runtime and its ROCm deps)
 #
@@ -46,7 +46,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h /src/
+COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h thermal_ceiling.h /src/
 COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
