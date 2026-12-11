@@ -131,8 +131,9 @@ type BurnInRunReconciler struct {
 	// package-level exporter.
 	SetStuck func(namespace, name string, stuck bool)
 
-	// Recorder emits the StatusWriteFailing Event. Nil is tolerated: the
-	// metric and the terminating annotation still say the run is stuck.
+	// Recorder emits the StatusWriteFailing Event and the Event for a terminal
+	// delivery that was given up on. Nil is tolerated: the metric, the
+	// terminating annotation and the run's condition still carry the state.
 	Recorder record.EventRecorder
 }
 
@@ -2407,9 +2408,12 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	}
 
 	// 4. Delivery LAST, because it is network I/O to somebody else's endpoint
-	// and nothing about the fleet's safety may wait on it. reconcileTerminal's
-	// retry loop handles the not-delivered case from here.
-	delivered := r.deliverPhase(ctx, run, sinks, phase)
+	// and nothing about the fleet's safety may wait on it.
+	// pendingDeliveryAnnotation was persisted in step 1; this only clears it
+	// on success, and reconcileTerminal's retry loop handles the rest.
+	// deliverTerminal (not deliverPhase) so the sink also evicts the run's
+	// single checkpoint key once the verdict is written.
+	delivered := r.deliverTerminal(ctx, run, sinks, phase)
 	if delivered {
 		delete(run.Annotations, pendingDeliveryAnnotation)
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
@@ -2538,7 +2542,7 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 			}
 			return r.handleTTL(ctx, run)
 		}
-		if r.deliverPhase(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
+		if r.deliverTerminal(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
 			delete(run.Annotations, pendingDeliveryAnnotation)
 			if err := r.Update(ctx, run); err != nil {
 				return ctrl.Result{}, err
