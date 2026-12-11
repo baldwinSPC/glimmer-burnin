@@ -178,7 +178,7 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			return nil, err
 		}
 		p.Tests = append(p.Tests, plannedTest{
-			Name: t.Name, Required: t.Required, Spec: t.Spec,
+			Name: t.Name, Required: t.Required, Spec: withSoakElapsedFloor(t.Spec),
 			// COPIED, not shared. The plan is pinned precisely so that editing
 			// the profile mid-run changes nothing in flight, and a map handed
 			// over by reference would leave a live pointer back into the thing

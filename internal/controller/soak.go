@@ -380,6 +380,13 @@ func validateSoak(t plannedTest) error {
 				"profile instead — a burst is a correctness gate and a soak is a different test",
 			t.Name, t.Spec.Kind)
 	}
+	if !t.Spec.Kind.CanSoak() {
+		return fmt.Errorf(
+			"test %q sets spec.soak but kind %q does not sustain load for a window: only kinds that fill "+
+				"the duration they are given can be segmented, and segmenting any other would count every short "+
+				"run as a full segment. Pair it with a soak kind in the profile instead",
+			t.Name, t.Spec.Kind)
+	}
 	if s.SegmentSeconds < minSegmentSeconds {
 		return fmt.Errorf(
 			"test %q sets spec.soak.segmentSeconds to %d, below the %d-second floor — a segment boundary costs a "+
@@ -409,4 +416,36 @@ func validateSoak(t plannedTest) error {
 			t.Name, n)
 	}
 	return nil
+}
+
+// soakElapsedFloorPct is how much of its window a segment must have run, in
+// percent. It is the 0.95 the elapsedS gate documented on SoakSpec has always
+// used, applied to every soak instead of left to the author.
+const soakElapsedFloorPct = 95
+
+// withSoakElapsedFloor returns the test's spec with the implicit elapsedS floor
+// added when it is segmented, and the spec unchanged otherwise.
+//
+// A segment that exits 0 after a few seconds would otherwise advance
+// SegmentsCompleted exactly as a full window does, so a runner that gave up
+// early could pass a week-long soak. elapsedS sums across segments, so the floor
+// is the window times the segment count: every segment is held to its own share
+// of it. The floor is added to the PINNED plan rather than checked in the
+// reconciler so it is part of the thresholds the verdict reads, is visible in
+// the plan, and cannot be bypassed by a code path that forgets it. The Thresholds
+// slice is copied; the profile's own is never written to.
+func withSoakElapsedFloor(spec burninv1alpha1.BurnInTestSpec) burninv1alpha1.BurnInTestSpec {
+	n := segmentsRequired(&spec)
+	if n == 0 {
+		return spec
+	}
+	floor := int64(n) * int64(segmentSeconds(&spec)) * soakElapsedFloorPct / 100
+	th := make([]burninv1alpha1.Threshold, 0, len(spec.Thresholds)+1)
+	th = append(th, spec.Thresholds...)
+	spec.Thresholds = append(th, burninv1alpha1.Threshold{
+		Metric:     "elapsedS",
+		Comparison: burninv1alpha1.GTE,
+		Value:      strconv.FormatInt(floor, 10),
+	})
+	return spec
 }
