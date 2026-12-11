@@ -179,7 +179,9 @@ type BurnInTestSpec struct {
 	// measurement of anything; the next attempt (or segment) re-runs it. The
 	// bound must comfortably exceed the runner's own heartbeat interval — the
 	// CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
-	// and the Go runners every BURNIN_HEARTBEAT_SECONDS (60 s by default).
+	// and the Go runners once per pass of their own loop. A kernel that hangs
+	// while that loop keeps printing is the soak engine's own watchdog's to
+	// catch (BURNIN_SOAK_HANG_FLOOR_S), not this one's.
 	//
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:XValidation:rule="self == 0 || self >= 60",message="heartbeatTimeoutSeconds must be 0 (off) or at least 60"

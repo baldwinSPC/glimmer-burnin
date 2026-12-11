@@ -212,6 +212,27 @@ spec:
               profileRef:
                 description: ProfileRef names the BurnInProfile to run (same namespace).
                 type: string
+              resumeFrom:
+                description: |-
+                  ResumeFrom names an earlier BurnInRun in this namespace whose
+                  segmented soaks this run continues instead of starting over.
+
+                  For each segmented test, on each node, the earlier run's result is
+                  imported when its first segment would launch: the segments it completed,
+                  their aggregate and its continuity record (with the gap between the two
+                  runs counted as a gap in load). It is imported ONLY when the earlier run
+                  has finished, the result is the same test and kind on the same node
+                  with the same segment length and count, and the result ended in Error or
+                  Cancelled — a soak the machinery stopped. A Failed soak is never resumed
+                  (a fault is a verdict and a new run does not retract it) and a Passed
+                  one has nothing left to run; either starts from segment 1, as does any
+                  result that does not match, and the result's message says why.
+
+                  It exists because a soak can outlive its run: a run that hit its
+                  deadline, exhausted its retries during a datacenter outage, or was
+                  cancelled for maintenance on day five held five days of measurement
+                  that a fresh run would have to burn again.
+                type: string
               retryOnErrorLimit:
                 default: 0
                 description: |-
@@ -747,6 +768,19 @@ spec:
                           format: int64
                           minimum: 0
                           type: integer
+                        resumedFrom:
+                          description: |-
+                            ResumedFrom names the earlier run (spec.resumeFrom) whose segments,
+                            aggregate and continuity this soak continued, when it did. Empty for a
+                            soak that started from segment 1.
+                          type: string
+                        soakStartedAt:
+                          description: |-
+                            SoakStartedAt is when the soak's first segment started, carried across a
+                            resume so LoadDutyPct is measured over the whole soak rather than over
+                            this run alone. Nil means the result's own startedAt.
+                          format: date-time
+                          type: string
                       type: object
                     errorRetries:
                       description: |-

@@ -54,4 +54,16 @@ type SoakContinuity struct {
 	// so a controller restart cannot lose it.
 	// +optional
 	LastLoadEndedAt *metav1.Time `json:"lastLoadEndedAt,omitempty"`
+
+	// ResumedFrom names the earlier run (spec.resumeFrom) whose segments,
+	// aggregate and continuity this soak continued, when it did. Empty for a
+	// soak that started from segment 1.
+	// +optional
+	ResumedFrom string `json:"resumedFrom,omitempty"`
+
+	// SoakStartedAt is when the soak's first segment started, carried across a
+	// resume so LoadDutyPct is measured over the whole soak rather than over
+	// this run alone. Nil means the result's own startedAt.
+	// +optional
+	SoakStartedAt *metav1.Time `json:"soakStartedAt,omitempty"`
 }
