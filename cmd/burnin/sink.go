@@ -40,8 +40,14 @@ func (f sinkFlags) deliverer() (*sink.Sender, error) {
 		}
 		return nil, nil
 	}
-	if !strings.HasPrefix(f.url, "http://") && !strings.HasPrefix(f.url, "https://") {
-		return nil, fmt.Errorf("--sink-url must be http:// or https://, got %q", f.url)
+	// The operator's own rules, with the CLI's flags standing in for the
+	// operator's: whoever runs the CLI is also the one who installed it. An
+	// http:// URL is still a deliberate choice typed on the command line, so it
+	// is allowed — but never with a token, which would travel in clear text.
+	// The URL is never echoed back whole: it can carry a credential of its own.
+	if err := sink.CheckWebhookTarget(f.url, f.tokenFile != "", f.insecure,
+		sink.TransportPolicy{AllowPlainHTTP: true, AllowInsecureSkipVerify: true}); err != nil {
+		return nil, fmt.Errorf("--sink-url: %w", err)
 	}
 
 	token, err := readToken(f.tokenFile)

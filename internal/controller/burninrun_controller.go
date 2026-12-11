@@ -20,10 +20,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
@@ -139,8 +143,21 @@ type BurnInRunReconciler struct {
 	// disruption budget's 429 instead of returning it.
 	Evict func(ctx context.Context, pod *corev1.Pod) error
 
-	// Recorder emits the StatusWriteFailing Event. Nil is tolerated: the
-	// metric and the terminating annotation still say the run is stuck.
+	// Outbox, when set, takes sink delivery off the reconcile path: reconcile
+	// Submits envelopes and the outbox's own workers do the network I/O with
+	// per-delivery backoff (see DeliveryOutbox). Nil delivers inline, bounded
+	// by deliveryTimeout — what unit tests get, and what the operator did
+	// before the outbox existed.
+	Outbox *DeliveryOutbox
+
+	// SinkPolicy is the operator's transport policy for webhook sinks on the
+	// inline path. The Outbox carries its own copy; main wires both from the
+	// same flags.
+	SinkPolicy sink.TransportPolicy
+
+	// Recorder emits the StatusWriteFailing Event and the Event for a terminal
+	// delivery that was given up on. Nil is tolerated: the metric, the
+	// terminating annotation and the run's condition still carry the state.
 	Recorder record.EventRecorder
 
 	// ResultsBudgetBytes bounds the settled detail a run keeps in
@@ -2542,9 +2559,12 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	}
 
 	// 4. Delivery LAST, because it is network I/O to somebody else's endpoint
-	// and nothing about the fleet's safety may wait on it. reconcileTerminal's
-	// retry loop handles the not-delivered case from here.
-	delivered := r.deliverPhase(ctx, run, sinks, phase)
+	// and nothing about the fleet's safety may wait on it.
+	// pendingDeliveryAnnotation was persisted in step 1; this only clears it
+	// on success, and reconcileTerminal's retry loop handles the rest.
+	// deliverTerminal (not deliverPhase) so the sink also evicts the run's
+	// single checkpoint key once the verdict is written.
+	delivered := r.deliverTerminal(ctx, run, sinks, phase)
 	if delivered {
 		delete(run.Annotations, pendingDeliveryAnnotation)
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
@@ -2677,7 +2697,7 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 			return r.handleTTL(ctx, run)
 		}
 		ctx = contextWithPlan(ctx, run, p)
-		if r.deliverPhase(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
+		if r.deliverTerminal(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
 			delete(run.Annotations, pendingDeliveryAnnotation)
 			if err := r.Update(ctx, run); err != nil {
 				return ctrl.Result{}, err
@@ -2978,17 +2998,38 @@ func isTerminal(p burninv1alpha1.RunPhase) bool {
 
 // SetupWithManager wires the reconciler to BurnInRun events and to the pods
 // it owns, so a test pod terminating re-triggers the run's reconcile.
+//
+// With an Outbox, the outbox is also added to the manager (its workers run for
+// as long as the manager does) and wired to wake a run whose terminal delivery
+// settled, so the run clears its pending marker at once rather than on its next
+// timed retry.
 func (r *BurnInRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	workers := r.MaxConcurrentReconciles
 	if workers < 1 {
 		workers = 1
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&burninv1alpha1.BurnInRun{}).
 		Owns(&corev1.Pod{}).
 		Named("burninrun").
-		WithOptions(crcontroller.Options{MaxConcurrentReconciles: workers}).
-		Complete(r)
+		WithOptions(crcontroller.Options{MaxConcurrentReconciles: workers})
+	if r.Outbox != nil {
+		if err := mgr.Add(r.Outbox); err != nil {
+			return err
+		}
+		wake := make(chan event.GenericEvent, 1024)
+		r.Outbox.Wake = func(nn types.NamespacedName) {
+			run := &burninv1alpha1.BurnInRun{ObjectMeta: metav1.ObjectMeta{Namespace: nn.Namespace, Name: nn.Name}}
+			select {
+			case wake <- event.GenericEvent{Object: run}:
+			default:
+				// Full: the run's own terminalDeliveryRetryInterval requeue
+				// still comes round. Never block a delivery worker on it.
+			}
+		}
+		b = b.WatchesRawSource(source.Channel(wake, &handler.EnqueueRequestForObject{}))
+	}
+	return b.Complete(r)
 }
 
 // maxPodDetail bounds the kubelet message this operator copies into a

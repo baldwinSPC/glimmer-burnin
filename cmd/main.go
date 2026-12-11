@@ -31,6 +31,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
+	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -131,6 +132,7 @@ func main() {
 	var maxConcurrentReconciles int
 	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
 	var scheduleRunTTL time.Duration
+	var sinkPolicy sink.TransportPolicy
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&clusterName, "cluster-name", "",
@@ -172,6 +174,14 @@ func main() {
 		"Facility limit on the summed estimated draw of nodes under burn-in in any one rack, counted "+
 			"across every BurnInRun. 0 sets no budget. Node draw comes from the burnin.glimmer.ai/power-watts "+
 			"node annotation or the run's spec.racks.nodePowerWatts; an unknown draw fails closed.")
+	// Both default off, and neither can be turned on from a BurnInSink: a sink
+	// author may ASK for plain HTTP or certificate skipping, only whoever
+	// installs the operator can GRANT it. A credential over plain HTTP is
+	// refused regardless.
+	flag.BoolVar(&sinkPolicy.AllowPlainHTTP, "sink-allow-plain-http", false,
+		"Allow Webhook sinks with an http:// URL. Never with a token or userinfo, which are refused over plain HTTP regardless.")
+	flag.BoolVar(&sinkPolicy.AllowInsecureSkipVerify, "sink-allow-insecure-skip-verify", false,
+		"Honour insecureSkipVerify on Webhook sinks. Without it such a sink is refused rather than silently verified.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -214,6 +224,15 @@ func main() {
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		// Sink delivery runs on the outbox's own workers, never inside a
+		// reconcile: a slow webhook must not delay a pod kill or a cordon
+		// release on any run. SetupWithManager starts it with the manager.
+		Outbox: &controller.DeliveryOutbox{
+			Client: mgr.GetClient(),
+			Policy: sinkPolicy,
+			Log:    ctrl.Log.WithName("sink-outbox"),
+		},
+		SinkPolicy: sinkPolicy,
 		// The same namespace the NodeFingerprint controller writes to, so a run
 		// can read a node's accelerator vendor and pick that vendor's runner
 		// image. Empty (no downward API) simply means the vendor is never read.
@@ -221,8 +240,8 @@ func main() {
 		// The uncached reader, for the two node reads whose staleness costs the
 		// fleet a node rather than a reconcile. See BurnInRunReconciler.APIReader.
 		APIReader: mgr.GetAPIReader(),
-		// The StatusWriteFailing Event: the one way to say a run is stuck that
-		// does not itself need a status write.
+		// The StatusWriteFailing Event (the one way to say a run is stuck that
+		// does not itself need a status write) and the given-up delivery Event.
 		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
 		Evict:    controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
 		// Issues #636 and #645; see the flags above.
