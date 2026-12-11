@@ -1,0 +1,21 @@
+#!ipxe
+# Boot the burn-in live image and hand it a suite. Chain to this from DHCP.
+# Replace every value below. The suite digest is REQUIRED: the image refuses to
+# run a suite it cannot verify, and refuses a non-https URL.
+#
+#   sha256sum suite.yaml
+set base      https://boot.example.com/burnin-live
+set suite_url https://boot.example.com/suites/acceptance.yaml
+set suite_sha 0000000000000000000000000000000000000000000000000000000000000000
+set sink_url  https://sink.example.com/v1/burnin
+set after     hold
+
+kernel ${base}/vmlinuz console=tty0 console=ttyS0,115200n8 \
+  burnin.suite_url=${suite_url} burnin.suite_sha256=${suite_sha} \
+  burnin.sink_url=${sink_url} burnin.after=${after} || goto failed
+initrd ${base}/initrd.cpio.zst || goto failed
+boot || goto failed
+
+:failed
+echo Boot failed; dropping to the iPXE shell
+shell
