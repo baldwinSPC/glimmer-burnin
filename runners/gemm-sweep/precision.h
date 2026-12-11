@@ -307,6 +307,51 @@ inline std::string mismatchMessage(const std::string& builtArch, int computeCapa
          "CUDA_ARCH); this is a statement about which image was pinned, never about the hardware";
 }
 
+// problemScale says how many times the verified base problem is replicated along
+// M and along N so the timed GEMM fills THIS device (#657). The verification
+// problem stays small on purpose — its reference is computed on the host in
+// double, O(M*N*K) — so the big problem is the base one with its rows of A and
+// columns of B repeated `scale` times. Every element of the big output then
+// equals an element of the base reference, which is what lets a device-side
+// reduction check ALL of it against a reference that was never computed at the
+// big size.
+//
+// The target is kTilesPerSm waves of 128x128 output tiles per SM: a 1024x1024
+// output is 64 tiles, which leaves most of a 132- or 188-SM part idle and makes
+// the TFLOP/s figure a statement about launch overhead. The scale is capped
+// (kMaxScale) and by memory: the footprint must fit in half of what the device
+// reports free, because an allocation failure here would be an Error that says
+// nothing about the part. Returns 1 when nothing larger fits — the base problem
+// is always valid.
+constexpr int kTilesPerSm = 8;
+constexpr int kMaxScale = 8;
+
+inline unsigned long long problemFootprintBytes(int scale, long m, long n, long k,
+                                                std::size_t abBytes, std::size_t cdBytes) {
+  const unsigned long long s = static_cast<unsigned long long>(scale);
+  const unsigned long long ab = abBytes;
+  const unsigned long long cd = cdBytes;
+  return s * (static_cast<unsigned long long>(m) * k + static_cast<unsigned long long>(k) * n) * ab +
+         2ULL * s * s * static_cast<unsigned long long>(m) * n * cd +
+         static_cast<unsigned long long>(m) * n * sizeof(double);  // the device-side reference
+}
+
+inline int problemScale(int smCount, unsigned long long freeBytes, long m, long n, long k,
+                        std::size_t abBytes, std::size_t cdBytes) {
+  if (smCount <= 0) return 1;
+  const long baseTiles = (m / 128) * (n / 128);
+  if (baseTiles <= 0) return 1;
+  int scale = 1;
+  while (scale < kMaxScale && static_cast<long>(scale) * scale * baseTiles <
+                                  static_cast<long>(kTilesPerSm) * smCount) {
+    ++scale;
+  }
+  while (scale > 1 && problemFootprintBytes(scale, m, n, k, abBytes, cdBytes) > freeBytes / 2) {
+    --scale;
+  }
+  return scale;
+}
+
 }  // namespace burnin
 
 #endif  // BURNIN_GEMM_SWEEP_PRECISION_H

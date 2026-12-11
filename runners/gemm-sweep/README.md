@@ -58,19 +58,31 @@ Not burst-only. `BURNIN_DURATION_SECONDS` bounds a window in which the same
 GEMM is launched repeatedly and **every iteration is checked** against the host
 reference — a transient miscompute at minute nine is not overwritten by a clean
 minute ten. The window buys repeated correctness trials and a stable TFLOP/s
-figure. It is **not** a thermal soak: the per-iteration readback keeps GPU duty
-well below saturation, and thermal-soak / gpu-burn own sustained load. One
-kind, one job.
+figure. Every iteration is verified **on the device**: a reduction kernel
+compares the whole output with the host reference (uploaded once), so only a
+24-byte accumulator returns to the host and the GPU is not left idle between
+launches. The timed problem is sized to the device: the verified 1024^3 problem
+replicated along M and N (the operands repeat, so output element (i, j) must
+equal reference element (i mod 1024, j mod 1024)) until it has about eight
+waves of output tiles per SM, capped at 8x and at half of free device memory.
+`fp4` is not scaled yet (its scale-factor layout cannot be repeated by copying
+rows) and still runs 1024^3, with device-side verification. This is a heavy
+load, but still a correctness-and-throughput kind, not a thermal soak:
+thermal-soak / gpu-burn own sustained thermal behaviour. One kind, one job.
 
 ## Metrics
 
 | key | canonical name | notes |
 |---|---|---|
-| `achieved_tflops` | `achievedTflops` | iterations × 2MNK over event-timed kernel seconds; omitted if the clock measured nothing |
+| `achieved_tflops` | `achievedTflops` | iterations × 2MNK over event-timed GEMM kernel seconds (verification excluded); omitted if the clock measured nothing |
+| `wall_tflops` | `wallTflops` | the same work over the whole timed loop, verification included (Evidence) |
+| `kernel_duty_pct` | `kernelDutyPct` | GEMM kernel time as a share of the loop's wall time (Evidence) |
+| `samples_taken`, `throttled_samples`, `throttle_events` | same names as the soak family | NVML samples read; samples with a protective reason latched (hwSlowdown, thermal, power brake); transitions into that state. A power cap is **not** throttling here |
+| `power_cap_samples` | `powerCapSamples` | samples with the software power cap latched (Evidence) |
 | `max_relative_error` | `maxRelativeError` | worst deviation across all iterations, normalised by max\|ref\| |
 | `nonfinite_count` | `nonfiniteCount` | NaN/Inf across all iterations |
 | `gemm_precision` | `gemmPrecision` | label (Evidence — a word, never gate on it) |
-| `gemm_shape` | `gemmShape` | label (Evidence), `1024x1024x1024` |
+| `gemm_shape` | `gemmShape` | label (Evidence), the TIMED problem, e.g. `5120x5120x1024`; sized per device, a mismatch across devices is flagged in `config_warnings` |
 | `built_cuda_arch`, `gpu_name`, `compute_cap` | identity | as compute-smoke |
 | `gemm_iterations`, `total_kernel_ms`, `window_seconds` | — | unregistered diagnostics |
 
@@ -115,9 +127,9 @@ board with an unlaunched device is not soundly certified by the others
 passing. `worstDeviceIndex`/`worstDevicePciBusId` are named from
 `maxRelativeError`, the precision-specific Acceptance gate this kind is built
 around and the one metric every device always reports (`achievedTflops` is
-conditional on a nonzero kernel timing). `built_cuda_arch`, `gemm_shape`,
-`gemm_precision` and `window_seconds` are whole-run constants — identical for
-every device and every precision — printed once rather than per device.
+conditional on a nonzero kernel timing). `built_cuda_arch`,
+`gemm_precision` and `window_seconds` are whole-run constants printed once;
+`gemm_shape` is device 0's timed shape.
 `gemmThroughputSpreadPct` is `achievedTflops`' spread across devices in one
 window of the same GEMM at the same precision — an ABSOLUTE figure (TFLOP/s,
 not a percentage of a per-part rating) — and reports `n/a` on a

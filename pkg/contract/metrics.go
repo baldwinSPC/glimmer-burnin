@@ -702,6 +702,21 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"wallTflops": {
+		Name: "wallTflops", Unit: UnitTeraflops,
+		Description: "GEMM throughput over the whole timed loop — device-side verification included — in TFLOP/s. " +
+			"achievedTflops is the same work over kernel time alone; the pair separates what the silicon " +
+			"delivers while computing from what the part sustained as a load, and kernelDutyPct is their ratio",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelDutyPct": {
+		Name: "kernelDutyPct", Unit: UnitPercent,
+		Description: "GEMM kernel time as a percentage of the timed loop's wall time. Low means the figure " +
+			"achievedTflops reports was earned in a minority of the window and says little about sustained load",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"maxRelativeError": {
 		Name: "maxRelativeError", Unit: UnitNone,
 		Description: "the largest relative deviation between the device result and the host reference " +
@@ -1011,6 +1026,12 @@ var registry = map[string]Metric{
 		Description:  "count of individual samples in which the driver reported a CAPPING throttle reason; throttleEvents counts transitions into that state, so a part throttled once for the whole window scores 1 event and many samples, and the pair separates a brief excursion from a permanent cap",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerCapSamples": {
+		Name: "powerCapSamples", Unit: UnitNone,
+		Description:  "count of samples in which the software power cap was latched. Reported beside throttledSamples, which excludes it: sitting at the board power limit under real load is a healthy part, but a part capped for its whole window is worth seeing",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"throttleReasonsMask": {
 		Name: "throttleReasonsMask", Unit: UnitNone,

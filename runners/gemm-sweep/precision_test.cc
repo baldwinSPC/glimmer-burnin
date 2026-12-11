@@ -287,6 +287,34 @@ static void testNamesAreDistinct() {
   }
 }
 
+// The big problem is sized to the device and never past what fits.
+static void testProblemScale() {
+  const unsigned long long kGiB = 1ULL << 30;
+  // GB10 (48 SMs): 64 tiles is 1.3 waves; 3x3 replication gives 576 >= 384.
+  check(burnin::problemScale(48, 64 * kGiB, 1024, 1024, 1024, 2, 4) == 3, "GB10-class scale is 3");
+  // 188 SMs: needs 1504 tiles, 5x5 gives 1600.
+  check(burnin::problemScale(188, 64 * kGiB, 1024, 1024, 1024, 2, 4) == 5, "188-SM scale is 5");
+  // An absurd SM count is capped.
+  check(burnin::problemScale(100000, 1024 * kGiB, 1024, 1024, 1024, 2, 4) == burnin::kMaxScale,
+        "scale is capped");
+  // An unreadable SM count never scales.
+  check(burnin::problemScale(0, 64 * kGiB, 1024, 1024, 1024, 2, 4) == 1, "0 SMs -> 1");
+  check(burnin::problemScale(-4, 64 * kGiB, 1024, 1024, 1024, 2, 4) == 1, "negative SMs -> 1");
+  // Memory shrinks it, and the result always fits in half of free memory.
+  for (unsigned long long freeBytes : {64 * kGiB, 4 * kGiB, 1 * kGiB, 200ULL << 20, 1ULL << 20}) {
+    const int s = burnin::problemScale(188, freeBytes, 1024, 1024, 1024, 8, 8);
+    check(s >= 1 && s <= burnin::kMaxScale, "scale in range");
+    if (s > 1) {
+      check(burnin::problemFootprintBytes(s, 1024, 1024, 1024, 8, 8) <= freeBytes / 2,
+            "scaled problem fits in half of free memory");
+    }
+  }
+  check(burnin::problemScale(188, 1ULL << 20, 1024, 1024, 1024, 8, 8) == 1,
+        "no memory -> the base problem");
+  // A base problem already big enough is not scaled.
+  check(burnin::problemScale(8, 64 * kGiB, 1024, 1024, 1024, 2, 4) == 1, "small part stays at 1");
+}
+
 int main() {
   testParsing();
   testUnrecognisedIsNeverGuessed();
@@ -302,6 +330,7 @@ int main() {
   testJudgeWindow();
   testExitCodesMatchTheRunnerContract();
   testNamesAreDistinct();
+  testProblemScale();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);
