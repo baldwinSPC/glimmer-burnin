@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cctype>
 #include <cstddef>
 #include <string>
 
@@ -247,6 +248,86 @@ inline NodeScopeDecision DecideNodeScope(int devCount) {
 		              "across the fabric"};
 	}
 	return NodeScopeDecision{false, ""};
+}
+
+// ── transport assertion ──────────────────────────────────────────────────────
+//
+// The same reading as runners/nccl/results.go's classifyTransport — keep the
+// two in step; its doc comment cites the NCCL/RCCL source lines these anchors
+// come from (RCCL keeps NCCL's channel lines and prints XGMI where NCCL prints
+// NVL in the graph dump). Returns "nvlink", "p2p", "shm", "rdma", "tcp" or
+// "net", or "" when the log does not say: absence is never guessed at.
+inline bool ContainsStr(const std::string &s, const char *needle) {
+	return s.find(needle) != std::string::npos;
+}
+
+// True when any "Pattern N, ... type X/Y" graph line has an NVLink-class intra
+// path (NVL, NVB or XGMI).
+inline bool IntraTypeIsNVLink(const std::string &log) {
+	std::size_t pos = 0;
+	while ((pos = log.find("Pattern ", pos)) != std::string::npos) {
+		const std::size_t eol = log.find('\n', pos);
+		const std::string line = log.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+		const std::size_t t = line.find(", type ");
+		if (t != std::string::npos) {
+			const std::size_t s = t + 7;
+			const std::size_t slash = line.find('/', s);
+			if (slash != std::string::npos) {
+				const std::string intra = line.substr(s, slash - s);
+				if (intra == "NVL" || intra == "NVB" || intra == "XGMI") return true;
+			}
+		}
+		pos += 8;
+	}
+	return false;
+}
+
+// "tcp" if any NET channel line names the Socket plugin, "rdma" for IB/IBext or
+// a /GDRDMA suffix, else "net".
+inline std::string ClassifyNet(const std::string &log) {
+	bool rdma = false;
+	std::size_t pos = 0;
+	const std::string key = " via NET/";
+	while ((pos = log.find(key, pos)) != std::string::npos) {
+		pos += key.size();
+		std::size_t end = pos;
+		while (end < log.size() && std::isalnum(static_cast<unsigned char>(log[end]))) end++;
+		std::string name = log.substr(pos, end - pos);
+		for (auto &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		const std::size_t eol = log.find('\n', end);
+		const std::string rest = log.substr(end, eol == std::string::npos ? std::string::npos : eol - end);
+		if (name == "socket") return "tcp";
+		if (name.rfind("ib", 0) == 0 || rest.find("/GDRDMA") != std::string::npos) rdma = true;
+	}
+	return rdma ? "rdma" : "net";
+}
+
+inline std::string ClassifyTransport(const std::string &log) {
+	const bool p2p = ContainsStr(log, " via P2P/");
+	if (ContainsStr(log, "NVLS multicast support is available") || ContainsStr(log, "Connected NVLS tree")) {
+		return "nvlink";
+	}
+	if (p2p && (ContainsStr(log, " via P2P/MNNVL") || IntraTypeIsNVLink(log))) return "nvlink";
+	if (p2p) return "p2p";
+	if (ContainsStr(log, " via SHM/")) return "shm";
+	if (ContainsStr(log, " via NET/")) return ClassifyNet(log);
+	return "";
+}
+
+// Maps a profile's BURNIN_NCCL_EXPECT_TRANSPORT word to the canonical one
+// ("fabric" and "net" both mean any NIC path); "" for a word that is not one.
+inline std::string NormalizeExpectedTransport(std::string v) {
+	for (auto &c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.pop_back();
+	while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.erase(v.begin());
+	if (v == "nvlink" || v == "p2p" || v == "shm" || v == "rdma" || v == "tcp") return v;
+	if (v == "fabric" || v == "net") return "fabric";
+	return "";
+}
+
+inline bool TransportMatches(const std::string &observed, const std::string &expected) {
+	if (observed == expected) return true;
+	return expected == "fabric" && (observed == "rdma" || observed == "tcp" || observed == "net");
 }
 
 }  // namespace burnin

@@ -109,6 +109,12 @@ func run() int {
 	peerNode := strings.TrimSpace(os.Getenv("BURNIN_PEER_NODE"))
 	duration := envInt("BURNIN_DURATION_SECONDS", defaultDurationSeconds)
 
+	// A typo'd transport expectation is an authoring error: refuse it up front
+	// at every scope, before any rendezvous, rather than after a full sweep.
+	if _, err := expectedTransportFromEnv(); err != nil {
+		return fin(exitError, "%v", err)
+	}
+
 	// GROUP SCOPE IS ANSWERED FIRST, and before any hardware inspection.
 	//
 	// Which rendezvous this pod is in is a fact about the ENVIRONMENT the operator
@@ -334,25 +340,11 @@ func runNodeScope(gpus int) int {
 		logf("raised the RLIMIT_MEMLOCK soft limit to the hard limit (%s)", humanLimit(soft))
 	}
 
-	// A profile may state which transport this run must have used. Validate it
-	// before spending the run: a typo is an authoring error, not a hardware one.
-	expected := ""
-	if v := os.Getenv(expectedTransportEnv); strings.TrimSpace(v) != "" {
-		var terr error
-		if expected, terr = normalizeExpectedTransport(v); terr != nil {
-			return fin(exitError, "%v", terr)
-		}
-	}
-
 	args := nodeScopeArgs(collective, envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
 		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")))
 
-	// NCCL_DEBUG=INFO is requested for THIS run only, never for the cross-node
-	// path: ncclTransport (below) exists specifically to answer the question an
-	// intra-node run raises — did the collective actually use NVLink, or fall
-	// back to something slower — and enabling it broadly would change every
-	// other path's log volume for no reason. See classifyTransport for why
-	// this is safe despite NCCL's own log format being no contract at all.
+	// NCCL_DEBUG=INFO feeds ncclTransport (see classifyTransport); the Pair and
+	// Group paths request it too, via ncclEnv.
 	env := []string{"NCCL_DEBUG=INFO", "NCCL_DEBUG_SUBSYS=INIT,GRAPH"}
 
 	logf("NCCL %s; Node scope, collective=%s, gpus=%d", ncclVersion, collective, gpus)
@@ -384,12 +376,7 @@ func runNodeScope(gpus int) int {
 	// already knows it without asking the harness, because it is the same
 	// count that decided whether to run at all.
 	metric("ranks", strconv.Itoa(gpus))
-	if transport, ok := classifyTransport(out); ok {
-		metric("nccl_transport", transport)
-		if expected != "" {
-			metric("nccl_transport_matches", transportMatches(transport, expected))
-		}
-	}
+	transportEvidence(out)
 
 	return reportCollective(s, gpus, fmt.Sprintf("%d devices on this node", gpus), collective)
 }
@@ -515,6 +502,10 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	}
 	_ = ch.send(message{Kind: kindDone, Phase: phaseCollective})
 
+	// The client reports the pair's metrics (the server's measurement is not
+	// the verdict), so the transport is read from its log. NET channels are
+	// logged by both ends, so this is the pair's path.
+	transportEvidence(out)
 	return reportCollective(s, 2, peerIP.String(), defaultCollective)
 }
 
@@ -619,6 +610,11 @@ func harnessArgs(rank int, peer string, cfg plan) []string {
 // An operator's own env wins: these are appended to os.Environ(), which the
 // operator has already populated from spec.runner.env.
 func ncclEnv(ports []rdmaPort, peerIP net.IP) []string {
+	return append(pinEnv(ports, peerIP), debugEnv()...)
+}
+
+// pinEnv is the fabric-pinning half of ncclEnv.
+func pinEnv(ports []rdmaPort, peerIP net.IP) []string {
 	// MULTI-RAIL FIRST — see rdma.go's selectRailPorts for the full reasoning
 	// (#489). A node with no multi-member local subnet gets (nil, "", nil)
 	// back, not an error, and falls straight through to the single-device
@@ -1037,6 +1033,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		return fin(exitPass, "rank %d of %d completed the collective with no miscompares; rank %d "+
 			"reports the bandwidth", rank, nranks, groupRootRankIndex)
 	}
+	transportEvidence(out)
 	return reportCollective(parsed, nranks, fmt.Sprintf("%d peer(s)", nranks-1), defaultCollective)
 }
 

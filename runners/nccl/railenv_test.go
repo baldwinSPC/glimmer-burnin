@@ -73,3 +73,28 @@ func assertEnv(t *testing.T, env []string, want map[string]string) {
 		}
 	}
 }
+
+// Pair and Group ranks must ask NCCL to log its transport choice, or the
+// transport metrics could never be read there; an operator's own NCCL_DEBUG
+// is left alone.
+func TestNcclEnvRequestsTransportLogging(t *testing.T) {
+	t.Setenv("NCCL_DEBUG", "")
+	env := ncclEnv(nil, nil)
+	want := map[string]bool{"NCCL_DEBUG=INFO": false, "NCCL_DEBUG_SUBSYS=INIT,GRAPH": false}
+	for _, e := range env {
+		if _, ok := want[e]; ok {
+			want[e] = true
+		}
+	}
+	for k, seen := range want {
+		if !seen {
+			t.Errorf("ncclEnv missing %s: %v", k, env)
+		}
+	}
+	t.Setenv("NCCL_DEBUG", "WARN")
+	for _, e := range ncclEnv(nil, nil) {
+		if strings.HasPrefix(e, "NCCL_DEBUG=") || strings.HasPrefix(e, "NCCL_DEBUG_SUBSYS=") {
+			t.Errorf("operator's NCCL_DEBUG must win, got %s", e)
+		}
+	}
+}

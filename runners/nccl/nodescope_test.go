@@ -186,8 +186,11 @@ func TestClassifyTransport(t *testing.T) {
 		{"P2P over a PCIe-typed graph is p2p", pcieGraph + "NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM", "p2p", true},
 		{"P2P with no graph line is p2p", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/direct pointer", "p2p", true},
 		{"SHM", "NCCL INFO Channel 00 : 0[0] -> 1[1] via SHM/direct", "shm", true},
-		{"NET send", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [send] via NET/IB/0/GDRDMA", "net", true},
-		{"NET receive", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [receive] via NET/Socket/0", "net", true},
+		{"NET IB send is rdma", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [send] via NET/IB/0/GDRDMA", "rdma", true},
+		{"NET IBext plugin is rdma", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [receive] via NET/IBext_v8/0", "rdma", true},
+		{"NET Socket is tcp", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [receive] via NET/Socket/0", "tcp", true},
+		{"any Socket line makes the run tcp", "via NET/IB/0\nNCCL INFO Channel 01/0 : 0[0] -> 1[1] [send] via NET/Socket/0", "tcp", true},
+		{"unrecognised NET plugin is net", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [send] via NET/Foo/0", "net", true},
 		{"no recognisable line at all", "some ordinary log output with no NCCL info in it", "", false},
 		{"empty output", "", "", false},
 		{"NVL-typed P2P beats a SHM line in the same log", nvlGraph + "via SHM/direct\nNCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM\n", "nvlink", true},
@@ -203,7 +206,7 @@ func TestClassifyTransport(t *testing.T) {
 }
 
 func TestNormalizeExpectedTransportAndMatch(t *testing.T) {
-	for in, want := range map[string]string{"nvlink": "nvlink", " Fabric ": "net", "net": "net", "p2p": "p2p", "shm": "shm"} {
+	for in, want := range map[string]string{"nvlink": "nvlink", " Fabric ": "fabric", "net": "fabric", "rdma": "rdma", "tcp": "tcp", "p2p": "p2p", "shm": "shm"} {
 		got, err := normalizeExpectedTransport(in)
 		if err != nil || got != want {
 			t.Errorf("normalizeExpectedTransport(%q) = (%q, %v), want %q", in, got, err, want)
@@ -212,7 +215,15 @@ func TestNormalizeExpectedTransportAndMatch(t *testing.T) {
 	if _, err := normalizeExpectedTransport("infiniband"); err == nil {
 		t.Error("an unknown expectation must be an error, not a guess")
 	}
-	if transportMatches("net", "net") != "1" || transportMatches("p2p", "nvlink") != "0" {
+	for _, obs := range []string{"rdma", "tcp", "net"} {
+		if transportMatches(obs, "fabric") != "1" {
+			t.Errorf("fabric must match observed %s", obs)
+		}
+	}
+	if transportMatches("tcp", "rdma") != "0" || transportMatches("rdma", "tcp") != "0" || transportMatches("nvlink", "fabric") != "0" {
+		t.Error("rdma and tcp are distinct, and nvlink is not fabric")
+	}
+	if transportMatches("p2p", "nvlink") != "0" {
 		t.Error("transportMatches must be 1 on equality and 0 otherwise")
 	}
 }

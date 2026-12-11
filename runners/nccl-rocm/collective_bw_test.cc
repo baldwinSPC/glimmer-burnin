@@ -225,9 +225,33 @@ void testSeedPlanMustMatchUsePlan() {
 	      "the same holds at the largest size, where the bug was invisible");
 }
 
+void testTransport() {
+	using burnin::ClassifyTransport;
+	const std::string nvl = "Pattern 4, crossNic 0, nChannels 16, bw 40.0/40.0, type NVL/PIX, sameChannels 1\n";
+	const std::string pcie = "Pattern 4, crossNic 0, nChannels 2, bw 12.0/12.0, type PHB/PIX, sameChannels 1\n";
+	const std::string p2p = "Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM\n";
+	check(ClassifyTransport(nvl + p2p) == "nvlink", "P2P over an NVL-typed graph is nvlink");
+	check(ClassifyTransport("Pattern 4, crossNic 0, nChannels 2, bw 9.0/9.0, type XGMI/PIX, sameChannels 1\n" + p2p) == "nvlink",
+	      "RCCL's XGMI-typed graph is nvlink");
+	check(ClassifyTransport(pcie + p2p) == "p2p", "P2P over a PCIe-typed graph is p2p");
+	check(ClassifyTransport(nvl) == "", "a graph dump alone is not a transport claim");
+	check(ClassifyTransport("Channel 00 : 0[0] -> 1[1] via SHM/direct\n") == "shm", "shm");
+	check(ClassifyTransport("Channel 00/0 : 0[0] -> 1[1] [send] via NET/IB/0/GDRDMA\n") == "rdma", "IB is rdma");
+	check(ClassifyTransport("[receive] via NET/IBext_v8/0\n") == "rdma", "IBext is rdma");
+	check(ClassifyTransport("[send] via NET/IB/0\n[send] via NET/Socket/0\n") == "tcp", "any Socket line is tcp");
+	check(ClassifyTransport("[send] via NET/Foo/0\n") == "net", "unknown NET plugin is net");
+	check(ClassifyTransport("nothing here") == "", "no anchor means unknown");
+	check(burnin::NormalizeExpectedTransport(" Fabric ") == "fabric" && burnin::NormalizeExpectedTransport("bogus").empty(),
+	      "expectation normalisation");
+	check(burnin::TransportMatches("tcp", "fabric") && !burnin::TransportMatches("tcp", "rdma") &&
+	          !burnin::TransportMatches("nvlink", "fabric"),
+	      "fabric covers rdma/tcp/net; rdma and tcp are distinct");
+}
+
 }  // namespace
 
 int main() {
+	testTransport();
 	testBusBandwidthFactor();
 	testAlgBandwidth();
 	testSweep();

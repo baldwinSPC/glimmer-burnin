@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -254,7 +255,11 @@ func humanBytes(n int64) string {
 // the hardware HAS it, whether or not the collective used it, which is why a
 // bare mention never counts; only these anchored lines do.
 //
-// Values: nvlink | p2p | shm | net. Precedence when one log shows several —
+// Values: nvlink | p2p | shm | rdma | tcp | net (net: a NET plugin not
+// recognised). Within NET the plugin name after "NET/" decides: "Socket" is
+// tcp; "IB", "IBext..." or a /GDRDMA suffix is rdma. ANY Socket line makes the
+// run tcp, because a partial silent fallback to sockets is exactly what an
+// rdma gate must catch. Precedence when one log shows several —
 // NVLS and NVLink-typed P2P are the most specific claims and win, then PCIe
 // P2P, then SHM, then NET. Absence of every anchor means "could not tell",
 // which is omitted rather than guessed.
@@ -274,10 +279,31 @@ func classifyTransport(out string) (transport string, ok bool) {
 	case strings.Contains(out, " via SHM/"):
 		return "shm", true
 	case strings.Contains(out, " via NET/"):
-		return "net", true
+		return classifyNet(out), true
 	default:
 		return "", false
 	}
+}
+
+var netPluginRe = regexp.MustCompile(` via NET/([A-Za-z0-9]+)([^\n]*)`)
+
+// classifyNet refines a log known to contain NET channel lines into tcp, rdma
+// or (unrecognised plugin) net.
+func classifyNet(out string) string {
+	rdma := false
+	for _, m := range netPluginRe.FindAllStringSubmatch(out, -1) {
+		name := strings.ToLower(m[1])
+		switch {
+		case name == "socket":
+			return "tcp"
+		case strings.HasPrefix(name, "ib") || strings.Contains(m[2], "/GDRDMA"):
+			rdma = true
+		}
+	}
+	if rdma {
+		return "rdma"
+	}
+	return "net"
 }
 
 // graphTypeRe reads the intra-node path class out of ncclTopoPrintGraph's line.
@@ -299,25 +325,60 @@ func intraTypeIsNVLink(out string) bool {
 // the run must have used. Unset means "no expectation": no match metric.
 const expectedTransportEnv = "BURNIN_NCCL_EXPECT_TRANSPORT"
 
-// normalizeExpectedTransport maps a profile's word to the observed vocabulary
-// of classifyTransport. "fabric" is the NIC path, which NCCL calls net. An
+// normalizeExpectedTransport validates a profile's word. "fabric" is the
+// umbrella for any NIC path (rdma, tcp or an unrecognised net plugin) and
+// "net" is its synonym; "rdma" and "tcp" are the specific fabric paths. An
 // unknown word is an authoring error, reported rather than guessed at.
 func normalizeExpectedTransport(v string) (string, error) {
 	switch w := strings.ToLower(strings.TrimSpace(v)); w {
-	case "nvlink", "p2p", "shm", "net":
+	case "nvlink", "p2p", "shm", "rdma", "tcp":
 		return w, nil
-	case "fabric":
-		return "net", nil
+	case "fabric", "net":
+		return "fabric", nil
 	default:
-		return "", fmt.Errorf("%s=%q is not one of nvlink, fabric, p2p, shm, net", expectedTransportEnv, v)
+		return "", fmt.Errorf("%s=%q is not one of nvlink, fabric, rdma, tcp, p2p, shm", expectedTransportEnv, v)
 	}
 }
 
 // transportMatches is the value of ncclTransportMatches: "1" or "0". The
 // caller emits it only when an observation was made.
 func transportMatches(observed, expected string) string {
-	if observed == expected {
+	if observed == expected || (expected == "fabric" && (observed == "rdma" || observed == "tcp" || observed == "net")) {
 		return "1"
 	}
 	return "0"
+}
+
+// transportEvidence emits the transport metrics read from a harness log: the
+// observed label, and the match when the profile stated an expectation. It
+// emits nothing when the transport could not be read.
+func transportEvidence(out string) {
+	expected, _ := expectedTransportFromEnv() // validated at startup
+	if transport, ok := classifyTransport(out); ok {
+		metric("nccl_transport", transport)
+		if expected != "" {
+			metric("nccl_transport_matches", transportMatches(transport, expected))
+		}
+	}
+}
+
+// expectedTransportFromEnv reads and validates BURNIN_NCCL_EXPECT_TRANSPORT.
+// Empty means no expectation.
+func expectedTransportFromEnv() (string, error) {
+	v := os.Getenv(expectedTransportEnv)
+	if strings.TrimSpace(v) == "" {
+		return "", nil
+	}
+	return normalizeExpectedTransport(v)
+}
+
+// debugEnv asks NCCL to log its transport selection. INIT alone carries the
+// P2P/SHM/NET channel lines (their INFO flags are INIT|<subsys>); GRAPH carries
+// the path-type dump that tells NVLink from PCIe. An operator's own NCCL_DEBUG
+// is left alone.
+func debugEnv() []string {
+	if os.Getenv("NCCL_DEBUG") != "" {
+		return nil
+	}
+	return []string{"NCCL_DEBUG=INFO", "NCCL_DEBUG_SUBSYS=INIT,GRAPH"}
 }
