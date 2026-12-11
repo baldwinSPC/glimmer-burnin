@@ -22,7 +22,7 @@ import (
 // an Instinct part.
 
 // rasCard is one fixture amdgpu device laid out as real sysfs lays it out: the
-// device directory sits under its upstream port in /sys/devices, and
+// device directory sits under its port in /sys/devices, and
 // class/drm/cardN/device is a symlink to it.
 type rasCard struct {
 	card, bdf string
@@ -30,11 +30,9 @@ type rasCard struct {
 	ras map[string]string
 	// link is {current_speed, current_width, max_speed, max_width}; nil means
 	// no link files at all.
-	link []string
-	// upstream is the port's {max_speed, max_width}; nil means none.
-	upstream []string
-	fw       map[string]string
-	vbios    string
+	link  []string
+	fw    map[string]string
+	vbios string
 }
 
 const (
@@ -69,10 +67,6 @@ func writeRASCards(t *testing.T, root string, cards []rasCard) {
 		dev := filepath.Join(port, c.bdf)
 		if err := os.MkdirAll(dev, 0o755); err != nil {
 			t.Fatal(err)
-		}
-		if c.upstream != nil {
-			mustWrite(t, filepath.Join(port, "max_link_speed"), c.upstream[0]+"\n")
-			mustWrite(t, filepath.Join(port, "max_link_width"), c.upstream[1]+"\n")
 		}
 		linkPath := filepath.Join(dev, "driver")
 		if _, err := os.Lstat(linkPath); err != nil {
@@ -122,6 +116,7 @@ func mi300(card, bdf string, ras map[string]string) rasCard {
 // windowed probes, applies `during` to the tree, probes again and emits.
 func windowed(t *testing.T, before []rasCard, during []rasCard) *emitter {
 	t.Helper()
+	t.Setenv(envBadPageThreshold, "")
 	root := t.TempDir()
 	writeRASCards(t, root, before)
 	s0 := probeAMDRAS(root)
@@ -158,9 +153,10 @@ func TestAHealthyInstinctNodeMeasuresZeroOnEveryWindowGate(t *testing.T) {
 		mi300("card1", "0000:c2:00.0", instinctRAS("0", "0", "")),
 	}
 	out := windowed(t, cards, nil)
-	for _, k := range []string{keyAMDRASUncorrectedWindow, keyAMDRASDeferredWindow, keyAMDBadPagesWindow, keyAMDPCIeLinkDegraded} {
+	for _, k := range []string{keyAMDRASUncorrectedWindow, keyAMDRASDeferredWindow, keyAMDBadPagesWindow, keyPCIeLinkWidthDeficit, keyPCIeLinkGenDeficit} {
 		wantKey(t, out, k, "0")
 	}
+	wantKey(t, out, "amd_pcie_link_below_max", "none")
 	wantKey(t, out, "amd_ras_nonzero_blocks", "none")
 	wantKey(t, out, "amd_ras_window_blocks", "none")
 	wantKey(t, out, "amd_bad_pages_total", "0")
@@ -275,7 +271,8 @@ func TestAnAPUWithNoRASAndNoLinkDeclaresEveryGateUnmeasurable(t *testing.T) {
 	// fact about the part: `n/a`, which can never satisfy a Required gate.
 	apu := rasCard{card: "card0", bdf: "0000:c2:00.0"}
 	out := windowed(t, []rasCard{apu}, nil)
-	for _, k := range []string{keyAMDRASUncorrectedWindow, keyAMDRASDeferredWindow, keyAMDBadPagesWindow, keyAMDPCIeLinkDegraded} {
+	for _, k := range []string{keyAMDRASUncorrectedWindow, keyAMDRASDeferredWindow, keyAMDBadPagesWindow,
+		keyAMDBadPagesOverThreshold, keyPCIeLinkWidthDeficit, keyPCIeLinkGenDeficit} {
 		wantKey(t, out, k, unmeasurableValue)
 	}
 	if _, verdict := decide(out); !strings.Contains(verdict, "unmeasurable") {
@@ -283,39 +280,144 @@ func TestAnAPUWithNoRASAndNoLinkDeclaresEveryGateUnmeasurable(t *testing.T) {
 	}
 }
 
-func TestADegradedLinkFails(t *testing.T) {
+func TestANarrowLinkFails(t *testing.T) {
 	c := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))
 	c.link = []string{gen5, "8", gen5, "16"}
 	out := windowed(t, []rasCard{c}, nil)
-	wantKey(t, out, keyAMDPCIeLinkDegraded, "1")
-	wantKey(t, out, "amd_pcie_link_degraded_cards", "0000:c1:00.0 32 GT/s x8 < 32 GT/s x16")
-	if code, _ := decide(out); code != exitFail {
-		t.Errorf("decide = %d, want fail on a x8 link to an x16 card", code)
+	wantKey(t, out, keyPCIeLinkWidthDeficit, "8")
+	wantKey(t, out, keyPCIeLinkGenDeficit, "0")
+	wantKey(t, out, "amd_pcie_link_below_max", "0000:c1:00.0 x8<x16")
+	if code, verdict := decide(out); code != exitFail || !strings.Contains(verdict, keyPCIeLinkWidthDeficit+"=8") {
+		t.Errorf("decide = %d %q, want a fail on a x8 link to an x16 card", code, verdict)
 	}
 }
 
-func TestALinkThatDroppedDuringTheWindowFails(t *testing.T) {
+func TestALinkThatNarrowedDuringTheWindowFails(t *testing.T) {
 	c := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))
 	d := c
-	d.link = []string{gen4, "16", gen5, "16"}
+	d.link = []string{gen5, "4", gen5, "16"}
 	out := windowed(t, []rasCard{c}, []rasCard{d})
-	wantKey(t, out, keyAMDPCIeLinkDegraded, "1")
+	wantKey(t, out, keyPCIeLinkWidthDeficit, "12")
 }
 
-func TestALinkLimitedByItsSlotIsNotDegraded(t *testing.T) {
-	// A Gen5 card in a Gen4 slot trains at Gen4: that is the link's capability.
+func TestASlowLinkIsEvidenceNotAFault(t *testing.T) {
+	// PCIe power management retrains an idle link to a lower speed. A passive
+	// read of a healthy idle card is routinely below max, so speed is recorded
+	// and never gated; width does not power-manage and stays the gate.
 	c := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))
-	c.link = []string{gen4, "16", gen5, "16"}
-	c.upstream = []string{gen4, "16"}
+	c.link = []string{"2.5 GT/s PCIe", "16", gen5, "16"}
 	out := windowed(t, []rasCard{c}, nil)
-	wantKey(t, out, keyAMDPCIeLinkDegraded, "0")
+	wantKey(t, out, keyPCIeLinkGenDeficit, "29.5")
+	wantKey(t, out, keyPCIeLinkWidthDeficit, "0")
+	wantKey(t, out, "amd_pcie_link_below_max", "0000:c1:00.0 2.5GT/s<32GT/s")
+	if code, verdict := decide(out); code != exitPass {
+		t.Errorf("decide = %d %q, want pass: a downtrained idle link is not a fault", code, verdict)
+	}
 }
 
-func TestAnUnknownLinkSpeedIsOmitted(t *testing.T) {
+func TestTheWorstCardSetsTheDeficit(t *testing.T) {
+	a := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))
+	b := mi300("card1", "0000:c2:00.0", instinctRAS("0", "0", ""))
+	b.link = []string{gen5, "8", gen5, "16"}
+	out := windowed(t, []rasCard{a, b}, nil)
+	wantKey(t, out, keyPCIeLinkWidthDeficit, "8")
+}
+
+func TestAnUnknownLinkSpeedOmitsOnlyTheSpeed(t *testing.T) {
 	c := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))
 	c.link = []string{"Unknown", "16", gen5, "16"}
 	out := windowed(t, []rasCard{c}, nil)
-	wantKey(t, out, keyAMDPCIeLinkDegraded, "")
+	wantKey(t, out, keyPCIeLinkGenDeficit, "")
+	wantKey(t, out, keyPCIeLinkWidthDeficit, "0")
+}
+
+func TestAnotherProbesLinkReadingIsNotOverwritten(t *testing.T) {
+	// The NVIDIA path writes the same names. One node, one reading per name.
+	c := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))
+	c.link = []string{gen5, "8", gen5, "16"}
+	root := t.TempDir()
+	writeRASCards(t, root, []rasCard{c})
+	s := probeAMDRAS(root)
+	out := newEmitter()
+	out.setInt(keyPCIeLinkWidthDeficit, 0)
+	emitAMDRAS(out, s, s)
+	wantKey(t, out, keyPCIeLinkWidthDeficit, "0")
+}
+
+// --- the bad-page (RMA) threshold -----------------------------------------
+
+const twoPages = "0x00000001 : 0x00001000 : R\n0x00000002 : 0x00001000 : R\n"
+
+func thresholdRun(t *testing.T, env, moduleParam, vram, pages string) *emitter {
+	t.Helper()
+	t.Setenv(envBadPageThreshold, env)
+	root := t.TempDir()
+	c := mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", pages))
+	writeRASCards(t, root, []rasCard{c})
+	if moduleParam != "" {
+		mustWrite(t, filepath.Join(root, "module", "amdgpu", "parameters", "bad_page_threshold"), moduleParam+"\n")
+	}
+	if vram != "" {
+		mustWrite(t, filepath.Join(root, "devices", "pci0000:00", "port-card0", "0000:c1:00.0", "mem_info_vram_total"), vram+"\n")
+	}
+	s := probeAMDRAS(root)
+	out := newEmitter()
+	emitAMDRAS(out, s, s)
+	return out
+}
+
+func TestACardAtAnEnvThresholdFails(t *testing.T) {
+	out := thresholdRun(t, "2", "", "", twoPages)
+	wantKey(t, out, keyAMDBadPagesOverThreshold, "1")
+	wantKey(t, out, "amd_bad_page_threshold", "2")
+	wantKey(t, out, "amd_bad_page_threshold_source", "env")
+	if code, _ := decide(out); code != exitFail {
+		t.Errorf("decide = %d, want fail at the threshold", code)
+	}
+}
+
+func TestACardBelowTheThresholdPasses(t *testing.T) {
+	out := thresholdRun(t, "3", "", "", twoPages)
+	wantKey(t, out, keyAMDBadPagesOverThreshold, "0")
+}
+
+func TestTheModuleParameterIsTheDefault(t *testing.T) {
+	out := thresholdRun(t, "", "2", "", twoPages)
+	wantKey(t, out, keyAMDBadPagesOverThreshold, "1")
+	wantKey(t, out, "amd_bad_page_threshold_source", "module-param")
+}
+
+func TestTheDriverFormulaIsOnePagePer100MiB(t *testing.T) {
+	// amdgpu.bad_page_threshold=-2: VRAM / RAS_BAD_PAGE_COVER (100 MiB).
+	out := thresholdRun(t, "", "-2", "209715200", twoPages) // 200 MiB -> 2 pages
+	wantKey(t, out, "amd_bad_page_threshold", "2")
+	wantKey(t, out, keyAMDBadPagesOverThreshold, "1")
+	wantKey(t, out, "amd_bad_page_threshold_source", "module-param formula")
+
+	big := thresholdRun(t, "formula", "", "206158430208", twoPages) // 192 GiB
+	wantKey(t, big, "amd_bad_page_threshold", "1966")
+	wantKey(t, big, keyAMDBadPagesOverThreshold, "0")
+}
+
+func TestTheFormulaWithoutAVRAMSizeIsOmitted(t *testing.T) {
+	out := thresholdRun(t, "formula", "", "", twoPages)
+	wantKey(t, out, keyAMDBadPagesOverThreshold, "")
+}
+
+func TestNoConfiguredThresholdIsUnmeasurableNotAPass(t *testing.T) {
+	// The driver default (-1) derives its threshold from reserved memory that
+	// sysfs does not expose, so there is nothing to reproduce: n/a.
+	for _, r := range []struct{ env, param string }{{"", "-1"}, {"", ""}, {"none", "5"}, {"", "0"}} {
+		out := thresholdRun(t, r.env, r.param, "", twoPages)
+		wantKey(t, out, keyAMDBadPagesOverThreshold, unmeasurableValue)
+		wantKey(t, out, "amd_bad_page_threshold_source", "none")
+	}
+}
+
+func TestAnInvalidThresholdIsOmittedAndExplained(t *testing.T) {
+	out := thresholdRun(t, "lots", "", "", twoPages)
+	wantKey(t, out, keyAMDBadPagesOverThreshold, "")
+	wantKey(t, out, "amd_bad_page_threshold_source", "invalid "+envBadPageThreshold+" lots")
 }
 
 func TestMixedFirmwareAcrossCardsIsRecorded(t *testing.T) {
@@ -339,6 +441,7 @@ func TestANodeWithNoAMDCardEmitsNoAMDRASKeys(t *testing.T) {
 // The seam: the new keys reach the operator under registered, thresholdable
 // canonical names, and a new uncorrectable error during a real run() fails it.
 func TestAMDWindowGatesReachTheParserAsRegisteredAcceptanceMetrics(t *testing.T) {
+	t.Setenv(envBadPageThreshold, "10")
 	f := newE2EFixture(t, nil, "0")
 	root := f.cfg.sysfsRoot
 	writeRASCards(t, root, []rasCard{mi300("card0", "0000:c1:00.0", instinctRAS("0", "0", ""))})
@@ -353,10 +456,11 @@ func TestAMDWindowGatesReachTheParserAsRegisteredAcceptanceMetrics(t *testing.T)
 		t.Errorf("invalid names: %v", res.InvalidNames)
 	}
 	want := map[string]string{
-		"amdRasUncorrectedWindow": "1",
-		"amdRasDeferredWindow":    "0",
-		"amdBadPagesWindow":       "0",
-		"amdPcieLinkDegraded":     "0",
+		"amdRasUncorrectedWindow":  "1",
+		"amdRasDeferredWindow":     "0",
+		"amdBadPagesWindow":        "0",
+		"pcieLinkWidthDeficit":     "0",
+		"amdBadPagesOverThreshold": "0",
 	}
 	for name, v := range want {
 		if got := res.Metrics[name]; got != v {
@@ -366,7 +470,7 @@ func TestAMDWindowGatesReachTheParserAsRegisteredAcceptanceMetrics(t *testing.T)
 			t.Errorf("%s is not thresholdable", name)
 		}
 	}
-	for _, label := range []string{"amdRasNonzeroBlocks", "amdRasWindowBlocks", "amdPcieLinkDegradedCards", "amdVbiosVersion", "amdFwVersions"} {
+	for _, label := range []string{"amdRasNonzeroBlocks", "amdRasWindowBlocks", "amdPcieLinkBelowMax", "amdBadPageThresholdSource", "amdVbiosVersion", "amdFwVersions"} {
 		if _, ok := res.Metrics[label]; !ok {
 			t.Errorf("%s not emitted", label)
 		}

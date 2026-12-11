@@ -148,11 +148,13 @@ var gatedKeys = []string{
 	keyPCIeReplayCount,
 	keyNICLinkDown,
 	// AMD window counters (amdras.go): new uncorrectable or deferred RAS
-	// errors, new retired pages, and a PCIe link below capability.
+	// errors, new retired pages, a card at its bad-page threshold, and a PCIe
+	// link narrower than the device's maximum.
 	keyAMDRASUncorrectedWindow,
 	keyAMDRASDeferredWindow,
 	keyAMDBadPagesWindow,
-	keyAMDPCIeLinkDegraded,
+	keyAMDBadPagesOverThreshold,
+	keyPCIeLinkWidthDeficit,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps

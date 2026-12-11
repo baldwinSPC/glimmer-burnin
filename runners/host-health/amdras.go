@@ -45,20 +45,32 @@ import (
 //   - A NEW uncorrectable or deferred error, or a NEW bad page, during the
 //     window fails the node. Old ones are history this test did not observe and
 //     are evidence (eccErrors still carries the lifetime total, as before).
-//   - A PCIe link running below what both of its ends can do fails the node.
+//   - A PCIe link NARROWER than the device's own max_link_width fails the
+//     node. A link SLOWER than max_link_speed is evidence only: PCIe power
+//     management retrains an idle link to a lower speed, so a passive read of a
+//     healthy idle card is routinely below max. Width does not power-manage.
+//     Both use the same keys and meaning as the NVIDIA path's
+//     pcie_link_width_deficit / pcie_link_gen_deficit: max minus current,
+//     worst card, read at the close of the window.
+//   - A card whose retired-page count has reached the bad-page (RMA)
+//     threshold fails the node, when a threshold is configured; see
+//     badPageThreshold.
 //   - An interface the driver does not expose on ANY card is declared `n/a`,
 //     never a pass and never a zero. An interface present but unreadable, or
 //     present on some cards and not others, is OMITTED, so a gate on it fails
 //     closed.
 
 // Runner-side keys this file gates on. pkg/runner normalises them to
-// amdRasUncorrectedWindow, amdRasDeferredWindow, amdBadPagesWindow and
-// amdPcieLinkDegraded, all registered Acceptance in pkg/contract.
+// amdRasUncorrectedWindow, amdRasDeferredWindow, amdBadPagesWindow,
+// amdBadPagesOverThreshold and pcieLinkWidthDeficit, all registered Acceptance
+// in pkg/contract. keyPCIeLinkGenDeficit is emitted but is evidence.
 const (
-	keyAMDRASUncorrectedWindow = "amd_ras_uncorrected_window"
-	keyAMDRASDeferredWindow    = "amd_ras_deferred_window"
-	keyAMDBadPagesWindow       = "amd_bad_pages_window"
-	keyAMDPCIeLinkDegraded     = "amd_pcie_link_degraded"
+	keyAMDRASUncorrectedWindow  = "amd_ras_uncorrected_window"
+	keyAMDRASDeferredWindow     = "amd_ras_deferred_window"
+	keyAMDBadPagesWindow        = "amd_bad_pages_window"
+	keyAMDBadPagesOverThreshold = "amd_bad_pages_over_threshold"
+	keyPCIeLinkWidthDeficit     = "pcie_link_width_deficit"
+	keyPCIeLinkGenDeficit       = "pcie_link_gen_deficit"
 )
 
 // rasBlockCounts is one block's counters. de is valid only when hasDE: the
@@ -68,21 +80,38 @@ type rasBlockCounts struct {
 	hasDE      bool
 }
 
-// amdLink is one card's PCIe link as sysfs reports it.
+// amdLink is one card's PCIe link as sysfs reports it, width and speed read
+// independently so an "Unknown" speed does not take the width gate with it.
 type amdLink struct {
-	state counterState
-	// curSpeed and capSpeed are GT/s; capSpeed and capWidth are the lower of
-	// the device's own maximum and its upstream port's.
-	curSpeed, capSpeed float64
-	curWidth, capWidth int64
+	widthState, speedState counterState
+	curWidth, maxWidth     int64
+	curSpeed, maxSpeed     float64 // GT/s
 }
 
-func (l amdLink) degraded() bool {
-	return l.state == counterOK && (l.curSpeed < l.capSpeed || l.curWidth < l.capWidth)
+// widthDeficit and speedDeficit are max minus current, clamped at zero.
+func (l amdLink) widthDeficit() int64 {
+	if d := l.maxWidth - l.curWidth; d > 0 {
+		return d
+	}
+	return 0
 }
 
-func (l amdLink) String() string {
-	return fmt.Sprintf("%g GT/s x%d < %g GT/s x%d", l.curSpeed, l.curWidth, l.capSpeed, l.capWidth)
+func (l amdLink) speedDeficit() float64 {
+	if d := l.maxSpeed - l.curSpeed; d > 0 {
+		return d
+	}
+	return 0
+}
+
+func (l amdLink) belowMax() string {
+	var parts []string
+	if l.widthState == counterOK && l.widthDeficit() > 0 {
+		parts = append(parts, fmt.Sprintf("x%d<x%d", l.curWidth, l.maxWidth))
+	}
+	if l.speedState == counterOK && l.speedDeficit() > 0 {
+		parts = append(parts, fmt.Sprintf("%gGT/s<%gGT/s", l.curSpeed, l.maxSpeed))
+	}
+	return strings.Join(parts, " ")
 }
 
 // amdCardRAS is one amdgpu device's reading.
@@ -98,12 +127,20 @@ type amdCardRAS struct {
 
 	link amdLink
 
+	// vramBytes is mem_info_vram_total, for the formula threshold.
+	vramBytes int64
+	vramOK    bool
+
 	vbios string
 	fw    map[string]string
 }
 
-// amdRASSample is every amdgpu card on the node, sorted by id.
-type amdRASSample struct{ cards []amdCardRAS }
+// amdRASSample is every amdgpu card on the node, sorted by id, and the
+// bad-page threshold in force.
+type amdRASSample struct {
+	cards     []amdCardRAS
+	threshold badPageThreshold
+}
 
 func (s amdRASSample) byID() map[string]amdCardRAS {
 	m := make(map[string]amdCardRAS, len(s.cards))
@@ -128,6 +165,8 @@ func probeAMDRAS(sysfsRoot string) amdRASSample {
 		s.cards = append(s.cards, readAMDCard(filepath.Base(card), device))
 	}
 	sort.Slice(s.cards, func(i, j int) bool { return s.cards[i].id < s.cards[j].id })
+	s.threshold = resolveBadPageThreshold(os.Getenv(envBadPageThreshold),
+		filepath.Join(sysfsRoot, "module", "amdgpu", "parameters", "bad_page_threshold"))
 	return s
 }
 
@@ -162,7 +201,8 @@ func readAMDCard(cardName, device string) amdCardRAS {
 		c.badPagesState = counterUnmeasurable
 	}
 
-	c.link = readAMDLink(device, resolved)
+	c.link = readAMDLink(device)
+	c.vramBytes, c.vramOK = readSysfsInt(filepath.Join(device, "mem_info_vram_total"))
 
 	c.vbios, _ = readSysfsString(filepath.Join(device, "vbios_version"))
 	if fws, _ := filepath.Glob(filepath.Join(device, "fw_version", "*_fw_version")); len(fws) > 0 {
@@ -251,38 +291,37 @@ func countBadPages(path string) (counterState, int64) {
 	return counterOK, n
 }
 
-// readAMDLink reads the card's current link against its capability. The
-// capability is the lower of the device's own maximum and its upstream port's
-// maximum where that port exposes one: a Gen5 card in a Gen4 slot trained at
-// Gen4 is running at what the link can do, not degraded.
-func readAMDLink(device, resolved string) amdLink {
-	_, errS := os.Stat(filepath.Join(device, "current_link_speed"))
-	_, errW := os.Stat(filepath.Join(device, "current_link_width"))
-	if os.IsNotExist(errS) && os.IsNotExist(errW) {
-		return amdLink{state: counterUnmeasurable}
-	}
+// readAMDLink reads the card's current link width and speed against the
+// device's own maximum. Each pair is n/a when neither file exists and unknown
+// when one is missing or does not parse.
+func readAMDLink(device string) amdLink {
 	var l amdLink
-	var ok [4]bool
-	l.curSpeed, ok[0] = readLinkSpeed(filepath.Join(device, "current_link_speed"))
-	l.capSpeed, ok[1] = readLinkSpeed(filepath.Join(device, "max_link_speed"))
-	l.curWidth, ok[2] = readLinkWidth(filepath.Join(device, "current_link_width"))
-	l.capWidth, ok[3] = readLinkWidth(filepath.Join(device, "max_link_width"))
-	for _, k := range ok {
-		if !k {
-			return amdLink{state: counterUnknown}
-		}
-	}
-	if resolved != "" {
-		up := filepath.Dir(resolved)
-		if s, ok := readLinkSpeed(filepath.Join(up, "max_link_speed")); ok && s < l.capSpeed {
-			l.capSpeed = s
-		}
-		if w, ok := readLinkWidth(filepath.Join(up, "max_link_width")); ok && w < l.capWidth {
-			l.capWidth = w
-		}
-	}
-	l.state = counterOK
+	l.widthState = linkPairState(device, "current_link_width", "max_link_width", func(cur, max string) bool {
+		var ok1, ok2 bool
+		l.curWidth, ok1 = readLinkWidth(cur)
+		l.maxWidth, ok2 = readLinkWidth(max)
+		return ok1 && ok2
+	})
+	l.speedState = linkPairState(device, "current_link_speed", "max_link_speed", func(cur, max string) bool {
+		var ok1, ok2 bool
+		l.curSpeed, ok1 = readLinkSpeed(cur)
+		l.maxSpeed, ok2 = readLinkSpeed(max)
+		return ok1 && ok2
+	})
 	return l
+}
+
+func linkPairState(device, curName, maxName string, read func(cur, max string) bool) counterState {
+	cur, max := filepath.Join(device, curName), filepath.Join(device, maxName)
+	_, errC := os.Stat(cur)
+	_, errM := os.Stat(max)
+	if os.IsNotExist(errC) && os.IsNotExist(errM) {
+		return counterUnmeasurable
+	}
+	if !read(cur, max) {
+		return counterUnknown
+	}
+	return counterOK
 }
 
 // readLinkSpeed parses "16.0 GT/s PCIe" (or an older "8 GT/s") as GT/s.
@@ -341,8 +380,8 @@ func (c amdCardRAS) rasState() counterState {
 	return counterUnknown
 }
 
-// emitAMDRAS writes the per-card, per-block evidence and the four gated window
-// counters. It emits nothing on a node with no amdgpu card.
+// emitAMDRAS writes the per-card, per-block evidence and the gated window, threshold
+// and link counters. It emits nothing on a node with no amdgpu card.
 func emitAMDRAS(out *emitter, before, after amdRASSample) {
 	if len(after.cards) == 0 {
 		return
@@ -357,7 +396,7 @@ func emitAMDRAS(out *emitter, before, after amdRASSample) {
 
 	emitAMDRASWindow(out, prev, after, sameCards)
 	emitAMDBadPages(out, prev, after, sameCards)
-	emitAMDLink(out, prev, after)
+	emitAMDLink(out, after)
 	emitAMDFirmware(out, after)
 }
 
@@ -463,11 +502,13 @@ func emitAMDBadPages(out *emitter, prev map[string]amdCardRAS, after amdRASSampl
 	switch foldStates(states) {
 	case counterUnmeasurable:
 		out.set(keyAMDBadPagesWindow, unmeasurableValue)
+		out.set(keyAMDBadPagesOverThreshold, unmeasurableValue)
 		return
 	case counterUnknown:
 		return
 	}
 	out.setInt("amd_bad_pages_total", total)
+	emitBadPageThreshold(out, after)
 	if !sameCards {
 		return
 	}
@@ -479,31 +520,143 @@ func emitAMDBadPages(out *emitter, prev map[string]amdCardRAS, after amdRASSampl
 	out.setInt(keyAMDBadPagesWindow, d)
 }
 
-// emitAMDLink counts cards whose link ran below capability at EITHER sample.
-func emitAMDLink(out *emitter, prev map[string]amdCardRAS, after amdRASSample) {
-	var states []counterState
-	var degraded []string
-	for _, c := range after.cards {
-		states = append(states, c.link.state)
-		p, ok := prev[c.id]
-		if !ok {
-			states = append(states, counterUnknown)
-			continue
+// envBadPageThreshold overrides the bad-page (RMA) threshold: a positive
+// integer is pages per card, "formula" is the driver's own formula below, and
+// "none" turns the gate off (declared n/a). Unset, the runner uses whatever the
+// amdgpu module itself was told, where sysfs lets it be computed.
+const envBadPageThreshold = "BURNIN_AMD_BAD_PAGE_THRESHOLD"
+
+// rasBadPageCover is the driver's "typical ECC bad page rate is 1 bad page per
+// 100MB VRAM" (RAS_BAD_PAGE_COVER in amdgpu_ras.c), which it uses as the
+// threshold when the amdgpu.bad_page_threshold module parameter is -2.
+const rasBadPageCover = 100 * 1024 * 1024
+
+// badPageThreshold is the retired-page count at which a card is treated as due
+// for RMA. amdgpu_ras_validate_threshold (amdgpu_ras.c) documents the module
+// parameter: -1 (the default) derives the threshold from reserved memory the
+// driver does not expose in sysfs and only warns; 0 disables retirement; -2 is
+// 1 page per 100 MiB of VRAM; a positive value is a user threshold at which the
+// driver halts. Only -2 and a positive value can be reproduced from sysfs, so
+// those are the only defaults taken; otherwise there is no threshold and the
+// gate is declared n/a rather than invented.
+type badPageThreshold struct {
+	source  string // env, module-param, or "" (none configured)
+	fixed   int64  // pages per card, when > 0
+	formula bool   // pages per card = VRAM / 100 MiB
+	invalid string // an env value this runner could not parse
+}
+
+func resolveBadPageThreshold(env, moduleParam string) badPageThreshold {
+	switch v := strings.TrimSpace(env); {
+	case v == "":
+	case strings.EqualFold(v, "none"):
+		return badPageThreshold{}
+	case strings.EqualFold(v, "formula"):
+		return badPageThreshold{source: "env", formula: true}
+	default:
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return badPageThreshold{source: "env", invalid: v}
 		}
-		states = append(states, p.link.state)
-		switch {
-		case c.link.degraded():
-			degraded = append(degraded, c.id+" "+c.link.String())
-		case p.link.degraded():
-			degraded = append(degraded, c.id+" "+p.link.String())
+		return badPageThreshold{source: "env", fixed: n}
+	}
+	n, ok := readSysfsInt(moduleParam)
+	switch {
+	case !ok:
+		return badPageThreshold{}
+	case n > 0:
+		return badPageThreshold{source: "module-param", fixed: n}
+	case n == -2:
+		return badPageThreshold{source: "module-param", formula: true}
+	}
+	return badPageThreshold{}
+}
+
+// forCard is the threshold for one card, false when it cannot be computed.
+func (t badPageThreshold) forCard(c amdCardRAS) (int64, bool) {
+	if t.fixed > 0 {
+		return t.fixed, true
+	}
+	if !c.vramOK || c.vramBytes < rasBadPageCover {
+		return 0, false
+	}
+	return c.vramBytes / rasBadPageCover, true
+}
+
+// emitBadPageThreshold counts cards whose retired-page count has REACHED the
+// threshold (amdgpu_ras_validate_threshold's wording: "when threshold is
+// reached"). Called only when every card's bad-page list was read.
+func emitBadPageThreshold(out *emitter, after amdRASSample) {
+	t := after.threshold
+	switch {
+	case t.invalid != "":
+		out.set("amd_bad_page_threshold_source", "invalid "+envBadPageThreshold+" "+t.invalid)
+		return // omitted: a misconfigured gate fails closed, never passes
+	case t.source == "":
+		out.set(keyAMDBadPagesOverThreshold, unmeasurableValue)
+		out.set("amd_bad_page_threshold_source", "none")
+		return
+	}
+	src := t.source
+	if t.formula {
+		src += " formula"
+	}
+	out.set("amd_bad_page_threshold_source", src)
+	var over, lowest int64
+	for i, c := range after.cards {
+		limit, ok := t.forCard(c)
+		if !ok {
+			return
+		}
+		if i == 0 || limit < lowest {
+			lowest = limit
+		}
+		if c.badPages >= limit {
+			over++
 		}
 	}
-	switch foldStates(states) {
-	case counterUnmeasurable:
-		out.set(keyAMDPCIeLinkDegraded, unmeasurableValue)
-	case counterOK:
-		out.setInt(keyAMDPCIeLinkDegraded, int64(len(degraded)))
-		out.set("amd_pcie_link_degraded_cards", joinOrNone(degraded))
+	out.setInt("amd_bad_page_threshold", lowest)
+	out.setInt(keyAMDBadPagesOverThreshold, over)
+}
+
+// emitAMDLink writes the width and speed deficits under the NVIDIA path's
+// names and meaning: max minus current, worst card, at the close of the
+// window. A key another probe already set is left alone, so one node never
+// gets two readings of the same name.
+func emitAMDLink(out *emitter, after amdRASSample) {
+	var ws, ss []counterState
+	var width int64
+	var speed float64
+	var below []string
+	for _, c := range after.cards {
+		ws = append(ws, c.link.widthState)
+		ss = append(ss, c.link.speedState)
+		if c.link.widthState == counterOK && c.link.widthDeficit() > width {
+			width = c.link.widthDeficit()
+		}
+		if c.link.speedState == counterOK && c.link.speedDeficit() > speed {
+			speed = c.link.speedDeficit()
+		}
+		if b := c.link.belowMax(); b != "" {
+			below = append(below, c.id+" "+b)
+		}
+	}
+	setLink := func(key, value string, st counterState) {
+		if _, taken := out.get(key); taken {
+			return
+		}
+		switch st {
+		case counterOK:
+			out.set(key, value)
+		case counterUnmeasurable:
+			out.set(key, unmeasurableValue)
+		}
+	}
+	wst, sst := foldStates(ws), foldStates(ss)
+	setLink(keyPCIeLinkWidthDeficit, strconv.FormatInt(width, 10), wst)
+	setLink(keyPCIeLinkGenDeficit, strconv.FormatFloat(speed, 'f', -1, 64), sst)
+	if wst == counterOK || sst == counterOK {
+		out.set("amd_pcie_link_below_max", joinOrNone(below))
 	}
 }
 
