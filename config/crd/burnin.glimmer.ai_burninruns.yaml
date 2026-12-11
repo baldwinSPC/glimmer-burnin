@@ -3121,6 +3121,92 @@ spec:
               startedAt:
                 format: date-time
                 type: string
+              topologyVerdicts:
+                description: |-
+                  TopologyVerdicts rolls the same Rack-scope trays up by scale-up domain,
+                  fabric rail and power feed: one verdict per (test, kind, name), over
+                  the targeted trays that node labels and annotations place there.
+                  Absent when no target names any of them.
+                items:
+                  description: |-
+                    TopologyVerdict is one Rack-scope test's verdict over the targeted trays
+                    in one scale-up domain, on one fabric rail or behind one power feed.
+
+                    It is the rack verdict's rule applied to a different grouping, and like it,
+                    it is derived from the trays' results and decides nothing on its own:
+                    Passed only if every tray in it passed, Failed if any failed, otherwise
+                    unjudged. A tray on two rails or two feeds counts in each. A tray with no
+                    domain label, rail or feed is simply in no verdict of that kind; its rack
+                    verdict still covers it. Membership is pinned when the run starts.
+                  properties:
+                    kind:
+                      description: Kind is what the trays are grouped by.
+                      enum:
+                      - ScaleUpDomain
+                      - FabricRail
+                      - PowerFeed
+                      type: string
+                    message:
+                      description: Message says how many trays passed and names each
+                        dissenting tray.
+                      type: string
+                    name:
+                      description: |-
+                        Name is the domain, rail or feed, as the node's label or annotation
+                        spells it.
+                      type: string
+                    phase:
+                      description: Phase follows the same rule as RackVerdict.Phase.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    test:
+                      description: Test is the planned test's name (with any variant
+                        suffix).
+                      type: string
+                    trays:
+                      description: Trays is every targeted tray in the group, in target
+                        order.
+                      items:
+                        description: RackTray is one tray's part in a RackVerdict.
+                        properties:
+                          node:
+                            description: Node is the node the tray is.
+                            type: string
+                          phase:
+                            description: Phase is the tray's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          tray:
+                            description: Tray is the node's burnin.glimmer.ai/tray
+                              label, if it has one.
+                            type: string
+                        required:
+                        - node
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  - name
+                  - phase
+                  - test
+                  - trays
+                  type: object
+                type: array
             type: object
         type: object
         x-kubernetes-validations:

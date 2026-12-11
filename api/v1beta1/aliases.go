@@ -72,6 +72,9 @@ type (
 	RackPolicy                = v1alpha1.RackPolicy
 	RackTray                  = v1alpha1.RackTray
 	RackVerdict               = v1alpha1.RackVerdict
+	ScaleUpDomainPolicy       = v1alpha1.ScaleUpDomainPolicy
+	TopologyKind              = v1alpha1.TopologyKind
+	TopologyVerdict           = v1alpha1.TopologyVerdict
 )
 
 const (
@@ -185,4 +188,12 @@ const (
 	LabelTray                         = v1alpha1.LabelTray
 	ReasonRackRamping                 = v1alpha1.ReasonRackRamping
 	ScopeRack                         = v1alpha1.ScopeRack
+	AnnotationFabricRails             = v1alpha1.AnnotationFabricRails
+	AnnotationPowerFeeds              = v1alpha1.AnnotationPowerFeeds
+	LabelScaleUpDomain                = v1alpha1.LabelScaleUpDomain
+	ScaleUpDomainAny                  = v1alpha1.ScaleUpDomainAny
+	ScaleUpDomainSame                 = v1alpha1.ScaleUpDomainSame
+	TopologyFabricRail                = v1alpha1.TopologyFabricRail
+	TopologyPowerFeed                 = v1alpha1.TopologyPowerFeed
+	TopologyScaleUpDomain             = v1alpha1.TopologyScaleUpDomain
 )
