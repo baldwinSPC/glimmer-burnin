@@ -193,6 +193,12 @@ func main() {
 		"Consecutive transient delivery failures that open a sink's circuit breaker. Negative disables the breaker.")
 	flag.DurationVar(&sinkBreakerCooldown, "sink-breaker-cooldown", time.Minute,
 		"How long an open circuit breaker pauses deliveries to a sink before one probe is sent.")
+	var rampNodes int
+	flag.IntVar(&rampNodes, "rack-ramp-nodes", 0,
+		"Facility ramp: at most this many nodes in any one rack may be brought to burn-in load per "+
+			"--rack-ramp-interval, counted across every BurnInRun. 0 sets no ramp. Set both or neither.")
+	flag.DurationVar(&racks.RampInterval, "rack-ramp-interval", 0,
+		"Facility ramp interval; see --rack-ramp-nodes. A run may ramp more slowly, never faster.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -201,6 +207,12 @@ func main() {
 		os.Exit(2)
 	}
 	racks.MaxConcurrentNodesPerRack = int32(rackNodes)
+	if rampNodes < 0 || rampNodes > math.MaxInt32 || racks.RampInterval < 0 ||
+		(rampNodes > 0) != (racks.RampInterval > 0) {
+		fmt.Fprintln(os.Stderr, "--rack-ramp-nodes and --rack-ramp-interval must be >= 0 and set together")
+		os.Exit(2)
+	}
+	racks.RampNodes = int32(rampNodes)
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 

@@ -128,6 +128,7 @@ func reapOrphanedCordon(
 	orig := node.DeepCopy()
 	node.Spec.Unschedulable = prior
 	delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
+	delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
 	delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 	dropHeatExpected(ctx, node, owner.uid)
 	if updErr := patchNode(ctx, c, orig, node); updErr != nil {

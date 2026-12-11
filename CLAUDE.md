@@ -670,6 +670,11 @@ disagree about the same hardware. One brain, two dispatchers.
   wins — never let a run loosen the facility's number. An unknown node draw
   fails closed. The rack gate sits in `wave.admits` beside the cap, the one
   path that adds load; a Pair or Group that could never fit is refused at start.
+  The rack ramp (`--rack-ramp-*`, `spec.racks.ramp*`) counts nodes brought to
+  load within the interval from each held node's `loaded-since` stamp, written
+  in the same update as the cordon owner and removed with it; the more careful
+  side wins. A Rack-scope rack verdict (`status.rackVerdicts`) is derived from
+  the trays' results and must never pass what a tray did not.
   Queueing (`spec.admission: Queue`) is admissionOrder applied to contending
   runs, not a stored queue — keep it that way, so a restart has nothing to lose.
 - **A Node verdict describes EVERY accelerator on the node, gated on the

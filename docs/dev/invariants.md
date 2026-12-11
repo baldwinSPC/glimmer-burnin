@@ -374,7 +374,11 @@ nothing about its neighbour's. Where the operator and the run both set a limit t
 lower wins: the flag is the facility's number and a run may only be more careful.
 An unknown node draw fails closed. The gate sits beside the cap on the single path
 that adds load, and a unit that could never fit is refused at start rather than
-left waiting. See [docs/concepts.md](../concepts.md#per-rack-limits).
+left waiting. The rack ramp (`--rack-ramp-nodes`/`--rack-ramp-interval`,
+`spec.racks.rampNodesPer`/`rampIntervalSeconds`) is the same rule in time: every
+run's nodes brought to load within the interval count, from the `loaded-since`
+stamp written with the cordon owner, and the more careful side wins. See
+[docs/concepts.md](../concepts.md#per-rack-limits).
 
 **What the run found is captured once, at start, and never re-derived.** Because
 a node is cordoned and released per wave, "was this node already cordoned when I

@@ -280,6 +280,10 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
+	case api.ScopeRack:
+		out = append(out, fmt.Sprintf(
+			"%s is Rack-scope: here it runs on this machine as one tray, and no rack verdict is formed — "+
+				"that needs the operator, which places every tray in its rack", name))
 	}
 
 	if spec.Runner != nil && spec.Runner.ReadinessProbe != nil && spec.Scope != api.ScopePair {

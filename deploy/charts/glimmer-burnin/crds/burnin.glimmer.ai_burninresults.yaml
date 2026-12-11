@@ -487,6 +487,7 @@ spec:
                       - Node
                       - Pair
                       - Group
+                      - Rack
                       type: string
                     segmentSeconds:
                       description: |-
@@ -1103,6 +1104,7 @@ spec:
                       - Node
                       - Pair
                       - Group
+                      - Rack
                       type: string
                     segmentSeconds:
                       description: |-

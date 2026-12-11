@@ -1012,6 +1012,11 @@ type BurnInRunStatus struct {
 	// +optional
 	QueuePosition int32 `json:"queuePosition,omitempty"`
 
+	// RackVerdicts holds one verdict per (Rack-scope test, rack), derived
+	// from the trays' results. Absent when the profile has no Rack-scope test.
+	// +optional
+	RackVerdicts []RackVerdict `json:"rackVerdicts,omitempty"`
+
 	// SinkStatus records the last export attempt per sink.
 	SinkStatus         map[string]string `json:"sinkStatus,omitempty"`
 	ObservedGeneration int64             `json:"observedGeneration,omitempty"`

@@ -146,7 +146,7 @@ the verdict; nothing in the reconciler branches on it.
 
 ---
 
-## The three scopes, and what a verdict MEANS at each
+## The scopes, and what a verdict MEANS at each
 
 | | `Node` | `Pair` | `Group` |
 |---|---|---|---|
@@ -205,6 +205,19 @@ dispatch them is the only thing that protects a fleet running those tags. Today
 `nccl` is the one kind whose default image speaks the contract. `ib-write-bw`
 and `gpudirect-rdma` refuse Group scope and always will — a point-to-point RDMA
 write and a GPUDirect peer-memory check have no N-rank form.
+
+**Rack scope** runs exactly like Node scope: one execution, one slot and one
+`TestResult` per target, each target being one tray of a rack. On top of the
+trays' results it adds `status.rackVerdicts`, one per (test, rack) over the
+targeted trays, with the dissenting trays named (by their `burnin.glimmer.ai/tray`
+label when they have one). A rack verdict is `Passed` only if every tray passed;
+any `Failed` tray makes it `Failed`; a tray that errored, skipped or never ran
+leaves it `Error` (unjudged). It never decides the run: the trays' own results
+already do. Every target must carry the rack label (see "Per-rack limits"), or
+the run is refused at start, because a tray left out of its rack's verdict would
+let the rack pass without it. Use `spec.target.rack` to target a whole rack.
+Bare-metal `burnin run` runs a Rack-scope test on its one machine and warns that
+no rack verdict is formed.
 
 A scope this operator version does not recognise (the enum is open at the API
 level) is recorded as a terminal `Error` for that test, never skipped: a
@@ -675,9 +688,21 @@ Pair or Group whose nodes in one rack exceed the limits on their own could never
 start, so it is refused at start. `spec.target.rack` selects every node in a
 rack (ANDed with `nodeSelector`).
 
-Not yet: a staged ramp within a rack, and cross-run ordering of rack slots —
-when several started runs wait on the same rack, whichever reconciles first
-after a slot frees takes it.
+**A staged ramp per rack.** `--rack-ramp-nodes` with `--rack-ramp-interval`,
+or `spec.racks.rampNodesPer` with `spec.racks.rampIntervalSeconds`: at most that
+many nodes in any one rack may go from idle to burn-in load within any interval,
+counting every run, so a rack reaches full power in steps. Where operator and
+run both set a half the more careful one wins (fewer nodes, longer interval); a
+run left with only one half is refused at start. When a run cordons a node for
+load it stamps `burnin.glimmer.ai/loaded-since` beside the cordon owner, and the
+ramp reads those stamps uncached; a held node without one counts as loaded long
+ago. Held-back work reports `RackCapacity=False`, reason `RackRamping`, and
+wakes when the oldest step in the interval ages out. A Pair or Group that brings
+more nodes in one rack to load at once than one step allows is refused at start.
+
+Not yet: cross-run ordering of rack slots — when several started runs wait on
+the same rack, whichever reconciles first after a slot frees takes it. The
+facility-wide ceiling (`BurnInFacilityCeiling`) orders its waiters oldest first.
 
 The cap is read **live** from the spec on every pass rather than pinned into the
 plan. It is not part of what a verdict describes — it is a standing instruction

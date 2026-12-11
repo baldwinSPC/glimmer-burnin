@@ -33,6 +33,22 @@ const DefaultRackTopologyKey = "topology.kubernetes.io/zone"
 // overrides spec.racks.nodePowerWatts for that node.
 const AnnotationNodePowerWatts = "burnin.glimmer.ai/power-watts"
 
+// AnnotationLoadedSince is written on a NODE, beside the cordon-owner stamp and
+// in the same update, as the RFC3339 time at which a run cordoned it to put
+// burn-in load on it. It is how the rack ramp (RackPolicy.RampNodesPer) tells
+// a node that has just been brought to load from one that has been at load for
+// an hour, across runs and across manager restarts, without a store of its
+// own. It is removed with the stamp. A held node without it (an older operator,
+// or other tooling using the same stamp) counts as loaded long ago: it is
+// already drawing its power, so it is not a step still to come.
+const AnnotationLoadedSince = "burnin.glimmer.ai/loaded-since"
+
+// LabelTray is a NODE label naming the tray (slot) a node occupies in its rack,
+// for example "07". It is only used to name a tray in a Rack-scope verdict;
+// a node without it is named by its node name. A compute tray is one node, so
+// a tray and a node are the same unit of work.
+const LabelTray = "burnin.glimmer.ai/tray"
+
 // RackPolicy bounds the burn-in load any one rack carries at once.
 //
 // Every limit here is counted across EVERY BurnInRun in the cluster, not only
@@ -79,6 +95,29 @@ type RackPolicy struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	NodePowerWatts *int64 `json:"nodePowerWatts,omitempty"`
+
+	// RampNodesPer and RampIntervalSeconds stage how fast any one rack is
+	// brought to load: at most RampNodesPer nodes in a rack may go from idle to
+	// burn-in load within any RampIntervalSeconds, counting nodes loaded by
+	// every BurnInRun. A rack therefore reaches full power in steps rather than
+	// in one breaker-tripping transient, whatever the runs' own caps allow.
+	//
+	// Unset uses the operator's --rack-ramp-nodes and --rack-ramp-interval.
+	// Where both set a value the more careful one wins: the FEWER nodes per
+	// step and the LONGER interval. A ramp needs both halves once combined;
+	// a run left with only one of them is refused at start rather than
+	// guessing the other.
+	//
+	// A node counts from the moment a run cordons it for load (the node's
+	// burnin.glimmer.ai/loaded-since stamp). Work already running is never
+	// stopped, and a node a run already holds is not a new step.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	RampNodesPer *int32 `json:"rampNodesPer,omitempty"`
+	// RampIntervalSeconds: see RampNodesPer.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	RampIntervalSeconds *int32 `json:"rampIntervalSeconds,omitempty"`
 }
 
 // AdmissionPolicy is what a run does when another active run already holds one
@@ -114,4 +153,47 @@ const (
 	ReasonRackWithinLimits = "WithinLimits"
 	// ReasonRackSaturated: work is waiting for rack capacity to free up.
 	ReasonRackSaturated = "RackSaturated"
+	// ReasonRackRamping: work is waiting for the rack's ramp interval to
+	// allow another node to be brought to load.
+	ReasonRackRamping = "RackRamping"
 )
+
+// RackVerdict is one Rack-scope test's verdict over one rack.
+//
+// A Rack-scope test runs once per tray (node), exactly as a Node-scope test
+// does, and each tray keeps its own TestResult. This is the one verdict for
+// the rack on top of them, with the trays that disagree named, because a rack
+// is accepted or rejected as a unit and "17 of 18 trays passed" must not be
+// readable as a rack that passed.
+//
+// It is derived from the trays' results and never decides anything on its
+// own: a tray that failed has already failed the run. Membership (which trays
+// are in which rack) is pinned when the run starts.
+type RackVerdict struct {
+	// Test is the planned test's name (with any variant suffix).
+	Test string `json:"test"`
+	// Rack is the value of the rack topology label.
+	Rack string `json:"rack"`
+	// Phase is Passed only if every tray Passed. Any Failed tray makes it
+	// Failed. Otherwise any tray that Errored, was Cancelled, Skipped or never
+	// ran leaves the rack unjudged (Error, or Cancelled when that is all it
+	// was). Running while trays are still owed a result.
+	Phase RunPhase `json:"phase"`
+	// Trays is every tray in the rack, in target order.
+	Trays []RackTray `json:"trays"`
+	// Message says how many trays passed and names each dissenting tray.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// RackTray is one tray's part in a RackVerdict.
+type RackTray struct {
+	// Node is the node the tray is.
+	Node string `json:"node"`
+	// Tray is the node's burnin.glimmer.ai/tray label, if it has one.
+	// +optional
+	Tray string `json:"tray,omitempty"`
+	// Phase is the tray's own result phase; empty while it has none.
+	// +optional
+	Phase RunPhase `json:"phase,omitempty"`
+}

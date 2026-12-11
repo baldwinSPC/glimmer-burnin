@@ -922,6 +922,7 @@ spec:
                 - Node
                 - Pair
                 - Group
+                - Rack
                 type: string
               soak:
                 description: |-
@@ -2002,6 +2003,7 @@ spec:
                 - Node
                 - Pair
                 - Group
+                - Rack
                 type: string
               soak:
                 description: |-

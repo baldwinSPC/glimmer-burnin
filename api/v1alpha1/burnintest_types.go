@@ -47,11 +47,11 @@ const (
 // is only meaningful across at least two nodes, so the operator schedules and
 // correlates multi-node tests, not just per-node ones.
 //
-// Node, Pair and Group all execute. A scope this operator version does not
+// Node, Pair, Group and Rack all execute. A scope this operator version does not
 // recognise is recorded as a terminal Error rather than skipped: a required
 // acceptance test the operator cannot run must never let hardware pass by
 // omission.
-// +kubebuilder:validation:Enum=Node;Pair;Group
+// +kubebuilder:validation:Enum=Node;Pair;Group;Rack
 type TestScope string
 
 const (
@@ -99,6 +99,19 @@ const (
 	// there is no placement decision left for a gang scheduler to make; see the
 	// package comment in internal/controller/group.go for the full reasoning.
 	ScopeGroup TestScope = "Group"
+
+	// ScopeRack runs once per TRAY — each target node is one tray — and adds
+	// one verdict per rack the targets sit in (status.rackVerdicts), over the
+	// targeted trays of that rack, with the dissenting trays named. Use
+	// spec.target.rack to target every tray of a rack.
+	//
+	// A tray is a node, and each tray's execution is exactly a Node-scope
+	// execution with its own TestResult; nothing about the runner changes. The
+	// rack verdict is Passed only when every tray passed. Every target must
+	// carry the rack topology label (see RackPolicy.TopologyKey), checked at
+	// run start: a tray that cannot be placed in a rack cannot be counted in a
+	// rack's verdict, and leaving it out would let the rack pass without it.
+	ScopeRack TestScope = "Rack"
 )
 
 // BurnInTestSpec defines one acceptance test.
