@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
 )
 
 // defaultDeadlineOverheadSeconds is the per-attempt allowance the default
@@ -86,10 +84,12 @@ func pinEffectiveDeadline(run *burninv1alpha1.BurnInRun, p *plan) {
 // status write then persists; the Event is best effort and never blocks the
 // terminal write, because the verdict matters more than the notice.
 //
-// The Event is created directly rather than through a recorder: it needs no
-// manager wiring, and it carries a fixed name so a repeated pass cannot emit it
-// twice.
+// The Event is created directly (warnEvent) rather than through a recorder: it
+// needs no manager wiring, and it carries a fixed name so a repeated pass cannot
+// emit it twice.
 func (r *BurnInRunReconciler) markStuck(ctx context.Context, run *burninv1alpha1.BurnInRun, message string) {
+	metrics.ClearRunStalled(run.Namespace, run.Name)
+	meta.RemoveStatusCondition(&run.Status.Conditions, burninv1alpha1.ConditionRunStalled)
 	meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
 		Type:               burninv1alpha1.ConditionRunStuck,
 		Status:             metav1.ConditionTrue,
@@ -98,31 +98,5 @@ func (r *BurnInRunReconciler) markStuck(ctx context.Context, run *burninv1alpha1
 		LastTransitionTime: metav1.NewTime(r.now()),
 		Message:            clampConditionMessage(message),
 	})
-	now := metav1.NewTime(r.now())
-	ev := &corev1.Event{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      fmt.Sprintf("%s.stuck", run.Name),
-			Namespace: run.Namespace,
-		},
-		InvolvedObject: corev1.ObjectReference{
-			APIVersion: burninv1alpha1.GroupVersion.String(),
-			Kind:       "BurnInRun",
-			Name:       run.Name,
-			Namespace:  run.Namespace,
-			UID:        run.UID,
-		},
-		Type:                corev1.EventTypeWarning,
-		Reason:              burninv1alpha1.ReasonDeadlineExceeded,
-		Message:             clampConditionMessage(message),
-		Source:              corev1.EventSource{Component: "burninrun-controller"},
-		FirstTimestamp:      now,
-		LastTimestamp:       now,
-		Count:               1,
-		ReportingController: "burnin.glimmer.ai/burninrun-controller",
-		ReportingInstance:   "burninrun-controller",
-		Action:              "Expire",
-	}
-	if err := r.Create(ctx, ev); err != nil && !apierrors.IsAlreadyExists(err) {
-		log.FromContext(ctx).Error(err, "could not record the Stuck event", "run", run.Name)
-	}
+	r.warnEvent(ctx, run, fmt.Sprintf("%s.stuck", run.Name), burninv1alpha1.ReasonDeadlineExceeded, "Expire", message)
 }

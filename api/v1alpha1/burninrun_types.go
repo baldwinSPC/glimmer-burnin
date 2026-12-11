@@ -83,6 +83,15 @@ const (
 	ConditionRunStuck = "Stuck"
 	// ReasonDeadlineExceeded: the run outlived status.effectiveDeadlineSeconds.
 	ReasonDeadlineExceeded = "DeadlineExceeded"
+
+	// ConditionRunProgressing is True while the run is making progress, with
+	// status.lastProgressTime saying when it last did.
+	ConditionRunProgressing = "Progressing"
+	ReasonProgressing       = "Progressing"
+	// ConditionRunStalled is True while no progress has landed for the stall
+	// window. It does not end the run, and it clears when progress resumes.
+	ConditionRunStalled = "Stalled"
+	ReasonNoProgress    = "NoProgress"
 )
 
 // CancelPolicy decides what happens to work already in flight when a run is
@@ -247,6 +256,21 @@ type BurnInRunSpec struct {
 	// +kubebuilder:default=600
 	// +kubebuilder:validation:Minimum=0
 	DeadlineOverheadSeconds *int32 `json:"deadlineOverheadSeconds,omitempty"`
+
+	// StallSeconds is how long a run may go without PROGRESS before it is
+	// reported as stalled: no attempt recorded, no result changing phase and no
+	// pod changing phase. Past it the run gets a Stalled condition, a Warning
+	// Event and the burnin_run_stalled gauge. It never ends the run; only the
+	// deadline does, as Error.
+	//
+	// UNSET (nil) derives the window from the plan: the longest single
+	// attempt's budget (duration, or one segment for a segmented soak, plus the
+	// pod grace and deadlineOverheadSeconds), because within that window a
+	// healthy pod must have finished and so changed phase. 0 turns stall
+	// reporting off. A suspended run is never stalled.
+	//
+	// +kubebuilder:validation:Minimum=0
+	StallSeconds *int32 `json:"stallSeconds,omitempty"`
 
 	// Suspend pauses the run: no new test pods are launched. Executions
 	// already in flight are left alone to finish and record their results —
@@ -804,10 +828,17 @@ type BurnInRunStatus struct {
 	// started. Written once at start and never recomputed, so a spec edit or a
 	// plan change cannot move the bound under a run already executing. Unset on a
 	// run that began under an older operator, which has no default deadline.
-	EffectiveDeadlineSeconds *int32       `json:"effectiveDeadlineSeconds,omitempty"`
-	Results                  []TestResult `json:"results,omitempty"`
-	Passed                   int32        `json:"passed,omitempty"`
-	Failed                   int32        `json:"failed,omitempty"`
+	EffectiveDeadlineSeconds *int32 `json:"effectiveDeadlineSeconds,omitempty"`
+	// LastProgressTime is when the run last made progress: an attempt recorded,
+	// a result changing phase, or a pod changing phase. The Progressing and
+	// Stalled conditions are read against it.
+	LastProgressTime *metav1.Time `json:"lastProgressTime,omitempty"`
+	// ProgressMarker is a digest of what LastProgressTime was last taken
+	// against. Internal bookkeeping, not an API for consumers.
+	ProgressMarker string       `json:"progressMarker,omitempty"`
+	Results        []TestResult `json:"results,omitempty"`
+	Passed         int32        `json:"passed,omitempty"`
+	Failed         int32        `json:"failed,omitempty"`
 	// Errored counts tests that produced no verdict because the machinery
 	// malfunctioned. It is counted separately from Failed and must never be
 	// folded into it: a summary that shows "0 failed" while eight tests never

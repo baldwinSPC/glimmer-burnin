@@ -264,6 +264,22 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              stallSeconds:
+                description: |-
+                  StallSeconds is how long a run may go without PROGRESS before it is
+                  reported as stalled: no attempt recorded, no result changing phase and no
+                  pod changing phase. Past it the run gets a Stalled condition, a Warning
+                  Event and the burnin_run_stalled gauge. It never ends the run; only the
+                  deadline does, as Error.
+
+                  UNSET (nil) derives the window from the plan: the longest single
+                  attempt's budget (duration, or one segment for a segmented soak, plus the
+                  pod grace and deadlineOverheadSeconds), because within that window a
+                  healthy pod must have finished and so changed phase. 0 turns stall
+                  reporting off. A suspended run is never stalled.
+                format: int32
+                minimum: 0
+                type: integer
               suspend:
                 default: false
                 description: |-
@@ -456,6 +472,13 @@ spec:
               finishedAt:
                 format: date-time
                 type: string
+              lastProgressTime:
+                description: |-
+                  LastProgressTime is when the run last made progress: an attempt recorded,
+                  a result changing phase, or a pod changing phase. The Progressing and
+                  Stalled conditions are read against it.
+                format: date-time
+                type: string
               observedGeneration:
                 format: int64
                 type: integer
@@ -502,6 +525,11 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              progressMarker:
+                description: |-
+                  ProgressMarker is a digest of what LastProgressTime was last taken
+                  against. Internal bookkeeping, not an API for consumers.
+                type: string
               results:
                 items:
                   description: |-

@@ -214,6 +214,9 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var run burninv1alpha1.BurnInRun
 	if err := r.Get(ctx, req.NamespacedName, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			metrics.ClearRunStalled(req.Namespace, req.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -226,6 +229,7 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	if isTerminal(run.Status.Phase) {
+		metrics.ClearRunStalled(run.Namespace, run.Name)
 		return r.reconcileTerminal(ctx, &run)
 	}
 
@@ -563,6 +567,9 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// Progress and stall bookkeeping rides the status write this pass makes
+	// anyway; a change in it makes the pass dirty so it is written.
+	pass.dirty = r.observeProgress(ctx, run, p) || pass.dirty
 
 	switch {
 	case pass.running || pass.pending:
