@@ -334,6 +334,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"performanceCoreCount":         {UnitNone, ThresholdUseAcceptance},
 		"memoryTotalGB":                {UnitGigabytes, ThresholdUseAcceptance},
 		"hcaCount":                     {UnitNone, ThresholdUseAcceptance},
+		"driverBoundDeviceCount":       {UnitNone, ThresholdUseEvidence},
 		"nvmeCount":                    {UnitNone, ThresholdUseAcceptance},
 		"nvmeTotalCapacityGB":          {UnitGigabytes, ThresholdUseAcceptance},
 		"nvmeModels":                   {UnitNone, ThresholdUseEvidence},

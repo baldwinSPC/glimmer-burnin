@@ -232,3 +232,49 @@ func TestHCAsAreFoundByClassAndVendorNotDriver(t *testing.T) {
 		t.Errorf("an empty sysfs yielded %d HCAs", n)
 	}
 }
+
+// A catalogued part is counted by its vendor and device ID whatever class it
+// presents as and whether or not a driver or render node exists — the case a
+// class-only rule reports as unmeasurable.
+func TestACataloguedIDCountsWithoutADriverOrRenderNode(t *testing.T) {
+	root := t.TempDir()
+	// RTX PRO 6000 class parts present as VGA; with nvidia-drm absent there is no render node.
+	writeDev(t, root, "0000:61:00.0", map[string]string{"class": "0x030000", "vendor": "0x10de", "device": "0x2bb1"}, []string{"card0"}, "")
+	// A class the rules do not know at all, but an ID that is catalogued.
+	writeDev(t, root, "0000:62:00.0", map[string]string{"class": "0x068000", "vendor": "0x1002", "device": "0x74a1"}, nil, "")
+	// Same vendor, uncatalogued device, VGA, no render node: still unmeasurable.
+	writeDev(t, root, "0000:63:00.0", map[string]string{"class": "0x030000", "vendor": "0x10de", "device": "0xffff"}, []string{"card1"}, "")
+
+	res := scan(root)
+	if len(res.Devices) != 2 || res.Devices[0].PCIAddress != "0000:61:00.0" || res.Devices[1].PCIAddress != "0000:62:00.0" {
+		t.Errorf("Devices = %+v, want the two catalogued parts", res.Devices)
+	}
+	if len(res.Ambiguous) != 1 || res.Ambiguous[0].PCIAddress != "0000:63:00.0" {
+		t.Errorf("Ambiguous = %+v, want only the uncatalogued VGA part", res.Ambiguous)
+	}
+}
+
+// The driver's own device list is read independently of the class rules.
+func TestDriverBoundDevicesAreReadFromTheDriversOwnList(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{
+		"bus/pci/drivers/nvidia/0000:01:00.0", "bus/pci/drivers/nvidia/0000:02:00.0",
+		"bus/pci/drivers/nvidia/bind", "bus/pci/drivers/amdgpu/0000:03:00.0", "bus/pci/drivers/e1000e/0000:04:00.0",
+	} {
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bound := driverBoundAddresses(root)
+	if len(bound) != 3 {
+		t.Fatalf("bound = %v, want the 3 nvidia/amdgpu bindings only", bound)
+	}
+	extra := uncountedDriverDevices(bound, []device{{PCIAddress: "0000:01:00.0"}, {PCIAddress: "0000:03:00.0"}})
+	if len(extra) != 1 || extra[0] != "0000:02:00.0" {
+		t.Errorf("uncounted = %v, want [0000:02:00.0]", extra)
+	}
+}

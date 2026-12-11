@@ -1560,6 +1560,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"driverBoundDeviceCount": {
+		Name: "driverBoundDeviceCount", Unit: UnitNone,
+		Description:  "number of PCI devices bound to the vendor accelerator drivers (nvidia, amdgpu), from the driver's own device list. Evidence: NVSwitches also bind the NVIDIA driver, so it can legitimately exceed acceleratorCount",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"nvmeCount": {
 		Name: "nvmeCount", Unit: UnitNone,
 		Description:  "number of NVMe controllers in the host's sysfs",
