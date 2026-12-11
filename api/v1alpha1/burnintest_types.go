@@ -192,6 +192,11 @@ type BurnInTestSpec struct {
 	// handed to an image that did not ask for one.
 	// +optional
 	Redfish *RedfishSpec `json:"redfish,omitempty"`
+
+	// Cycle says how a node-cycle test cycles the node. Required for that kind
+	// and refused on every other. See CycleSpec.
+	// +optional
+	Cycle *CycleSpec `json:"cycle,omitempty"`
 }
 
 // BMCCredentialLabel is the opt-in a Secret must carry before the operator

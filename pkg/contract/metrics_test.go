@@ -378,6 +378,15 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"redfishFirmwareComponents":        {UnitNone, ThresholdUseEvidence},
 		"redfishFirmwareInventoryUnstable": {UnitNone, ThresholdUseEvidence},
 		"redfishOemVendors":                {UnitNone, ThresholdUseEvidence},
+		// node-cycle (#764).
+		"cyclesCompleted":    {UnitNone, ThresholdUseAcceptance},
+		"cycleFailures":      {UnitNone, ThresholdUseAcceptance},
+		"cycleReadyMaxS":     {UnitSeconds, ThresholdUseAcceptance},
+		"linkFlapsCompleted": {UnitNone, ThresholdUseAcceptance},
+		"linkFlapFailures":   {UnitNone, ThresholdUseAcceptance},
+		"linkRetrainMaxS":    {UnitSeconds, ThresholdUseAcceptance},
+		"linkRetrainMeanS":   {UnitSeconds, ThresholdUseAcceptance},
+		"linkErrorsDelta":    {UnitNone, ThresholdUseAcceptance},
 	}
 
 	for name, w := range want {

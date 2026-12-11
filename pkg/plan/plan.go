@@ -355,7 +355,9 @@ func RefuseMisplacedRedfish(tests []Test) error {
 		switch {
 		case t.Spec.Kind == api.KindRedfishOOB && rf == nil:
 			bad = append(bad, fmt.Sprintf("test %q is kind %s with no spec.redfish", t.Name, api.KindRedfishOOB))
-		case t.Spec.Kind != api.KindRedfishOOB && rf != nil:
+		case isPowerCycle(t.Spec) && rf == nil:
+			bad = append(bad, fmt.Sprintf("test %q is a %s PowerCycle with no spec.redfish naming the BMC to reset", t.Name, api.KindNodeCycle))
+		case t.Spec.Kind != api.KindRedfishOOB && !isPowerCycle(t.Spec) && rf != nil:
 			bad = append(bad, fmt.Sprintf("test %q sets spec.redfish on kind %q; only %s reads it", t.Name, t.Spec.Kind, api.KindRedfishOOB))
 		case rf == nil:
 		case t.Spec.Scope != "" && t.Spec.Scope != api.ScopeNode:
@@ -382,4 +384,95 @@ func redfishEndpointShape(ep string) bool {
 	}
 	rest = strings.TrimSuffix(rest, "/")
 	return rest != "" && !strings.ContainsAny(rest, "/?#@ \t\r\n")
+}
+
+func isPowerCycle(spec api.BurnInTestSpec) bool {
+	return spec.Kind == api.KindNodeCycle && spec.Cycle != nil && spec.Cycle.Method == api.CycleMethodPowerCycle
+}
+
+// RefuseMisplacedCycle rejects a profile whose spec.cycle and kind disagree,
+// or whose cycle cannot be carried out as written (#764). Shared by both
+// dispatchers; `burnin run` then refuses node-cycle itself, because a loop that
+// reboots the machine it is running on cannot be driven from that machine.
+//
+// The bounds are repeated from the CRD because a pinned plan, the fake client
+// and the CLI never pass through an apiserver: a node-cycle test must not be
+// one hand-built object away from rebooting a node a thousand times.
+func RefuseMisplacedCycle(tests []Test) error {
+	var bad []string
+	for _, t := range tests {
+		c := t.Spec.Cycle
+		switch {
+		case t.Spec.Kind == api.KindNodeCycle && c == nil:
+			bad = append(bad, fmt.Sprintf("test %q is kind %s with no spec.cycle", t.Name, api.KindNodeCycle))
+			continue
+		case t.Spec.Kind != api.KindNodeCycle && c != nil:
+			bad = append(bad, fmt.Sprintf("test %q sets spec.cycle on kind %q; only %s reads it", t.Name, t.Spec.Kind, api.KindNodeCycle))
+			continue
+		case c == nil:
+			continue
+		}
+		if t.Spec.Scope != "" && t.Spec.Scope != api.ScopeNode {
+			bad = append(bad, fmt.Sprintf("test %q is kind %s at scope %s; a node is cycled on its own, so it is Node scope only", t.Name, api.KindNodeCycle, t.Spec.Scope))
+		}
+		if c.Cycles < 1 || c.Cycles > api.MaxCycles {
+			bad = append(bad, fmt.Sprintf("test %q: spec.cycle.cycles is %d; it must be 1..%d", t.Name, c.Cycles, api.MaxCycles))
+		}
+		if t.Spec.Soak != nil {
+			bad = append(bad, fmt.Sprintf("test %q: a %s test cannot be a segmented soak", t.Name, api.KindNodeCycle))
+		}
+		if t.Spec.Redfish != nil && t.Spec.Redfish.ConcurrentWith != "" {
+			bad = append(bad, fmt.Sprintf("test %q: spec.redfish.concurrentWith does not apply to %s; a node being power-cycled is not running anything to watch", t.Name, api.KindNodeCycle))
+		}
+		if t.Spec.RepeatCount != nil && *t.Spec.RepeatCount > 1 {
+			bad = append(bad, fmt.Sprintf("test %q: repeatCount multiplies cycles past the spec.cycle.cycles bound; raise cycles instead", t.Name))
+		}
+		switch c.Method {
+		case api.CycleMethodPowerCycle, api.CycleMethodReboot:
+			if c.ProbeTest == "" {
+				bad = append(bad, fmt.Sprintf("test %q: a %s needs spec.cycle.probeTest — a cycle that is not followed by an inventory comparison finds nothing", t.Name, c.Method))
+			}
+			if c.Interface != "" {
+				bad = append(bad, fmt.Sprintf("test %q: spec.cycle.interface is for LinkFlap only", t.Name))
+			}
+			if c.Method == api.CycleMethodReboot && c.ResetType != "" {
+				bad = append(bad, fmt.Sprintf("test %q: spec.cycle.resetType is for PowerCycle only", t.Name))
+			}
+		case api.CycleMethodLinkFlap:
+			if !interfaceNameShape(c.Interface) {
+				bad = append(bad, fmt.Sprintf("test %q: LinkFlap needs spec.cycle.interface naming one interface (got %q)", t.Name, c.Interface))
+			}
+			if c.ProbeTest != "" || c.ResetType != "" {
+				bad = append(bad, fmt.Sprintf("test %q: probeTest and resetType do not apply to LinkFlap, which does not reboot the node", t.Name))
+			}
+		default:
+			bad = append(bad, fmt.Sprintf("test %q: spec.cycle.method %q is not PowerCycle, Reboot or LinkFlap", t.Name, c.Method))
+		}
+		switch c.ResetType {
+		case "", "PowerCycle", "FullPowerCycle", "ForceRestart":
+		default:
+			bad = append(bad, fmt.Sprintf("test %q: spec.cycle.resetType %q is not PowerCycle, FullPowerCycle or ForceRestart", t.Name, c.ResetType))
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d test(s) misuse spec.cycle, so the run is refused before any node is touched: %s",
+		len(bad), strings.Join(bad, "; "))
+}
+
+// interfaceNameShape is the CRD's pattern for spec.cycle.interface: a Linux
+// interface name (IFNAMSIZ-1 bytes), and never "lo".
+func interfaceNameShape(name string) bool {
+	if name == "" || len(name) > 15 || name == "lo" || name == "." || name == ".." {
+		return false
+	}
+	for _, r := range name {
+		ok := r == '_' || r == '.' || r == ':' || r == '-' ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

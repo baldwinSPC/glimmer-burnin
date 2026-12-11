@@ -50,6 +50,7 @@ const (
 	KindDiskIO           = contract.KindDiskIO
 	KindCPUBench         = contract.KindCPUBench
 	KindRedfishOOB       = contract.KindRedfishOOB
+	KindNodeCycle        = contract.KindNodeCycle
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
 )

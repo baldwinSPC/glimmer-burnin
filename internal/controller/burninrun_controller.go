@@ -124,6 +124,12 @@ type BurnInRunReconciler struct {
 	// are dropped when the object goes away and NOT when it merely finishes —
 	// a finished run's verdict is exactly what a dashboard is there to show.
 	ForgetMetrics func(namespace, name string)
+
+	// AllowedCycleMethods are the node-cycle methods (#764) this operator may
+	// carry out, from --allow-node-cycling. Nil allows none: rebooting,
+	// power-cycling or flapping a link on a fleet is enabled by whoever runs
+	// the operator, never by a profile alone. See cycle.go.
+	AllowedCycleMethods map[burninv1alpha1.CycleMethod]bool
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -263,6 +269,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		// Before admission and before the plan: a BMC credential Secret that
 		// has not opted in is refused while the run still holds nothing.
 		resolveErr = r.refuseUnlabelledBMCCredentials(ctx, run.Namespace, tests)
+	}
+	if resolveErr == nil {
+		// And a profile that cycles nodes by a method this operator was not
+		// started to allow (cycle.go).
+		resolveErr = r.refuseUnauthorisedCycles(tests)
 	}
 	if resolveErr != nil {
 		if !isConfigError(resolveErr) {
@@ -781,6 +792,14 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			apply(state, effect)
 		default:
 			for _, node := range p.Targets {
+				if isNodeCycle(&t.Spec) { // a loop across reboots: cycle.go
+					state, effect, err := r.advanceCycle(ctx, run, p, i, t, node, launch, busy, capNodes)
+					if err != nil {
+						return out, err
+					}
+					apply(state, effect)
+					continue
+				}
 				state, effect, err := r.advance(ctx, run, p, i, t, node, launch, busy, capNodes)
 				if err != nil {
 					return out, err

@@ -208,7 +208,18 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// comes from a Secret carrying the bmc-credential opt-in, and bare metal
 	// has no Secret to read or label to check. Refusing says so; running it
 	// would exit 3 on every host for want of credentials.
+	if err := plan.RefuseMisplacedCycle(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	for _, t := range p.Tests {
+		// node-cycle reboots or power-cycles the host it would be running on,
+		// and only the operator can drive a loop across that (#764).
+		if t.Spec.Kind == api.KindNodeCycle {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q is kind %s, which `burnin run` does not support: a loop that reboots or power-cycles "+
+					"the machine cannot be driven from that machine — run it through the operator",
+				t.Name, api.KindNodeCycle)
+		}
 		if t.Spec.Kind == api.KindRedfishOOB {
 			return localrun.Plan{}, nil, fmt.Errorf(
 				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+

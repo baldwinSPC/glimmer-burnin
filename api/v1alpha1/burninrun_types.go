@@ -583,6 +583,12 @@ type TestResult struct {
 	// +kubebuilder:validation:Minimum=0
 	TruncatedAttempts int32 `json:"truncatedAttempts,omitempty"`
 
+	// Cycle is a node-cycle test's progress through its loop. The loop spans
+	// reboots of the node and so many reconciles; this is where it survives
+	// them. Nil for every other kind.
+	// +optional
+	Cycle *CycleProgress `json:"cycle,omitempty"`
+
 	// Attempts is the per-execution history, in order.
 	Attempts []TestAttempt `json:"attempts,omitempty"`
 }
