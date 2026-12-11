@@ -26,11 +26,13 @@ func TestEmittedNamesObeyTheContract(t *testing.T) {
 		"bandwidthStdDevGbps=0.71",
 		"p1BandwidthGbps=96.80",
 		"linkErrorEvents=0",
+		"fabricRailsRead=2",
+		"serverLinkErrorEvents=0",
 	}, "\n")
 
 	res := runner.Parse("fabric-soak", out, 0)
-	if len(res.Metrics) != 8 {
-		t.Fatalf("parsed %d metrics from 8 lines: %v", len(res.Metrics), res.Metrics)
+	if len(res.Metrics) != 10 {
+		t.Fatalf("parsed %d metrics from 10 lines: %v", len(res.Metrics), res.Metrics)
 	}
 	for name := range res.Metrics {
 		if _, known := contract.Lookup(name); !known {

@@ -105,3 +105,69 @@ func (c portCounters) total() int64 {
 	}
 	return n
 }
+
+// railKey names one port for the per-rail maps: "<device>/<port>".
+func railKey(p rdmaPort) string { return p.Device + "/" + strconv.Itoa(p.Port) }
+
+// railCounters is every rail's readings, keyed by railKey.
+type railCounters map[string]portCounters
+
+// readRailCounters reads the counters of EVERY ACTIVE port on this node, not
+// only the one the soak's traffic uses.
+//
+// A rail that is not carrying the soak can still flap, and a node with a
+// bouncing second rail is not a node to accept just because the rail under test
+// stayed quiet. A port that is not ACTIVE at the baseline is skipped: its
+// counters describe a link that was not up, and one that comes up mid-soak has
+// no starting point to difference against.
+func readRailCounters(sysfsRoot string, ports []rdmaPort) railCounters {
+	out := railCounters{}
+	for _, p := range ports {
+		if p.State != "" && !strings.Contains(strings.ToUpper(p.State), "ACTIVE") {
+			continue
+		}
+		c := readPortCounters(sysfsRoot, p.Device, strconv.Itoa(p.Port))
+		if len(c) == 0 {
+			continue
+		}
+		out[railKey(p)] = c
+	}
+	return out
+}
+
+// railDelta differences every rail that was readable at the baseline.
+//
+// clean is false when ANY rail's counter went backwards or a rail that had
+// counters at the baseline has none now (the port vanished): either way there
+// is no honest delta for that rail over the window. read is false when no rail
+// yielded a single counter, which is "nothing was looked at" and never a zero.
+func railDelta(before, after railCounters) (perRail railCounters, clean, read bool) {
+	perRail = railCounters{}
+	clean = true
+	for rail, b := range before {
+		if len(b) == 0 {
+			continue
+		}
+		read = true
+		a := after[rail]
+		if len(a) == 0 {
+			clean = false
+			continue
+		}
+		d, ok := delta(b, a)
+		if !ok {
+			clean = false
+		}
+		perRail[rail] = d
+	}
+	return perRail, clean, read
+}
+
+// total sums every rail's delta.
+func (r railCounters) total() int64 {
+	var n int64
+	for _, c := range r {
+		n += c.total()
+	}
+	return n
+}
