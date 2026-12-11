@@ -359,6 +359,109 @@ func truncateAttempts(res *burninv1alpha1.TestResult) {
 	res.TruncatedAttempts += int32(drop)
 }
 
+// ─── Interrupted segments ─────────────────────────────────────────────────────
+//
+// A segment can end without measuring its whole window and still have told us
+// something about the part. Everything here is about keeping that evidence
+// from being retried away, while never letting it make a soak look longer or
+// cleaner than it was.
+
+// segmentElapsedFloor is the share of its window a segment must have run to
+// count as completed. The slack absorbs start-up and a runner rounding its own
+// clock; anything shorter was cut off, whatever its exit code said.
+const segmentElapsedFloor = 0.95
+
+// shortSegment reports whether a segment that exited 0 ran for less than
+// segmentElapsedFloor of its window, and if so, says so in words.
+//
+// Such a segment is an INTERRUPTED one and goes the Error way: it does not
+// advance SegmentsCompleted and it contributes nothing to the aggregate,
+// because counting it would shorten the soak by every early exit, which is
+// the failure segmentation exists to prevent. Without this a runner that exits
+// 0 after a few seconds (a crash path that forgot its exit code, a kind that
+// ignores BURNIN_DURATION_SECONDS) counted a full segment each time.
+//
+// It reads the runner's own elapsedS. A value that is present but not a finite
+// number is short: nothing can say the window was run. An ABSENT value is not
+// judged here, because a custom runner is not obliged to report one; the
+// verdict's own thresholds are where that absence is gated.
+func shortSegment(spec *burninv1alpha1.BurnInTestSpec, metrics map[string]string) (bool, string) {
+	seg := segmentSeconds(spec)
+	if seg <= 0 {
+		return false, ""
+	}
+	raw, reported := metrics[elapsedMetric]
+	if !reported {
+		return false, ""
+	}
+	floor := segmentElapsedFloor * float64(seg)
+	got, ok := finiteValue(raw)
+	if !ok {
+		return true, fmt.Sprintf("segment exited 0 but reported %s=%q, which is not a duration — "+
+			"counted as interrupted, not completed", elapsedMetric, raw)
+	}
+	if got >= floor {
+		return false, ""
+	}
+	return true, fmt.Sprintf("segment exited 0 after %gs of its %ds window (below the %.0fs floor) — "+
+		"counted as interrupted, not completed", got, seg, floor)
+}
+
+// elapsedMetric is the canonical name a runner's own run length is reported as.
+const elapsedMetric = "elapsedS"
+
+// foldInterrupted adds an interrupted segment's windowed counts to
+// InterruptedFaults. Every other metric it reported is dropped: it describes a
+// partial window and nothing may be averaged or floored from it.
+func foldInterrupted(res *burninv1alpha1.TestResult, metrics map[string]string) {
+	counts := make(map[string]string)
+	for name, raw := range metrics {
+		if verdict.IsWindowedCount(name) {
+			counts[name] = raw
+		}
+	}
+	if len(counts) == 0 {
+		return
+	}
+	res.InterruptedFaults = foldMetrics(res.InterruptedFaults, counts)
+}
+
+// interruptedBreaches returns the gates that the soak's faults so far break
+// beyond retraction, counting the faults of interrupted segments as well as
+// the clean ones. verdict.InterruptedFaults reads only windowed counts under a
+// ceiling, which is what makes adding the interrupted counts safe: they can
+// make a part fail, never pass.
+func interruptedBreaches(t plannedTest, res *burninv1alpha1.TestResult) []verdict.Violation {
+	if len(res.InterruptedFaults) == 0 {
+		return nil
+	}
+	return verdict.InterruptedFaults(foldMetrics(res.AggregatedMetrics, res.InterruptedFaults), t.Spec.Thresholds)
+}
+
+// soakMeasured reports whether a segmented soak has measured this hardware at
+// all yet: a completed segment, or an interrupted one that reported anything.
+// A Skip after that is not "this test does not apply" — the devices were there
+// and were measured — so completeAttempt fails the soak instead.
+func soakMeasured(res *burninv1alpha1.TestResult) bool {
+	if res.SegmentsCompleted > 0 || len(res.AggregatedMetrics) > 0 || len(res.InterruptedFaults) > 0 {
+		return true
+	}
+	// The attempt being settled is the last one and is excluded: it is the
+	// Skip. Non-passing attempts are never truncated, so an errored segment
+	// that reported metrics is still here to be seen.
+	for i := 0; i < len(res.Attempts)-1; i++ {
+		if len(res.Attempts[i].Metrics) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// devicesLostMessage explains a Skip that arrived after the soak had measured.
+const devicesLostMessage = "DevicesLostDuringSoak: segment %d of %d reported that this test does not apply " +
+	"(%s), after %d segment(s) had already measured this hardware. The devices were there and were " +
+	"measured; a device that disappears mid-soak is a hardware failure, not a test out of scope"
+
 // ─── Plan-time refusals ───────────────────────────────────────────────────────
 
 // validateSoak refuses a segmented test that could not mean what it says.

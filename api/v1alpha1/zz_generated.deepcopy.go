@@ -1213,6 +1213,13 @@ func (in *TestResult) DeepCopyInto(out *TestResult) {
 			(*out)[key] = val
 		}
 	}
+	if in.InterruptedFaults != nil {
+		in, out := &in.InterruptedFaults, &out.InterruptedFaults
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.Attempts != nil {
 		in, out := &in.Attempts, &out.Attempts
 		*out = make([]TestAttempt, len(*in))

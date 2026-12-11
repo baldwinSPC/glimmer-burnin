@@ -575,7 +575,12 @@ disagree about the same hardware. One brain, two dispatchers.
   shorten the soak by every interruption it suffered, which is the failure this
   feature exists to prevent, reintroduced as bookkeeping. A segment exiting 1
   settles the test `Failed` immediately, because a fault observed at hour six is a
-  fault and continuing to burn is hoping. A metric no segment reported stays
+  fault and continuing to burn is hoping. The interruption must not hide a fault
+  either: an errored segment's windowed fault counts go to `InterruptedFaults`
+  (never the aggregate) and count only under a ceiling (`verdict.InterruptedFaults`),
+  a segment exiting 0 below 95% of its window is interrupted rather than
+  completed, and a Skip after the soak has measured is `Failed`
+  (`DevicesLostDuringSoak`). A metric no segment reported stays
   ABSENT from the aggregate and fails closed at the end. `AbortEarly` may fire only
   where the aggregation is monotone IN THE GATED DIRECTION (`Sum` under `LTE`, or
   under `EQ` once the sum has passed the value; `Min` under a `GTE` floor; `Max`

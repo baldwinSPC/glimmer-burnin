@@ -132,7 +132,11 @@ is last-occurrence-wins, so a truncated log still parses into a complete snapsho
 of the burn so far.
 
 **Fail (exit 1)**, in order: `miscompares > 0`, then `nonfiniteCount > 0`, then
-`eccErrors > 0` — the last only when a real ECC delta could be computed.
+`eccErrors > 0` — the last only when a real ECC delta could be computed. The
+first wrong or non-finite element, and a device that stops responding after it
+has completed an iteration, end the burn at once with exit 1 and a `fault:` line,
+rather than waiting for the window to close (the soak engine is shared; see
+thermal-soak's README).
 
 **Skip (exit 2)**: no accelerator visible; MIG enabled.
 
