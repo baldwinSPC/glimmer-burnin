@@ -170,10 +170,13 @@ type rackGate struct {
 // newRackGate reads the racks this run's targets sit in. Nil when no rack limit
 // is in force, which the caller treats as "no rack gate".
 //
-// THE NODE READS ARE UNCACHED. This is a read whose answer decides whether to
-// put hardware past what it was budgeted for, which is the rule on APIReader:
-// a cache that has not yet seen another run's cordon reports a rack with room
-// that has none, and the run adds a node's worth of heat to a full circuit.
+// THE RACK LISTS ARE UNCACHED. Their answer decides whether to put hardware
+// past what it was budgeted for, which is the rule on APIReader: a cache that
+// has not yet seen another run's cordon reports a rack with room that has none,
+// and the run adds a node's worth of heat to a full circuit. Which rack each
+// TARGET is in comes from the cache — a rack label does not move under a run,
+// and one uncached Get per target per pass would cost a wide run more
+// apiserver traffic than everything else it does.
 func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alpha1.BurnInRun, targets []string) (*rackGate, error) {
 	policy := r.rackPolicyFor(run)
 	if !policy.active() {
@@ -190,7 +193,7 @@ func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alph
 	racks := map[string]bool{}
 	for _, name := range targets {
 		var node corev1.Node
-		if err := r.uncached().Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
+		if err := r.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
 			if client.IgnoreNotFound(err) == nil {
 				// A target that does not exist puts no load anywhere; its
 				// test fails to schedule and says so.
