@@ -63,7 +63,7 @@ func TestReleaseJobPermissionsAreExactlyWhatItUses(t *testing.T) {
 	if !ok {
 		t.Fatal("no release job")
 	}
-	want := map[string]string{"contents": "write", "id-token": "write"}
+	want := map[string]string{"contents": "write", "id-token": "write", "attestations": "write"}
 	if len(rel.Permissions) != len(want) {
 		t.Errorf("release permissions = %v, want exactly %v", rel.Permissions, want)
 	}
@@ -126,4 +126,36 @@ func TestEveryActionIsPinnedBySHA(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestProvenanceIsAttestedFromTheReleaseJob(t *testing.T) {
+	w := load(t)
+	has := func(j job) bool {
+		for _, s := range j.Steps {
+			if regexp.MustCompile(`^actions/attest-build-provenance@`).MatchString(s.Uses) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(w.Jobs["release"]) {
+		t.Error("release job does not attest build provenance")
+	}
+	for name, j := range w.Jobs {
+		if name != "release" && (has(j) || j.Permissions["attestations"] != "") {
+			t.Errorf("job %s attests or holds attestations permission; only release may", name)
+		}
+	}
+}
+
+func TestSyftDownloadIsChecksumVerified(t *testing.T) {
+	for _, s := range load(t).Jobs["release"].Steps {
+		if regexp.MustCompile(`syft`).MatchString(s.Run) {
+			if !regexp.MustCompile(`sha256sum --check`).MatchString(s.Run) {
+				t.Error("syft is downloaded without a sha256 check")
+			}
+			return
+		}
+	}
+	t.Error("no syft install step in the release job")
 }

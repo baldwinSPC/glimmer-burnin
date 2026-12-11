@@ -94,7 +94,7 @@ signs:
     artifacts: archive
     output: true
 
-# One SPDX SBOM per archive, produced by syft (installed by release-cli.yml).
+# One SPDX SBOM per archive, produced by syft (installed and checksum-verified by release-cli.yml).
 # Goreleaser checksums these into checksums.txt, so the signature above covers
 # them too.
 sboms:

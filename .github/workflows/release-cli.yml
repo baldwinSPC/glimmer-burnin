@@ -102,6 +102,8 @@ jobs:
       # Scoped to this job: the test job runs the commit's own code and must
       # not be able to obtain a certificate with this workflow's name on it.
       id-token: write
+      # Store the SLSA build provenance attestation for each archive.
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,11 +122,22 @@ jobs:
           cosign-release: v2.6.6
 
       # goreleaser shells out to syft to write one SPDX SBOM per archive. The
-      # action is pinned by commit; the tool version is stated rather than left
-      # to the action's default so a bump is a reviewed diff.
-      - uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
-        with:
-          syft-version: v1.57.2
+      # tarball is verified against a sha256 taken from the project's published
+      # syft_1.57.2_checksums.txt and pinned here, so a changed or tampered
+      # download fails the job; bumping syft means bumping both values in one
+      # reviewed diff.
+      - name: Install syft
+        env:
+          SYFT_VERSION: "1.57.2"
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/syft.tar.gz \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/syft"
+          tar -xzf /tmp/syft.tar.gz -C "${RUNNER_TEMP}/syft" syft
+          echo "${RUNNER_TEMP}/syft" >> "$GITHUB_PATH"
 
       - name: Release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -137,6 +150,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # SLSA build provenance per archive, verifiable with `gh attestation
+      # verify`. Skipped on a dry run, which builds no archives.
+      - name: Attest build provenance
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
       - name: Summary
         if: always()
         run: |
@@ -147,5 +168,5 @@ jobs:
             echo "- linux and darwin, amd64 and arm64"
             echo "- \`burnin\` and \`kubectl-burnin\` in each archive"
             echo "- checksums and each archive signed with cosign keyless"
-            echo "- SPDX SBOM per archive"
+            echo "- SPDX SBOM and SLSA provenance attestation per archive"
           } >> "$GITHUB_STEP_SUMMARY"
