@@ -65,7 +65,8 @@ checksum:
 # the digests. See docs/verifying-images.md for the same identity model applied
 # to the images.
 signs:
-  - cmd: cosign
+  - id: checksum
+    cmd: cosign
     signature: "${artifact}.sig"
     certificate: "${artifact}.pem"
     args:
@@ -76,6 +77,33 @@ signs:
       - "--yes"
     artifacts: checksum
     output: true
+
+  # And each archive on its own. The checksum signature already covers them
+  # transitively, but a person who downloads one archive should be able to
+  # verify it without fetching the checksum file and comparing by hand.
+  - id: archive
+    cmd: cosign
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
+    args:
+      - sign-blob
+      - "--output-signature=${signature}"
+      - "--output-certificate=${certificate}"
+      - "${artifact}"
+      - "--yes"
+    artifacts: archive
+    output: true
+
+# One SPDX SBOM per archive, produced by syft (installed and checksum-verified by release-cli.yml).
+# Goreleaser checksums these into checksums.txt, so the signature above covers
+# them too.
+sboms:
+  - id: archive
+    artifacts: archive
+    documents:
+      - "${artifact}.spdx.sbom.json"
+    cmd: syft
+    args: ["${artifact}", "--output", "spdx-json=${document}"]
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
@@ -95,17 +123,18 @@ release:
   footer: |
     ## Verifying
 
-    Every release is signed with cosign keyless. To verify:
+    Every archive and `checksums.txt` is signed with cosign keyless, and each
+    archive has an SPDX SBOM (`*.spdx.sbom.json`). To verify an archive:
 
     ```
-    cosign verify-blob checksums.txt \
-      --signature checksums.txt.sig \
-      --certificate checksums.txt.pem \
-      --certificate-identity-regexp 'https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/.*' \
+    cosign verify-blob burnin_<version>_linux_amd64.tar.gz \
+      --signature burnin_<version>_linux_amd64.tar.gz.sig \
+      --certificate burnin_<version>_linux_amd64.tar.gz.pem \
+      --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/release-cli\.yml@refs/tags/v' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com
     ```
 
-    Then check your archive against `checksums.txt`.
+    The same flags verify `checksums.txt`. See docs/verifying-releases.md.
 
     `kubectl-burnin` is the same binary under the name kubectl looks for; put it
     on PATH and `kubectl burnin report` works.

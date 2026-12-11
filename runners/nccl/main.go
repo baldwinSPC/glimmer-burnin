@@ -388,14 +388,14 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
 
 	ch, err := acceptPeer(ln, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
@@ -491,7 +491,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	m, err := ch.recv(cfg.peerWait)
@@ -915,7 +915,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		logf("could not bind the readiness port %d (%v); a tcpSocket probe against it will fail, "+
 			"and a probe against the bootstrap port would consume a rank's slot", cfg.healthPort, lerr)
 	} else {
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		logf("listening on :%d for readiness probes (NOT the bootstrap port %d)",
 			cfg.healthPort, cfg.bootstrapPort)
 		go func() {

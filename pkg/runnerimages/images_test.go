@@ -3,6 +3,7 @@ package runnerimages
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -65,6 +66,19 @@ func TestNoDefaultIsAnUnverifiedTag(t *testing.T) {
 		if strings.Contains(img, "unverified") {
 			t.Errorf("%s: default %q is an unverified-on-hardware tag. Defaults are pinned only to "+
 				"hardware-verified images; publish a verified tag and pin that instead.", kind, img)
+		}
+	}
+}
+
+// TestEveryDefaultIsPinnedByDigest — a tag is a pointer its registry can move,
+// and a default image decides node acceptance. The digest is what makes
+// "these pins are what you get" true. Tag and digest are the same version, so
+// this is not a repin.
+func TestEveryDefaultIsPinnedByDigest(t *testing.T) {
+	digest := regexp.MustCompile(`:v[0-9][^:@]*@sha256:[0-9a-f]{64}$`)
+	for kind, img := range All() {
+		if !digest.MatchString(img) {
+			t.Errorf("%s: %q must be image:tag@sha256:<digest>", kind, img)
 		}
 	}
 }

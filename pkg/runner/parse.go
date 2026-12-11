@@ -365,6 +365,14 @@ var aliases = map[string]map[string]string{
 		"pcie_replay_count":     "pcieReplayErrors",
 		"xid_count":             "xidEvents",
 		"rows_remapped":         "remappedRows",
+		// #628. host-health's ecc_errors is the UNCORRECTED total since the
+		// counter was last reset — the part's history. The soak family prints
+		// the same raw key for a different measurand (corrected + uncorrected,
+		// differenced over its own load window), and that one keeps eccErrors.
+		// Two measurands under one name could not share an Aggregation, so a
+		// segmented soak either summed a lifetime total or kept only the last
+		// window of a delta.
+		"ecc_errors": "eccUncorrectedLifetime",
 	},
 
 	"thermal-soak": {

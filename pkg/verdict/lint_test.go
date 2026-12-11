@@ -481,7 +481,8 @@ func TestValidateThresholdsForKind_AcceptsFirstPartyGatesOnRegisteredMetrics(t *
 		kind      contract.TestKind
 		threshold contract.Threshold
 	}{
-		{contract.KindHostHealth, th("eccErrors", contract.EQ, "0")},
+		{contract.KindHostHealth, th("eccUncorrectedLifetime", contract.EQ, "0")},
+		{contract.KindGPUBurn, th("eccErrors", contract.EQ, "0")},
 		{contract.KindHostHealth, th("xidEvents", contract.EQ, "0")},
 		{contract.KindClockProbe, th("sustainedClockPct", contract.GTE, "70")},
 		{contract.KindNCCL, th("busBandwidthGBs", contract.GTE, "10.8")},
@@ -606,5 +607,24 @@ func TestValidateThresholds_DoesNotFlagECCOrRemappedRowsAsUnmeasurable(t *testin
 					"legitimately writes this gate", metric, ps)
 			}
 		})
+	}
+}
+
+// #628: host-health stopped publishing eccErrors, which now names the soak
+// family's per-window delta. A profile still gating host-health on it would
+// fail every node closed; the author is told the new name while still there.
+func TestValidateThresholdsForKind_NamesTheReplacementForARetiredMetric(t *testing.T) {
+	got := ValidateThresholdsForKind(contract.KindHostHealth, []contract.Threshold{th("eccErrors", contract.EQ, "0")})
+	if len(got) != 1 {
+		t.Fatalf("got %d problems, want exactly one: %v", len(got), got)
+	}
+	if got[0].Severity != SeverityUnsound {
+		t.Errorf("severity = %q, want %q", got[0].Severity, SeverityUnsound)
+	}
+	if !strings.Contains(got[0].Reason, "eccUncorrectedLifetime") {
+		t.Errorf("the finding does not name the replacement: %s", got[0].Reason)
+	}
+	if got := ValidateThresholdsForKind(contract.KindThermalSoak, []contract.Threshold{th("eccErrors", contract.EQ, "0")}); len(got) != 0 {
+		t.Errorf("thermal-soak still reports eccErrors, but its gate was flagged: %v", got)
 	}
 }

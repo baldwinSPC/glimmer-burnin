@@ -106,7 +106,8 @@ func NewCollectiveIdentity(node string, fp map[string]string, collectiveID strin
 func (i *RunIdentity) Checkpoint(c localrun.Checkpoint, kind string, scope api.TestScope, nodes []string) (contract.Envelope, error) {
 	at := c.At.UTC()
 	env := contract.Envelope{
-		Version: contract.Version,
+		Version:            contract.Version,
+		SchemaVersionMajor: contract.SchemaMajor,
 		// The sequence is what makes this stable across a retry — see
 		// localrun.checkpointSequence. A key that moved per attempt would mint
 		// a new identity each time and defeat the receiver's dedupe.
@@ -138,13 +139,14 @@ func (i *RunIdentity) Checkpoint(c localrun.Checkpoint, kind string, scope api.T
 func (i *RunIdentity) Final(rep localrun.Report) (contract.Envelope, error) {
 	uid := i.run.UID
 	env := contract.Envelope{
-		Version:    contract.Version,
-		DeliveryID: contract.NewDeliveryID(uid, contract.ReasonPhaseChanged, string(rep.Phase)),
-		Reason:     contract.ReasonPhaseChanged,
-		SentAt:     time.Now().UTC(),
-		Run:        i.run,
-		Producer:   cliProducer(),
-		Phase:      string(rep.Phase),
+		Version:            contract.Version,
+		SchemaVersionMajor: contract.SchemaMajor,
+		DeliveryID:         contract.NewDeliveryID(uid, contract.ReasonPhaseChanged, string(rep.Phase)),
+		Reason:             contract.ReasonPhaseChanged,
+		SentAt:             time.Now().UTC(),
+		Run:                i.run,
+		Producer:           cliProducer(),
+		Phase:              string(rep.Phase),
 		Summary: contract.Summary{
 			Passed:  rep.Summary.Passed,
 			Failed:  rep.Summary.Failed,

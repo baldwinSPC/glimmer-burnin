@@ -93,3 +93,40 @@ func TestDrivesSustainedLoad_CustomAndUnknownKindsAreNotGuessedAt(t *testing.T) 
 		}
 	}
 }
+
+// Segmenting is an allowlist: a kind may soak only if its runner fills the
+// window it is given. A new built-in kind answers false until someone decides.
+func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
+	want := map[contract.TestKind]bool{
+		contract.KindThermalSoak: true, contract.KindGPUBurn: true,
+		contract.KindPowerSwing: true, contract.KindClockProbe: true,
+		contract.KindFabricSoak: true, contract.KindMemoryStress: true,
+		contract.KindCPUBench: true,
+		// Held load, but the length is a diagnostic level, not the duration.
+		contract.KindDCGMDiag: false, contract.KindXPUDiag: false,
+		contract.KindComputeSmoke: false, contract.KindFingerprintProbe: false,
+		contract.KindHostHealth: false, contract.KindMemoryBW: false,
+		contract.KindGemmSweep: false, contract.KindDiskIO: false,
+		contract.KindNCCL: false, contract.KindIBWriteBW: false,
+		contract.KindGPUDirect: false, contract.KindTCPBaseline: false,
+		contract.KindMemoryRetention: false,
+		// A fixed diagnostic suite, like dcgm-diag: its length is not the duration.
+		contract.KindRVSDiag: false,
+	}
+	for _, k := range contract.BuiltInKinds {
+		w, ok := want[k]
+		if !ok {
+			t.Errorf("%q is a built-in kind this test does not classify for soaking", k)
+			continue
+		}
+		if k.CanSoak() != w {
+			t.Errorf("%q.CanSoak() = %v, want %v", k, k.CanSoak(), w)
+		}
+	}
+	if !contract.KindCustom.CanSoak() {
+		t.Error("custom must be allowed to soak; the elapsedS floor is what keeps it honest")
+	}
+	if contract.TestKind("somebody-elses-soak").CanSoak() {
+		t.Error("an unrecognised kind must not soak")
+	}
+}

@@ -577,7 +577,8 @@ kind this page exists to prevent. The full design, reviewed before code, is
 - **The gated metric keeps its name and is the worst device.** The direction
   is the metric's, read off the registry's `Aggregation`; identity labels keep
   the first device's meaning; `worstDeviceIndex` and `worstDevicePciBusId`
-  name the device behind the gated figure of one window, and the per-device
+  name the device behind the gated figure of one window — across a segmented
+  soak, the window whose reading the aggregate kept — and the per-device
   table is an **artifact**, never a suffix on a metric name.
 - **`deviceCount` is an acceptance gate, claimed only by a runner that folded
   devices.** A fleet writes `deviceCount Equal 8`, so a pod handed one card of

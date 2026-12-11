@@ -63,12 +63,12 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"throttle_count", devices::Fold::Sum},
     {"miscompares", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
-    // ecc_errors is Last across windows in the registry (an NVML lifetime
-    // total, not a per-window measurement) but Sum across DEVICES — each
-    // device's own counter since its own reset, per device_fold.h's Last
-    // allowlist. devicefold_test.go skips checking a registry-Last key's
-    // fold direction for exactly this reason.
+    // ecc_errors is each device's volatile ECC count differenced across this
+    // window (soak_core.cuh), so it is a per-window delta: Sum across devices
+    // and Sum across a segmented soak's windows (eccErrors in the registry).
     {"ecc_errors", devices::Fold::Sum},
+    {"ecc_corrected", devices::Fold::Sum},
+    {"ecc_uncorrected", devices::Fold::Sum},
 };
 
 // The stdout vocabulary for this kind. These spellings are not free: the
