@@ -144,15 +144,17 @@ type watcher struct {
 
 	started time.Time
 
-	gpu0 gpuSample
-	aer0 aerSample
-	nic0 nicSample
-	amd0 amdSample
+	gpu0  gpuSample
+	aer0  aerSample
+	nic0  nicSample
+	amd0  amdSample
+	edac0 edacSample
 
 	// prev is the last reading of each counter an event can be derived from,
 	// and prevAt when it was taken.
-	prev   map[string]int64
-	prevAt time.Time
+	prev     map[string]int64
+	prevAt   time.Time
+	prevEDAC edacSample
 
 	events        []faultEvent
 	eventsDropped int64
@@ -195,10 +197,12 @@ func watch(cfg config, wc watchConfig, w io.Writer, stop func() bool) (code int)
 	wt.aer0 = probeAER(cfg.sysfsRoot)
 	wt.nic0 = probeNIC(cfg.sysfsRoot)
 	wt.amd0 = probeAMD(cfg.sysfsRoot)
-	wt.prev, wt.prevAt = watchCounters(wt.aer0, wt.nic0, wt.amd0), wt.started
+	wt.edac0 = probeEDAC(cfg.sysfsRoot)
+	wt.prev, wt.prevAt = watchCounters(wt.aer0, wt.nic0, wt.amd0, wt.edac0), wt.started
+	wt.prevEDAC = wt.edac0
 
-	gpu, aer, nic, amd := wt.gpu0, wt.aer0, wt.nic0, wt.amd0
-	code = wt.report(w, gpu, aer, nic, amd, true)
+	gpu, aer, nic, amd, edac := wt.gpu0, wt.aer0, wt.nic0, wt.amd0, wt.edac0
+	code = wt.report(w, gpu, aer, nic, amd, edac, true)
 	next := cfg.now().Add(wc.interval)
 	for {
 		stopping := stop()
@@ -208,8 +212,9 @@ func watch(cfg config, wc watchConfig, w io.Writer, stop func() bool) (code int)
 			aer = probeAER(cfg.sysfsRoot)
 			nic = probeNIC(cfg.sysfsRoot)
 			amd = probeAMD(cfg.sysfsRoot)
-			wt.counterEvents(aer, nic, amd)
-			code = wt.report(w, gpu, aer, nic, amd, false)
+			edac = probeEDAC(cfg.sysfsRoot)
+			wt.counterEvents(aer, nic, amd, edac)
+			code = wt.report(w, gpu, aer, nic, amd, edac, false)
 			next = cfg.now().Add(wc.interval)
 		}
 		if stopping {
@@ -321,7 +326,7 @@ func clampDetail(s string) string {
 // right: the link-level and memory faults that never reach the kernel log on a
 // firmware-first platform, or reach it only as a heuristic line. A counter that
 // could not be read is absent, so it can never "move" by being read once.
-func watchCounters(aer aerSample, nic nicSample, amd amdSample) map[string]int64 {
+func watchCounters(aer aerSample, nic nicSample, amd amdSample, edac edacSample) map[string]int64 {
 	m := map[string]int64{}
 	if aer.haveCorrectable {
 		m["pcie_aer_correctable"] = aer.correctable
@@ -339,6 +344,12 @@ func watchCounters(aer aerSample, nic nicSample, amd amdSample) map[string]int64
 		m["amdgpu_ras_uncorrected"] = amd.uncorrected
 		m["amdgpu_ras_corrected"] = amd.corrected
 	}
+	if edac.err == nil {
+		for mc, c := range edac.controllers {
+			m[edacKey(mc)+"_ue"] = int64(c.ue)
+			m[edacKey(mc)+"_ce"] = int64(c.ce)
+		}
+	}
 	return m
 }
 
@@ -353,28 +364,51 @@ var counterSeverity = map[string]string{
 	"amdgpu_ras_corrected":   "corrected",
 }
 
+// severityOf adds the per-controller EDAC counters, whose names carry the
+// controller, to the fixed table.
+func severityOf(name string) string {
+	if strings.HasPrefix(name, "edac_") {
+		if strings.HasSuffix(name, "_ue") {
+			return "uncorrected"
+		}
+		return "corrected"
+	}
+	return counterSeverity[name]
+}
+
 // counterEvents turns counter movement between two reads into events. The
 // event is stamped with the moment it was SEEN, and its detail names the
 // interval it happened in, because a sysfs counter says how much and never
 // when.
-func (wt *watcher) counterEvents(aer aerSample, nic nicSample, amd amdSample) {
+func (wt *watcher) counterEvents(aer aerSample, nic nicSample, amd amdSample, edac edacSample) {
 	now := wt.cfg.now().UTC()
-	cur := watchCounters(aer, nic, amd)
+	cur := watchCounters(aer, nic, amd, edac)
 	for _, name := range sortedKeys(cur) {
 		before, had := wt.prev[name]
 		if !had || cur[name] <= before {
 			continue
 		}
-		wt.addEvent(faultEvent{
+		e := faultEvent{
 			Time:     now,
 			Source:   "counter",
-			Severity: counterSeverity[name],
+			Severity: severityOf(name),
 			Classes:  []string{strings.ReplaceAll(name, "_", "-")},
 			Detail: fmt.Sprintf("%s rose by %d (to %d) between %s and %s", name, cur[name]-before, cur[name],
 				wt.prevAt.UTC().Format(time.RFC3339), now.Format(time.RFC3339)),
-		})
+		}
+		if mc, ok := edacController(name); ok {
+			// The slot is what a technician pulls; name it when the driver can.
+			e.Device = mc
+			if slots := edacSlotsMoved(mc, wt.prevEDAC, edac); slots != "" {
+				e.Detail = clampDetail(e.Detail + ": " + slots)
+			}
+		}
+		wt.addEvent(e)
 	}
 	wt.prev, wt.prevAt = cur, now
+	if edac.err == nil {
+		wt.prevEDAC = edac
+	}
 }
 
 func sortedKeys(m map[string]int64) []string {
@@ -392,7 +426,7 @@ func sortedKeys(m map[string]int64) []string {
 
 // report prints a block when anything in it changed, and a heartbeat when
 // nothing did. It returns the exit code the block decides.
-func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSample, amd amdSample, first bool) int {
+func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSample, amd amdSample, edac edacSample, first bool) int {
 	out := newEmitter()
 	out.set("host_health_version", emissionVersion)
 	out.set("host_health_mode", "watch")
@@ -407,6 +441,7 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 	emitNIC(out, wt.nic0, nic)
 	emitFabricCounters(out, wt.nic0, nic)
 	reconcilePCIeReplay(out, wt.gpu0, gpu, wt.aer0, aer)
+	emitEDAC(out, wt.edac0, edac)
 	out.setInt("fault_watch_events", int64(len(wt.events))+wt.eventsDropped)
 	if wt.eventsDropped > 0 {
 		out.setInt("fault_watch_events_unlisted", wt.eventsDropped)

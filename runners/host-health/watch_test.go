@@ -240,12 +240,12 @@ func TestWatchRetractsCountersWhenTheLogIsLost(t *testing.T) {
 	wt := &watcher{cfg: f.cfg, wc: f.wc, started: f.now}
 	wt.klog = &kernelLogProbe{src: &failingLog{}, source: "kmsg", available: true}
 	wt.baseline()
-	wt.report(&buf, gpuSample{}, aerSample{}, nicSample{}, amdSample{}, true)
+	wt.report(&buf, gpuSample{}, aerSample{}, nicSample{}, amdSample{}, edacSample{}, true)
 	if !strings.Contains(buf.String(), keyXidCount+"=0") {
 		t.Fatalf("first block should carry a measured zero:\n%s", buf.String())
 	}
 	wt.drain()
-	wt.report(&buf, gpuSample{}, aerSample{}, nicSample{}, amdSample{}, false)
+	wt.report(&buf, gpuSample{}, aerSample{}, nicSample{}, amdSample{}, edacSample{}, false)
 
 	rep, ok := runner.ParseFaultWatch("host-health", buf.String())
 	if !ok {

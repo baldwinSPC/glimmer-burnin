@@ -134,10 +134,13 @@ const (
 	closingReserveSeconds = 15
 )
 
-// gatedKeys are the counters this runner decides pass/fail on. They are exactly
-// the five the host-health TestKind is defined by (see the alias table in
-// pkg/runner), which is what makes the runner's own exit code agree with the
-// profile thresholds it is written for (each `Equal 0`).
+// gatedKeys are the counters this runner decides pass/fail on: the five the
+// host-health TestKind is defined by (see the alias table in pkg/runner), which
+// is what makes the runner's own exit code agree with the profile thresholds it
+// is written for (each `Equal 0`), plus edac_ue_delta. A new uncorrected host
+// memory error is a fault on any reading of the word — the same judgement
+// ecc_errors makes for device memory — and n/a on a node without EDAC keeps
+// it from condemning or passing a node on its own.
 //
 // Everything else this runner prints is EVIDENCE: real, worth storing, and
 // available to a stricter profile as a threshold, but not something the runner
@@ -149,6 +152,7 @@ var gatedKeys = []string{
 	keyRowsRemapped,
 	keyPCIeReplayCount,
 	keyNICLinkDown,
+	keyEDACUeDelta,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps
@@ -300,6 +304,7 @@ func run(cfg config, w io.Writer) (code int) {
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
 	amd0 := probeAMD(cfg.sysfsRoot)
+	edac0 := probeEDAC(cfg.sysfsRoot)
 
 	// The window that was actually observed, which is not always the one that
 	// was asked for: the runner's own deadline can cut it short, and every
@@ -312,6 +317,7 @@ func run(cfg config, w io.Writer) (code int) {
 	aer1 := probeAER(cfg.sysfsRoot)
 	nic1 := probeNIC(cfg.sysfsRoot)
 	amd1 := probeAMD(cfg.sysfsRoot)
+	edac1 := probeEDAC(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
 	klog.collect()
@@ -324,6 +330,7 @@ func run(cfg config, w io.Writer) (code int) {
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
+	emitEDAC(out, edac0, edac1)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))
 

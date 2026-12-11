@@ -22,6 +22,7 @@ something discovered in production.
 | Kernel log (`/dev/kmsg`, else a text kernel log) | Xid events, generic hardware-error lines | a readable kernel log — see [What the pod needs](#what-the-pod-needs) |
 | sysfs PCIe AER (`/sys/bus/pci/devices/*/aer_dev_*`) | correctable / non-fatal / fatal AER counts, replay timer + rollover | nothing (sysfs is already mounted) |
 | sysfs NIC link state (`/sys/class/net`, `/sys/class/infiniband`) | link-down transitions, operstate, IB port state | `hostNetwork: true` |
+| sysfs EDAC (`/sys/devices/system/edac/mc/mc*`) | host memory controller corrected / uncorrected counts, per controller and per `dimm*` / `csrow*` slot | nothing (an EDAC driver on the host: `amd64_edac`, `skx_edac`, `i10nm_edac`, …) |
 
 Every probe is independent and optional. A node with no NVIDIA driver reports
 `nvml_status=absent` and is still judged on the other three — that is the
@@ -60,10 +61,22 @@ canonical name.
 | `rows_remapped` | `remappedRows` | lifetime (correctable + uncorrectable) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
+| `edac_ue_delta` | `edacUeDelta` | window | sysfs EDAC (summed over controllers) |
 
-These are exactly the five counters the `host-health` kind is defined by, each
+The first five are the counters the `host-health` kind is defined by, each
 gated at `Equal 0`, so the runner's exit code agrees with the profile it is
-written for.
+written for. `edac_ue_delta` is a new **uncorrected host memory** error, the
+host-RAM twin of `eccErrors`; its keys are the ones memory-stress emits for the
+same counters, so one threshold means the same on both runners.
+
+EDAC follows the three emission rules strictly. No controller at all (no EDAC
+driver, a VM, non-ECC RAM) prints `edac_ce_delta=n/a` and `edac_ue_delta=n/a`
+with `edacStatus=absent`. A controller that cannot be read (`unreadable`), or
+whose counters went backwards or changed shape between the two reads (`reset`:
+`reset_counters` written, driver reloaded), leaves both totals **out**, so a
+gate on them fails closed. Controllers that stayed coherent still print their own
+`edacMc<N>CeDelta` / `edacMc<N>UeDelta`; slots (`edacMc<N>Dimm<M>…`,
+`edacMc<N>Csrow<M>…`) are printed only when they moved.
 
 ### Gateable, not gated by the runner
 
@@ -88,9 +101,11 @@ prefix on every line of every record, corrected ones included (#538).
 `retiredPagesPending`, `pcieReplayTotal`, `pcieAerCorrectable`, `pcieAerNonfatal`,
 `pcieAerFatal` (and their `…Total` lifetime forms), `nicCount`, `nicUp`,
 `nicLinkDownTotal`, `ethLinkDownTotal`, `ibLinkDownTotal`, `ibPorts`,
-`ibPortsActive`, `gpuTempC`, `powerDrawW`, `gpuName`, `devicesVisible` (how many GPUs NVML showed; `gpu_count` before v0.7), `driverVersion`,
+`ibPortsActive`, `edacCeDelta` (corrected host memory errors in the window — the
+early warning for a DIMM, worth gating in a strict profile), `edacControllers`,
+the per-controller and per-slot `edacMc…` deltas, `gpuTempC`, `powerDrawW`, `gpuName`, `devicesVisible` (how many GPUs NVML showed; `gpu_count` before v0.7), `driverVersion`,
 `observationWindowS`, `elapsedS`, `nodeReady`, and the probe statuses
-`nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `pcieReplaySource`.
+`nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `edacStatus`, `pcieReplaySource`.
 
 Evidence metrics are real measurements and are all thresholdable — a stricter
 profile can and probably should gate on some of them (see below). They are not
@@ -643,14 +658,16 @@ spec:
 
 In watch mode the runner opens the kernel log once, takes its first counter
 sample, and then keeps going until it is stopped: it drains the log every two
-seconds and re-reads the AER, NIC/InfiniBand, AMD RAS and NVML counters every
+seconds and re-reads the AER, NIC/InfiniBand, AMD RAS, EDAC and NVML counters every
 `BURNIN_FAULT_WATCH_INTERVAL_SECONDS` (15). Every counter keeps its ordinary
 name and meaning, windowed over the whole watch, and the gate is the same.
 
 Two things are new:
 
 - **Events with times.** Every kernel-log match, and every movement of an AER,
-  NIC link-down or AMD RAS counter between two reads, is kept as an event with
+  NIC link-down, AMD RAS or EDAC controller counter between two reads, is kept
+  as an event (an EDAC one names the controller and the slots that moved, with
+  their labels) with
   the time it happened: the kernel's own timestamp mapped onto the wall clock
   through `/proc/uptime` for a `/dev/kmsg` record, the read time otherwise (the
   event's `source` says which). The operator attributes each to the test that
