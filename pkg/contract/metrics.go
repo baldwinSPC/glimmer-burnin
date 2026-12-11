@@ -1712,6 +1712,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"nodeReady": {
+		Name: "nodeReady", Unit: UnitNone,
+		Description:  "the runner's own verdict echoed as true|false, so a stored result carries it next to the evidence. It is a restatement of the exit code, not an independent measurement, and gating on it would ask a threshold to re-derive a decision the operator already has — as a word, which compares as a float64 and fails closed on both of its values",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// host-health's AMD window counters (#664). Each is the change over the
 	// runner's own window, so Sum across windows and ranks, and each is `n/a`
 	// on a part whose driver exposes no such interface (an APU with no ras/
@@ -1785,12 +1791,6 @@ var registry = map[string]Metric{
 	"amdFwVersions": {
 		Name: "amdFwVersions", Unit: UnitNone,
 		Description:  "the amdgpu fw_version/* table as \"<name>:<0xversion>\" pairs, with every distinct value across cards joined by \"|\". A LABEL",
-		Aggregation:  AggLast,
-		ThresholdUse: ThresholdUseEvidence,
-	},
-	"nodeReady": {
-		Name: "nodeReady", Unit: UnitNone,
-		Description:  "the runner's own verdict echoed as true|false, so a stored result carries it next to the evidence. It is a restatement of the exit code, not an independent measurement, and gating on it would ask a threshold to re-derive a decision the operator already has — as a word, which compares as a float64 and fails closed on both of its values",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
