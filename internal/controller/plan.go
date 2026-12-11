@@ -766,11 +766,21 @@ func retryOnErrorLimit(run *burninv1alpha1.BurnInRun) int32 {
 
 // runDeadline is the whole-run time bound, measured from status.startedAt.
 // Zero means unbounded.
+//
+// An explicit spec.deadlineSeconds wins, and an explicit 0 is the opt-out. When
+// it is unset the bound is the default pinned into status at start (see
+// pinEffectiveDeadline); a run that began before that existed has none.
 func runDeadline(run *burninv1alpha1.BurnInRun) time.Duration {
-	if run.Spec.DeadlineSeconds == nil || *run.Spec.DeadlineSeconds <= 0 {
-		return 0
+	if run.Spec.DeadlineSeconds != nil {
+		if *run.Spec.DeadlineSeconds <= 0 {
+			return 0
+		}
+		return time.Duration(*run.Spec.DeadlineSeconds) * time.Second
 	}
-	return time.Duration(*run.Spec.DeadlineSeconds) * time.Second
+	if e := run.Status.EffectiveDeadlineSeconds; e != nil && *e > 0 {
+		return time.Duration(*e) * time.Second
+	}
+	return 0
 }
 
 // isBaseline reports whether this run measures rather than certifies. Read from

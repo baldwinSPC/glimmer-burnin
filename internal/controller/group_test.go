@@ -212,8 +212,8 @@ func TestGroup_RendezvousEnvironment(t *testing.T) {
 		if pod.Spec.Subdomain != svc {
 			t.Errorf("rank %d: subdomain = %q, want %q", rank, pod.Spec.Subdomain, svc)
 		}
-		if pod.Spec.NodeSelector[corev1.LabelHostname] != nodes[rank] {
-			t.Errorf("rank %d landed on %q, want %q", rank, pod.Spec.NodeSelector[corev1.LabelHostname], nodes[rank])
+		if pinnedNode(pod) != nodes[rank] {
+			t.Errorf("rank %d landed on %q, want %q", rank, pinnedNode(pod), nodes[rank])
 		}
 	}
 

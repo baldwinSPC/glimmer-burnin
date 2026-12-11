@@ -621,10 +621,19 @@ func podForTest(
 			// Never restart: the exit code IS the verdict, and a restarted
 			// container would overwrite the evidence.
 			RestartPolicy: corev1.RestartPolicyNever,
-			// Pin via the scheduler (nodeSelector on the hostname label), not
-			// spec.nodeName: direct assignment bypasses scheduler accounting
-			// for the extended resources (nvidia.com/gpu) the test requests.
-			NodeSelector: map[string]string{corev1.LabelHostname: node},
+			// Pin via the scheduler, not spec.nodeName: direct assignment
+			// bypasses scheduler accounting for the extended resources
+			// (nvidia.com/gpu) the test requests.
+			//
+			// By the node's NAME (a metadata.name field match), not by the
+			// kubernetes.io/hostname label. The label is whatever the kubelet
+			// was started with and is not equal to the node name on every
+			// distribution; a pod pinned to a hostname no node carries, or to
+			// one a different node carries, sits Pending or lands on the wrong
+			// hardware. The name is what status.targets holds and what the
+			// cordon is applied to, so it is the only identifier that is
+			// guaranteed to be the node this run holds.
+			Affinity: pinToNodeName(node),
 			// The target's own tolerations let the runner land on a node that
 			// carries taints of its own; runnerTolerations adds the one this
 			// operator cannot do without.
@@ -975,4 +984,23 @@ func priorityClassOf(spec *burninv1alpha1.BurnInTestSpec) string {
 		return ""
 	}
 	return spec.Runner.PriorityClassName
+}
+
+// pinToNodeName requires scheduling onto the node with exactly this name.
+//
+// matchFields on metadata.name is the one selector the scheduler offers for a
+// node's own name; it is still a scheduler decision, so extended-resource
+// accounting applies, which spec.nodeName would bypass.
+func pinToNodeName(node string) *corev1.Affinity {
+	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+				MatchFields: []corev1.NodeSelectorRequirement{{
+					Key:      "metadata.name",
+					Operator: corev1.NodeSelectorOpIn,
+					Values:   []string{node},
+				}},
+			}},
+		},
+	}}
 }

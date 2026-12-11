@@ -214,6 +214,9 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var run burninv1alpha1.BurnInRun
 	if err := r.Get(ctx, req.NamespacedName, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			metrics.ClearRunStalled(req.Namespace, req.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -223,6 +226,11 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	// deletion open for.
 	if !run.DeletionTimestamp.IsZero() {
 		return r.reconcileDeleted(ctx, &run)
+	}
+
+	// A finished run has no stall to report, whichever way it finished.
+	if isTerminal(run.Status.Phase) {
+		metrics.ClearRunStalled(run.Namespace, run.Name)
 	}
 
 	if isTerminal(run.Status.Phase) {
@@ -338,6 +346,7 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	run.Status.ObservedGeneration = run.Generation
 	r.applyThresholdsSoundCondition(ctx, run, p)
 	r.applyPlanExpandedCondition(ctx, run, p)
+	pinEffectiveDeadline(run, p)
 
 	// Deliver before writing: a crash in between redelivers with the same
 	// derived DeliveryID, which receivers dedupe. The reverse order would
@@ -565,6 +574,9 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// Progress and stall bookkeeping rides the status write this pass makes
+	// anyway; a change in it makes the pass dirty so it is written.
+	pass.dirty = r.observeProgress(ctx, run, p) || pass.dirty
 
 	switch {
 	case pass.running || pass.pending:
@@ -2018,7 +2030,8 @@ func (r *BurnInRunReconciler) deadlineExceeded(run *burninv1alpha1.BurnInRun) bo
 // decision from a bound being hit.
 func (r *BurnInRunReconciler) expire(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	message := fmt.Sprintf("run deadline of %ds expired before this execution completed — the hardware was not judged",
-		*run.Spec.DeadlineSeconds)
+		int64(runDeadline(run)/time.Second))
+	r.markStuck(ctx, run, message)
 	r.settleRemaining(run, p, burninv1alpha1.RunError, message)
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunError)
 }

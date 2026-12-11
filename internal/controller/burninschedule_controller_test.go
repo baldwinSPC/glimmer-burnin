@@ -656,6 +656,26 @@ func TestSchedule_UnsuspendDoesNotReplayTheSuspendedWindow(t *testing.T) {
 
 // --- run template ---------------------------------------------------------
 
+func TestSchedule_StampsDeadlineOverheadAndStallOntoCreatedRun(t *testing.T) {
+	overhead, stall := int32(90), int32(1800)
+	s := newSchedule("nightly", "0 3 * * *", withRunTemplate(burninv1alpha1.BurnInRunTemplate{
+		DeadlineOverheadSeconds: &overhead,
+		StallSeconds:            &stall,
+	}))
+	h := newSchedHarness(t, s)
+	h.at(schedBase.Add(3 * time.Hour)).reconcile("nightly")
+	runs := h.runs("nightly")
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 run, got %d", len(runs))
+	}
+	if got := int32OrDefault(runs[0].Spec.DeadlineOverheadSeconds, -1); got != overhead {
+		t.Errorf("DeadlineOverheadSeconds = %d, want %d", got, overhead)
+	}
+	if got := int32OrDefault(runs[0].Spec.StallSeconds, -1); got != stall {
+		t.Errorf("StallSeconds = %d, want %d", got, stall)
+	}
+}
+
 func TestSchedule_StampsTemplateOntoCreatedRun(t *testing.T) {
 	ttl := int32(3600)
 	deadline := int32(7200)

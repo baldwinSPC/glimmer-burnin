@@ -579,8 +579,8 @@ func TestRun_PassesEndToEnd(t *testing.T) {
 		t.Fatalf("expected 1 pod, got %d", len(pods))
 	}
 	pod := pods["spark-a"]
-	if pod.Spec.NodeSelector[corev1.LabelHostname] != "spark-a" {
-		t.Errorf("pod not pinned to target node: %v", pod.Spec.NodeSelector)
+	if pinnedNode(pod) != "spark-a" {
+		t.Errorf("pod not pinned to target node: %+v", pod.Spec.Affinity)
 	}
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
 		t.Errorf("RestartPolicy = %q; a restarted runner overwrites the evidence", pod.Spec.RestartPolicy)
@@ -3402,7 +3402,7 @@ func TestRun_UnschedulablePodTimesOutAsError(t *testing.T) {
 		gb10Node("spark-a"),
 		smokeTest("fp4"),
 		profile("acceptance", nil, false, testRef("fp4")),
-		newRun("run1", "acceptance", "spark-typo"), // no such node
+		noRunDeadline(newRun("run1", "acceptance", "spark-typo")), // no such node
 	)
 	h.reconcile("run1")
 	h.reconcile("run1")
@@ -3594,10 +3594,10 @@ func TestPair_TwoPodsPinnedAndWiredToEachOther(t *testing.T) {
 	h := newPairHarness(t)
 	server, client := runPairToStart(h)
 
-	if got := server.Spec.NodeSelector[corev1.LabelHostname]; got != "spark-a" {
+	if got := pinnedNode(server); got != "spark-a" {
 		t.Errorf("server pinned to %q, want spark-a — the first target is rank 0", got)
 	}
-	if got := client.Spec.NodeSelector[corev1.LabelHostname]; got != "spark-b" {
+	if got := pinnedNode(client); got != "spark-b" {
 		t.Errorf("client pinned to %q, want spark-b", got)
 	}
 	if server.Name == client.Name {

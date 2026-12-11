@@ -1164,7 +1164,7 @@ func TestSoak_ANodeIsHeldForTheWholeSoakAndNotOneSegmentAtATime(t *testing.T) {
 
 	// Segment 1 on whichever node the wave admitted first.
 	pod := h.awaitSegmentPod("run1", 1)
-	first := pod.Spec.NodeSelector[corev1.LabelHostname]
+	first := pinnedNode(pod)
 	h.startPod(pod)
 	h.reconcile("run1")
 	h.finishPod(pod, 0, cleanSegment(), "Completed")
@@ -1191,7 +1191,7 @@ func TestSoak_ANodeIsHeldForTheWholeSoakAndNotOneSegmentAtATime(t *testing.T) {
 	// And the next pod must be the SAME node's segment 2, not the other node's
 	// segment 1 — at cap 1 the second target cannot start until this soak is done.
 	next := h.awaitSegmentPod("run1", 2)
-	if got := next.Spec.NodeSelector[corev1.LabelHostname]; got != first {
+	if got := pinnedNode(next); got != first {
 		t.Errorf("segment 2 landed on %s, but %s's soak is only 1/3 done: the slot was handed away at "+
 			"the segment boundary, so each node runs one window then idles for one", got, first)
 	}

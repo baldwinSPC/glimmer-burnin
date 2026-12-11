@@ -124,11 +124,32 @@ spec:
                   one result nobody can act on.
                 maxLength: 512
                 type: string
+              deadlineOverheadSeconds:
+                default: 600
+                description: |-
+                  DeadlineOverheadSeconds is the allowance added to the DEFAULT deadline for
+                  every attempt of every execution, for what the test's own duration does
+                  not cover: waiting to be scheduled, pulling an image, cordoning and
+                  releasing a node. Ignored when deadlineSeconds is set.
+                format: int32
+                minimum: 0
+                type: integer
               deadlineSeconds:
                 description: |-
                   DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
-                  every test, every node, every repeat and every retry together. nil or 0
-                  means no deadline.
+                  every test, every node, every repeat and every retry together.
+
+                  UNSET (nil) means a DEFAULT deadline derived from the pinned plan at
+                  start, recorded in status.effectiveDeadlineSeconds: for every execution
+                  of every test on every node, repeatCount x (1 + retryOnErrorLimit)
+                  attempts of (the test's duration + the pod grace + DeadlineOverheadSeconds).
+                  It assumes the slowest schedule (one node at a time), so a healthy run
+                  finishes well inside it; its job is to turn a wedged run, which would
+                  otherwise hold its cordons forever without a word, into an Error with a
+                  Stuck condition and an Event.
+
+                  An explicit 0 means NO deadline, for a run that is deliberately open
+                  ended. A positive value is used as given.
 
                   Exceeding it drives the run to Error, not Failed and not Cancelled. Error
                   is correct because a run that ran out of time did not judge the hardware
@@ -250,6 +271,22 @@ spec:
                   DeadlineSeconds. Attempts are recorded individually on the TestResult so
                   a node that only passes after three retries is visible as such, not
                   indistinguishable from one that passed first time.
+                format: int32
+                minimum: 0
+                type: integer
+              stallSeconds:
+                description: |-
+                  StallSeconds is how long a run may go without PROGRESS before it is
+                  reported as stalled: no attempt recorded, no result changing phase and no
+                  pod changing phase. Past it the run gets a Stalled condition, a Warning
+                  Event and the burnin_run_stalled gauge. It never ends the run; only the
+                  deadline does, as Error.
+
+                  UNSET (nil) derives the window from the plan: the longest single
+                  attempt's budget (duration, or one segment for a segmented soak, plus the
+                  pod grace and deadlineOverheadSeconds), because within that window a
+                  healthy pod must have finished and so changed phase. 0 turns stall
+                  reporting off. A suspended run is never stalled.
                 format: int32
                 minimum: 0
                 type: integer
@@ -415,6 +452,15 @@ spec:
                 items:
                   type: string
                 type: array
+              effectiveDeadlineSeconds:
+                description: |-
+                  EffectiveDeadlineSeconds is the whole-run deadline in force: spec.deadlineSeconds
+                  when set, otherwise the default derived from the pinned plan when the run
+                  started. Written once at start and never recomputed, so a spec edit or a
+                  plan change cannot move the bound under a run already executing. Unset on a
+                  run that began under an older operator, which has no default deadline.
+                format: int32
+                type: integer
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery
@@ -434,6 +480,13 @@ spec:
                   this verdict actually applies to).
                 type: object
               finishedAt:
+                format: date-time
+                type: string
+              lastProgressTime:
+                description: |-
+                  LastProgressTime is when the run last made progress: an attempt recorded,
+                  a result changing phase, or a pod changing phase. The Progressing and
+                  Stalled conditions are read against it.
                 format: date-time
                 type: string
               observedGeneration:
@@ -482,6 +535,11 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              progressMarker:
+                description: |-
+                  ProgressMarker is a digest of what LastProgressTime was last taken
+                  against. Internal bookkeeping, not an API for consumers.
+                type: string
               results:
                 items:
                   description: |-

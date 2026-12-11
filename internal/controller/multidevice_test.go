@@ -86,7 +86,7 @@ func TestRun_AnUnscheduledPodsErrorNamesTheSchedulersReason(t *testing.T) {
 		gb10Node("spark-a"),
 		smokeTest("fp4"),
 		profile("acceptance", nil, false, testRef("fp4")),
-		withNodeCap(newRun("run1", "acceptance", "spark-a"), 1),
+		noRunDeadline(withNodeCap(newRun("run1", "acceptance", "spark-a"), 1)),
 	)
 	h.reconcile("run1")
 	h.reconcile("run1")

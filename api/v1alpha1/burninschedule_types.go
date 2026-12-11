@@ -76,6 +76,18 @@ type BurnInRunTemplate struct {
 	// +kubebuilder:validation:Minimum=0
 	DeadlineSeconds *int32 `json:"deadlineSeconds,omitempty"`
 
+	// DeadlineOverheadSeconds is stamped onto each created run's
+	// spec.deadlineOverheadSeconds, the per-attempt allowance in the default
+	// deadline. Unset leaves the run's own default (600).
+	// +kubebuilder:validation:Minimum=0
+	DeadlineOverheadSeconds *int32 `json:"deadlineOverheadSeconds,omitempty"`
+
+	// StallSeconds is stamped onto each created run's spec.stallSeconds, the
+	// no-progress window before it is reported as stalled. Unset derives it
+	// from the plan; 0 turns stall reporting off.
+	// +kubebuilder:validation:Minimum=0
+	StallSeconds *int32 `json:"stallSeconds,omitempty"`
+
 	// MaxConcurrentNodes is the facility power and cooling SAFETY INTERLOCK,
 	// stamped onto each created run. Default 1. Read the field documentation on
 	// BurnInRunSpec before changing it — an unattended schedule is a worse

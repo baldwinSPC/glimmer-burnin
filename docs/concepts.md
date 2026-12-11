@@ -713,7 +713,14 @@ was one it would have passed clean.
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
 | `spec.cancel` + `Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
 | `spec.cancel` + `Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
-| `spec.deadlineSeconds` | yes → **`Error`** | Whatever completed keeps its real results; the rest are settled unjudged. |
+| `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
+
+**Stalled is a signal, not an end.** The run records `status.lastProgressTime`
+(an attempt recorded, a result changing phase, or a pod changing phase) and a
+`Progressing` condition. When nothing has moved for `spec.stallSeconds` (unset:
+the longest single attempt's budget; `0`: off; never while suspended) it gets a
+`Stalled` condition, a Warning Event and the `burnin_run_stalled` gauge. All
+three clear when progress resumes. Only the deadline ends the run, as `Error`.
 
 **Cancel is one-way.** Once the controller has observed it and begun cancelling,
 clearing the flag does not resurrect the run — a run that could un-cancel would

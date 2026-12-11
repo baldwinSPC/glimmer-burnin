@@ -297,6 +297,8 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			MaxConcurrentNodes:      &maxConcurrent,
 			RetryOnErrorLimit:       &retryOnError,
 			DeadlineSeconds:         copyInt32(tpl.DeadlineSeconds),
+			DeadlineOverheadSeconds: copyInt32(tpl.DeadlineOverheadSeconds),
+			StallSeconds:            copyInt32(tpl.StallSeconds),
 			TTLSecondsAfterFinished: copyInt32(tpl.TTLSecondsAfterFinished),
 			// Written explicitly for the same reason the two above are: whether
 			// a run measured or certified is exactly the thing an audit reads
