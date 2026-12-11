@@ -313,6 +313,30 @@ var registry = map[string]Metric{
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"messageBytes": {
+		Name: "messageBytes", Unit: UnitNone,
+		Description:  "the RDMA message size, in bytes, the bandwidth phase actually ran. It differs from the requested size when the runner reduced the plan to fit RLIMIT_MEMLOCK (see memlockReduced). Evidence: the figure beside it is only as meaningful as the plan that produced it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"queuePairs": {
+		Name: "queuePairs", Unit: UnitNone,
+		Description:  "the number of RDMA queue pairs the bandwidth phase actually ran, after any reduction to fit RLIMIT_MEMLOCK. Evidence, not a gate",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"bandwidthWindowS": {
+		Name: "bandwidthWindowS", Unit: UnitSeconds,
+		Description:  "the seconds the bandwidth phase actually ran, which is the run's duration less the slice reserved for the latency phase. Evidence: elapsedS and durationRequestedS describe the whole execution, this one the bandwidth window",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memlockReduced": {
+		Name: "memlockReduced", Unit: UnitNone,
+		Description:  "1 when the runner shrank the message size or queue-pair count to fit the container's RLIMIT_MEMLOCK, 0 when the requested plan ran. A reduced run still measures a healthy bandwidthGbps, so this is the only machine-readable sign that the node's memlock ceiling will make a real RDMA workload fail. Evidence: a flag has no ordering a threshold could use",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"tcpThroughputGbps": {
 		Name: "tcpThroughputGbps", Unit: UnitGigabitsPerSecond,
 		Description:  "TCP throughput between two nodes, as reported by iperf3. Deliberately NOT bandwidthGbps: that is an RDMA verbs measurement and this is a kernel-stack one over a different path, and a profile running both would otherwise have the second silently overwrite the first — which is exactly the comparison the test exists to enable",
