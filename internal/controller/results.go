@@ -518,6 +518,9 @@ func (r *BurnInRunReconciler) upsertRecord(
 		return err
 	}
 	for _, e := range results {
+		// A record is bounded by the same message MaxLength as status.results
+		// (#639): one long message must not make the record unwritable.
+		clampTestResultMessages(&e)
 		if cur := recordedResult(&rec, &e); cur != nil {
 			*cur = e
 		} else {
