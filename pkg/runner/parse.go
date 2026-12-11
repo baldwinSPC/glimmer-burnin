@@ -289,6 +289,8 @@ var aliases = map[string]map[string]string{
 		"nic_link_down":         "nicLinkDownEvents",
 		"pcie_replay_count":     "pcieReplayErrors",
 		"xid_count":             "xidEvents",
+		"xid_fatal_count":       "xidFatalEvents",
+		"amdgpu_fatal_count":    "amdgpuFatalEvents",
 		"rows_remapped":         "remappedRows",
 	},
 

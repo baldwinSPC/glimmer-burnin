@@ -150,6 +150,7 @@ const (
 // and policy belongs in the BurnInTest, not baked into an image a fleet pins.
 var gatedKeys = []string{
 	keyXidCount,
+	keyAMDGPUFatalCount,
 	keyECCErrors,
 	keyRowsRemappedFailure,
 	keyRowsRemappedPending,
@@ -161,9 +162,14 @@ var gatedKeys = []string{
 // them to canonical names (xid_count -> xidEvents, and so on). They are
 // constants so the gating list above cannot drift from what the probes emit.
 const (
-	keyXidCount     = "xid_count"
-	keyECCErrors    = "ecc_errors"
-	keyRowsRemapped = "rows_remapped"
+	keyXidCount = "xid_count"
+	// Classified kernel-log signatures (kernsig.go). The Xid one is evidence:
+	// xid_count already gates every Xid. The amdgpu one gates, because the
+	// amdgpu path had no gated counter for a ring timeout or a RAS fault.
+	keyXidFatalCount    = "xid_fatal_count"
+	keyAMDGPUFatalCount = "amdgpu_fatal_count"
+	keyECCErrors        = "ecc_errors"
+	keyRowsRemapped     = "rows_remapped"
 	// The two actionable row-remap states. Emitted under their own names so they
 	// can be gated without gating the lifetime total.
 	keyRowsRemappedFailure = "remapped_rows_failure"

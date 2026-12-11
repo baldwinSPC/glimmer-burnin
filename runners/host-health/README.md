@@ -85,6 +85,16 @@ accelerator.
 
 ### Gateable, not gated by the runner
 
+**Classified signatures.** `kernsig.go` holds a table of kernel-log signatures
+(pattern, class, severity, device). `xidFatalEvents` counts Xids whose code the
+vendor catalog classes as hardware damage (48, 64, 74, 79, 94, 95, 119, 120, 140)
+and `amdgpuFatalEvents` counts amdgpu ring timeouts, GPU resets, RAS poison
+consumption and uncorrectable errors, bad-page threshold, and SMU failures.
+`amdgpuFatalEvents` is gated; `xid_count` already gates every Xid.
+`xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
+address, `unattributed` when the line names none) are evidence labels. The amdgpu
+strings come from upstream kernel source, not captures from hardware.
+
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
 that report an **uncorrected or fatal** hardware event: a GHES record whose
 `event severity` is `fatal` or `recoverable`, `Uncorrected error`, an MCE

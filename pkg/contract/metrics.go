@@ -1469,6 +1469,45 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Classified kernel-log signatures (runners/host-health/kernsig.go). The two
+	// counts are windowed like xidEvents, hence Sum. xidFatalEvents is the subset
+	// of xidEvents the vendor's catalog classes as hardware damage (double-bit
+	// ECC, failed remap, GPU off the bus, GSP failure) and not an application
+	// fault, so a profile can tell the two apart.
+	"xidFatalEvents": {
+		Name: "xidFatalEvents", Unit: UnitNone,
+		Description:  "count of Xid errors during the window whose code is classed as hardware damage rather than an application fault (for example 48, 64, 74, 79, 94, 95, 119, 120, 140). A subset of xidEvents",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuFatalEvents": {
+		Name: "amdgpuFatalEvents", Unit: UnitNone,
+		Description:  "count of amdgpu kernel-log lines during the window that report an unrecovered or damaging fault: ring timeout, GPU reset or failed reset, RAS poison consumption, uncorrectable RAS errors, bad-page threshold reached, SMU failure",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// LABELS: which codes, which classes, which PCI device. Registered Evidence
+	// so a gate on one is reported Unsound.
+	"xidCodes": {
+		Name: "xidCodes", Unit: UnitNone,
+		Description:  "every Xid code seen in the window with its count, e.g. \"48x2,79x1\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuSignatures": {
+		Name: "amdgpuSignatures", Unit: UnitNone,
+		Description:  "every recognised amdgpu kernel-log class seen in the window with its count, e.g. \"ring_timeoutx2\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelFatalDevices": {
+		Name: "kernelFatalDevices", Unit: UnitNone,
+		Description:  "per-device attribution of fatal Xid and amdgpu events by PCI address, e.g. \"0000:01:00.0=xid48:ecc_double_bitx1\"; events whose line names no device are under \"unattributed\". A label; absent when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"xidSource": {
 		Name: "xidSource", Unit: UnitNone,
 		Description:  "where the Xid scan read from: kmsg|kernlog|none. A label naming the PROVENANCE of xidEvents, and the value that matters most is the one a gate cannot express — \"none\" means the scan did not run, and the counters it would have produced are omitted rather than zeroed, so xidEvents already fails closed on its own",
