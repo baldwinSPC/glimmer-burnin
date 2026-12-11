@@ -42,6 +42,8 @@ please do not add one.
 | `resources.limits` | memory only | no CPU limit: the manager is bursty at run start, and CFS throttling there delays cordons and pod creation on hardware the run is already holding |
 | `metrics.serviceMonitor.enabled` | `false` | needs the Prometheus Operator's CRD, so the chart installs without it |
 | `admissionPolicies.enabled` | `false` | ValidatingAdmissionPolicies for the [tenancy model](../../../docs/tenancy.md): node pools per namespace, privileged runners by allow-list, digest-pinned images, plus registry / hostPath / capability allowlists and a duration cap from `admissionPolicies.limits`. Off because a namespace with no `burnin.glimmer.ai/node-pool` label cannot start a run once it is on. Needs Kubernetes 1.30+ |
+| `metrics.prometheusRule.enabled` | `false` | alerts over the operator's own series; same CRD requirement. `runningRunMaxSeconds` (default a week) bounds the stuck-run alert, so set it above your longest soak |
+| `metrics.grafanaDashboard.enabled` | `false` | the operator dashboard as a ConfigMap for Grafana's sidecar. See [`docs/observability.md`](../../../docs/observability.md) |
 
 ## CRDs and upgrades
 

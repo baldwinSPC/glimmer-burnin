@@ -281,6 +281,7 @@ func (r *BurnInRunReconciler) refuse(
 
 // setAdmitted records the admission decision on the run.
 func (r *BurnInRunReconciler) setAdmitted(run *burninv1alpha1.BurnInRun, status metav1.ConditionStatus, reason, message string) {
+	r.admissionEvent(run, status, reason, message)
 	apimeta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
 		Type:               burninv1alpha1.ConditionRunAdmitted,
 		Status:             status,

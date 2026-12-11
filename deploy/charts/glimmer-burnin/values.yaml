@@ -98,6 +98,21 @@ metrics:
     interval: 30s
     scrapeTimeout: 10s
     labels: {}
+  # Alerts over the operator's own series. Needs the Prometheus Operator's CRD,
+  # so off by default.
+  prometheusRule:
+    enabled: false
+    labels: {}
+    # How long a run may stay Running before GlimmerBurnInRunStuck fires. The
+    # default is a week because multi-day soaks are normal; set it above your
+    # longest planned soak.
+    runningRunMaxSeconds: 604800
+  # The operator dashboard as a ConfigMap for Grafana's dashboard sidecar.
+  grafanaDashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
 
 health:
   port: 8081
