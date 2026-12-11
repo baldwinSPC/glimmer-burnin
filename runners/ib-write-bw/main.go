@@ -326,7 +326,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	// From this moment a tcpSocket readinessProbe on healthPort succeeds, and it
 	// means what it says: this end is listening and will accept its peer.
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
@@ -335,7 +335,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
@@ -505,7 +505,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 		// nothing about the link. Error, not Fail — see pair.go's precedence.
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	port, why, err := selectPort(ports, peerIP)

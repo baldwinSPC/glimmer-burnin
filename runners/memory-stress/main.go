@@ -198,12 +198,12 @@ func runStressapptest(cfg config, p plan, em *emitter, logTo io.Writer) (satResu
 	fmt.Fprintf(logTo, "memory-stress: exec %s %v\n", cfg.binary, p.args(cfg))
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		pw.Close()
-		pr.Close()
+		_ = pw.Close()
+		_ = pr.Close()
 		return res, 0, fmt.Errorf("cannot start %s: %w", cfg.binary, err)
 	}
 	// The parent's write end must go, or the reader below never sees EOF.
-	pw.Close()
+	_ = pw.Close()
 
 	// reaped is closed once cmd.Wait() has returned. After that the child's pid
 	// may be recycled by the kernel, so nothing may signal it again — an
@@ -291,7 +291,7 @@ func runStressapptest(cfg config, p plan, em *emitter, logTo io.Writer) (satResu
 	scanErr := scanner.Err()
 	waitErr := cmd.Wait()
 	close(reaped)
-	pr.Close()
+	_ = pr.Close()
 
 	// Stop the helpers before the caller emits the final metrics, so a
 	// heartbeat cannot land after — and, being last, overwrite — the real

@@ -110,10 +110,37 @@ jobs:
       # have not drifted), and test/envtest (RBAC, CRD schema, status
       # subresource, and the destroy-after-durable-status invariant, against a
       # real apiserver).
+      #
+      # -race: the runners and the controller are concurrent, and a data race is
+      # a wrong answer that passes. -coverpkg=./... counts a package's coverage
+      # from every package's tests, so the envtest suite credits the controller.
       - name: Test
         env:
           BURNIN_ENVTEST: required
-        run: go test ./... -count=1
+        run: go test ./... -count=1 -race -coverprofile=cover.out -coverpkg=./...
+
+      # A floor, not a target: set just below the figure at the time it was added
+      # (67.8% without envtest, which CI adds to). Raise it when coverage rises;
+      # lowering it is a decision a reviewer should see.
+      - name: Coverage floor
+        env:
+          COVERAGE_FLOOR: "65.0"
+        run: |
+          total=$(go tool cover -func=cover.out | awk '/^total:/ {sub("%","",$3); print $3}')
+          echo "total statement coverage: ${total}% (floor ${COVERAGE_FLOOR}%)"
+          awk -v t="$total" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(t+0 >= f+0) }' \
+            || { echo "::error::coverage ${total}% is below the ${COVERAGE_FLOOR}% floor"; exit 1; }
+
+      # Fuzz the parsers that read untrusted bytes. Short on purpose: this is a
+      # smoke run on every PR, not a campaign. A crash writes its input under
+      # testdata/fuzz, which then runs as an ordinary test from then on.
+      - name: Fuzz (30s each)
+        run: |
+          go test ./pkg/runner -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+          go test ./pkg/runner -run '^$' -fuzz '^FuzzArtifactFenceNeverCorruptsParsing$' -fuzztime 30s
+          go test ./pkg/report -run '^$' -fuzz '^FuzzDecodeEnvelopes$' -fuzztime 30s
+          go test ./internal/controller -run '^$' -fuzz '^FuzzLoadPlan$' -fuzztime 30s
+          go test ./runners/dcgm-diag -run '^$' -fuzz '^FuzzParseDiagJSON$' -fuzztime 30s
 
       # The standalone invariant: this OSS operator must never depend on the
       # private Glimmer control plane. Integration is via BurnInSink only.

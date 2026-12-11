@@ -55,7 +55,7 @@ func loadSuite(paths []string) (*suite, error) {
 			return nil, fmt.Errorf("opening %s: %w", p, err)
 		}
 		err = s.readAll(f, p)
-		f.Close()
+		_ = f.Close() // read side
 		if err != nil {
 			return nil, err
 		}
