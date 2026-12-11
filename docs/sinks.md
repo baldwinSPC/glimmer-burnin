@@ -615,10 +615,15 @@ Reject on `version` alone.
   Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
   fails when the committed copy is stale. The schema does not set
   `additionalProperties: false`, on purpose.
-- `burnin report` and `burnin compare` are the one exception today: they refuse
-  unknown fields, deliberately, so a CLI older than the operator says it does
-  not understand the whole record rather than rendering a partial one
-  (see [reports.md](reports.md)).
+- `schemaVersionMajor` is an integer, currently `1`, that increments only on a
+  breaking change. Refuse an envelope whose value is greater than the one you
+  understand; treat an absent value as `1`. `burnin report` and `burnin compare`
+  follow exactly this rule ([reports.md](reports.md)). The string `version` is
+  unchanged.
+- A `checkpoint` envelope may carry `delta`: the metrics that changed since
+  checkpoint `delta.sinceSequence`. The envelope is still sent in full, so a
+  consumer may ignore `delta`. It is absent on the first checkpoint and after an
+  operator restart; absent means "not computed", never "nothing changed".
 
 **What a consumer should do with a field it expected and did not get:** treat
 absence as absence, not as zero. Every optional field here is `omitempty`, and

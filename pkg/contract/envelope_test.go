@@ -321,3 +321,22 @@ func TestEnvelopeDecodeIgnoresUnknownFields(t *testing.T) {
 		t.Fatalf("known fields were not decoded alongside unknown ones: %+v", env)
 	}
 }
+
+// Tolerant on fields, closed on the major version.
+func TestValidateRefusesNewerSchemaMajor(t *testing.T) {
+	base := Envelope{
+		Version: Version, DeliveryID: "d", Reason: ReasonCheckpoint,
+		SentAt: time.Unix(1, 0), Run: RunRef{UID: "u"},
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("absent major (older operator) must be readable: %v", err)
+	}
+	base.SchemaVersionMajor = SchemaMajor
+	if err := base.Validate(); err != nil {
+		t.Fatalf("current major must be readable: %v", err)
+	}
+	base.SchemaVersionMajor = SchemaMajor + 1
+	if err := base.Validate(); err == nil || !strings.Contains(err.Error(), "schemaVersionMajor") {
+		t.Fatalf("newer major must be refused, got %v", err)
+	}
+}
