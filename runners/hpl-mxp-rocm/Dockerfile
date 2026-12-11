@@ -204,16 +204,51 @@ RUN cd /src/rochplmxp \
     && sed -i 's/-march=native/-march=x86-64-v2/g' CMakeLists.txt \
     && ! grep -q -- '-march=native' CMakeLists.txt
 
-# ROCmCMakeBuildTools must come from the base image: if it is not found the
-# upstream CMake DOWNLOADS rocm-cmake's unpinned master branch, which the
-# check after the build refuses.
-RUN cd /src/rochplmxp && mkdir build && cd build \
-    && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/rochplmxp \
+# ROCmCMakeBuildTools must come from ROCm itself, never from the network.
+# Upstream's Dependencies.cmake looks it up QUIET and then tests ROCM_FOUND,
+# which the renamed ROCmCMakeBuildTools package does not set, so it downloads
+# rocm-cmake's unpinned master branch even when the package is installed.
+# The patch makes the local lookup REQUIRED and tests the variable that the
+# lookup actually sets.  The download branch then cannot run, and the check
+# after configure still refuses an extern/ directory.  rocm-cmake is
+# installed from AMD's apt repository, already configured in the devel image,
+# only if the image lacks it.
+# The same file reads rocSOLVER's path from IMPORTED_LOCATION_RELEASE.  AMD's
+# package does not set that, so it printed
+# "rocsolver_LIBRARIES-NOTFOUND".  LOCATION resolves whichever imported
+# configuration the package provides.  Linking goes through roc::rocsolver
+# either way, and the ldd check below asserts librocsolver.
+RUN set -eu; \
+    cfg="$(find /opt/rocm/ -name ROCmCMakeBuildToolsConfig.cmake 2>/dev/null | head -1)"; \
+    if [ -z "$cfg" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends rocm-cmake && rm -rf /var/lib/apt/lists/*; \
+      cfg="$(find /opt/rocm/ -name ROCmCMakeBuildToolsConfig.cmake 2>/dev/null | head -1)"; \
+    fi; \
+    [ -n "$cfg" ] || { echo "ERROR: no ROCmCMakeBuildToolsConfig.cmake under /opt/rocm" >&2; exit 1; }; \
+    echo "ROCmCMakeBuildTools: $cfg"; \
+    f=/src/rochplmxp/cmake/Dependencies.cmake; \
+    grep -q 'find_package(ROCmCMakeBuildTools QUIET CONFIG PATHS ${CMAKE_PREFIX_PATH})' "$f"; \
+    grep -q 'if(NOT ROCM_FOUND)' "$f"; \
+    grep -q 'get_target_property(rocsolver_LIBRARIES roc::rocsolver IMPORTED_LOCATION_RELEASE)' "$f"; \
+    sed -i \
+      -e 's|find_package(ROCmCMakeBuildTools QUIET CONFIG PATHS ${CMAKE_PREFIX_PATH})|find_package(ROCmCMakeBuildTools REQUIRED CONFIG PATHS ${CMAKE_PREFIX_PATH})|' \
+      -e 's|if(NOT ROCM_FOUND)|if(NOT ROCmCMakeBuildTools_FOUND)|' \
+      -e 's|get_target_property(rocsolver_LIBRARIES roc::rocsolver IMPORTED_LOCATION_RELEASE)|get_target_property(rocsolver_LIBRARIES roc::rocsolver LOCATION)|' \
+      "$f"; \
+    grep -q 'find_package(ROCmCMakeBuildTools REQUIRED CONFIG' "$f"; \
+    grep -q 'if(NOT ROCmCMakeBuildTools_FOUND)' "$f"; \
+    grep -q 'roc::rocsolver LOCATION)' "$f"
+
+RUN set -eu; cd /src/rochplmxp && mkdir build && cd build; \
+    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/rochplmxp \
          -DHPLMXP_MPI_DIR=/opt/ompi -DROCM_PATH=/opt/rocm \
          -DROCBLAS_PATH=/opt/rocm -DROCSOLVER_PATH=/opt/rocm \
          -DHPLMXP_PROGRESS_REPORT=OFF -DHPLMXP_VERBOSE_PRINT=OFF -DHPLMXP_DETAILED_TIMING=OFF \
-    && [ ! -d extern ] || { echo "ERROR: CMake downloaded rocm-cmake; an unpinned upstream is not acceptable." >&2; exit 1; } \
-    && make -j"$(nproc)" && make install
+      > /tmp/cmake.log 2>&1 || { cat /tmp/cmake.log; exit 1; }; \
+    cat /tmp/cmake.log; \
+    [ ! -d extern ] || { echo "ERROR: CMake downloaded rocm-cmake; an unpinned upstream is not acceptable." >&2; exit 1; }; \
+    ! grep -qE 'roc(BLAS|SOLVER) libraries:.*NOTFOUND' /tmp/cmake.log || { echo "ERROR: CMake did not resolve rocBLAS/rocSOLVER" >&2; exit 1; }; \
+    make -j"$(nproc)" && make install
 RUN set -eu; \
     bin=/opt/rochplmxp/bin/rochplmxp; \
     [ -x "$bin" ] || bin="$(find /opt/rochplmxp -name rochplmxp -type f | head -1)"; \
