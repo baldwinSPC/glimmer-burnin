@@ -29,6 +29,30 @@ var devlogSoaks = map[string]string{
 	"gpu-burn-rocm":     "gpu_burn_rocm.cc",
 }
 
+// devlogGoSoaks carry the Go copy, devlog.go; the file named is where each
+// renders it.
+var devlogGoSoaks = map[string]string{
+	"fabric-soak":      "main.go",
+	"memory-stress":    "main.go",
+	"memory-retention": "main.go",
+}
+
+func TestEveryGoSoakKeepsTheDeviceLog(t *testing.T) {
+	for dir, emitter := range devlogGoSoaks {
+		if _, err := os.Stat(filepath.Join(dir, "devlog.go")); err != nil {
+			t.Errorf("%s has no devlog.go: %v", dir, err)
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(dir, emitter))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), "devlogArtifact(") {
+			t.Errorf("%s/%s never emits the devlog.ndjson artifact", dir, emitter)
+		}
+	}
+}
+
 func TestEverySoakKeepsTheDeviceLog(t *testing.T) {
 	for dir, emitter := range devlogSoaks {
 		if _, err := os.Stat(filepath.Join(dir, "devlog.h")); err != nil {

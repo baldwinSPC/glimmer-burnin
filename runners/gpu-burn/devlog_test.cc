@@ -174,6 +174,36 @@ int main() {
     CHECK(count(a, "\"tEnd\":\"2026-12-17T23:59:55.000Z\"") == 8, "a device lost its last bucket");
   }
 
+  // Throughput per bucket: the slowest, mean and fastest kernel of the window;
+  // a device with throughput but no sample yet still gets a bucket.
+  {
+    devlog::Log log(10.0);
+    const double t0 = 1796947200.0;
+    log.throughput(0, t0 + 0.5, 800.0);
+    log.throughput(0, t0 + 1.5, 760.0);
+    log.sample(0, t0 + 2, reading(60, 300, 1980, 0));
+    log.throughput(0, t0 + 3, 840.0);
+    log.throughput(0, t0 + 4, -1.0);  // not a rate; ignored
+    const std::string a = log.render(devlog::kArtifactBudget);
+    CHECK(a.find("\"tflops\":[760.00,800.00,840.00]") != std::string::npos, "tflops triple:\n%s", a.c_str());
+    CHECK(count(a, "\"type\":\"bucket\"") == 1, "throughput opened its own bucket:\n%s", a.c_str());
+  }
+
+  // A cumulative counter records an event when it rises and only then, so a
+  // caller may feed it from every report.
+  {
+    devlog::Log log(1.0);
+    const double t0 = 1796947200.0;
+    log.counter(5, t0, "ecc", 0);
+    log.counter(5, t0 + 1, "ecc", 3);
+    log.counter(5, t0 + 2, "ecc", 3);
+    log.counter(5, t0 + 3, "ecc", 4);
+    const std::string a = log.render(devlog::kArtifactBudget);
+    CHECK(count(a, "\"kind\":\"ecc\"") == 2, "ecc events:\n%s", a.c_str());
+    CHECK(a.find("\"detail\":\"+3 (3 since the window began)\"") != std::string::npos, "first rise");
+    CHECK(a.find("\"detail\":\"+1 (4 since the window began)\"") != std::string::npos, "second rise");
+  }
+
   if (failures) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
     return 1;

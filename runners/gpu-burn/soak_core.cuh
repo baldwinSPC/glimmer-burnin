@@ -1424,6 +1424,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             if (cudaEventElapsedTime(&ms, d->evStart, d->evStop) == cudaSuccess && ms > 0.0f) {
               d->totalFlops += d->flopsPerGemm;
               d->totalGemmSeconds += ms / 1000.0;
+              devlog::process().throughput(d->index, devlog::wallNow(), d->flopsPerGemm / (ms / 1000.0) / 1e12);
             }
           }
           if (cudaMemcpy(d->hostCounters, d->dCounters, sizeof(d->hostCounters),
@@ -1884,7 +1885,14 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       std::fputs(soakseries::renderArtifact(series, 200 * 1024, sampleIntervalMs / 1000.0).c_str(), stdout);
     }
   }
-  // #755: the bucketed series and the event log, every device, UTC-timed.
+  // #755: the bucketed series and the event log, every device, UTC-timed. The
+  // ECC delta each device's final report carries goes in as an event first.
+  for (const auto &r : finalReports) {
+    const auto ecc = r.values.find("ecc_errors");
+    if (ecc != r.values.end() && ecc->second > 0) {
+      devlog::process().counter(r.index, devlog::wallNow(), "ecc", static_cast<unsigned long long>(ecc->second));
+    }
+  }
   if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 
   emitCommon();

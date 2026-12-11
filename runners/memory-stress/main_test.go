@@ -124,6 +124,14 @@ func TestExecuteEmitsMetricsBeforeFailing(t *testing.T) {
 	if m["read_bandwidth_mbs"] == "" {
 		t.Error("a failing run reported no bandwidth; the evidence must survive the verdict")
 	}
+	// #755: the incident and the tool's verdict leave as UTC-timed events,
+	// inside the artifact fence where no line can be read as a metric.
+	for _, want := range []string{"-----BEGIN BURNIN ARTIFACT devlog.ndjson application/x-ndjson-----",
+		`"kind":"hardware_error"`, `"kind":"status"`, `"readMBs":[`} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("devlog.ndjson is missing %s:\n%s", want, stdout)
+		}
+	}
 }
 
 // stressapptest exits 1 for a procedural failure too. Forwarding that exit code

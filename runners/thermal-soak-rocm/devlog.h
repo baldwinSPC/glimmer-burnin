@@ -19,15 +19,17 @@
 // kernel log, a BMC log or another node's record.
 //
 // This keeps BUCKETS instead: each holds the count, min, mean and max of every
-// field over its window, and the OR of the throttle masks seen in it. When a
+// field over its window (temperature, power, SM clock, and the throughput of
+// each kernel that completed in it), and the OR of the throttle masks seen. When a
 // device's bucket list is full, adjacent pairs merge and the width doubles —
 // a week-long soak keeps the whole run at a coarser resolution, and a merged
 // bucket's min and max are still the true extremes of everything it covers.
 // Downsampling never hides an excursion; it only blurs when it happened.
 //
 // Beside the buckets, an EVENT log: throttle-mask transitions, gaps in the
-// sampler (a stall, a hung driver call), data miscompares and the kernel's own
-// Xid lines, each with the UTC wall-clock time it was observed.
+// sampler (a stall, a hung driver call), data miscompares, rises in the ECC
+// error count, and the kernel's own fault lines (NVIDIA Xid, amdgpu reset and
+// RAS), each with the UTC wall-clock time it was observed.
 //
 // # Evidence, never a verdict
 //
@@ -55,6 +57,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -163,6 +166,7 @@ struct Bucket {
   double first = 0, last = 0;
   long n = 0;
   Agg temp, power, sm;
+  Agg tflops;  // one entry per completed, timed kernel: its own throughput
   bool haveMask = false;
   unsigned long long maskOr = 0;
 
@@ -173,6 +177,7 @@ struct Bucket {
     temp.merge(o.temp);
     power.merge(o.power);
     sm.merge(o.sm);
+    tflops.merge(o.tflops);
     haveMask = haveMask || o.haveMask;
     maskOr |= o.maskOr;
   }
@@ -241,8 +246,6 @@ class Log {
         std::snprintf(b, sizeof b, "no sample for %.1f s", dt);
         event(device, at, "sample_gap", b);
       }
-    } else {
-      d.origin = at;
     }
     d.lastAt = at;
 
@@ -256,17 +259,7 @@ class Log {
       d.lastMask = s.throttleMask;
     }
 
-    const long slot = static_cast<long>(std::floor((at - d.origin) / d.width));
-    if (d.b.empty() || d.b.back().slot != slot) {
-      Bucket nb;
-      nb.slot = slot;
-      nb.first = at;
-      nb.last = at;
-      d.b.push_back(nb);
-    }
-    Bucket &b = d.b.back();
-    b.last = std::max(b.last, at);
-    b.first = std::min(b.first, at);
+    Bucket &b = bucketAt(d, at);
     ++b.n;
     if (s.haveTemp) b.temp.add(s.tempC);
     if (s.havePower) b.power.add(s.powerW);
@@ -276,6 +269,30 @@ class Log {
       b.maskOr |= s.throttleMask;
     }
     while (d.b.size() > kMaxBuckets) coarsen(&d.b, &d.width);
+  }
+
+  // throughput records one completed kernel's own rate, in TFLOPS, into the
+  // bucket it finished in. A bucket's tflops triple is then the slowest,
+  // mean and fastest kernel of that window: a device that slowed down under
+  // heat shows it as a falling max, not as a flat mean.
+  void throughput(int device, double at, double tflops) {
+    if (!(tflops >= 0) || std::isinf(tflops)) return;
+    Dev &d = dev(device);
+    bucketAt(d, at).tflops.add(tflops);
+    while (d.b.size() > kMaxBuckets) coarsen(&d.b, &d.width);
+  }
+
+  // counter takes a cumulative count since the window began (ECC errors) and
+  // records an event whenever it rises. Calling it again with the same total
+  // records nothing, so it is safe from code that runs on every report.
+  void counter(int device, double at, const std::string &name, unsigned long long total) {
+    Dev &d = dev(device);
+    unsigned long long &last = d.counters[name];
+    if (total <= last) return;
+    char b[96];
+    std::snprintf(b, sizeof b, "+%llu (%llu since the window began)", total - last, total);
+    last = total;
+    event(device, at, name, b);
   }
 
   void event(int device, double at, const std::string &kind, const std::string &detail) {
@@ -356,13 +373,38 @@ class Log {
   struct Dev {
     int index = 0;
     double width = 1.0;
+    bool originSet = false;
     double origin = 0;
     double lastAt = -1;
     double minInterval = 0;
     bool maskKnown = false;
     unsigned long long lastMask = 0;
+    std::map<std::string, unsigned long long> counters;
     std::vector<Bucket> b;
   };
+
+  // bucketAt is the bucket a reading at `at` belongs in. Slots are counted
+  // from the device's first reading of any kind. A reading older than the
+  // newest bucket (a wall clock stepped back) goes into the newest bucket
+  // rather than reopening history.
+  static Bucket &bucketAt(Dev &d, double at) {
+    if (!d.originSet) {
+      d.originSet = true;
+      d.origin = at;
+    }
+    const long slot = static_cast<long>(std::floor((at - d.origin) / d.width));
+    if (d.b.empty() || d.b.back().slot < slot) {
+      Bucket nb;
+      nb.slot = slot;
+      nb.first = at;
+      nb.last = at;
+      d.b.push_back(nb);
+    }
+    Bucket &b = d.b.back();
+    b.last = std::max(b.last, at);
+    b.first = std::min(b.first, at);
+    return b;
+  }
 
   Dev &dev(int index) {
     for (Dev &d : devs_) {
@@ -411,6 +453,7 @@ class Log {
     l += triple("tempC", b.temp, 1);
     l += triple("powerW", b.power, 1);
     l += triple("smMHz", b.sm, 0);
+    l += triple("tflops", b.tflops, 2);
     if (b.haveMask) l += ",\"throttleMask\":" + std::to_string(b.maskOr);
     return l + "}\n";
   }

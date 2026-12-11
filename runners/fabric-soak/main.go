@@ -495,6 +495,7 @@ func emit(s *soak, c *counterReport, partial bool) {
 		}
 	}
 	_ = partial
+	fmt.Print(s.devlogArtifact(c)) // #755: after the final figures, once
 }
 
 func trim(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }

@@ -694,11 +694,15 @@ and both ROCm soaks) emits a fenced `devlog.ndjson` artifact (#755), bounded to
 either
 
 - a **bucket**: one device's count and `[min, mean, max]` of temperature,
-  power and SM clock over a window, with the OR of the throttle masks seen in
-  it and the window's first and last sample as UTC timestamps; or
+  power, SM clock and per-kernel throughput (`tflops`: the slowest, mean and
+  fastest kernel that completed in the window), with the OR of the throttle
+  masks seen in it and the window's first and last reading as UTC timestamps;
+  or
 - an **event**: a throttle-mask transition, a gap in the sampler, new data
-  miscompares, or a kernel Xid line verbatim (NVIDIA engines), each with the
-  UTC time it was observed.
+  miscompares, a rise in the ECC error count (NVIDIA), or a kernel fault line
+  verbatim (NVIDIA Xid; amdgpu reset and uncorrectable-RAS lines on ROCm,
+  matched with the same patterns the ROCm verdict counts), each with the UTC
+  time it was observed.
 
 When a device's buckets fill, neighbours merge and the width doubles, so a
 week-long soak keeps the whole run at a coarser resolution, and a short
@@ -706,8 +710,18 @@ excursion is still the max of whatever bucket now covers it, which plain
 subsampling cannot promise. Events keep the first and the last of the run and
 count what was dropped between them; throttle transitions are kept apart so a
 chattering power cap cannot push a miscompare out. A field the driver did not
-return is omitted, never written as zero. ROCm buckets carry no throttle mask
-and the ROCm engines record no Xid events yet.
+return is omitted, never written as zero. ROCm buckets carry no throttle mask.
+
+fabric-soak, memory-stress and memory-retention emit the same artifact from a
+Go copy (`devlog.go`, byte-identical in the three): per-window bandwidth and
+failed or refused windows with port-counter rises; stressapptest's hardware
+errors and final status; per-pattern bit flips and verify time.
+
+In-cluster, a run's artifacts share one 900 KiB ConfigMap. When a pod's
+evidence would not fit, the operator evicts the MIDDLE of the record first:
+the first and latest segment of each result, every non-passing segment and
+the one before it are never evicted, and an evicted ref keeps its name, size
+and digest with a note saying it was given up for space.
 
 Shared byte-for-byte through `devlog.h`, unit-tested by
 `runners/gpu-burn/devlog_test.cc` and, through the real `pkg/runner` parser and

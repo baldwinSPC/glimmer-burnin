@@ -230,6 +230,21 @@ inline double nowSeconds() {
 
 inline void sleepMillis(long ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+// drainKernelEventsForDevlog puts amdgpu reset and uncorrectable-RAS lines into
+// the device log (#755), timed when they appeared rather than when the soak
+// ended. It reads /dev/kmsg through a Watch of its own, opened on the first
+// call: each reader of /dev/kmsg keeps its own position, so the verdict's
+// watch in run() still sees every line. The patterns are the ones run() counts
+// as faults; a line here is evidence and changes no count.
+inline void drainKernelEventsForDevlog() {
+	static kmsg::Watch watch;
+	watch.Collect([](const std::string &line) {
+		if (kmsg::MatchesAll(line, {"amdgpu", "reset"}) || kmsg::MatchesAll(line, {"amdgpu", "uncorrectable"})) {
+			devlog::process().event(-1, devlog::wallNow(), "amdgpu", line);
+		}
+	});
+}
+
 // ── sysfs telemetry ─────────────────────────────────────────────────────────
 //
 // sysfs rather than amd-smi, for the reason recorded across this whole AMD
@@ -926,6 +941,8 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					float ms = 0.0f;
 					if (hipEventElapsedTime(&ms, d->evStart, d->evStop) == hipSuccess && ms > 0.0f) {
 						d->totalGemmSeconds += ms / 1000.0;
+						devlog::process().throughput(d->index, devlog::wallNow(),
+						                             2.0 * static_cast<double>(d->n) * d->n * d->n / (ms / 1000.0) / 1e12);
 					}
 					unsigned long long diffs = 0, nonfinite = 0;
 					if (hipMemcpy(&diffs, d->dDiffs, sizeof(diffs), hipMemcpyDeviceToHost) != hipSuccess ||
@@ -969,6 +986,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 				ds.haveSm = d->sclkN > sclkN;
 				ds.smMHz = d->sclkSum - sclkSum;
 				if (ds.haveTemp || ds.havePower || ds.haveSm) devlog::process().sample(d->index, devlog::wallNow(), ds);
+				drainKernelEventsForDevlog();
 			}
 		}
 		if (!anyActive) break;
