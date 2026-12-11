@@ -159,6 +159,8 @@ func TestTheCompatibilityMatrixListsTheCurrentDefaults(t *testing.T) {
 	}
 	want := map[string]bool{}
 	for _, ref := range runnerimages.All() {
+		// The matrix names each image by tag; the default also pins its digest.
+		ref, _, _ = strings.Cut(ref, "@")
 		want[ref] = true
 	}
 	if len(want) < 10 {
