@@ -602,6 +602,24 @@ both read would change acceptance reporting for both.
 new field is not a schema break and does not warrant rejecting the envelope.
 Reject on `version` alone.
 
+**Compatibility rules within a version.**
+
+- Fields are only **added**. A field is never removed, renamed, retyped or
+  given a new meaning without a new `version`.
+- A new optional field is `omitempty` and its absence means *not observed*.
+- A reader **ignores unknown fields** and rejects on `version` alone.
+  `pkg/contract` decodes tolerantly, and `TestEnvelopeDecodeIgnoresUnknownFields`
+  pins it.
+- The JSON Schema for the envelope is generated from the Go types and committed
+  at [`pkg/contract/schema/envelope.schema.json`](../pkg/contract/schema/envelope.schema.json).
+  Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
+  fails when the committed copy is stale. The schema does not set
+  `additionalProperties: false`, on purpose.
+- `burnin report` and `burnin compare` are the one exception today: they refuse
+  unknown fields, deliberately, so a CLI older than the operator says it does
+  not understand the whole record rather than rendering a partial one
+  (see [reports.md](reports.md)).
+
 **What a consumer should do with a field it expected and did not get:** treat
 absence as absence, not as zero. Every optional field here is `omitempty`, and
 several of them mean something precise by being absent — `cancelReason` outside
