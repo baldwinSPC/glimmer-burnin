@@ -149,6 +149,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		// Dimensional.
 		"algBandwidthGBs":            {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"busBandwidthGBs":            {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"minBusBandwidthGBs":         {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"ranks":                      {UnitNone, ThresholdUseEvidence},
 		"ncclTransport":              {UnitNone, ThresholdUseEvidence},
 		"hostToDeviceBandwidthGBs":   {UnitGigabytesPerSecond, ThresholdUseAcceptance},

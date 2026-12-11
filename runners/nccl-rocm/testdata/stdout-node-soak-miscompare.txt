@@ -1,0 +1,11 @@
+ranks=8
+device_count=8
+devices_visible=8
+elapsed_s=600.12
+wrong_count=4096
+peak_size_bytes=67108864
+algbw=181.0000
+busbw=316.7500
+minBusBandwidthGBs=290.0100
+iterations_completed=9811
+NCCL_PAIR_FAIL: the allreduce returned incorrect data at 4096 element(s): every element should equal its expected value

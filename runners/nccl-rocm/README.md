@@ -66,17 +66,78 @@ builds NCCL from source and links it statically, so no vendor `.so` ships at
 all. HIP has no comparable static path, so the `ldd` closure is copied instead —
 plus the known dlopen'd companions, since `ldd` cannot see those.
 
-## Transport: TCP/Ethernet, deliberately
+## Transport: requested, checked, then pinned
 
-This runner is socket-only. That is what AMD themselves support on this
-hardware — the ROCm 7.13 notes describe multi-node collectives for Ryzen AI Max
-300 *"connected over Ethernet"* across up to 4 nodes, with no RDMA requirement.
+`BURNIN_NCCL_TRANSPORT` says which fabric the profile means, and the runner
+refuses (exit 3) before RCCL initialises anything when that fabric is not there
+(`rccl_transport.h`, unit-tested against fixture sysfs trees in `testdata/`).
+RCCL is then pinned to it with `NCCL_NET`, because RCCL — like NCCL — otherwise
+falls back from IB verbs to TCP **without failing**, and a RoCE pair measured
+over the management NIC reads as a degraded fabric.
 
-The NVIDIA image additionally raises memlock limits and configures `NCCL_IB_*`
-for an RDMA fabric. **A RoCE path for AMD is a follow-up, not a silent
-omission** — the community E810 setup on Framework Desktops is real and roughly
-13× better on latency, and it deserves its own work rather than an untested
-branch here.
+| `BURNIN_NCCL_TRANSPORT` | Sets (only if unset) | Refuses when |
+|---|---|---|
+| `socket` (default) | `NCCL_NET=Socket`, `NCCL_IB_DISABLE=1` | `NCCL_SOCKET_IFNAME` names no interface, or only down ones; `NCCL_NET=IB` or `NCCL_IB_DISABLE=0` contradict it |
+| `rdma` | `NCCL_NET=IB`, `NCCL_IB_DISABLE=0`, `NCCL_IB_HCA`, `NCCL_IB_GID_INDEX` (RoCE), `NCCL_SOCKET_IFNAME` (RoCE) | no RDMA device; no ACTIVE port; a port `NCCL_IB_HCA` names is not ACTIVE or does not exist; InfiniBand and RoCE rails mixed; RoCE rails with no RoCE v2 IPv4 GID or disagreeing on its index; `RLIMIT_MEMLOCK` < 64 MiB after raising soft to hard; `libibverbs.so.1` does not load; `NCCL_IB_DISABLE=1` or `NCCL_NET=Socket` contradict it |
+
+**Rail selection.** With `NCCL_IB_HCA` unset every ACTIVE port is a rail, named
+exactly (`=rdma0:1,rdma1:1`) — NCCL's default is prefix matching, so `rdma1`
+would also take `rdma10`. On a node with a frontend RDMA NIC beside the GPU
+rails, set `NCCL_IB_HCA` to the rails; the runner validates what it names and
+refuses a named rail that is down rather than striping around it. An operator's
+own `NCCL_*` value always wins over a derived one. On RoCE the bootstrap is kept
+on the first rail's netdev, as the NVIDIA image does.
+
+The NVIDIA image's route-based single-port discovery (`runners/nccl/rdma.go`) is
+not ported: it answers "which port reaches this one peer", and a Group on a
+rail-optimised fabric has no single peer.
+
+The image now carries rdma-core (`libibverbs1`, `librdmacm1`,
+`ibverbs-providers`; dual GPL-2.0/BSD, consumed under BSD, not linked — RCCL
+dlopens it). Ubuntu 24.04's providers cover mlx5, bnxt_re and irdma. A NIC
+whose verbs provider is newer than that package (AMD Pensando `ionic`, for one)
+passes the sysfs pre-flight and then fails RCCL's IB init — exit 3, never a
+silent socket run, because `NCCL_NET=IB` is pinned.
+
+What this does **not** do is read RCCL's own log afterwards to confirm the
+transport it used; pinning `NCCL_NET` makes a fallback an error rather than a
+silent substitution, but the post-run evidence line (`ncclTransport`) is
+separate work.
+
+## Every allocated device, at every scope
+
+A rank drives **every device it was allocated**: one communicator per local
+device, all joined through one bootstrap handle inside one RCCL group, global
+rank `r * perRank + i`. Three MI300X-class nodes of eight are a clique of 24,
+`ranks=24`, and bus bandwidth uses the 24-rank factor. `deviceCount` is what
+this rank drove; `devicesVisible` what HIP showed it.
+
+Every rank reports its device count in its bootstrap hello, and rank 0 forms
+the clique only if they all agree; otherwise every rank exits 3 with the
+counts, instead of a ragged clique hanging in init.
+
+**Budget.** The devices are the ones `BURNIN_RESOURCE_LIMITS` says the pod was
+allocated (`amd.com/gpu`), via the shared `device_fold.h`. Budget ≠ visible is
+exit 3 at every scope — a pod handed one card on an eight-card node does not
+drive card 0 and call it the node. Absent (bare metal) drives every visible
+device. Zero visible is exit 3 on a rank (a skip would strand its peers) and
+stays a skip at Node scope.
+
+## Duration: sweep or soak
+
+`BURNIN_NCCL_MODE`:
+
+- **`sweep`** (default) — the geometric sweep, cut short once
+  `BURNIN_DURATION_SECONDS` has elapsed; `busbw`/`algbw` are the peak.
+- **`soak`** — the full sweep, then the largest size (128 MiB) in batches of 10
+  until the duration is spent, every batch checked for correctness.
+  Adds `minBusBandwidthGBs` (the **worst** batch — the soak's gate) and
+  `iterationsCompleted`. `busBandwidthGBs` keeps meaning the sweep's peak.
+
+**Every rank stops together.** Each rank votes after every size and every batch,
+and the votes are MAX-reduced over the clique, so all ranks launch the same
+number of collectives. The previous per-rank `elapsed > duration` check could
+leave one rank launching a collective its peer had already stopped for.
 
 ## A collective of one measures nothing
 
@@ -119,19 +180,14 @@ Same naming decision as NVIDIA's runner: `busBandwidthGBs`/`algBandwidthGBs`
 keep their names at every scope and for every collective — see
 `pkg/contract/metrics.go`'s doc comment.
 
-**`BURNIN_DURATION_SECONDS` bounds this sweep, and NVIDIA's `nccl` does not
-follow the same shape.** This file's cross-node path has always swept sizes
-geometrically until the duration budget ran out, so the new Node-scope path
-follows that pre-existing convention; `nccl_pair.cu`'s Node-scope path instead
-follows NCCL's own pre-existing convention of a fixed 5-size list, unbounded by
-duration, matching how its Pair/Group paths have always worked (there,
-`BURNIN_DURATION_SECONDS` bounds only the rendezvous wait). Neither vendor's
-Node-scope path invented this difference — each inherited its own file's
-established sweep shape — but it means a profile setting `durationSeconds` on
-`nccl` gets a wall-clock-bounded sweep on AMD and a fixed one on NVIDIA. This
-is accepted rather than papered over: harmonising the two would mean rewriting
-one vendor's PRE-EXISTING cross-node sweep, which is out of scope for the
-Node-scope addition that motivated this note.
+`BURNIN_DURATION_SECONDS` bounds the Node-scope sweep exactly as it bounds
+the cross-node one, and `BURNIN_NCCL_MODE=soak` applies here too. NVIDIA's
+`nccl` Node scope instead runs a fixed 5-size list unbounded by duration — each
+inherited its own file's sweep shape, so a profile setting `durationSeconds` on
+`nccl` gets a wall-clock-bounded sweep on AMD and a fixed one on NVIDIA. The
+Node path now reports the sweep's peak `busbw`/`algbw` (it previously printed
+only per-size lines, which no gate could read) and exits 3 if no size produced
+a timed result.
 
 At **n=2 the factor is exactly 1**, so `busBandwidthGBs == algBandwidthGBs` for
 a Pair. That is not a rounding artifact — a two-rank all-reduce moves each byte
@@ -158,16 +214,24 @@ the rank count.
 wrong is the one hardware verdict this runner returns.
 
 **Error (3)** — bootstrap failure, HIP/RCCL API failure, fewer than two ranks,
-or no size producing a timed result. Hardware unjudged, retry available.
+no size producing a timed result (at every scope), an allocation budget that
+does not match the visible devices, ranks disagreeing on their device count, a
+requested transport that is not available, or an unrecognised
+`BURNIN_NCCL_MODE`/`BURNIN_NCCL_TRANSPORT`. Hardware unjudged, retry available.
 
 **Skip (2)** — a Node-scope invocation with fewer than two devices — every
 Strix Halo box, one iGPU each.
 
 ## Status — read before pinning
 
-- **NOT VERIFIED ON HARDWARE.** The bandwidth arithmetic and sweep selection are
-  unit-tested without a GPU (`collective_bw_test.cc`); the HIP/RCCL path is
-  compile-verified only. Tracked in issue #320. The Node-scope `>=2`-device
+- **NOT VERIFIED ON HARDWARE.** The bandwidth arithmetic, sweep selection,
+  budget, rank arithmetic, soak bookkeeping and transport pre-flight are
+  unit-tested without a GPU (`collective_bw_test.cc`, `rccl_transport_test.cc`)
+  and the output is held to the parser by `runners/ncclrocm_metricnames_test.go`;
+  the HIP/RCCL path is compile-verified only. Multi-GPU ranks, the RDMA
+  transport and soak mode need MI300X-class multi-node hardware with an RDMA
+  fabric, which this project does not have — and an image built for gfx942/950
+  (#876). Tracked in issue #320. The Node-scope `>=2`-device
   path additionally has no MI300X-class hardware to run on at all — see issue
   #406.
 - **AMD's own multi-node validation on gfx1151 is thin.** PR #3415's test plan

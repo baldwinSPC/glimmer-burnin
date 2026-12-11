@@ -70,7 +70,7 @@ RUN set -eu; \
       fi; \
     done
 
-COPY rccl_pair.cc collective_bw.h /src/
+COPY rccl_pair.cc collective_bw.h device_fold.h rccl_transport.h /src/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \
@@ -139,12 +139,18 @@ RUN found=0; \
 # ── final: the binary plus exactly the ROCm libraries it resolves ────────────
 FROM ubuntu:24.04
 
-# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm,
-# so it is the one thing still installed here.  No ROCm apt repository is
-# configured at all — see the collection step above for why there would be no
-# point.
+# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
+# No ROCm apt repository is configured at all — see the collection step above
+# for why there would be no point.
+#
+# rdma-core (libibverbs1, librdmacm1, ibverbs-providers) is dual GPL-2.0 OR
+# BSD, consumed under the BSD option, as in the NVIDIA nccl image. RCCL
+# dlopen()s libibverbs for its IB/RoCE transport (BURNIN_NCCL_TRANSPORT=rdma);
+# without the providers the HCAs are invisible to it. It is not linked, so ldd
+# below never sees it — the runner's own pre-flight dlopens it and refuses rdma
+# with exit 3 if it does not load. The socket transport never touches it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libnuma1 ca-certificates \
+      libnuma1 ca-certificates libibverbs1 librdmacm1 ibverbs-providers \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /rocm-runtime/ /opt/rocm/lib/
