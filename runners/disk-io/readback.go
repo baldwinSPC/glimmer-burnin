@@ -52,7 +52,7 @@ func fillPattern(buf []byte) {
 	var key [32]byte
 	binary.LittleEndian.PutUint64(key[:], runSeed)
 	copy(key[8:], "glimmer-burnin disk-io pattern")
-	mrand.NewChaCha8(key).Read(buf) // never returns an error
+	_, _ = mrand.NewChaCha8(key).Read(buf) // never returns an error
 }
 
 // stampBlock marks buf as block idx of this run. buf must be at least

@@ -104,7 +104,7 @@ func TestBuildReadsTheHMACKeyFromItsSecret(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "hmac"},
 		Data:       map[string][]byte{"key": testHMACKey},
 	})
-	d, err := Build(context.Background(), c, webhookSinkWithHMAC("hmac"), time.Second)
+	d, err := Build(context.Background(), c, webhookSinkWithHMAC("hmac"), time.Second, TransportPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestBuildRefusesAnUnusableHMACKey(t *testing.T) {
 		Data:       map[string][]byte{"key": []byte("too-short")},
 	})
 	for _, name := range []string{"short", "missing"} {
-		_, err := Build(context.Background(), c, webhookSinkWithHMAC(name), time.Second)
+		_, err := Build(context.Background(), c, webhookSinkWithHMAC(name), time.Second, TransportPolicy{})
 		if err == nil || !IsPermanent(err) {
 			t.Errorf("secret %s: err = %v, want a permanent error", name, err)
 		}
@@ -246,7 +246,7 @@ func TestBuildGivesConfigMapSinksTheProcessSigner(t *testing.T) {
 		Spec: burninv1alpha1.BurnInSinkSpec{
 			Type: burninv1alpha1.SinkConfigMap, ConfigMap: &burninv1alpha1.ConfigMapSink{Name: "results"},
 		},
-	}, time.Second)
+	}, time.Second, TransportPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}

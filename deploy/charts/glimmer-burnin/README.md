@@ -45,7 +45,7 @@ please do not add one.
 | `envelopeSigning.secretName` | `""` | a Secret holding a PKCS#8 PEM key under `envelopeSigning.key` (default `key.pem`); when set, every webhook delivery is signed into a `Burnin-Attestation` header and every ConfigMap-sink entry into `binaryData["<deliveryId>.dsse.json"]`. An unreadable key stops the manager from starting rather than delivering unsigned |
 | `scale.maxConcurrentReconciles` | `1` | BurnInRun workers; admission and the cordon stamp keep runs that share a node apart, so raising it only stops unrelated runs queueing |
 | `scale.cacheOwnedOnly` | `true` | caches only the Pods and Services the operator created, and reads ConfigMaps directly, instead of holding every one in the cluster |
-| `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run. Ignored when `rbac.watchNamespaces` is set: a namespace-scoped cache cannot see a run in another namespace, so admission lists every run uncached |
+| `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run.|
 | `gc.reapRendezvous` | `true` | deletes a Pair or Group attempt's Service once recorded, and its pods when it passed with its logs read; failing attempts keep their pods until the run's TTL |
 | `gc.scheduleRunTTL` | `168h` | TTL for schedule-created runs whose template sets none; `0s` keeps them until the schedule's history limits remove them |
 

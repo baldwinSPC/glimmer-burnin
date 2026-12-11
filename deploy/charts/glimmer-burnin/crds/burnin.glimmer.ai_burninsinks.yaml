@@ -325,6 +325,36 @@ spec:
               webhook:
                 description: Webhook config (Type=Webhook).
                 properties:
+                  hmacSecretRef:
+                    description: |
+                      HMACSecretRef references a Secret key holding a shared HMAC key of at
+                      least 32 bytes (optional). When set, every delivery carries
+                      Burnin-Signature-256: sha256=<hex HMAC-SHA256(key, body)> over the exact
+                      body bytes, for a receiver that cannot verify the DSSE attestation in
+                      Burnin-Attestation. The key's bytes are used exactly as stored, trailing
+                      newline included.
+                    properties:
+                      key:
+                        description: The key of the secret to select from.  Must be
+                          a valid secret key.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the Secret or its key must be
+                          defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
                   insecureSkipVerify:
                     description: |-
                       InsecureSkipVerify disables TLS verification (dev only). It is honoured

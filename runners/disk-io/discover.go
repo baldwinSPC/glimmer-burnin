@@ -57,7 +57,7 @@ func discoverNVMeDirs(mountinfo, sysBlock string, isDir func(string) bool) []str
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only
 
 	byNS := map[string]string{}
 	sc := bufio.NewScanner(f)

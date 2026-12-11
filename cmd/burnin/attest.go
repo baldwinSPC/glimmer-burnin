@@ -123,7 +123,7 @@ func runAttestKeygen(args []string) error {
 			return exitWith(exitError, err)
 		}
 		if _, err := h.Write(f.body); err != nil {
-			h.Close()
+			_ = h.Close() // the write error being returned is the one that matters
 			return exitWith(exitError, err)
 		}
 		if err := h.Close(); err != nil {
@@ -378,9 +378,9 @@ func writeAttestation(dst string, env attest.Envelope) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }() // best-effort: gone after the rename, stray only on failure
 	if _, err := tmp.Write(append(b, '\n')); err != nil {
-		tmp.Close()
+		_ = tmp.Close() // the write error being returned is the one that matters
 		return err
 	}
 	if err := tmp.Close(); err != nil {

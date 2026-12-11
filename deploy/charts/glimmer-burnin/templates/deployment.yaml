@@ -54,9 +54,6 @@ spec:
             {{- if .Values.envelopeSigning.secretName }}
             - --envelope-signing-key=/etc/burnin/signing/{{ .Values.envelopeSigning.key }}
             {{- end }}
-            {{- with .Values.rbac.watchNamespaces }}
-            - --watch-namespaces={{ join "," . }}
-            {{- end }}
             {{- with .Values.extraArgs }}{{- toYaml . | nindent 12 }}{{- end }}
           env:
             # Two things need the operator's own namespace and neither may guess

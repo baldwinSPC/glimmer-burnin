@@ -237,7 +237,7 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
                      BurnInSchedule, BurnInSink, NodeFingerprint,
-                     BurnInResult, BurnInPolicy (cluster-scoped)
+                     BurnInResult
 api/v1beta1/         the same kinds at v1beta1: root types only, every other
                      type an alias of v1alpha1's (docs/api-versioning.md)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
@@ -693,19 +693,6 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
-- **Who may test what is the OPERATOR's word, enforced at admission only.** A
-  cluster-scoped `BurnInPolicy` named `default` lists, per namespace, the nodes
-  its runs may target, its ceilings (`maxConcurrentNodes`, `maxRunSeconds`,
-  `allowForce`), and facility ceilings across all runs (`maxCordonedNodes`,
-  `maxPowerWatts`). It is checked in `admission_policy.go`, from `admit`, before
-  the plan is pinned — never in `burninrun_controller.go`'s step loop. Absent
-  is unrestricted (the pre-policy behaviour); present is FAIL CLOSED: an
-  unlisted namespace, an unreadable node, a node of unknown draw under a power
-  budget all refuse. The ceilings a run was admitted under live in
-  `status.admittedCeilings`, which its author cannot write, and
-  `maxConcurrentNodes()`/`runDeadline()` clamp to them, so a spec edit after
-  admission can lower load but never raise it. A refusal never names a run in
-  another namespace.
 - **A rack limit is counted across EVERY run, and only ever tightened.** The
   per-rack node and power limits (`--max-concurrent-nodes-per-rack`,
   `--rack-power-budget-watts`, `spec.racks`; `internal/controller/racks.go`)
