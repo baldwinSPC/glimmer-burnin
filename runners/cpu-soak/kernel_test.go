@@ -17,7 +17,8 @@ import (
 )
 
 func TestKernelIsDeterministicAndSeedDependent(t *testing.T) {
-	if kernel(seedFor(0)) != kernel(seedFor(0)) {
+	first, again := kernel(seedFor(0)), kernel(seedFor(0))
+	if first != again {
 		t.Fatal("the same seed gave two answers; a correct core could never match its reference")
 	}
 	if kernel(seedFor(0)) == kernel(seedFor(1)) {
