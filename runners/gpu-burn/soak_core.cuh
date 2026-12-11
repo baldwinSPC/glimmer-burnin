@@ -116,6 +116,7 @@
 #include <string>
 #include <vector>
 
+#include "devlog.h"
 #include "device_fold.h"
 #include "soak_series.h"
 #include "kmsg/kmsg_watch.h"
@@ -1423,6 +1424,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             if (cudaEventElapsedTime(&ms, d->evStart, d->evStop) == cudaSuccess && ms > 0.0f) {
               d->totalFlops += d->flopsPerGemm;
               d->totalGemmSeconds += ms / 1000.0;
+              devlog::process().throughput(d->index, devlog::wallNow(), d->flopsPerGemm / (ms / 1000.0) / 1e12);
             }
           }
           if (cudaMemcpy(d->hostCounters, d->dCounters, sizeof(d->hostCounters),
@@ -1433,6 +1435,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             continue;
           }
           if (d->hostCounters[kCounterMiscompares] > d->prevMiscompares) {
+            devlog::process().event(d->index, devlog::wallNow(), "miscompare",
+                                    std::to_string(d->hostCounters[kCounterMiscompares] - d->prevMiscompares) +
+                                        " new miscompare(s), first bad index " +
+                                        std::to_string(d->hostCounters[kCounterFirstBadIndex]));
             d->sdcDetections++;
             d->prevMiscompares = d->hostCounters[kCounterMiscompares];
           }
@@ -1498,6 +1504,17 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           p.haveMask = d->s.lastMaskOk;
           p.throttleMask = d->s.lastReasonMask;
           d->s.series.add(p);
+          // #755: the same reading, wall-clock timed, into the bucketed log.
+          devlog::Sample ds;
+          ds.haveTemp = p.haveTemp;
+          ds.tempC = p.tempC;
+          ds.havePower = p.havePower;
+          ds.powerW = p.powerW;
+          ds.haveSm = true;
+          ds.smMHz = p.smMHz;
+          ds.haveMask = p.haveMask;
+          ds.throttleMask = p.throttleMask;
+          devlog::process().sample(d->index, devlog::wallNow(), ds);
         }
 
         // While genuinely idle (OFF phase), keep the "steady" throttle-reason
@@ -1540,7 +1557,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // same reason a single-device run does: a pod killed between two
       // progress prints still has an xidCount current as of the last drain.
       // The watch is process-wide, not per device.
-      xidWatch.Collect([&](const std::string &line) { xidTally.ObserveNvidia(line); });
+      xidWatch.Collect([&](const std::string &line) {
+        xidTally.ObserveNvidia(line);
+        if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+      });
       emitDeviceMeasurementImpl(k, reportable, foldRules, nvml, seq, nowSeconds() - runStart, visible,
                                windowS, mode, /*underMig=*/false, /*final=*/false, xidWatch, xidTally,
                                duty);
@@ -1735,7 +1755,10 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
 
   const double finished = nowSeconds();
-  xidWatch.Collect([&](const std::string &line) { xidTally.ObserveNvidia(line); });
+  xidWatch.Collect([&](const std::string &line) {
+    xidTally.ObserveNvidia(line);
+    if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+  });
   m->xidAvailable = xidWatch.Available();
   m->xidDropped = xidWatch.Dropped();
   m->xidUnavailableReason = xidWatch.Why();
@@ -1862,6 +1885,15 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       std::fputs(soakseries::renderArtifact(series, 200 * 1024, sampleIntervalMs / 1000.0).c_str(), stdout);
     }
   }
+  // #755: the bucketed series and the event log, every device, UTC-timed. The
+  // ECC delta each device's final report carries goes in as an event first.
+  for (const auto &r : finalReports) {
+    const auto ecc = r.values.find("ecc_errors");
+    if (ecc != r.values.end() && ecc->second > 0) {
+      devlog::process().counter(r.index, devlog::wallNow(), "ecc", static_cast<unsigned long long>(ecc->second));
+    }
+  }
+  if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 
   emitCommon();
 

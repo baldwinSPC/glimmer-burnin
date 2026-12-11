@@ -99,6 +99,11 @@ type BurnInRunReconciler struct {
 	// wires this from a plain clientset; tests stub it.
 	PodLogs func(ctx context.Context, namespace, name string) (string, error)
 
+	// ArtifactArchive, when set, receives payloads the run's artifact
+	// ConfigMap evicts to stay within budget (artifacts.go). Nil means an
+	// evicted payload is gone and its ref says so.
+	ArtifactArchive ArtifactArchive
+
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
 

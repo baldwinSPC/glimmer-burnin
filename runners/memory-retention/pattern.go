@@ -22,6 +22,18 @@ type execResult struct {
 	firstOffsetValid   bool
 	firstOffset        int64
 	firstOffsetPattern byte
+
+	// log is the per-pattern series and event log (#755, devlog.go). A
+	// pointer so the result stays copyable; allocated by runTest.
+	log *devLog
+}
+
+// devlogArtifact is the fenced devlog.ndjson, or "" when nothing was logged.
+func (r execResult) devlogArtifact() string {
+	if r.log == nil || r.log.empty() {
+		return ""
+	}
+	return r.log.render(devlogBudget)
 }
 
 // runTest runs planBytes' patterns in order against buf: fill, hold for
@@ -37,7 +49,7 @@ type execResult struct {
 // trivial to fake in a test (a stub returning true on whichever call number a
 // test wants to simulate an interruption at).
 func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf func(string, ...any)) (execResult, error) {
-	var res execResult
+	res := execResult{log: &devLog{}}
 
 	for _, want := range patternBytes {
 		if reason, stopped := stop(); stopped {
@@ -61,6 +73,15 @@ func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf f
 
 		res.bitFlips += vr.bitFlips
 		res.bytesFlipped += vr.bytesFlipped
+		now := time.Now()
+		res.log.sample(0, now, map[string]float64{
+			"bitFlips": float64(vr.bitFlips), "bytesFlipped": float64(vr.bytesFlipped),
+			"verifySeconds": now.Sub(verifyStart).Seconds(),
+		})
+		if vr.bitFlips > 0 {
+			res.log.event(0, now, "bit_flips", devlogf("pattern 0x%02X: %d bit flip(s) in %d byte(s)",
+				want, vr.bitFlips, vr.bytesFlipped))
+		}
 		if vr.firstOffsetValid && !res.firstOffsetValid {
 			res.firstOffsetValid = true
 			res.firstOffset = vr.firstOffset

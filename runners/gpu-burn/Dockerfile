@@ -94,6 +94,7 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=compute_121"
 
 COPY gpu_burn.cu /src/gpu_burn.cu
+COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
