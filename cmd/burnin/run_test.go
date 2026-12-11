@@ -183,11 +183,29 @@ func TestExitCodesKeepErrorDistinctFromFail(t *testing.T) {
 		{"an error", []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunError}}, exitError},
 		{"a failure outranks an error", []localrun.TestResult{{Name: "a", Phase: api.RunError}, {Name: "b", Phase: api.RunFailed}}, exitFail},
 		{"everything skipped is not a pass", []localrun.TestResult{{Name: "a", Phase: api.RunSkipped}, {Name: "b", Phase: api.RunSkipped}}, exitNothingJudged},
+		{"one pass beside a skip passes", []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunSkipped}}, exitPass},
 	}
 	for _, r := range rows {
 		if got := codeFor(localrun.Report{Results: r.results}, plan); got != r.want {
 			t.Errorf("%s: exit = %d, want %d", r.name, got, r.want)
 		}
+	}
+}
+
+// spec.minimumEvidence reaches the exit code through the same rule the
+// operator's finalize uses (#611).
+func TestExitCodeHonoursMinimumEvidence(t *testing.T) {
+	plan := localrun.Plan{MinimumEvidence: 2, Tests: []localrun.PlannedTest{
+		{Name: "a", Required: true},
+		{Name: "b", Required: true},
+	}}
+	one := []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunSkipped}}
+	if got := codeFor(localrun.Report{Results: one}, plan); got != exitNothingJudged {
+		t.Errorf("one pass against a floor of two: exit = %d, want %d", got, exitNothingJudged)
+	}
+	two := []localrun.TestResult{{Name: "a", Phase: api.RunPassed}, {Name: "b", Phase: api.RunPassed}}
+	if got := codeFor(localrun.Report{Results: two}, plan); got != exitPass {
+		t.Errorf("two passes against a floor of two: exit = %d, want %d", got, exitPass)
 	}
 }
 
@@ -716,5 +734,31 @@ spec:
 	_, _, err = s.buildPlan("", "n1", 0, nil)
 	if err == nil || !strings.Contains(err.Error(), "node-cycle") {
 		t.Fatalf("buildPlan accepted it: %v", err)
+	}
+}
+
+func TestPlanEstimatePrintsTheWorkedArithmetic(t *testing.T) {
+	p := writeSuite(t, `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: soak72
+spec:
+  tests:
+    - inline:
+        kind: thermal-soak
+        durationSeconds: 259200
+`)
+	var out strings.Builder
+	if err := runEstimate([]string{"-f", p, "--nodes", "100", "--max-concurrent-nodes", "8", "--node-watts", "1000"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"wall-clock  39.0 d", "node-hours  7200.0", "energy      7200.0 kWh"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	if err := runEstimate([]string{"-f", p}, &out); err == nil {
+		t.Error("--nodes is required")
 	}
 }

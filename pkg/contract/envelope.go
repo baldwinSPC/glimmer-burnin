@@ -22,6 +22,16 @@ import (
 // whose Version they do not recognise rather than guess at its shape.
 const Version = "burnin.glimmer.ai/v1alpha1"
 
+// SchemaMajor is the major version of the envelope schema this build
+// understands, carried on the wire as Envelope.SchemaVersionMajor.
+//
+// It increments only on a breaking change (a field removed, retyped or given a
+// new meaning). Additive changes do not move it. A reader ignores unknown
+// fields but refuses an envelope whose major is greater than this: it cannot
+// know what changed meaning, and guessing is how a measurement run gets read as
+// a certification.
+const SchemaMajor = 1
+
 // Reason is why a delivery was sent. It exists so a receiver can tell a routine
 // progress update from a terminal verdict without diffing state.
 type Reason string
@@ -329,9 +339,35 @@ type Progress struct {
 	CurrentNodes []string `json:"currentNodes,omitempty"`
 }
 
+// Delta is what changed since an earlier checkpoint of the same run.
+//
+// It is an ADDITIVE convenience on a checkpoint envelope that is still sent in
+// full: a consumer that ignores it loses nothing, and one that follows progress
+// can read the change without diffing. Absent on the first checkpoint, and
+// whenever the operator no longer holds the previous one (a restart); absence
+// means "not computed", never "nothing changed".
+type Delta struct {
+	// SinceSequence is the checkpoint sequence the change is measured from.
+	SinceSequence int `json:"sinceSequence"`
+	// Results carries only the metrics whose value differs from, or is new
+	// since, that checkpoint. A result with no such metric is left out.
+	Results []DeltaResult `json:"results"`
+}
+
+// DeltaResult is the changed metrics of one result, identified by Name and Nodes
+// as in Envelope.Results.
+type DeltaResult struct {
+	Name    string            `json:"name"`
+	Nodes   []string          `json:"nodes,omitempty"`
+	Metrics map[string]string `json:"metrics"`
+}
+
 // Envelope is the delivered document.
 type Envelope struct {
 	Version string `json:"version"`
+	// SchemaVersionMajor is the integer major of the schema, see SchemaMajor.
+	// Absent on envelopes from operators that predate it, which are major 1.
+	SchemaVersionMajor int `json:"schemaVersionMajor,omitempty"`
 
 	// Baseline says this run MEASURED rather than certified.
 	//
@@ -391,6 +427,10 @@ type Envelope struct {
 	// as "no suspects". It is ATTRIBUTION, never a verdict: Phase and Results
 	// already decide, and nothing here changes them.
 	PairMatrix []PairMatrixSummary `json:"pairMatrix,omitempty"`
+
+	// Delta is the change since the previous checkpoint. Only on a checkpoint;
+	// see Delta.
+	Delta *Delta `json:"delta,omitempty"`
 }
 
 // PairMatrixSummary mirrors v1alpha1.PairMatrixSummary; internal/sink's
@@ -454,6 +494,9 @@ func NewDeliveryID(runUID string, reason Reason, eventKey string) string {
 // It is applied before sending: shipping a malformed document to a consumer's
 // ingest endpoint is worse than failing locally where the error is visible.
 func (e *Envelope) Validate() error {
+	if err := e.CheckReadable(); err != nil {
+		return err
+	}
 	switch {
 	case e.Version == "":
 		return &ValidationError{Field: "version", Reason: "must be set"}
@@ -480,6 +523,16 @@ func (e *Envelope) Validate() error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// CheckReadable refuses an envelope from a newer major schema than this build
+// understands. It is the whole of a reader's compatibility check: tolerant of
+// unknown fields, closed on the major version.
+func (e *Envelope) CheckReadable() error {
+	if e.SchemaVersionMajor > SchemaMajor {
+		return &ValidationError{Field: "schemaVersionMajor", Reason: "envelope is schema major " + strconv.Itoa(e.SchemaVersionMajor) + " but this build understands up to " + strconv.Itoa(SchemaMajor) + "; upgrade to read it"}
 	}
 	return nil
 }

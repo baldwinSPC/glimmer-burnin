@@ -119,6 +119,19 @@ type BurnInTestSpec struct {
 	// +kubebuilder:validation:Required
 	Kind TestKind `json:"kind"`
 
+	// RequireOutput makes an exit 0 that printed nothing an Error rather than
+	// a Pass: no key=value line, no "n/a" declaration, and no upper-case
+	// `*_PASS` marker at the start of a line means the runner measured nothing.
+	//
+	// Every built-in kind is held to this whether or not it is set — each of
+	// their runners prints its measurements, so silence there is a runner that
+	// died or was killed before its first line. It exists for `custom` (and any
+	// other kind this project does not ship), whose exit 0 alone is honoured
+	// unless this is true, because a site's own image may legitimately report
+	// by exit code only.
+	// +optional
+	RequireOutput bool `json:"requireOutput,omitempty"`
+
 	// Scope is the topology the test needs.
 	// +kubebuilder:default=Node
 	Scope TestScope `json:"scope,omitempty"`

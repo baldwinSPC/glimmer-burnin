@@ -194,6 +194,13 @@ negotiate: the client reports its limit in the hello and the **server plans for
 the smaller of the two**, because the two pods can be given different limits and
 a plan that fits only the side that chose it fails on the other.
 
+A reduced run still passes with a healthy number, so the result records the
+reduction itself: the decision line (the recorded Message) ends with
+`REDUCED TO FIT RLIMIT_MEMLOCK (...)`, and the client emits the plan it ran as
+evidence metrics — `messageBytes`, `queuePairs`, `bandwidthWindowS` and
+`memlockReduced` (1 when the plan was shrunk, else 0). They are not acceptance
+numbers; they say which plan produced `bandwidthGbps`.
+
 If the plan cannot be fitted even at the floor, the runner reports an **Error**
 naming `RLIMIT_MEMLOCK` rather than measuring something meaningless — a 4 KiB
 single-QP "bandwidth" says nothing about a link but would fail a correctly-set

@@ -469,9 +469,8 @@ struct Samples {
   double powerSum = 0.0;
   double powerMax = 0.0;
 
-  long utilN = 0;
-  double utilSum = 0.0;
-  double memUtilSum = 0.0;
+  // On-phase samples only; see soakseries::UtilTally.
+  soakseries::UtilTally util;
 
   long reasonsN = 0;
   unsigned long long reasonMask = 0;
@@ -520,7 +519,7 @@ struct SamplerState {
 };
 
 inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples *s,
-                       SamplerState *ok) {
+                       SamplerState *ok, bool loadOn = true) {
   unsigned int sm = 0;
   if (nvml.deviceGetClockInfo(dev, nvmlrt::kClockSM, &sm) != nvmlrt::kSuccess) return;
 
@@ -574,9 +573,7 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
   if (ok->util && nvml.deviceGetUtilizationRates != nullptr) {
     nvmlrt::Utilization u{0, 0};
     if (nvml.deviceGetUtilizationRates(dev, &u) == nvmlrt::kSuccess) {
-      s->utilN++;
-      s->utilSum += u.gpu;
-      s->memUtilSum += u.memory;
+      s->util.add(u.gpu, u.memory, loadOn);
     } else {
       ok->util = false;
       noteUnsupported("utilization");
@@ -666,7 +663,9 @@ struct Measurement {
 
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccKnown = false; // a real delta was computed on at least one device
-  unsigned long long eccErrors = 0;
+  unsigned long long eccErrors = 0;      // eccCorrected + eccUncorrected
+  unsigned long long eccCorrected = 0;   // window delta of the volatile corrected counter
+  unsigned long long eccUncorrected = 0; // window delta of the volatile uncorrected counter
 
   bool sustainedTflopsKnown = false;
   double sustainedTflops = 0.0;
@@ -765,8 +764,12 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   // and only when the part itself said it has no ECC subsystem. See EccSupport.
   if (m.eccSupport == nvmlrt::kEccAbsent) {
     std::printf("ecc_errors=n/a\n");
+    std::printf("ecc_corrected=n/a\n");
+    std::printf("ecc_uncorrected=n/a\n");
   } else if (m.eccKnown) {
     std::printf("ecc_errors=%llu\n", m.eccErrors);
+    std::printf("ecc_corrected=%llu\n", m.eccCorrected);
+    std::printf("ecc_uncorrected=%llu\n", m.eccUncorrected);
   }
   // xid_source is printed unconditionally, exactly as host-health does: it is
   // the label a reader checks FIRST when xid_count is absent, to tell "nothing
@@ -829,11 +832,11 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
 
 // ── per-device state ────────────────────────────────────────────────────────
 
-// readEccTotal sums the volatile corrected and uncorrected ECC counters.
+// readEccCounts reads the volatile corrected and uncorrected ECC counters.
 // Returns false if either half could not be read: a total assembled from one
 // half would understate the damage while looking like a complete answer.
-inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
-                         unsigned long long *out) {
+inline bool readEccCounts(const nvmlrt::Library &nvml, nvmlrt::Device dev,
+                          unsigned long long *outCorrected, unsigned long long *outUncorrected) {
   if (nvml.deviceGetTotalEccErrors == nullptr) return false;
   unsigned long long corrected = 0, uncorrected = 0;
   if (nvml.deviceGetTotalEccErrors(dev, nvmlrt::kMemoryErrorTypeCorrected, nvmlrt::kVolatileEcc,
@@ -844,7 +847,8 @@ inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
                                    &uncorrected) != nvmlrt::kSuccess) {
     return false;
   }
-  *out = corrected + uncorrected;
+  *outCorrected = corrected;
+  *outUncorrected = uncorrected;
   return true;
 }
 
@@ -892,7 +896,8 @@ struct DeviceCtx {
 
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccStartKnown = false;
-  unsigned long long eccStart = 0;
+  unsigned long long eccStartCorrected = 0;
+  unsigned long long eccStartUncorrected = 0;
 
   int n = 0;
   size_t elems = 0;
@@ -936,7 +941,10 @@ struct DeviceCtx {
 };
 
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
-// (any pointer may still be null).
+// (any pointer may still be null) and repeated calls. Each handle is cleared as
+// it is released: setupDevice's failure path releases, and the run's teardown
+// releases every context again, so without clearing a setup failure freed the
+// same buffers twice.
 inline void releaseDevice(DeviceCtx *d) {
   cudaSetDevice(d->index);
   // Events and stream first, then buffers, as before. reset() is a no-op on a
@@ -1049,7 +1057,7 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       if (d->index == 0) {
         std::printf("ecc_mode=%s\n", current == nvmlrt::kFeatureEnabled ? "enabled" : "disabled");
       }
-      d->eccStartKnown = readEccTotal(nvml, d->nvdev, &d->eccStart);
+      d->eccStartKnown = readEccCounts(nvml, d->nvdev, &d->eccStartCorrected, &d->eccStartUncorrected);
       if (!d->eccStartKnown) noteUnsupported("eccCounters");
     } else if (ercc == nvmlrt::kErrorNotSupported) {
       // The part says it has no ECC subsystem. This — and only this — is the
@@ -1194,9 +1202,13 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
   r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostCounters[kCounterMiscompares]);
   r.values["nonfinite_count"] = static_cast<double>(d.hostCounters[kCounterNonfinite]);
   if (d.eccSupport == nvmlrt::kEccPresent && d.eccStartKnown) {
-    unsigned long long now = 0;
-    if (readEccTotal(nvml, d.nvdev, &now)) {
-      r.values["ecc_errors"] = static_cast<double>(now > d.eccStart ? now - d.eccStart : 0);
+    unsigned long long nowC = 0, nowU = 0;
+    if (readEccCounts(nvml, d.nvdev, &nowC, &nowU)) {
+      const unsigned long long dc = nowC > d.eccStartCorrected ? nowC - d.eccStartCorrected : 0;
+      const unsigned long long du = nowU > d.eccStartUncorrected ? nowU - d.eccStartUncorrected : 0;
+      r.values["ecc_errors"] = static_cast<double>(dc + du);
+      r.values["ecc_corrected"] = static_cast<double>(dc);
+      r.values["ecc_uncorrected"] = static_cast<double>(du);
     }
   }
 
@@ -1255,6 +1267,8 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   if (get("ecc_errors", &v)) {
     m->eccKnown = true;
     m->eccErrors = static_cast<unsigned long long>(v);
+    if (get("ecc_corrected", &v)) m->eccCorrected = static_cast<unsigned long long>(v);
+    if (get("ecc_uncorrected", &v)) m->eccUncorrected = static_cast<unsigned long long>(v);
   }
   // Duty-cycle evidence (power-swing only). These keys are simply absent from
   // the fold for thermal-soak and gpu-burn — buildDeviceReport never adds them
@@ -1326,9 +1340,9 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
       m.powerCapEvents = first->s.powerCapEvents;
       m.reasonMask = first->s.reasonMask;
     }
-    if (first->s.utilN > 0) {
+    if (first->s.util.known()) {
       m.utilKnown = true;
-      m.meanUtilPct = first->s.mean(first->s.utilSum, first->s.utilN);
+      m.meanUtilPct = first->s.util.meanGpu();
     }
   }
 
@@ -1505,7 +1519,9 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
         // real clock dip, or fabricating a false one, exactly during the
         // event this kind exists to catch.
         const long nBefore = d->s.n;
-        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk);
+        // Utilization is judged over ON-phase samples only: an OFF-phase
+        // sample reads idle by design, not because the load failed to land.
+        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk, duty == nullptr || d->dutyOn);
         d->lastSampleAt = now;
         const bool sampleLanded = d->s.n > nBefore;
         if (sampleLanded) {
@@ -1799,9 +1815,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     m->reasonMask = ctxs.front().s.reasonMask;
     m->powerCapEvents = ctxs.front().s.powerCapEvents;
   }
-  if (!ctxs.empty() && ctxs.front().s.utilN > 0) {
+  if (!ctxs.empty() && ctxs.front().s.util.known()) {
     m->utilKnown = true;
-    m->meanUtilPct = ctxs.front().s.mean(ctxs.front().s.utilSum, ctxs.front().s.utilN);
+    m->meanUtilPct = ctxs.front().s.util.meanGpu();
   }
   if (!ctxs.empty() && ctxs.front().s.tempN > 0) {
     m->tempKnown = m->tempKnown || ctxs.front().s.tempN > 0;
@@ -1831,9 +1847,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       }
       if (d0.s.memN > 0) std::printf("memClockMHz=%.0f\n", d0.s.memSum / d0.s.memN);
       if (d0.s.powerN > 0) std::printf("mean_power_w=%.2f\n", d0.s.mean(d0.s.powerSum, d0.s.powerN));
-      if (d0.s.utilN > 0) {
-        std::printf("gpu_utilization_pct=%.2f\n", d0.s.mean(d0.s.utilSum, d0.s.utilN));
-        std::printf("mem_utilization_pct=%.2f\n", d0.s.mean(d0.s.memUtilSum, d0.s.utilN));
+      if (d0.s.util.known()) {
+        std::printf("gpu_utilization_pct=%.2f\n", d0.s.util.meanGpu());
+        std::printf("mem_utilization_pct=%.2f\n", d0.s.util.meanMem());
       }
       if (d0.s.reasonsN > 0) {
         std::printf("throttled_samples=%ld\n", d0.s.protectedSamples);

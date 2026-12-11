@@ -254,7 +254,7 @@ func Elect(key string, vals []Reading) (string, bool) {
 	// pkg/contract.Combination is what makes this a decision about the METRIC
 	// rather than about which rank happened to write last. Aggregation cannot
 	// stand in for it: elapsedS is Sum across windows and Max across ranks —
-	// eight ranks running 300s took 300s, not 2400s — and eccErrors is Last
+	// eight ranks running 300s took 300s, not 2400s — and remappedRows is Last
 	// across windows, which across ranks means "whatever rank 0 said", the
 	// defect itself.
 	switch c := contract.CombinationFor(key); c {

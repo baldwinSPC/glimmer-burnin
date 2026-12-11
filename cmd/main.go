@@ -142,30 +142,11 @@ func main() {
 		// fleet a node rather than a reconcile. See BurnInRunReconciler.APIReader.
 		APIReader: mgr.GetAPIReader(),
 		PodLogs: func(ctx context.Context, namespace, name string) (string, error) {
-			// Keep the TAIL, not the head: runners report progressively and
-			// the parser's contract is last-occurrence-wins, so the settled
-			// metric lines are the final ones. Head-truncating a chatty
-			// soak's log would silently drop exactly the lines that matter.
-			tail := int64(2000)
-			limit := int64(1 << 20)
-			req := clientset.CoreV1().Pods(namespace).GetLogs(name, &corev1.PodLogOptions{
-				Container:  "runner",
-				TailLines:  &tail,
-				LimitBytes: &limit,
+			// Tail window and client-side cap, never both server-side; see
+			// controller.ReadRunnerLogs.
+			return controller.ReadRunnerLogs(ctx, func(ctx context.Context, o *corev1.PodLogOptions) (io.ReadCloser, error) {
+				return clientset.CoreV1().Pods(namespace).GetLogs(name, o).Stream(ctx)
 			})
-			rc, err := req.Stream(ctx)
-			if err != nil {
-				return "", err
-			}
-			defer func() { _ = rc.Close() }()
-			b, err := io.ReadAll(rc)
-			if err != nil {
-				// A partial read must not masquerade as the full log: the
-				// caller treats log absence as "metrics unavailable", which
-				// is the honest state here.
-				return "", err
-			}
-			return string(b), nil
 		},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "BurnInRun")

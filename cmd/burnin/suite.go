@@ -59,7 +59,7 @@ func loadSuite(paths []string) (*suite, error) {
 			return nil, fmt.Errorf("opening %s: %w", p, err)
 		}
 		err = s.readAll(f, p)
-		f.Close()
+		_ = f.Close() // read side
 		if err != nil {
 			return nil, err
 		}
@@ -143,6 +143,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		Vendor:            vendorOf(h),
 		HostIP:            h.PrimaryIP,
 		FailFast:          profile.Spec.FailFast,
+		MinimumEvidence:   minimumEvidence(profile.Spec.MinimumEvidence),
 		RetryOnErrorLimit: retries,
 		Rendezvous:        rz,
 	}
@@ -409,4 +410,13 @@ func (s *suite) baselineSource() plan.BaselineSource {
 		}
 		return e, modelbaseline.ContentDigest(data), nil
 	}
+}
+
+// minimumEvidence resolves spec.minimumEvidence; unset is zero, which
+// localrun.MissingEvidence reads as the default of one.
+func minimumEvidence(v *int32) int32 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }

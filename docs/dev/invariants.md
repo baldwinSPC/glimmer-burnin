@@ -188,6 +188,21 @@ It fails towards `Error` deliberately. A runner that skips honestly but forgets
 the marker is reported unjudged and retried, which is visible and cheap. The
 opposite mistake certifies a fleet nobody looked at.
 
+**A skip is not a pass either, and silence is not a measurement.** Two rules
+close the remaining ways a run could pass on nothing measured:
+
+- **Evidence per node.** A run with no required failure or error is `Passed`
+  only if at least `spec.minimumEvidence` (default 1) *required* tests settled
+  `Passed` on **each** target node. Otherwise it is `Error`, with condition
+  `EvidenceSufficient` False, reason `NoEvidence`, naming the nodes. Optional
+  tests never count, in either direction. The rule is
+  `pkg/verdict.NodesWithoutEvidence`; `pkg/localrun` and `burnin run`'s exit
+  code apply the same function (the CLI's word for it is `Skipped` / exit 2).
+- **A thresholdless exit 0 still owes output.** For every built-in kind, exit 0
+  with no `key=value` line, no `n/a` and no `*_PASS` marker at the start of a
+  line is an `Error` (`runner.Result.Silent`, `runner.OutputRequired`), gate or
+  no gate. `custom` keeps exit-0-is-the-gate unless `spec.requireOutput` is set.
+
 ---
 
 ## 7. Thresholds compare exactly, and there is no epsilon
@@ -571,7 +586,8 @@ kind this page exists to prevent. The full design, reviewed before code, is
 - **The gated metric keeps its name and is the worst device.** The direction
   is the metric's, read off the registry's `Aggregation`; identity labels keep
   the first device's meaning; `worstDeviceIndex` and `worstDevicePciBusId`
-  name the device behind the gated figure of one window, and the per-device
+  name the device behind the gated figure of one window — across a segmented
+  soak, the window whose reading the aggregate kept — and the per-device
   table is an **artifact**, never a suffix on a metric name.
 - **`deviceCount` is an acceptance gate, claimed only by a runner that folded
   devices.** A fleet writes `deviceCount Equal 8`, so a pod handed one card of

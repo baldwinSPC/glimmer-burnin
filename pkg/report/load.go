@@ -101,17 +101,13 @@ func decodeEnvelopes(data []byte) ([]*contract.Envelope, error) {
 	return []*contract.Envelope{&one}, nil
 }
 
-// strictUnmarshal refuses unknown fields.
-//
-// A consumer rendering a document produced by a NEWER operator must be told it
-// does not understand the whole record, rather than quietly dropping the field
-// that mattered — a `baseline` flag it never learned about would turn a
-// measurement sweep into a certification, silently, which is the exact bug #142
-// was filed for one layer up.
+// strictUnmarshal decodes tolerantly: unknown fields are ignored, because the
+// envelope only grows within a major version. What stays closed is the major
+// version itself — Assemble runs Validate, which refuses an envelope from a
+// newer schema major, so a document whose meaning changed is rejected rather
+// than half-read. The name is historical.
 func strictUnmarshal(data []byte, v any) error {
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	if err := json.Unmarshal(data, v); err != nil {
 		return fmt.Errorf("not a burn-in envelope: %w", err)
 	}
 	return nil

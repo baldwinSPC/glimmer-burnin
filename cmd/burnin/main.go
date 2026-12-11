@@ -44,6 +44,7 @@ USAGE
 
 COMMANDS
   plan       resolve a suite and print what would run
+  plan estimate  wall-clock, node-hours and energy for a profile
   run        execute a profile on this machine
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
@@ -73,6 +74,10 @@ func main() {
 	case "run":
 		err = runRun(os.Args[2:])
 	case "plan":
+		if len(os.Args) > 2 && os.Args[2] == "estimate" {
+			err = runEstimate(os.Args[3:], os.Stdout)
+			break
+		}
 		// A dry run under its own name, because "show me what this would do" is
 		// a question people ask before they trust a tool with their hardware.
 		err = runRun(append([]string{"--dry-run"}, os.Args[2:]...))

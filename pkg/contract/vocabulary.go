@@ -160,7 +160,7 @@ const (
 
 	// KindHostHealth is a Node-scope read of host- and driver-side fault
 	// counters over the test window (xidEvents, pcieReplayErrors,
-	// nicLinkDownEvents, remappedRows, eccErrors).
+	// nicLinkDownEvents, remappedRows, eccUncorrectedLifetime).
 	//
 	// It is passive: it applies no load and measures no throughput, so it is
 	// cheap enough to run alongside every profile. Its value is that these
@@ -496,6 +496,40 @@ var sustainedLoadKinds = map[TestKind]bool{
 // the node itself instead.
 func (k TestKind) DrivesSustainedLoad() bool {
 	return sustainedLoadKinds[k]
+}
+
+// soakKinds are the kinds whose runner turns BURNIN_DURATION_SECONDS into a
+// window it actually fills, which is the only thing segmenting a test
+// (spec.soak) can be about. An ALLOWLIST, on purpose: the old rule refused the
+// two burst-only kinds and let everything else through, so host-health,
+// dcgm-diag, memory-bw, disk-io and the rest could be sliced into segments that
+// each ran for seconds and each counted as a full window.
+//
+// It is narrower than sustainedLoadKinds. dcgm-diag and xpu-diag hold a load,
+// but their length is fixed by a diagnostic level and not by the duration, so a
+// segment of either is a whole diagnostic run rather than a window of one.
+//
+// ADD A NEW KIND HERE only when its runner fills a window of the length it is
+// asked for; TestEveryKindDeclaresWhetherItSoaks fails until it is classified.
+var soakKinds = map[TestKind]bool{
+	KindThermalSoak:  true,
+	KindGPUBurn:      true,
+	KindPowerSwing:   true,
+	KindClockProbe:   true,
+	KindFabricSoak:   true,
+	KindMemoryStress: true,
+	KindCPUBench:     true,
+}
+
+// CanSoak reports whether spec.soak may segment this kind.
+//
+// KindCustom answers true: the image is the author's, this project cannot know
+// whether it fills a window, and refusing it would take segmenting away from
+// every site-supplied soak. The implicit elapsedS floor the planner adds to
+// every soak is what keeps that honest, because a custom runner that exits
+// early fails it. An unrecognised kind answers false, as elsewhere in this file.
+func (k TestKind) CanSoak() bool {
+	return k == KindCustom || soakKinds[k]
 }
 
 // Comparison is the operator applied by a Threshold. Metric and value are both

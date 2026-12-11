@@ -537,6 +537,9 @@ func combinePair(server, client pairSide, logErr error, spec *burninv1alpha1.Bur
 			out.Metrics[k] = v
 		}
 		invalid = append(invalid, s.result.InvalidNames...)
+		// Either end's pass marker counts, as either end's metric does: Silent
+		// is about TOTAL absence.
+		out.DeclaredPass = out.DeclaredPass || s.result.DeclaredPass
 	}
 	// A declaration of unmeasurability never overwrites a real measurement: if
 	// one end measured the quantity, it was measurable on this link.

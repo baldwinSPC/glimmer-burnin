@@ -30,8 +30,8 @@ ARG NVBANDWIDTH_PATH=/usr/local/bin/nvbandwidth
 # build with "base name should not be blank" rather than with anything that
 # points at the cause. RUNTIME_IMAGE is documented at the final FROM, where it is
 # used.
-ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13
+ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04@sha256:7d2f6a8c2071d911524f95061a0db363e24d27aa51ec831fcccf9e76eb72bc92
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 FROM ${CUDA_IMAGE} AS build
 

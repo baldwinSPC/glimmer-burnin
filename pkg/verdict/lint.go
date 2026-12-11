@@ -179,6 +179,15 @@ func ValidateThresholdsForKind(kind contract.TestKind, thresholds []contract.Thr
 				th.Metric, kind, contract.KindCustom)
 		}
 
+		// A name this kind's runner used to report and no longer does. The gate
+		// is never satisfied — nothing arrives under the old name — so it fails
+		// closed on every node, and the report reads as a hardware verdict.
+		if repl, retired := contract.ReplacementFor(kind, th.Metric); retired {
+			add(SeverityUnsound,
+				"kind %q no longer reports %q; the measurand this gate meant is now %q. %q is a different quantity on the kinds that still report it, so this gate is never satisfied on %q and fails every node, and the failure reads as a hardware verdict. Rename the metric to %q",
+				kind, th.Metric, repl, th.Metric, kind, repl)
+		}
+
 		// A metric the registry marks MayBeUnmeasurable is n/a — a positive
 		// claim, never an omission — on EVERY single-device node: a
 		// cross-device spread ("nothing to spread across") or a peer-bandwidth

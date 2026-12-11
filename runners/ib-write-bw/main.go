@@ -395,7 +395,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	// From this moment a tcpSocket readinessProbe on healthPort succeeds, and it
 	// means what it says: this end is listening and will accept its peer.
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
@@ -404,7 +404,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
@@ -467,7 +467,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 		if cfg.measurand.measuresBandwidth() {
 			phases = append(phases, phaseSpec{phaseBandwidth,
 				message{Kind: kindPhase, Phase: phaseBandwidth, Port: cfg.perftestPort,
-					Bytes: cfg.messageBytes, QPs: cfg.qps, Seconds: cfg.bwSeconds},
+					Bytes: cfg.messageBytes, QPs: cfg.qps, Seconds: cfg.bwSeconds, Reduced: notes},
 				func() []string { return bwArgs(port, cfg, "") }})
 		}
 		if cfg.measurand.measuresLatency() {
@@ -486,7 +486,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 			if cfg.measurand.measuresBandwidth() {
 				phases = append(phases, phaseSpec{phaseBandwidth,
 					message{Kind: kindPhase, Phase: phaseBandwidth, Port: c.perftestPort,
-						Bytes: c.messageBytes, QPs: c.qps, Seconds: c.bwSeconds},
+						Bytes: c.messageBytes, QPs: c.qps, Seconds: c.bwSeconds, Reduced: notes},
 					func() []string { return bwArgs(port, c, "") }})
 			}
 			if cfg.measurand.measuresLatency() {
@@ -609,7 +609,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 		// nothing about the link. Error, not Fail — see pair.go's precedence.
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	port, why, err := selectPort(ports, peerIP)
@@ -626,6 +626,8 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	// The sweep's points, in the order measured. Empty on a single-size run.
 	var bwPoints []bwResult
 	var latPoints []latResult
+	var ran plan
+	var reduced []string
 
 phases:
 	for {
@@ -648,6 +650,7 @@ phases:
 		case phaseBandwidth:
 			c := cfg
 			c.perftestPort, c.messageBytes, c.qps, c.bwSeconds = m.Port, m.Bytes, m.QPs, m.Seconds
+			ran, reduced = c, m.Reduced
 			out, err := runPerftest(bwArgs(port, c, dest), time.Duration(m.Seconds+120)*time.Second)
 			echo(phaseBandwidth, out)
 			if err != nil && !strings.Contains(out, "BW average[") {
@@ -731,6 +734,9 @@ phases:
 	// gate was written for a measurand this execution did not measure.
 	if cfg.measurand.measuresBandwidth() {
 		metric("bw_average", strconv.FormatFloat(bw.AverageGbps, 'f', 2, 64))
+		for _, kv := range planMetrics(ran.messageBytes, ran.qps, ran.bwSeconds, reduced) {
+			metric(kv[0], kv[1])
+		}
 	}
 	// bw_peak is deliberately NOT emitted. perftest measures a peak only in
 	// ITERATION mode; in duration mode (-D), which is the mode a burn-in runs
@@ -811,8 +817,38 @@ phases:
 			lat.AvgUs, port.Device, dest, lat.Iterations)
 	}
 	return fin(exitPass, "measured %.2f Gb/s average over %s to %s with %d QPs at %d-byte messages; "+
-		"acceptance is the profile's thresholds to decide",
-		bw.AverageGbps, port.Device, dest, cfg.qps, bw.Bytes)
+		"acceptance is the profile's thresholds to decide%s",
+		bw.AverageGbps, port.Device, dest, ran.qps, bw.Bytes, reducedSuffix(reduced))
+}
+
+// planMetrics is the plan the client actually ran, as key=value metrics.
+//
+// A reduced plan measures a healthy number, so the number alone cannot tell a
+// node with a sane RLIMIT_MEMLOCK from one with a ceiling that will fail a real
+// RDMA workload. These keys are what lets a result say which plan produced it.
+// memlock_reduced is 1 only when fitToMemlock actually shrank the request.
+func planMetrics(messageBytes, qps, seconds int, notes []string) [][2]string {
+	reduced := "0"
+	if len(notes) > 0 {
+		reduced = "1"
+	}
+	return [][2]string{
+		{"message_bytes", strconv.Itoa(messageBytes)},
+		{"queue_pairs", strconv.Itoa(qps)},
+		{"bandwidth_window_s", strconv.Itoa(seconds)},
+		{"memlock_reduced", reduced},
+	}
+}
+
+// reducedSuffix is appended to the decision line, which is the Message the
+// operator records, so a reduced run says so where a human reads the result.
+func reducedSuffix(notes []string) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	return "; REDUCED TO FIT RLIMIT_MEMLOCK (" + strings.Join(notes, ", ") +
+		"): the plan was shrunk because the container's memlock limit is small, " +
+		"which will also make real RDMA workloads fail on this node"
 }
 
 // ── perftest invocation ──────────────────────────────────────────────────────

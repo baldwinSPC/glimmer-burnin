@@ -74,6 +74,28 @@ Releases are cut by a maintainer, and **publishing is manual on purpose**.
 - The operator and every runner are pinned to the same version at release, so
   "what was this node measured by" has one answer.
 
+## The changelog
+
+`CHANGELOG.md` is Keep a Changelog, newest release first, with an `Unreleased`
+section on top. Its entries are written by a person; a tool drafts them.
+
+```sh
+go run ./hack/changeloggen                 # merged PRs since the latest release
+go run ./hack/changeloggen -since v0.10.3  # or since a named tag
+```
+
+It needs only `gh auth login`, prints a draft to stdout and edits nothing. PR
+labels choose the section: `security` is Security, `bug` is Fixed, `enhancement`,
+`new-runner` and `new-vendor` are Added, `deprecation` is Deprecated, and
+anything else is Changed. Paste the draft into `Unreleased` and edit it into
+sentences a user can act on. CI never runs the tool; it only checks the result:
+the version the chart pins has a section, sections are in order, and headings
+are Keep a Changelog's.
+
+When a release is cut, `docs/compatibility.md` changes with it. The per-runner
+toolchain table there is generated from the Dockerfile ARGs: after changing one,
+run `go test ./hack/changelog -run Toolchain -update`.
+
 ## Labels and triage
 
 | Label | Means |

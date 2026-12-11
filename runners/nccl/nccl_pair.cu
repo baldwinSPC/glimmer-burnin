@@ -416,11 +416,18 @@ int runBenchmark(const Options &o) {
 	CUDA_CHECK(recvOwner.alloc(maxCount));
 	float *sendBuf = sendOwner.get(), *recvBuf = recvOwner.get();
 
-	// Every rank contributes 1.0, so a correct SUM all-reduce leaves nranks in
-	// every element. That makes the correctness check a real check rather than a
-	// tautology: a collective that silently dropped a rank's contribution
-	// produces 1.0 and is caught, and one that corrupted data produces neither.
-	std::vector<float> host(maxCount, 1.0f);
+	// Each rank contributes a rank- AND index-dependent integer pattern,
+	// (rank+1) * (1 + i%251), so a correct SUM all-reduce leaves
+	// (nranks*(nranks+1)/2) * (1 + i%251) in element i. An all-ones buffer could
+	// not tell misrouted or reordered data from correct data, since every
+	// element and every rank looked the same; here a dropped or duplicated rank
+	// contribution, or elements landing at the wrong index, each change the sum.
+	// All values and partial sums are small integers, exactly representable in
+	// float, so the comparison is exact whatever order NCCL reduces in.
+	std::vector<float> host(maxCount);
+	for (size_t i = 0; i < maxCount; ++i) {
+		host[i] = static_cast<float>((o.rank + 1) * static_cast<int>(1 + i % 251));
+	}
 	CUDA_CHECK(cudaMemcpy(sendBuf, host.data(), maxCount * sizeof(float), cudaMemcpyHostToDevice));
 
 	DeviceStream streamOwner;
@@ -458,8 +465,9 @@ int runBenchmark(const Options &o) {
 		// with message size) would be invisible to a single-size check.
 		std::vector<float> back(count);
 		CUDA_CHECK(cudaMemcpy(back.data(), recvBuf, count * sizeof(float), cudaMemcpyDeviceToHost));
-		const float expect = static_cast<float>(o.nranks);
+		const int rankSum = o.nranks * (o.nranks + 1) / 2;
 		for (size_t i = 0; i < count; ++i) {
+			const float expect = static_cast<float>(rankSum * static_cast<int>(1 + i % 251));
 			if (back[i] != expect) ++wrong;
 		}
 

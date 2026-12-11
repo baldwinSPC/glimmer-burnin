@@ -2,6 +2,8 @@ package sink
 
 import (
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -39,11 +41,12 @@ func EnvelopeFor(
 	progress *contract.Progress,
 ) *contract.Envelope {
 	env := &contract.Envelope{
-		Version:    contract.Version,
-		Baseline:   baseline,
-		DeliveryID: contract.NewDeliveryID(string(run.UID), reason, eventKey),
-		Reason:     reason,
-		SentAt:     now.UTC(),
+		Version:            contract.Version,
+		SchemaVersionMajor: contract.SchemaMajor,
+		Baseline:           baseline,
+		DeliveryID:         contract.NewDeliveryID(string(run.UID), reason, eventKey),
+		Reason:             reason,
+		SentAt:             now.UTC(),
 		Run: contract.RunRef{
 			Namespace: run.Namespace,
 			Name:      run.Name,
@@ -81,6 +84,7 @@ func EnvelopeFor(
 	for _, m := range run.Status.PairMatrix {
 		env.PairMatrix = append(env.PairMatrix, pairMatrix(m))
 	}
+	applyDelta(env, run)
 	return env
 }
 
@@ -109,6 +113,77 @@ func pairMatrix(m burninv1alpha1.PairMatrixSummary) contract.PairMatrixSummary {
 		}
 	}
 	return out
+}
+
+// checkpointSnapshot is a run's metrics as of one checkpoint, keyed by result.
+type checkpointSnapshot struct {
+	seq     int
+	metrics map[string]map[string]string
+}
+
+// lastCheckpoint holds, per run UID, the most recent checkpoint this process
+// built. It is deliberately in memory: the delta is a convenience, the full
+// envelope is always sent, and after an operator restart the first checkpoint
+// simply carries no delta. Entries are dropped when the run's terminal
+// envelope is built.
+var (
+	lastCheckpointMu sync.Mutex
+	lastCheckpoint   = map[string]checkpointSnapshot{}
+)
+
+func resultKey(name string, nodes []string) string {
+	return name + "\x00" + strings.Join(nodes, ",")
+}
+
+// applyDelta sets env.Delta on a checkpoint from the previous checkpoint this
+// process built for the same run, and forgets the run on a terminal envelope.
+func applyDelta(env *contract.Envelope, run *burninv1alpha1.BurnInRun) {
+	uid := string(run.UID)
+	lastCheckpointMu.Lock()
+	defer lastCheckpointMu.Unlock()
+	if env.Reason != contract.ReasonCheckpoint {
+		if env.Reason == contract.ReasonPhaseChanged && isTerminalPhase(run.Status.Phase) {
+			delete(lastCheckpoint, uid)
+		}
+		return
+	}
+	cur := checkpointSnapshot{seq: env.CheckpointSequence, metrics: map[string]map[string]string{}}
+	for _, r := range env.Results {
+		cur.metrics[resultKey(r.Name, r.Nodes)] = r.Metrics
+	}
+	prev, ok := lastCheckpoint[uid]
+	// Only a strictly earlier checkpoint is a baseline. A re-build of the same
+	// or an earlier sequence cannot be diffed honestly, so it carries none.
+	if !ok || prev.seq >= cur.seq {
+		if !ok {
+			lastCheckpoint[uid] = cur
+		}
+		return
+	}
+	lastCheckpoint[uid] = cur
+	d := &contract.Delta{SinceSequence: prev.seq, Results: []contract.DeltaResult{}}
+	for _, r := range env.Results {
+		old := prev.metrics[resultKey(r.Name, r.Nodes)]
+		changed := map[string]string{}
+		for k, v := range r.Metrics {
+			if ov, seen := old[k]; !seen || ov != v {
+				changed[k] = v
+			}
+		}
+		if len(changed) > 0 {
+			d.Results = append(d.Results, contract.DeltaResult{Name: r.Name, Nodes: r.Nodes, Metrics: changed})
+		}
+	}
+	env.Delta = d
+}
+
+func isTerminalPhase(p burninv1alpha1.RunPhase) bool {
+	switch p {
+	case burninv1alpha1.RunPassed, burninv1alpha1.RunFailed, burninv1alpha1.RunError,
+		burninv1alpha1.RunCancelled:
+		return true
+	}
+	return false
 }
 
 func testResult(r burninv1alpha1.TestResult) contract.TestResult {
