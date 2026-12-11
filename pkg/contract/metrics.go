@@ -1242,6 +1242,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"acceleratorModels": {
+		Name: "acceleratorModels", Unit: UnitNone,
+		Description:  "what pkg/hwcatalog says each accelerator is, by its PCI vendor:device ID, in the same order as pciAddresses. \"unknown\" in a device's position means the catalog does not hold that ID: it is never resolved from a family or a neighbouring ID. A LABEL, so Evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorArchTargets": {
+		Name: "acceleratorArchTargets", Unit: UnitNone,
+		Description:  "the compiler target pkg/hwcatalog gives for each accelerator (sm_* or gfx*), in the same order as pciAddresses; \"unknown\" where the catalog does not hold the ID or does not know its target. A LABEL, so Evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"acceleratorDrivers": {
 		Name: "acceleratorDrivers", Unit: UnitNone,
 		Description:  "kernel modules bound to the node's accelerators. OMITTED entirely when nothing is bound, because a device the kernel sees and no driver claims is the shape of a node whose plugin never came up — and an empty value would read as absent information rather than an absent driver",

@@ -38,6 +38,7 @@ const (
 	srcGB300NVL72  = "NVIDIA GB300 NVL72 page, specifications (https://www.nvidia.com/en-us/data-center/gb300-nvl72/)"
 	srcDGXGBRack   = "NVIDIA DGX GB Rack Scale Systems User Guide, Hardware (https://docs.nvidia.com/dgx/dgxgb200-user-guide/hardware.html)"
 	srcDGXSpark    = "NVIDIA DGX Spark page, specifications and FAQ (https://www.nvidia.com/en-us/products/workstations/dgx-spark/)"
+	noteSM103      = "Compute capability 10.3: the native target is sm_103, not sm_100. Runner images that build only sm_100 cubins run here through CUDA's same-major binary compatibility, not natively; native sm_103 cubins are #774."
 	noteNVL72Power = "Per-GPU power is left unknown: the NVL72 and HGX pages give only rack or system power, and the Blackwell Ultra blog's figure is the architecture's maximum, not this part's."
 )
 
@@ -213,7 +214,7 @@ var entries = []Entry{
 			GPUsPerNode: ds(8, srcDGXB300+": 8x NVIDIA Blackwell Ultra SXM"),
 			Topology:    ds("NVLink 5 Switch, 1.8 TB/s GPU-to-GPU", srcHGX+", HGX B300"),
 		},
-		Notes: "Power is unknown: the DGX B300 page gives only system power (~14 kW), and the blog's 1,400 W is the architecture's maximum, not this part's.",
+		Notes: noteSM103 + " Power is unknown: the DGX B300 page gives only system power (~14 kW), and the blog's 1,400 W is the architecture's maximum, not this part's.",
 	},
 
 	// ---- NVIDIA Grace Blackwell ----------------------------------------------
@@ -251,12 +252,12 @@ var entries = []Entry{
 			GPUsPerNode: dv(4, srcGB300NVL72+": 72 GPUs per rack; "+srcDGXGBRack+": 18 compute trays per NVL72 rack; 72 / 18 = 4"),
 			Topology:    ds("72-GPU NVLink domain: 18 compute trays and 9 NVLink switch trays per rack", srcDGXGBRack),
 		},
-		Notes: noteNVL72Power,
+		Notes: noteSM103 + " " + noteNVL72Power,
 	},
 	{
 		Key: Key{VendorNVIDIA, 0x31c3}, Model: "NVIDIA GB300", IDSources: nvidiaIDs,
 		ArchTarget: ds("sm_103", srcCUDA+": GB300 compute capability 10.3"),
-		Notes: "A second GB300 device ID. The driver README lists it under both \"NVIDIA GB300\" and \"NVIDIA GB300-252\" subsystems. " +
+		Notes: noteSM103 + " A second GB300 device ID. The driver README lists it under both \"NVIDIA GB300\" and \"NVIDIA GB300-252\" subsystems. " +
 			"Which configuration it is could not be confirmed from a primary source, so only the architecture is recorded.",
 	},
 	{

@@ -155,6 +155,18 @@ func report(res scanResult) {
 	metric("pciAddresses", strings.Join(addresses, ","))
 	metric("pciVendorIds", strings.Join(vendorIDs, ","))
 	metric("pciDeviceIds", strings.Join(deviceIDs, ","))
+
+	// What the hardware catalog says each device is, in the same order. An ID
+	// the catalog does not hold is reported as "unknown" in its position —
+	// never resolved from a family or a neighbouring ID — and named in the
+	// log so the gap is visible rather than silently absent.
+	models, archs, uncatalogued := describe(devices)
+	metric("acceleratorModels", strings.Join(models, ","))
+	metric("acceleratorArchTargets", strings.Join(archs, ","))
+	if len(uncatalogued) > 0 {
+		logf("fingerprint-probe: PCI ID(s) not in the hardware catalog, reported as unknown: %s",
+			strings.Join(uncatalogued, ","))
+	}
 	metric("acceleratorVendors", strings.Join(sortedKeys(vendorSet), ","))
 
 	// OMITTED when nothing is bound, rather than reported as an empty string.

@@ -113,7 +113,11 @@ func (r *NodeFingerprintReconciler) uncached() client.Reader {
 // hash input and the stored value, so a change to what counts as salient
 // re-baselines every node instead of announcing a fleet-wide hardware change.
 // Bump it whenever the set of digested facts changes.
-const digestSchemeVersion = "v1"
+//
+// v2: GPU model and architecture come from pkg/hwcatalog where the node
+// publishes PCI IDs (#766), so those values change spelling on such nodes
+// with no hardware change.
+const digestSchemeVersion = "v2"
 
 // maxGPUsPerFingerprint bounds how many GPUInfo entries one label may
 // materialise. A malformed or hostile `gpu.count` must not be able to inflate
@@ -686,11 +690,16 @@ func (f *gpuFacts) fillFrom(other *gpuFacts) {
 // Labels WIN. They carry the model, the architecture, the driver and the memory;
 // allocatable carries a count. A fallback that overrode the richer source would
 // throw away everything a working discovery stack publishes.
+//
+// Either way, where the node publishes its PCI IDs the hardware catalog then
+// decides the model and architecture (see nodefingerprint_catalog.go): a part
+// identified by what the device reports outranks a publisher's spelling of it.
 func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
-	if gpus := gpusFromLabels(node.Labels); len(gpus) > 0 {
-		return gpus
+	gpus := gpusFromLabels(node.Labels)
+	if len(gpus) == 0 {
+		gpus = gpusFromAllocatable(node.Status.Allocatable)
 	}
-	return gpusFromAllocatable(node.Status.Allocatable)
+	return applyCatalog(gpus, node.Labels)
 }
 
 // acceleratorResourceNames is the NAME part of an extended resource that means

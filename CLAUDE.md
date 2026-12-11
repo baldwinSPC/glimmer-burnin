@@ -261,7 +261,9 @@ pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      Both NO Kubernetes dependency (hack/invariants).
 pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
                      every value carries provenance and a source, and an ID
-                     not in the table is unknown, never guessed
+                     not in the table is unknown, never guessed.
+                     fingerprint-probe carries a generated projection
+                     (zz_hwcatalog.go): restamp with go run ./hack/hwcatalogstamp
                      NO Kubernetes dependency (hack/invariants).
 ```
 

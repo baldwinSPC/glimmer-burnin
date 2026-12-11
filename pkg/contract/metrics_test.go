@@ -277,6 +277,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pciDeviceIds":           {UnitNone, ThresholdUseEvidence},
 		"acceleratorVendors":     {UnitNone, ThresholdUseEvidence},
 		"acceleratorDrivers":     {UnitNone, ThresholdUseEvidence},
+		"acceleratorModels":      {UnitNone, ThresholdUseEvidence},
+		"acceleratorArchTargets": {UnitNone, ThresholdUseEvidence},
 		"tcpMgmtInterface":       {UnitNone, ThresholdUseEvidence},
 		"computeCap":             {UnitNone, ThresholdUseEvidence},
 		"pciBusId":               {UnitNone, ThresholdUseEvidence},

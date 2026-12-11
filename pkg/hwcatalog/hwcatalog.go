@@ -36,6 +36,17 @@ const (
 	VendorAMD    uint16 = 0x1002
 )
 
+// vendorNames are the names pkg/contract.AcceleratorVendors uses for the
+// vendors the catalog covers; a test holds the two together.
+var vendorNames = map[uint16]string{
+	VendorNVIDIA: "nvidia",
+	VendorAMD:    "amd",
+}
+
+// VendorName returns the accelerator-vendor name (as pkg/contract spells it)
+// for a PCI vendor ID the catalog covers, and "" for any other.
+func VendorName(vendor uint16) string { return vendorNames[vendor] }
+
 // Provenance says how a value was established.
 type Provenance string
 
