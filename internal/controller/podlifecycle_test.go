@@ -479,16 +479,33 @@ func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 	bt := groupTest("nccl-group")
 	// Segmenting needs a kind that sustains load for its window (#792); the
 	// reaping under test does not depend on which one, and the runner image
-	// is explicit, so power-swing stands in at Group scope.
+	// is explicit, so power-swing stands in at Group scope, in pulse mode, the
+	// one that meets at the group's start barrier.
 	bt.Spec.Kind = burninv1alpha1.KindPowerSwing
+	bt.Spec.Runner.Env = append(bt.Spec.Runner.Env, corev1.EnvVar{Name: "BURNIN_POWER_SWING_MODE", Value: "pulse"})
 	bt.Spec.DurationSeconds = int32(900 * segments)
 	bt.Spec.Soak = &burninv1alpha1.SoakSpec{SegmentSeconds: 900}
-	h := newHarness(t,
-		gb10Node(nodes[0]), gb10Node(nodes[1]), gb10Node(nodes[2]),
+	// A Group pulse steps every node at once, so the run declares the budget
+	// that step may draw and each node its draw (rackpulse.go).
+	var targets []client.Object
+	for _, n := range nodes {
+		node := gb10Node(n)
+		if node.Annotations == nil {
+			node.Annotations = map[string]string{}
+		}
+		node.Annotations[rackPulseNodeWattsAnnotation] = "1000"
+		targets = append(targets, node)
+	}
+	run := groupRun("run1", "acceptance", nodes...)
+	if run.Annotations == nil {
+		run.Annotations = map[string]string{}
+	}
+	run.Annotations[rackPulseBudgetAnnotation] = "10000"
+	h := newHarness(t, append(targets,
 		bt,
 		profile("acceptance", nil, false, testRef("nccl-group")),
-		groupRun("run1", "acceptance", nodes...),
-	)
+		run,
+	)...)
 	h.reconcile("run1")
 	for a := 1; a <= segments; a++ {
 		h.reconcile("run1")

@@ -77,6 +77,7 @@ type (
 	TopologyVerdict           = v1alpha1.TopologyVerdict
 	RunEstimate               = v1alpha1.RunEstimate
 	TestEstimate              = v1alpha1.TestEstimate
+	BurnInFacilityCeilingSpec = v1alpha1.BurnInFacilityCeilingSpec
 )
 
 const (
@@ -198,4 +199,5 @@ const (
 	TopologyFabricRail                = v1alpha1.TopologyFabricRail
 	TopologyPowerFeed                 = v1alpha1.TopologyPowerFeed
 	TopologyScaleUpDomain             = v1alpha1.TopologyScaleUpDomain
+	KindVRAMPattern                   = v1alpha1.KindVRAMPattern
 )

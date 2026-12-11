@@ -188,3 +188,32 @@ type BurnInResultList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []BurnInResult `json:"items"`
 }
+
+// BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
+// power domain. It is optional: with none, runs are bounded only by their own
+// maxConcurrentNodes.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,shortName=bifc,categories=burnin
+// +kubebuilder:printcolumn:name="Topology",type=string,JSONPath=`.spec.topologyKey`
+// +kubebuilder:printcolumn:name="Max Nodes",type=integer,JSONPath=`.spec.maxLoadedNodes`
+// +kubebuilder:printcolumn:name="Max W",type=integer,JSONPath=`.spec.maxWatts`
+type BurnInFacilityCeiling struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec BurnInFacilityCeilingSpec `json:"spec,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// BurnInFacilityCeilingList contains a list of BurnInFacilityCeiling.
+type BurnInFacilityCeilingList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BurnInFacilityCeiling `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(&BurnInFacilityCeiling{}, &BurnInFacilityCeilingList{})
+}

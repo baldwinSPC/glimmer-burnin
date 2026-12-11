@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -439,9 +440,83 @@ func TestAPairThatCanNeverFitItsRackIsRefusedAtStart(t *testing.T) {
 	}
 }
 
-// TODO(facility-ceiling): TestARunIsAdmittedOnlyWhenBothTheCeilingAndItsRackLimitsAllow.
-// Lands with whichever of the facility-ceiling change and this one merges
-// second. It needs a BurnInFacilityCeiling and spec.racks on the same rack
-// label, and asserts that a launch waits when EITHER is full: the ceiling full
-// with rack limits free, rack limits full with the ceiling free, and the lower
-// of the two node caps is the most ever loaded at once.
+// Every launch site asks the run's own wave (its cap and spec.racks) and then
+// the facility ceilings, and launches only when BOTH allow it. Each case fills
+// one gate and leaves the other free, and the lower of the two node caps is
+// the most that are ever loaded at once.
+func TestARunIsAdmittedOnlyWhenBothTheCeilingAndItsRackLimitsAllow(t *testing.T) {
+	cases := []struct {
+		name          string
+		ceiling       int32 // BurnInFacilityCeiling maxLoadedNodes on the rack
+		rack          int32 // spec.racks.maxConcurrentNodesPerRack
+		wantWaitOn    string
+		wantMaxAtOnce int
+	}{
+		{"the ceiling full, rack limits free", 1, 3, "FacilityCeiling", 1},
+		{"rack limits full, the ceiling free", 3, 1, burninv1alpha1.ConditionRackCapacity, 1},
+		{"the lower of the two caps wins", 2, 1, burninv1alpha1.ConditionRackCapacity, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ns := newNamespace(t)
+			rack := uniqueRack(t)
+			nodes := []string{nodeName(t, "both-a"), nodeName(t, "both-b"), nodeName(t, "both-c")}
+			for _, n := range nodes {
+				newRackNode(t, n, rack, 0)
+			}
+			ceiling := tc.ceiling
+			newCeiling(t, rack, burninv1alpha1.BurnInFacilityCeilingSpec{
+				NodeSelector:   map[string]string{rackKey: rack},
+				TopologyKey:    rackKey,
+				MaxLoadedNodes: &ceiling,
+			})
+			perRack := tc.rack
+			create(t,
+				customTest(ns, "smoke", nil),
+				profile(ns, "quick", nil, burninv1alpha1.ProfileTest{TestRef: "smoke"}),
+				runFor(ns, "run", "quick", nodes, func(r *burninv1alpha1.BurnInRun) {
+					r.Spec.MaxConcurrentNodes = int32p(3)
+					r.Spec.Racks = &burninv1alpha1.RackPolicy{TopologyKey: rackKey, MaxConcurrentNodesPerRack: &perRack}
+				}),
+			)
+			d := newDriver(t, ns)
+			d.reconcilerOver(admin)
+			d.script("smoke", script{stdout: "miscompares=0\n"})
+
+			maxAtOnce, waited := 0, false
+			var run *burninv1alpha1.BurnInRun
+			for i := 0; i < 60; i++ {
+				if _, err := d.reconcile("run"); err != nil {
+					t.Fatalf("reconcile %d: %v", i, err)
+				}
+				loaded := 0
+				for _, p := range d.pods("run") {
+					if p.DeletionTimestamp == nil && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed {
+						loaded++
+					}
+				}
+				if loaded > maxAtOnce {
+					maxAtOnce = loaded
+				}
+				run = getRun(t, ns, "run")
+				if c := apimeta.FindStatusCondition(run.Status.Conditions, tc.wantWaitOn); c != nil && c.Status == metav1.ConditionFalse {
+					waited = true
+				}
+				if run.Status.Phase == burninv1alpha1.RunPassed {
+					break
+				}
+				d.playKubelet("run")
+			}
+			if run.Status.Phase != burninv1alpha1.RunPassed {
+				t.Fatalf("phase = %q, want Passed once every node had its turn: %s", run.Status.Phase, summarise(run))
+			}
+			if maxAtOnce > tc.wantMaxAtOnce {
+				t.Errorf("%d nodes loaded at once, want at most %d (ceiling %d, rack limit %d)",
+					maxAtOnce, tc.wantMaxAtOnce, tc.ceiling, tc.rack)
+			}
+			if !waited {
+				t.Errorf("the %s condition never went False; the gate that was full did not hold a launch", tc.wantWaitOn)
+			}
+		})
+	}
+}

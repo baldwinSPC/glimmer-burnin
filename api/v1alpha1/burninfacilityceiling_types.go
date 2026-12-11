@@ -60,6 +60,7 @@ type BurnInFacilityCeilingSpec struct {
 // maxConcurrentNodes.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:resource:scope=Cluster,shortName=bifc,categories=burnin
 // +kubebuilder:printcolumn:name="Topology",type=string,JSONPath=`.spec.topologyKey`
 // +kubebuilder:printcolumn:name="Max Nodes",type=integer,JSONPath=`.spec.maxLoadedNodes`
