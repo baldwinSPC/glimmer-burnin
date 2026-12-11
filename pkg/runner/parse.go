@@ -138,18 +138,6 @@ var passMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_PASS\b`)
 // before its first line never makes. See Result.Silent.
 func DeclaresPass(stdout string) bool { return passMarker.MatchString(stdout) }
 
-// passMarker matches a runner's positive declaration that it passed: an
-// upper-case token ending in _PASS at the start of a line — FP4_GEMM_PASS,
-// NCCL_PASS, CPU_BENCH_PASS. The pass-side twin of skipMarker.
-var passMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_PASS\b`)
-
-// DeclaresPass reports whether the runner's output positively declares a pass.
-//
-// It is what lets a runner with nothing to MEASURE still say it looked: a pass
-// marker is a statement the runner chose to print, which a process killed
-// before its first line never makes. See Result.Silent.
-func DeclaresPass(stdout string) bool { return passMarker.MatchString(stdout) }
-
 // Unmeasurable is the reserved metric VALUE with which a runner declares that
 // this hardware cannot produce a measurement at all. Matched
 // case-insensitively, after trimming.
