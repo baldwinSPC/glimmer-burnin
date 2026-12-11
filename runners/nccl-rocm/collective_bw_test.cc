@@ -225,6 +225,76 @@ void testSeedPlanMustMatchUsePlan() {
 	      "the same holds at the largest size, where the bug was invisible");
 }
 
+void testPlanRankDevices() {
+	using devices::parseBudget;
+	using devices::amdResources;
+	const char *eight = "amd.com/gpu=8,rdma/rdma_shared_device_a=1";
+
+	RankDevices r = PlanRankDevices(8, parseBudget(eight, amdResources()));
+	check(r.ok && r.count == 8, "an 8-GPU allocation on an 8-GPU node drives all 8");
+
+	r = PlanRankDevices(1, parseBudget(nullptr, amdResources()));
+	check(r.ok && r.count == 1, "no BURNIN_RESOURCE_LIMITS (bare metal) drives every visible device");
+
+	r = PlanRankDevices(8, parseBudget("amd.com/gpu=1", amdResources()));
+	check(!r.ok && r.why.find("allocated 1") != std::string::npos,
+	      "one GPU allocated and eight visible is an error, not 'use device 0'");
+
+	r = PlanRankDevices(4, parseBudget(eight, amdResources()));
+	check(!r.ok, "eight allocated and four visible is an error: a partial board is not the node");
+
+	r = PlanRankDevices(0, parseBudget(eight, amdResources()));
+	check(!r.ok && r.why.find("no usable HIP device") != std::string::npos,
+	      "zero visible devices is an ERROR on a rank, never a skip that strands its peers");
+
+	r = PlanRankDevices(8, parseBudget("amd.com/gpu-partition=8", amdResources()));
+	check(!r.ok, "an unrecognised amd.com resource leaves the allocation unestablished");
+
+	r = PlanRankDevices(1, parseBudget("", amdResources()));
+	check(!r.ok, "a budget set to empty is malformed, not absent");
+}
+
+void testRanks() {
+	check(TotalRanks(2, 1) == 2, "one device per rank: a Pair is two ranks, as before");
+	check(TotalRanks(3, 8) == 24, "three MI300X-class nodes are 24 ranks");
+	check(GlobalRank(0, 0, 8) == 0 && GlobalRank(0, 7, 8) == 7 && GlobalRank(1, 0, 8) == 8 &&
+	          GlobalRank(2, 7, 8) == 23,
+	      "global ranks are rank-major and cover 0..N-1 exactly once");
+	// The 24-rank bus factor is the formula's, not a per-node one.
+	check(busBandwidthFactor(TotalRanks(3, 8)) == (2.0 * 23) / 24.0, "busbw scales by the TOTAL rank count");
+
+	DevicesAgreement a = AgreeDevicesPerRank({8, 8, 8});
+	check(a.ok && a.perRank == 8, "equal counts agree");
+	a = AgreeDevicesPerRank({8, 4, 8});
+	check(!a.ok && a.why.find("8,4,8") != std::string::npos, "a ragged clique is refused, naming every count");
+	check(!AgreeDevicesPerRank({}).ok, "no reports is not agreement");
+	check(!AgreeDevicesPerRank({0, 0}).ok, "zero devices everywhere is not agreement");
+}
+
+void testRunMode() {
+	RunMode m = RunMode::Soak;
+	check(ParseRunMode("", &m) && m == RunMode::Sweep, "unset is the sweep, the behaviour before soak existed");
+	check(ParseRunMode("sweep", &m) && m == RunMode::Sweep, "sweep parses");
+	check(ParseRunMode("soak", &m) && m == RunMode::Soak, "soak parses");
+	check(!ParseRunMode("Soak", &m) && !ParseRunMode("burn", &m),
+	      "an unrecognised mode is refused, never read as a five-second sweep");
+
+	check(StopVote(0.0, 60) == 0 && StopVote(59.9, 60) == 0, "before the duration a rank votes to continue");
+	check(StopVote(60.0, 60) == 1 && StopVote(3600.0, 60) == 1, "at or past it, to stop");
+	check(StopVote(0.0, 0) == 1, "a zero duration stops at the first vote");
+}
+
+void testSoakStats() {
+	SoakStats s;
+	check(!s.any && s.iterations == 0, "an empty soak observed nothing");
+	s.observe(48.0, 48.0);
+	s.observe(47.5, 47.5);
+	s.observe(12.0, 12.0);  // the warm-link sag a soak exists to find
+	s.observe(48.1, 48.1);
+	check(s.iterations == 4, "every batch counts");
+	check(s.minBusBw == 12.0 && s.minAlgBw == 12.0, "the WORST batch is kept, not the mean or the last");
+}
+
 }  // namespace
 
 int main() {
@@ -237,6 +307,10 @@ int main() {
 	testSeedAndExpect();
 	testDecideNodeScope();
 	testSeedPlanMustMatchUsePlan();
+	testPlanRankDevices();
+	testRanks();
+	testRunMode();
+	testSoakStats();
 	if (failures > 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

@@ -370,6 +370,18 @@ var registry = map[string]Metric{
 		Combination:  CombineCollective,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"minBusBandwidthGBs": {
+		Name: "minBusBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description: "the WORST batch of a collective soak (BURNIN_NCCL_MODE=soak): bus bandwidth at the largest " +
+			"message size, repeated until the duration is spent, by the same formula as busBandwidthGBs. The " +
+			"figure a soak is accepted on: busBandwidthGBs is the sweep's peak, taken in the first seconds, and a " +
+			"link that sags once it is warm passes a peak gate and fails this one — the reason fabric-soak gates " +
+			"minBandwidthGbps rather than its mean. Absent outside soak mode, so a gate on it fails closed on a " +
+			"run that never soaked",
+		Aggregation:  AggMin,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"ranks": {
 		Name: "ranks", Unit: UnitNone,
 		Description:  "how many ranks joined this collective. At Node scope this is the device count ncclCommInitAll actually used, printed so a fleet reading busBandwidthGBs from an intra-node run can tell an 8-GPU result from a 2-GPU one without cross-referencing the node's inventory. Evidence, not a gate: whether the count is what a profile expects is a plan-time or topology question, not this metric's job",

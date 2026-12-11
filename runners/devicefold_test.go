@@ -68,6 +68,11 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		// got the full per-device conversion, mirroring clockprobe-rocm.
 		"memory-bw":      true,
 		"memory-bw-rocm": true,
+		// nccl-rocm's conversion is the allocation budget check (#670): every
+		// rank drives every device it was allocated, one communicator each,
+		// and budget != visible is exit 3. Like memory-bw it folds nothing —
+		// the collective spans the devices itself — see noFoldTable below.
+		"nccl-rocm": true,
 	}
 
 	exempt := map[string]string{
@@ -75,7 +80,6 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"host-health":       "a node-wide, read-only probe: NVML per GPU already, loads nothing, reports devices_visible rather than claiming deviceCount",
 		"fingerprint-probe": "READS ABOUT accelerators over sysfs and never opens one",
 		"nccl":              "one rank per pod is the measurement at Pair and Group scope; Node scope over all visible devices is its own design (P0.2)",
-		"nccl-rocm":         "the ROCm sibling of nccl; same reason",
 		"gpudirect-rdma":    "a Pair kind: one endpoint per pod IS the measurement",
 		"ib-write-bw":       "no accelerator; RDMA verbs over the wire",
 		"fabric-soak":       "no accelerator; iterates ib_write_bw over the wire",
@@ -278,15 +282,19 @@ func TestDeviceFoldAllowSetsAgreeWithTheCLI(t *testing.T) {
 func TestDeviceFoldTablesAgreeWithTheRegistry(t *testing.T) {
 	entry := regexp.MustCompile(`\{"([a-z0-9_]+)",\s*(?:burnin::)?(?:devices::)?Fold::(Min|Max|Sum|Once)\}`)
 
-	// noFoldTable holds the one CONVERTED runner that carries device_fold.h and
-	// calls it purely for the allocation BUDGET CHECK, never for a per-device
-	// fold: nvbandwidth already iterates every visible device on its own, so
+	// noFoldTable holds the CONVERTED runners that carry device_fold.h and
+	// call it purely for the allocation BUDGET CHECK, never for a per-device
+	// fold. memory-bw: nvbandwidth already iterates every visible device on its own, so
 	// memory-bw's conversion is parseBudget/planIteration around the
 	// invocation, and there is nothing here for kDeviceFold to declare
 	// (docs/dev/multi-device.md, #431). Every other CONVERTED runner must still
 	// declare a checkable table.
 	noFoldTable := map[string]bool{
 		"memory-bw": true,
+		// One collective over every allocated device produces ONE bus
+		// bandwidth for the clique, not a reading per device to fold; the
+		// header is there for parseBudget/planIteration (#670).
+		"nccl-rocm": true,
 	}
 
 	found := 0
