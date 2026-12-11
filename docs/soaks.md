@@ -183,7 +183,7 @@ than in segment 1 is invisible. The runner therefore prints a digest of the
 reference (`referenceDigest`).
 
 On a segmented soak the operator gives each pod two variables. `BURNIN_SOAK_SEGMENT_SEED`
-is derived from the run's UID and the segment index and cycles through four values,
+is derived from the run's UID and the segment index and alternates between two values,
 so the operands change between segments and a part cannot pass by being good at one
 fixed matrix; the runner echoes it as `referenceSeed`. `BURNIN_SOAK_REFERENCE_DIGEST`
 is the digest of the last clean segment that used the **same** seed, so the comparison
@@ -195,12 +195,12 @@ thresholds:
   - metric: referenceDrift          # Sum: any disagreement fails the soak
     comparison: Equal
     value: "0"
-  - metric: referenceChecked        # the coverage pair: segments - 4
+  - metric: referenceChecked        # the coverage pair: segments - 2
     comparison: GreaterThanOrEqual
-    value: "668"
+    value: "670"
 ```
 
-Both keys are absent on a segment with nothing to compare against (the first four
+Both keys are absent on a segment with nothing to compare against (the first two
 segments, and any segment whose same-seed predecessor is no longer in the attempt
 history), so a gate on `referenceDrift` fails closed on an unsegmented run and the
 `referenceChecked` floor refuses a soak whose comparisons were lost. For a golden
@@ -212,12 +212,14 @@ executes a soak as one process with the original operands, so it reports
 
 ### Is it sliding? (`…SlopePctPerHour`)
 
-For each clean segment the operator takes the segment's throughput
-(`sustainedThroughputTflops` or `throughputTflops`), peak temperature (`gpuTempC`)
-and sustained clock (`sustainedClockPct`) and keeps a running least-squares fit over
-hours of soak. `throughputSlopePctPerHour`, `tempSlopePctPerHour` and
-`clockSlopePctPerHour` are the fitted slope as a percentage of the series mean per
-hour (negative is falling), reported once three segments have, and gateable:
+For each clean segment the operator reads every device's throughput, peak
+temperature and sustained clock from the segment's `per-device.json` artifact and
+keeps a running least-squares fit per device over hours of soak.
+`throughputSlopePctPerHour`, `tempSlopePctPerHour` and `clockSlopePctPerHour` are
+the **worst device's** slope as a percentage of that device's mean per hour
+(negative is falling; for temperature the worst is the most positive), reported
+once a device has three segments, and gateable. `throughputSlopeWorstDeviceIndex`,
+`tempSlopeWorstDeviceIndex` and `clockSlopeWorstDeviceIndex` name that device:
 
 ```yaml
   - metric: clockSlopePctPerHour
@@ -225,10 +227,12 @@ hour (negative is falling), reported once three segments have, and gateable:
     value: "-0.5"
 ```
 
-Each segment's value is already folded across the node's devices (the worst device),
-so this is the slope of the worst device's series, not one slope per device. The
-running sums are persisted as `…SlopeState`, which is why the history cap does not
-affect the fit.
+A device missing from one segment's table loses that point from its own fit only.
+If a segment's table was not harvested (dropped for size, or the runner prints
+none) that segment feeds a node-level fit of the device-folded value instead, which
+is reported, without a device index, only while no device has three points of its
+own. The running sums persist as `…SlopeState`, which is why the history cap does
+not affect the fit.
 
 ### Reading a segmented soak
 

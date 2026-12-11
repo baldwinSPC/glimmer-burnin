@@ -119,7 +119,7 @@ const maxReferenceDigest = uint64(1)<<52 - 1
 // the last one that used its seed. It has to stay below the passing attempts
 // the history keeps (keptPassingSegments) or the previous same-seed segment
 // would already be truncated away.
-const seedVariants = 4
+const seedVariants = 2
 
 // segmentSeed derives a segment's operand seed from the run's identity and the
 // segment index. Stable across a retry of the same segment, different between

@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 // ─── Trends across segments ───────────────────────────────────────────────────
@@ -28,57 +32,174 @@ import (
 const slopeMinPoints = 3
 
 type slopeSeries struct {
-	// sources are the segment metrics the series reads, first present wins:
-	// thermal-soak and power-swing report sustainedThroughputTflops, gpu-burn
-	// throughputTflops.
+	// sources are the segment metrics the node-level series reads, first present
+	// wins: thermal-soak and power-swing report sustainedThroughputTflops,
+	// gpu-burn throughputTflops.
 	sources []string
-	slope   string
-	state   string
+	// deviceKeys are the raw keys the same quantity has in per-device.json.
+	deviceKeys []string
+	slope      string
+	state      string
+	worstIdx   string
+	// risingIsWorse is true for temperature, where the worst device is the one
+	// whose slope is most positive; for throughput and clock it is the most
+	// negative.
+	risingIsWorse bool
 }
 
 var slopeSeriesList = []slopeSeries{
-	{[]string{"sustainedThroughputTflops", "throughputTflops"}, "throughputSlopePctPerHour", "throughputSlopeState"},
-	{[]string{"gpuTempC"}, "tempSlopePctPerHour", "tempSlopeState"},
-	{[]string{"sustainedClockPct"}, "clockSlopePctPerHour", "clockSlopeState"},
+	{[]string{"sustainedThroughputTflops", "throughputTflops"}, []string{"sustained_throughput_tflops", "tflops"},
+		"throughputSlopePctPerHour", "throughputSlopeState", "throughputSlopeWorstDeviceIndex", false},
+	{[]string{"gpuTempC"}, []string{"peak_temp_c", "gpu_temp_c"},
+		"tempSlopePctPerHour", "tempSlopeState", "tempSlopeWorstDeviceIndex", true},
+	{[]string{"sustainedClockPct"}, []string{"sustained_clock_pct"},
+		"clockSlopePctPerHour", "clockSlopeState", "clockSlopeWorstDeviceIndex", false},
+}
+
+// nodeSeries is the state entry for the node-level (already device-folded)
+// series, used when a segment carried no per-device table. Real devices are >= 0.
+const nodeSeries = -1
+
+// deviceReadings is device index -> raw key -> value, read from a segment's
+// per-device.json artifact.
+type deviceReadings map[int]map[string]float64
+
+// deviceSeries extracts per-device.json from a segment's artifacts. Absent,
+// dropped (oversized) or unparseable yields nil: the segment then feeds only
+// the node-level series, never a guess about which device did what.
+func deviceSeries(arts []runner.Artifact) deviceReadings {
+	for _, a := range arts {
+		if a.Name != "per-device.json" || a.Dropped != "" || a.Payload == "" {
+			continue
+		}
+		var rows []struct {
+			Index  int                 `json:"index"`
+			Values map[string]*float64 `json:"values"`
+		}
+		if err := json.Unmarshal([]byte(a.Payload), &rows); err != nil {
+			return nil
+		}
+		out := deviceReadings{}
+		for _, r := range rows {
+			vals := map[string]float64{}
+			for k, v := range r.Values {
+				if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) {
+					vals[k] = *v
+				}
+			}
+			out[r.Index] = vals
+		}
+		return out
+	}
+	return nil
 }
 
 // foldSlopes adds one clean segment's points to the running regressions and
 // refreshes the slope metrics. index is the segment's zero-based position and
 // segSeconds its length. A series the segment did not report is left untouched,
 // never filled with a zero: a segment that measured nothing contributes no
-// point.
-func foldSlopes(agg, segment map[string]string, index, segSeconds int32) map[string]string {
+// point, and a device missing from a segment's table contributes none to its
+// own fit.
+//
+// Per-device points are used when the segment carried them, and the slope
+// reported is the WORST device's, with its index beside it. A segment with no
+// per-device table feeds the node-level (device-folded) fit instead, which is
+// reported only while no device has three points of its own.
+func foldSlopes(agg, segment map[string]string, devs deviceReadings, index, segSeconds int32) map[string]string {
 	if segSeconds <= 0 || index < 0 {
 		return agg
 	}
 	x := (float64(index) + 0.5) * float64(segSeconds) / 3600
 	var out map[string]string
 	for _, s := range slopeSeriesList {
-		y, ok := firstFinite(segment, s.sources)
-		if !ok {
+		points := map[int]float64{}
+		for idx, vals := range devs {
+			if idx < 0 {
+				continue
+			}
+			if y, ok := firstFiniteKey(vals, s.deviceKeys); ok {
+				points[idx] = y
+			}
+		}
+		if len(points) == 0 {
+			if y, ok := firstFinite(segment, s.sources); ok {
+				points[nodeSeries] = y
+			}
+		}
+		if len(points) == 0 {
 			continue
 		}
-		st, _ := parseSlopeState(agg[s.state])
-		st.n++
-		st.sx += x
-		st.sy += y
-		st.sxx += x * x
-		st.sxy += x * y
+		states := parseSlopeStates(agg[s.state])
+		for idx, y := range points {
+			st := states[idx]
+			st.n++
+			st.sx += x
+			st.sy += y
+			st.sxx += x * x
+			st.sxy += x * y
+			states[idx] = st
+		}
 		if out == nil {
 			out = make(map[string]string, len(agg)+6)
 			for k, v := range agg {
 				out[k] = v
 			}
 		}
-		out[s.state] = st.String()
-		if pct, ok := st.slopePctPerHour(); ok {
+		out[s.state] = formatSlopeStates(states)
+		delete(out, s.slope)
+		delete(out, s.worstIdx)
+		if pct, idx, ok := worstSlope(states, s.risingIsWorse); ok {
 			out[s.slope] = strconv.FormatFloat(pct, 'f', -1, 64)
+			if idx != nodeSeries {
+				out[s.worstIdx] = strconv.Itoa(idx)
+			}
 		}
 	}
 	if out == nil {
 		return agg
 	}
 	return out
+}
+
+// worstSlope picks the worst device's slope (ties go to the lowest index, so
+// the answer is stable), or the node-level fit when no device has enough
+// points.
+func worstSlope(states map[int]slopeState, risingIsWorse bool) (float64, int, bool) {
+	idxs := make([]int, 0, len(states))
+	for idx := range states {
+		if idx != nodeSeries {
+			idxs = append(idxs, idx)
+		}
+	}
+	sort.Ints(idxs)
+	best, bestIdx, found := 0.0, 0, false
+	for _, idx := range idxs {
+		pct, ok := states[idx].slopePctPerHour()
+		if !ok {
+			continue
+		}
+		if !found || (risingIsWorse && pct > best) || (!risingIsWorse && pct < best) {
+			best, bestIdx, found = pct, idx, true
+		}
+	}
+	if found {
+		return best, bestIdx, true
+	}
+	if st, ok := states[nodeSeries]; ok {
+		if pct, ok := st.slopePctPerHour(); ok {
+			return pct, nodeSeries, true
+		}
+	}
+	return 0, 0, false
+}
+
+func firstFiniteKey(m map[string]float64, names []string) (float64, bool) {
+	for _, n := range names {
+		if v, ok := m[n]; ok {
+			return v, true
+		}
+	}
+	return 0, false
 }
 
 func firstFinite(m map[string]string, names []string) (float64, bool) {
@@ -90,6 +211,39 @@ func firstFinite(m map[string]string, names []string) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// formatSlopeStates renders "idx:n,sx,sy,sxx,sxy" entries joined by ";", in
+// index order so the stored string is deterministic.
+func formatSlopeStates(states map[int]slopeState) string {
+	idxs := make([]int, 0, len(states))
+	for idx := range states {
+		idxs = append(idxs, idx)
+	}
+	sort.Ints(idxs)
+	parts := make([]string, 0, len(idxs))
+	for _, idx := range idxs {
+		parts = append(parts, strconv.Itoa(idx)+":"+states[idx].String())
+	}
+	return strings.Join(parts, ";")
+}
+
+func parseSlopeStates(raw string) map[int]slopeState {
+	out := map[int]slopeState{}
+	for _, part := range strings.Split(raw, ";") {
+		k, v, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		idx, err := strconv.Atoi(k)
+		if err != nil {
+			continue
+		}
+		if st, ok := parseSlopeState(v); ok {
+			out[idx] = st
+		}
+	}
+	return out
 }
 
 type slopeState struct {
