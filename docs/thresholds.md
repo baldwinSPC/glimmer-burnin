@@ -217,6 +217,37 @@ so in as many words when it is `True`.
 
 ---
 
+## Gates that need no baseline
+
+`verdict.BaselineFreeGates(kind)` returns thresholds whose reference is the node
+itself, so they apply on day one to any part with nothing measured first:
+
+| kind | gate | applicability |
+|---|---|---|
+| `gpu-burn`, `thermal-soak`, `power-swing` | `sustainedClockSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `clockprobe` | `sustainedClockSpreadPct <= 10`, `fmaThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `host-health` | `xidEvents == 0` | `Required` |
+
+A spread is `(best - worst) / best * 100` across the identical devices of one
+node, so one GPU of eight that is slower than its peers fails whatever the SKU's
+absolute numbers are. It is n/a on a single-device node, under MIG and on a
+mixed board, hence `RequiredIfMeasurable`. The 10 percent ceiling is a loose
+judgement, not a measurement; pin a tighter figure once you have measured your
+fleet. Custom and unknown kinds get none, because this project cannot say what
+their runner prints.
+
+`memory-bw` is omitted: only its ROCm image prints a spread, and an absent
+metric fails closed even under `RequiredIfMeasurable`.
+
+Not covered yet, because no runner prints the metric: temperature margin against
+the device-reported slowdown threshold, and link width and speed against the
+device maximum. Enforced-versus-default power limit exists as
+`powerLimitRatioPct`, but it is omitted (not n/a) on drivers that hide the
+limits, so a default gate would fail those parts forever.
+
+---
+
 ## Not every metric is a number you may decide on
 
 A threshold value is compared as a `float64`. Some of what a runner reports is a
