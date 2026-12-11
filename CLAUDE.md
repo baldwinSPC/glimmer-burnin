@@ -259,6 +259,12 @@ pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
+                     every value carries provenance and a source, and an ID
+                     not in the table is unknown, never guessed.
+                     fingerprint-probe carries a generated projection
+                     (zz_hwcatalog.go): restamp with go run ./hack/hwcatalogstamp
+                     NO Kubernetes dependency (hack/invariants).
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):

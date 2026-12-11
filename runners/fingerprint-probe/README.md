@@ -49,6 +49,7 @@ profile when you want both.
 | `pciAddresses` | slots, in slot order — what an engineer walking to the rack needs |
 | `pciVendorIds`, `pciDeviceIds` | as the devices report them |
 | `acceleratorVendors` | distinct vendors, resolved where a name is known |
+| `acceleratorModels`, `acceleratorArchTargets` | what the [hardware catalog](../../docs/hardware-catalog.md) says each device is, in slot order; `unknown` for an ID the catalog does not hold, never a guess. Read from `zz_hwcatalog.go`, a generated copy (`go run ./hack/hwcatalogstamp`) |
 | `acceleratorDrivers` | bound kernel modules — **omitted when nothing is bound** |
 | `cpuCount` | CPUs the host lists as present |
 | `performanceCoreCount` | CPUs in the highest `cpu_capacity` class; `n/a` on a part with no capacity classes |
