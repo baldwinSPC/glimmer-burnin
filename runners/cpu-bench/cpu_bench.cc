@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "cpu_topology.h"
+#include "emit_value.h"
 
 namespace {
 
@@ -58,7 +59,7 @@ std::string readFile(const std::string &p) {
 
 int finish(int code, const char *marker, const std::string &msg) {
   std::fflush(stdout);
-  std::printf("%s: %s\n", marker, msg.c_str());
+  burnin::emitMarker(marker, msg);
   return code;
 }
 

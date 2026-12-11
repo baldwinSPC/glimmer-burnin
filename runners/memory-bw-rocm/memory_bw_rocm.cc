@@ -90,6 +90,7 @@
 
 #include "bw_stats.h"
 #include "device_fold.h"
+#include "emit_value.h"
 #include "gfx_offload.h"
 
 namespace {
@@ -112,11 +113,11 @@ void warn(const std::string &w) {
 }
 
 int emitMarker(const char *marker, const std::string &why, int code) {
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!configWarnings.empty()) burnin::emitValue("config_warnings", configWarnings);
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
-		std::printf("%s: %s\n", marker, why.c_str());
+		burnin::emitMarker(marker, why);
 	}
 	return code;
 }
@@ -497,7 +498,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	burnin::emitValue("device_concurrency", devices::concurrencyName(conc.mode));
 
 	// ── run every device ─────────────────────────────────────────────────────
 	std::vector<DeviceResult> results(planCount);
@@ -524,8 +525,8 @@ static int runMain() {
 	// why identity keys keep the first device's meaning.
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		burnin::emitValue("gpu_name", d0.name);
+		burnin::emitValue("gfx_target", d0.gfxTarget);
 		std::printf("device_memory_total_bytes=%llu\n", d0.deviceMemoryTotalBytes);
 	}
 

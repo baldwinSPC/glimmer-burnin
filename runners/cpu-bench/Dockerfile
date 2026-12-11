@@ -21,7 +21,7 @@ ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends g++ binutils \
     && rm -rf /var/lib/apt/lists/*
 
-COPY cpu_bench.cc cpu_topology.h /src/
+COPY cpu_bench.cc cpu_topology.h emit_value.h /src/
 
 # -ffp-contract=fast makes each acc*a+b one fused instruction, which is what
 # the FMA figure claims to measure.

@@ -92,6 +92,7 @@
 #include <vector>
 
 #include "device_fold.h"
+#include "emit_value.h"
 #include "gfx_gate.h"
 #include "wmma_tile.h"
 
@@ -314,9 +315,10 @@ void processDevice(int index, DeviceResult *out) {
 	// needs it) and is the one identity field that can fail independently, so
 	// it alone is gated.
 	if (index == 0) {
-		std::printf("gpu_name=%s\ngfx_target=%s\nwarp_size=%d\n", out->name.c_str(),
-		            out->computeCap.c_str(), out->warpSize);
-		if (out->identityRead) std::printf("pci_bus_id=%s\n", out->busId.c_str());
+		burnin::emitValue("gpu_name", out->name);
+		burnin::emitValue("gfx_target", out->computeCap);
+		std::printf("warp_size=%d\n", out->warpSize);
+		if (out->identityRead) burnin::emitValue("pci_bus_id", out->busId);
 	}
 
 	// ── the three arch questions, in order, before any matrix kernel runs ─────
@@ -462,18 +464,18 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // gCurrent, which is null at this point in main(), so this prints the marker
 // directly instead.
 int wholeRunError(const std::string &why) {
-	std::printf("WMMA_GEMM_ERROR: %s\n", why.c_str());
+	burnin::emitMarker("WMMA_GEMM_ERROR", why);
 	return kExitError;
 }
 int wholeRunSkip(const std::string &why) {
-	std::printf("WMMA_GEMM_SKIP: %s\n", why.c_str());
+	burnin::emitMarker("WMMA_GEMM_SKIP", why);
 	return kExitSkip;
 }
 
 }  // namespace
 
 static int runMain() {
-	std::printf("built_gfx_targets=%s\n", kBuiltTargets);
+	burnin::emitValue("built_gfx_targets", kBuiltTargets);
 	std::printf("m=%d\nn=%d\nk=%d\n", kM, kN, kK);
 
 	int visible = 0;
@@ -501,10 +503,10 @@ static int runMain() {
 	const devices::ConcurrencyChoice conc =
 	    devices::resolveConcurrency(concEnv, devices::Concurrency::Sequential);
 	if (concEnv != nullptr && *concEnv != '\0' && !conc.recognised) {
-		std::printf(
-		    "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"; "
-		    "compute-smoke-rocm is a burst and iterates sequentially regardless\n",
-		    concEnv);
+		burnin::emitValue("config_warnings",
+		                  std::string("BURNIN_DEVICE_CONCURRENCY=\"") + concEnv +
+		                      "\" is neither \"all\" nor \"sequential\"; "
+		                      "compute-smoke-rocm is a burst and iterates sequentially regardless");
 	}
 
 	std::vector<DeviceResult> results(planCount);
@@ -572,7 +574,7 @@ static int runMain() {
 	const char *marker = combined == kExitFail   ? "WMMA_GEMM_FAIL"
 	                    : combined == kExitSkip ? "WMMA_GEMM_SKIP"
 	                                            : "WMMA_GEMM_ERROR";
-	std::printf("%s: %s\n", marker, reasons.c_str());
+	burnin::emitMarker(marker, reasons);
 	return combined;
 }
 

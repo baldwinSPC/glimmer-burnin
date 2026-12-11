@@ -84,7 +84,10 @@ which means, precisely:
 - at the **start of a line** — leading whitespace disqualifies it;
 - upper-case letters, digits and underscores only;
 - at least one character before the `_SKIP`, so a bare `SKIP` does not count;
-- a word boundary after it, so `NCCL_SKIPPED` does not count. `NCCL_SKIP:` does.
+- a word boundary after it, so `NCCL_SKIPPED` does not count. `NCCL_SKIP:` does;
+- **outside an artifact fence** (§7). A fence's payload is evidence the runner
+  relays, such as a tool's log, and a `*_SKIP` line inside one is part of that
+  evidence, not the runner's declaration.
 
 Shipped examples: `FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`,
 `GPUDIRECT_RDMA_SKIP:`, `STRESSAPPTEST_SKIP:`, `DCGM_DIAG_SKIP:`,
@@ -134,6 +137,34 @@ A line is **not** a metric — and becomes the run's `Message` instead — when:
 | the key contains a space or tab | `some prose = with an equals` is not a metric |
 
 `Result.Message` is the **last** such line. Blank lines are ignored.
+
+### One value, one bounded line
+
+Print every string value through a sanitising emit helper: `metric()` /
+`sanitize()` / `flatten()` in Go (stamped from `hack/runnerlib`), and
+`emitValue` / `emitDetail` / `emitMarker` from `emit_value.h` in C++, CUDA and
+HIP. Driver strings, error messages and environment values are not yours, and a
+line break in one splits the line: its tail becomes the `Message`, a key nobody
+emitted, or a `*_SKIP` marker at the start of a line. The same goes for the
+reason after a marker.
+
+**No line may be longer than `pkg/runner.MaxLineBytes` (4096 bytes).** The
+operator reads stdout back through a log window that keeps the end of the log,
+and one unbounded line spends that window on itself. The helpers cap values for
+you: 300 bytes for an ordinary value, about 4 KB for a detail or a marker reason
+whose tail matters. Artifact payloads (§7) have their own cap.
+`runners/conformance_sanitize_test.go` checks every first-party runner's prints
+from source, and the conformance suite checks the line length of every executed
+run.
+
+### Identity keys may be re-emitted
+
+A long-running runner may repeat its identity keys (`gpu_name`, `pci_bus_id`,
+`driver_version`, ...) with every snapshot, so the end of a long log still names
+the part even when the start has left the operator's log window. With the same
+value, a repeated key changes nothing (last occurrence wins, below). The
+conformance suite checks that re-emitting the keys an executed run printed
+leaves its parsed result unchanged.
 
 ### `Message` is the last non-metric line, and that has teeth
 
@@ -544,7 +575,7 @@ only one of them sends an engineer to a node.
 
 | case | what happens |
 |---|---|
-| a line inside a fence | it is **payload**, never a metric |
+| a line inside a fence | it is **payload**, never a metric, and never a skip marker |
 | a BEGIN line whose header does not parse | it **still opens a fence**. The artifact is refused and its payload is consumed. A runner naming an artifact `has space.json` produced a three-field header that once fell through to the metric scanner along with the entire payload it was announcing |
 | an unterminated fence | dropped whole, and it swallows the rest of stdout — those lines were the payload, whatever the runner intended. A truncated JSON document fails at report time, far from the runner that produced it |
 | a BEGIN marker inside a payload | the outer artifact is refused, and scanning **restarts from that marker** as a fresh BEGIN. The likely cause is two artifacts with a missing END between them |

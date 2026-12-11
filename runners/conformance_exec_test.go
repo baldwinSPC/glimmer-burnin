@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -282,6 +283,52 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 			problems = append(problems, fmt.Sprintf("%s=%s, want %s", k, got, want))
 		}
 	}
+	problems = append(problems, lineProblems(kind, stdout, code, res)...)
+	return problems
+}
+
+// lineProblems checks the two output rules that concern whole lines
+// (docs/runner-contract.md §2):
+//
+//   - no line outside an artifact fence is longer than pkg/runner.MaxLineBytes,
+//     because the operator's log window keeps the end of the log and one
+//     unbounded line pushes earlier metrics out of it;
+//   - re-emitting every key=value line the run printed, as a runner that
+//     repeats its identity keys with each snapshot does, changes nothing the
+//     parser reports. The contract allows it, so it must be harmless on what
+//     this runner actually prints.
+func lineProblems(kind, stdout string, code int, res runner.Result) []string {
+	var problems []string
+	var keyLines []string
+	inFence := false
+	for i, line := range strings.Split(stdout, "\n") {
+		trimmed := strings.TrimRight(line, "\r")
+		switch {
+		case strings.HasPrefix(trimmed, "-----BEGIN BURNIN ARTIFACT"):
+			inFence = true
+			continue
+		case trimmed == "-----END BURNIN ARTIFACT-----":
+			inFence = false
+			continue
+		case inFence:
+			continue
+		}
+		if len(line)+1 > runner.MaxLineBytes {
+			problems = append(problems, fmt.Sprintf("stdout line %d is %d bytes, over pkg/runner.MaxLineBytes "+
+				"(%d): cap the value in the emit helper", i+1, len(line)+1, runner.MaxLineBytes))
+		}
+		if eq := strings.Index(trimmed, "="); eq > 0 && !strings.ContainsAny(trimmed[:eq], " \t") {
+			keyLines = append(keyLines, trimmed)
+		}
+	}
+	if len(keyLines) > 0 {
+		again := runner.Parse(kind, stdout+"\n"+strings.Join(keyLines, "\n")+"\n", code)
+		if again.Verdict != res.Verdict || again.Message != res.Message ||
+			!reflect.DeepEqual(again.Metrics, res.Metrics) || !reflect.DeepEqual(again.Unmeasurable, res.Unmeasurable) {
+			problems = append(problems, "re-emitting the keys this run printed changed the parsed result; "+
+				"the contract lets a runner repeat its identity keys with every snapshot")
+		}
+	}
 	return problems
 }
 
@@ -349,4 +396,22 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(buildDir)
 	}
 	os.Exit(code)
+}
+
+// The whole-line rules, on output written to exercise them.
+func TestLineProblemsCatchesAnOverlongLineOutsideAFence(t *testing.T) {
+	long := strings.Repeat("x", runner.MaxLineBytes)
+	cases := map[string]int{
+		"gpu_name=GB10\nMEMORY_BW_SKIP: none\n": 0,
+		"gpu_name=" + long + "\n":               1,
+		"MEMORY_BW_ERROR: " + long + "\n":       1,
+		"-----BEGIN BURNIN ARTIFACT a.log text/plain-----\n" + long + "\n" +
+			"-----END BURNIN ARTIFACT-----\nok=1\n": 0,
+	}
+	for out, want := range cases {
+		res := runner.Parse("custom", out, 0)
+		if got := lineProblems("custom", out, 0, res); len(got) != want {
+			t.Errorf("%d problem(s) %v, want %d, for output of %d bytes", len(got), got, want, len(out))
+		}
+	}
 }

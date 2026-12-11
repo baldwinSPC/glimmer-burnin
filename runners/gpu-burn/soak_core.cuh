@@ -117,6 +117,7 @@
 #include <vector>
 
 #include "device_fold.h"
+#include "emit_value.h"
 #include "soak_series.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
@@ -705,7 +706,8 @@ inline int emitMarker(const Keys &k, const char *suffix, const std::string &reas
   if (reason.empty()) {
     std::printf("%s%s\n", k.markerPrefix, suffix);
   } else {
-    std::printf("%s%s: %s\n", k.markerPrefix, suffix, reason.c_str());
+    std::printf("%s%s: %s\n", k.markerPrefix, suffix,
+                burnin::sanitizeValue(reason, burnin::kMaxEmitDetailBytes).c_str());
   }
   std::fflush(stdout);
   return code;
@@ -720,7 +722,7 @@ inline int errored(const Keys &k, const std::string &r) {
 
 inline void emitCommon() {
   if (!unsupportedReads.empty()) {
-    std::printf("nvml_unsupported=%s\n", unsupportedReads.c_str());
+    burnin::emitValue("nvml_unsupported", unsupportedReads);
     // Counted as well as listed, so a profile can gate on "the driver answered
     // every question we asked" without parsing a string.
     long count = 1;
@@ -729,7 +731,7 @@ inline void emitCommon() {
     }
     std::printf("unsupported_reads=%ld\n", count);
   }
-  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+  if (!configWarnings.empty()) burnin::emitValue("config_warnings", configWarnings);
   std::fflush(stdout);
 }
 
@@ -806,7 +808,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     std::printf("xid_log_dropped=1\n");
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
   } else if (!m.xidUnavailableReason.empty()) {
-    std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+    burnin::emitDetail("xid_source_detail", m.xidUnavailableReason);
   }
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
@@ -958,9 +960,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   // alone gets the wire-compatible, unindexed keys a single-device fleet has
   // always parsed.
   if (d->index == 0) {
-    std::printf("gpu_name=%s\n", d->props.name);
-    std::printf("compute_cap=%s\n", d->computeCap.c_str());
-    if (d->busIdOk) std::printf("pci_bus_id=%s\n", d->busId.c_str());
+    burnin::emitValue("gpu_name", d->props.name);
+    burnin::emitValue("compute_cap", d->computeCap);
+    if (d->busIdOk) burnin::emitValue("pci_bus_id", d->busId);
   }
 
   // Resolve the NVML handle for THIS device. Prefer the PCI bus id: NVML index
@@ -1007,7 +1009,7 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       // comment above. The SKIP decision below still applies per device
       // regardless of which device's label made it to stdout.
       if (d->index == 0) {
-        std::printf("mig_mode=%s\n", current == nvmlrt::kMigEnable ? "enabled" : "disabled");
+        burnin::emitValue("mig_mode", current == nvmlrt::kMigEnable ? "enabled" : "disabled");
       }
       if (current == nvmlrt::kMigEnable) {
         d->exitCode = kExitSkip;
@@ -1025,7 +1027,7 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
     if (ercc == nvmlrt::kSuccess) {
       d->eccSupport = nvmlrt::kEccPresent;
       if (d->index == 0) {
-        std::printf("ecc_mode=%s\n", current == nvmlrt::kFeatureEnabled ? "enabled" : "disabled");
+        burnin::emitValue("ecc_mode", current == nvmlrt::kFeatureEnabled ? "enabled" : "disabled");
       }
       d->eccStartKnown = readEccTotal(nvml, d->nvdev, &d->eccStart);
       if (!d->eccStartKnown) noteUnsupported("eccCounters");
@@ -1674,7 +1676,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};
     if (nvml.systemGetDriverVersion(driver, sizeof(driver)) == nvmlrt::kSuccess) {
-      std::printf("driver_version=%s\n", driver);
+      burnin::emitValue("driver_version", driver);
     }
   }
 
@@ -1824,7 +1826,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
             labels += kReasonBits[i].label;
           }
         }
-        std::printf("throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str());
+        burnin::emitValue("throttle_reasons", labels.empty() ? std::string("none") : labels);
         std::printf("thermal_throttle_latched=%s\n",
                     (d0.s.reasonMask & kThermalReasons) != 0 ? "true" : "false");
         // Duty-cycle evidence (power-swing only): the same label rendering as
@@ -1841,7 +1843,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
               swingLabels += kReasonBits[i].label;
             }
           }
-          std::printf("swing_new_throttle_reasons=%s\n", swingLabels.empty() ? "none" : swingLabels.c_str());
+          burnin::emitValue("swing_new_throttle_reasons", swingLabels.empty() ? std::string("none") : swingLabels);
         }
       }
     }

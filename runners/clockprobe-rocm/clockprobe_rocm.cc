@@ -86,6 +86,7 @@
 #include <vector>
 
 #include "device_fold.h"
+#include "emit_value.h"
 #include "gfx_offload.h"
 #include "sysfs_clocks.h"
 
@@ -109,11 +110,11 @@ void warn(const std::string &w) {
 }
 
 int emitMarker(const char *marker, const std::string &reason, int code) {
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!configWarnings.empty()) burnin::emitValue("config_warnings", configWarnings);
 	if (reason.empty()) {
 		std::printf("%s\n", marker);
 	} else {
-		std::printf("%s: %s\n", marker, reason.c_str());
+		burnin::emitMarker(marker, reason);
 	}
 	return code;
 }
@@ -573,7 +574,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	burnin::emitValue("device_concurrency", devices::concurrencyName(conc.mode));
 
 	std::vector<DeviceResult> results(planCount);
 	if (conc.mode == devices::Concurrency::All) {
@@ -597,8 +598,8 @@ static int runMain() {
 
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		burnin::emitValue("gpu_name", d0.name);
+		burnin::emitValue("gfx_target", d0.gfxTarget);
 		if (d0.ratedKnown) std::printf("rated_boost_clock_mhz=%.0f\n", d0.ratedMHz);
 	}
 
@@ -643,10 +644,10 @@ static int runMain() {
 		}
 		if (d0.busyKnown) std::printf("gpu_utilization_pct=%.2f\n", d0.meanBusy);
 		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
-		std::printf("throttle_classification=%s\n", d0.throttleClassification);
-		std::printf("idle_clock_lock_suspected=%s\n", d0.idleClockLock);
+		burnin::emitValue("throttle_classification", d0.throttleClassification);
+		burnin::emitValue("idle_clock_lock_suspected", d0.idleClockLock);
 		std::printf("clock_floor_applied_pct=%.2f\n", d0.floorAppliedPct);
-		std::printf("clock_floor_basis=%s\n", d0.floorBasis);
+		burnin::emitValue("clock_floor_basis", d0.floorBasis);
 	}
 
 	const std::vector<devices::SpreadSpec> spreads = {
