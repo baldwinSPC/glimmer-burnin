@@ -160,7 +160,7 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 		return 0, err
 	}
 	fail := func(err error) (int, error) {
-		_ = os.RemoveAll(staging)
+		_ = os.RemoveAll(staging) // best-effort cleanup; the error being returned is the real one
 		return 0, err
 	}
 	for _, f := range outs {

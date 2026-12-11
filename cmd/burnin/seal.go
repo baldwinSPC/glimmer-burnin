@@ -55,13 +55,13 @@ func sealDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() { _ = os.Remove(tmp.Name()) }() // best-effort: gone after the rename, stray only on failure
 	if _, err := tmp.WriteString(b.String()); err != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() // the write/sync error being returned is the one that matters
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() // the write/sync error being returned is the one that matters
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -74,7 +74,7 @@ func sealDir(dir string) error {
 		return err
 	}
 	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
+		_ = d.Sync() // best-effort durability of the rename; some filesystems refuse fsync on a directory
 		_ = d.Close()
 	}
 	return nil
@@ -116,7 +116,7 @@ func hashFile(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = f.Close() }() // read side
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err

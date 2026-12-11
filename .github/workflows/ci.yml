@@ -140,6 +140,7 @@ jobs:
           go test ./pkg/runner -run '^$' -fuzz '^FuzzArtifactFenceNeverCorruptsParsing$' -fuzztime 30s
           go test ./pkg/report -run '^$' -fuzz '^FuzzDecodeEnvelopes$' -fuzztime 30s
           go test ./internal/controller -run '^$' -fuzz '^FuzzLoadPlan$' -fuzztime 30s
+          go test ./runners/dcgm-diag -run '^$' -fuzz '^FuzzParseDiagJSON$' -fuzztime 30s
 
       # The standalone invariant: this OSS operator must never depend on the
       # private Glimmer control plane. Integration is via BurnInSink only.
