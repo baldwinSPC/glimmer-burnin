@@ -168,7 +168,7 @@ func TestNodeFingerprint_PCIVendorFillsAnUnattributedGroup(t *testing.T) {
 // labels keeps the label-derived vendor exactly as before.
 func TestNodeFingerprint_PCIVendorLeavesAConfirmedOrUncheckableVendor(t *testing.T) {
 	confirmed := gpusFrom(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{
-		"nvidia.com/gpu.count": "2",
+		"nvidia.com/gpu.count":                                  "2",
 		"feature.node.kubernetes.io/pci-0302_10de_2330.present": "true",
 	}}})
 	if len(confirmed) != 2 || confirmed[0].Vendor != "nvidia" {
