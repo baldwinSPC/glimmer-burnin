@@ -228,8 +228,12 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return r.reconcileDeleted(ctx, &run)
 	}
 
+	// A finished run has no stall to report, whichever way it finished.
 	if isTerminal(run.Status.Phase) {
 		metrics.ClearRunStalled(run.Namespace, run.Name)
+	}
+
+	if isTerminal(run.Status.Phase) {
 		return r.reconcileTerminal(ctx, &run)
 	}
 
