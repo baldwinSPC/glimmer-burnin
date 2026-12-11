@@ -132,11 +132,22 @@ RUN cd /src/ompi && ./autogen.pl \
     && ../configure --prefix=/opt/ompi --with-ucx=/opt/ompi --with-rocm=/opt/rocm \
          --with-hwloc=internal --with-libevent=internal --with-pmix=internal --with-prrte=internal \
          --without-verbs --disable-man-pages --enable-mca-no-build=btl-uct \
+         --enable-mca-static=accelerator-rocm \
     && make -j"$(nproc)" && make install
-RUN test -x /opt/ompi/bin/mpirun && test -x /opt/ompi/bin/prted \
-    && /opt/ompi/bin/ompi_info --parsable | grep -q 'mca:pml:ucx' \
-    && /opt/ompi/bin/ompi_info --parsable | grep -q 'mca:accelerator:rocm' \
-    && /opt/ompi/bin/prte_info --parsable | grep -q 'mca:plm:ssh'
+# The ROCm accelerator component is linked STATIC: as a DSO that failed to
+# load (a missing HIP library) Open MPI silently falls back to the null
+# accelerator and the device-buffer collectives go wrong at run time.  Each
+# check names itself and dumps what the tool did report, so a CI failure
+# says which component is missing.
+RUN set -e; export LD_LIBRARY_PATH=/opt/ompi/lib:/opt/rocm/lib; \
+    test -x /opt/ompi/bin/mpirun; test -x /opt/ompi/bin/prted; \
+    /opt/ompi/bin/ompi_info --parsable > /tmp/ompi_info.txt 2>&1 || { cat /tmp/ompi_info.txt; exit 1; }; \
+    /opt/ompi/bin/prte_info --parsable > /tmp/prte_info.txt 2>&1 || { cat /tmp/prte_info.txt; exit 1; }; \
+    for want in 'mca:pml:ucx' 'mca:accelerator:rocm'; do \
+      grep -q "$want" /tmp/ompi_info.txt || { echo "ompi_info lacks $want"; grep -E '^mca:(pml|accelerator):' /tmp/ompi_info.txt | cut -d: -f1-3 | sort -u; exit 1; }; \
+    done; \
+    grep -q 'mca:plm:ssh' /tmp/prte_info.txt || { echo "prte_info lacks mca:plm:ssh"; grep -iE 'plm' /tmp/prte_info.txt | head -20; head -20 /tmp/prte_info.txt; exit 1; }; \
+    rm -f /tmp/ompi_info.txt /tmp/prte_info.txt
 
 RUN mkdir -p /opt/ompi/licenses \
     && cp /src/ucx/LICENSE /opt/ompi/licenses/ucx-LICENSE \
