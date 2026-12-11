@@ -120,6 +120,9 @@ before any container starts:
   created `0700` with files `0600`, and a result is never written through a
   symlink.
 
+- **Devices.** Only `/dev/kmsg`, `/dev/kfd`, `/dev/dri/renderD*` and `card*`,
+  `/dev/infiniband/*`, `/dev/nvidia*` and `/dev/nvidia-caps/*` may be passed to
+  the runtime; any other device node is refused.
 - **Pulls.** `--pull always|missing|never` (default `missing`) is passed to the
   runtime. `never` is refused for an image not pinned by digest.
 

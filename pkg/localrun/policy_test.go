@@ -271,15 +271,30 @@ func TestPullPolicyReachesTheRuntime(t *testing.T) {
 	}
 }
 
-func TestDevicesMustBeUnderDev(t *testing.T) {
+func TestDevicesAreAnAllowList(t *testing.T) {
 	p := &Policy{}
 	img := "r.example/x@" + digest
-	for _, d := range []string{"/dev/kfd", "/dev/dri/renderD128", "/dev/kmsg", "/dev/infiniband/uverbs0"} {
+	for _, d := range []string{
+		"/dev/kmsg", "/dev/kfd", "/dev/dri/renderD128", "/dev/dri/card0",
+		"/dev/infiniband/uverbs0", "/dev/infiniband/rdma_cm",
+		"/dev/nvidia0", "/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia-caps/nvidia-cap1",
+	} {
 		if err := p.Check(RunSpec{Image: img, Devices: []string{d}}); err != nil {
 			t.Errorf("device %s refused: %v", d, err)
 		}
 	}
-	for _, d := range []string{"/dev", "/etc/passwd", "/devious", "/var/run/docker.sock"} {
-		refused(t, p, RunSpec{Image: img, Devices: []string{d}}, "under /dev")
+	for _, d := range []string{
+		"/dev", "/dev/mem", "/dev/kmem", "/dev/port", "/dev/sda", "/dev/nvme0n1", "/dev/tty",
+		"/dev/dri", "/dev/dri/by-path/x", "/dev/infiniband", "/dev/infiniband/a/b",
+		"/dev/nvidia-caps/a/b", "/dev/kmsgx", "/dev/kfd/x",
+		"/dev/../etc/passwd", "/etc/passwd", "/devious", "/var/run/docker.sock",
+		"/dev/kmsg:/dev/mem", "--privileged", "",
+	} {
+		err := p.Check(RunSpec{Image: img, Devices: []string{d}})
+		if err == nil {
+			t.Errorf("device %q was accepted", d)
+		} else if d == "/dev/mem" && !strings.Contains(err.Error(), "allowed: /dev/kmsg") {
+			t.Errorf("the refusal does not name the allowed set: %v", err)
+		}
 	}
 }

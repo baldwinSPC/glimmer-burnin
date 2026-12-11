@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -174,18 +175,38 @@ func (p *Policy) checkImage(ref string) error {
 		"pin it, or accept this exact reference with --allow-image", ref)
 }
 
-// checkDevice allows device nodes under /dev only: character devices declared
-// by a profile (/dev/kmsg, /dev/infiniband/*) and the AMD nodes the runner
-// grants itself (/dev/kfd, /dev/dri/renderD*).
+// allowedDevices are the device nodes a runner is ever granted, as
+// path.Match patterns ('*' never crosses a '/'). Each is passed today: kmsg by
+// the shipped samples that read the kernel log, infiniband and nvidia nodes by
+// the fabric and NVIDIA runners, kfd and the DRM nodes for AMD. Everything else
+// under /dev (mem, sda, tty, ...) is refused.
+var allowedDevices = []string{
+	"/dev/kmsg",
+	"/dev/kfd",
+	"/dev/dri/renderD*",
+	"/dev/dri/card*",
+	"/dev/infiniband/*",
+	"/dev/nvidia*",
+	"/dev/nvidia-caps/*",
+}
+
+// checkDevice refuses any device not in allowedDevices.
 func checkDevice(d string) error {
 	if err := checkPathText("device", d); err != nil {
 		return err
 	}
-	if !within(d, "/dev") {
-		return fmt.Errorf("device %q: only device nodes under /dev may be passed to the runtime", d)
-	}
 	if strings.Contains(d, ":") {
 		return fmt.Errorf("device %q: ':' would add a container path or permissions to the --device argument", d)
+	}
+	allowed := false
+	for _, pat := range allowedDevices {
+		if ok, _ := path.Match(pat, d); ok {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("device %q is not one a runner needs; allowed: %s", d, strings.Join(allowedDevices, ", "))
 	}
 	return nil
 }
