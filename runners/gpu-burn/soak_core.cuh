@@ -113,6 +113,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -617,11 +618,54 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
 // a VRM that cannot keep up or a PSU that sags when the board ramps. power-swing
 // alternates the load on a period and watches what happens in the seconds right
 // after each ramp.
-struct DutyCycle {
-  long onSeconds = 10;
-  long offSeconds = 10;
-  long rampWindowSeconds = 3; // how long after a ramp starts counts as "post-ramp"
+//
+// A phase decision, in nowSeconds()'s CLOCK_MONOTONIC timebase: whether the
+// load is on at the instant asked about, when that phase ends, and when it
+// was SCHEDULED to begin — which is what a step's lateness is measured from.
+struct DutyPhase {
+  bool on = false;
+  double until = 0.0;
+  double edge = 0.0;
 };
+
+struct DutyCycle {
+  double onSeconds = 10;
+  double offSeconds = 10;
+  double rampWindowSeconds = 3; // how long after a ramp starts counts as "post-ramp"
+
+  // Rack synchronisation (#686), also additive. Empty means the legacy
+  // schedule: every device toggles on its own clock, relative to its own
+  // start. Set, the phase at any instant is ASKED of this function instead,
+  // which is how power-swing places every node's steps on one shared
+  // wall-clock grid the operator stamped — the grid's arithmetic lives in
+  // power-swing's own CUDA-free sync_schedule.h, where it is unit-tested,
+  // rather than here. Each OFF->ON flip then also records how late it was
+  // against the scheduled edge (sync_step_lag_*).
+  std::function<DutyPhase(double now)> schedule;
+  // Under a schedule, a device may come up before the shared start and sit
+  // OFF until it. Its measurement window is counted from here rather than
+  // from its own start, so the wait does not eat the requested duration.
+  double windowStart = 0.0;
+};
+
+// initDutyPhase sets a device's first phase. Legacy: ON, for one onSeconds
+// from its own start. Scheduled: whatever the schedule says at this instant —
+// normally OFF until the shared start.
+inline void initDutyPhase(bool *dutyOn, double *dutyPhaseUntil, double *warmupUntil, double *deadline,
+                          double started, double windowS, const DutyCycle *duty) {
+  if (duty == nullptr) return;
+  if (!duty->schedule) {
+    *dutyPhaseUntil = started + duty->onSeconds;
+    return;
+  }
+  const DutyPhase ph = duty->schedule(started);
+  *dutyOn = ph.on;
+  *dutyPhaseUntil = ph.until;
+  if (duty->windowStart > started) {
+    *warmupUntil += duty->windowStart - started;
+    *deadline = duty->windowStart + windowS;
+  }
+}
 
 // ── what the engine hands back ──────────────────────────────────────────────
 //
@@ -913,6 +957,11 @@ struct DeviceCtx {
   unsigned long long dutySwingReasonMask = 0;   // reason bits seen during a ramp that were not in dutySteadyReasonMask, OR'd across every transition
   long dutySwingReasonEvents = 0;               // count of ramp windows during which at least one new reason bit appeared
   bool dutyRampReasonCounted = false;           // guards against double-counting within one ramp window
+  // Step alignment under a shared schedule (#686): how late each OFF->ON flip
+  // landed against the edge the schedule placed it on.
+  long syncSteps = 0;
+  double syncLagSumS = 0.0;
+  double syncLagMaxS = 0.0;
 };
 
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
@@ -1201,6 +1250,16 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
     if (d.s.reasonsN > 0) {
       r.values["swing_new_throttle_events"] = static_cast<double>(d.dutySwingReasonEvents);
     }
+    // Step alignment against a shared schedule (#686). Reported only when a
+    // schedule was in force and at least one step was taken against it: the
+    // lag of a step that never happened is not zero, it is absent.
+    if (duty->schedule) {
+      r.values["sync_steps"] = static_cast<double>(d.syncSteps);
+      if (d.syncSteps > 0) {
+        r.values["sync_step_lag_max_ms"] = 1000.0 * d.syncLagMaxS;
+        r.values["sync_step_lag_mean_ms"] = 1000.0 * d.syncLagSumS / static_cast<double>(d.syncSteps);
+      }
+    }
   }
 
   return r;
@@ -1376,7 +1435,11 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   // sequential mode gives each device its own later start time than the last,
   // and overwriting them here would collapse every device's warm-up window to
   // zero the instant its first kernel launched.
-  for (DeviceCtx *d : active) launchOne(d);
+  // A scheduled duty cycle can start a device OFF (waiting for the shared
+  // start), and that device must not put a kernel on the board early.
+  for (DeviceCtx *d : active) {
+    if (duty == nullptr || d->dutyOn) launchOne(d);
+  }
 
   for (;;) {
     bool anyActive = false;
@@ -1390,13 +1453,32 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // duty != nullptr so thermal-soak and gpu-burn, which never pass one,
       // never touch d->dutyOn/d->dutyPhaseUntil at all.
       if (duty != nullptr && nowSeconds() >= d->dutyPhaseUntil) {
-        d->dutyOn = !d->dutyOn;
-        if (d->dutyOn) {
+        const double flipAt = nowSeconds();
+        DutyPhase next;
+        if (duty->schedule) {
+          next = duty->schedule(flipAt);
+        } else {
+          next.on = !d->dutyOn;
+          next.edge = flipAt;
+          next.until = flipAt + (next.on ? duty->onSeconds : duty->offSeconds);
+        }
+        const bool flipped = next.on != d->dutyOn;
+        d->dutyOn = next.on;
+        d->dutyPhaseUntil = next.until;
+        if (!flipped) {
+          // Only reachable under a schedule, and only when this loop was late
+          // by a whole phase: nothing to do but wait for the next edge.
+        } else if (d->dutyOn) {
           // OFF -> ON: entering a ramp.
-          d->dutyPhaseUntil = nowSeconds() + duty->onSeconds;
           d->dutyTransitions++;
-          d->dutyRampWindowUntil = nowSeconds() + duty->rampWindowSeconds;
+          d->dutyRampWindowUntil = flipAt + duty->rampWindowSeconds;
           d->dutyRampReasonCounted = false;
+          if (duty->schedule) {
+            const double lag = std::max(0.0, flipAt - next.edge);
+            d->syncSteps++;
+            d->syncLagSumS += lag;
+            d->syncLagMaxS = std::max(d->syncLagMaxS, lag);
+          }
         } else {
           // ON -> OFF: seed the baseline reasons the next ramp will be
           // compared against, from whatever was last sampled under load —
@@ -1408,7 +1490,6 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           // sample lands in it at all. Left untouched when reasons are not
           // currently readable — an unsupported read must never silently
           // become "no reasons".
-          d->dutyPhaseUntil = nowSeconds() + duty->offSeconds;
           if (d->samplerOk.reasons) d->dutySteadyReasonMask = d->s.lastReasonMask;
         }
       }
@@ -1704,8 +1785,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       // so its first dutyPhaseUntil is one onSeconds out from its own start —
       // set here, beside warmupUntil/deadline, rather than left at DeviceCtx's
       // compile-time default of 0.0, which would make the very first poll
-      // pass see nowSeconds() >= dutyPhaseUntil and flip immediately.
-      if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
+      // pass see nowSeconds() >= dutyPhaseUntil and flip immediately. Under a
+      // shared schedule (#686) the schedule decides instead — see initDutyPhase.
+      initDutyPhase(&d.dutyOn, &d.dutyPhaseUntil, &d.warmupUntil, &d.deadline, d.started, static_cast<double>(windowS), duty);
       active.push_back(&d);
     }
     if (!active.empty()) {
@@ -1727,7 +1809,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       d.started = nowSeconds();
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
-      if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
+      initDutyPhase(&d.dutyOn, &d.dutyPhaseUntil, &d.warmupUntil, &d.deadline, d.started, static_cast<double>(windowS), duty);
       runActiveDevices(one, reportable, nvml, sampleIntervalMs, progressIntervalS, k, foldRules, xidWatch,
                        xidTally, &seq, visible, windowS, conc.mode, runStart, duty);
       finishedSoFar.push_back(&d);
