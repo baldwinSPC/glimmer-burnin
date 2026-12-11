@@ -72,6 +72,44 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       dependencies. Even if it built, the resulting binaries would carry the
       licence above.
 
+  runners/rvs-diag — UNVERIFIED on hardware and not published; see
+  runners/rvs-diag/README.md ("Licensing"). linux/amd64 only.
+    - AMD ROCm Validation Suite (ROCm/ROCmValidationSuite) rocm-7.2.4
+      (bbbb2699dd534bce6cbf7bb8be7baf1a866937d6)   MIT ("Copyright (c)
+      2018-2025 Advanced Micro Devices, Inc."), built from source, binaries
+      shipped (rvs, librvslib, the module libraries and their conf). Verified
+      from its LICENSE and GitHub's licence classification; the build
+      re-asserts the LICENSE. Text in the image at
+      /usr/share/licenses/rocm-validation-suite/.
+    - RVS mem module (rocm_memtest, a fork of cuda_memtest)   University of
+      Illinois/NCSA Open Source License ("Copyright 2009-2012, University of
+      Illinois"; "Copyright 2013-2019, The developers of PIConGPU at
+      Helmholtz-Zentrum Dresden-Rossendorf"). Compiled in; the licence text
+      is extracted from the pinned source into the image.
+    - The RVS babel module is NOT shipped. It is BabelStream code (University
+      of Bristol) under BabelStream's own STREAM-derived, non-OSI licence;
+      upstream builds it unconditionally, and the image build deletes
+      libbabel.so and its module-table entry and checks both are gone.
+    - ROCm/mxDataGenerator 12c016dc694139317feb2e23c59028fde70beaf4   MIT,
+      header-only, fetched by RVS's own configure step at that commit
+      (asserted by the build) and compiled in.
+    - libpci (pciutils)   GPL-2.0-or-later. Every RVS binary links it; there
+      is no option to build without it. It is NOT compiled in: the image
+      carries the Ubuntu archive's unmodified libpci3 package, dynamically
+      linked, and records the exact binary and source package version in
+      /usr/share/licenses/rocm-validation-suite/libpci-SOURCE.txt; the
+      corresponding source is in the Ubuntu archive. A GPL library that a
+      bundled tool links is shipped here only by the maintainer decision
+      recorded in CLAUDE.md ("Licensing rules"); our own code does not link
+      it.
+    - The ROCm 7.2.4 userland RVS links (HIP, ROCr, comgr, rocBLAS,
+      hipBLASLt, hipRAND, rocRAND, amd_smi, and their dependencies) and
+      yaml-cpp (MIT)   installed unmodified as packages from
+      repo.radeon.com/rocm/apt/7.2.4 and the Ubuntu archive, each with its
+      own copyright files. The set is derived at build time from what the
+      shipped binaries actually link and listed with versions in
+      /usr/share/licenses/rocm-validation-suite/RUNTIME-PACKAGES.txt.
+
   runners/memory-bw
     - NVIDIA nvbandwidth v0.10.0      Apache-2.0, built from source, binary shipped
     - p-ranav/argparse                MIT, header-only, compiled into nvbandwidth

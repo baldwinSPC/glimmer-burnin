@@ -76,6 +76,13 @@ var divergent = map[string]string{
 		"neither reads ECC (gemm-sweep's copy is clockprobe's, byte for byte, for its " +
 		"load envelope, #544). gpu-burn and thermal-soak load the full set and are " +
 		"identical to each other.",
+
+	// The report/finish plumbing was copied from dcgm-diag on purpose (same
+	// ordered key=value writer, same metrics-before-marker rule); what differs
+	// is the key constants and the emittedKeys table, which are each runner's
+	// own vocabulary. rvs-diag has no exit 2, so it has no skip marker either.
+	"report.go": "dcgm-diag and rvs-diag share the ordered key=value writer and finish(); " +
+		"the key constants and emittedKeys table are each kind's own vocabulary.",
 }
 
 func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {

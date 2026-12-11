@@ -69,6 +69,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindGPUDirect: true, contract.KindTCPBaseline: true,
 		contract.KindMemoryRetention: true,
 		contract.KindXPUDiag:         true,
+		contract.KindRVSDiag:         true,
 		contract.KindCPUBench:        true,
 	}
 	for _, k := range contract.BuiltInKinds {

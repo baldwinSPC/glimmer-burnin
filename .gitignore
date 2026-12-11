@@ -48,6 +48,7 @@ cover.out
 /nccl
 /nccl-rocm
 /power-swing
+/rvs-diag
 /tcp-baseline
 /thermal-soak
 /thermal-soak-rocm

@@ -110,7 +110,7 @@ scarce resource, which is time on silicon.
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
-| `rvs-diag` | AMD vendor diagnostic suite | Node | — | planned | — | [#169] |
+| `rvs-diag` | AMD vendor diagnostic suite | Node | — | in tree (unverified; RVS bundled) | — | [#169] · [#668] |
 | `xpu-diag` | Intel vendor diagnostic suite | Node | — | — | parked (unverified, unpublished) | [#172] · [#474] · [#695] |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
@@ -358,6 +358,7 @@ version, never a re-push.
 [#167]: https://github.com/baldwinSPC/glimmer-burnin/issues/167
 [#168]: https://github.com/baldwinSPC/glimmer-burnin/issues/168
 [#169]: https://github.com/baldwinSPC/glimmer-burnin/issues/169
+[#668]: https://github.com/baldwinSPC/glimmer-burnin/issues/668
 [#170]: https://github.com/baldwinSPC/glimmer-burnin/issues/170
 [#171]: https://github.com/baldwinSPC/glimmer-burnin/issues/171
 [#172]: https://github.com/baldwinSPC/glimmer-burnin/issues/172

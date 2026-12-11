@@ -265,6 +265,13 @@ var aliases = map[string]map[string]string{
 		// unregistered, and honest about being two numbers.
 	},
 
+	// rvs-diag shares dcgm-diag's vocabulary for the suite-level tallies. A
+	// module is the unit RVS reports, as a subtest is DCGM's, so tests_failed
+	// is a COUNT of modules that failed, not a verdict.
+	"rvs-diag": {
+		"tests_failed": "diagTestsFailed",
+	},
+
 	"memory-bw": {
 		"h2d_bandwidth_gbs": "hostToDeviceBandwidthGBs",
 		"d2h_bandwidth_gbs": "deviceToHostBandwidthGBs",
