@@ -435,6 +435,9 @@ func assertPodsMatchListedAttempts(t *testing.T, h *harness, res *burninv1alpha1
 func TestLifecycle_PairSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 	segments := keptPassingSegments + 3
 	bt := pairTest("link")
+	// Segmenting needs a kind that sustains load for its window (#792):
+	// fabric-soak is the Pair one.
+	bt.Spec.Kind = burninv1alpha1.KindFabricSoak
 	bt.Spec.DurationSeconds = int32(900 * segments)
 	bt.Spec.Soak = &burninv1alpha1.SoakSpec{SegmentSeconds: 900}
 	h := newHarness(t,
@@ -457,7 +460,7 @@ func TestLifecycle_PairSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 			t.Fatalf("segment %d: no client pod", a)
 		}
 		h.startPod(client)
-		h.finishPod(client, 0, ibClientStdout, "Completed")
+		h.finishPod(client, 0, ibClientStdout+"elapsed_s=900\n", "Completed")
 		h.finishPod(server, 0, ibServerStdout, "Completed")
 		h.reconcile("run1")
 	}
@@ -474,6 +477,10 @@ func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 	segments := keptPassingSegments + 3
 	nodes := []string{"spark-a", "spark-b", "spark-c"}
 	bt := groupTest("nccl-group")
+	// Segmenting needs a kind that sustains load for its window (#792); the
+	// reaping under test does not depend on which one, and the runner image
+	// is explicit, so power-swing stands in at Group scope.
+	bt.Spec.Kind = burninv1alpha1.KindPowerSwing
 	bt.Spec.DurationSeconds = int32(900 * segments)
 	bt.Spec.Soak = &burninv1alpha1.SoakSpec{SegmentSeconds: 900}
 	h := newHarness(t,
@@ -499,7 +506,7 @@ func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 			h.startPod(pod)
 			h.finishPod(pod, 0, ncclWorkerStdout, "Completed")
 		}
-		h.finishPod(root, 0, ncclRootStdout, "Completed")
+		h.finishPod(root, 0, ncclRootStdout+"elapsed_s=900\n", "Completed")
 		h.reconcile("run1")
 	}
 	h.reconcileUntilSettled("run1")

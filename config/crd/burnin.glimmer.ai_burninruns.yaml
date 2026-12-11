@@ -1698,6 +1698,10 @@ spec:
     - jsonPath: .status.skipped
       name: Skipped
       type: integer
+    - description: Best-case wall-clock in seconds
+      jsonPath: .status.estimate.totalSeconds
+      name: Estimate
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date

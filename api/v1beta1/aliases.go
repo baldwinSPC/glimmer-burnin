@@ -75,6 +75,8 @@ type (
 	ScaleUpDomainPolicy       = v1alpha1.ScaleUpDomainPolicy
 	TopologyKind              = v1alpha1.TopologyKind
 	TopologyVerdict           = v1alpha1.TopologyVerdict
+	RunEstimate               = v1alpha1.RunEstimate
+	TestEstimate              = v1alpha1.TestEstimate
 )
 
 const (

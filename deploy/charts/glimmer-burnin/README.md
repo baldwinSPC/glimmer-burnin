@@ -53,25 +53,13 @@ please do not add one.
 CRDs live in `crds/`, which is Helm's convention and carries Helm's caveat:
 **Helm installs them on first install and never upgrades or deletes them.**
 
-That is stated rather than worked around. To upgrade the CRDs, apply the ones
-shipped in the chart version you are installing:
-
-```sh
-helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version <chart version> \
-  | kubectl apply --server-side --force-conflicts -f -
-```
-
-Server-side, because the CRDs serve two API versions (`v1alpha1` and
-`v1beta1`) and are too large to be a comfortable fit for client-side apply's
-annotation. What each version promises, which one is stored, and how a version
-is retired is in [`docs/api-versioning.md`](../../../docs/api-versioning.md).
 That is stated rather than worked around. To upgrade the CRDs to the version you
 are installing, apply the `crds/` directory of that release. From a checkout of
 the release tag:
 
 ```sh
 git checkout v0.10.4
-kubectl apply --server-side -f deploy/charts/glimmer-burnin/crds/
+kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/
 ```
 
 Or without a checkout, from the chart in the registry. **This works only once
@@ -80,15 +68,17 @@ the chart is published there**, which nothing in this repository does yet
 
 ```sh
 helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.10.4 \
-  | kubectl apply --server-side -f -
+  | kubectl apply --server-side --force-conflicts -f -
 ```
 
 The full upgrade procedure, including backing up stored runs first and checking
 the CRDs took, is in [`docs/upgrading.md`](../../../docs/upgrading.md).
 
-Use the version of the release you are running. `--server-side` is there because
-client-side apply writes the whole object into an annotation, which the larger
-CRDs exceed.
+Use the version of the release you are running. Server-side, because the CRDs
+serve two API versions (`v1alpha1` and `v1beta1`) and are too large to be a
+comfortable fit for client-side apply's annotation. What each version promises,
+which one is stored, and how a version is retired is in
+[`docs/api-versioning.md`](../../../docs/api-versioning.md).
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing
