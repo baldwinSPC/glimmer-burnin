@@ -111,7 +111,9 @@ func run() int {
 
 	// A typo'd transport expectation is an authoring error: refuse it up front
 	// at every scope, before any rendezvous, rather than after a full sweep.
-	if _, err := expectedTransportFromEnv(); err != nil {
+	if expected, err := expectedTransportFromEnv(); err != nil {
+		return fin(exitError, "%v", err)
+	} else if err := expectationConflict(expected, os.Getenv); err != nil {
 		return fin(exitError, "%v", err)
 	}
 

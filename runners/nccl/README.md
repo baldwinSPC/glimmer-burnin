@@ -242,6 +242,18 @@ pre-existing convention — but it means a profile setting `durationSeconds` on
 `runners/nccl-rocm/README.md`'s Node-scope section for the AMD side of this
 note.
 
+**PCIe-only nodes (no NVLink, no RDMA).** Node scope is already the intra-node
+all-reduce for this case; what such a node needs is to pin the path and assert it,
+because NCCL falls back between P2P and SHM silently. `NCCL_P2P_LEVEL=SYS` allows
+P2P between every GPU pair, `NCCL_P2P_DISABLE=1` forces shared memory, and
+`BURNIN_NCCL_EXPECT_TRANSPORT=p2p|shm` with a `ncclTransportMatches Equal 1`
+gate fails the cell if NCCL took the other path. A switch that contradicts the
+expectation (`p2p`/`nvlink` with `NCCL_P2P_DISABLE=1` or `NCCL_P2P_LEVEL=LOC`,
+`shm` with `NCCL_SHM_DISABLE=1`) is refused up front as an Error.
+`config/samples/nccl-node-pcie.yaml` is the two-cell profile. It ships no
+bandwidth floor: that number is per GPU class and PCIe generation and has to be
+measured on the part.
+
 **`RLIMIT_MEMLOCK` is checked but not enforced at Node scope.** An intra-node
 collective over NVLink, PCIe P2P or shared memory registers no pinned buffers
 the way NCCL's `net` transport does, so a small limit does not stop it here —
