@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -48,6 +49,10 @@ import (
 type BurnInRunReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// Recorder emits the Event for a terminal delivery that was given up on.
+	// Nil is tolerated; the run's condition is still written.
+	Recorder record.EventRecorder
 
 	// APIReader reads straight from the apiserver, bypassing the informer
 	// cache. The manager wires it from mgr.GetAPIReader(); nil falls back to
@@ -2199,7 +2204,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// above — this only clears it on success. reconcileTerminal's retry loop
 	// is what handles the not-delivered case from here; nothing further to
 	// write for it now that the annotation was persisted up front.
-	delivered := r.deliverPhase(ctx, run, sinks, phase)
+	delivered := r.deliverTerminal(ctx, run, sinks, phase)
 	if delivered {
 		delete(run.Annotations, pendingDeliveryAnnotation)
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
@@ -2289,7 +2294,7 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 			}
 			return r.handleTTL(ctx, run)
 		}
-		if r.deliverPhase(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
+		if r.deliverTerminal(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
 			delete(run.Annotations, pendingDeliveryAnnotation)
 			if err := r.Update(ctx, run); err != nil {
 				return ctrl.Result{}, err

@@ -2,8 +2,12 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -30,7 +34,46 @@ func (r *BurnInRunReconciler) deliverPhase(
 	sinks []string,
 	phase burninv1alpha1.RunPhase,
 ) bool {
-	return r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase))
+	ok, _ := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase))
+	return ok
+}
+
+// conditionDeliveryFailed marks a terminal delivery that was given up on.
+const conditionDeliveryFailed = "TerminalDeliveryFailed"
+
+// deliverTerminal delivers a terminal phase and reports whether the caller may
+// stop retrying: true when every sink accepted it, and ALSO true when the
+// failure is permanent. A permanent failure (a size overflow, a misconfigured
+// sink, a receiver's 4xx) cannot be fixed by sending the same envelope again,
+// so requeueing every few minutes forever would only bury the cause. The
+// give-up is recorded on the run as a condition and an Event, and the verdict
+// itself is untouched.
+func (r *BurnInRunReconciler) deliverTerminal(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	sinks []string,
+	phase burninv1alpha1.RunPhase,
+) bool {
+	ok, permanent := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase))
+	if ok || !permanent {
+		return ok
+	}
+	msg := fmt.Sprintf("terminal %s delivery failed permanently and will not be retried: see the sink's status.lastError", phase)
+	log.FromContext(ctx).Error(errors.New(msg), "giving up on terminal delivery", "phase", string(phase))
+	meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
+		Type:               conditionDeliveryFailed,
+		Status:             metav1.ConditionTrue,
+		Reason:             "PermanentSinkError",
+		Message:            msg,
+		ObservedGeneration: run.Generation,
+	})
+	if err := r.Status().Update(ctx, run); err != nil {
+		log.FromContext(ctx).V(1).Info("could not record the abandoned delivery on the run", "error", err.Error())
+	}
+	if r.Recorder != nil {
+		r.Recorder.Event(run, corev1.EventTypeWarning, "TerminalDeliveryFailed", msg)
+	}
+	return true
 }
 
 // deliverTestCompleted announces one execution reaching a verdict. The key is
@@ -43,7 +86,8 @@ func (r *BurnInRunReconciler) deliverTestCompleted(
 	sinks []string,
 	key string,
 ) bool {
-	return r.deliver(ctx, run, sinks, contract.ReasonTestCompleted, sink.TestKey(key))
+	ok, _ := r.deliver(ctx, run, sinks, contract.ReasonTestCompleted, sink.TestKey(key))
+	return ok
 }
 
 // deliverCheckpoint sends the cumulative mid-run snapshot.
@@ -64,11 +108,13 @@ func (r *BurnInRunReconciler) deliverCheckpoint(
 	sinks []string,
 	sequence int,
 ) bool {
-	return r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence))
+	ok, _ := r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence))
+	return ok
 }
 
 // deliver builds the envelope for (reason, eventKey) and sends it to every
-// named sink. It reports whether EVERY sink accepted it. Failures are
+// named sink. It reports whether EVERY sink accepted it and, when not, whether
+// every failure was permanent (so retrying is pointless). Failures are
 // recorded on the sink's status and logged, never fatal to the run: a broken
 // webhook must not stop hardware acceptance, and the derived DeliveryID makes
 // the eventual redelivery safe.
@@ -78,9 +124,9 @@ func (r *BurnInRunReconciler) deliver(
 	sinks []string,
 	reason contract.Reason,
 	eventKey string,
-) bool {
+) (ok bool, permanent bool) {
 	if len(sinks) == 0 {
-		return true
+		return true, false
 	}
 	logger := log.FromContext(ctx)
 	env := sink.EnvelopeFor(run, run.Spec.ProfileRef, reason, eventKey, r.now(), r.Cluster,
@@ -90,11 +136,13 @@ func (r *BurnInRunReconciler) deliver(
 	defer cancel()
 
 	allOK := true
+	retryable := false
 	for _, name := range sinks {
 		var s burninv1alpha1.BurnInSink
 		if err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: name}, &s); err != nil {
 			logger.Error(err, "sink not found — delivery dropped for this transition", "sink", name)
 			allOK = false
+			retryable = true
 			continue
 		}
 
@@ -111,6 +159,9 @@ func (r *BurnInRunReconciler) deliver(
 			logger.Error(err, "delivery failed", "sink", name, "reason", string(reason))
 			s.Status.LastError = err.Error()
 			allOK = false
+			if !sink.IsPermanent(err) {
+				retryable = true
+			}
 		} else {
 			s.Status.LastDelivery = &now
 			s.Status.LastError = ""
@@ -119,7 +170,7 @@ func (r *BurnInRunReconciler) deliver(
 			logger.V(1).Info("could not record delivery on sink status", "sink", name, "error", statusErr.Error())
 		}
 	}
-	return allOK
+	return allOK, !allOK && !retryable
 }
 
 // pinnedBaseline reports whether the run that EXECUTED applied no gates, read

@@ -1124,8 +1124,9 @@ func TestRun_DeliversToConfigMapSink(t *testing.T) {
 	}
 }
 
-// A broken sink must not block the verdict: delivery is best-effort per
-// transition and the run still terminates.
+// A permanently broken sink must not block the verdict, and must not be
+// retried forever either: the give-up is recorded on the run and the pending
+// marker is cleared so TTL and cleanup proceed.
 func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	badSink := &burninv1alpha1.BurnInSink{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "bad"},
@@ -1154,11 +1155,14 @@ func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	if got := h.run("run1").Status.Phase; got != burninv1alpha1.RunPassed {
 		t.Fatalf("phase = %q, want Passed despite the broken sink", got)
 	}
-	if res.RequeueAfter != terminalDeliveryRetryInterval {
-		t.Errorf("RequeueAfter = %v, want the terminal-delivery retry interval", res.RequeueAfter)
+	if res.RequeueAfter == terminalDeliveryRetryInterval {
+		t.Errorf("a permanently failing sink is still requeued every %v", terminalDeliveryRetryInterval)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
-		t.Error("failed terminal delivery is not marked pending — the verdict envelope would be lost")
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
+		t.Error("permanently failed terminal delivery is still pending — it would be retried forever")
+	}
+	if c := meta.FindStatusCondition(h.run("run1").Status.Conditions, conditionDeliveryFailed); c == nil || c.Status != metav1.ConditionTrue {
+		t.Errorf("abandoned delivery not recorded on the run: %+v", h.run("run1").Status.Conditions)
 	}
 	var s burninv1alpha1.BurnInSink
 	if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: "burnin", Name: "bad"}, &s); err != nil {
@@ -1170,6 +1174,33 @@ func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	// The nodes must come back even when the export never lands. A run whose
 	// consumer is unreachable is still a run that is over.
 	h.assertNoStrandedCordons()
+}
+
+// A transient failure (here, a sink that does not exist yet) keeps the
+// terminal delivery pending and requeued: the verdict envelope must not be lost.
+func TestRun_TransientSinkFailureKeepsTerminalDeliveryPending(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("fp4"),
+		profile("acceptance", []string{"missing"}, false, testRef("fp4")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(h.pods("run1")["spark-a"], 0, fp4Stdout, "Completed")
+	var res ctrl.Result
+	for i := 0; i < 25; i++ {
+		res = h.reconcile("run1")
+		if h.run("run1").Status.Phase == burninv1alpha1.RunPassed {
+			break
+		}
+	}
+	if res.RequeueAfter != terminalDeliveryRetryInterval {
+		t.Errorf("RequeueAfter = %v, want the terminal-delivery retry interval", res.RequeueAfter)
+	}
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+		t.Error("transient failure dropped the pending marker")
+	}
 }
 
 // Reconciling the same states again must not duplicate pods or results —

@@ -119,9 +119,10 @@ func main() {
 	}
 
 	if err := (&controller.BurnInRunReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Cluster:  clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
 		// The same namespace the NodeFingerprint controller writes to, so a run
 		// can read a node's accelerator vendor and pick that vendor's runner
 		// image. Empty (no downward API) simply means the vendor is never read.
