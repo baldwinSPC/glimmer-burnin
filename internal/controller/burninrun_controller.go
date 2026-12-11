@@ -1246,6 +1246,16 @@ func (r *BurnInRunReconciler) completeAttempt(
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
 
+	// A SEGMENT THAT STOPPED SHORT WAS INTERRUPTED, whatever it exited with.
+	// Counting it as completed would shorten the soak by every early exit, so
+	// it takes the Error path below: no segment advanced, nothing folded into
+	// the aggregate, and the retry budget decides what happens next.
+	if phase == burninv1alpha1.RunPassed && res.SegmentsRequired > 0 {
+		if short, why := shortSegment(&t.Spec, parsed.Metrics); short {
+			phase, message, ev = burninv1alpha1.RunError, why, attemptEvidence{unmeasurable: ev.unmeasurable}
+		}
+	}
+
 	a := &res.Attempts[len(res.Attempts)-1]
 	exit := int32(parsed.ExitCode)
 	a.Phase = phase
@@ -1325,12 +1335,58 @@ func (r *BurnInRunReconciler) completeAttempt(
 		settle(burninv1alpha1.RunFailed, message, parsed.Metrics, ev)
 
 	case burninv1alpha1.RunSkipped:
+		// A SKIP AFTER THE SOAK HAS MEASURED IS A LOST DEVICE. The runner skips
+		// when it can see no accelerator, and on segment one that means the
+		// test does not apply. On segment forty, after the devices were there
+		// and measured, it means they went away under load — and settling
+		// Skipped would let the run pass on the segments before.
+		if res.SegmentsRequired > 0 && soakMeasured(res) {
+			settle(burninv1alpha1.RunFailed,
+				fmt.Sprintf(devicesLostMessage, res.SegmentsCompleted+1, res.SegmentsRequired,
+					strings.TrimSpace(message), res.SegmentsCompleted),
+				res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
+			return
+		}
 		// The test does not apply to this hardware. Repeating it will not make
 		// it start applying, retrying it will not either, and neither will
 		// burning another 287 windows of it.
 		settle(burninv1alpha1.RunSkipped, message, parsed.Metrics, ev)
 
 	default:
+		// A FAULT COUNTED BEFORE THE ERROR IS STILL A FAULT. An Error is
+		// retryable because it says the hardware was not judged, but a runner
+		// that counted miscompares or Xids before it crashed, hung or was
+		// killed at its deadline did judge it, and a retry that comes out
+		// clean must not erase that. A segment's counts are kept in
+		// InterruptedFaults so a later one can add to them; an unsegmented
+		// test's retry re-measures the whole test, so only this attempt's
+		// counts are read. Either way, only a gate the counts break beyond
+		// retraction fails the test (see verdict.InterruptedFaults).
+		var proven []verdict.Violation
+		if res.SegmentsRequired > 0 {
+			foldInterrupted(res, parsed.Metrics)
+			proven = interruptedBreaches(t, res)
+		} else {
+			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
+		}
+		if len(proven) > 0 {
+			out := verdict.Outcome{Violations: proven}
+			msg := fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
+				"no retry could retract: %s", attempt, message, proven[0].Reason)
+			if more := out.ViolationSummary(); more != "" {
+				msg = strings.TrimSpace(msg + " [" + more + "]")
+			}
+			metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
+			if res.SegmentsRequired > 0 {
+				metrics = foldMetrics(res.AggregatedMetrics, res.InterruptedFaults)
+				unmeasurable = res.Unmeasurable
+			}
+			settle(burninv1alpha1.RunFailed, msg, metrics, attemptEvidence{
+				violations:   violationsFor(out),
+				unmeasurable: unmeasurable,
+			})
+			return
+		}
 		if res.ErrorRetries < retryOnErrorLimit(run) {
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
@@ -1407,6 +1463,21 @@ func segmentVerdict(
 
 	if res.SegmentsCompleted >= res.SegmentsRequired {
 		phase, message, ev := gateOutcome(res.AggregatedMetrics, declared, t.Spec.Thresholds, parsed.Message)
+		if phase == burninv1alpha1.RunPassed {
+			// The aggregate holds only clean segments. Faults counted by the
+			// ones that errored still happened, and are added here for the
+			// gates they can break (see interruptedBreaches) — never for a
+			// floor, which they could only help to clear.
+			if proven := interruptedBreaches(t, res); len(proven) > 0 {
+				out := verdict.Outcome{Violations: proven}
+				phase = burninv1alpha1.RunFailed
+				message = "counting the faults of interrupted segments: " + proven[0].Reason
+				if more := out.ViolationSummary(); more != "" {
+					message = strings.TrimSpace(message + " [" + more + "]")
+				}
+				ev = attemptEvidence{violations: violationsFor(out)}
+			}
+		}
 		ev.unmeasurable = append([]string(nil), res.Unmeasurable...)
 		// How much was actually burned in leads the message, because it is the
 		// first thing anyone reading a soak's verdict wants and the only place
@@ -1563,6 +1634,19 @@ func attemptOutcome(t plannedTest, parsed runner.Result) (burninv1alpha1.RunPhas
 				// The last non-metric line, when there was one. A runner that
 				// died saying "CUDA driver version is insufficient" has told us
 				// the actual cause, and it must not be dropped on the floor.
+				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
+			}
+
+		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
+			// The same absence with NO acceptance bar — a baseline or
+			// evidence-only test. With no threshold there was nothing for
+			// fail-closed evaluation to catch, so a runner killed before its
+			// first line used to settle Passed. A pass marker is enough here
+			// (there is no gate needing a number), but silence is not: it is the
+			// same "we do not know" as above, and the same retryable Error.
+			phase = burninv1alpha1.RunError
+			message = runner.SilentPassMessage
+			if parsed.Message != "" {
 				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
 			}
 
@@ -2059,6 +2143,13 @@ func (r *BurnInRunReconciler) settleRemaining(
 // a hardware verdict and wins outright; a required test that ERRORED leaves
 // the hardware unjudged, which must not be called Passed. Skips count toward
 // neither — a test the hardware cannot take is not evidence either way.
+//
+// AND A SKIP IS NOT A PASS EITHER. With no failure and no error left, Passed
+// still needs evidence: spec.minimumEvidence required tests settled Passed on
+// every target node (verdict.NodesWithoutEvidence). A node whose every required
+// test skipped was measured by nothing, and the run settles Error — "we do not
+// know" — with the EvidenceSufficient condition naming it, rather than certify
+// hardware no acceptance test ran on.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
@@ -2067,7 +2158,45 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 	if hasRequiredFailure(run, p) {
 		phase = burninv1alpha1.RunFailed
 	}
+	if phase == burninv1alpha1.RunPassed {
+		if short := nodesWithoutEvidence(run, p); len(short) > 0 {
+			phase = burninv1alpha1.RunError
+			floor := p.MinimumEvidence
+			if floor < 1 {
+				floor = verdict.DefaultMinimumEvidence
+			}
+			meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
+				Type:               burninv1alpha1.ConditionEvidenceSufficient,
+				Status:             metav1.ConditionFalse,
+				Reason:             burninv1alpha1.ReasonNoEvidence,
+				ObservedGeneration: run.Generation,
+				LastTransitionTime: metav1.NewTime(r.now()),
+				Message: clampConditionMessage(fmt.Sprintf(
+					"no required test failed or errored, but fewer than %d required test(s) settled Passed on %d of %d target node(s): %s. "+
+						"A skip is the runner saying the test does not apply; it is not a measurement, so these nodes are UNJUDGED, not passed.",
+					floor, len(short), len(p.Targets), strings.Join(short, ", "))),
+			})
+			log.FromContext(ctx).Info("run has no evidence on some targets", "run", run.Name, "nodes", short)
+		}
+	}
 	return r.terminate(ctx, run, p.Sinks, phase)
+}
+
+// nodesWithoutEvidence adapts the run's results to verdict.NodesWithoutEvidence,
+// the rule pkg/localrun applies too.
+func nodesWithoutEvidence(run *burninv1alpha1.BurnInRun, p *plan) []string {
+	req := p.requiredByName()
+	ev := make([]verdict.Evidence, 0, len(run.Status.Results))
+	for _, res := range run.Status.Results {
+		ev = append(ev, verdict.Evidence{
+			// A synthetic result has no test behind it and is never required
+			// evidence; its Error has already decided the phase anyway.
+			Required: !res.IsSynthetic() && req[res.Name],
+			Passed:   res.Phase == burninv1alpha1.RunPassed,
+			Nodes:    res.Nodes,
+		})
+	}
+	return verdict.NodesWithoutEvidence(p.Targets, ev, p.MinimumEvidence)
 }
 
 // finalizeError terminates a run the operator cannot execute at all.

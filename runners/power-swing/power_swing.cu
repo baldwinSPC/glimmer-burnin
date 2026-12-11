@@ -189,7 +189,7 @@ int main() {
 
   soak::Measurement m;
   const int rc = soak::run(kKeys, kDeviceFold, &m, &duty);
-  if (rc != 0) return rc; // Skip or Error; the marker is already printed.
+  if (rc != 0) return rc; // Skip, Error, or a fault latched mid-soak; the marker is already printed.
 
   // Correctness only — see the header comment above. No throttleEvents check,
   // no swing_* gate: those are evidence, reported unconditionally by the

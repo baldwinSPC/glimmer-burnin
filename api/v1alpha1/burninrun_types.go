@@ -571,6 +571,19 @@ type TestResult struct {
 	// fail-closed evaluation of the absence at the end is the correct outcome.
 	AggregatedMetrics map[string]string `json:"aggregatedMetrics,omitempty"`
 
+	// InterruptedFaults sums the windowed counts (miscompares, xidEvents,
+	// kernelFatalErrors and the like; see pkg/verdict.IsWindowedCount) that
+	// segments reported before they ended in Error.
+	//
+	// An errored segment contributes nothing to AggregatedMetrics and does not
+	// advance SegmentsCompleted, because it did not measure a whole window. A
+	// fault it counted before it was cut short still happened, though, and a
+	// retry must not erase it. It is kept here, apart from the aggregate, so it
+	// can only ever count AGAINST the part: it is added to the aggregate only
+	// for a gate a count can break beyond retraction (LessThanOrEqual, or Equal
+	// once passed), and never for a floor that more counted work could clear.
+	InterruptedFaults map[string]string `json:"interruptedFaults,omitempty"`
+
 	// TruncatedAttempts counts the passing segments dropped from Attempts to
 	// keep the status writable.
 	//
@@ -759,6 +772,24 @@ const (
 	// continuous measurement, a gate on a metric the registry records as
 	// evidence, or a gate on a metric no runner of that kind is known to emit.
 	ReasonUnsoundThresholds = "UnsoundThresholds"
+)
+
+// Evidence condition.
+//
+// Like admission, a run without enough evidence settles Error rather than
+// taking a phase of its own, and the condition is what makes the cause
+// machine-readable. It is set only when the rule fires: a condition every
+// passing run carried would be one nobody reads.
+const (
+	// ConditionEvidenceSufficient False means no required test failed or
+	// errored, but on at least one target node fewer required tests settled
+	// Passed than spec.minimumEvidence asks for — typically because every
+	// required test skipped there. The message names the nodes.
+	ConditionEvidenceSufficient = "EvidenceSufficient"
+
+	// ReasonNoEvidence is the only reason ConditionEvidenceSufficient carries.
+	// Equal to pkg/verdict.ReasonNoEvidence, which the CLI reports.
+	ReasonNoEvidence = "NoEvidence"
 )
 
 // BurnInRunStatus tracks execution and the exported verdict.

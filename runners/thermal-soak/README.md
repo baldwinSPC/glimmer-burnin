@@ -142,7 +142,17 @@ evidence for.
 
 ### Fail (exit 1) — a verdict about the hardware
 
-Checked in this order, so the most serious finding is the one reported:
+**The burn stops at the first fault.** The first iteration that returns a wrong
+or non-finite element, or a device that stops responding after it has completed
+an iteration (off the bus, an uncorrectable ECC error, a kernel that dies
+mid-soak), ends every device's window at once. The runner prints a `fault:` line
+naming the device, flushes it, and exits 1 with the fault as its reason. Waiting
+for the window to end would lose the fault if anything ended the pod first, and
+the operator would record a retryable `Error`. A device that fails before its
+first iteration completes is still exit 3, below: that is a runner or driver
+problem until proven otherwise.
+
+Otherwise, checked in this order, so the most serious finding is the one reported:
 
 1. `miscompares > 0` — silent data corruption. Reported first because a part
    that got the wrong answer has failed regardless of how cool it stayed.

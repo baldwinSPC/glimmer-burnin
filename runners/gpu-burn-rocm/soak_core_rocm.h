@@ -475,6 +475,12 @@ struct Measurement {
 	// classification the shared header now makes available, not a behaviour
 	// change anyone asked to keep.
 	bool skip = false;
+	// fault: a device faulted AFTER it had been measured — a wrong answer, a
+	// non-finite one, or a device that stopped responding mid-soak. A hardware
+	// Fail (exit 1), never an Error, because an Error is retryable and a
+	// retry can pass a part that has already been seen to fault. `error` says
+	// which device and why. See latchFault in runActiveDevices.
+	bool fault = false;
 	std::string error;
 
 	double elapsedSeconds = 0;
@@ -548,8 +554,9 @@ inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
 struct DeviceCtx {
 	int index = 0;
 	bool active = false;
-	int exitCode = kExitPass;
+	int exitCode = kExitPass;  // 0 ran cleanly, 1 fault, 2 skip, 3 error
 	std::string detail;
+	bool lost = false;  // stopped responding after completing an iteration (device_lost=)
 
 	hipDeviceProp_t props{};
 	std::string gcnArchName;
@@ -890,6 +897,31 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleIntervalMs) {
 	const double sampleIntervalS = static_cast<double>(sampleIntervalMs) / 1000.0;
 
+	// latchFault ends the soak at the FIRST hardware fault, exactly as the
+	// NVIDIA engine's does — see soak_core.cuh for the reasoning. It matters
+	// more here: this engine reports once, at the end, so a fault it does not
+	// turn into an exit code at once is lost entirely if the pod is ended
+	// before the window closes.
+	// A LOST device is also counted in device_lost=, here at once and again
+	// after the final report.
+	auto latchFault = [&](DeviceCtx *d, const std::string &what, bool lost) {
+		d->exitCode = kExitFail;
+		d->detail = what;
+		d->active = false;
+		d->lost = lost;
+		std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+		if (lost) {
+			int n = 0;
+			for (DeviceCtx *o : active) n += o->lost ? 1 : 0;
+			std::printf("device_lost=%d\n", n);
+		}
+		std::fflush(stdout);
+		const double now = nowSeconds();
+		for (DeviceCtx *o : active) {
+			if (o->deadline > now) o->deadline = now;
+		}
+	};
+
 	auto launchOne = [&](DeviceCtx *d) {
 		hipSetDevice(d->index);
 		hipEventRecord(d->evStart, d->stream);
@@ -901,6 +933,12 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 		                   d->dDiffs, d->dNonfinite);
 		const hipError_t launchErr = hipGetLastError();
 		if (launchErr != hipSuccess) {
+			if (d->iterations > 0) {
+				latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+				                  " iteration(s): " + hipGetErrorString(launchErr),
+				           /*lost=*/true);
+				return;
+			}
 			d->exitCode = kExitError;
 			d->detail = std::string("gemm launch failed: ") + hipGetErrorString(launchErr);
 			d->active = false;
@@ -930,6 +968,14 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					if (hipMemcpy(&diffs, d->dDiffs, sizeof(diffs), hipMemcpyDeviceToHost) != hipSuccess ||
 					    hipMemcpy(&nonfinite, d->dNonfinite, sizeof(nonfinite), hipMemcpyDeviceToHost) !=
 					        hipSuccess) {
+						// iterations already counts THIS one, so > 1 means an
+						// earlier iteration's counters were read the same way.
+						if (d->iterations > 1) {
+							latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations - 1) +
+							                  " iteration(s): could not read the device counter block",
+							           /*lost=*/true);
+							continue;
+						}
 						d->exitCode = kExitError;
 						d->detail = "could not read the device counter block";
 						d->active = false;
@@ -937,15 +983,29 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					}
 					d->hostDiffs = diffs;
 					d->hostNonfinite = nonfinite;
+					if (diffs > 0 || nonfinite > 0) {
+						latchFault(d, std::to_string(diffs) + " wrong and " + std::to_string(nonfinite) +
+						                  " non-finite element(s) in iteration " + std::to_string(d->iterations) +
+						                  " — the part returned a different answer to identical arithmetic",
+						           /*lost=*/false);
+						continue;
+					}
 					if (nowSeconds() < d->deadline) {
 						launchOne(d);
 					} else {
 						d->active = false;
 					}
 				} else if (q != hipErrorNotReady) {
-					d->exitCode = kExitError;
-					d->detail = std::string("gemm kernel failed: ") + hipGetErrorString(q);
-					d->active = false;
+					if (d->iterations > 0) {
+						// Completed before and died now: a fact about the part.
+						latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+						                  " iteration(s): " + hipGetErrorString(q),
+						           /*lost=*/true);
+					} else {
+						d->exitCode = kExitError;
+						d->detail = std::string("gemm kernel failed: ") + hipGetErrorString(q);
+						d->active = false;
+					}
 				}
 			}
 			const double now = nowSeconds();
@@ -1030,12 +1090,21 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		}
 		if (!active.empty()) runActiveDevices(active, sampleIntervalMs);
 	} else {
+		const DeviceCtx *faulted = nullptr;
 		for (auto &d : ctxs) {
 			if (!d.active) continue;
+			if (faulted != nullptr) {
+				// Stopped at the first fault: never started, so not measured.
+				d.active = false;
+				d.exitCode = kExitError;
+				d.detail = "not run: the soak stopped at a fault on device " + std::to_string(faulted->index);
+				continue;
+			}
 			std::vector<DeviceCtx *> one = {&d};
 			d.started = nowSeconds();
 			d.deadline = d.started + windowS;
 			runActiveDevices(one, sampleIntervalMs);
+			if (d.exitCode == kExitFail) faulted = &d;
 		}
 	}
 
@@ -1049,6 +1118,13 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);
 	report(k, allPtrs, foldRules, finished - runStart, visible, conc.mode, xidWatch, xidTally);
+	// Always printed: 0 is a positive fact, every device was polled to the
+	// end of its window or to the fault that ended the soak.
+	{
+		int lost = 0;
+		for (auto &d : ctxs) lost += d.lost ? 1 : 0;
+		std::printf("device_lost=%d\n", lost);
+	}
 
 	std::vector<devices::DeviceReport> finalReports;
 	for (auto &d : ctxs) {
@@ -1067,6 +1143,18 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	for (auto &d : ctxs) releaseDevice(&d);
 
+	if (combined == kExitFail) {
+		std::string reasons;
+		for (auto &d : ctxs) {
+			if (d.exitCode == kExitFail && !d.detail.empty()) {
+				if (!reasons.empty()) reasons += "; ";
+				reasons += "device " + std::to_string(d.index) + ": " + d.detail;
+			}
+		}
+		m.fault = true;
+		m.error = reasons.empty() ? "a device faulted during the soak" : reasons;
+		return m;
+	}
 	if (combined == kExitError) {
 		std::string reasons;
 		for (auto &d : ctxs) {

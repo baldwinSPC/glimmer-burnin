@@ -81,6 +81,10 @@ type Plan struct {
 	Tests []PlannedTest
 	// FailFast stops the run at the first required test that does not pass.
 	FailFast bool
+	// MinimumEvidence is the profile's spec.minimumEvidence: how many required
+	// tests must settle Passed on this machine before the run may be Passed.
+	// Zero means verdict.DefaultMinimumEvidence. See MissingEvidence.
+	MinimumEvidence int32
 	// RetryOnErrorLimit is how many times an Error may be retried, per test.
 	// Zero means no retries, which is the operator's default too.
 	RetryOnErrorLimit int32
@@ -338,7 +342,7 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 	for _, t := range p.Tests {
 		if err := ctx.Err(); err != nil {
 			rep.FinishedAt = now()
-			rep.Phase = finalPhase(rep.Results)
+			rep.Phase = runPhase(p, rep.Results)
 			return rep, err
 		}
 
@@ -361,7 +365,7 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 
 	rep.FinishedAt = now()
 	rep.Summary = tally(rep.Results)
-	rep.Phase = finalPhase(rep.Results)
+	rep.Phase = runPhase(p, rep.Results)
 	return rep, nil
 }
 
@@ -483,6 +487,19 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 			return settle(api.RunSkipped), nil
 
 		default:
+			// completeAttempt's rule: faults the runner counted before the
+			// attempt errored break a gate no retry could retract, so the
+			// test is Failed with the retry budget unspent.
+			if proven := verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds); len(proven) > 0 {
+				out := verdict.Outcome{Violations: proven}
+				message = fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
+					"no retry could retract: %s", attempt, message, proven[0].Reason)
+				if more := out.ViolationSummary(); more != "" {
+					message = strings.TrimSpace(message + " [" + more + "]")
+				}
+				ev = evidence{violations: violationsFor(out), unmeasurable: ev.unmeasurable}
+				return settle(api.RunFailed), nil
+			}
 			if res.ErrorRetries < p.RetryOnErrorLimit {
 				res.ErrorRetries++
 				// An errored attempt measured nothing, so it does not consume a
@@ -643,6 +660,15 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 			message = fmt.Sprintf(
 				"runner exited 0 but reported nothing, with %d threshold(s) to evaluate — "+
 					"the hardware was not measured and is UNJUDGED", len(t.Spec.Thresholds))
+			if parsed.Message != "" {
+				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
+			}
+		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
+			// The same absence with no threshold at all, mirroring
+			// attemptOutcome: nothing printed and no pass marker is not a pass
+			// for a kind that owes output, gate or no gate.
+			phase = api.RunError
+			message = runner.SilentPassMessage
 			if parsed.Message != "" {
 				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
 			}
@@ -850,6 +876,43 @@ func finalPhase(results []TestResult) api.RunPhase {
 	default:
 		return api.RunSkipped
 	}
+}
+
+// runPhase is finalPhase with the evidence rule applied on top: a run that
+// would be Passed but has fewer than p.MinimumEvidence required passes on this
+// machine judged nothing that the profile requires, and is Skipped — this
+// dispatcher's "nothing judged", which `burnin run` exits 2 for. The operator
+// settles the same case Error with reason NoEvidence, because a BurnInRun never
+// takes Skipped; the rule deciding it is the same function.
+func runPhase(p Plan, results []TestResult) api.RunPhase {
+	phase := finalPhase(results)
+	if phase == api.RunPassed && MissingEvidence(p, results) {
+		return api.RunSkipped
+	}
+	return phase
+}
+
+// MissingEvidence reports whether fewer than p.MinimumEvidence REQUIRED tests
+// settled Passed on this machine — verdict.NodesWithoutEvidence, the operator's
+// rule, applied to the one node this dispatcher runs on. Every result here is
+// this host's view, so each is attributed to p.Node whatever its scope.
+//
+// Exported so cmd/burnin's exit code reads the same rule rather than
+// re-deriving it.
+func MissingEvidence(p Plan, results []TestResult) bool {
+	required := make(map[string]bool, len(p.Tests))
+	for _, t := range p.Tests {
+		required[t.Name] = t.Required
+	}
+	ev := make([]verdict.Evidence, 0, len(results))
+	for _, r := range results {
+		ev = append(ev, verdict.Evidence{
+			Required: required[r.Name],
+			Passed:   r.Phase == api.RunPassed,
+			Nodes:    []string{p.Node},
+		})
+	}
+	return len(verdict.NodesWithoutEvidence([]string{p.Node}, ev, int(p.MinimumEvidence))) > 0
 }
 
 // NodesFor attributes a result to the machines it is about.

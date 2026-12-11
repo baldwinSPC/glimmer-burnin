@@ -224,6 +224,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"retentionFirstFlipPattern":  {UnitNone, ThresholdUseEvidence},
 		"retentionMemoryLocked":      {UnitNone, ThresholdUseEvidence},
 		"xidEvents":                  {UnitNone, ThresholdUseAcceptance},
+		"deviceLost":                 {UnitNone, ThresholdUseAcceptance},
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
 		"lastXidCode":                {UnitNone, ThresholdUseEvidence},
 		"remappedRows":               {UnitNone, ThresholdUseAcceptance},
