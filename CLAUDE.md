@@ -265,7 +265,8 @@ pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, Welch interval,
                      Holm correction, prediction interval, split-half
                      steady-state test, Theil-Sen trend
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
-                     node-vs-node comparison. A comparison is NOT a verdict:
+                     node-vs-node comparison; Theil-Sen drift across runs
+                     and over a soak's telemetry windows. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
 pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
