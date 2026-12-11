@@ -210,6 +210,92 @@ spec:
                   schedule was written — which is the point of scheduling by selector
                   rather than by name.
                 properties:
+                  drain:
+                    description: |-
+                      Drain decides what the run does about pods already on a node before it
+                      puts load there: nothing (default), refuse, or evict them through the
+                      Eviction API, honouring PodDisruptionBudgets. See DrainSpec.
+                    properties:
+                      ignoreDaemonSets:
+                        description: |-
+                          IgnoreDaemonSets leaves pods owned by a DaemonSet alone. Default true: a
+                          DaemonSet pod tolerates the cordon and is recreated as soon as it is
+                          evicted, so evicting it achieves nothing. False counts them as occupants
+                          (Refuse) or evicts them (Evict).
+                        type: boolean
+                      mode:
+                        default: None
+                        description: Mode is None (default), Refuse or Evict.
+                        enum:
+                        - None
+                        - Refuse
+                        - Evict
+                        type: string
+                      podSelector:
+                        description: |-
+                          PodSelector selects which pods on the node are occupants. When unset, an
+                          occupant is a pod holding a DEVICE — any container requesting or limiting
+                          an extended resource (`<domain>/<name>`, outside kubernetes.io) — because
+                          that is the workload that contends with a burn-in for the hardware under
+                          test. An empty selector (`{}`) selects every pod; a non-empty one selects
+                          exactly the pods it matches.
+
+                          Never selected, whatever this says: mirror (static) pods, pods that have
+                          terminated, and this operator's own runner pods.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      timeoutSeconds:
+                        description: |-
+                          TimeoutSeconds bounds how long an Evict drain waits for the selected pods
+                          to leave a node, counted from its first eviction on that node. Default
+                          600. On expiry the attempt is an Error — the hardware was not judged —
+                          and retry budget applies to it like any other Error.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
                   nodeNames:
                     description: |-
                       NodeNames explicitly names nodes. For a profile containing a Pair-scope

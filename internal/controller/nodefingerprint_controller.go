@@ -163,6 +163,12 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// res carries the reaper's re-examination timer, which every return below
 	// has to preserve: dropping it on the way out of a fingerprint no-op would
 	// stop the only thing that ever comes back to look at a stamped node.
+	// A human asking for a failure hold to be cleared (failurehold.go). Before
+	// the reaper, which reads the same node.
+	if err := r.releaseHold(ctx, &node); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	res, err := r.reapCordon(ctx, &node)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -1093,7 +1099,10 @@ func nodeIdentityChanged() predicate.Predicate {
 			return !maps.Equal(oldNode.Labels, newNode.Labels) ||
 				oldNode.Status.NodeInfo != newNode.Status.NodeInfo ||
 				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwner] !=
-					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner]
+					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner] ||
+				// A release request for a failure hold is acted on here.
+				oldNode.Annotations[burninv1alpha1.AnnotationReleaseHold] !=
+					newNode.Annotations[burninv1alpha1.AnnotationReleaseHold]
 		},
 	}
 }

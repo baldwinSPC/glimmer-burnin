@@ -170,4 +170,9 @@ type TargetSelector struct {
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
 	// Tolerations applied to every test pod so it can land on tainted GPU nodes.
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+	// Drain decides what the run does about pods already on a node before it
+	// puts load there: nothing (default), refuse, or evict them through the
+	// Eviction API, honouring PodDisruptionBudgets. See DrainSpec.
+	// +optional
+	Drain *DrainSpec `json:"drain,omitempty"`
 }

@@ -214,6 +214,9 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"", "nodes", "", "watch", "", "target resolution by selector"},
 		{"", "services", "", "create", "default", "Pair rendezvous"},
 		{"", "services", "", "delete", "default", "Pair rendezvous cleanup"},
+		// spec.target.drain evicts through the Eviction API, which is what
+		// honours a PodDisruptionBudget; a plain pod delete would not.
+		{"", "pods", "eviction", "create", "default", "drain before load"},
 	}
 	forbidden := []check{
 		// One secret is read by name to resolve a sink token. Listing every

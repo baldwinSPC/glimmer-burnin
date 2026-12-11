@@ -209,6 +209,64 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              onFailure:
+                description: |-
+                  OnFailure decides what a run that settles Failed does with the nodes it
+                  failed. Unset releases them, as for any other verdict. See FailurePolicy.
+                properties:
+                  action:
+                    default: KeepCordoned
+                    description: |-
+                      Action is Release, KeepCordoned or Taint. When spec.onFailure is set and
+                      Action is not, KeepCordoned.
+                    enum:
+                    - Release
+                    - KeepCordoned
+                    - Taint
+                    type: string
+                  label:
+                    description: |-
+                      Label, when set, is a label KEY written on every held node with the value
+                      "Failed", for a selector to find held nodes by. Removed on release.
+                    maxLength: 317
+                    type: string
+                  taint:
+                    description: Taint is the taint the Taint action adds. Ignored
+                      by other actions.
+                    properties:
+                      effect:
+                        description: Effect of the taint. Default NoSchedule.
+                        enum:
+                        - NoSchedule
+                        - PreferNoSchedule
+                        - NoExecute
+                        type: string
+                      key:
+                        description: Key of the taint. Default burnin.glimmer.ai/failed.
+                        type: string
+                    type: object
+                type: object
+              preflight:
+                description: |-
+                  Preflight checks the targets before the run cordons anything, and
+                  refuses the run when a check fails. Unset runs no checks. See
+                  PreflightSpec.
+                properties:
+                  skip:
+                    description: Skip names checks not to run.
+                    items:
+                      description: |-
+                        PreflightCheck names one check spec.preflight runs before the run holds
+                        anything.
+                      enum:
+                      - NodeExists
+                      - NodeReady
+                      - HostnameLabel
+                      - NotHeld
+                      - DevicesAllocatable
+                      type: string
+                    type: array
+                type: object
               profileRef:
                 description: ProfileRef names the BurnInProfile to run (same namespace).
                 type: string
@@ -263,6 +321,92 @@ spec:
               target:
                 description: Target selects the node(s) under test.
                 properties:
+                  drain:
+                    description: |-
+                      Drain decides what the run does about pods already on a node before it
+                      puts load there: nothing (default), refuse, or evict them through the
+                      Eviction API, honouring PodDisruptionBudgets. See DrainSpec.
+                    properties:
+                      ignoreDaemonSets:
+                        description: |-
+                          IgnoreDaemonSets leaves pods owned by a DaemonSet alone. Default true: a
+                          DaemonSet pod tolerates the cordon and is recreated as soon as it is
+                          evicted, so evicting it achieves nothing. False counts them as occupants
+                          (Refuse) or evicts them (Evict).
+                        type: boolean
+                      mode:
+                        default: None
+                        description: Mode is None (default), Refuse or Evict.
+                        enum:
+                        - None
+                        - Refuse
+                        - Evict
+                        type: string
+                      podSelector:
+                        description: |-
+                          PodSelector selects which pods on the node are occupants. When unset, an
+                          occupant is a pod holding a DEVICE — any container requesting or limiting
+                          an extended resource (`<domain>/<name>`, outside kubernetes.io) — because
+                          that is the workload that contends with a burn-in for the hardware under
+                          test. An empty selector (`{}`) selects every pod; a non-empty one selects
+                          exactly the pods it matches.
+
+                          Never selected, whatever this says: mirror (static) pods, pods that have
+                          terminated, and this operator's own runner pods.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      timeoutSeconds:
+                        description: |-
+                          TimeoutSeconds bounds how long an Evict drain waits for the selected pods
+                          to leave a node, counted from its first eviction on that node. Default
+                          600. On expiry the attempt is an Error — the hardware was not judged —
+                          and retry budget applies to it like any other Error.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
                   nodeNames:
                     description: |-
                       NodeNames explicitly names nodes. For a profile containing a Pair-scope
@@ -405,6 +549,16 @@ spec:
                 items:
                   type: string
                 type: array
+              drainStartedAt:
+                additionalProperties:
+                  format: date-time
+                  type: string
+                description: |-
+                  DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
+                  on each node, keyed by node name. It is what the drain's timeout is
+                  counted from, and it is durable so a manager restart does not restart the
+                  clock. An entry is removed once that node's drain completes or expires.
+                type: object
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery
