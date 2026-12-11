@@ -279,6 +279,10 @@ pkg/group/           folds N ranks' reports into the ONE result a collective is
 pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).
+pkg/nodeagent/       the optional per-host agent behind `burnin agent`:
+                     kernel log, inventory, telemetry, a heartbeat that
+                     survives a reboot, served on a unix socket. Evidence,
+                     never a verdict. Stdlib + pkg/hostinfo only.
 pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, prediction
                      interval, split-half steady-state test
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
