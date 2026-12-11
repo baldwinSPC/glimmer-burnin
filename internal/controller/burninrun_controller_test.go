@@ -1381,7 +1381,7 @@ func TestRun_RunnerExitTwoIsTheOnlySkip(t *testing.T) {
 // (see TestRun_ControllerSpecialCasesNoVendor), so this is asserted from the
 // runner's captured output rather than from a node label.
 func TestRun_CollectiveOnOneNodeIsASkipWithItsReason(t *testing.T) {
-	const reason = "no BURNIN_ROLE and no BURNIN_NRANKS: this is a Node-scope run, and this node has 1 accelerator(s) — an all-reduce needs at least two ranks"
+	const reason = "only one node in scope for a collective; nothing to pair with. no BURNIN_ROLE and no BURNIN_NRANKS: this is a Node-scope run, and this node has 1 accelerator(s) — an all-reduce needs at least two ranks"
 	nccl := &burninv1alpha1.BurnInTest{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "nccl"},
 		Spec: burninv1alpha1.BurnInTestSpec{
@@ -1406,7 +1406,7 @@ func TestRun_CollectiveOnOneNodeIsASkipWithItsReason(t *testing.T) {
 	if res.Phase != burninv1alpha1.RunSkipped {
 		t.Fatalf("phase = %q, want Skipped (message %q)", res.Phase, res.Message)
 	}
-	if !strings.Contains(res.Message, "needs at least two ranks") {
+	if !strings.Contains(res.Message, "only one node in scope for a collective; nothing to pair with") {
 		t.Errorf("the skip reason was lost on its way to the status: %q", res.Message)
 	}
 	if run.Status.Skipped != 1 || run.Status.Passed != 0 || run.Status.Failed != 0 || run.Status.Errored != 0 {
@@ -1418,6 +1418,38 @@ func TestRun_CollectiveOnOneNodeIsASkipWithItsReason(t *testing.T) {
 	}
 	if len(res.Attempts) != 1 {
 		t.Errorf("attempts = %d, want 1 — a skip is never retried", len(res.Attempts))
+	}
+}
+
+// BURNIN_RUN_NODE_COUNT is the run's selected node count on every pod at every
+// scope, so a runner can say WHY it skipped. One node, one pod.
+func TestRun_PodsCarryTheRunNodeCount(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("halo-a"),
+		smokeTest("fp4"),
+		profile("acceptance", nil, false, testRef("fp4")),
+		newRun("run1", "acceptance", "halo-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	if got := envOf(h.pods("run1")["halo-a"], "BURNIN_RUN_NODE_COUNT"); got != "1" {
+		t.Errorf("BURNIN_RUN_NODE_COUNT = %q, want 1", got)
+	}
+}
+
+func TestGroup_RanksCarryTheRunNodeCount(t *testing.T) {
+	nodes := []string{"spark-a", "spark-b", "spark-c"}
+	h := newHarness(t,
+		gb10Node("spark-a"), gb10Node("spark-b"), gb10Node("spark-c"),
+		groupTest("nccl-group"),
+		profile("acceptance", nil, false, testRef("nccl-group")),
+		groupRun("run1", "acceptance", nodes...),
+	)
+	h.startGroup("run1", len(nodes))
+	for rank := range nodes {
+		if got := envOf(h.rankPod("run1", rank), "BURNIN_RUN_NODE_COUNT"); got != "3" {
+			t.Errorf("rank %d: BURNIN_RUN_NODE_COUNT = %q, want 3", rank, got)
+		}
 	}
 }
 

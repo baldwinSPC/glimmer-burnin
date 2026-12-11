@@ -237,10 +237,15 @@ struct NodeScopeDecision {
 	std::string Reason;
 };
 
-inline NodeScopeDecision DecideNodeScope(int devCount) {
+// runNodes is BURNIN_RUN_NODE_COUNT (0 = unknown). It only changes the WORDING
+// of a skip, never whether to skip: the decision stays a positive fact about the
+// hardware, as above.
+inline NodeScopeDecision DecideNodeScope(int devCount, int runNodes = 0) {
 	if (devCount < 2) {
+		const std::string lead =
+		    runNodes == 1 ? "only one node in scope for a collective; nothing to pair with. " : "";
 		return NodeScopeDecision{
-		    true, "no BURNIN_ROLE and no BURNIN_NRANKS: this is a Node-scope run, and this node has " +
+		    true, lead + "no BURNIN_ROLE and no BURNIN_NRANKS: this is a Node-scope run, and this node has " +
 		              std::to_string(devCount) +
 		              " accelerator(s) — an all-reduce needs at least two ranks, so there is no second "
 		              "rank to reduce across. Run this TestKind at scope: Pair to measure the collective "
