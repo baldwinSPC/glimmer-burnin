@@ -125,11 +125,12 @@ func reapOrphanedCordon(
 	// an out-of-band edit, and the expiry is what covers it: an abandoned
 	// marker stops being honoured on its own, which is the property it carries
 	// an expiry for.
+	orig := node.DeepCopy()
 	node.Spec.Unschedulable = prior
 	delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
 	delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 	dropHeatExpected(ctx, node, owner.uid)
-	if updErr := c.Update(ctx, node); updErr != nil {
+	if updErr := patchNode(ctx, c, orig, node); updErr != nil {
 		if apierrors.IsNotFound(updErr) {
 			return false, nil
 		}

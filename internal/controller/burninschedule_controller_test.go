@@ -1057,3 +1057,42 @@ func cronFor(spec string) (cron.Schedule, error) {
 	s := &burninv1alpha1.BurnInSchedule{Spec: burninv1alpha1.BurnInScheduleSpec{Schedule: spec}}
 	return parseSchedule(s)
 }
+
+// --schedule-run-ttl (issue #645): a run the template gives no TTL gets the
+// manager's default; a template that says anything, including 0, is obeyed;
+// and with no default, a run carries no TTL, which is what it always did.
+func TestSchedule_DefaultRunTTLFillsOnlyAnUnsetTemplate(t *testing.T) {
+	zero := int32(0)
+	hour := int32(3600)
+	for _, tc := range []struct {
+		name     string
+		template *int32
+		def      time.Duration
+		want     *int32
+	}{
+		{"unset template, no default", nil, 0, nil},
+		{"unset template, default 7d", nil, 168 * time.Hour, int32p(604800)},
+		{"template wins over the default", &hour, 168 * time.Hour, &hour},
+		{"an explicit 0 is a decision and wins", &zero, 168 * time.Hour, &zero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSchedule("weekly", "0 3 * * 0", withRunTemplate(burninv1alpha1.BurnInRunTemplate{
+				TTLSecondsAfterFinished: tc.template,
+			}))
+			h := newSchedHarness(t, s)
+			h.r.DefaultRunTTL = tc.def
+			h.at(schedBase.Add(3 * time.Hour)).reconcile("weekly")
+			runs := h.runs("weekly")
+			if len(runs) != 1 {
+				t.Fatalf("expected 1 run, got %d", len(runs))
+			}
+			got := runs[0].Spec.TTLSecondsAfterFinished
+			switch {
+			case tc.want == nil && got != nil:
+				t.Errorf("TTLSecondsAfterFinished = %d, want unset", *got)
+			case tc.want != nil && (got == nil || *got != *tc.want):
+				t.Errorf("TTLSecondsAfterFinished = %v, want %d", got, *tc.want)
+			}
+		})
+	}
+}

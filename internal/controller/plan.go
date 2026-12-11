@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -660,6 +661,47 @@ func loadPlan(run *burninv1alpha1.BurnInRun) (*plan, bool, error) {
 		return nil, true, fmt.Errorf("pinned plan has unknown version %d", p.Version)
 	}
 	return &p, true, nil
+}
+
+// pinnedPlanKey carries the plan a reconcile has already decoded, so the
+// readers further down the same pass — envelope building, chiefly — do not
+// decompress and parse it again (issue #636). See contextWithPlan.
+type pinnedPlanKey struct{}
+
+type pinnedPlanMemo struct {
+	raw string
+	p   *plan
+}
+
+// contextWithPlan records p as the decoding of run's pinned plan annotation.
+//
+// It is keyed by the annotation's TEXT, not by the run: a plan is pinned once
+// and never rewritten, but a reader handed some other run, or this run after
+// a re-read that somehow changed it, gets a fresh decode rather than this one.
+func contextWithPlan(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) context.Context {
+	raw, ok := run.Annotations[planAnnotation]
+	if !ok || p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pinnedPlanKey{}, pinnedPlanMemo{raw: raw, p: p})
+}
+
+// pinnedPlanFor is the run's pinned plan, or nil when it has none that
+// decodes. Callers that only READ the plan use it; it never returns a plan
+// whose decoding failed.
+func pinnedPlanFor(ctx context.Context, run *burninv1alpha1.BurnInRun) *plan {
+	raw, ok := run.Annotations[planAnnotation]
+	if !ok {
+		return nil
+	}
+	if m, ok := ctx.Value(pinnedPlanKey{}).(pinnedPlanMemo); ok && m.raw == raw {
+		return m.p
+	}
+	p, pinned, err := loadPlan(run)
+	if err != nil || !pinned {
+		return nil
+	}
+	return p
 }
 
 // isRawJSONPlan is the format sniff: legacy plans are a JSON object, and the

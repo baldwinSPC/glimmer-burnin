@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -93,6 +94,29 @@ type BurnInScheduleReconciler struct {
 
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
+
+	// DefaultRunTTL is the ttlSecondsAfterFinished given to a run whose
+	// schedule's template sets none. Zero, the default, leaves it unset, so the
+	// run is kept until history GC removes it — what every schedule did before
+	// this existed. A template's own value, including an explicit 0, always
+	// wins: that is a decision somebody wrote down. Issue #645.
+	DefaultRunTTL time.Duration
+}
+
+// runTTL is the TTL a created run carries: the template's, else the default.
+func (r *BurnInScheduleReconciler) runTTL(tpl *burninv1alpha1.BurnInRunTemplate) *int32 {
+	if tpl.TTLSecondsAfterFinished != nil {
+		return copyInt32(tpl.TTLSecondsAfterFinished)
+	}
+	secs := int64(r.DefaultRunTTL / time.Second)
+	if secs <= 0 {
+		return nil
+	}
+	if secs > math.MaxInt32 {
+		secs = math.MaxInt32
+	}
+	v := int32(secs)
+	return &v
 }
 
 func (r *BurnInScheduleReconciler) now() time.Time {
@@ -297,7 +321,7 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			MaxConcurrentNodes:      &maxConcurrent,
 			RetryOnErrorLimit:       &retryOnError,
 			DeadlineSeconds:         copyInt32(tpl.DeadlineSeconds),
-			TTLSecondsAfterFinished: copyInt32(tpl.TTLSecondsAfterFinished),
+			TTLSecondsAfterFinished: r.runTTL(&tpl),
 			// Written explicitly for the same reason the two above are: whether
 			// a run measured or certified is exactly the thing an audit reads
 			// off the object months later, and inheriting it silently from a

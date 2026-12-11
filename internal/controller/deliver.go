@@ -83,8 +83,11 @@ func (r *BurnInRunReconciler) deliver(
 		return true
 	}
 	logger := log.FromContext(ctx)
+	// One decode for both readings, or none when the reconcile already holds
+	// the plan (issue #636).
+	pinned := pinnedPlanFor(ctx, run)
 	env := sink.EnvelopeFor(run, run.Spec.ProfileRef, reason, eventKey, r.now(), r.Cluster,
-		pinnedBaseline(run), pinnedProgress(run))
+		baselineFrom(run, pinned), progressFrom(run, pinned))
 
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
 	defer cancel()
@@ -141,7 +144,13 @@ func (r *BurnInRunReconciler) deliver(
 // A run with no readable plan has not started executing, so its spec is still
 // the only statement of intent there is, and it is the honest fallback.
 func pinnedBaseline(run *burninv1alpha1.BurnInRun) bool {
-	if p, ok, err := loadPlan(run); err == nil && ok && p != nil {
+	return baselineFrom(run, pinnedPlanFor(context.Background(), run))
+}
+
+// baselineFrom is pinnedBaseline over a plan already decoded; nil means the run
+// has no readable plan.
+func baselineFrom(run *burninv1alpha1.BurnInRun, p *plan) bool {
+	if p != nil {
 		return p.Baseline
 	}
 	return run.Spec.Baseline != nil && *run.Spec.Baseline
@@ -152,8 +161,12 @@ func pinnedBaseline(run *burninv1alpha1.BurnInRun) bool {
 // the envelope then carries no progress at all: an absent field is how a
 // consumer reads "not observed", where a zero would read as an empty plan.
 func pinnedProgress(run *burninv1alpha1.BurnInRun) *contract.Progress {
-	p, ok, err := loadPlan(run)
-	if err != nil || !ok || p == nil {
+	return progressFrom(run, pinnedPlanFor(context.Background(), run))
+}
+
+// progressFrom is pinnedProgress over a plan already decoded.
+func progressFrom(run *burninv1alpha1.BurnInRun, p *plan) *contract.Progress {
+	if p == nil {
 		return nil
 	}
 	planned := 0

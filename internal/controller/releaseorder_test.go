@@ -58,6 +58,14 @@ func newHarnessWithInterceptor(t *testing.T, mk func(client.Client) interceptor.
 			}
 			return wc.Update(ctx, obj, opts...)
 		},
+		// Patch too: nodes are written by merge patch (patchNode), so a watcher
+		// on Update alone would see no node write at all and pass vacuously.
+		Patch: func(ctx context.Context, wc client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if f := mk(inner).Patch; f != nil {
+				return f(ctx, wc, obj, patch, opts...)
+			}
+			return wc.Patch(ctx, obj, patch, opts...)
+		},
 		Delete: func(ctx context.Context, wc client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 			if f := mk(inner).Delete; f != nil {
 				return f(ctx, wc, obj, opts...)
@@ -102,41 +110,50 @@ type releaseWatcher struct {
 func (w *releaseWatcher) funcs(inner client.Client) interceptor.Funcs {
 	return interceptor.Funcs{
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			node, isNode := obj.(*corev1.Node)
-			if !isNode || node.Spec.Unschedulable {
-				// Not a release. A cordon going ON is the safe direction.
-				return c.Update(ctx, obj, opts...)
-			}
-
-			var pods corev1.PodList
-			if err := inner.List(ctx, &pods); err == nil {
-				for i := range pods.Items {
-					p := &pods.Items[i]
-					if p.Labels[labelNode] != node.Name {
-						continue
-					}
-					// NOT-TERMINATED is the test, rather than an allow-list
-					// of live phases. A pod object that exists and has not
-					// reached Succeeded or Failed is still holding the node —
-					// including one with no phase set yet, which is what a
-					// just-created pod looks like before its kubelet reports.
-					// An allow-list missed exactly that case and made this
-					// whole guard silently vacuous.
-					switch p.Status.Phase {
-					case corev1.PodSucceeded, corev1.PodFailed:
-					default:
-						phase := string(p.Status.Phase)
-						if phase == "" {
-							phase = "unstarted"
-						}
-						w.violations = append(w.violations, fmt.Sprintf(
-							"%s was made schedulable while %s was still %s on it",
-							node.Name, p.Name, phase))
-					}
-				}
-			}
+			w.check(ctx, inner, obj)
 			return c.Update(ctx, obj, opts...)
 		},
+		// Nodes are written by merge patch; obj is the node as it will be.
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			w.check(ctx, inner, obj)
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	}
+}
+
+func (w *releaseWatcher) check(ctx context.Context, inner client.Client, obj client.Object) {
+	node, isNode := obj.(*corev1.Node)
+	if !isNode || node.Spec.Unschedulable {
+		// Not a release. A cordon going ON is the safe direction.
+		return
+	}
+
+	var pods corev1.PodList
+	if err := inner.List(ctx, &pods); err == nil {
+		for i := range pods.Items {
+			p := &pods.Items[i]
+			if p.Labels[labelNode] != node.Name {
+				continue
+			}
+			// NOT-TERMINATED is the test, rather than an allow-list
+			// of live phases. A pod object that exists and has not
+			// reached Succeeded or Failed is still holding the node —
+			// including one with no phase set yet, which is what a
+			// just-created pod looks like before its kubelet reports.
+			// An allow-list missed exactly that case and made this
+			// whole guard silently vacuous.
+			switch p.Status.Phase {
+			case corev1.PodSucceeded, corev1.PodFailed:
+			default:
+				phase := string(p.Status.Phase)
+				if phase == "" {
+					phase = "unstarted"
+				}
+				w.violations = append(w.violations, fmt.Sprintf(
+					"%s was made schedulable while %s was still %s on it",
+					node.Name, p.Name, phase))
+			}
+		}
 	}
 }
 

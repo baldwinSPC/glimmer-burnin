@@ -6,9 +6,12 @@ import (
 	"sort"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -121,6 +124,10 @@ func (c *conflict) String() string {
 // answer costs the fleet something it cannot get back — here, two full-power
 // soaks on one machine.
 //
+// At fleet scale that list is every run in the cluster on every admission, and
+// --admission-index replaces it with findConflictIndexed below, which keeps the
+// rule — nothing is decided on a cached run — while reading only candidates.
+//
 // Runs are listed across ALL namespaces because Nodes are cluster-scoped. Two
 // runs in different namespaces contend for the same hardware just as thoroughly
 // as two in one, and a per-namespace guard would be a guard with a hole in it
@@ -135,6 +142,10 @@ func (r *BurnInRunReconciler) findConflict(
 		wanted[n] = true
 	}
 
+	if r.AdmissionIndex {
+		return r.findConflictIndexed(ctx, run, wanted)
+	}
+
 	var runs burninv1alpha1.BurnInRunList
 	if err := r.uncached().List(ctx, &runs); err != nil {
 		return nil, fmt.Errorf("list runs for admission: %w", err)
@@ -142,24 +153,107 @@ func (r *BurnInRunReconciler) findConflict(
 
 	var found *conflict
 	for i := range runs.Items {
-		other := &runs.Items[i]
-		if other.UID == run.UID {
-			continue
+		found = r.considerForConflict(ctx, run, &runs.Items[i], wanted, found)
+	}
+	return found, nil
+}
+
+// considerForConflict folds one other run into the conflict found so far.
+func (r *BurnInRunReconciler) considerForConflict(
+	ctx context.Context,
+	run, other *burninv1alpha1.BurnInRun,
+	wanted map[string]bool,
+	found *conflict,
+) *conflict {
+	if other.UID == run.UID {
+		return found
+	}
+	if !runHolds(other) || !admissionOrder(other, run) {
+		return found
+	}
+	overlap := r.overlappingTargets(ctx, other, wanted)
+	if len(overlap) == 0 {
+		return found
+	}
+	// Report the run that would win against every other contender, not
+	// merely the first one the list happened to yield: the message names a
+	// run for a human to go and look at, and naming a different one on each
+	// pass would be worse than naming none.
+	if found == nil || admissionOrder(other, found.run) {
+		return &conflict{run: other, nodes: overlap}
+	}
+	return found
+}
+
+// findConflictIndexed is findConflict at fleet scale (--admission-index).
+//
+// The uncached list above costs every run in the cluster, with its status and
+// its pinned plan, on every admission. This path asks the cache's
+// indexRunHeldNode index which runs could be holding any wanted node — plus
+// every run not yet pinned — and then RE-READS EACH OF THOSE FROM THE APISERVER
+// before deciding anything, so no decision is taken on a cached status.
+//
+// What the cache can still miss is a run it has not observed at all, and that
+// is the reason the uncached list was written. It is bounded here by how a
+// single manager's informer works rather than by luck:
+//
+//   - every run created BEFORE this one is in the cache, because this reconcile
+//     was itself triggered by the same informer delivering this run, and an
+//     informer delivers one resource's watch events in resourceVersion order;
+//   - a run created AFTER this one that has already started was reconciled by
+//     this same manager (or by a predecessor, whose successor's cache syncs
+//     before any reconcile), so it is in the cache too;
+//   - what remains is a later run that has not started, and it loses admission
+//     order to this one unless it was created in the same second with a
+//     smaller UID. That window is the one the uncached list also has — between
+//     this run's list and its own status write — and the later run closes it
+//     the same way: when it reconciles, it finds this run in the index and
+//     reads it fresh.
+//
+// Off by default, so admission reads what it always has until an operator opts
+// in. See issue #636.
+func (r *BurnInRunReconciler) findConflictIndexed(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	wanted map[string]bool,
+) (*conflict, error) {
+	keys := make([]string, 0, len(wanted)+1)
+	for n := range wanted {
+		keys = append(keys, n)
+	}
+	sort.Strings(keys)
+	keys = append(keys, unpinnedRunKey)
+
+	candidates := map[types.NamespacedName]bool{}
+	for _, key := range keys {
+		var runs burninv1alpha1.BurnInRunList
+		if err := r.List(ctx, &runs, client.MatchingFields{indexRunHeldNode: key}); err != nil {
+			return nil, fmt.Errorf("list runs holding %s for admission: %w", key, err)
 		}
-		if !runHolds(other) || !admissionOrder(other, run) {
-			continue
+		for i := range runs.Items {
+			if runs.Items[i].UID == run.UID {
+				continue
+			}
+			candidates[client.ObjectKeyFromObject(&runs.Items[i])] = true
 		}
-		overlap := r.overlappingTargets(ctx, other, wanted)
-		if len(overlap) == 0 {
-			continue
+	}
+
+	names := make([]types.NamespacedName, 0, len(candidates))
+	for k := range candidates {
+		names = append(names, k)
+	}
+	sort.Slice(names, func(i, j int) bool { return names[i].String() < names[j].String() })
+
+	var found *conflict
+	for _, key := range names {
+		var other burninv1alpha1.BurnInRun
+		if err := r.uncached().Get(ctx, key, &other); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("read run %s for admission: %w", key, err)
 		}
-		// Report the run that would win against every other contender, not
-		// merely the first one the list happened to yield: the message names a
-		// run for a human to go and look at, and naming a different one on each
-		// pass would be worse than naming none.
-		if found == nil || admissionOrder(other, found.run) {
-			found = &conflict{run: other, nodes: overlap}
-		}
+		found = r.considerForConflict(ctx, run, &other, wanted, found)
 	}
 	return found, nil
 }

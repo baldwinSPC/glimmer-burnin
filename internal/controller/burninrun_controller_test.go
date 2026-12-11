@@ -81,6 +81,9 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 		WithScheme(scheme).
 		WithObjects(objs...).
 		WithStatusSubresource(&burninv1alpha1.BurnInRun{}, &burninv1alpha1.BurnInSink{}).
+		// The manager registers it only with --admission-index; registering it
+		// always here costs nothing and lets any test turn that path on.
+		WithIndex(&burninv1alpha1.BurnInRun{}, indexRunHeldNode, runHeldNodeKeys).
 		Build()
 
 	h := &harness{
