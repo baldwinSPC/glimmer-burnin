@@ -66,9 +66,10 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
 		// got the full per-device conversion, mirroring clockprobe-rocm.
-		"memory-bw":      true,
-		"memory-bw-rocm": true,
-		"vram-pattern":   true,
+		"memory-bw":         true,
+		"memory-bw-rocm":    true,
+		"vram-pattern":      true,
+		"vram-pattern-rocm": true,
 	}
 
 	exempt := map[string]string{

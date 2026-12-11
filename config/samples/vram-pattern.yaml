@@ -20,8 +20,15 @@ spec:
   scope: Node
   durationSeconds: 300
   runner:
-    # No image is published yet; build runners/vram-pattern and name it here.
-    image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:REPLACE-ME
+    # No image is published yet for either vendor; build runners/vram-pattern
+    # and runners/vram-pattern-rocm and name them here. Each node gets the
+    # image for the vendor its fingerprint declares, and both images report the
+    # same metrics, so the two gates below hold on either.
+    imagesByVendor:
+      - vendor: nvidia
+        image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:REPLACE-ME
+      - vendor: amd
+        image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern-rocm:REPLACE-ME
   thresholds:
     - metric: vramMiscompares
       comparison: Equal
@@ -32,5 +39,6 @@ spec:
   resources:
     limits:
       # Request the whole board: the runner tests every device it is handed,
-      # and only those. Set this to the node's accelerator count.
+      # and only those. Set this to the node's accelerator count — on an AMD
+      # fleet, amd.com/gpu instead.
       nvidia.com/gpu: "8"

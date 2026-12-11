@@ -934,6 +934,7 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 	amdAccelerator := map[string]string{
 		"clockprobe-rocm":    "drives the AMD accelerator through HIP; /dev/kfd and /dev/dri arrive from the amd.com/gpu device plugin, not from NVIDIA driver injection",
 		"compute-smoke-rocm": "runs a matrix-core GEMM through HIP; same device-plugin path, no NVIDIA driver injection",
+		"vram-pattern-rocm":  "writes and verifies patterns over device memory through HIP; same device-plugin path, no NVIDIA driver injection",
 		"memory-bw-rocm":     "measures copy paths and a STREAM triad through HIP; same device-plugin path, no NVIDIA driver injection",
 		"nccl-rocm":          "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
 		"thermal-soak-rocm":  "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",

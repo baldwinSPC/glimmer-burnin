@@ -210,3 +210,29 @@ func sortedNames(m map[string]map[string][]string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// TestVramPatternHeadersAreSharedWithTheROCmSibling holds the one promise
+// vram-pattern-rocm's whole design rests on (#649): its patterns, fault keys,
+// range accounting and coverage arithmetic ARE the NVIDIA runner's, byte for
+// byte, so the unit tests beside runners/vram-pattern cover both vendors.
+//
+// TestSharedRunnerSourcesDoNotDrift already refuses two copies that differ,
+// but it is derived from filenames: a rename or a deleted copy in one runner
+// would simply stop the file being shared, and that sweep would pass while
+// the two vendors quietly began answering "which word was wrong" differently.
+// This names the pair so the sharing itself cannot end without a failure.
+func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
+	for _, name := range []string{"vram_pattern.h", "vram_budget.h"} {
+		a, err := os.ReadFile(filepath.Join("vram-pattern", name))
+		if err != nil {
+			t.Fatalf("vram-pattern/%s: %v", name, err)
+		}
+		b, err := os.ReadFile(filepath.Join("vram-pattern-rocm", name))
+		if err != nil {
+			t.Fatalf("vram-pattern-rocm/%s: %v — the ROCm sibling must carry the shared header, not its own", name, err)
+		}
+		if string(a) != string(b) {
+			t.Errorf("%s differs between vram-pattern and vram-pattern-rocm; copy the NVIDIA runner's over the other", name)
+		}
+	}
+}

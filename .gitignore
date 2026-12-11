@@ -44,6 +44,7 @@ cover.out
 /memory-bw-rocm
 /memory-retention
 /vram-pattern
+/vram-pattern-rocm
 /cpu-bench
 /memory-stress
 /nccl
