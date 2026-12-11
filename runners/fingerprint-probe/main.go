@@ -84,6 +84,9 @@ func run() int {
 	res := scan(sysfs)
 	report(res)
 	reportHost(scanHost(sysfs))
+	reportPlatform(sysfs, res.Devices)
+	reportLinks(sysfs)
+	reportFirmware(sysfs, res.Devices)
 
 	if len(res.Ambiguous) > 0 {
 		logf("fingerprint-probe: %d accelerator(s) under %s, and %d display-class device(s) "+

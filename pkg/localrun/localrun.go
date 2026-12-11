@@ -418,7 +418,11 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 			exec = Execution{ExitCode: -1, Stderr: err.Error()}
 		}
 
-		parsed := runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode)
+		// Compared with the pinned manifest before anything reads the result,
+		// exactly as the operator does in harvestPod. A collision error needs
+		// no handling here: the colliding name is withheld, so its gate fails
+		// closed and names the metric.
+		parsed, _ := plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode))
 		h.attempt(t.Name, attempt, parsed)
 
 		phase, message, ev := outcome(t, parsed)
