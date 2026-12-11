@@ -39,6 +39,20 @@ every output file is re-scanned, and on any finding nothing is written. The
 copy is sealed and marked `SANITIZED.json`, and it is terminal: its identity is
 a pseudonym, so nothing may compare it against another result.
 
+**A failing node can be bundled for a return.** `burnin rma bundle
+--results-dir DIR` (or `--run <ns>/<name>` against a cluster) writes one sealed
+`.tar.gz` per node with a Failed result: the verdict, each failing metric with
+its observed value and the reason its threshold was missed, the device identity
+the run recorded, the raw artifacts, and a markdown summary. From a cluster it
+also reads the run status, the artifacts ConfigMap (checking each payload
+against its recorded digest), events, and the logs of the failing pods that
+still exist, and lists whatever it could not get. The directory must verify
+clean first. By default the bundle goes through the same rules as `burnin
+sanitize` and is a terminal pseudonymised copy; `--keep-identifiers` keeps
+serials and names for the vendor. An Errored node is not bundled unless named
+with `--node`, because an error measured nothing. Like `SHA256SUMS`, the
+archive proves integrity, not origin.
+
 **An interrupted run stops the containers it started.** Each container is named
 `burnin-<random>` and labelled `burnin.glimmer.ai/run=<run id>`, the key the
 operator puts on a run's pods. A signal sent to the CLI never reaches the load:
