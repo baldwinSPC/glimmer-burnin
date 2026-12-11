@@ -186,6 +186,80 @@ type BurnInTestSpec struct {
 	// HostNetwork runs the test pod on the host network (needed for direct host
 	// RDMA in some fabrics). Defaults false.
 	HostNetwork bool `json:"hostNetwork,omitempty"`
+
+	// PairSchedule expands a Pair-scope test over N target nodes instead of
+	// exactly two. Unset means the test is one pair over exactly two targets,
+	// as before. Only valid at Pair scope; refused at run start anywhere else.
+	//
+	// Each pair the pattern produces is an ordinary Pair unit — two pods, one
+	// rendezvous, ONE TestResult naming both nodes, the same verdict rule —
+	// planned as "<test>-pair-<k>". The pairs are grouped into WAVES in which no
+	// node appears twice (an edge colouring of the pattern's graph), and a wave
+	// only starts when the previous one has settled, so a node is never under
+	// two link tests at once. Within a wave, spec.maxConcurrentNodes still
+	// decides how many pairs run concurrently: each pair costs two slots.
+	//
+	// See docs/pair-matrix.md for the per-node fold, which says which ENDPOINT
+	// a set of failing links points at without ever turning a link verdict into
+	// a node verdict.
+	// +optional
+	PairSchedule *PairSchedule `json:"pairSchedule,omitempty"`
+}
+
+// PairPattern is which pairs a PairSchedule produces from the run's targets.
+// +kubebuilder:validation:Enum=AllPairs;Ring;Bipartite;RailByRail
+type PairPattern string
+
+const (
+	// PairAllPairs measures every unordered pair of targets: N(N-1)/2 pairs in
+	// N-1 waves (N even) or N waves (N odd), by the round-robin (circle) method.
+	PairAllPairs PairPattern = "AllPairs"
+	// PairRing measures each target against the next one in target order, and
+	// the last against the first: N pairs in 2 waves (N even) or 3 (N odd).
+	// Two targets are one pair, not a ring of two identical links.
+	PairRing PairPattern = "Ring"
+	// PairBipartite measures every target matching Left against every target
+	// matching Right, and never two nodes on the same side: |L|*|R| pairs in
+	// max(|L|,|R|) waves. The Left node is the server.
+	PairBipartite PairPattern = "Bipartite"
+	// PairRailByRail measures rail k of every target against rail k of every
+	// other target, for each rail in Rails: AllPairs once PER RAIL, rails one
+	// after another, so a node is never under two rails' tests at once. The
+	// rail reaches the runner as BURNIN_VARIANT_RAIL (an opaque label, echoed
+	// as the variant axis "rail"), and each rail gets its own fold.
+	//
+	// The runner must SELECT the device for that rail. No shipped default
+	// image reads BURNIN_VARIANT_RAIL — they pick the port carrying the route
+	// to the peer — so a RailByRail test that would fall back to a default
+	// image is refused at run start: it would measure the same port N times
+	// and report it under N rail labels.
+	PairRailByRail PairPattern = "RailByRail"
+)
+
+// PairSchedule expands one Pair test into a set of pair units.
+type PairSchedule struct {
+	// Pattern selects which pairs are measured.
+	// +kubebuilder:validation:Required
+	Pattern PairPattern `json:"pattern"`
+
+	// Left and Right pick the two sides of a Bipartite schedule from the run's
+	// RESOLVED targets, by node label (every key/value must match). Required
+	// for Bipartite and refused for every other pattern. A target on both sides
+	// is refused; a target on neither is simply not paired by this test.
+	// +optional
+	Left map[string]string `json:"left,omitempty"`
+	// +optional
+	Right map[string]string `json:"right,omitempty"`
+
+	// Rails names the rails of a RailByRail schedule, in the order they run.
+	// Required for RailByRail and refused for every other pattern. Each is an
+	// opaque label the runner maps to a device, and appears in result names
+	// and ConfigMap keys, so it is a lowercase DNS label.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:items:MaxLength=20
+	Rails []string `json:"rails,omitempty"`
 }
 
 // SoakSpec turns ONE long execution into a SEQUENCE of shorter ones.

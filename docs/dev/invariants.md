@@ -263,6 +263,15 @@ Three rules hold it together:
 - **A server that exits 0 before the client ever started is an `Error`**, never a
   pass. No traffic crossed the link.
 
+A **pair matrix** (`spec.pairSchedule`: AllPairs, Ring, Bipartite) does not
+relax any of this. It expands one Pair test into many ordinary pair units, each
+with its own result naming its own two nodes. They run in node-disjoint waves,
+so no node is under two link tests at once. The per-node fold in
+`status.pairMatrix` is attribution and never a verdict. A node is a suspect only
+when it fails with two or more distinct partners, or fails with its only
+measured partner while that partner passes elsewhere. One failing link never
+condemns either endpoint on its own. See [docs/pair-matrix.md](../pair-matrix.md).
+
 ### A Group verdict is about the COLLECTIVE
 
 Group scope runs one rank per target node — target *i* is rank *i*, pinned in the

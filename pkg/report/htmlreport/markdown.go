@@ -2,8 +2,10 @@ package htmlreport
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report"
 )
 
@@ -120,6 +122,8 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 		}
 	}
 
+	writePairMatrices(&b, p.PairMatrix)
+
 	if len(p.Nodes) > 0 {
 		b.WriteString("## Test detail\n\n")
 		for _, n := range p.Nodes {
@@ -162,6 +166,79 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 	fmt.Fprintf(&b, ". %s\n", p.Meta.Notice)
 
 	return []report.Output{{Filename: "burnin-report.md", Data: []byte(b.String())}}, nil
+}
+
+// writePairMatrices renders each pair matrix as a node-by-node table: a row
+// that is bad end to end is a node, a single bad cell is a link. The cell is
+// the pair's metric when it reported one, else its phase word, and "·" where
+// the schedule did not pair the two nodes. The suspects are stated in words
+// first, with the rule, because a table invites a reader to pick a culprit by
+// eye and the fold is the rule for doing that honestly.
+func writePairMatrices(b *strings.Builder, ms []contract.PairMatrixSummary) {
+	if len(ms) == 0 {
+		return
+	}
+	b.WriteString("## Pair matrices\n\n")
+	b.WriteString("> Each cell is one link verdict, already listed under Links. A node is named a " +
+		"**suspect** only when it failed with two or more distinct partners, or with its only " +
+		"measured partner while that partner passed elsewhere. One failing link condemns neither end.\n\n")
+	for _, m := range ms {
+		title := m.Test
+		if m.Rail != "" {
+			title += " — rail " + m.Rail
+		}
+		fmt.Fprintf(b, "### `%s` (%s)\n\n", escape(title), escape(orDash(m.Pattern)))
+		fmt.Fprintf(b, "%d of %d pairs settled, in %d waves.", m.Settled, m.Pairs, m.Waves)
+		if m.WorstLink != "" {
+			fmt.Fprintf(b, " Worst `%s` on `%s` = %s (best %s, spread %s%%).",
+				escape(m.Metric), escape(m.WorstLink), escape(m.WorstValue), escape(m.BestValue), escape(m.SpreadPercent))
+		}
+		b.WriteString("\n\n")
+		fmt.Fprintf(b, "- Suspect nodes: %s\n", listOrNone(m.SuspectNodes))
+		fmt.Fprintf(b, "- Suspect links: %s\n\n", listOrNone(m.SuspectLinks))
+
+		seen := map[string]bool{}
+		var nodes []string
+		cell := map[[2]string]string{}
+		for _, l := range m.Links {
+			for _, n := range []string{l.Server, l.Client} {
+				if !seen[n] {
+					seen[n] = true
+					nodes = append(nodes, n)
+				}
+			}
+			c := wordFor(l.Phase)
+			if l.Value != "" {
+				c = l.Value + " " + c
+			}
+			cell[[2]string{l.Server, l.Client}], cell[[2]string{l.Client, l.Server}] = c, c
+		}
+		sort.Strings(nodes)
+		if len(nodes) == 0 {
+			continue
+		}
+		b.WriteString("| | `" + strings.Join(escapeAll(nodes), "` | `") + "` |\n")
+		b.WriteString("|---" + strings.Repeat("|---", len(nodes)) + "|\n")
+		for _, r := range nodes {
+			fmt.Fprintf(b, "| `%s` |", escape(r))
+			for _, c := range nodes {
+				v, ok := cell[[2]string{r, c}]
+				if !ok {
+					v = "·"
+				}
+				fmt.Fprintf(b, " %s |", escape(v))
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+}
+
+func listOrNone(xs []string) string {
+	if len(xs) == 0 {
+		return "none"
+	}
+	return "`" + strings.Join(escapeAll(xs), "`, `") + "`"
 }
 
 // writeDetail lays out the parts every test and every link share.

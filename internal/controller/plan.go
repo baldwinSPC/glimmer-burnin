@@ -3,16 +3,24 @@ package controller
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
+
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -134,6 +142,28 @@ type plannedTest = burninplan.Test
 // can never launch, and a run that quietly waits out its deadline to say so is
 // a much worse report than one that refuses at start with the reason.
 func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targets []string, nodeCap int, baseline bool) (*plan, error) {
+	return buildPlanWithLabels(profile, tests, targets, nil, nodeCap, baseline)
+}
+
+// buildPlanWithLabels is buildPlan with the targets' node labels, which only a
+// Bipartite pair schedule reads (to split the targets into its two sides).
+//
+// Pair schedules are expanded FIRST, so every rule below — the unique-name
+// check, the topology check, the env and threshold refusals — runs per pair
+// unit, exactly as it does per variant cell.
+func buildPlanWithLabels(
+	profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targets []string,
+	labels map[string]map[string]string, nodeCap int, baseline bool,
+) (*plan, error) {
+	var expanded []plannedTest
+	for _, t := range tests {
+		units, err := burninplan.ExpandPairSchedule(t, targets, labels)
+		if err != nil {
+			return nil, err
+		}
+		expanded = append(expanded, units...)
+	}
+	tests = expanded
 	if err := refuseReservedEnvOverride(tests); err != nil {
 		return nil, err
 	}
@@ -183,11 +213,160 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			// the profile mid-run changes nothing in flight, and a map handed
 			// over by reference would leave a live pointer back into the thing
 			// the pinning exists to isolate it from.
-			Axes:   copyAxes(t.Axes),
-			Parent: t.Parent,
+			Axes:      copyAxes(t.Axes),
+			Parent:    t.Parent,
+			PairNodes: append([]string(nil), t.PairNodes...),
+			Matrix:    t.Matrix,
+			Wave:      t.Wave,
+			Rail:      t.Rail,
 		})
 	}
 	return p, nil
+}
+
+// pairScheduleLabels reads the targets' node labels, but only when some test's
+// pair schedule is Bipartite — the one pattern that splits targets by label. It
+// is read ONCE, at start, and the sides it decides are pinned in the plan as
+// each pair's endpoints, so relabelling a node mid-run changes nothing.
+//
+// A target whose Node object does not exist has no labels (and so sits on
+// neither side); any other read failure is returned for the caller to retry,
+// because a transient apiserver error must not become a permanent refusal.
+func (r *BurnInRunReconciler) pairScheduleLabels(
+	ctx context.Context, tests []plannedTest, targets []string,
+) (map[string]map[string]string, error) {
+	need := false
+	for _, t := range tests {
+		if s := t.Spec.PairSchedule; s != nil && s.Pattern == burninv1alpha1.PairBipartite {
+			need = true
+		}
+	}
+	if !need {
+		return nil, nil
+	}
+	out := make(map[string]map[string]string, len(targets))
+	for _, name := range targets {
+		var node corev1.Node
+		err := r.Get(ctx, types.NamespacedName{Name: name}, &node)
+		switch {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("read node %q for a bipartite pair schedule: %w", name, err)
+		}
+		out[name] = node.Labels
+	}
+	return out, nil
+}
+
+// pairMatrixSummaries recomputes status.pairMatrix from the pinned plan and
+// the results so far. Pure and idempotent: it is a function of what is already
+// recorded, so recomputing it after any settle — or after a restart — gives the
+// same answer, and it never feeds back into a verdict.
+//
+// One summary per matrix, or per (matrix, rail) for RailByRail: a node bad on
+// one rail is not bad on the others, and folding the rails together would
+// spread one rail's fault across every rail's verdict.
+//
+// An artifact ref already recorded for a summary is CARRIED OVER, never
+// recomputed: the payload is in the ConfigMap, and losing the ref would make it
+// unreachable (and would write it again on the next settle).
+func pairMatrixSummaries(run *burninv1alpha1.BurnInRun, p *plan) []burninv1alpha1.PairMatrixSummary {
+	type key struct{ test, rail string }
+	var out []burninv1alpha1.PairMatrixSummary
+	index := map[key]int{}
+	outcomes := map[key][]burninplan.PairOutcome{}
+	minWave, maxWave := map[key]int{}, map[key]int{}
+	direction := map[key]bool{}
+	for _, t := range p.Tests {
+		if t.Matrix == "" {
+			continue
+		}
+		k := key{t.Matrix, t.Rail}
+		i, ok := index[k]
+		if !ok {
+			i = len(out)
+			index[k] = i
+			s := burninv1alpha1.PairMatrixSummary{Test: t.Matrix, Rail: t.Rail}
+			if t.Spec.PairSchedule != nil {
+				s.Pattern = t.Spec.PairSchedule.Pattern
+			}
+			if m, higher, ok := burninplan.MatrixMetric(t.Spec); ok {
+				s.Metric, direction[k] = m, higher
+			}
+			out = append(out, s)
+			minWave[k] = t.Wave
+		}
+		out[i].Pairs++
+		if t.Wave > maxWave[k] {
+			maxWave[k] = t.Wave
+		}
+		if t.Wave < minWave[k] {
+			minWave[k] = t.Wave
+		}
+		res := resultFor(run, t.Name, "")
+		if res == nil || !res.Phase.IsTerminal() {
+			continue
+		}
+		out[i].Settled++
+		o := burninplan.PairOutcome{Server: t.PairNodes[0], Client: t.PairNodes[1], Phase: res.Phase}
+		if out[i].Metric != "" {
+			o.Value = res.Metrics[out[i].Metric]
+		}
+		outcomes[k] = append(outcomes[k], o)
+	}
+	prior := map[key]*burninv1alpha1.ArtifactRef{}
+	for _, s := range run.Status.PairMatrix {
+		if s.Artifact != nil {
+			prior[key{s.Test, s.Rail}] = s.Artifact
+		}
+	}
+	for i := range out {
+		k := key{out[i].Test, out[i].Rail}
+		out[i].Waves = int32(maxWave[k] - minWave[k] + 1)
+		out[i].Nodes, out[i].SuspectNodes, out[i].SuspectLinks = burninplan.FoldPairMatrix(outcomes[k])
+		for _, o := range outcomes[k] {
+			out[i].Links = append(out[i].Links, burninv1alpha1.PairMatrixLink{
+				Server: o.Server, Client: o.Client, Phase: o.Phase, Value: o.Value,
+			})
+		}
+		if out[i].Metric != "" {
+			if w, wv, bv, spread, ok := burninplan.WorstLink(out[i].Links, direction[k]); ok {
+				out[i].WorstLink = w.Server + "<->" + w.Client
+				out[i].WorstValue = burninplan.FormatValue(wv)
+				out[i].BestValue = burninplan.FormatValue(bv)
+				out[i].SpreadPercent = burninplan.FormatValue(spread)
+			}
+		}
+		out[i].Artifact = prior[k]
+	}
+	return out
+}
+
+// storePairMatrixArtifacts writes the node-by-node matrix of every summary
+// whose pairs have ALL settled and which has no artifact yet, and records the
+// ref on the summary. Like every artifact, a failure to store it is recorded
+// as a dropped ref and never changes a phase.
+func (r *BurnInRunReconciler) storePairMatrixArtifacts(ctx context.Context, run *burninv1alpha1.BurnInRun) {
+	for i := range run.Status.PairMatrix {
+		s := &run.Status.PairMatrix[i]
+		if s.Artifact != nil || s.Settled < s.Pairs || s.Pairs == 0 {
+			continue
+		}
+		payload, err := burninplan.MatrixArtifact(*s)
+		name := burninplan.MatrixArtifactName(s.Rail)
+		a := runner.Artifact{Name: name, MediaType: "application/json"}
+		if err != nil {
+			a.Dropped = fmt.Sprintf("could not render the matrix: %v", err)
+		} else {
+			sum := sha256.Sum256([]byte(payload))
+			a.Payload, a.SizeBytes, a.Digest = payload, len(payload), "sha256:"+hex.EncodeToString(sum[:])
+		}
+		refs := r.storeArtifacts(ctx, run, s.Test, "matrix", []runner.Artifact{a})
+		if len(refs) == 1 {
+			s.Artifact = &refs[0]
+		}
+	}
 }
 
 // validateTopology enforces what a multi-node test needs from the run.
@@ -311,11 +490,40 @@ func validatePairTopology(t plannedTest, targets []string, nodeCap int) error {
 	if t.Spec.Scope != burninv1alpha1.ScopePair {
 		return nil
 	}
+	if t.Matrix != "" {
+		// One pair of a PairSchedule: its endpoints were chosen by the schedule
+		// from the targets, not by the target count, so only the per-pair rules
+		// apply. pkg/plan already refused duplicate targets.
+		if len(t.PairNodes) != 2 || t.PairNodes[0] == t.PairNodes[1] {
+			return fmt.Errorf("test %q is one pair of %q but its pinned endpoints are %v — a pair needs two DISTINCT nodes",
+				t.Name, t.Matrix, t.PairNodes)
+		}
+		targets = t.PairNodes
+		// THE RAIL IS A PROPERTY OF THE IMAGE, the same argument as
+		// groupCapableKinds. Every shipped fabric runner picks the port that
+		// carries the route to its peer and never reads BURNIN_VARIANT_RAIL,
+		// so a RailByRail test on a default image would measure ONE port N
+		// times and report it under N rail labels — a confident wrong answer
+		// per rail. An explicit image is the author saying theirs reads it.
+		if t.Rail != "" && (t.Spec.Runner == nil || t.Spec.Runner.Image == "") {
+			return fmt.Errorf(
+				"test %q is a RailByRail pair schedule and names no spec.runner.image, so it would fall back to "+
+					"the default image for kind %q — which selects its device from the route to the peer and "+
+					"never reads %s. Every rail would measure the same port and be reported under a different "+
+					"rail label. Set spec.runner.image to a runner that selects the device for the rail it is given",
+				t.Matrix, t.Spec.Kind, burninplan.VariantEnvName(burninplan.RailAxis))
+		}
+	} else if t.Spec.PairSchedule != nil {
+		// Unreachable through buildPlan, which expands every schedule first;
+		// kept so a caller that skipped expansion is refused, not run as one pair.
+		return fmt.Errorf("test %q carries a pairSchedule that was never expanded", t.Name)
+	}
 	if len(targets) != 2 {
 		return fmt.Errorf(
 			"test %q is Pair scope and needs exactly two target nodes, but this run's target resolved to %d (%v) — "+
 				"a point-to-point fabric test measures the link between two endpoints and has no meaning with %d; "+
-				"name exactly two nodes in spec.target.nodeNames, or use a nodeSelector that matches exactly two",
+				"name exactly two nodes in spec.target.nodeNames, or use a nodeSelector that matches exactly two — "+
+				"or set spec.pairSchedule to measure a set of pairs over all of them",
 			t.Name, len(targets), targets, len(targets))
 	}
 	if targets[0] == targets[1] {

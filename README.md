@@ -38,7 +38,10 @@ either endpoint. Two consequences worth knowing before you run one:
   the whole test, so it costs two of the interlock's slots. At the default of 1
   the run is refused at start with that explanation rather than hanging.
 - **Exactly two distinct target nodes are required**, and a run whose target
-  resolves to anything else is refused at start naming the count it got.
+  resolves to anything else is refused at start naming the count it got —
+  unless the test sets `pairSchedule` (AllPairs, Ring or Bipartite), which
+  expands it into one pair per link over N nodes, run in node-disjoint waves.
+  See [docs/pair-matrix.md](docs/pair-matrix.md).
 
 **Group scope** runs a collective across **every** target node, one rank per
 node. Target *i* is rank *i*; rank 0 is the **root**, it starts first, and no

@@ -56,6 +56,10 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --nodes a,b,c     with plan / --dry-run: preview each pairSchedule test's
+                    pairs and waves over these nodes, as a cluster would plan
+                    them (Bipartite sides are chosen by node label in-cluster
+                    and cannot be previewed here)
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
@@ -144,6 +148,7 @@ type runFlags struct {
 	runtime    string
 	retries    int
 	dryRun     bool
+	nodes      string
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
@@ -168,6 +173,7 @@ func runRun(args []string) error {
 	fs.StringVar(&f.runtime, "runtime", "auto", "auto|docker|podman|nerdctl")
 	fs.IntVar(&f.retries, "retry-on-error", 0, "retries per test, Error only")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the resolved plan and stop")
+	fs.StringVar(&f.nodes, "nodes", "", "comma-separated nodes to preview a pairSchedule over (plan / --dry-run)")
 	fs.StringVar(&f.pair.role, "role", "", "server|client, for a link test across two machines")
 	fs.StringVar(&f.pair.peer, "peer", "", "the server's address (client only)")
 	fs.StringVar(&f.pair.peerNode, "peer-node", "", "the peer's name, for messages only")
@@ -261,7 +267,11 @@ func runRun(args []string) error {
 
 	if f.dryRun {
 		printPlan(resolved)
+		printPairSchedules(os.Stdout, resolved, splitNodes(f.nodes))
 		return nil
+	}
+	if f.nodes != "" {
+		return exitWith(exitError, fmt.Errorf("--nodes only previews a pair schedule; use it with burnin plan or --dry-run"))
 	}
 
 	rt, err := resolveRuntime(f.runtime)

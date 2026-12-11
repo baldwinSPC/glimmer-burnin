@@ -376,6 +376,78 @@ type TestAttempt struct {
 	Message string `json:"message,omitempty"`
 }
 
+// PairMatrixSummary folds one PairSchedule test's settled pair results into
+// per-node attribution.
+//
+// A failing pair is a fact about a LINK and stays recorded as one — every pair
+// keeps its own TestResult, named "<test>-pair-<k>", naming both nodes. What a
+// matrix adds is the ability to compare a node's links with each other: a node
+// whose links fail with two or more DISTINCT partners is the common factor and
+// is a suspect; a node that fails with exactly one partner is not condemned on
+// that alone. The full rule is in docs/pair-matrix.md.
+type PairMatrixSummary struct {
+	// Test is the PairSchedule test's name (the prefix of its pairs' names).
+	Test string `json:"test"`
+	// Rail is the rail this summary covers, for a RailByRail schedule; each
+	// rail is folded on its own, because a node bad on one rail is not bad on
+	// the others.
+	Rail string `json:"rail,omitempty"`
+	// Pattern is the schedule that produced the pairs.
+	Pattern PairPattern `json:"pattern,omitempty"`
+	// Pairs is how many pairs the schedule planned; Waves how many node-disjoint
+	// waves they were grouped into; Settled how many pairs have a terminal
+	// result so far. Settled < Pairs means the fold is partial.
+	Pairs   int32 `json:"pairs"`
+	Waves   int32 `json:"waves"`
+	Settled int32 `json:"settled"`
+	// SuspectNodes are the endpoints the failing links point at.
+	SuspectNodes []string `json:"suspectNodes,omitempty"`
+	// SuspectLinks are failing pairs ("server<->client") that neither endpoint's
+	// other links explain — the cable, port or transceiver between them, or a
+	// fault the matrix cannot yet localise.
+	SuspectLinks []string `json:"suspectLinks,omitempty"`
+	// Nodes is the per-node evidence the fold was computed from.
+	Nodes []PairMatrixNode `json:"nodes,omitempty"`
+
+	// Metric is the measurement the matrix compares links on: the test's
+	// first threshold with an ordering comparison (>= or <=), whose direction
+	// decides which link is worst. Empty when the test has no such gate, and
+	// then the fields below are empty too — the matrix will not guess which
+	// way is better.
+	Metric string `json:"metric,omitempty"`
+	// Links are the settled pairs and the metric each reported.
+	Links []PairMatrixLink `json:"links,omitempty"`
+	// WorstLink and WorstValue are the measured link furthest in the wrong
+	// direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+	// percentage. Strings, as every measured value in this API is.
+	WorstLink     string `json:"worstLink,omitempty"`
+	WorstValue    string `json:"worstValue,omitempty"`
+	BestValue     string `json:"bestValue,omitempty"`
+	SpreadPercent string `json:"spreadPercent,omitempty"`
+	// Artifact is the full node-by-node matrix, written to the run's artifact
+	// ConfigMap once every pair has settled.
+	// +optional
+	Artifact *ArtifactRef `json:"artifact,omitempty"`
+}
+
+// PairMatrixLink is one settled pair of a matrix.
+type PairMatrixLink struct {
+	Server string   `json:"server"`
+	Client string   `json:"client"`
+	Phase  RunPhase `json:"phase"`
+	// Value is the pair's Metric, absent when the pair did not report it.
+	Value string `json:"value,omitempty"`
+}
+
+// PairMatrixNode is one node's links within a pair matrix. Partners whose pair
+// errored or skipped appear in neither list: those links were not measured.
+type PairMatrixNode struct {
+	Node       string   `json:"node"`
+	FailedWith []string `json:"failedWith,omitempty"`
+	PassedWith []string `json:"passedWith,omitempty"`
+	Suspect    bool     `json:"suspect,omitempty"`
+}
+
 // TestResult is the outcome of one test within a run, aggregated over its
 // attempts.
 type TestResult struct {
@@ -782,6 +854,14 @@ type BurnInRunStatus struct {
 	// Also never folded into Failed — a node that cannot run a test has not
 	// failed it.
 	Skipped int32 `json:"skipped,omitempty"`
+
+	// PairMatrix is the per-node fold over each PairSchedule test's settled
+	// pairs: which ENDPOINT the failing links point at. It is ATTRIBUTION, not
+	// a verdict — the run's phase is decided by the pair results, exactly as
+	// for any other Pair test, and nothing here changes it. See
+	// docs/pair-matrix.md.
+	// +optional
+	PairMatrix []PairMatrixSummary `json:"pairMatrix,omitempty"`
 
 	// CordonedNodes are the nodes this run cordoned and therefore owes an
 	// uncordon. It is the durable record the cleanup path works from: without

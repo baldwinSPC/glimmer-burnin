@@ -384,6 +384,56 @@ type Envelope struct {
 	// Progress is the run's planned executions and the nodes under test. Optional;
 	// see Progress.
 	Progress *Progress `json:"progress,omitempty"`
+	// PairMatrix is the per-node fold and link comparison of each pair-schedule
+	// test (see PairMatrixSummary). ADDITIVE and optional: absent when the run
+	// scheduled no matrix, and absent from every envelope an older producer
+	// wrote, so a consumer must treat absence as "not a matrix run" and never
+	// as "no suspects". It is ATTRIBUTION, never a verdict: Phase and Results
+	// already decide, and nothing here changes them.
+	PairMatrix []PairMatrixSummary `json:"pairMatrix,omitempty"`
+}
+
+// PairMatrixSummary mirrors v1alpha1.PairMatrixSummary; internal/sink's
+// TestMirroredStructsAgree keeps the two in step.
+//
+// Every pair of the matrix is also an ordinary entry in Results, naming both of
+// its nodes, and that is the verdict. This says which ENDPOINT the failing links
+// point at: a node is a suspect when it failed with two or more distinct
+// partners, or with its only measured partner while that partner passed with
+// somebody else. One failing link condemns neither endpoint.
+type PairMatrixSummary struct {
+	Test          string           `json:"test"`
+	Rail          string           `json:"rail,omitempty"`
+	Pattern       string           `json:"pattern,omitempty"`
+	Pairs         int32            `json:"pairs"`
+	Waves         int32            `json:"waves"`
+	Settled       int32            `json:"settled"`
+	SuspectNodes  []string         `json:"suspectNodes,omitempty"`
+	SuspectLinks  []string         `json:"suspectLinks,omitempty"`
+	Nodes         []PairMatrixNode `json:"nodes,omitempty"`
+	Metric        string           `json:"metric,omitempty"`
+	Links         []PairMatrixLink `json:"links,omitempty"`
+	WorstLink     string           `json:"worstLink,omitempty"`
+	WorstValue    string           `json:"worstValue,omitempty"`
+	BestValue     string           `json:"bestValue,omitempty"`
+	SpreadPercent string           `json:"spreadPercent,omitempty"`
+	Artifact      *ArtifactRef     `json:"artifact,omitempty"`
+}
+
+// PairMatrixNode mirrors v1alpha1.PairMatrixNode.
+type PairMatrixNode struct {
+	Node       string   `json:"node"`
+	FailedWith []string `json:"failedWith,omitempty"`
+	PassedWith []string `json:"passedWith,omitempty"`
+	Suspect    bool     `json:"suspect,omitempty"`
+}
+
+// PairMatrixLink mirrors v1alpha1.PairMatrixLink.
+type PairMatrixLink struct {
+	Server string `json:"server"`
+	Client string `json:"client"`
+	Phase  string `json:"phase"`
+	Value  string `json:"value,omitempty"`
 }
 
 // NewDeliveryID derives the idempotency key for a delivery.

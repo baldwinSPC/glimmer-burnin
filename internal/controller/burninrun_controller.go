@@ -283,7 +283,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		return res, err
 	}
 
-	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
+	labels, err := r.pairScheduleLabels(ctx, tests, targets)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	p, err := buildPlanWithLabels(profile, tests, targets, labels, maxConcurrentNodes(run), isBaseline(run))
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
@@ -795,7 +799,15 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		// on a node while this one still owes it a result there. Two tests
 		// overlapping on one node would also break the concurrency interlock's
 		// meaning, since the cap counts nodes, not pods.
+		//
+		// The one exception is a wave of a pair matrix: its pairs are
+		// node-disjoint by construction (pkg/plan.SchedulePairs), so the next
+		// pair of the SAME wave may start beside this one, still subject to
+		// the interlock in startPair. The next wave waits for this one.
 		if test.running || test.pending || test.harvested {
+			if sameMatrixWave(p, i) {
+				continue
+			}
 			break
 		}
 	}
@@ -814,10 +826,19 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 
 // persistPass writes whatever the pass produced and schedules the next wake-up.
 func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, pass passResult) (ctrl.Result, error) {
-	if pass.dirty || pass.harvested || pass.checkpointed {
+	if pass.dirty || pass.harvested || pass.checkpointed || len(pass.kill) > 0 {
 		if err := r.Status().Update(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	// Issue #616 (fixed in full, with afterDurableWrite, by the pod-lifecycle
+	// change; this is the same call in this arm so a pair-matrix wave is not
+	// stalled meanwhile): this arm is taken whenever ANY execution is still
+	// running or pending, and it used to write status and drop the kill list,
+	// so a lingering pair server condemned beside a pending sibling pair stayed
+	// alive and held its node's slot until its own deadline.
+	if err := r.killPods(ctx, pass.kill); err != nil {
+		return ctrl.Result{}, err
 	}
 	if pass.checkpointed {
 		// Delivered after the status write, unlike a phase change: a checkpoint
@@ -2466,6 +2487,10 @@ func resultFor(run *burninv1alpha1.BurnInRun, testName, node string) *burninv1al
 func executionUnits(p *plan, t plannedTest) [][]string {
 	switch t.Spec.Scope {
 	case burninv1alpha1.ScopePair, burninv1alpha1.ScopeGroup:
+		// One pair of a PairSchedule owes exactly its own two nodes.
+		if len(t.PairNodes) == 2 {
+			return [][]string{append([]string(nil), t.PairNodes...)}
+		}
 		return [][]string{append([]string(nil), p.Targets...)}
 	}
 	out := make([][]string, 0, len(p.Targets))
@@ -2473,6 +2498,16 @@ func executionUnits(p *plan, t plannedTest) [][]string {
 		out = append(out, []string{node})
 	}
 	return out
+}
+
+// sameMatrixWave reports whether plan test i+1 is another pair of the same
+// wave of the same pair matrix as test i, and so shares no node with it.
+func sameMatrixWave(p *plan, i int) bool {
+	if i+1 >= len(p.Tests) {
+		return false
+	}
+	a, b := p.Tests[i], p.Tests[i+1]
+	return a.Matrix != "" && a.Matrix == b.Matrix && a.Wave == b.Wave
 }
 
 // ensureResult returns the open result for one execution unit, creating it if
