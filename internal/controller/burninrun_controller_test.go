@@ -3113,6 +3113,43 @@ func TestRun_LogFetchFailureIsErrorNotThresholdFail(t *testing.T) {
 	}
 }
 
+// A log longer than the harvest window comes back truncated (#625, #742). When
+// the metric a threshold needs is not in what survived, that is the machinery's
+// limit, not a measurement: Error, never a threshold Fail. When it IS in the
+// surviving end, the run is judged on it as usual.
+func TestRun_TruncatedLogMissingMetricIsErrorNotFail(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		want      burninv1alpha1.RunPhase
+	}{
+		{"metric lost with the head", "tick\n", burninv1alpha1.RunError},
+		{"metric in the kept end", "nonfiniteCount=0\n", burninv1alpha1.RunPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("fp4", burninv1alpha1.Threshold{Metric: "nonfiniteCount", Comparison: burninv1alpha1.EQ, Value: "0"}),
+				profile("acceptance", nil, false, testRef("fp4")),
+				newRun("run1", "acceptance", "spark-a"),
+			)
+			h.r.PodLogs = func(context.Context, string, string) (string, error) {
+				return tc.out, ErrLogTruncated
+			}
+			h.reconcile("run1")
+			h.reconcile("run1")
+			h.finishPod(h.pods("run1")["spark-a"], 0, "", "Completed")
+			h.reconcileUntilSettled("run1")
+			res := h.run("run1").Status.Results[0]
+			if res.Phase != tc.want {
+				t.Fatalf("result = %q, want %q: %q", res.Phase, tc.want, res.Message)
+			}
+			if tc.want == burninv1alpha1.RunError && !strings.Contains(res.Message, "logs unavailable") {
+				t.Errorf("message %q should say logs unavailable", res.Message)
+			}
+		})
+	}
+}
+
 // The incident from #66, reproduced: the runner pod is SIGTERMed, its trap
 // exits 0, and the log fetch SUCCEEDS and returns nothing. The log-fetch guard
 // cannot fire (no error) and the deadline guard cannot fire (no
