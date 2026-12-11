@@ -129,6 +129,7 @@
 #include <thread>
 #include <vector>
 
+#include "cuda_arch_gate.h"
 #include "device_fold.h"
 #include "nvml_dynamic.h"
 #include "soak_series.h"
@@ -575,6 +576,15 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
   std::snprintf(cc, sizeof(cc), "%d.%d", props.major, props.minor);
   out->computeCap = cc;
   out->identityRead = busIdOK;
+
+  // Refused before the first launch; see cuda_arch_gate.h.
+  if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, props.major, props.minor,
+                                                props.name, "CUDA_ARCH_FLAGS");
+      !why.empty()) {
+    out->exitCode = kExitError;
+    out->reason = "device " + std::to_string(index) + ": " + why;
+    return;
+  }
 
   nvmlrt::Device nvdev = nullptr;
   bool haveHandle = false;

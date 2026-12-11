@@ -151,6 +151,10 @@ COPY --from=nccl-build /nccl/build/lib/     /opt/nccl/lib/
 COPY --from=nccl-build /nccl/LICENSE.txt    /opt/nccl/LICENSE.txt
 
 COPY nccl_pair.cu /src/nccl_pair.cu
+COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+# NCCL's own gencode, for nccl_pair's startup check (cuda_arch_gate.h).
+RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt \
+      | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" > /src/built_targets.h && cat /src/built_targets.h
 COPY collective/collective.h /src/collective/collective.h
 
 # -cudart static and -lnccl_static: everything NVIDIA travels INSIDE the binary,

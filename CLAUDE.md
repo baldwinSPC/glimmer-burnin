@@ -976,6 +976,10 @@ the invariants; the playbook is the procedure, and it does not restate them.
   version compatibility and PTX counted) has no device code. The list lives in
   that script alone. `compute-smoke`, `gemm-sweep` and `nccl` pass the narrower
   target they were built for instead, and the log names what they do not cover.
+  At runtime `clockprobe`, the soak family and `nccl` compare the device's
+  compute capability with the same built list (`cuda_arch_gate.h`, host-only,
+  unit-tested) and exit 3 naming the device and the list before launching
+  anything; `compute-smoke` and `gemm-sweep` already do so from `CUDA_ARCH`.
 - **A wrong arch does not reliably announce itself, so do not wait for the
   launch to tell you.** `cudaErrorNoKernelImageForDevice` fires only when the
   loader refuses outright — an `sm_121a` cubin on a CC 12.0 part. The other

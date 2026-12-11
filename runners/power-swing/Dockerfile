@@ -56,6 +56,13 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=compute_121"
 
 COPY power_swing.cu /src/power_swing.cu
+
+# The gencode this binary is built with, recorded for its own startup check
+# (cuda_arch_gate.h): the list is read back out of the same string nvcc gets.
+COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLAGS}" \
+      | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
+      > /src/built_targets.h && cat /src/built_targets.h
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h

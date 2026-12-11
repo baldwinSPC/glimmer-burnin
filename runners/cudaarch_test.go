@@ -302,3 +302,37 @@ func TestPublishWorkflowCanSelectTheNCCLGencode(t *testing.T) {
 		t.Error("the resolve step does not accept every nccl_gencode choice")
 	}
 }
+
+// Every runner that includes cuda_arch_gate.h must be able to build with a real
+// list (its Dockerfile writes built_targets.h) and must actually consult the
+// gate; a header nobody calls refuses nothing.
+func TestRuntimeArchGateIsWiredWhereverItIsIncluded(t *testing.T) {
+	n := 0
+	for _, d := range runnerDirs(t) {
+		if _, err := os.Stat(filepath.Join(d, "cuda_arch_gate.h")); err != nil {
+			continue
+		}
+		n++
+		df, _ := os.ReadFile(filepath.Join(d, "Dockerfile"))
+		if !strings.Contains(string(df), "COPY cuda_arch_gate.h") || !strings.Contains(string(df), "built_targets.h") {
+			t.Errorf("%s/Dockerfile does not copy cuda_arch_gate.h and write built_targets.h", d)
+		}
+		called := false
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".cu") && !strings.HasSuffix(e.Name(), ".cuh") {
+				continue
+			}
+			src, _ := os.ReadFile(filepath.Join(d, e.Name()))
+			if strings.Contains(string(src), "cudaarch::refusal(") {
+				called = true
+			}
+		}
+		if !called {
+			t.Errorf("%s carries cuda_arch_gate.h but no .cu/.cuh calls cudaarch::refusal", d)
+		}
+	}
+	if n < 5 {
+		t.Errorf("only %d runners carry cuda_arch_gate.h; clockprobe, thermal-soak, gpu-burn, power-swing and nccl are expected", n)
+	}
+}
