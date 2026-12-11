@@ -935,10 +935,29 @@ var registry = map[string]Metric{
 	},
 	"tcpRetransmits": {
 		Name: "tcpRetransmits", Unit: UnitNone,
-		Description:  "count of TCP segment retransmissions during the test. The signal worth gating on: a link that reaches line rate while retransmitting heavily has a problem that throughput alone will not show, and it will surface later as tail latency in a collective",
+		Description:  "count of TCP segment retransmissions during the test, summed over all parallel streams. Gate it Equal 0 only on slow links; at 100G and above gate tcpRetransmitRate instead. The signal worth gating on: a link that reaches line rate while retransmitting heavily has a problem that throughput alone will not show, and it will surface later as tail latency in a collective",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tcpRetransmitRate": {
+		Name: "tcpRetransmitRate", Unit: UnitNone,
+		Description:  "TCP segments retransmitted per gigabyte the sender transmitted, summed over every parallel stream. The gate to write at 100G and above, where tcpRetransmits Equal 0 false-fails a healthy path: a count grows with link speed and test length, a rate does not. Pin the ceiling from a measured baseline, never from a spec. Omitted when iperf3 reported no byte count",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tcpStreams": {
+		Name: "tcpStreams", Unit: UnitNone,
+		Description:  "parallel TCP streams the test ran, sized to the link (one per 25 Gb/s, 4 when the speed is unreadable) or set by TCP_BASELINE_STREAMS. Context for tcpThroughputGbps: a floor measured at 8 streams is not comparable with one measured at 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tcpStreamImbalancePct": {
+		Name: "tcpStreamImbalancePct", Unit: UnitPercent,
+		Description:  "(fastest - slowest) / fastest x 100 across the parallel streams' own sender rates. Evidence: a path that steers flows unevenly can keep a healthy sum. n/a with a single stream, where there is nothing to compare",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"acceleratorCount": {
 		Name: "acceleratorCount", Unit: UnitNone,
@@ -986,6 +1005,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"serverLinkErrorEvents": {
+		Name: "serverLinkErrorEvents", Unit: UnitNone,
+		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the receiving end of the data direction. Evidence rather than acceptance: it is reported by the server's own result and is not carried to the client, which decides the pair, so a threshold on it would be evaluated against a result that does not hold it. n/a when no counter could be read or one went backwards",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricRailsRead": {
+		Name: "fabricRailsRead", Unit: UnitNone,
+		Description:  "how many ACTIVE RDMA ports on the client node had their error counters read for linkErrorEvents. Context for a zero: one rail read on a node with eight is a different claim from eight of eight. Omitted when no counter was read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"soakServerRestarts": {
 		Name: "soakServerRestarts", Unit: UnitNone,
 		Description:  "how many times the server end restarted its listener during a soak. Evidence from the non-deciding end: perftest's server exits when its client disconnects, so this should track the client's iteration count and a large gap means windows never reached it",
@@ -994,7 +1025,7 @@ var registry = map[string]Metric{
 	},
 	"linkErrorEvents": {
 		Name: "linkErrorEvents", Unit: UnitNone,
-		Description:  "sum of the port error counters that MOVED during the soak — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
+		Description:  "sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,

@@ -47,6 +47,18 @@ So the baseline is taken immediately before the first window, and the figure is
 what **moved during the soak**. That is what makes `linkErrorEvents Equal 0` a
 gate worth writing.
 
+The counters are read on **every ACTIVE RDMA port of the client node**, not only
+the one carrying the soak: a second rail that flaps while the first stays quiet
+is not a node to accept. `linkErrorEvents` is the total, `fabricRailsRead` says
+how many rails it covers, and the per-rail, per-counter deltas are in the log.
+The **server** reads its own ports the same way over its lifetime and reports
+`serverLinkErrorEvents` (evidence).
+
+**Not done yet:** the server's counters are not sent to the client, so the pair
+verdict rests on the client's readings alone, and traffic runs on one rail in one
+direction. Both need new messages on the control channel (and, for rails, a
+per-rail rendezvous), which this change deliberately leaves alone.
+
 Two cases produce **`n/a`** rather than a number, and neither is a zero:
 
 - **No counter could be read** — no sysfs mount. An unread counter reported as
@@ -54,6 +66,11 @@ Two cases produce **`n/a`** rather than a number, and neither is a zero:
 - **A counter went backwards** — the port was reset mid-soak, so no delta over
   the window exists. Clamping to zero would turn a link that bounced into a
   clean run.
+
+A counter that went backwards (or a rail whose counters vanished) also ends the
+run as an **Error**, not a pass: a profile with no `linkErrorEvents` gate would
+otherwise accept a node whose link bounced mid-soak. Failed windows still take
+precedence and report Fail.
 
 Pair a gate on it with `applicability: RequiredIfMeasurable`.
 

@@ -34,6 +34,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -258,11 +259,11 @@ func run() int {
 		// kubelet's readinessProbe for the rest of this pod's life without
 		// blocking the soak loop below.
 		go tolerateProbes(probeListener)
-		result := runServer(deadline, port, messageBytes, qps)
+		result := runServer(deadline, port, ports, messageBytes, qps)
 		debugNeverExit(result)
 		return result
 	}
-	return runClient(port, peerHost, peerNode, duration, windowSeconds, messageBytes, qps, soft)
+	return runClient(port, ports, peerHost, peerNode, duration, windowSeconds, messageBytes, qps, soft)
 }
 
 // debugNeverExit is a TEST-ONLY knob, never meant to reach a real fleet's
@@ -321,8 +322,16 @@ func serverDeadline(start time.Time, durationSeconds, windowSeconds int) time.Ti
 // everywhere in this project. It restarts ib_write_bw for each window because
 // perftest's server exits when its client disconnects, and a soak is many
 // connections rather than one long one.
-func runServer(deadline time.Time, port rdmaPort, messageBytes, qps int) int {
+func runServer(deadline time.Time, port rdmaPort, ports []rdmaPort, messageBytes, qps int) int {
 	restarts := 0
+
+	// The server is the receiving end of the data direction, so its own port
+	// counters are half of the evidence about the link. They are read from this
+	// pod's own sysfs and reported as serverLinkErrorEvents; they are not
+	// shipped to the client, because that needs a new message on the control
+	// channel, so the pair verdict still rests on the client's readings alone.
+	sysfs := sysfsRoot()
+	before := readRailCounters(sysfs, ports)
 
 	for time.Now().Before(deadline) {
 		cmd := exec.Command("ib_write_bw", serverArgs(port, messageBytes, qps)...)
@@ -335,6 +344,7 @@ func runServer(deadline time.Time, port rdmaPort, messageBytes, qps int) int {
 	}
 
 	metric("soakServerRestarts", strconv.Itoa(restarts))
+	emitServerCounters(before, readRailCounters(sysfs, ports))
 	// "restart(s)", never "window(s)": restarts is how many times THIS LOOP
 	// re-invoked ib_write_bw, not how many windows actually completed — the
 	// server has no client-side view of that and never decides the verdict
@@ -350,17 +360,14 @@ func runServer(deadline time.Time, port rdmaPort, messageBytes, qps int) int {
 }
 
 // runClient iterates the measurement and decides.
-func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds, messageBytes, qps int, memlockSoft uint64) int {
+func runClient(port rdmaPort, ports []rdmaPort, peerHost, peerNode string, duration, windowSeconds, messageBytes, qps int, memlockSoft uint64) int {
 	deadline := time.Now().Add(time.Duration(duration) * time.Second)
 
 	// The counter baseline is taken HERE, immediately before the first window,
 	// not at process start: everything between is setup, and a delta that
 	// included it would attribute the setup's errors to the soak.
-	sysfs := strings.TrimSpace(os.Getenv("FABRIC_SOAK_SYSFS"))
-	if sysfs == "" {
-		sysfs = "/sys"
-	}
-	before := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
+	sysfs := sysfsRoot()
+	before := readRailCounters(sysfs, ports)
 
 	var s soak
 	lastEmit := time.Now()
@@ -405,10 +412,10 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 		}
 	}
 
-	after := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
-	d, clean := delta(before, after)
+	after := readRailCounters(sysfs, ports)
+	rails, clean, read := railDelta(before, after)
 
-	emit(&s, &counterReport{delta: d, clean: clean, read: len(before) > 0}, false)
+	emit(&s, &counterReport{rails: rails, clean: clean, read: read}, false)
 
 	st, ok := s.stats()
 	if !ok {
@@ -418,6 +425,15 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	if f := s.failures(); f > 0 {
 		return fin(exitFail, "%d of %d windows failed against %s (node %s); the link carried traffic "+
 			"and stopped carrying it", f, s.iterations(), peerHost, peerNode)
+	}
+	if read && !clean {
+		// A counter that went backwards means a port was reset or vanished
+		// during the soak. linkErrorEvents is n/a, which a threshold fails
+		// closed on, but a profile without one would pass a node whose link
+		// bounced mid-run, so the run itself says it could not be judged.
+		return fin(exitError, "a port error counter went backwards or disappeared during the soak against %s "+
+			"(node %s), so the port was reset mid-run and the error delta over the window does not exist; "+
+			"the link is unjudged", peerHost, peerNode)
 	}
 
 	logf("fabric-soak: %d windows, min %.2f / mean %.2f / max %.2f Gb/s, sd %.2f",
@@ -435,9 +451,45 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	return exitPass
 }
 
+// sysfsRoot is where port counters are read from; FABRIC_SOAK_SYSFS exists so a
+// test can point it at a fixture tree.
+func sysfsRoot() string {
+	if v := strings.TrimSpace(os.Getenv("FABRIC_SOAK_SYSFS")); v != "" {
+		return v
+	}
+	return "/sys"
+}
+
+// emitServerCounters reports the server end's port-counter delta over its whole
+// life. n/a, never zero, when nothing was read or a counter went backwards.
+func emitServerCounters(before, after railCounters) {
+	rails, clean, read := railDelta(before, after)
+	if !read || !clean {
+		metric("serverLinkErrorEvents", "n/a")
+		return
+	}
+	metric("serverLinkErrorEvents", strconv.FormatInt(rails.total(), 10))
+	for _, rail := range sortedRails(rails) {
+		for name, v := range rails[rail] {
+			logf("fabric-soak: server %s %s delta %d", rail, name, v)
+		}
+	}
+}
+
+func sortedRails(r railCounters) []string {
+	out := make([]string, 0, len(r))
+	for k := range r {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // counterReport is the port-counter delta, and whether it is trustworthy.
 type counterReport struct {
-	delta portCounters
+	// rails is the delta of every rail that was ACTIVE and readable at the
+	// baseline, not only the rail carrying the soak.
+	rails railCounters
 	// clean is false when a counter went BACKWARDS, which means the port was
 	// reset mid-soak.
 	clean bool
@@ -487,11 +539,15 @@ func emit(s *soak, c *counterReport, partial bool) {
 		logf("fabric-soak: a port counter decreased — the port was reset mid-soak, so the " +
 			"error delta over this window cannot be computed")
 	default:
-		metric("linkErrorEvents", strconv.FormatInt(c.delta.total(), 10))
-		for name, v := range c.delta {
-			// Evidence, so the single number above can be explained. Keys are
-			// the kernel's own counter names, echoed rather than renamed.
-			logf("fabric-soak: %s delta %d", name, v)
+		metric("linkErrorEvents", strconv.FormatInt(c.rails.total(), 10))
+		metric("fabricRailsRead", strconv.Itoa(len(c.rails)))
+		for _, rail := range sortedRails(c.rails) {
+			// Evidence, so the single number above can be explained and a
+			// repair can be sent to the right port. Counter names are the
+			// kernel's own, echoed rather than renamed.
+			for name, v := range c.rails[rail] {
+				logf("fabric-soak: %s %s delta %d", rail, name, v)
+			}
 		}
 	}
 	_ = partial

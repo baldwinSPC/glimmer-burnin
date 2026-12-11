@@ -44,17 +44,24 @@ spec:
       tcpSocket:
         port: 5202
       periodSeconds: 2
-  thresholds:
-    # Deliberately no throughput floor. This project pins thresholds from
-    # MEASURED baselines, never from a spec sheet — the fabric on this fleet
-    # sustains ~99.6 Gb/s against optics labelled 200 (ib_write_bw), and a
-    # single TCP measurement so far reads 43.7 Gbps, well below that as
-    # expected for stream overhead. One sample is not a baseline; measure more
-    # before gating on it.
-    #
-    # Retransmits are gateable from day one, because the target is not a rate:
-    # a healthy path retransmits nothing, and Equal 0 on a dimensionless counter
-    # is exactly what exact comparison is for.
-    - metric: tcpRetransmits
-      comparison: Equal
-      value: "0"
+  # No gate is set, on purpose: this project pins thresholds from MEASURED
+  # baselines, never from a spec sheet, and none has been measured for the
+  # parallel-stream form yet. Measure first (the run prints tcpThroughputGbps,
+  # tcpRetransmitRate, tcpStreams and tcpStreamImbalancePct), then gate, for
+  # example:
+  #
+  #   thresholds:
+  #     - metric: tcpThroughputGbps      # a floor from the fleet baseline
+  #       comparison: GreaterThanOrEqual
+  #       value: "<measured floor>"
+  #     - metric: tcpRetransmitRate      # segments per GB, a ceiling
+  #       comparison: LessThanOrEqual
+  #       value: "<measured ceiling>"
+  #
+  # tcpRetransmits Equal 0 is no longer the recommended gate. It is a count, so
+  # it grows with link speed and test length, and at 100G and above a healthy
+  # path false-fails it. It remains valid on slow links.
+  #
+  # The stream count follows the link (one per 25 Gb/s, 4 if the speed cannot
+  # be read); set TCP_BASELINE_STREAMS in `env` to pin it so a floor stays
+  # comparable across runs.
