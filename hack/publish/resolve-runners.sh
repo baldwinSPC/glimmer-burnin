@@ -164,6 +164,8 @@ amd64_only() {
 	# Intel Data Center GPU hosts, and this Dockerfile's Level Zero .deb URLs
 	# are amd64-specific.
 	xpu-diag) return 0 ;;
+	# ROCm Validation Suite, built from source against the ROCm toolchain.
+	rvs-diag) return 0 ;;
 	esac
 	return 1
 }
