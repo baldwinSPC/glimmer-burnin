@@ -92,6 +92,22 @@ prefix on every line of every record, corrected ones included (#538).
 `observationWindowS`, `elapsedS`, `nodeReady`, and the probe statuses
 `nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `pcieReplaySource`.
 
+### NIC and DPU health from the host (sysfs only)
+
+`nicRxErrors`, `nicTxErrors`, `nicRxCrcErrors` and `nicRxMissedErrors` are
+window deltas of the kernel's generic netdev counters
+(`/sys/class/net/<if>/statistics/`), so they cover mlx5, ionic and any other
+driver alike. `nicTempC` is the hottest `temp*_input` under
+`/sys/class/net/<if>/device/hwmon/`; `nicDrivers` and `nicFirmwareVersions`
+(`/sys/class/infiniband/<dev>/fw_ver`) are labels. Anything unreadable is
+omitted, never zeroed; a card whose driver registers no hwmon device has no
+`nicTempC`.
+
+Not read, because there is no sysfs form: devlink health reporters and dev
+info (generic netlink), FEC counters and module DOM (ethtool), ionic RDMA
+counters (names come from device firmware), and BlueField DPU mode or Arm-side
+firmware (visible only from the DPU or vendor tooling).
+
 Evidence metrics are real measurements and are all thresholdable — a stricter
 profile can and probably should gate on some of them (see below). They are not
 gated *by the image* because where that line falls is policy, and policy belongs
