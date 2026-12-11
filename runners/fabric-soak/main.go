@@ -360,7 +360,8 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	if sysfs == "" {
 		sysfs = "/sys"
 	}
-	before := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
+	before, unreadBefore := readPortCountersWithReasons(sysfs, port.Device, strconv.Itoa(port.Port))
+	logUnread("baseline", unreadBefore)
 
 	var s soak
 	lastEmit := time.Now()
@@ -405,10 +406,23 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 		}
 	}
 
-	after := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
+	after, unreadAfter := readPortCountersWithReasons(sysfs, port.Device, strconv.Itoa(port.Port))
+	logUnread("final", unreadAfter)
 	d, clean := delta(before, after)
 
-	emit(&s, &counterReport{delta: d, clean: clean, read: len(before) > 0}, false)
+	// Any counter of interest unread at EITHER end makes the sum a partial one.
+	incomplete := map[string]bool{}
+	for name := range unreadBefore {
+		incomplete[name] = true
+	}
+	for name := range unreadAfter {
+		incomplete[name] = true
+	}
+	emit(&s, &counterReport{
+		delta: d, clean: clean, read: len(before) > 0,
+		complete:  len(incomplete) == 0,
+		readCount: len(countersOfInterest) - len(incomplete),
+	}, false)
 
 	st, ok := s.stats()
 	if !ok {
@@ -443,6 +457,12 @@ type counterReport struct {
 	clean bool
 	// read is false when no counter could be read at all — no sysfs mount.
 	read bool
+	// complete is false when any counter of interest was unreadable or pegged
+	// at either end. The sum would then cover fewer counters than its name
+	// claims, so it is withheld rather than reported.
+	complete bool
+	// readCount is how many counters of interest were usable at both ends.
+	readCount int
 }
 
 // emit prints the cumulative figures.
@@ -474,12 +494,21 @@ func emit(s *soak, c *counterReport, partial bool) {
 		// finished, and the final emission replaces this anyway.
 		return
 	}
+	metric("linkErrorCountersRead", strconv.Itoa(c.readCount))
 	switch {
 	case !c.read:
 		// Nothing was read, so nothing is declared. NOT a zero: an unread
 		// counter reported as zero is a fabric certified by a file nobody
 		// opened. `n/a` says the runner looked and found nothing to read.
 		metric("linkErrorEvents", "n/a")
+	case !c.complete:
+		// Some counters were read and some were not. A partial sum is a
+		// narrower claim than linkErrorEvents makes, and a zero from it would
+		// certify a link on the counters that happened to exist. The reasons
+		// were logged when the counters were read.
+		metric("linkErrorEvents", "n/a")
+		logf("fabric-soak: only %d of %d port counters were usable, so linkErrorEvents is not reported",
+			c.readCount, len(countersOfInterest))
 	case !c.clean:
 		// A counter went backwards: the port was reset during the soak, so no
 		// delta over the window exists to report.

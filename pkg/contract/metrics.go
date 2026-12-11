@@ -994,10 +994,16 @@ var registry = map[string]Metric{
 	},
 	"linkErrorEvents": {
 		Name: "linkErrorEvents", Unit: UnitNone,
-		Description:  "sum of the port error counters that MOVED during the soak — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
+		Description:  "sum of the port error counters that MOVED during the soak — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when ANY counter of interest could not be read at either end (missing file, or pegged at its width's ceiling, where a zero delta would mean \"saturated\" rather than \"clean\"), or when a counter went backwards because the port was reset mid-soak. See linkErrorCountersRead",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkErrorCountersRead": {
+		Name: "linkErrorCountersRead", Unit: UnitNone,
+		Description:  "how many of fabric-soak's port error counters were read, unsaturated, at both ends of the soak. Evidence: when linkErrorEvents is n/a it says how much of the picture was missing, and a driver that exposes fewer counters shows up here instead of as a silently narrower sum",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"throttleEvents": {
 		Name: "throttleEvents", Unit: UnitNone,

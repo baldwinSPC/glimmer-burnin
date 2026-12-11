@@ -73,6 +73,13 @@ linters:
       - path: runners/fabric-soak/perftest\.go
         linters: [unused]
 
+      # runners/*/ibcounters.go is the same arrangement: host-health reads the
+      # counter table but does its own saturation check, so ibCeiling and
+      # ibExtraCeilings are fabric-soak's half of the shared file. Comes off if
+      # host-health switches to ibCeiling.
+      - path: runners/host-health/ibcounters\.go
+        linters: [unused]
+
 # NOT ENABLED YET, and why — so the next person does not have to re-derive it:
 #
 #   errcheck — 22 findings today, and every one is either fmt.Fprintf to a
