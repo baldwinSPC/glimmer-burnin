@@ -11,6 +11,10 @@ tests against accelerator nodes (compute smoke, thermal soak, NCCL, RDMA
 bandwidth, DCGM diagnostics), evaluates the results against declared
 thresholds, and exports verdicts to an external consumer.
 
+A human-readable design overview, derived from the same rules, is in
+[`docs/design/`](docs/design/README.md); the invariants and the failure behind
+each are in [`docs/dev/invariants.md`](docs/dev/invariants.md).
+
 It is a standalone project, published under **Apache-2.0**. It is designed to be
 useful to anyone running GPU fleets, not only to its first consumer.
 

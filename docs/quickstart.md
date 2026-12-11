@@ -1,12 +1,15 @@
 # Quick start
 
-Two walkthroughs, in the order you should do them:
+Walkthroughs, in the order you should do them:
 
 1. **[On `kind`, with no GPU](#1-on-kind-with-no-gpu)** — install the operator on a
    throwaway local cluster and run a real test that needs no accelerator. Nothing
    here can touch a node you care about.
 2. **[On one GPU node](#2-on-one-gpu-node)** — the same shape against real
    hardware, with the two differences that matter.
+3. **[Acceptance in 30 minutes, per platform](#3-acceptance-in-30-minutes-per-platform)**
+   — what a first acceptance pass looks like on a single NVIDIA GPU, and on a
+   single AMD APU, and what is and is not verified on each.
 
 ## Read this before you apply anything
 
@@ -152,7 +155,7 @@ Try breaking it on purpose: change `value: "0"` for `memoryErrors` to
 `NotEqual` and apply a second run named `quickstart-2`. It comes back `Failed`,
 which is a hardware verdict and is never retried; `Error` is the other
 non-passing phase and means the measurement did not happen. The
-[design overview](design.md#the-verdict-model) explains the difference.
+[design overview](design/verdicts.md) explains the difference.
 
 ### Clean up
 
@@ -246,6 +249,50 @@ several nodes, and only then write a floor. The `deviceCount` gate above is an
 identity check, not a performance claim, so a baseline profile drops it.
 [`docs/thresholds.md`](thresholds.md) covers measure-then-pin.
 
+---
+
+## 3. Acceptance in 30 minutes, per platform
+
+A first acceptance pass on one machine, with a clock. These are the two
+platforms with a path today. Neither is a fleet baseline: one node is a sample of
+one, so treat every number as a seed for measure-then-pin, not a gate. Generated
+per-platform profiles are tracked separately (#770).
+
+### Single NVIDIA GPU (about 30 minutes)
+
+Prerequisites: section 2's, and the operator installed.
+
+| Minutes | Do | What it tells you |
+|---|---|---|
+| 0-5 | Section 2's `clockprobe` run. | The driver, device plugin and image pull all work; `deviceCount` is what you expect. |
+| 5-10 | Add `compute-smoke` (needs CC 12.x; a CC 10.x part is an `Error`, other parts `Skip`) or `gemm-sweep`. | The arithmetic path gives the right answer. |
+| 10-15 | Add `memory-bw` and `host-health` (no gates yet). | Bandwidth numbers to record; Xid, ECC and PCIe counters at zero. |
+| 15-25 | Add `thermal-soak` with `durationSeconds: 600` and `gpu-burn` with the same. | The part holds clock and gives right answers while hot. |
+| 25-30 | Read `status.results[]` for each. | Record the metrics: they are your baseline. |
+
+Put them in one profile (see [`config/samples/profile-smoke.yaml`](../config/samples/profile-smoke.yaml)
+and [`profile-standard.yaml`](../config/samples/profile-standard.yaml) for shapes
+to copy), with no thresholds beyond identity and counter gates such as
+`deviceCount Equal 1` and `xidEvents Equal 0` (not `eccErrors`, which some
+parts, GB10 among them, cannot report).
+[`vendors/nvidia.md`](vendors/nvidia.md) says what each kind needs on the node.
+
+### Single AMD APU (about 30 minutes)
+
+Honest status first: **no ROCm runner image is published**, and the `-rocm`
+runners in `runners/` are **not verified on hardware** (see each runner's
+README). What works today:
+
+| Minutes | Do | What it tells you |
+|---|---|---|
+| 0-10 | Section 1's `memory-stress` test, targeting your APU node. | Host memory is sound. Vendor-free, so it runs unchanged. Set a pod memory limit: on a unified-memory APU the GPU and CPU share the pool. |
+| 10-20 | Build the accelerator runner you want from its own directory, for example `docker build -t <registry>/glimmer-burnin-memory-bw-rocm:dev runners/memory-bw-rocm`, push it where the node can pull, and name it in `spec.runner.image` (or `imagesByVendor` with `vendor: amd`). | The ROCm path. The runner README says which targets it covers (gfx1151, gfx1100, gfx942). |
+| 20-30 | Run it with `amd.com/gpu: 1`, no thresholds, and read the metrics. | A first baseline. Because the runner is unverified, treat any `Error` as a runner finding to report, not a verdict on the node. |
+
+The node needs a device plugin advertising `amd.com/gpu` and `/dev/kfd` and
+`/dev/dri` reachable through `spec.runner.hostPaths`; see
+[`vendors/amd.md`](vendors/amd.md#node-requirements).
+
 ### Where next
 
 - More kinds (`compute-smoke`, `gemm-sweep`, `memory-bw`, `host-health`,
@@ -258,4 +305,4 @@ identity check, not a performance claim, so a baseline profile drops it.
   [README](../README.md#cluster-prerequisite-for-the-fabric-tests).
 - No cluster at all: [`bare-metal.md`](bare-metal.md) runs the same runners with
   the `burnin` CLI.
-- How it fits together: [`design.md`](design.md).
+- How it fits together: [`design/`](design/README.md).

@@ -209,7 +209,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | | |
 |---|---|
 | [`docs/quickstart.md`](docs/quickstart.md) | first run: a no-GPU `kind` walkthrough, then one GPU node |
-| [`docs/design.md`](docs/design.md) | the design in one read: CRDs, plan pinning, the verdict model, the runner contract, sinks, soaks |
+| [`docs/design/`](docs/design/README.md) | the design in one read: CRDs, plan pinning, the verdict model, the runner contract, sinks, soaks |
 | [`docs/concepts.md`](docs/concepts.md) | the CRDs, the three scopes, and how a run actually proceeds |
 | [`docs/runner-contract.md`](docs/runner-contract.md) | **the extension point** — exit codes, metrics, the `BURNIN_*` environment, host access |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |

@@ -254,3 +254,64 @@ func TestSoakCoreHeaderNamesEveryCopy(t *testing.T) {
 		}
 	}
 }
+
+// The default-image table moved out of internal/controller/pods.go and its old
+// name, defaultRunnerImages, no longer exists. A doc that cites it sends the
+// reader to nothing.
+func TestNoDocCitesTheRetiredImageTable(t *testing.T) {
+	var files []string
+	for _, pat := range []string{"README.md", "CLAUDE.md", "CONTRIBUTING.md", "docs/*.md", "docs/*/*.md", "runners/*/README.md"} {
+		m, err := filepath.Glob(filepath.Join("..", "..", pat))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "defaultRunnerImages") {
+			t.Errorf("%s cites defaultRunnerImages; the table is `defaults` in pkg/runnerimages/images.go", f)
+		}
+	}
+}
+
+// A runner README must not say its kind has no default image when it has one.
+func TestRunnerReadmesAgreeWithTheDefaultsTable(t *testing.T) {
+	phrases := []string{"has no entry in", "Not published yet", "there is no entry", "deliberately had none"}
+	for kind := range runnerimages.All() {
+		rel := "runners/" + string(kind) + "/README.md"
+		data, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			continue // a kind may not have a README of its own
+		}
+		for _, p := range phrases {
+			if strings.Contains(string(data), p) {
+				t.Errorf("%s says %q, but %s has a published default image", rel, p, kind)
+			}
+		}
+	}
+}
+
+// Relative links in the quick start and the design pages resolve.
+func TestQuickstartAndDesignLinksResolve(t *testing.T) {
+	link := regexp.MustCompile(`\]\(([^)#\s]+)(#[^)]*)?\)`)
+	files, _ := filepath.Glob(filepath.Join("..", "..", "docs", "design", "*.md"))
+	files = append(files, filepath.Join("..", "..", "docs", "quickstart.md"))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range link.FindAllStringSubmatch(string(data), -1) {
+			if strings.Contains(m[1], "://") {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(f), m[1])); err != nil {
+				t.Errorf("%s: link %q does not resolve", f, m[1])
+			}
+		}
+	}
+}
