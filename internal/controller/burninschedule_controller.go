@@ -106,8 +106,8 @@ func (r *BurnInScheduleReconciler) now() time.Time {
 // must never create or delete a BurnInSchedule. Runs are created and deleted
 // (history GC), which is stated here rather than inherited from the run
 // reconciler's markers so the grant is visible where it is exercised.
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules,verbs=get;list;watch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules/status,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules/finalizers,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;delete
 

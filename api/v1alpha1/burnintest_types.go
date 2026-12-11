@@ -102,6 +102,13 @@ const (
 )
 
 // BurnInTestSpec defines one acceptance test.
+//
+// The soak rules are also refused at plan time (validateSoak); stating them
+// here too means a malformed test is rejected when it is applied, not when a
+// run first cordons a node for it.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.soak) || (has(self.durationSeconds) && self.durationSeconds > 0)",message="spec.soak requires spec.durationSeconds: a soak that does not say how long it soaks cannot be divided into segments"
+// +kubebuilder:validation:XValidation:rule="!has(self.soak) || !has(self.durationSeconds) || self.soak.segmentSeconds <= self.durationSeconds",message="spec.soak.segmentSeconds must not exceed spec.durationSeconds: a segment longer than the soak burns the fleet longer than it was asked to"
 type BurnInTestSpec struct {
 	// Kind selects built-in runner defaults + result parsing.
 	// +kubebuilder:validation:Required
@@ -275,6 +282,8 @@ type SoakSpec struct {
 }
 
 // RunnerSpec is an explicit test container.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.capabilities) || size(self.capabilities) == 0 || (has(self.runAsUser) && self.runAsUser == 0)",message="spec.runner.capabilities requires spec.runner.runAsUser: 0 — a capability added for a non-root uid does nothing, and a probe that silently reads nothing looks like broken hardware"
 type RunnerSpec struct {
 	// Image overrides the built-in image for the test's Kind. Empty means "use
 	// the default for this Kind", and a Kind with no default refuses at plan

@@ -131,8 +131,13 @@ type BurnInRunSpec struct {
 	// conditions as one measured alone. A bandwidth or clock verdict taken
 	// under contention is not comparable to one taken sequentially.
 	//
+	// Immutable once set: the plan validates a Pair or Group against it at run
+	// start, so a cap lowered mid-run could strand a collective that can no
+	// longer launch. To change it, suspend or cancel and create a new run.
+	//
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="maxConcurrentNodes is immutable; create a new BurnInRun to change it"
 	MaxConcurrentNodes *int32 `json:"maxConcurrentNodes,omitempty"`
 
 	// Force admits this run even when one of its targets is already held by
@@ -164,7 +169,11 @@ type BurnInRunSpec struct {
 	// finds — a forced overlap must not be able to launder another run's cordon
 	// into permanent prior state.
 	//
+	// Immutable: admission is decided once, and a force added afterwards would
+	// claim a deliberate overlap nobody decided on at the time.
+	//
 	// +kubebuilder:default=false
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="force is immutable; create a new BurnInRun to change it"
 	Force *bool `json:"force,omitempty"`
 
 	// RetryOnErrorLimit is how many extra attempts a test gets after an ERROR.
@@ -193,8 +202,12 @@ type BurnInRunSpec struct {
 	// a node that only passes after three retries is visible as such, not
 	// indistinguishable from one that passed first time.
 	//
+	// Immutable: a retry budget raised mid-run would let a run keep re-rolling
+	// a node until the arithmetic came out differently.
+	//
 	// +kubebuilder:default=0
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="retryOnErrorLimit is immutable; create a new BurnInRun to change it"
 	RetryOnErrorLimit *int32 `json:"retryOnErrorLimit,omitempty"`
 
 	// DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
@@ -275,7 +288,11 @@ type BurnInRunSpec struct {
 	// before the cancel keep their real results; tests that had not run are
 	// left unjudged rather than being marked failed.
 	//
+	// The apiserver enforces the one-way rule: once true, cancel cannot be set
+	// back to false.
+	//
 	// +kubebuilder:default=false
+	// +kubebuilder:validation:XValidation:rule="self || !oldSelf",message="cancel is one-way; a cancelled run cannot be resumed — create a new BurnInRun"
 	Cancel *bool `json:"cancel,omitempty"`
 
 	// CancelPolicy decides the fate of in-flight executions when Cancel is

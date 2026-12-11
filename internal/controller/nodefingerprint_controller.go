@@ -125,13 +125,13 @@ const maxGPUsPerFingerprint = 64
 // POD_NAMESPACE is not injected.
 const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints,verbs=get;list;watch;create;update;patch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // The reaper reads the run a cordon stamp names, and edits the node to give it
 // back, so this controller needs more than the read access fingerprinting alone
 // would call for. See cordonreaper.go.
-// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch
 
 // Reconcile captures one node's identity. The request names a Node; the

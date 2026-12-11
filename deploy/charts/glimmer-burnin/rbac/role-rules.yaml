@@ -6,7 +6,6 @@
   - create
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -31,14 +30,12 @@
   verbs:
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
   - ""
   resources:
   - pods
-  - services
   verbs:
   - create
   - delete
@@ -46,9 +43,16 @@
   - list
   - watch
 - apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - create
+- apiGroups:
   - burnin.glimmer.ai
   resources:
   - burninprofiles
+  - burninschedules
   - burninsinks
   - burnintests
   verbs:
@@ -64,37 +68,19 @@
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
   - burnin.glimmer.ai
   resources:
   - burninruns/finalizers
-  - burninschedules/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - burnin.glimmer.ai
-  resources:
   - burninruns/status
+  - burninschedules/finalizers
   - burninschedules/status
   - burninsinks/status
   - nodefingerprints/status
   verbs:
-  - get
-  - patch
   - update
-- apiGroups:
-  - burnin.glimmer.ai
-  resources:
-  - burninschedules
-  verbs:
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - burnin.glimmer.ai
   resources:
@@ -103,6 +89,4 @@
   - create
   - get
   - list
-  - patch
-  - update
   - watch

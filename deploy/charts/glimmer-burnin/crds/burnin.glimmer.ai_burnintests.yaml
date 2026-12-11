@@ -48,7 +48,12 @@ spec:
           metadata:
             type: object
           spec:
-            description: BurnInTestSpec defines one acceptance test.
+            description: |-
+              BurnInTestSpec defines one acceptance test.
+
+              The soak rules are also refused at plan time (validateSoak); stating them
+              here too means a malformed test is rejected when it is applied, not when a
+              run first cordons a node for it.
             properties:
               checkpointIntervalSeconds:
                 description: |-
@@ -902,6 +907,12 @@ spec:
                     type: array
                     x-kubernetes-list-type: set
                 type: object
+                x-kubernetes-validations:
+                - message: 'spec.runner.capabilities requires spec.runner.runAsUser:
+                    0 — a capability added for a non-root uid does nothing, and a
+                    probe that silently reads nothing looks like broken hardware'
+                  rule: '!has(self.capabilities) || size(self.capabilities) == 0 ||
+                    (has(self.runAsUser) && self.runAsUser == 0)'
               scope:
                 default: Node
                 description: Scope is the topology the test needs.
@@ -1070,6 +1081,16 @@ spec:
             required:
             - kind
             type: object
+            x-kubernetes-validations:
+            - message: 'spec.soak requires spec.durationSeconds: a soak that does
+                not say how long it soaks cannot be divided into segments'
+              rule: '!has(self.soak) || (has(self.durationSeconds) && self.durationSeconds
+                > 0)'
+            - message: 'spec.soak.segmentSeconds must not exceed spec.durationSeconds:
+                a segment longer than the soak burns the fleet longer than it was
+                asked to'
+              rule: '!has(self.soak) || !has(self.durationSeconds) || self.soak.segmentSeconds
+                <= self.durationSeconds'
           status:
             description: |-
               BurnInTestStatus is intentionally minimal — BurnInTest is a reusable

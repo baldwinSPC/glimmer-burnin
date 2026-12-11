@@ -185,26 +185,27 @@ const settledPollInterval = 5 * time.Minute
 // on, so it gets its own retry loop.
 const terminalDeliveryRetryInterval = 5 * time.Minute
 
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/status,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/finalizers,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninprofiles;burnintests;burninsinks;nodefingerprints,verbs=get;list;watch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
-// Pair-scope tests rendezvous through a headless Service, which is the only
-// thing that lets the client name the server. See pair.go.
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;delete
+// Pair- and Group-scope tests rendezvous through a headless Service, which is
+// the only thing that lets the members name each other. See pair.go. Create
+// ONLY: the Service is never read back, and it is garbage-collected through its
+// owner reference to the run rather than deleted by the operator.
+// +kubebuilder:rbac:groups="",resources=services,verbs=create
 // Nodes are updated, not just read: a run holds its targets out of the
 // scheduler for its duration and restores them afterwards. See cordon.go.
-// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update
 // The kube-system namespace UID is the closest thing Kubernetes has to a stable
 // cluster identity, and it rides in every envelope so a stored verdict is
 // portable evidence. Read once at manager start; an RBAC that does not grant it
 // is a legitimate deployment and the envelope simply carries less.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // Reconcile is the entrypoint: level-based, so every pass re-derives where the

@@ -417,6 +417,9 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 			VolumeMounts: []corev1.VolumeMount{{
 				Name: name, MountPath: prepareStagingPath,
 			}},
+			// A copy needs no capability, no escalation and no writable root.
+			// See prepareSecurityContext.
+			SecurityContext: prepareSecurityContext(),
 		})
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      name,
@@ -554,42 +557,6 @@ func podForTest(
 		// and stays true of the rendezvous variables.
 		container.Env = append(container.Env, spec.Runner.Env...)
 		container.ReadinessProbe = spec.Runner.ReadinessProbe
-		if spec.Runner.Privileged || spec.Runner.RunAsUser != nil || len(spec.Runner.Capabilities) > 0 {
-			container.SecurityContext = &corev1.SecurityContext{}
-			if spec.Runner.Privileged {
-				t := true
-				container.SecurityContext.Privileged = &t
-			}
-			// Separate from Privileged, because Linux drops the effective
-			// capability set when a process switches away from root: a privileged
-			// container running as a non-root uid does NOT hold CAP_SYSLOG, which
-			// is what reading /dev/kmsg needs wherever kernel.dmesg_restrict=1.
-			// Granting one and assuming the other is issue #134.
-			if spec.Runner.RunAsUser != nil {
-				uid := *spec.Runner.RunAsUser
-				container.SecurityContext.RunAsUser = &uid
-				// RunAsNonRoot defaults on some clusters via PodSecurity or a
-				// mutating admission policy, and it REFUSES a pod whose uid is 0
-				// — with an error about the image, not about this field. Saying
-				// so explicitly makes the intent legible and the failure legible
-				// if a policy still refuses it.
-				nonRoot := uid != 0
-				container.SecurityContext.RunAsNonRoot = &nonRoot
-			}
-			// #302: the narrower alternative to Privileged for the one grant that
-			// keeps needing exactly one capability rather than the whole
-			// device-cgroup. refuseCapabilitiesWithoutRunAsUserZero (plan.go)
-			// already refused this at plan time if RunAsUser is not 0, so by the
-			// time a pod is built here the combination is known to mean
-			// something rather than silently doing nothing.
-			if len(spec.Runner.Capabilities) > 0 {
-				adds := make([]corev1.Capability, 0, len(spec.Runner.Capabilities))
-				for _, c := range spec.Runner.Capabilities {
-					adds = append(adds, corev1.Capability(c))
-				}
-				container.SecurityContext.Capabilities = &corev1.Capabilities{Add: adds}
-			}
-		}
 		// Host mounts. This runs for EVERY scope and, at Pair scope, for both
 		// roles: podForTest is the one place a runner pod is built, so the server
 		// and the client of a pair get identical host access by construction
@@ -611,6 +578,16 @@ func podForTest(
 		container.VolumeMounts = append(container.VolumeMounts, prepMounts...)
 	}
 
+	// Every grant the test did not name is withheld; see podsecurity.go for
+	// the per-kind table and the reasoning.
+	var readOnlyRoot bool
+	container.SecurityContext, readOnlyRoot = runnerSecurityContext(spec.Kind, spec.Runner)
+	if readOnlyRoot {
+		scratch, scratchMount := scratchVolume(container.VolumeMounts)
+		volumes = append(volumes, scratch...)
+		container.VolumeMounts = append(container.VolumeMounts, scratchMount...)
+	}
+
 	labels := map[string]string{
 		labelRun:     run.Name,
 		labelTest:    testName,
@@ -626,6 +603,7 @@ func podForTest(
 		}
 	}
 
+	noToken := false
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      podNameForRole(run, testIndex, node, attempt, role),
@@ -673,21 +651,18 @@ func podForTest(
 			// that asked for none gets a pod with no initContainers at all —
 			// same reasoning as Volumes below.
 			InitContainers: initContainers,
-			// Nil unless the test declared host mounts or Prepare steps, so a
-			// test that asked for neither gets a pod with no volumes whatsoever.
+			// Nil unless the test declared host mounts or Prepare steps, or its
+			// kind runs with a read-only root (which gets a /tmp emptyDir), so
+			// a test that asked for no host access gets no hostPath volume.
 			Volumes: volumes,
+			// No runner talks to the apiserver: the runner contract is an exit
+			// code and stdout. A token nothing uses is a token anything can
+			// steal.
+			AutomountServiceAccountToken: &noToken,
+			// seccomp RuntimeDefault, plus supplementalGroups (#535) when the
+			// test names any.
+			SecurityContext: podSecurityContext(spec.Runner),
 		},
-	}
-
-	// #535: membership of a host device's own group, the least-privilege way
-	// to open a group-only device node such as AMD's /dev/kfd. Pod-level
-	// because that is where Kubernetes puts it, which also covers Prepare's
-	// initContainers. Nil unless the test asked, so a test that declared none
-	// gets no PodSecurityContext at all.
-	if spec.Runner != nil && len(spec.Runner.SupplementalGroups) > 0 {
-		pod.Spec.SecurityContext = &corev1.PodSecurityContext{
-			SupplementalGroups: append([]int64(nil), spec.Runner.SupplementalGroups...),
-		}
 	}
 
 	if rv != nil {
