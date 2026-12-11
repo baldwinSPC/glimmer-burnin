@@ -44,6 +44,17 @@ func main() {
 
 type obj = map[string]any
 
+// addedAfterFirstRelease are fields the current types always emit but that
+// envelopes from earlier releases do not carry. They are not required by the
+// schema, because the schema must accept every v1 envelope ever delivered;
+// testdata/envelopes holds one per release and the validator test enforces it.
+// A reader treats their absence as "not observed", never as zero.
+var addedAfterFirstRelease = map[string]bool{
+	"Envelope.baseline": true,
+	"Summary.errored":   true,
+	"Summary.skipped":   true,
+}
+
 var timeType = reflect.TypeOf(time.Time{})
 
 // Generate returns the schema document, with a trailing newline.
@@ -130,7 +141,8 @@ func structSchema(t reflect.Type, defs obj) obj {
 			s = typeSchema(f.Type, defs)
 		}
 		props[name] = s
-		if !strings.Contains(opts, "omitempty") && f.Type.Kind() != reflect.Ptr {
+		if !strings.Contains(opts, "omitempty") && f.Type.Kind() != reflect.Ptr &&
+			!addedAfterFirstRelease[t.Name()+"."+name] {
 			required = append(required, name)
 		}
 	}

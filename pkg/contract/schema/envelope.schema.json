@@ -11,6 +11,45 @@
       },
       "type": "object"
     },
+    "Delta": {
+      "properties": {
+        "results": {
+          "items": {
+            "properties": {
+              "metrics": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "nodes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "metrics"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sinceSequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sinceSequence",
+        "results"
+      ],
+      "type": "object"
+    },
     "Producer": {
       "properties": {
         "commit": {
@@ -111,9 +150,7 @@
       },
       "required": [
         "passed",
-        "failed",
-        "errored",
-        "skipped"
+        "failed"
       ],
       "type": "object"
     }
@@ -136,6 +173,9 @@
     },
     "deliveryId": {
       "type": "string"
+    },
+    "delta": {
+      "$ref": "#/$defs/Delta"
     },
     "fingerprint": {
       "additionalProperties": {
@@ -330,6 +370,9 @@
     "run": {
       "$ref": "#/$defs/RunRef"
     },
+    "schemaVersionMajor": {
+      "type": "integer"
+    },
     "sentAt": {
       "format": "date-time",
       "type": "string"
@@ -343,7 +386,6 @@
   },
   "required": [
     "version",
-    "baseline",
     "deliveryId",
     "reason",
     "sentAt",

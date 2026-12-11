@@ -229,10 +229,12 @@ func loadSide(dirs []string) (*compare.Side, error) {
 				return err
 			}
 			var env contract.Envelope
-			dec := json.NewDecoder(strings.NewReader(string(data)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&env); err != nil {
+			// Unknown fields are ignored; a newer schema major is refused.
+			if err := json.Unmarshal(data, &env); err != nil {
 				return fmt.Errorf("%s is not an envelope: %w", p, err)
+			}
+			if err := env.CheckReadable(); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
 			}
 			envs = append(envs, &env)
 			return nil
