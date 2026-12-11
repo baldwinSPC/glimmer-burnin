@@ -334,6 +334,16 @@ func runNodeScope(gpus int) int {
 		logf("raised the RLIMIT_MEMLOCK soft limit to the hard limit (%s)", humanLimit(soft))
 	}
 
+	// A profile may state which transport this run must have used. Validate it
+	// before spending the run: a typo is an authoring error, not a hardware one.
+	expected := ""
+	if v := os.Getenv(expectedTransportEnv); strings.TrimSpace(v) != "" {
+		var terr error
+		if expected, terr = normalizeExpectedTransport(v); terr != nil {
+			return fin(exitError, "%v", terr)
+		}
+	}
+
 	args := nodeScopeArgs(collective, envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
 		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")))
 
@@ -376,6 +386,9 @@ func runNodeScope(gpus int) int {
 	metric("ranks", strconv.Itoa(gpus))
 	if transport, ok := classifyTransport(out); ok {
 		metric("nccl_transport", transport)
+		if expected != "" {
+			metric("nccl_transport_matches", transportMatches(transport, expected))
+		}
 	}
 
 	return reportCollective(s, gpus, fmt.Sprintf("%d devices on this node", gpus), collective)

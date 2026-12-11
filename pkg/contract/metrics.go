@@ -1317,7 +1317,7 @@ var registry = map[string]Metric{
 	"ncclTransport": {
 		Name: "ncclTransport", Unit: UnitNone,
 		Description: "which transport NCCL actually selected for an intra-node (Node-scope) collective: one of " +
-			"nvlink|p2p|shm|net. BEST-EFFORT and self-omitting, not a probe result: it is read from " +
+			"nvlink|p2p|shm|net (p2p is a P2P path NCCL's topology did not type as NVLink). BEST-EFFORT and self-omitting, not a probe result: it is read from " +
 			"NCCL_DEBUG=INFO's own log text rather than from anything this runner measured directly, so an " +
 			"NCCL upgrade that changes its wording makes this label simply absent from a future run rather than " +
 			"wrong — it can never become a hardware verdict, because it is Evidence and nothing in this project " +
@@ -1325,6 +1325,17 @@ var registry = map[string]Metric{
 			"the collective cross NVLink, or silently fall back to something slower within the same box",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	"ncclTransportMatches": {
+		Name: "ncclTransportMatches", Unit: UnitNone,
+		Description: "1 when the transport NCCL actually used (ncclTransport) is the one the profile expected via " +
+			"BURNIN_NCCL_EXPECT_TRANSPORT (nvlink, or fabric meaning NCCL's net transport), 0 when it differs. " +
+			"Emitted only when the profile set an expectation AND the transport could be read from NCCL's log; " +
+			"otherwise ABSENT, and a threshold on an absent metric fails closed, so an unreadable log can never " +
+			"pass an NVLink-versus-fabric gate. Gate with Equal 1",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pdWedgeSuspected": {
 		Name: "pdWedgeSuspected", Unit: UnitNone,

@@ -67,7 +67,35 @@ spec:
     # BURNIN_NCCL_SIZES is nccl's own env override (spec.runner.env), read as
     # a comma-separated byte-count list; unset, the runner sweeps its own
     # default range. 262144 = 256 KiB.
+    #
+    # Two transport variants assert WHICH path the collective took, not just
+    # how fast it was. The runner reads NCCL's own transport report and emits
+    # ncclTransportMatches=1 only when it equals BURNIN_NCCL_EXPECT_TRANSPORT;
+    # the gate is Equal 1, and an unreadable log leaves the metric absent,
+    # which fails the gate rather than passing it. A variant's env and
+    # thresholds REPLACE the parent's, so each restates the sweep size and the
+    # miscompare gate. The fabric cell forces NCCL off P2P and SHM so the
+    # intra-node traffic goes through the NIC; it needs RDMA devices on the node.
     - testRef: nccl-node-inference
+      variants:
+        - name: nvlink
+          axes: {transport: nvlink}
+          env:
+            - {name: BURNIN_NCCL_SIZES, value: "262144"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: nvlink}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+        - name: fabric
+          axes: {transport: fabric}
+          env:
+            - {name: BURNIN_NCCL_SIZES, value: "262144"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: fabric}
+            - {name: NCCL_P2P_DISABLE, value: "1"}
+            - {name: NCCL_SHM_DISABLE, value: "1"}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
     # The fabric half, Pair-scope, at the same small-message shape.
     - testRef: nccl-allreduce-pair
     # MISSING: model-load (time-to-first-token / load-time), partition-smoke
