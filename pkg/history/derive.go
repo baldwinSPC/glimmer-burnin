@@ -153,7 +153,6 @@ func deriveOne(e *contract.Envelope) ([]Point, []NodeRun) {
 	type nodeAcc struct {
 		failed, errored, passed bool
 		metrics                 map[string]bool
-		started, finished       time.Time
 	}
 	nodes := map[string]*nodeAcc{}
 	get := func(n string) *nodeAcc {

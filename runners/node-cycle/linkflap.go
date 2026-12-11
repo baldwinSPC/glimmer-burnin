@@ -48,10 +48,7 @@ type linkFlapConfig struct {
 }
 
 func linkFlapConfigFromEnv() linkFlapConfig {
-	var ips []string
-	for _, f := range strings.FieldsFunc(os.Getenv("BURNIN_CYCLE_PROTECTED_IPS"), func(r rune) bool { return r == ',' || r == ' ' }) {
-		ips = append(ips, f)
-	}
+	ips := strings.FieldsFunc(os.Getenv("BURNIN_CYCLE_PROTECTED_IPS"), func(r rune) bool { return r == ',' || r == ' ' })
 	return linkFlapConfig{
 		iface:        strings.TrimSpace(os.Getenv("BURNIN_CYCLE_INTERFACE")),
 		count:        envInt("BURNIN_CYCLE_COUNT", 1),
