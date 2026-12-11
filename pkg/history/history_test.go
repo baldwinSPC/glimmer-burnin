@@ -306,3 +306,28 @@ func TestDashboardOfEmptyFleetRenders(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestModelPrefersProbedAcceleratorModels(t *testing.T) {
+	probe := func(models string) *contract.Envelope {
+		e := verdict("p", "Passed", "2026-01-15T10:00:00Z", map[string]string{"a1": "Passed"}, "tflops", map[string]string{"a1": "1"})
+		e.Results = append(e.Results, contract.TestResult{Name: "fp", Kind: "Probe", Scope: "Node", Phase: "Passed",
+			Nodes: []string{"a1"}, Metrics: map[string]string{"acceleratorModels": models}})
+		return e
+	}
+	cases := map[string]string{
+		"H100-SXM5,H100-SXM5": "H100-SXM5",
+		"MI300X,H100,MI300X":  "H100+MI300X",
+		"unknown,H100":        "H100",
+		"unknown,unknown":     "h100", // nothing probed: fall back to model= in the fingerprint
+	}
+	for in, want := range cases {
+		p, r := Derive([]*contract.Envelope{probe(in)})
+		if r[0].Model != want || p[0].Model != want {
+			t.Errorf("%q: run model %q point model %q, want %q", in, r[0].Model, p[0].Model, want)
+		}
+	}
+	// No probe at all: the fingerprint token.
+	if _, r := Derive([]*contract.Envelope{verdict("q", "Passed", "2026-01-15T10:00:00Z", map[string]string{"a1": "Passed"}, "tflops", nil)}); r[0].Model != "h100" {
+		t.Errorf("fallback model = %q", r[0].Model)
+	}
+}

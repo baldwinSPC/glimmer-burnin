@@ -92,7 +92,8 @@ func Derive(envs []*contract.Envelope) ([]Point, []NodeRun) {
 	return points, runs
 }
 
-// ModelOf reads a node's model from its fingerprint entry: the `model=` token,
+// ModelOf is the fallback when no fingerprint-probe result names the model. It
+// reads a node's fingerprint entry: the `model=` token,
 // else the `accelerator=` token. Fingerprint values are free-form text, so this
 // is a convention, not a schema; absent both, the model is "" and reported as
 // unknown rather than guessed from the node's name.
@@ -110,7 +111,45 @@ func ModelOf(fp map[string]string, node string) string {
 	return accel
 }
 
+// probedModels reads each node's model from the fingerprint-probe runner's
+// acceleratorModels metric: a comma-separated list, one entry per device in slot
+// order, "unknown" for a device the hardware catalog does not hold. Distinct
+// known entries are joined with "+"; a node whose every entry is unknown has no
+// probed model, and the caller falls back to the fingerprint tokens.
+func probedModels(e *contract.Envelope) map[string]string {
+	out := map[string]string{}
+	for _, r := range e.Results {
+		raw, ok := r.Metrics["acceleratorModels"]
+		if !ok {
+			continue
+		}
+		var models []string
+		seen := map[string]bool{}
+		for _, m := range strings.Split(raw, ",") {
+			if m = strings.TrimSpace(m); m != "" && m != "unknown" && !seen[m] {
+				seen[m] = true
+				models = append(models, m)
+			}
+		}
+		if len(models) == 0 {
+			continue
+		}
+		sort.Strings(models)
+		for _, n := range r.Nodes {
+			out[n] = strings.Join(models, "+")
+		}
+	}
+	return out
+}
+
 func deriveOne(e *contract.Envelope) ([]Point, []NodeRun) {
+	probed := probedModels(e)
+	modelOf := func(n string) string {
+		if m := probed[n]; m != "" {
+			return m
+		}
+		return ModelOf(e.Fingerprint, n)
+	}
 	type nodeAcc struct {
 		failed, errored, passed bool
 		metrics                 map[string]bool
@@ -162,7 +201,7 @@ func deriveOne(e *contract.Envelope) ([]Point, []NodeRun) {
 			case "Passed":
 				a.passed = true
 			}
-			model := ModelOf(e.Fingerprint, n)
+			model := modelOf(n)
 			for name, raw := range r.Metrics {
 				v, err := strconv.ParseFloat(raw, 64)
 				if err != nil {
@@ -200,7 +239,7 @@ func deriveOne(e *contract.Envelope) ([]Point, []NodeRun) {
 			out = OutcomePassed
 		}
 		nr := NodeRun{
-			Time: when.UTC(), Node: n, Model: ModelOf(e.Fingerprint, n), Run: e.Run.Name, RunUID: e.Run.UID,
+			Time: when.UTC(), Node: n, Model: modelOf(n), Run: e.Run.Name, RunUID: e.Run.UID,
 			Phase: e.Phase, Outcome: out, Baseline: e.Baseline, Seconds: secs,
 		}
 		for m := range a.metrics {

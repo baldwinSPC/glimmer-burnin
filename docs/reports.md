@@ -549,9 +549,15 @@ burnin history dashboard --store ./fleet-history --out fleet.html
 The store is a directory of JSON Lines files, one per month, plus an index: no
 server, and it can be copied or archived as it is. Only finished runs' verdicts
 are read. Pass rate is passed / (passed + failed) per model; errored, cancelled
-and baseline runs never enter it. A node's model is the `model=` (else
-`accelerator=`) token of its fingerprint entry. The dashboard is one static HTML
+and baseline runs never enter it. `burnin history <node>` is `query --node <node>`. A node's model is the
+fingerprint-probe's `acceleratorModels` metric when the run has one, else the
+`model=` (else `accelerator=`) token of its fingerprint entry. Ingest given a
+results directory reads its `envelopes/` subdirectory. The dashboard is one static HTML
 page with inline SVG.
+
+A BurnInSink of type `S3` writes each delivery to an S3-compatible bucket (see
+[sinks](./sinks.md#s3-sink)); sync the bucket to disk and ingest it. Pushing
+metrics to a remote backend is covered by the OTLP format in #816.
 
 `deploy/grafana/burnin-fleet.json` is a reference Grafana dashboard over the
 operator's own `/metrics`. Those series last only as long as the exporter holds

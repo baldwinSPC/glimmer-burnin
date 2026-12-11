@@ -22,6 +22,7 @@ USAGE
   burnin history ingest    --store DIR PATH...
   burnin history query     --store DIR [filters] [--outcomes] [--json]
   burnin history dashboard --store DIR --out FILE [--since T] [--until T]
+  burnin history <node>    --store DIR [query flags]      same as query --node <node>
 
   The store is a directory of append-only JSON Lines files, one per month, plus
   an index. There is no server: ingest appends, query and dashboard read.
@@ -29,8 +30,8 @@ USAGE
 
 INGEST
   PATH is an envelope file (one envelope, an array, or JSON Lines) or a
-  directory searched for *.json and *.jsonl (for a results directory, give
-  DIR/envelopes: run.json beside it is not an envelope). A file that is JSON but not an
+  directory searched for *.json and *.jsonl (a results directory is read from its
+  envelopes/ subdirectory, since run.json beside it is not an envelope). A file that is JSON but not an
   envelope fails the whole ingest and stores nothing. Re-ingesting is safe:
   deliveries are deduplicated by deliveryId.
 
@@ -42,8 +43,9 @@ QUERY
   --json                               JSON Lines output
 
   A Pair or Group test reports one set of metrics for several nodes; the
-  reading is listed under each node it covered. A node's model is the model=
-  (else accelerator=) token of its fingerprint entry, or "unknown".
+  reading is listed under each node it covered. A node's model is the
+  fingerprint-probe's acceleratorModels metric when the run has one, else the
+  model= (else accelerator=) token of its fingerprint entry, else "unknown".
 
 DASHBOARD
   Writes one self-contained HTML page: pass rate by model, median time to
@@ -59,6 +61,11 @@ func runHistory(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	default:
+		// `burnin history <node>` is `query --node <node>`.
+		if !strings.HasPrefix(args[0], "-") {
+			return runHistoryQuery(append([]string{"--node", args[0]}, args[1:]...))
+		}
 	case "ingest":
 		return runHistoryIngest(args[1:])
 	case "query":
@@ -67,7 +74,7 @@ func runHistory(args []string) error {
 		return runHistoryDashboard(args[1:])
 	}
 	fmt.Fprint(os.Stderr, historyUsage)
-	return exitWith(exitError, fmt.Errorf("history: unknown subcommand %q", args[0]))
+	return exitWith(exitError, fmt.Errorf("history: unknown option %q", args[0]))
 }
 
 func historyFlags(name string) (*flag.FlagSet, *string) {
@@ -128,6 +135,9 @@ func loadForIngest(path string) ([]*contract.Envelope, error) {
 	}
 	if !info.IsDir() {
 		return out, read(path)
+	}
+	if sub := filepath.Join(path, "envelopes"); isDir(sub) {
+		path = sub
 	}
 	err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -284,4 +294,9 @@ func runHistoryDashboard(args []string) error {
 		return exitWith(exitError, err)
 	}
 	return w.Close()
+}
+
+func isDir(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
 }

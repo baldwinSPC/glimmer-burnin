@@ -90,7 +90,34 @@ func TestHistoryRefusesWhatIsNotAnEnvelope(t *testing.T) {
 	if err := runHistory([]string{"query", "--store", store}); err == nil {
 		t.Error("querying a store that does not exist must be an error, not empty history")
 	}
-	if err := runHistory([]string{"bogus"}); err == nil {
-		t.Error("unknown subcommand must fail")
+	// A bare word is a node name, so it is a query, and a missing store fails.
+	if err := runHistory([]string{"bogus", "--store", store}); err == nil {
+		t.Error("history <node> on a missing store must fail")
+	}
+	if err := runHistory([]string{"--bogus"}); err == nil {
+		t.Error("unknown option must fail")
+	}
+}
+
+func TestHistoryIngestFindsEnvelopesSubdirAndNodeAlias(t *testing.T) {
+	root := t.TempDir()
+	src := historyFixture(t)
+	// A results directory: run.json beside envelopes/.
+	if err := os.WriteFile(filepath.Join(root, "run.json"), []byte(`{"node":"n1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(src, "b"), filepath.Join(root, "envelopes")); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(t.TempDir(), "store")
+	if err := runHistory([]string{"ingest", "--store", store, root}); err != nil {
+		t.Fatalf("a results directory should ingest from envelopes/: %v", err)
+	}
+	if err := runHistory([]string{"n1", "--store", store}); err != nil {
+		t.Fatal(err)
+	}
+	_, runs, err := loadHistory(store, time.Time{}, time.Time{})
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs=%d err=%v", len(runs), err)
 	}
 }
