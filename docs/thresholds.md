@@ -353,10 +353,12 @@ Two things worth remembering while reading one:
 
 `pkg/contract.Metric.Aggregation` declares how a metric combines when the same
 test runs more than once and one verdict must be rendered across all of it —
-`Sum`, `Min`, `Max` or `Last`. It is required on every registered metric.
-**Nothing consumes it yet**, so it does not affect any verdict today; it exists
-so that the answer lives beside the name rather than in a per-metric switch
-inside the reconciler.
+`Sum`, `Min`, `Max` or `Last`. It is required on every registered metric. It is
+consumed by the segmented-soak path in `internal/controller/soak.go`
+(`combineMetric` folds each window's metrics through `contract.AggregationFor`,
+and threshold evaluation over a segmented run picks its rule the same way), so it
+**does** decide a verdict for a soak; the answer lives beside the metric's name
+rather than in a per-metric switch inside the reconciler.
 
 It is worth knowing about while authoring, because the rule that is wrong in a
 way nothing else catches is lifetime versus windowed, and host-health has both.

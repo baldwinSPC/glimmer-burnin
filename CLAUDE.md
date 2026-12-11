@@ -338,7 +338,7 @@ disagree about the same hardware. One brain, two dispatchers.
 - **Every new `TestKind`** ships with a result parser (an alias table entry in
   `pkg/runner/parse.go` where the runner's keys are not merely a different
   spelling of the canonical names) and a unit test for that parser. It gets a
-  `defaultRunnerImages` entry in `internal/controller/pods.go` once a runner
+  `defaults` entry in `pkg/runnerimages/images.go` once a runner
   image exists for it; a kind with no runner source in this repo deliberately
   has none, so it fails fast at plan time asking for an explicit
   `spec.runner.image` instead of pull-failing per node.

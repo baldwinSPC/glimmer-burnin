@@ -4,15 +4,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// SHARED FILE. This header is byte-identical in runners/thermal-soak/ and
-// runners/gpu-burn/, and TestSharedSoakSourcesAreIdentical (in
-// runners/thermal-soak/soak_contract_test.go) fails if the two copies drift. It
+// SHARED FILE. This header is byte-identical in runners/thermal-soak/,
+// runners/gpu-burn/ and runners/power-swing/, and TestSharedSoakSourcesAreIdentical
+// (in runners/thermal-soak/soak_contract_test.go) fails if the copies drift. It
 // is duplicated rather than referenced because the publish workflow builds each
 // runner with its own directory as the Docker build context, and COPY cannot
-// reach outside a build context. Edit one, copy it to the other.
+// reach outside a build context. Edit one, copy it to the others.
 //
-// TWO KINDS, TWO ASSERTION SETS, ONE IMPLEMENTATION
-// -------------------------------------------------
+// THREE KINDS, THREE ASSERTION SETS, ONE IMPLEMENTATION
+// -----------------------------------------------------
+// power-swing drives the same engine with a duty cycle (see DutyCycle below);
 // thermal-soak and gpu-burn ask different questions of the same event: hold a
 // heavy, correctness-checked load on the part for a long time.
 //
@@ -20,7 +21,7 @@
 //                  trip a protective throttle, for the whole window?
 //   gpu-burn       does it still get the RIGHT ANSWER while it is that hot?
 //
-// Those are two verdicts over one experiment, not two experiments. Running them
+// Those are separate verdicts over one experiment, not separate experiments. Running them
 // from one engine is what makes them comparable: the same GEMM, the same tile
 // shape, the same sampler, so gpu-burn's sustainedThroughputTflops and
 // thermal-soak's are the same quantity and a fleet can chart them as one series.

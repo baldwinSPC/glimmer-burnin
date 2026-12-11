@@ -282,6 +282,6 @@ Max series) for long enough to capture real `xpu-smi diag -j` output at all
 three levels, confirm the runtime linking assumption in point 1, and run the
 image end to end at least once. Nothing else on this list is worth doing
 without that — in particular, do not extend the metric mapping in point 3 or
-add a `defaultRunnerImages` entry from documentation alone; both of those
+add a `pkg/runnerimages` `defaults` entry from documentation alone; both of those
 failure modes are exactly what this project's own incident history
 (`compute-smoke v0.1.0`, the clockprobe metric audit) warns against.
