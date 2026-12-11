@@ -180,3 +180,43 @@ func TestCheckOffloadFailsClosed(t *testing.T) {
 		t.Error("no targets given must be a usage error")
 	}
 }
+
+// nccl-rocm refuses a part its image has no code for BEFORE any communicator is
+// initialised, as the other -rocm runners do (#564). The refusal logic is
+// gfx_offload.h's, tested in memory-bw-rocm; this holds that nccl-rocm calls it,
+// in time, with the list the image was built from.
+func TestNcclRocmRefusesUnbuiltArchBeforeBootstrap(t *testing.T) {
+	src, err := os.ReadFile("nccl-rocm/rccl_pair.cc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// main() only: the helpers above it are called from main and define, not
+	// perform, the RCCL calls.
+	full := string(src)
+	m := strings.Index(full, "int main()")
+	if m < 0 {
+		t.Fatal("no main() in rccl_pair.cc")
+	}
+	s := full[m:]
+	refuse := strings.Index(s, "gfxoffload::refusal(gfxoffload::kBuiltTargets")
+	if refuse < 0 {
+		t.Fatal("rccl_pair.cc never calls gfxoffload::refusal against kBuiltTargets")
+	}
+	for _, later := range []string{"ncclGetUniqueId", "ncclCommInitAll", "ncclCommInitRank"} {
+		if i := strings.Index(s, later); i >= 0 && i < refuse {
+			t.Errorf("the arch refusal comes after %s; it must precede every RCCL call", later)
+		}
+	}
+	if !strings.Contains(s[refuse:refuse+400], "errored(") {
+		t.Error("a refused arch must be reported as an Error (hardware unjudged), not a Fail or Skip")
+	}
+	df, err := os.ReadFile("nccl-rocm/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"gfx_offload.h", `-DBURNIN_BUILT_TARGETS="\"${targets}\""`} {
+		if !strings.Contains(string(df), want) {
+			t.Errorf("nccl-rocm/Dockerfile lacks %s", want)
+		}
+	}
+}

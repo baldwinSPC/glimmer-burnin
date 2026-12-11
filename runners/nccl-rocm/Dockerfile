@@ -82,13 +82,14 @@ RUN set -eu; \
       fi; \
     done
 
-COPY rccl_pair.cc collective_bw.h /src/
+COPY rccl_pair.cc collective_bw.h gfx_offload.h /src/
 RUN set -eu; \
     mkdir -p /out; cd /src; \
     targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
     /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
       -o /out/rccl_pair rccl_pair.cc -lrccl; \
     sh check_offload.sh /out/rccl_pair ${targets}
 
