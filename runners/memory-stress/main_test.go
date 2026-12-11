@@ -237,9 +237,13 @@ func TestProductionRootDoesNotDependOnTheWorkingDirectory(t *testing.T) {
 	// machine is running the test.
 	var out, errOut bytes.Buffer
 	code, reason := execute(&out, &errOut, env(map[string]string{
-		"BURNIN_DURATION_SECONDS":  "60",
-		"BURNIN_MEMORY_MB":         "1",
-		"BURNIN_STRESSAPPTEST_BIN": fakeSat(t, cleanRun, 0),
+		"BURNIN_DURATION_SECONDS": "60",
+		"BURNIN_MEMORY_MB":        "1",
+		// 1 MiB is a sliver of whatever machine runs this test, which the
+		// coverage floor would rightly refuse; this test is about where the
+		// inputs are read from, not about coverage.
+		"BURNIN_MEMORY_MIN_COVERAGE_PCT": "0",
+		"BURNIN_STRESSAPPTEST_BIN":       fakeSat(t, cleanRun, 0),
 	}), productionRoot)
 
 	// On Linux the real /proc/meminfo is there and the run passes. On a host
