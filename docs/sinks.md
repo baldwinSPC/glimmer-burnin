@@ -722,6 +722,8 @@ sets.
 - [docs/concepts.md](concepts.md) — the CRDs, the scopes, how a run proceeds
 - [docs/thresholds.md](thresholds.md) — authoring gates, applicability, the linter
 - [docs/reports.md](reports.md) — turning stored envelopes into a report
+- [docs/integrations.md](integrations.md) — `burnin integrate`: writing a verdict into NetBox, Nautobot,
+  MAAS, Ironic, Kubernetes or Metal3
 - [docs/runner-contract.md](runner-contract.md) — where the metrics, the
   `n/a` sentinel and the artifact fences come from
 - [docs/dev/invariants.md](dev/invariants.md) — the rules this page describes the
