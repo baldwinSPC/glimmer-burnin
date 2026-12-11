@@ -61,16 +61,6 @@ var cliDoesNotDeliver = map[string][]string{
 		"Progress",
 	},
 	"TestResult": {
-		// Segmented soaks are pod-lifecycle machinery, and they stay here
-		// DELIBERATELY rather than for want of effort. segmentSeconds exists to
-		// mitigate Kubernetes evictions — an evicted pod costs one segment
-		// instead of the week — and a local run has no evictions to mitigate:
-		// pkg/localrun runs a segmented soak as ONE execution on purpose (see
-		// TestASegmentedSoakRunsAsOneLocalExecution). Slicing it here would add
-		// a second aggregation implementation for no gain, and the Aggregation
-		// rules are exactly what keep the two dispatchers agreeing on a soak's
-		// verdict. docs/bare-metal.md says the same thing to a user.
-		"Segments",
 		// The artifact channel rides in a run-owned ConfigMap.
 		"Artifacts",
 	},
@@ -258,6 +248,7 @@ func maximalReport() localrun.Report {
 			}},
 			NotEvaluated: []api.NotEvaluated{{Metric: "eccErrors", Reason: "unmeasurable"}},
 			Unmeasurable: []string{"eccErrors"},
+			Segments:     &localrun.Segments{Required: 4, Completed: 2, SegmentSeconds: 900},
 		}},
 	}
 }
@@ -281,9 +272,10 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// 7 at the start; 6 once variant expansion moved to pkg/plan and both
 	// dispatchers began calling it; 5 once the CLI streamed its runners' stdout
 	// and could publish checkpoints; 6 again for Progress, the operator's pinned
-	// plan, which a local run has none of (#573). Lower this in the same commit
-	// as each entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 6 {
+	// plan, which a local run has none of (#573); 5 once a journalled run
+	// segmented its soaks so a reboot costs one segment (#759). Lower this in
+	// the same commit as each entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 5 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

@@ -3,7 +3,6 @@ package localrun
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -221,9 +220,16 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 		defer cancel()
 	}
 
-	name := containerName()
+	name := spec.Name
+	if name == "" {
+		name = containerName()
+	}
 	args := r.args(spec, name)
 	cmd := exec.CommandContext(ctx, r.Binary, args...)
+	// The runtime's client runs in its own process group, so a hangup or ^C
+	// delivered to the terminal's group reaches this process, which decides,
+	// and not the client, which would relay it into the container (#759).
+	cmd.SysProcAttr = ownProcessGroup()
 
 	stdout := &liveBuffer{notify: onOutput}
 	var stderr bytes.Buffer
@@ -323,7 +329,14 @@ func (b *liveBuffer) String() string {
 // containerName is a name for one container, unique to it, so a stop can name
 // exactly the container this runtime started and nothing else.
 func containerName() string {
-	return "burnin-" + strings.ToLower(rand.Text())
+	return NewContainerName()
+}
+
+// StopContainer stops a container an earlier session of this run started and
+// may have left running — a CLI that was SIGKILLed never stopped its own. It
+// says what it established, and whether that stop was confirmed.
+func (r *CLIRuntime) StopContainer(name string) (report string, confirmed bool) {
+	return r.stop(name)
 }
 
 // stop ends a container started here whose run's context ended, and says what

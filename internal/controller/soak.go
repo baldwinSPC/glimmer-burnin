@@ -3,7 +3,6 @@ package controller
 import (
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -116,69 +115,10 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 // status and handed to the evaluator, and sharing it with whatever the caller
 // passed in would let a later parse rewrite a verdict's inputs.
 func foldMetrics(agg, next map[string]string) map[string]string {
-	if len(next) == 0 {
-		return agg
-	}
-	out := make(map[string]string, len(agg)+len(next))
-	for name, raw := range agg {
-		out[name] = raw
-	}
-	for name, raw := range next {
-		prior, seen := out[name]
-		if !seen {
-			out[name] = raw
-			continue
-		}
-		out[name] = combineMetric(contract.AggregationFor(name), prior, raw)
-	}
-	return out
-}
-
-// combineMetric applies one aggregation rule to two readings of one metric.
-//
-// Min and Max return one of the two ORIGINAL STRINGS rather than a reformatted
-// number, so a runner's own spelling of its measurement survives the fold and a
-// stored verdict still shows the value the runner printed.
-//
-// A value that is not a FINITE number poisons the metric for Sum, Min and Max,
-// and the poison is deliberately sticky: a segment that produced something
-// nothing can add or order has broken the evidence for that metric, and letting
-// a later clean segment launder it away would turn a broken measurement into an
-// acceptance. verdict.Evaluate fails such a value closed under every comparison,
-// which is where the poison is meant to land. Last is exempt because Last means
-// last — it is the rule for a nameplate or a lifetime total the runner reports
-// absolutely, and there the newest reading is the answer.
-func combineMetric(rule contract.Aggregation, prior, next string) string {
-	switch rule {
-	case contract.AggSum, contract.AggMin, contract.AggMax:
-	default:
-		return next
-	}
-
-	a, aOK := finiteValue(prior)
-	if !aOK {
-		return prior
-	}
-	b, bOK := finiteValue(next)
-	if !bOK {
-		return next
-	}
-
-	switch rule {
-	case contract.AggSum:
-		return strconv.FormatFloat(a+b, 'f', -1, 64)
-	case contract.AggMin:
-		if b < a {
-			return next
-		}
-		return prior
-	case contract.AggMax:
-		if b > a {
-			return next
-		}
-		return prior
-	}
-	return next
+	// The fold itself is pkg/contract's, shared with `burnin run`, which folds
+	// a journalled soak per container. Two implementations would be two
+	// answers about the same soak.
+	return contract.FoldMetrics(agg, next)
 }
 
 func finiteValue(raw string) (float64, bool) {
@@ -198,25 +138,7 @@ func finiteValue(raw string) (float64, bool) {
 // which would be this operator inventing a contradiction out of two honest
 // readings of two different windows.
 func foldUnmeasurable(prior []string, declared map[string]bool, agg map[string]string) []string {
-	set := make(map[string]bool, len(prior)+len(declared))
-	for _, name := range prior {
-		set[name] = true
-	}
-	for name := range declared {
-		set[name] = true
-	}
-	out := make([]string, 0, len(set))
-	for name := range set {
-		if _, measured := agg[name]; measured {
-			continue
-		}
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return contract.FoldUnmeasurable(prior, declared, agg)
 }
 
 // unmeasurableSet is the evaluator's shape of the accumulated declaration.

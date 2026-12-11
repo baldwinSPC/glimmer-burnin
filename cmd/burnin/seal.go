@@ -124,10 +124,27 @@ func hashFile(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// unsealedSuffix ends the problem verifyDir reports for a file SHA256SUMS does
+// not list; a resume recognises a late-sealed record by it.
+const unsealedSuffix = " was not written by the run: it is not in SHA256SUMS"
+
 // verifyDir checks a sealed directory and returns every problem it finds,
 // not just the first: someone deciding whether to trust evidence needs the
-// whole list.
+// whole list. A journalled run's sessions are checked too, each against its
+// own seal and each chained to the one before (verifySessions).
 func verifyDir(dir string) ([]string, error) {
+	problems, err := verifyOne(dir)
+	if err != nil {
+		return nil, err
+	}
+	more, err := verifySessions(dir)
+	if err != nil {
+		return nil, err
+	}
+	return append(problems, more...), nil
+}
+
+func verifyOne(dir string) ([]string, error) {
 	b, err := os.ReadFile(filepath.Join(dir, sumsFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return []string{"not sealed: no SHA256SUMS. A run interrupted before it finished filing leaves none"}, nil
@@ -171,7 +188,63 @@ func verifyDir(dir string) ([]string, error) {
 	}
 	for _, rel := range present {
 		if !listed[rel] {
-			problems = append(problems, fmt.Sprintf("%s was not written by the run: it is not in SHA256SUMS", rel))
+			problems = append(problems, rel+unsealedSuffix)
+		}
+	}
+	return problems, nil
+}
+
+// verifySessions checks a journalled run's sessions/NN directories: each is
+// sealed and unchanged, and each one after the first carries a CHAIN naming
+// the hash its predecessor's SHA256SUMS had when it was continued. So evidence
+// from before a reboot is checked against the seal it was given before the
+// reboot, and a session cannot be swapped, dropped or rewritten without
+// breaking the link after it.
+//
+// A sanitised copy is exempt: its files were rewritten on purpose, and its own
+// top-level seal is the one that speaks for it.
+func verifySessions(dir string) ([]string, error) {
+	root := filepath.Join(dir, sessionsName)
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) || isSanitized(dir) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	for i, e := range entries {
+		want := sessionDirName(i + 1)
+		if e.Name() != want || !e.IsDir() {
+			problems = append(problems, fmt.Sprintf("sessions/%s is out of sequence: expected sessions/%s", e.Name(), want))
+			continue
+		}
+		sdir := filepath.Join(root, want)
+		ps, err := verifyOne(sdir)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range ps {
+			problems = append(problems, "sessions/"+want+": "+p)
+		}
+		if i == 0 {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(sdir, chainName))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("sessions/%s has no CHAIN to the session before it", want))
+			continue
+		}
+		sum, rel, ok := strings.Cut(strings.TrimSpace(string(b)), "  ")
+		prev := sessionsName + "/" + sessionDirName(i) + "/" + sumsFile
+		if !ok || rel != prev {
+			problems = append(problems, fmt.Sprintf("sessions/%s/CHAIN does not name %s", want, prev))
+			continue
+		}
+		got, err := hashFile(filepath.Join(dir, filepath.FromSlash(prev)))
+		if err != nil || got != sum {
+			problems = append(problems, fmt.Sprintf("%s is not the seal sessions/%s was continued from: "+
+				"the earlier session's evidence was resealed or replaced after it ended", prev, want))
 		}
 	}
 	return problems, nil

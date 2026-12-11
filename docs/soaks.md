@@ -190,6 +190,10 @@ its duration by less than one segment. A short remainder segment would be below
 the floor and — worse — a counter summed over a ten-second window is not
 comparable to the same counter summed over a fifteen-minute one.
 
+On a bare host, `burnin run --results-dir` segments a soak the same way, with
+the same fold, and `burnin resume` continues one after a reboot or a dropped
+session; see [bare-metal.md](bare-metal.md#soaks-that-survive-a-dropped-session-and-a-reboot).
+
 ---
 
 ## Reading a soak that ended badly

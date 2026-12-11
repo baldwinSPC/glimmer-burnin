@@ -23,6 +23,10 @@ import (
 // podman and nerdctl adapters differ only where the runtimes genuinely differ,
 // and it makes the translation testable without running anything.
 type RunSpec struct {
+	// Name is the container's name, chosen by the caller so it can be recorded
+	// before the container starts (a journal does). Empty means the runtime
+	// picks one.
+	Name  string
 	Image string
 	// Command and Args override the image's entrypoint, when the test says so.
 	Command []string
@@ -450,9 +454,10 @@ const defaultDurationSeconds = 600
 //
 // The operator divides a soak into segments so that an eviction, a drain or a
 // kubelet restart costs one window instead of the week — and every one of those
-// is a thing a cluster does. There is no cluster here: this path runs one
-// container per test, on a box somebody is sitting in front of, so segmenting it
-// would buy nothing and cost a pod-shaped restart the runtime never needed.
+// is a thing a cluster does. There is no cluster here, and without a journal
+// nothing could keep what a window established, so segmenting would buy nothing.
+// A journalled run (Options.Journal) does segment — a reboot or a dropped
+// session is this path's eviction — and runTest overrides this per segment.
 //
 // The two dispatchers still reach the same verdict from the same evidence, which
 // is the promise pkg/localrun exists under, and the aggregation rules are exactly

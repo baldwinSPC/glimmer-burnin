@@ -45,6 +45,7 @@ USAGE
 COMMANDS
   plan       resolve a suite and print what would run
   run        execute a profile on this machine
+  resume     continue a run after a reboot, a crash or a stop
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
   baseline   promote replicate runs into a baseline
@@ -70,6 +71,8 @@ func main() {
 		// A dry run under its own name, because "show me what this would do" is
 		// a question people ask before they trust a tool with their hardware.
 		err = runRun(append([]string{"--dry-run"}, os.Args[2:]...))
+	case "resume":
+		err = runResume(os.Args[2:])
 	case "merge":
 		err = runMerge(os.Args[2:])
 	case "report":

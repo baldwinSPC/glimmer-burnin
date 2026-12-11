@@ -44,6 +44,7 @@ import (
 	"time"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
@@ -297,6 +298,10 @@ type TestResult struct {
 	RepeatsCompleted int32
 	ErrorRetries     int32
 	Attempts         []Attempt
+
+	// Segments is set for a soak this dispatcher segmented, which it does only
+	// when journalling (see Options.Journal); nil otherwise.
+	Segments *Segments `json:",omitempty"`
 }
 
 // scopeOf mirrors the CRD's defaulting: an unset scope means Node.
@@ -333,7 +338,20 @@ func Run(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks) (Report, err
 }
 
 func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Clock) (Report, error) {
+	return runPlan(ctx, p, rt, h, now, Options{})
+}
+
+func runPlan(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Clock, o Options) (Report, error) {
 	rep := Report{Node: p.Node, StartedAt: now()}
+	settled := map[string]TestResult{}
+	if r := o.Resume; r != nil {
+		if !r.StartedAt.IsZero() {
+			rep.StartedAt = r.StartedAt
+		}
+		for _, s := range r.Settled {
+			settled[s.Name] = s
+		}
+	}
 
 	for _, t := range p.Tests {
 		if err := ctx.Err(); err != nil {
@@ -343,9 +361,29 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 		}
 
 		h.testStart(t.Name)
-		res, err := runTest(ctx, p, t, rt, h, now, rep.StartedAt)
-		if err != nil {
-			return rep, err
+		res, done := settled[t.Name]
+		if !done {
+			var seed *TestResult
+			var lost *InFlight
+			if r := o.Resume; r != nil {
+				if r.InProgress != nil && r.InProgress.Name == t.Name {
+					c := copyResult(*r.InProgress)
+					seed = &c
+				}
+				if r.InFlight != nil && r.InFlight.Test == t.Name {
+					lost = r.InFlight
+				}
+			}
+			var err error
+			res, err = runTest(ctx, p, t, rt, h, now, rep.StartedAt, o, seed, lost)
+			if err != nil {
+				return rep, err
+			}
+			if o.Journal != nil {
+				if err := o.Journal.TestSettled(copyResult(res)); err != nil {
+					return rep, fmt.Errorf("journal: %w", err)
+				}
+			}
 		}
 		rep.Results = append(rep.Results, res)
 		h.testComplete(res)
@@ -369,96 +407,237 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 //
 // This is the loop that mirrors completeAttempt. Every branch below names the
 // controller behaviour it reproduces.
-func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h Hooks, now Clock, runStarted time.Time) (TestResult, error) {
-	res := TestResult{
-		Name: t.Name,
-		Kind: string(t.Spec.Kind),
-		// Defaulted here because no apiserver ever saw this spec: the CRD
-		// defaults an unset scope to Node, and a dispatcher that reads the
-		// YAML verbatim must apply the same default or the two disagree about
-		// the same document.
-		Scope: scopeOf(t.Spec),
-		// COPIED, not shared: the result outlives the plan and a consumer must
-		// not be able to reach back into it. Echoed and never interpreted —
-		// pkg/contract tells a consumer to group a sweep's cells BY these, and
-		// a result that carried the name but not the labels would make a
-		// four-cell precision sweep four results nothing can group.
-		VariantAxes:     plan.CopyAxes(t.Axes),
-		Nodes:           NodesFor(p, t),
-		StartedAt:       now(),
-		RepeatsRequired: repeatCount(t.Spec),
-	}
-
-	for attempt := int32(1); ; attempt++ {
-		if err := ctx.Err(); err != nil {
-			res.Phase = api.RunError
-			res.Message = "run cancelled before this test reached a verdict"
-			res.FinishedAt = now()
-			return res, err
+//
+// seed is the test's result as an earlier session recorded it, and lost the
+// attempt that session had running when it ended; both nil for a fresh test.
+func runTest(
+	ctx context.Context,
+	p Plan,
+	t PlannedTest,
+	rt ContainerRuntime,
+	h Hooks,
+	now Clock,
+	runStarted time.Time,
+	o Options,
+	seed *TestResult,
+	lost *InFlight,
+) (TestResult, error) {
+	segmented := segmentedHere(o, t)
+	var res TestResult
+	if seed != nil {
+		res = *seed
+	} else {
+		res = TestResult{
+			Name: t.Name,
+			Kind: string(t.Spec.Kind),
+			// Defaulted here because no apiserver ever saw this spec: the CRD
+			// defaults an unset scope to Node, and a dispatcher that reads the
+			// YAML verbatim must apply the same default or the two disagree
+			// about the same document.
+			Scope: scopeOf(t.Spec),
+			// COPIED, not shared: the result outlives the plan and a consumer
+			// must not be able to reach back into it. Echoed and never
+			// interpreted — pkg/contract tells a consumer to group a sweep's
+			// cells BY these, and a result that carried the name but not the
+			// labels would make a four-cell precision sweep four results
+			// nothing can group.
+			VariantAxes:     plan.CopyAxes(t.Axes),
+			Nodes:           NodesFor(p, t),
+			StartedAt:       now(),
+			RepeatsRequired: repeatCount(t.Spec),
 		}
-
-		spec, err := Translate(p, t)
-		if err != nil {
-			// A test that cannot be turned into a container invocation is a
-			// configuration Error, not a hardware verdict — the same phase the
-			// operator gives an unresolvable image.
+	}
+	if segmented {
+		if err := plan.ValidateSoak(t.Name, &t.Spec); err != nil {
+			// Refused before it burns, as the operator refuses it at run start.
 			res.Phase = api.RunError
 			res.Message = err.Error()
 			res.FinishedAt = now()
 			return res, nil
 		}
-		spec.Env["BURNIN_ATTEMPT"] = fmt.Sprint(attempt)
+		if res.Segments == nil {
+			started := res.StartedAt.UTC()
+			res.Segments = &Segments{
+				Required:       plan.SegmentsRequired(&t.Spec),
+				SegmentSeconds: plan.SegmentSeconds(&t.Spec),
+				Continuity:     Continuity{SoakStartedAt: &started},
+			}
+		}
+		if (seed != nil || lost != nil) && o.Resume != nil && o.Resume.From != "" {
+			res.Segments.Continuity.ResumedFrom = o.Resume.From
+		}
+	}
 
-		started := now()
-		exec, err := runOnce(ctx, rt, spec, t, attempt, started, runStarted, p, h, now)
-		if err != nil {
-			// The runtime itself failed. Recorded as an Error attempt so the
-			// retry budget applies, rather than aborting the whole run: a
-			// transient docker hiccup is exactly what retries are for.
-			exec = Execution{ExitCode: -1, Stderr: err.Error()}
+	// record makes an open test's progress durable before the next attempt.
+	record := func() error {
+		if o.Journal == nil {
+			return nil
+		}
+		if err := o.Journal.AttemptRecorded(copyResult(res)); err != nil {
+			return fmt.Errorf("journal: %w", err)
+		}
+		return nil
+	}
+
+	for attempt := int32(len(res.Attempts)) + 1; ; attempt++ {
+		var (
+			parsed   runner.Result
+			phase    api.RunPhase
+			message  string
+			ev       evidence
+			exitCode int
+			started  time.Time
+			ended    *time.Time
+		)
+
+		if lost != nil {
+			// The attempt an earlier session had running when it ended. It
+			// measured nothing anyone saw, so it is an Error — and the cause
+			// leads, so it is charged as the interruption it was.
+			phase, message, exitCode, started = api.RunError, HostInterruptedCause+": the session running this attempt ended", -1, lost.StartedAt
+			if o.Resume != nil && o.Resume.Cause != "" {
+				message = o.Resume.Cause
+			}
+			lost = nil
+		} else {
+			if err := ctx.Err(); err != nil {
+				res.Phase = api.RunError
+				res.Message = "run cancelled before this test reached a verdict"
+				res.FinishedAt = now()
+				return res, err
+			}
+
+			spec, err := Translate(p, t)
+			if err != nil {
+				// A test that cannot be turned into a container invocation is a
+				// configuration Error, not a hardware verdict — the same phase
+				// the operator gives an unresolvable image.
+				res.Phase = api.RunError
+				res.Message = err.Error()
+				res.FinishedAt = now()
+				return res, nil
+			}
+			spec.Env["BURNIN_ATTEMPT"] = fmt.Sprint(attempt)
+			var segment int32
+			if segmented {
+				// ONE WINDOW, sized and deadlined as the operator sizes a segment's
+				// pod (executionDurationSeconds).
+				seg := res.Segments.SegmentSeconds
+				spec.Env["BURNIN_DURATION_SECONDS"] = fmt.Sprint(seg)
+				spec.Timeout = time.Duration(seg+deadlineGraceSeconds) * time.Second
+				segment = res.Segments.Completed + 1
+			}
+
+			started = now()
+			if o.Journal != nil {
+				spec.Name = NewContainerName()
+				if err := o.Journal.AttemptStarting(InFlight{
+					Test: t.Name, Attempt: attempt, Segment: segment, Container: spec.Name, StartedAt: started,
+				}); err != nil {
+					return res, fmt.Errorf("journal: %w", err)
+				}
+			}
+			exec, err := runOnce(ctx, rt, spec, t, attempt, started, runStarted, p, h, now)
+			if o.Journal != nil && ctx.Err() != nil {
+				// STOPPED, not finished: the journal still holds this attempt
+				// as in flight, and a resume charges it as the interruption it
+				// is rather than this session guessing at a verdict.
+				return res, ctx.Err()
+			}
+			if err != nil {
+				// The runtime itself failed. Recorded as an Error attempt so the
+				// retry budget applies, rather than aborting the whole run: a
+				// transient docker hiccup is exactly what retries are for.
+				exec = Execution{ExitCode: -1, Stderr: err.Error()}
+			}
+
+			parsed = runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode)
+			h.attempt(t.Name, attempt, parsed)
+
+			phase, message, ev = outcome(t, parsed, segmented)
+			if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
+				// Nothing on stdout explained an Error. The runtime's own words
+				// are the only account of what happened, and dropping them
+				// leaves a verdict nobody can act on.
+				message = strings.TrimSpace(message + " [" + stderrLine(exec) + "]")
+			}
+			exitCode = exec.ExitCode
+			e := now()
+			ended = &e
 		}
 
-		parsed := runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode)
-		h.attempt(t.Name, attempt, parsed)
-
-		phase, message, ev := outcome(t, parsed)
-		if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
-			// Nothing on stdout explained an Error. The runtime's own words are
-			// the only account of what happened, and dropping them leaves a
-			// verdict nobody can act on.
-			message = strings.TrimSpace(message + " [" + stderrLine(exec) + "]")
+		trigger := triggerFor(res, attempt)
+		if segmented && trigger == api.AttemptRepeat {
+			trigger = api.AttemptSegment
 		}
-
+		finished := started
+		if ended != nil {
+			finished = *ended
+		}
 		res.Attempts = append(res.Attempts, Attempt{
 			Attempt:    attempt,
-			Trigger:    triggerFor(res, attempt),
+			Trigger:    trigger,
 			Phase:      phase,
-			ExitCode:   exec.ExitCode,
+			ExitCode:   exitCode,
 			StartedAt:  started,
-			FinishedAt: now(),
+			FinishedAt: finished,
 			Metrics:    parsed.Metrics,
 			Message:    message,
 		})
+		if segmented {
+			recordContinuity(res.Segments, started, ended)
+		}
 		if len(parsed.Metrics) > 0 {
 			res.Metrics = parsed.Metrics
 		}
 
-		settle := func(final api.RunPhase) TestResult {
+		settleWith := func(final api.RunPhase, msg string, metrics map[string]string, ev evidence) TestResult {
 			res.Phase = final
 			res.FinishedAt = now()
-			res.Message = message
-			res.Metrics = parsed.Metrics
-			// Assigned unconditionally and from the SAME attempt as Metrics, so
-			// a retry that passes cannot keep its predecessor's evidence.
+			res.Message = msg
+			res.Metrics = metrics
+			// Assigned unconditionally and from the SAME evidence as Metrics,
+			// so a retry that passes cannot keep its predecessor's evidence.
 			res.Violations = ev.violations
 			res.NotEvaluated = ev.notEvaluated
 			res.Applied = ev.applied
 			res.Unmeasurable = ev.unmeasurable
 			return res
 		}
+		settle := func(final api.RunPhase) TestResult {
+			return settleWith(final, message, parsed.Metrics, ev)
+		}
 
 		switch phase {
 		case api.RunPassed:
+			if segmented {
+				// foldSegment, then segmentVerdict: the aggregate is the soak,
+				// and the gates are applied to it once, after the last window.
+				s := res.Segments
+				s.Completed++
+				s.Aggregated = contract.FoldMetrics(s.Aggregated, parsed.Metrics)
+				res.Unmeasurable = contract.FoldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, s.Aggregated)
+				if len(s.Aggregated) > 0 {
+					res.Metrics = s.Aggregated
+				}
+				if s.Completed >= s.Required {
+					final, msg, aggEv := gateAggregate(t, s.Aggregated, res.Unmeasurable, parsed.Message)
+					prefix := fmt.Sprintf("%d segment(s) of %ds completed", s.Completed, s.SegmentSeconds)
+					if rest := strings.TrimSpace(msg); rest != "" {
+						prefix += "; " + rest
+					}
+					if final == api.RunPassed {
+						// The one repeat a segmented test owes is the soak itself.
+						res.RepeatsCompleted = res.RepeatsRequired
+					}
+					return settleWith(final, prefix, s.Aggregated, aggEv), nil
+				}
+				res.Message = fmt.Sprintf("segment %d/%d complete", s.Completed, s.Required)
+				if err := record(); err != nil {
+					return res, err
+				}
+				continue
+			}
 			res.RepeatsCompleted++
 			if res.RepeatsCompleted >= res.RepeatsRequired {
 				return settle(api.RunPassed), nil
@@ -470,23 +649,53 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 		case api.RunFailed:
 			// Settles immediately with the retry budget UNSPENT. Re-running a
 			// measurement until it comes out clean launders a hardware fault
-			// into an acceptance.
+			// into an acceptance. A segment that fails settles the soak, at
+			// whatever hour it happened.
 			return settle(api.RunFailed), nil
 
 		case api.RunSkipped:
-			// The test does not apply to this hardware. Repeating will not make
-			// it start applying, and retrying will not either.
+			// The test does not apply to this hardware. Repeating it will not
+			// make it start applying, and retrying will not either.
 			return settle(api.RunSkipped), nil
 
 		default:
+			if segmented && InterruptionCause(message) != "" {
+				// chargeInterruption: counted always, paid for from the
+				// interruption budget while it lasts, and the soak resumes at
+				// the SAME segment index — nothing measured is lost and nothing
+				// unmeasured is counted.
+				c := &res.Segments.Continuity
+				covered := c.Interruptions < o.MaxInterruptions
+				c.Interruptions++
+				c.LastInterruption = message
+				if covered {
+					res.Message = fmt.Sprintf("segment %d interrupted (%s); running it again", res.Segments.Completed+1, message)
+					if err := record(); err != nil {
+						return res, err
+					}
+					continue
+				}
+			}
 			if res.ErrorRetries < p.RetryOnErrorLimit {
 				res.ErrorRetries++
-				// An errored attempt measured nothing, so it does not consume a
-				// repeat: RepeatsCompleted is deliberately untouched.
+				// An errored attempt measured nothing, so it consumes neither
+				// a repeat nor a segment.
 				res.Message = fmt.Sprintf("attempt %d errored (%s); retrying", attempt, message)
+				if err := record(); err != nil {
+					return res, err
+				}
 				continue
 			}
+			if segmented && len(res.Segments.Aggregated) > 0 {
+				// AN ERROR AT THE END DOES NOT DISCARD THE SOAK: what the clean
+				// segments measured stays the result's evidence.
+				return settleWith(api.RunError, message, res.Segments.Aggregated,
+					evidence{unmeasurable: res.Unmeasurable}), nil
+			}
 			return settle(api.RunError), nil
+		}
+		if err := record(); err != nil {
+			return res, err
 		}
 	}
 }
@@ -608,7 +817,10 @@ type evidence struct {
 }
 
 // outcome decides one attempt's phase, mirroring attemptOutcome.
-func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidence) {
+//
+// gatesAtEnd is set for one window of a segmented soak, which passes no gate
+// here: they are applied once, to the aggregate, after the last window.
+func outcome(t PlannedTest, parsed runner.Result, gatesAtEnd bool) (api.RunPhase, string, evidence) {
 	var phase api.RunPhase
 	var ev evidence
 	message := parsed.Message
@@ -643,7 +855,11 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
 			}
 		default:
-			out := verdict.Evaluate(parsed.Metrics, parsed.Unmeasurable, t.Spec.Thresholds)
+			gates := t.Spec.Thresholds
+			if gatesAtEnd {
+				gates = nil
+			}
+			out := verdict.Evaluate(parsed.Metrics, parsed.Unmeasurable, gates)
 			if out.Passed {
 				phase = api.RunPassed
 			} else {
