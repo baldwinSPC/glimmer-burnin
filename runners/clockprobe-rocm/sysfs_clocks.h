@@ -255,6 +255,35 @@ inline std::optional<double> ReadBusyPct(const Card &c) {
 	return ReadNumber(c.device / "gpu_busy_percent");
 }
 
+// ComputeUnits reconciles HIP's multiProcessorCount with the vendor tool's
+// compute-unit count. On RDNA (gfx10, gfx11, gfx12) HIP reports WORKGROUP
+// PROCESSORS and the architecture documents two compute units per WGP, so a
+// gfx1151 reports 20 to HIP and 40 to amd-smi (#534); on GCN/CDNA (gfx9) the two
+// are the same thing. Both figures are reported; the CU count is the one the
+// architecture documents and the one the load is sized from, so the runner and
+// the vendor tool no longer disagree about the part.
+struct ComputeUnits {
+	int hipCount = 0;       // multiProcessorCount as HIP reported it
+	int computeUnits = 0;   // the architecture's compute-unit count
+	bool hipCountIsWgp = false;
+};
+
+inline bool IsRdnaTarget(const std::string &gfxTarget) {
+	// "gfx1151", "gfx1100:sramecc-:xnack-": gfx10/11/12 are RDNA; gfx9xx is not.
+	if (gfxTarget.rfind("gfx", 0) != 0 || gfxTarget.size() < 6) return false;
+	const std::string major = gfxTarget.substr(3, 2);
+	return major == "10" || major == "11" || major == "12";
+}
+
+inline ComputeUnits ResolveComputeUnits(const std::string &gfxTarget, int hipCount) {
+	ComputeUnits c;
+	c.hipCount = hipCount;
+	if (hipCount <= 0) return c;
+	c.hipCountIsWgp = IsRdnaTarget(gfxTarget);
+	c.computeUnits = c.hipCountIsWgp ? hipCount * 2 : hipCount;
+	return c;
+}
+
 // CpuTimes is one snapshot of the aggregate "cpu" line of /proc/stat. The
 // counters are host-wide (a container's /proc/stat is not cgroup-scoped), which
 // is exactly what an APU needs: the cores that share the GPU's power budget are

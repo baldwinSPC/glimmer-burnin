@@ -107,6 +107,15 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   floor still fails. Discrete GPUs are unchanged. On an APU `power_draw_w` is
   socket power, not GFX power. Keep CPU-side and GPU-side kinds in separate
   plan steps on APU profiles.
+- **Compute units.** HIP's `multiProcessorCount` counts workgroup processors
+  on RDNA (20 on a gfx1151 that amd-smi reports as 40 CUs). The runner reports
+  `hip_multiprocessor_count`, `compute_unit_count` (the architecture's CU count,
+  two per WGP on gfx10/11/12) and `hip_count_unit` (`wgp`|`cu`), and sizes its
+  load from the CU count. Nothing is judged on either figure.
+- **Profile ordering.** Tests in a profile already run one at a time, so a
+  CPU-load kind never overlaps this runner within one run; the contention the
+  APU rule above detects comes from other workloads on the socket, which is
+  why it is measured at run time rather than planned away.
 - No readable `pp_dpm_sclk` ladder → **skip** (exit 2): a part with no rated
   clock is unjudged, not slow. An amdgpu device visible in sysfs that HIP
   cannot use → **error** (exit 3): hardware present, unjudged.

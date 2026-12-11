@@ -215,6 +215,9 @@ struct DeviceResult {
 	double sustainedTflops = 0;
 	const char *throttleClassification = "none";
 	const char *idleClockLock = "false";
+	int hipMultiprocessors = 0;
+	int computeUnits = 0;
+	bool hipCountIsWgp = false;
 	bool apu = false;
 	bool cpuKnown = false;
 	double meanCpu = 0;
@@ -306,7 +309,14 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	}
 
 	const int threads = 256;
-	const int blocks = (props.multiProcessorCount > 0 ? props.multiProcessorCount : 40) * 8;
+	// Sized from the architecture's compute-unit count, not HIP's raw
+	// multiProcessorCount, which counts WGPs on RDNA (20 on a part amd-smi
+	// reports as 40 CUs). The fallback is unchanged.
+	const auto cus = sysfsclocks::ResolveComputeUnits(props.gcnArchName, props.multiProcessorCount);
+	out->hipMultiprocessors = cus.hipCount;
+	out->computeUnits = cus.computeUnits;
+	out->hipCountIsWgp = cus.hipCountIsWgp;
+	const int blocks = (cus.computeUnits > 0 ? cus.computeUnits : 40) * 8;
 
 	// Calibration, the CUDA runner's shape: one small UNTIMED launch first —
 	// it pays module load and first-launch overhead, which once made the timed
@@ -686,6 +696,11 @@ static int runMain() {
 			std::printf("mean_power_w=%.2f\n", d0.meanPower);
 		}
 		if (d0.busyKnown) std::printf("gpu_utilization_pct=%.2f\n", d0.meanBusy);
+		if (d0.computeUnits > 0) {
+			std::printf("hip_multiprocessor_count=%d\n", d0.hipMultiprocessors);
+			std::printf("compute_unit_count=%d\n", d0.computeUnits);
+			std::printf("hip_count_unit=%s\n", d0.hipCountIsWgp ? "wgp" : "cu");
+		}
 		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
 		std::printf("throttle_classification=%s\n", d0.throttleClassification);
 		std::printf("idle_clock_lock_suspected=%s\n", d0.idleClockLock);

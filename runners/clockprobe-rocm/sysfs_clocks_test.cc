@@ -244,6 +244,23 @@ void testJudgeApu() {
 	check(j.loadNotApplied && !j.powerShared, "unloaded GPU stays loadNotApplied on an APU");
 }
 
+void testComputeUnits() {
+	// Measured on a Strix Halo: HIP says 20, amd-smi says 40 CUs.
+	auto c = ResolveComputeUnits("gfx1151", 20);
+	check(c.hipCount == 20 && c.computeUnits == 40 && c.hipCountIsWgp, "gfx1151: 20 WGPs are 40 CUs");
+	c = ResolveComputeUnits("gfx1100:sramecc-:xnack-", 48);
+	check(c.computeUnits == 96 && c.hipCountIsWgp, "feature suffix on an RDNA target is ignored");
+	c = ResolveComputeUnits("gfx1201", 32);
+	check(c.computeUnits == 64, "gfx12 is RDNA");
+	c = ResolveComputeUnits("gfx942", 304);
+	check(c.computeUnits == 304 && !c.hipCountIsWgp, "CDNA counts are already CUs");
+	c = ResolveComputeUnits("gfx90a", 110);
+	check(c.computeUnits == 110 && !c.hipCountIsWgp, "gfx9 is not RDNA");
+	c = ResolveComputeUnits("gfx1151", 0);
+	check(c.computeUnits == 0, "an unreported count stays unknown");
+	check(!IsRdnaTarget("") && !IsRdnaTarget("gfx9"), "short or empty targets are not RDNA");
+}
+
 } // namespace
 
 int main() {
@@ -252,6 +269,7 @@ int main() {
 	testJudge();
 	testProcStat();
 	testJudgeApu();
+	testComputeUnits();
 	if (failures > 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
