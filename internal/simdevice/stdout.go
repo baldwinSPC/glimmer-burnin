@@ -30,6 +30,12 @@ type Runner struct {
 type DeviceKind struct {
 	Kind        contract.TestKind
 	NVIDIA, AMD *Runner
+	// Alt are further images of the same kind that a profile selects by
+	// spec.runner.image for parts the primary image does not target (the
+	// Blackwell 10.x compute-smoke image). Each shares its vendor's primary
+	// marker and fold, so Stdout speaks for it unchanged; the tests hold its
+	// fold table to its own source all the same.
+	Alt []*Runner
 	// PeerKeys are n/a with fewer than two devices: there is no peer path.
 	PeerKeys []string
 }
@@ -79,6 +85,8 @@ var DeviceKinds = []DeviceKind{
 			Fold: []string{"nonfinite_count", "max_abs_error"}},
 		AMD: &Runner{Dir: "compute-smoke-rocm", Source: "compute_smoke_rocm.cc", Marker: "WMMA_GEMM",
 			Fold: []string{"nonfinite_count", "max_abs_error"}},
+		Alt: []*Runner{{Dir: "compute-smoke-sm10x", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
+			Fold: []string{"nonfinite_count", "max_abs_error"}}},
 	},
 	{Kind: contract.KindGemmSweep,
 		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP",
@@ -108,6 +116,17 @@ var DeviceKinds = []DeviceKind{
 			Fold: []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs", "memory_bandwidth_gbs"}},
 		PeerKeys: []string{"peer_read_bandwidth_gbs", "peer_write_bandwidth_gbs"},
 	},
+}
+
+// Runners is every image of this kind: the primary image per vendor, then Alt.
+func (k DeviceKind) Runners() []*Runner {
+	var out []*Runner
+	for _, r := range append([]*Runner{k.NVIDIA, k.AMD}, k.Alt...) {
+		if r != nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // DeviceKindFor returns the entry for kind.

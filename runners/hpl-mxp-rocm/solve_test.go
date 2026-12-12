@@ -231,3 +231,33 @@ func TestGfxNamesAndTheBuildTargetCheck(t *testing.T) {
 		t.Errorf("an unreadable topology is unknown, not a mismatch: %v", bad)
 	}
 }
+
+// The image builds the RDNA entries of the shared target list, but only the
+// Instinct parts the runner was written for are judged. gfx1250 (CDNA 5,
+// Helios) is an Instinct part with a gfx12 name and is not judged either.
+func TestOnlyCDNAPartsAreJudged(t *testing.T) {
+	if got := unjudged([]string{"gfx1100", "gfx1151", "gfx1250", "gfx90a", "gfx942", "gfx950"}); strings.Join(got, " ") != "gfx1100 gfx1151 gfx1250" {
+		t.Errorf("unjudged = %v, want [gfx1100 gfx1151 gfx1250]", got)
+	}
+	if got := unjudged(nil); len(got) != 0 {
+		t.Errorf("an unreadable topology is unknown, not unjudged: %v", got)
+	}
+}
+
+// A node known to carry accelerators the pod cannot see is a Fail, so the
+// expectation is asked before "no render node" can turn it into an Error.
+func TestExpectedAcceleratorsAreCheckedBeforeTheVisibleCountErrors(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	check := strings.Index(s, `acceleratorShortfallFromEnv(len(nodes), "amd.com/gpu")`)
+	none := strings.Index(s, "no AMD accelerator render node")
+	if check < 0 || none < 0 || check > none {
+		t.Errorf("run() must ask acceleratorShortfallFromEnv before refusing an empty /dev/dri (check at %d, refusal at %d)", check, none)
+	}
+	if !strings.Contains(s[check:none], "fin(exitFail") {
+		t.Error("a shortfall must be reported as a Fail (exit 1)")
+	}
+}

@@ -3,13 +3,16 @@
 # It runs an N-rank RCCL all-reduce across the fabric and reports bus bandwidth,
 # the same measurand the NVIDIA image reports under the same metric name.
 #
-# ── THIS RUNNER NEEDS A NEWER ROCm THAN THE OTHER -rocm IMAGES ───────────────
+# ── ONE ROCm LINE FOR EVERY -rocm IMAGE ──────────────────────────────────────
 #
-# The others pin 7.2.3.  RCCL did not support gfx1151 until rocm-systems PR
-# #3415 (merged 2026-02-26), which first shipped in ROCm 7.12.  Critically the
-# rocm-7.2.x line is a MAINTENANCE BRANCH that never received the fix, so
-# "ROCm 7.x" is not a sufficient floor and 7.2.4 would build an image whose
-# RCCL has no kernels for the target.
+# All six -rocm runners build on the same release (7.14.0), because RCCL did not
+# support gfx1151 until rocm-systems PR #3415 (merged 2026-02-26), first shipped
+# in ROCm 7.12, and the rocm-7.2.x line is a MAINTENANCE BRANCH that never
+# received the fix: "ROCm 7.x" is not a sufficient floor and 7.2.4 would build an
+# image whose RCCL has no kernels for the target.  The other five used to pin
+# 7.2.3 and install their runtime from apt, which tops out at 7.2.4; they now
+# collect it from the devel image the way this one does.  7.14 also supports
+# every Instinct target in rocm_targets (gfx90a, gfx942, gfx950).
 #
 # What was missing before that PR, and why an unpatched build cannot simply be
 # coaxed into working: gfx1151 absent from RCCL's DEFAULT_GPUS, missing
@@ -17,15 +20,22 @@
 # and — the one worth naming — a segfault in the very code path meant to REJECT
 # an unsupported architecture.
 #
-# 7.14 is the current release and carries the fix; the build asserts the floor
-# below rather than trusting this comment to stay true through a bump.
-ARG ROCM_IMAGE=rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
+# The build asserts the property below rather than trusting this comment to stay
+# true through a bump, and runners/rocm_targets_test.go holds the six on one tag.
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
 #   gfx1151  Strix Halo / Ryzen AI Max (the hardware this exists for)
 #   gfx1100  RDNA3 dGPU (7900 class)
+#   gfx90a   Instinct MI210/MI250X
 #   gfx942   Instinct MI300X/MI325X
-ARG GPU_TARGETS="gfx1151 gfx1100 gfx942"
+#   gfx950   Instinct MI350X/MI355X
+#
+# Empty means the shared list in rocm_targets (byte-identical in every -rocm
+# runner, held by runners/sharedsource_test.go).
+ARG GPU_TARGETS=""
+
+COPY rocm_targets /src/
 
 # Assert the toolchain, and then assert THE PROPERTY THIS RUNNER DEPENDS ON:
 # that the RCCL in this image actually carries device code for every target we
@@ -58,7 +68,9 @@ RUN set -eu; \
     [ -n "$rccl" ] || { echo "ERROR: no librccl.so found under /opt/rocm/lib." >&2; exit 1; }; \
     echo "RCCL library: $rccl"; \
     "$hipcc" --version | head -2; \
-    for t in ${GPU_TARGETS}; do \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' /src/rocm_targets | xargs)}"; \
+    [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
+    for t in ${targets}; do \
       if grep -aq "$t" "$rccl"; then \
         echo "  RCCL carries code for $t: OK"; \
       else \
@@ -70,10 +82,17 @@ RUN set -eu; \
       fi; \
     done
 
-COPY rccl_pair.cc collective_bw.h /src/
-RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
+COPY rccl_pair.cc collective_bw.h device_fold.h rccl_transport.h gfx_offload.h /src/
+# rccl_pair is host code: it launches no kernel of its own, so there is no
+# offload list to compile or check here (no --offload-arch, no check_offload.sh).
+# The device code that matters is RCCL's, asserted per target above;
+# BURNIN_BUILT_TARGETS stays the RCCL-checked list for the arch refusal.
+RUN set -eu; \
+    mkdir -p /out; cd /src; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
+    /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
-      $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
       -o /out/rccl_pair rccl_pair.cc -lrccl
 
 # LD_LIBRARY_PATH is REQUIRED here, not decoration. The devel image does not
@@ -139,12 +158,18 @@ RUN found=0; \
 # ── final: the binary plus exactly the ROCm libraries it resolves ────────────
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
-# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm,
-# so it is the one thing still installed here.  No ROCm apt repository is
-# configured at all — see the collection step above for why there would be no
-# point.
+# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
+# No ROCm apt repository is configured at all — see the collection step above
+# for why there would be no point.
+#
+# rdma-core (libibverbs1, librdmacm1, ibverbs-providers) is dual GPL-2.0 OR
+# BSD, consumed under the BSD option, as in the NVIDIA nccl image. RCCL
+# dlopen()s libibverbs for its IB/RoCE transport (BURNIN_NCCL_TRANSPORT=rdma);
+# without the providers the HCAs are invisible to it. It is not linked, so ldd
+# below never sees it — the runner's own pre-flight dlopens it and refuses rdma
+# with exit 3 if it does not load. The socket transport never touches it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libnuma1 ca-certificates \
+      libnuma1 ca-certificates libibverbs1 librdmacm1 ibverbs-providers \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /rocm-runtime/ /opt/rocm/lib/

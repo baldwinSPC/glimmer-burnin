@@ -621,6 +621,10 @@ int wholeRunError(const char *why) {
   std::printf("FP4_GEMM_ERROR: %s\n", why);
   return kExitError;
 }
+int wholeRunFail(const char *why) {
+  std::printf("FP4_GEMM_FAIL: %s\n", why);
+  return kExitFail;
+}
 int wholeRunSkip(const char *why) {
   std::printf("FP4_GEMM_SKIP: %s\n", why);
   return kExitSkip;
@@ -647,7 +651,8 @@ int main() {
 
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRunFail(plan.message.c_str());
   if (plan.outcome == devices::Plan::Skip) return wholeRunSkip(plan.message.c_str());
   if (plan.outcome == devices::Plan::Error) return wholeRunError(plan.message.c_str());
   const int planCount = plan.count;

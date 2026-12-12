@@ -125,29 +125,30 @@ whose field-id header is checked at build time. Regenerate with
 
 | runner | CUDA (base image) | ROCm | NCCL / RCCL | DCGM (headers read at build) | perftest |
 |---|---|---|---|---|---|
-| clockprobe-rocm | - | 7.2.3 | - | - | - |
+| clockprobe-rocm | - | 7.14.0 | - | - | - |
 | clockprobe | 13.0.1 | - | - | - | - |
-| compute-smoke-rocm | - | 7.2.3 | - | - | - |
+| compute-smoke-rocm | - | 7.14.0 | - | - | - |
+| compute-smoke-sm10x | 13.0.1 | - | - | - | - |
 | compute-smoke | 13.0.1 | - | - | - | - |
 | dcgm-diag | - | - | - | 4.2.3 | - |
 | fabric-soak | - | - | - | - | 4.4-0.37 |
-| gemm-sweep-rocm | - | 7.2.3 | - | - | - |
+| gemm-sweep-rocm | - | 7.14.0 | - | - | - |
 | gemm-sweep | 13.0.1 | - | - | - | - |
-| gpu-burn-rocm | - | 7.2.3 | - | - | - |
+| gpu-burn-rocm | - | 7.14.0 | - | - | - |
 | gpu-burn | 13.0.1 | - | - | - | - |
 | gpudirect-rdma | 12.9.1 | - | - | - | 4.4-0.37 |
-| hpl-mxp-rocm | - | 7.2.3 | - | - | - |
+| hpl-mxp-rocm | - | 7.14.0 | - | - | - |
 | hpl-mxp | 13.0.1 | - | - | - | - |
 | ib-write-bw | - | - | - | - | 4.4-0.37 |
-| memory-bw-rocm | - | 7.2.3 | - | - | - |
+| memory-bw-rocm | - | 7.14.0 | - | - | - |
 | memory-bw | 13.0.1 | - | - | - | - |
 | nccl-rocm | - | 7.14.0 | RCCL, as shipped in the ROCm image | - | - |
 | nccl | 12.9.1 | - | 2.27.7-1 | - | - |
-| power-swing-rocm | - | 7.2.3 | - | - | - |
+| power-swing-rocm | - | 7.14.0 | - | - | - |
 | power-swing | 13.0.1 | - | - | - | - |
-| thermal-soak-rocm | - | 7.2.3 | - | - | - |
+| thermal-soak-rocm | - | 7.14.0 | - | - | - |
 | thermal-soak | 13.0.1 | - | - | - | - |
-| vram-pattern-rocm | - | 7.2.3 | - | - | - |
+| vram-pattern-rocm | - | 7.14.0 | - | - | - |
 | vram-pattern | 13.0.1 | - | - | - | - |
 
 <!-- END runner-toolchains -->

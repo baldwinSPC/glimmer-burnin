@@ -37,7 +37,10 @@
 //
 // Modes, one binary:
 //   probe   how many devices this pod was allocated (device_fold.h's budget
-//           rule) and whether this image carries code for each; printed for
+//           rule), whether the node is short of the accelerators the
+//           operator knows it carries (BURNIN_EXPECTED_ACCELERATORS: a
+//           probe_fail line and exit 1), and whether this image carries code
+//           for each device (cuda_arch_gate.h, then the loader); printed for
 //           the wrapper, never for the operator.
 //   watch   NVML power and temperature of every device until stdin closes;
 //           the worst device folded through device_fold.h, as key=value.
@@ -68,6 +71,7 @@
 #include "cutlass/gemm/device/gemm.h"
 #include "cutlass/numeric_types.h"
 
+#include "cuda_arch_gate.h"
 #include "device_fold.h"
 #include "hplmxp_core.h"
 #include "nvml_dynamic.h"
@@ -840,7 +844,15 @@ int runProbe() {
   }
   std::printf("probe_visible=%d\n", visible);
   const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan =
+      devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  // A node known to carry accelerators this pod cannot see is a fault on the
+  // node, judged here before anything launches: the wrapper reports it as a
+  // Fail, never folded into the Error below.
+  if (plan.outcome == devices::Plan::Fail) {
+    std::printf("probe_fail=%s\n", plan.message.c_str());
+    return 1;
+  }
   if (plan.outcome != devices::Plan::Iterate) {
     std::printf("probe_error=%s\n", plan.message.c_str());
     return 3;
@@ -854,9 +866,17 @@ int runProbe() {
       std::printf("probe_error=device %d: cudaGetDeviceProperties: %s\n", d, cudaGetErrorString(pe));
       return 3;
     }
-    // Whether this binary carries code the device can run, asked of the
-    // loader before anything is launched: a missing image is the image's
+    // Whether this binary carries code the device can run, asked first of
+    // the list the image was built with (cuda_arch_gate.h) and then of the
+    // loader, before anything is launched: a missing image is the image's
     // fault (exit 3), never a verdict about the part.
+    if (const std::string why =
+            cudaarch::refusal(cudaarch::kBuiltTargets, prop.major, prop.minor, prop.name, "CUDA_GENCODE");
+        !why.empty()) {
+      std::printf("probe_error=device %d: %s\n", d, why.c_str());
+      code = 3;
+      continue;
+    }
     cudaFuncAttributes fa;
     pe = cudaSetDevice(d);
     if (pe == cudaSuccess) pe = cudaFuncGetAttributes(&fa, k_probe);
@@ -908,7 +928,10 @@ int runWatch(int argc, char **argv) {
   int visible = 0;
   if (cudaGetDeviceCount(&visible) != cudaSuccess) visible = 0;
   const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  // The probe has already judged the expectation before any solve; the
+  // watcher plans with it too so the two cannot disagree about the devices.
+  const devices::Plan plan =
+      devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
   if (plan.outcome != devices::Plan::Iterate) {
     std::fprintf(stderr, "[hpl-mxp] watch: %s\n", plan.message.c_str());
     return 3;

@@ -29,6 +29,10 @@ type probeResult struct {
 	// a budget the runtime does not match, no device, an image with no code
 	// for a part in the box, a probe that could not run.
 	problem string
+	// failure is the node's own fault, found before any solve: it is known
+	// to carry accelerators (BURNIN_EXPECTED_ACCELERATORS) that this pod
+	// cannot see. A Fail, and it outranks every problem above.
+	failure string
 }
 
 var probeDevice = regexp.MustCompile(`^probe_device=(\d+) cc=(\S+) mem=(\d+) bus=(\S+) name=(.*)$`)
@@ -58,6 +62,8 @@ func parseProbe(out string, exit int) probeResult {
 			if v, err := strconv.ParseUint(value, 10, 64); err == nil {
 				p.minMemBytes = v
 			}
+		case "probe_fail":
+			p.failure = value
 		case "probe_error":
 			errs = append(errs, value)
 		case "probe_nokernel":
@@ -65,6 +71,7 @@ func parseProbe(out string, exit int) probeResult {
 		}
 	}
 	switch {
+	case p.failure != "":
 	case len(errs) > 0:
 		p.problem = strings.Join(errs, "; ")
 	case len(nokernel) > 0:

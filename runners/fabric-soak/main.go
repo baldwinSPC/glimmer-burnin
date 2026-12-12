@@ -418,14 +418,16 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 	// not at process start: everything between is setup, and a delta that
 	// included it would attribute the setup's errors to the soak.
 	sysfs := sysfsRoot()
-	before := readRailCounters(sysfs, ports)
+	before, unreadBefore := readRailCountersWithReasons(sysfs, ports)
+	logRailUnread("baseline", unreadBefore)
 
 	var s soak
 	if msg := soakWindows(&s, rot, wr, deadline, memlockSoft); msg != "" {
 		return fin(exitError, "%s", msg)
 	}
 
-	after := readRailCounters(sysfs, ports)
+	after, unreadAfter := readRailCountersWithReasons(sysfs, ports)
+	logRailUnread("final", unreadAfter)
 	rails, clean, read := railDelta(before, after)
 
 	// The server end's counters, over the same soak, from the server itself.
@@ -436,9 +438,18 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 		logf("fabric-soak: %v; serverLinkErrorEvents is n/a", ferr)
 	} else {
 		server.rails, server.clean, server.read = railDelta(sb, sa)
+		server.readCount = counterCoverage(sb, sa)
+		server.complete = server.readCount == len(countersOfInterest)
 	}
 
-	emit(&s, rot, &counterReport{rails: rails, clean: clean, read: read}, false)
+	// Any counter of interest unread on any ACTIVE rail at EITHER end makes the
+	// sum a partial one.
+	usable := usableCounters(unreadBefore, unreadAfter)
+	emit(&s, rot, &counterReport{
+		rails: rails, clean: clean, read: read,
+		complete:  usable == len(countersOfInterest),
+		readCount: usable,
+	}, false)
 	emitServerCounters(server)
 
 	st, ok := s.stats()
@@ -572,6 +583,15 @@ func emitServerCounters(c counterReport) {
 		metric("serverLinkErrorEvents", "n/a")
 		return
 	}
+	if !c.complete {
+		// The server omits a counter it could not read or found pegged at its
+		// ceiling (readPortCountersWithReasons), so a sum over what it sent
+		// would be narrower than the metric claims. Withheld, as on this end.
+		metric("serverLinkErrorEvents", "n/a")
+		logf("fabric-soak: only %d of %d server port counters were usable on every rail, so serverLinkErrorEvents is not reported",
+			c.readCount, len(countersOfInterest))
+		return
+	}
 	metric("serverLinkErrorEvents", strconv.FormatInt(c.rails.total(), 10))
 	metric("serverFabricRailsRead", strconv.Itoa(len(c.rails)))
 	for _, rail := range sortedRails(c.rails) {
@@ -619,6 +639,12 @@ type counterReport struct {
 	clean bool
 	// read is false when no counter could be read at all — no sysfs mount.
 	read bool
+	// complete is false when any counter of interest was unreadable or pegged
+	// at either end. The sum would then cover fewer counters than its name
+	// claims, so it is withheld rather than reported.
+	complete bool
+	// readCount is how many counters of interest were usable at both ends.
+	readCount int
 }
 
 // emit prints the cumulative figures.
@@ -651,12 +677,21 @@ func emit(s *soak, rot *rotation, c *counterReport, partial bool) {
 		// finished, and the final emission replaces this anyway.
 		return
 	}
+	metric("linkErrorCountersRead", strconv.Itoa(c.readCount))
 	switch {
 	case !c.read:
 		// Nothing was read, so nothing is declared. NOT a zero: an unread
 		// counter reported as zero is a fabric certified by a file nobody
 		// opened. `n/a` says the runner looked and found nothing to read.
 		metric("linkErrorEvents", "n/a")
+	case !c.complete:
+		// Some counters were read and some were not. A partial sum is a
+		// narrower claim than linkErrorEvents makes, and a zero from it would
+		// certify a link on the counters that happened to exist. The reasons
+		// were logged when the counters were read.
+		metric("linkErrorEvents", "n/a")
+		logf("fabric-soak: only %d of %d port counters were usable, so linkErrorEvents is not reported",
+			c.readCount, len(countersOfInterest))
 	case !c.clean:
 		// A counter went backwards: the port was reset during the soak, so no
 		// delta over the window exists to report.
