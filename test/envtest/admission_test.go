@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,9 +51,9 @@ func installManifests(t *testing.T, limits map[string]string, files ...string) (
 		}
 		objs = append(objs, o...)
 	}
+	installParamInformerAnchor(t)
 	labelKey, labelVal = "admission-test", fmt.Sprintf("t%d", uniq.Add(1))
 	cmName := "limits-" + labelVal
-	var policies []string
 	for _, o := range objs {
 		if o.GetKind() == "ConfigMap" {
 			// The shipped defaults, under a name and namespace of this test's own.
@@ -86,32 +87,66 @@ func installManifests(t *testing.T, limits map[string]string, files ...string) (
 		}
 		o := o
 		t.Cleanup(func() { _ = admin.Delete(context.Background(), o) })
-		if o.GetKind() == "ValidatingAdmissionPolicy" {
-			policies = append(policies, o.GetName())
-		}
 	}
-	// A policy that did not compile is not a policy that denies nothing: with
-	// failurePolicy Fail it denies everything. Either way, say so here.
-	deadline := time.Now().Add(5 * time.Second)
-	for _, name := range policies {
-		for {
-			p := &unstructured.Unstructured{}
-			p.SetAPIVersion("admissionregistration.k8s.io/v1")
-			p.SetKind("ValidatingAdmissionPolicy")
-			if err := admin.Get(context.Background(), types.NamespacedName{Name: name}, p); err != nil {
-				t.Fatal(err)
-			}
-			checks, _, _ := unstructured.NestedSlice(p.Object, "status", "typeChecking", "expressionWarnings")
-			if len(checks) > 0 {
-				t.Fatalf("policy %s has CEL type-checking warnings: %v", name, checks)
-			}
-			if _, found, _ := unstructured.NestedMap(p.Object, "status", "typeChecking"); found || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
-	}
+	// No wait here for status.typeChecking: kube-controller-manager writes it,
+	// and envtest runs none, so it never appears. A policy that did not compile
+	// is caught by waitEnforced instead, which accepts only the policy's own
+	// validation message and not the blanket denial a broken policy gives.
 	return labelKey, labelVal
+}
+
+var paramInformerAnchorOnce sync.Once
+
+// installParamInformerAnchor binds, for the life of the apiserver, a
+// ConfigMap-param policy that matches no namespace.
+//
+// The apiserver starts the ConfigMap informer behind paramKind ConfigMap when
+// the first such policy is bound, and stops it once a policy refresh (every
+// second) finds none bound. Asking for it again does not restart it: the shared
+// informer factory treats it as already started. Its cache is then frozen, so a
+// ConfigMap created afterwards is never found and every later binding denies
+// with "no params found", whatever it is given. The tests in this file each
+// remove their policies, so without the anchor whichever test followed a
+// refresh that fell between two of them could never be enforced (#1031).
+func installParamInformerAnchor(t *testing.T) {
+	t.Helper()
+	paramInformerAnchorOnce.Do(func() {
+		policy := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "admissionregistration.k8s.io/v1",
+			"kind":       "ValidatingAdmissionPolicy",
+			"metadata":   map[string]any{"name": "envtest-configmap-param-anchor"},
+			"spec": map[string]any{
+				"failurePolicy": "Ignore",
+				"paramKind":     map[string]any{"apiVersion": "v1", "kind": "ConfigMap"},
+				"matchConstraints": map[string]any{"resourceRules": []any{map[string]any{
+					"apiGroups": []any{"burnin.glimmer.ai"}, "apiVersions": []any{"v1alpha1"},
+					"operations": []any{"CREATE"}, "resources": []any{"burnintests"},
+				}}},
+				"validations": []any{map[string]any{"expression": "true"}},
+			},
+		}}
+		binding := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "admissionregistration.k8s.io/v1",
+			"kind":       "ValidatingAdmissionPolicyBinding",
+			"metadata":   map[string]any{"name": "envtest-configmap-param-anchor"},
+			"spec": map[string]any{
+				"policyName":        "envtest-configmap-param-anchor",
+				"validationActions": []any{"Deny"},
+				"paramRef": map[string]any{
+					"selector":                map[string]any{},
+					"parameterNotFoundAction": "Allow",
+				},
+				"matchResources": map[string]any{"namespaceSelector": map[string]any{
+					"matchLabels": map[string]any{"admission-test": "anchor-matches-nothing"},
+				}},
+			},
+		}}
+		for _, o := range []*unstructured.Unstructured{policy, binding} {
+			if err := admin.Create(context.Background(), o); err != nil {
+				t.Fatalf("create %s %s: %v", o.GetKind(), o.GetName(), err)
+			}
+		}
+	})
 }
 
 func tenantNamespace(t *testing.T, labelKey, labelVal string, extra map[string]string) string {
@@ -140,29 +175,46 @@ func denied(obj client.Object) (bool, string) {
 	return true, err.Error()
 }
 
-// waitEnforced blocks until the policy controller has compiled the policies,
-// which it does asynchronously after they are created.
-func waitEnforced(t *testing.T, probe client.Object) {
+// waitEnforced blocks until the apiserver denies probe with wantInMessage, a
+// substring of one of the policy's own validation messages.
+//
+// The apiserver exposes no readiness for a policy binding, so its denial of a
+// known-bad object is the condition to wait on. Any denial will not do. Until a
+// refresh (every second) picks up the policy and binding, probe is admitted;
+// until the param informer has seen the ConfigMap, it is denied with "no params
+// found"; a policy that failed to compile denies everything. None of those is
+// the policy enforcing its rules, and a test that went on to expect an
+// admission would race them.
+func waitEnforced(t *testing.T, probe client.Object, wantInMessage string) {
 	t.Helper()
-	waitDenied(t, probe, false)
+	waitDenied(t, probe, wantInMessage)
 }
 
-// waitDenied waits until probe is denied. Unless missingParams is set, a
-// denial for want of the binding's params object does not count; see
-// waitEnforced.
-func waitDenied(t *testing.T, probe client.Object, missingParams bool) {
+// waitDenied waits until probe is denied with a message containing want.
+//
+// Enforcement normally takes at most a second or two: one policy refresh plus
+// informer delivery. The 30s bound only turns a policy that will never be
+// enforced into a failure that says what the apiserver was doing instead.
+func waitDenied(t *testing.T, probe client.Object, want string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	const timeout = 30 * time.Second
+	start := time.Now()
 	for {
-		// A binding whose params object the policy's informer has not seen yet
-		// denies everything with "no params found". That is not enforcement of
-		// the limits, and a test that admits right after it would race the
-		// informer, so keep waiting until the denial is the policy's own.
-		if d, msg := denied(probe); d && (missingParams || !strings.Contains(msg, "no params found")) {
+		d, msg := denied(probe)
+		if d && strings.Contains(msg, want) {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the admission policies never began denying; they were not enforced")
+		if time.Since(start) > timeout {
+			last := "admitted: no bound policy applied to it"
+			if d {
+				last = "denied with: " + msg
+			}
+			hint := ""
+			if d && strings.Contains(msg, "no params found") && !strings.Contains(want, "no params found") {
+				hint = "\nthe binding's param informer never saw its ConfigMap; see installParamInformerAnchor"
+			}
+			t.Fatalf("the admission policies were not enforced within %v.\nwant a denial of probe %s/%s containing %q\nlast outcome: %s%s",
+				timeout, probe.GetNamespace(), probe.GetName(), want, last, hint)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -195,7 +247,7 @@ func TestAdmissionPoliciesEnforceRunnerImagesAndPrivilege(t *testing.T) {
 	unpinned := func(ns, name string) *burninv1alpha1.BurnInTest {
 		return customTest(ns, name, nil) // registry.invalid/never-pulled:v1
 	}
-	waitEnforced(t, unpinned(plain, "probe"))
+	waitEnforced(t, unpinned(plain, "probe"), "pinned by digest")
 
 	pinned := func(ns, name string, mutate func(*burninv1alpha1.BurnInTest)) *burninv1alpha1.BurnInTest {
 		return customTest(ns, name, func(bt *burninv1alpha1.BurnInTest) {
@@ -262,7 +314,7 @@ func TestAdmissionPoliciesMapNamespacesToNodePools(t *testing.T) {
 	sel := func(pool string) burninv1alpha1.TargetSelector {
 		return burninv1alpha1.TargetSelector{NodeSelector: map[string]string{poolLabel: pool}}
 	}
-	waitEnforced(t, run(unmapped, "probe", sel("team-a")))
+	waitEnforced(t, run(unmapped, "probe", sel("team-a")), "no burnin.glimmer.ai/node-pool label")
 
 	expectAdmit(t, "own pool", run(team, "own", sel("team-a")))
 	expectAdmit(t, "own pool plus a narrowing label", run(team, "narrow", burninv1alpha1.TargetSelector{
@@ -307,7 +359,7 @@ func TestAdmissionLimitsCapDurationAndAllowListRegistriesHostPathsAndCapabilitie
 			}
 		})
 	}
-	waitEnforced(t, customTest(ns, "probe", nil)) // registry.invalid/never-pulled is not under /ok/
+	waitEnforced(t, customTest(ns, "probe", nil), "allowedRegistries") // registry.invalid/never-pulled is not under /ok/
 
 	expectAdmit(t, "within every limit", good("ok", nil))
 	expectAdmit(t, "no image", good("noimg", func(bt *burninv1alpha1.BurnInTest) { bt.Spec.Runner.Image = "" }))
@@ -381,7 +433,7 @@ func TestAdmissionLimitsFailClosedWithoutTheConfigMap(t *testing.T) {
 	key, val := installManifests(t, nil, "limits.yaml") // no ConfigMap at all
 	ns := tenantNamespace(t, key, val, nil)
 	// Here the missing-params denial IS the behaviour under test.
-	waitDenied(t, customTest(ns, "probe", nil), true)
+	waitDenied(t, customTest(ns, "probe", nil), "no params found")
 	expectDeny(t, "no parameter ConfigMap", "", customTest(ns, "x", func(bt *burninv1alpha1.BurnInTest) {
 		bt.Spec.Runner.Image = "ghcr.io/baldwinspc/x:v1"
 	}))
@@ -391,7 +443,7 @@ func TestAdmissionLimitsFailClosedWithoutTheConfigMap(t *testing.T) {
 func TestAdmissionLimitDefaultsAdmitTheProjectsOwnRunners(t *testing.T) {
 	key, val := installManifests(t, map[string]string{}, "limits-configmap.yaml", "limits.yaml")
 	ns := tenantNamespace(t, key, val, nil)
-	waitEnforced(t, customTest(ns, "probe", nil)) // registry.invalid is not allowed by default
+	waitEnforced(t, customTest(ns, "probe", nil), "allowedRegistries") // registry.invalid is not allowed by default
 	expectAdmit(t, "default registry, kmsg, SYSLOG, a day", customTest(ns, "ok", func(bt *burninv1alpha1.BurnInTest) {
 		bt.Spec.Runner.Image = "ghcr.io/baldwinspc/glimmer-burnin-host-health:v1"
 		bt.Spec.Runner.HostPaths = []burninv1alpha1.HostPathMount{{Path: "/dev/kmsg", MountPath: "/dev/kmsg"}}
@@ -399,6 +451,24 @@ func TestAdmissionLimitDefaultsAdmitTheProjectsOwnRunners(t *testing.T) {
 		bt.Spec.Runner.Capabilities = []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}
 		bt.Spec.DurationSeconds = 86400
 	}))
+}
+
+// Removing every test's own limit policies and installing them again, after a
+// policy refresh has run in between, still leaves them enforceable: the
+// ConfigMap param informer outlives the gap (installParamInformerAnchor).
+func TestAdmissionLimitsEnforcedAgainAfterAllWereRemoved(t *testing.T) {
+	for round := range 2 {
+		if round > 0 {
+			// Longer than the apiserver's 1s policy refresh, so one runs with
+			// none of this test's policies bound.
+			time.Sleep(2500 * time.Millisecond)
+		}
+		t.Run(fmt.Sprintf("round%d", round), func(t *testing.T) {
+			key, val := installManifests(t, map[string]string{}, "limits-configmap.yaml", "limits.yaml")
+			ns := tenantNamespace(t, key, val, nil)
+			waitEnforced(t, customTest(ns, "probe", nil), "allowedRegistries")
+		})
+	}
 }
 
 // The aggregated roles grant what docs/tenancy.md says and no more. envtest runs
