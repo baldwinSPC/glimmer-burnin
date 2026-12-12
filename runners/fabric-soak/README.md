@@ -62,7 +62,7 @@ which is the fabricated-measurement failure this project forbids everywhere.
 
 The port counters — symbol errors, link recoveries, link-downs, receive errors —
 are lifetime totals. A NIC that has been up for two hundred days shows a large
-`symbol_error_counter` that says nothing about the last four hours; reporting it
+`symbol_error` that says nothing about the last four hours; reporting it
 raw would make every long-lived node look faulty and every freshly booted one
 look clean.
 

@@ -63,10 +63,11 @@ and no calibrated floor exists.
 | exit | meaning here |
 |---|---|
 | 0 | every solve passed the residual check |
-| 1 | **a solve's residual check FAILED** — the collective computed a wrong answer, whatever mpirun's own exit status was |
+| 1 | **a solve's residual check FAILED** — the collective computed a wrong answer, whatever mpirun's own exit status was. Also, before anything launches, a node the operator knows carries more accelerators (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) than this pod can see: `ExpectedHardwareAbsent` |
 | 3 | anything that stopped a solve from being judged: no device, a budget the visible devices do not match, a part the image has no code for, a rank that never joined, a CUDA or allocation error (`HPLMXP_ERROR`), mpirun failing before a residual was printed, or exiting non-zero after a PASSED one |
 
-There is no skip path: a node with no accelerator is exit 3.
+There is no skip path: a node with no accelerator is exit 3, unless the node
+is known to carry accelerators, which makes it exit 1.
 
 ## Metrics
 
@@ -102,9 +103,11 @@ that leaves room for the 16-bit panel buffers and the context. Override with
 
 The device code is real cubins for sm_80, sm_90, sm_100 and sm_120 (A100/L40S,
 H100/H200/GH200, B200/B300/GB200/GB300, RTX PRO 6000 Blackwell and GB10) plus
-compute_120 PTX; the build asserts each is in the binary. Before anything
-launches, the wrapper asks the loader whether each device can run this binary
-and refuses (exit 3) if not.
+compute_120 PTX; the build asserts each is in the binary, and
+`assert-cuda-arch.sh` (shared by every CUDA runner) that the list covers the
+catalog. Before anything launches, the probe holds each device to the list the
+image was built with (`cuda_arch_gate.h`), then asks the loader whether it can
+run this binary, and refuses (exit 3) if not.
 
 ## Known limits
 

@@ -73,7 +73,23 @@ func TestEveryBuiltCDNAArchHasThermalCeilings(t *testing.T) {
 			continue
 		}
 		for _, m := range targets.FindAllStringSubmatch(string(body), -1) {
-			for _, a := range gfxTarget.FindAllString(m[1], -1) {
+			list := m[1]
+			if strings.TrimSpace(list) == "" {
+				// Empty is the shared rocm_targets list, which is what the
+				// image then builds.
+				shared, err := os.ReadFile(filepath.Join(d, "rocm_targets"))
+				if err != nil {
+					t.Errorf("%s: GPU_TARGETS is empty and there is no rocm_targets to build from: %v", d, err)
+					continue
+				}
+				list = ""
+				for _, l := range strings.Split(string(shared), "\n") {
+					if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+						list += l + " "
+					}
+				}
+			}
+			for _, a := range gfxTarget.FindAllString(list, -1) {
 				if isCDNA(a) && !table[a] {
 					t.Errorf("%s builds for %s, a CDNA arch with no row in thermal-soak-rocm/thermal_ceiling.h",
 						d, a)

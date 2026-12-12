@@ -72,6 +72,11 @@ type Test struct {
 	// TestResult.VariantAxes exists instead of asking a consumer to parse names.
 	Parent string `json:"parent,omitempty"`
 
+	// Stage is the mixed-load stage the profile entry put this execution in,
+	// or empty when it runs on its own. Every cell of a varied entry inherits
+	// it. Only the operator runs a stage concurrently; see
+	// api/v1alpha1.ProfileTest.Stage.
+	Stage string `json:"stage,omitempty"`
 	// PairNodes are this unit's two endpoints, server first, when it is one
 	// pair of a PairSchedule; nil for every other test, including a plain Pair
 	// test, whose endpoints are the run's two targets. Pinned so a pair's roles

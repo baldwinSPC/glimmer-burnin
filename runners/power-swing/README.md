@@ -511,10 +511,20 @@ the start, and two anchors would split the grid. A rank that cannot reach rank
 0, or a rank 0 that does not see every rank within
 `BURNIN_SYNC_BARRIER_TIMEOUT_S`, exits Error and names the missing ranks.
 
+The soak swing (the default mode) meets at the same barrier at Group scope:
+once every rank's devices are set up and idle, the duty cycle starts at the
+agreed instant and its later edges stay on that grid, so every node's OFF to ON
+ramp lands together. It reports the same `syncBarrier*` figures, plus
+`syncSteps` and `syncStepLag*` against the grid. `power-swing-rocm` carries a
+byte-identical `rack_barrier.h` and does the same in its soak swing; it has no
+pulse mode and refuses `BURNIN_POWER_SWING_MODE=pulse`. Sequential device
+concurrency is an Error at Group scope, because only one device per node would
+start on the grid.
+
 The operator refuses a Group-scope power-swing at start, before any cordon or
 pod, unless:
 
-- the runner is in pulse mode (the soak mode has no barrier);
+- the runner mode is `soak` (or unset) or `pulse`;
 - the BurnInRun carries `burnin.glimmer.ai/rack-power-budget-watts`, a positive
   whole number of watts;
 - every target Node carries `burnin.glimmer.ai/power-watts`, whole watts, and

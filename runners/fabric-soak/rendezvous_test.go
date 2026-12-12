@@ -216,8 +216,8 @@ func TestServerCountersReachTheClient(t *testing.T) {
 	defer tln.Close()
 	port := tln.Addr().(*net.TCPAddr).Port
 
-	base := railCounters{"mlx5_0/1": {"symbol_error_counter": 10}, "mlx5_1/1": {"link_downed": 2}}
-	now := railCounters{"mlx5_0/1": {"symbol_error_counter": 13}, "mlx5_1/1": {"link_downed": 2}}
+	base := railCounters{"mlx5_0/1": {"symbol_error": 10}, "mlx5_1/1": {"link_downed": 2}}
+	now := railCounters{"mlx5_0/1": {"symbol_error": 13}, "mlx5_1/1": {"link_downed": 2}}
 	go serveControl(tln, newControlServer(func() (railCounters, railCounters) { return base, now }, nil, "", ""))
 
 	// A silent probe, left open for the whole request.

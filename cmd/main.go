@@ -269,7 +269,10 @@ func main() {
 			"--rack-ramp-interval, counted across every BurnInRun. 0 sets no ramp. Set both or neither.")
 	flag.DurationVar(&racks.RampInterval, "rack-ramp-interval", 0,
 		"Facility ramp interval; see --rack-ramp-nodes. A run may ramp more slowly, never faster.")
-	opts := zap.Options{Development: true}
+	// Production logging: JSON, info level, sampled. Development mode (console
+	// output, debug level, stack traces on every warning) is one flag away for a
+	// person at a terminal: --zap-devel.
+	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	if rackNodes < 0 || rackNodes > math.MaxInt32 || racks.PowerBudgetWatts < 0 {

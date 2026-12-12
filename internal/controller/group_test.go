@@ -212,8 +212,8 @@ func TestGroup_RendezvousEnvironment(t *testing.T) {
 		if pod.Spec.Subdomain != svc {
 			t.Errorf("rank %d: subdomain = %q, want %q", rank, pod.Spec.Subdomain, svc)
 		}
-		if pod.Spec.NodeSelector[corev1.LabelHostname] != nodes[rank] {
-			t.Errorf("rank %d landed on %q, want %q", rank, pod.Spec.NodeSelector[corev1.LabelHostname], nodes[rank])
+		if pinnedNode(pod) != nodes[rank] {
+			t.Errorf("rank %d landed on %q, want %q", rank, pinnedNode(pod), nodes[rank])
 		}
 	}
 
@@ -677,7 +677,7 @@ func TestNodeAndPairDeadlinesAreUnchanged(t *testing.T) {
 	run := newRun("run1", "p", "spark-a")
 	want := int64(300 + deadlineGraceSeconds)
 
-	node, err := podForTest(run, 0, 1, "t", spec, nil, "spark-a", "",
+	node, err := podForTest(run, 0, 1, "t", spec, nil, "spark-a", nil,
 		run.Spec.Target, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -687,7 +687,7 @@ func TestNodeAndPairDeadlinesAreUnchanged(t *testing.T) {
 	}
 
 	for _, role := range []string{pairRoleServer, pairRoleClient} {
-		pair, err := podForTest(run, 0, 1, "t", spec, nil, "spark-a", "",
+		pair, err := podForTest(run, 0, 1, "t", spec, nil, "spark-a", nil,
 			run.Spec.Target, &rendezvous{
 				scope: burninv1alpha1.ScopePair, role: role, service: "svc", peerRole: "other",
 			})

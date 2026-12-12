@@ -387,7 +387,8 @@ int main() {
   if (countErr == cudaErrorNoDevice) visible = 0;
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRun("VRAM_PATTERN_FAIL", kExitFail, plan.message);
   if (plan.outcome == devices::Plan::Skip) return wholeRun("VRAM_PATTERN_SKIP", kExitSkip, plan.message);
   if (plan.outcome == devices::Plan::Error) return wholeRun("VRAM_PATTERN_ERROR", kExitError, plan.message);
 

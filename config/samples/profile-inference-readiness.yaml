@@ -8,29 +8,24 @@
 # testRef into node-acceptance.yaml, variant-sweep.yaml or
 # pair-network-acceptance.yaml.
 #
-# WHAT THIS PROFILE CANNOT DO YET, AND WHY IT SAYS SO INSTEAD OF PRETENDING
+# WHAT THIS PROFILE DOES NOT COVER YET
 # ---------------------------------------------------------------------------
-# Five of the cells an inference-readiness suite wants name a TestKind that
-# does not exist in this repository — no runner, no image, nothing to
-# reference:
+# Every kind and testRef named in the profile below exists. The three cells an
+# inference-readiness suite also wants but this repository has no TestKind for
+# are listed in the commented PLANNED block at the end of the tests list; every
+# kind named there is a comment, never configuration:
+# api/v1alpha1/samples_test.go fails if an uncommented `kind:` in this directory
+# is not in the TestKind vocabulary.
 #
-#   power-swing        rapid power-cycling under load (P4.2-shaped; roadmap
-#                       item, docs/vendors/nvidia.md: "Planned, not written")
-#   model-load          time-to-first-token / load-time acceptance (P4.3)
-#   partition-smoke      MIG/partition-aware smoke (no MIG-specific kind yet;
-#                       every existing kind's MIG handling is a SKIP, not a
-#                       measurement of the partition itself)
-#   inference-canary     a short serving-shaped burst plus a longer soak cell
-#                       (P4.1 — the kind this profile most needs and has
-#                       least of)
-#   memory retention      memtest86+-shaped retention testing under sustained
-#                       load; host-memory-stress (below) covers correctness,
-#                       not retention under duration
+# Tracked in #425:
+#   model-load        time-to-first-token / load-time acceptance
+#   partition-smoke   MIG/partition-aware smoke; every existing kind's MIG
+#                     handling is a Skip, not a measurement of the partition
+#   inference-canary  a short serving-shaped burst plus a longer soak cell
 #
-# Rather than omit the shape of the suite, each is named below as a comment at
-# the point it would slot in, so a reader sees what is MISSING rather than
-# concluding the list is complete. Tracked in #425 so the gap has one place to
-# close against rather than five silent absences.
+# power-swing and memory-retention exist as kinds and have cells below, but
+# neither has a published default image (#532): the two tests defined at the end
+# of this file name a REPLACE-ME image in spec.runner.image, which you must set.
 
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile
@@ -53,13 +48,14 @@ spec:
           axes: {precision: fp8}
         - name: bf16
           axes: {precision: bf16}
-    # MISSING: power-swing (rapid power-cycling). No TestKind exists. Would
-    # slot in here, after the throughput cells and before the fabric ones —
-    # see the file header.
+    # Power-delivery transients: load alternated on a duty cycle, which a
+    # sustained soak cannot see. Gates on correctness only (see the test).
+    - testRef: power-swing-inference
     - testRef: memory-bandwidth
-    # MISSING: a retention-focused memory test. host-memory-stress below
-    # covers correctness; it is not memtest86+'s retention shape. See header.
     - testRef: host-memory-stress
+    # Retention: hold a pattern untouched and read it back. host-memory-stress
+    # covers correctness under access; this covers a cell that fades.
+    - testRef: memory-retention-inference
     # Node-scope NCCL: the intra-node collective inference's own tensor-
     # parallel traffic exercises, at a small message size representative of a
     # single serving step rather than a training all-reduce's large one.
@@ -113,10 +109,12 @@ spec:
             - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
     # The fabric half, Pair-scope, at the same small-message shape.
     - testRef: nccl-allreduce-pair
-    # MISSING: model-load (time-to-first-token / load-time), partition-smoke
-    # (MIG/partition-aware), inference-canary (serving-shaped burst + a
-    # 30-minute soak cell). See the file header; #425 tracks all three plus
-    # power-swing and retention testing together.
+    #
+    # PLANNED, NOT CONFIGURED. Nothing below is a testRef, and none of these
+    # names may become one until its kind exists on main (#425):
+    #   - model-load
+    #   - partition-smoke
+    #   - inference-canary
   sinks: []
 ---
 # The Node-scope NCCL cell above, sized for inference rather than reused from
@@ -154,6 +152,49 @@ spec:
       # device by its own design, distinct from the multi-device conversion
       # node-acceptance.yaml's header describes.
       nvidia.com/gpu: "2"
+---
+# power-swing has no published default image (#532): build runners/power-swing
+# and name it here. Thresholdless on everything but correctness by design — no
+# one has yet calibrated a post-ramp clock floor or ramp power ceiling.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: power-swing-inference
+spec:
+  kind: power-swing
+  scope: Node
+  durationSeconds: 120
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: nonfiniteCount
+      comparison: Equal
+      value: "0"
+  resources:
+    limits:
+      nvidia.com/gpu: "1"
+---
+# memory-retention has no published default image (#532): build
+# runners/memory-retention and name it here. The duration must leave at least
+# 30 s per pattern after the fill/verify reserve or the runner refuses; set
+# resources.limits.memory (or BURNIN_RETENTION_MB) to size the region.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: memory-retention-inference
+spec:
+  kind: memory-retention
+  scope: Node
+  durationSeconds: 300
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:REPLACE-ME
+  thresholds:
+    - metric: retentionBitFlips
+      comparison: Equal
+      value: "0"
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInRun

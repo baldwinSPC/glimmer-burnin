@@ -1,8 +1,7 @@
 # NVIDIA
 
-The reference implementation, and the only vendor whose runners have been
-executed on real silicon. Everything else in `docs/vendors/` is measured against
-what is written here.
+The project records NVIDIA qualification on DGX Spark (GB10). Each runner
+has its own architecture coverage and pinned image. [Hardware results](../../README.md#qualified-on-hardware--and-which-tags-that-covers)
 
 ## Coverage
 

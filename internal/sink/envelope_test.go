@@ -495,6 +495,34 @@ func TestEnvelopeFor_CarriesTheProgressItIsGiven(t *testing.T) {
 	}
 }
 
+// status.stages reaches the envelope intact, so a run that settles Error only
+// because a stage's members never overlapped carries the reason to a consumer.
+func TestEnvelopeCarriesStages(t *testing.T) {
+	run := sampleRun()
+	if env := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, "Passed", time.Unix(1750000100, 0), nil, false, nil); env.Stages != nil {
+		t.Fatalf("a run without stages delivered %+v", env.Stages)
+	}
+
+	lo := metav1.NewTime(time.Unix(1750000000, 0))
+	hi := metav1.NewTime(time.Unix(1750000600, 0))
+	run.Status.Stages = []burninv1alpha1.StageResult{{
+		Name: "mix", Node: "spark-a", Phase: burninv1alpha1.RunPassed, Tests: []string{"health", "soak"},
+		WindowSeconds: 600, OverlapStartedAt: &lo, OverlapEndedAt: &hi, OverlapSeconds: 600, FinishedAt: &hi,
+	}}
+	env := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, "Passed", time.Unix(1750000700, 0), nil, false, nil)
+	if len(env.Stages) != 1 {
+		t.Fatalf("stages = %+v", env.Stages)
+	}
+	got := env.Stages[0]
+	if got.Name != "mix" || got.Node != "spark-a" || got.Phase != "Passed" || got.OverlapSeconds != 600 ||
+		!reflect.DeepEqual(got.Tests, []string{"health", "soak"}) || got.OverlapStart == nil || !got.OverlapStart.Equal(lo.Time) {
+		t.Errorf("stage = %+v", got)
+	}
+	if err := env.Validate(); err != nil {
+		t.Errorf("an envelope with stages does not validate: %v", err)
+	}
+}
+
 func TestEnvelopeCarriesSchemaMajor(t *testing.T) {
 	run := sampleRun()
 	env := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, PhaseKey(run.Status.Phase), time.Unix(1, 0), nil, false, nil)

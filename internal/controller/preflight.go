@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
 // Pre-flight: spec.preflight. Issue #632.
@@ -169,7 +170,7 @@ func (r *BurnInRunReconciler) preflight(ctx context.Context, run *burninv1alpha1
 			}
 		}
 		if spec.Enabled(burninv1alpha1.PreflightImagesResolve) {
-			for _, short := range unresolvableImages(p.Tests, vendorOf(fp)) {
+			for _, short := range unresolvableImages(p.Tests, vendorsOf(fp)) {
 				fail(name, burninv1alpha1.PreflightImagesResolve, "%s", short)
 			}
 		}
@@ -251,12 +252,12 @@ func isFabricResourceOf(t *plannedTest, name corev1.ResourceName) bool {
 // unresolvableImages names every planned test whose runner image does not
 // resolve for a node of this vendor. vendor "" is unknown, not a mismatch:
 // Resolve answers the default for it, exactly as the pod builder will.
-func unresolvableImages(tests []plannedTest, vendor string) []string {
+func unresolvableImages(tests []plannedTest, vendors []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for i := range tests {
 		t := &tests[i]
-		if _, err := runnerImage(&t.Spec, vendor); err != nil {
+		if _, err := runnerimages.ResolveTest(&t.Spec, vendors); err != nil {
 			line := fmt.Sprintf("test %s: %v", t.Name, err)
 			if !seen[line] {
 				seen[line] = true

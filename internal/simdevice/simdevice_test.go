@@ -246,8 +246,8 @@ var foldEntry = regexp.MustCompile(`\{"([a-z_0-9]+)",\s*devices::Fold::`)
 // fails here until the simulation speaks it too.
 func TestFoldTablesMatchTheRunnersSource(t *testing.T) {
 	for _, k := range DeviceKinds {
-		for _, r := range []*Runner{k.NVIDIA, k.AMD} {
-			if r == nil || r.Source == "" {
+		for _, r := range k.Runners() {
+			if r.Source == "" {
 				continue
 			}
 			src, err := os.ReadFile(filepath.Join("..", "..", "runners", r.Dir, r.Source))
@@ -277,10 +277,8 @@ func TestFoldTablesMatchTheRunnersSource(t *testing.T) {
 func TestEveryDeviceRunnerIsSimulated(t *testing.T) {
 	have := map[string]bool{}
 	for _, k := range DeviceKinds {
-		for _, r := range []*Runner{k.NVIDIA, k.AMD} {
-			if r != nil {
-				have[r.Dir] = true
-			}
+		for _, r := range k.Runners() {
+			have[r.Dir] = true
 		}
 	}
 	matches, err := filepath.Glob("../../runners/*/device_fold.h")
@@ -292,6 +290,8 @@ func TestEveryDeviceRunnerIsSimulated(t *testing.T) {
 	notYetSimulated := map[string]string{
 		"hpl-mxp": "a Group-scope MPI solve: device_fold.h folds only the watch's telemetry, and the " +
 			"verdict (residual, GFLOPS, markers) comes from the Go wrapper around mpirun",
+		"nccl-rocm": "a Pair/Group collective: device_fold.h is only its allocation budget check (no " +
+			"kDeviceFold table), and the verdict is the bandwidth of a collective across pods",
 	}
 	for _, m := range matches {
 		dir := filepath.Base(filepath.Dir(m))

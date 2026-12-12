@@ -160,6 +160,12 @@ RUN set -eu; \
 RUN ldd /out/gemm_sweep | tee /out/ldd.txt \
     && ! grep -qiE 'libcud(art|a)|libnv' /out/ldd.txt
 
+# These two pin ONE arch-specific target on purpose, so the check is that the
+# binary carries exactly that target; the catalog parts it does not cover are
+# printed, and the runtime gate turns them into an Error naming the target.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/gemm_sweep "$(cat /out/cuda_arch)"
+
 # ── both sides of the SM120-MMA guard get compiled, every build ───────────────
 #
 # gemm_sweep.cu's fp4 and fp8 cells sit behind

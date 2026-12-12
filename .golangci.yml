@@ -140,6 +140,13 @@ linters:
       - path: runners/fabric-soak/perftest\.go
         linters: [unused]
 
+      # runners/*/ibcounters.go is the same arrangement: host-health reads the
+      # counter table but does its own saturation check, so ibCeiling and
+      # ibExtraCeilings are fabric-soak's half of the shared file. Comes off if
+      # host-health switches to ibCeiling.
+      - path: runners/host-health/ibcounters\.go
+        linters: [unused]
+
       # The same trade for fabric-bw's shared copies (#685). rdma.go is
       # byte-identical with the other fabric runners and fabric-bw uses only its
       # sysfs value normaliser (readTrimmed): libfabric picks its own domain, so
