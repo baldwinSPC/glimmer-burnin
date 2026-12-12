@@ -123,12 +123,14 @@ jobs:
           BURNIN_ENVTEST: required
         run: go test ./... -count=1 -race -coverprofile=cover.out -coverpkg=./...
 
-      # A floor, not a target: set just below the figure at the time it was added
-      # (67.8% without envtest, which CI adds to). Raise it when coverage rises;
-      # lowering it is a decision a reviewer should see.
+      # A ratchet: raise it as coverage grows, never lower it without a
+      # reviewer seeing why. Set below the 71.9-72.0% this step measured on
+      # ubuntu-latest with envtest (Dec 2026), leaving headroom for noise
+      # between batches. Measure from this step's output, not locally: a macOS
+      # run skips the Linux-only code and reads differently.
       - name: Coverage floor
         env:
-          COVERAGE_FLOOR: "65.0"
+          COVERAGE_FLOOR: "71.0"
         run: |
           total=$(go tool cover -func=cover.out | awk '/^total:/ {sub("%","",$3); print $3}')
           echo "total statement coverage: ${total}% (floor ${COVERAGE_FLOOR}%)"
@@ -138,13 +140,21 @@ jobs:
       # Fuzz the parsers that read untrusted bytes. Short on purpose: this is a
       # smoke run on every PR, not a campaign. A crash writes its input under
       # testdata/fuzz, which then runs as an ordinary test from then on.
-      - name: Fuzz (30s each)
+      # hack/invariants fails if a `func FuzzX` exists that this step does not
+      # name, so a new target cannot sit here unfuzzed.
+      - name: Fuzz (20-30s each)
         run: |
           go test ./pkg/runner -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
           go test ./pkg/runner -run '^$' -fuzz '^FuzzArtifactFenceNeverCorruptsParsing$' -fuzztime 30s
+          go test ./pkg/runner -run '^$' -fuzz '^FuzzSkipMarkers$' -fuzztime 20s
           go test ./pkg/report -run '^$' -fuzz '^FuzzDecodeEnvelopes$' -fuzztime 30s
+          go test ./pkg/compare -run '^$' -fuzz '^FuzzTelemetrySeries$' -fuzztime 20s
+          go test ./pkg/nodetelemetry -run '^$' -fuzz '^FuzzKmsgMachineCheck$' -fuzztime 20s
+          go test ./pkg/nodetelemetry -run '^$' -fuzz '^FuzzParseRASCount$' -fuzztime 20s
+          go test ./pkg/nodetelemetry -run '^$' -fuzz '^FuzzParseNvidiaMem$' -fuzztime 20s
           go test ./internal/controller -run '^$' -fuzz '^FuzzLoadPlan$' -fuzztime 30s
           go test ./runners/dcgm-diag -run '^$' -fuzz '^FuzzParseDiagJSON$' -fuzztime 30s
+          go test ./runners/host-health -run '^$' -fuzz '^FuzzKernelLogSignatures$' -fuzztime 20s
 
       # The host-only C++ unit tests again, rebuilt under ASan + UBSan (#733).
       # The Test step above runs them plain; this is the same harness with
