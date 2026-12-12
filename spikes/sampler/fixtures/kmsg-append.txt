@@ -1,5 +1,0 @@
-3,500,1000,-;NVRM: Xid (PCI:0000:01:00): 79, pid=0, GPU has fallen off the bus.
- SUBSYSTEM=pci
-6,501,1001,-;usb 1-1: new device
-3,502,1002,-;amdgpu 0000:03:00.0: amdgpu: GPU reset begin!
-3,503,1003,-;NVRM: Xid: 13, Graphics SM Warp Exception
