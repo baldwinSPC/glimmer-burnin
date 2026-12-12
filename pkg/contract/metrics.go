@@ -328,6 +328,7 @@ var attributionSubjects = map[TestKind]string{
 	// The slowest device's read path is the worst device: a degraded PCIe
 	// path between one GPU and the storage shows there first.
 	KindGPUDirectStorage: "gdsReadBandwidthGBs",
+	KindP2PLinkSoak:      "p2pLinkMinBandwidthGBs",
 }
 
 // AttributionSubject returns the metric a kind's Attribution-aggregated names
@@ -1638,6 +1639,97 @@ var registry = map[string]Metric{
 	"gdsFirstFaultSide": {
 		Name: "gdsFirstFaultSide", Unit: UnitNone,
 		Description:  "which check found the first wrong word: gpu (the cuFile read back into GPU memory) or host (the independent O_DIRECT read) — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// --- p2p-link-soak (#941) ------------------------------------------------
+	//
+	// Peer copies round-robin over every DIRECTED link between the node's
+	// accelerators for the whole window (runners/p2p-link-soak/p2p_soak.h).
+	// A link's bandwidth floor is its worst window; the gated figure is the
+	// worst link's floor. A floor depends on the part and the link generation,
+	// so it is a profile threshold, never an internal Fail. Every word that
+	// crosses is verified on the receiver, so p2pMiscompares is Acceptance
+	// with no calibration, like miscompares.
+	"p2pLinkMinBandwidthGBs": {
+		Name: "p2pLinkMinBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "peer-copy bandwidth of the slowest directed GPU-to-GPU link in its worst window, in GB/s — the floor a degraded NVLink/XGMI lane or a narrow-trained PCIe path shows up in",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkBandwidthSpreadPct": {
+		Name: "p2pLinkBandwidthSpreadPct", Unit: UnitPercent,
+		Description:       "(fastest - slowest) / fastest of the directed links' bandwidth floors, in percent; a healthy mesh of like links is flat, so one slow link reads high however fast the others are. The runner skips a single-device node rather than print n/a, but gate it RequiredIfMeasurable like every spread",
+		Aggregation:       AggMax,
+		Combination:       CombineMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"p2pLinkWindowSpreadPct": {
+		Name: "p2pLinkWindowSpreadPct", Unit: UnitPercent,
+		Description:       "the largest (best window - worst window) / best window of any one link over the soak, in percent — a link that degraded or flapped while warm. n/a when the budget was one window (under ten seconds), so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		Combination:       CombineMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"p2pMiscompares": {
+		Name: "p2pMiscompares", Unit: UnitNone,
+		Description:  "count of 32-bit words that arrived over a peer link different from what the source wrote, over every link and batch; any nonzero is a Fail",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkErrors": {
+		Name: "p2pLinkErrors", Unit: UnitNone,
+		Description:  "link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkUncorrectedErrors": {
+		Name: "p2pLinkUncorrectedErrors", Unit: UnitNone,
+		Description:  "uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkCount": {
+		Name: "p2pLinkCount", Unit: UnitNone,
+		Description:  "directed GPU-to-GPU links the soak measured: n x (n - 1) for n devices",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pBufferBytes": {
+		Name: "p2pBufferBytes", Unit: UnitNone,
+		Description:  "bytes in one peer copy (BURNIN_P2P_BUFFER_MB); the configuration the bandwidth was measured at",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pWindows": {
+		Name: "p2pWindows", Unit: UnitNone,
+		Description:  "windows the soak was cut into; each link's floor is its worst window",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pWindowS": {
+		Name: "p2pWindowS", Unit: UnitSeconds,
+		Description:  "length of one window, in seconds",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pCycles": {
+		Name: "p2pCycles", Unit: UnitNone,
+		Description:  "complete round-robin passes over every link; at least one however short the budget",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// A LABEL: "src->dst" runtime device ordinals.
+	"p2pWorstLink": {
+		Name: "p2pWorstLink", Unit: UnitNone,
+		Description:  "the directed link (src->dst, runtime device ordinals) whose floor is p2pLinkMinBandwidthGBs",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -4877,6 +4969,11 @@ var SpreadMetrics = []string{
 	// Across a fabric soak's rails rather than a node's devices, but the same
 	// shape and the same trap: n/a on a node with one rail.
 	"railBandwidthSpreadPct",
+	// Across a node's directed peer links, and across one link's windows
+	// (p2p-link-soak). Never n/a in practice — the runner skips below two
+	// devices — but the same registered shape.
+	"p2pLinkBandwidthSpreadPct",
+	"p2pLinkWindowSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.

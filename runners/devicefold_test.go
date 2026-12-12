@@ -85,6 +85,10 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"pcie-link-soak":      true,
 		"pcie-link-soak-rocm": true,
 		"gpudirect-storage":   true,
+		// #941: one verdict over every directed link among every allocated
+		// device; the fold names an end of the slowest link.
+		"p2p-link-soak":      true,
+		"p2p-link-soak-rocm": true,
 	}
 
 	exempt := map[string]string{

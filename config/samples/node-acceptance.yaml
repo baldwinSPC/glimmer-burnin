@@ -21,7 +21,7 @@
 #
 # KINDS THAT STILL NEED AN EXPLICIT spec.runner.image (generated — do not edit
 # by hand; the guard above compares this line against runnerimages.WithoutDefault):
-#   cpu-bench, cpu-soak, custom, disk-soak, fabric-bw, fabric-soak, fingerprint-probe, gpudirect-storage, hpl-mxp, memory-retention, node-cycle, pcie-link-soak, power-swing, redfish-oob, rvs-diag, vram-pattern, xpu-diag
+#   cpu-bench, cpu-soak, custom, disk-soak, fabric-bw, fabric-soak, fingerprint-probe, gpudirect-storage, hpl-mxp, memory-retention, node-cycle, p2p-link-soak, pcie-link-soak, power-swing, redfish-oob, rvs-diag, vram-pattern, xpu-diag
 #
 # ─── THRESHOLDS FAIL CLOSED ───────────────────────────────────────────────────
 #

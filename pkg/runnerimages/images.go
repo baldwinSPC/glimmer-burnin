@@ -567,6 +567,9 @@ func WithoutDefault() []contract.TestKind {
 		// #944: source only. Neither the image nor the cuFile path has been
 		// built or run on real hardware yet, so no tag exists to default to.
 		contract.KindGPUDirectStorage,
+		// #941: source and simulated-device tests only. Neither image has run
+		// on NVLink or XGMI hardware, so no tag exists to default to.
+		contract.KindP2PLinkSoak,
 	}
 }
 

@@ -92,6 +92,7 @@ var postures = map[contract.TestKind]Posture{
 	// Also loads the HOST's libcufile, whose logging and config paths are the
 	// host's, not this project's.
 	contract.KindGPUDirectStorage: {NonRoot: true, Why: gpuRuntime},
+	contract.KindP2PLinkSoak:      {NonRoot: true, Why: gpuRuntime},
 }
 
 // PostureFor returns a kind's row, and the zero Posture for a kind with none.

@@ -977,6 +977,7 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"power-swing-rocm":    "duty-cycles a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
 		"gemm-sweep-rocm":     "runs one HIP matrix-instruction GEMM per precision; same device-plugin path, no NVIDIA driver injection",
 		"pcie-link-soak-rocm": "copies host-device through HIP and reads sysfs; same device-plugin path, no NVIDIA driver injection",
+		"p2p-link-soak-rocm":  "copies between HIP devices over XGMI and verifies on the receiver; same device-plugin path, no NVIDIA driver injection",
 	}
 
 	// Runners whose accelerator is Intel's. Same reasoning as amdAccelerator,

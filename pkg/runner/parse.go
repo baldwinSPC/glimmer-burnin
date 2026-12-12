@@ -450,6 +450,15 @@ var aliases = map[string]map[string]string{
 		"pcie_replay_count": "pcieReplayErrors",
 	},
 
+	// #941. "gbs" folds to "Gbs", not the registered "GBs" suffix, so the
+	// bandwidth floor would otherwise be stored as a bare number. The xid keys
+	// are the soak family's, from the same kmsg/kmsg_watch.h.
+	"p2p-link-soak": {
+		"p2p_link_min_bandwidth_gbs": "p2pLinkMinBandwidthGBs",
+		"xid_count":                  "xidEvents",
+		"xid_fatal_count":            "xidFatalEvents",
+	},
+
 	"nccl": {
 		// nccl-tests' own column names. Both are GB/s there; the unit is
 		// implicit in the tool's output and explicit in ours.

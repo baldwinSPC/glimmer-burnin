@@ -88,12 +88,16 @@ func WindowMeans(x []float64, k int) []float64 {
 }
 
 // telemetryPoint is one line of the soak family's telemetry.jsonl artifact
-// (runners/*/soak_series.h renderArtifact).
+// (runners/*/soak_series.h renderArtifact), or of p2p-link-soak's, whose lines
+// name a directed link and its window bandwidth instead of a device and its
+// clock (runners/p2p-link-soak/p2p_soak.h renderTelemetry).
 type telemetryPoint struct {
 	Device *int     `json:"device"`
 	T      float64  `json:"t"`
 	Warmup bool     `json:"warmup"`
 	SmMHz  *float64 `json:"smMHz"`
+	Link   *string  `json:"link"`
+	BwGBs  *float64 `json:"bwGBs"`
 }
 
 const (
@@ -106,7 +110,9 @@ const (
 // returns, per device, the post-warm-up SM clock cut into DriftWindows window
 // means, keyed name/smMHz[device=N]. This is the within-soak drift the runners
 // summarise as the split-half smClockSteadyStateDeltaPct; here it is a slope
-// over windows with an interval.
+// over windows with an interval. p2p-link-soak's artifact yields, per directed
+// link, its window bandwidths, keyed name/bwGBs[link=S->D], judged in the
+// direction of p2pLinkMinBandwidthGBs (falling is worse).
 //
 // The input may be the artifact itself (one JSON object per line, the first a
 // header) or a runner log holding the fenced block, from which only the block
@@ -136,6 +142,7 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 		return nil, fmt.Errorf("%s: the telemetry.jsonl block is not terminated", name)
 	}
 	byDev := map[int][]telemetryPoint{}
+	byLink := map[string][]telemetryPoint{}
 	for i, l := range lines {
 		if l == "" {
 			continue
@@ -144,6 +151,15 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 		dec := json.NewDecoder(strings.NewReader(l))
 		if err := dec.Decode(&p); err != nil {
 			return nil, fmt.Errorf("%s: telemetry line %d is not a JSON object: %w", name, i+1, err)
+		}
+		if p.Link != nil {
+			if p.BwGBs == nil || math.IsNaN(*p.BwGBs) || math.IsInf(*p.BwGBs, 0) {
+				return nil, fmt.Errorf("%s: telemetry line %d has no finite bwGBs", name, i+1)
+			}
+			if !p.Warmup {
+				byLink[*p.Link] = append(byLink[*p.Link], p)
+			}
+			continue
 		}
 		if p.Device == nil {
 			continue // the header line
@@ -155,7 +171,7 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 			byDev[*p.Device] = append(byDev[*p.Device], p)
 		}
 	}
-	if len(byDev) == 0 {
+	if len(byDev) == 0 && len(byLink) == 0 {
 		return nil, fmt.Errorf("%s: no post-warm-up telemetry points", name)
 	}
 	devs := make([]int, 0, len(byDev))
@@ -174,6 +190,25 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 		out = append(out, Series{
 			Key:    name + "/smMHz[device=" + strconv.Itoa(d) + "]",
 			Metric: "smClockMHz",
+			Step:   "window",
+			Values: WindowMeans(x, DriftWindows),
+		})
+	}
+	links := make([]string, 0, len(byLink))
+	for l := range byLink {
+		links = append(links, l)
+	}
+	sort.Strings(links)
+	for _, l := range links {
+		pts := byLink[l]
+		sort.SliceStable(pts, func(i, j int) bool { return pts[i].T < pts[j].T })
+		x := make([]float64, len(pts))
+		for i, p := range pts {
+			x[i] = *p.BwGBs
+		}
+		out = append(out, Series{
+			Key:    name + "/bwGBs[link=" + l + "]",
+			Metric: "p2pLinkMinBandwidthGBs",
 			Step:   "window",
 			Values: WindowMeans(x, DriftWindows),
 		})

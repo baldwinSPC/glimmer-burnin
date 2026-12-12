@@ -59,6 +59,7 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindGPUDirectStorage: {"GPUDIRECT_STORAGE_SKIP"},
 	contract.KindGemmSweep:        {"GEMM_SWEEP_SKIP"},
 	contract.KindPowerSwing:       {"POWER_SWING_SKIP"},
+	contract.KindP2PLinkSoak:      {"P2P_LINK_SOAK_SKIP"},
 	contract.KindCPUBench:         {},
 }
 

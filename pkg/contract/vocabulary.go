@@ -345,6 +345,20 @@ const (
 	// gate on. See runners/power-swing/power_swing.cu's header comment.
 	KindPowerSwing TestKind = "power-swing"
 
+	// KindP2PLinkSoak is a Node-scope soak of the GPU-to-GPU PEER LINKS
+	// (NVLink, XGMI/Infinity Fabric, or P2P over a PCIe switch) between every
+	// pair of the node's accelerators (#941). It round-robins peer copies over
+	// every directed link for the whole window, verifies every word that
+	// crosses, and reports the worst link's bandwidth floor, the spread
+	// across links and over time, and the link error counters.
+	//
+	// memory-bw measures the peer matrix once; nccl measures a collective
+	// that hides which link is slow. Neither holds the links for hours and
+	// names the one that degraded. A word arriving corrupted is a Fail; a
+	// pair with no peer path is an Error naming it. See
+	// runners/p2p-link-soak/README.md.
+	KindP2PLinkSoak TestKind = "p2p-link-soak"
+
 	// KindCPUBench is a Node-scope measurement of the HOST CPU (#542): double
 	// FMA throughput on the highest-capacity core alone and on every allowed
 	// core (fmaSingleCoreGflops, fmaAllCoreGflops), and STREAM
@@ -457,6 +471,7 @@ var BuiltInKinds = []TestKind{
 	KindRVSDiag,
 	KindThermalSoak,
 	KindPowerSwing,
+	KindP2PLinkSoak,
 	KindNCCL,
 	KindIBWriteBW,
 	KindGPUDirect,
@@ -565,6 +580,11 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// exists specifically to find the parts that fail once they are warm.
 	KindFabricSoak: true,
 
+	// Peer copies over every NVLink/XGMI link back to back for the whole
+	// window: the link PHYs, the switches and the copy engines all run hot,
+	// and that is the condition a marginal lane fails in.
+	KindP2PLinkSoak: true,
+
 	// stressapptest for the whole window. Host RAM rather than the
 	// accelerator — which matters here rather than exempting it, because the
 	// watchdog reading this declaration judges the host CPU package too.
@@ -666,6 +686,7 @@ var soakKinds = map[TestKind]bool{
 	KindFabricSoak:   true,
 	KindMemoryStress: true,
 	KindCPUBench:     true,
+	KindP2PLinkSoak:  true,
 }
 
 // CanSoak reports whether spec.soak may segment this kind.
