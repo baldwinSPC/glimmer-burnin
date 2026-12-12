@@ -77,7 +77,7 @@ func (m *mockBMC) serve(w http.ResponseWriter, r *http.Request) {
 		body, _ = json.Marshal(doc)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // G705: a test fixture serving canned JSON to the code under test
 }
 
 func (m *mockBMC) caPEM() string {
@@ -364,6 +364,7 @@ func TestRedirectOffHostIsRefused(t *testing.T) {
 	m.raw = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/redfish/v1/ThermalEquipment" {
 			// Same server, different host string: still not the configured host.
+			//nolint:gosec // G710: the redirect IS the fixture: the runner must refuse to follow it off its host
 			http.Redirect(w, r, strings.Replace(m.srv.URL, "127.0.0.1", "localhost", 1)+r.URL.Path, http.StatusFound)
 			return true
 		}

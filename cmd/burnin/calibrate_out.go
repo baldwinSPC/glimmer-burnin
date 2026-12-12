@@ -138,19 +138,27 @@ func writeFixtures(dir string, inputs []string, set *envelopeSet) error {
 		}
 	}
 	for i, in := range inputs {
-		raw := filepath.Join(in, "raw")
-		err := filepath.WalkDir(raw, func(p string, e fs.DirEntry, err error) error {
+		// Read through an os.Root on raw/, so a symlink in the tree is refused
+		// rather than followed out of the results directory.
+		r, err := os.OpenRoot(filepath.Join(in, "raw"))
+		if err != nil {
+			if os.IsNotExist(err) || strings.Contains(err.Error(), "not a directory") {
+				continue
+			}
+			return err
+		}
+		err = fs.WalkDir(r.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
 			if err != nil || e.IsDir() {
 				return err
 			}
-			data, err := os.ReadFile(p)
+			data, err := r.ReadFile(filepath.FromSlash(rel))
 			if err != nil {
 				return err
 			}
-			rel, _ := filepath.Rel(in, p)
-			return put(fmt.Sprintf("run-%02d/%s", i+1, filepath.ToSlash(rel)), data)
+			return put(fmt.Sprintf("run-%02d/raw/%s", i+1, rel), data)
 		})
-		if err != nil && !os.IsNotExist(err) && !strings.Contains(err.Error(), "not a directory") {
+		_ = r.Close()
+		if err != nil {
 			return err
 		}
 	}

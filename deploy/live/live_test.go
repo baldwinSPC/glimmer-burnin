@@ -86,7 +86,7 @@ func TestNoSecretsBakedIn(t *testing.T) {
 		if err != nil || info.IsDir() || strings.HasSuffix(p, "_test.go") {
 			return err
 		}
-		b, rerr := os.ReadFile(p)
+		b, rerr := os.ReadFile(p) //nolint:gosec // G122: a test reading its own package's tracked files
 		if rerr != nil {
 			return rerr
 		}

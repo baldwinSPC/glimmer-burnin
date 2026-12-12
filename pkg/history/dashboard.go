@@ -96,7 +96,10 @@ func rateChart(f Fleet) template.HTML {
 		fmt.Fprintf(&s, `<span><i style="background:%s"></i>%s</span> `, palette[ci%len(palette)], template.HTMLEscapeString(ms))
 	}
 	s.WriteString(`</p>`)
-	return template.HTML(s.String())
+	// The only text in this markup is model names, each through
+	// HTMLEscapeString above; the rest is numbers, fixed colours and formatted
+	// months. TestDashboardIsSelfContainedAndEscapes feeds a <script> model.
+	return template.HTML(s.String()) //nolint:gosec // G203: built from escaped names and numbers only, see above
 }
 
 func modelNames(f Fleet) []string {
@@ -130,6 +133,7 @@ var dashFuncs = template.FuncMap{
 		if r < 0 || math.IsNaN(r) {
 			return ""
 		}
+		//nolint:gosec // G203: two formatted numbers in fixed markup, no text from any input
 		return template.HTML(fmt.Sprintf(`<svg width="120" height="10" role="img" aria-label="%.0f%% pass"><rect width="120" height="10" fill="#e3e3e3"/><rect width="%.0f" height="10" fill="#2f9e6e"/></svg>`, r*100, r*120))
 	},
 }

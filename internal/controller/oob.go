@@ -262,11 +262,14 @@ func egressPolicyFor(ctx context.Context, pod *corev1.Pod, rf *burninv1alpha1.Re
 	if err != nil || u.Hostname() == "" {
 		return nil, fmt.Sprintf("spec.redfish.endpoint %q does not parse; no egress policy can be pinned to it", rf.Endpoint)
 	}
-	port := 443
+	port := intstr.FromInt32(443)
 	if ps := u.Port(); ps != "" {
-		if port, err = strconv.Atoi(ps); err != nil {
+		// A TCP port is 16 bits; ParseUint refuses anything wider.
+		p, perr := strconv.ParseUint(ps, 10, 16)
+		if perr != nil || p == 0 {
 			return nil, fmt.Sprintf("spec.redfish.endpoint %q has a bad port", rf.Endpoint)
 		}
+		port = intstr.FromInt32(int32(p))
 	}
 	var ips []net.IP
 	if ip := net.ParseIP(u.Hostname()); ip != nil {
@@ -297,7 +300,7 @@ func egressPolicyFor(ctx context.Context, pod *corev1.Pod, rf *burninv1alpha1.Re
 	}
 	sort.Slice(to, func(i, j int) bool { return to[i].IPBlock.CIDR < to[j].IPBlock.CIDR })
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
-	bmcPort, dns := intstr.FromInt32(int32(port)), intstr.FromInt32(53)
+	bmcPort, dns := port, intstr.FromInt32(53)
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      pod.Name,

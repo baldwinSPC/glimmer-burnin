@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,19 +120,14 @@ func loadSealedInputs(dirs []string) ([]modelbaseline.Input, error) {
 		if fi, err := os.Stat(filepath.Join(d, "envelopes")); err == nil && fi.IsDir() {
 			root = filepath.Join(d, "envelopes")
 		}
-		err = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || filepath.Ext(p) != ".json" {
-				return err
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			out = append(out, modelbaseline.Input{Name: p, Data: data})
-			return nil
-		})
+		// The same os.Root walk compare uses: a symlink out of the sealed
+		// tree is refused, not followed.
+		found, err := walkEnvelopes(root)
 		if err != nil {
 			return nil, err
+		}
+		for _, f := range found {
+			out = append(out, modelbaseline.Input{Name: f.path, Data: f.data})
 		}
 	}
 	return out, nil

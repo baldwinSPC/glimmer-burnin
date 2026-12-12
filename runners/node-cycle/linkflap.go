@@ -283,7 +283,7 @@ func (hostLinks) setUp(iface string, up bool) error {
 	defer func() { _ = syscall.Close(fd) }() // a query socket
 	var req ifreqFlags
 	copy(req.name[:], iface)
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocGIFFLAGS, uintptr(unsafe.Pointer(&req))); e != 0 {
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocGIFFLAGS, uintptr(unsafe.Pointer(&req))); e != 0 { //nolint:gosec // G103: the SIOC[GS]IFFLAGS ioctl ABI takes the ifreq's address
 		return fmt.Errorf("SIOCGIFFLAGS: %w", e)
 	}
 	if up {
@@ -291,7 +291,7 @@ func (hostLinks) setUp(iface string, up bool) error {
 	} else {
 		req.flags &^= iffUp
 	}
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocSIFFLAGS, uintptr(unsafe.Pointer(&req))); e != 0 {
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocSIFFLAGS, uintptr(unsafe.Pointer(&req))); e != 0 { //nolint:gosec // G103: the SIOC[GS]IFFLAGS ioctl ABI takes the ifreq's address
 		if errors.Is(e, syscall.EPERM) {
 			return fmt.Errorf("SIOCSIFFLAGS: %w (the pod needs CAP_NET_ADMIN)", e)
 		}

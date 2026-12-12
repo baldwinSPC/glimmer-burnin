@@ -85,7 +85,7 @@ func (m *mockBMC) serve(w http.ResponseWriter, r *http.Request) {
 		body, _ = json.Marshal(doc)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // G705: a test fixture serving canned JSON to the code under test
 }
 
 func (m *mockBMC) cfg(resetType string) resetConfig {
