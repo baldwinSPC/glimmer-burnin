@@ -167,12 +167,12 @@ func scratchVolume(mounts []corev1.VolumeMount) ([]corev1.Volume, []corev1.Volum
 		}
 	}
 	return []corev1.Volume{{
-			Name:         scratchVolumeName,
-			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-		}}, []corev1.VolumeMount{{
-			Name:      scratchVolumeName,
-			MountPath: scratchMountPath,
-		}}
+		Name:         scratchVolumeName,
+		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+	}}, []corev1.VolumeMount{{
+		Name:      scratchVolumeName,
+		MountPath: scratchMountPath,
+	}}
 }
 
 // podSecurityContext is the pod-level SecurityContext. It is never nil:

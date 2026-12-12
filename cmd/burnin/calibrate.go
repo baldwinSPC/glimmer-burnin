@@ -21,6 +21,7 @@ import (
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/compare"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/stats"
 )
@@ -117,15 +118,19 @@ ALSO WRITTEN (each only when its flag is given)
 `
 
 const (
-	annProvenance      = "burnin.glimmer.ai/provenance"
-	annBasis           = "burnin.glimmer.ai/basis"
-	annPredictedBasis  = "burnin.glimmer.ai/predicted-basis"
-	annCalibration     = "burnin.glimmer.ai/calibration"
 	provPredicted      = "predicted"
 	provGenerated      = "generated"
 	provCalibrated     = "calibrated"
 	calibrationRuleDoc = "floor=p5-max(k*1.4826*MAD,margin*|median|); ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"
 )
+
+func annProvenance() string { return identity.Key("provenance") }
+
+func annBasis() string { return identity.Key("basis") }
+
+func annPredictedBasis() string { return identity.Key("predicted-basis") }
+
+func annCalibration() string { return identity.Key("calibration") }
 
 // calibrateNow is the clock, replaceable so the golden files hold a fixed date.
 var calibrateNow = time.Now
@@ -267,7 +272,7 @@ func (f *calibFlags) calibrate() error {
 	if err != nil {
 		return err
 	}
-	if p := src.Annotations[annProvenance]; p != provPredicted && p != provGenerated {
+	if p := src.Annotations[annProvenance()]; p != provPredicted && p != provGenerated {
 		return fmt.Errorf("profile %s has provenance %q; only a %q or %q profile is calibrated (a measured profile has nothing to correct)",
 			src.Name, p, provPredicted, provGenerated)
 	}
@@ -358,7 +363,7 @@ func calibrate(s *suite, profileName string, data *calibData, o calibrateOptions
 	}
 	prof := src.DeepCopy()
 	prof.TypeMeta = metaOf("BurnInProfile")
-	from := prof.Annotations[annProvenance]
+	from := prof.Annotations[annProvenance()]
 	if from != provPredicted && from != provGenerated {
 		return nil, fmt.Errorf("profile %s has provenance %q; only a %q or %q profile is calibrated (a measured profile has nothing to correct)",
 			prof.Name, from, provPredicted, provGenerated)
@@ -376,7 +381,7 @@ func calibrate(s *suite, profileName string, data *calibData, o calibrateOptions
 		}
 		t := s.Tests[ref].DeepCopy()
 		t.TypeMeta = metaOf("BurnInTest")
-		if p := t.Annotations[annProvenance]; p != "" && p != provPredicted && p != provGenerated {
+		if p := t.Annotations[annProvenance()]; p != "" && p != provPredicted && p != provGenerated {
 			return nil, fmt.Errorf("test %s has provenance %q, not %q or %q", t.Name, p, provPredicted, provGenerated)
 		}
 		docs[ref] = t
@@ -644,11 +649,11 @@ func stamp(m *metav1.ObjectMeta, res *calibrated) {
 	for k, v := range m.Annotations {
 		ann[k] = v
 	}
-	if b, ok := ann[annBasis]; ok {
-		ann[annPredictedBasis] = b
-		delete(ann, annBasis)
+	if b, ok := ann[annBasis()]; ok {
+		ann[annPredictedBasis()] = b
+		delete(ann, annBasis())
 	}
-	ann[annProvenance] = provCalibrated
+	ann[annProvenance()] = provCalibrated
 	m.Annotations = ann
 	res.stamped = append(res.stamped, m)
 }
@@ -766,13 +771,13 @@ func renderCalibrated(res *calibrated, data *calibData, o calibrateOptions) ([]b
 		return nil, err
 	}
 	for _, m := range res.stamped {
-		m.Annotations[annCalibration] = string(note)
+		m.Annotations[annCalibration()] = string(note)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# CALIBRATED from %d run(s) on %d node(s) (%s) on %s, replacing a %s profile.\n",
 		data.Runs, len(data.Nodes), strings.Join(data.nodeNames(), ", "), o.Date.Format("2006-01-02"), res.From)
 	fmt.Fprintf(&b, "# Every threshold below was derived from those measurements by this rule:\n#   %s\n", calibrationRuleDoc)
-	fmt.Fprintf(&b, "# Inputs: %s\n# Comments in the predicted file are not carried over; its basis is in the %s annotation.\n", o.InputsDigest, annPredictedBasis)
+	fmt.Fprintf(&b, "# Inputs: %s\n# Comments in the predicted file are not carried over; its basis is in the %s annotation.\n", o.InputsDigest, annPredictedBasis())
 	for i, d := range res.Docs {
 		y, err := marshalObject(d)
 		if err != nil {

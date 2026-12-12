@@ -31,7 +31,7 @@ func swingTest(name string) *burninv1alpha1.BurnInTest {
 func syncRun(name string, request string, cap int32, nodes ...string) *burninv1alpha1.BurnInRun {
 	run := withNodeCap(newRun(name, "p", nodes...), cap)
 	if request != "" {
-		run.Annotations = map[string]string{powerSyncAnnotation: request}
+		run.Annotations = map[string]string{powerSyncAnnotation(): request}
 	}
 	return run
 }
@@ -78,7 +78,7 @@ func TestPowerSyncStampsOneSharedScheduleOnEveryPod(t *testing.T) {
 			t.Errorf("%s: activeDeadlineSeconds = %v, want %d (duration + grace + lead + one period)", node, d, want)
 		}
 	}
-	if _, ok := h.run("r").Annotations[powerSyncPinnedAnnotation]; !ok {
+	if _, ok := h.run("r").Annotations[powerSyncPinnedAnnotation()]; !ok {
 		t.Error("the validated request was not pinned beside the plan")
 	}
 }

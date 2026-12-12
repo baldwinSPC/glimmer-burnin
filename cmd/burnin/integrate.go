@@ -74,7 +74,7 @@ TARGET FLAGS
                      staged, failed, ...) or nautobot's Status name (Active).
   maas               --tag-prefix (burnin-)  --mark-broken
   ironic             --extra-prefix (burnin_)  --maintenance  --ironic-version (1.46)
-  kubernetes         --key-prefix (burnin.glimmer.ai/)  --taint  --taint-effect
+  kubernetes         --key-prefix (burnin.<domain>/)  --taint  --taint-effect
   metal3             --namespace NS  --key-prefix
 
 EXIT  0 all nodes handled, 3 any error or nothing to do.

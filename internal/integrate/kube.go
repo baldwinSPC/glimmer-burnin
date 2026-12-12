@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Kubernetes labels (and optionally taints) a Node, or annotates a Metal3
@@ -26,7 +28,7 @@ type Kubernetes struct {
 	Resource string
 	// Namespace is required for baremetalhost.
 	Namespace string
-	// KeyPrefix defaults to "burnin.glimmer.ai/".
+	// KeyPrefix defaults to identity.Key(""): burnin.<label domain>/.
 	KeyPrefix string
 	// Taint holds a node until it Passes. Nodes only.
 	Taint bool
@@ -88,7 +90,7 @@ func (k *Kubernetes) path(name string) string {
 func (k *Kubernetes) Do(ctx context.Context, c *Client, v NodeVerdict) (string, error) {
 	prefix := k.KeyPrefix
 	if prefix == "" {
-		prefix = "burnin.glimmer.ai/"
+		prefix = identity.Key("")
 	}
 	p := k.path(v.Node)
 	resp, err := c.Do(ctx, Request{Method: http.MethodGet, Path: p})

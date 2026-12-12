@@ -62,20 +62,22 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 const (
-	// powerSyncAnnotation is the request, written by a person.
-	powerSyncAnnotation = "burnin.glimmer.ai/power-sync"
-	// powerSyncPinnedAnnotation is the validated, defaulted request, written by
-	// this operator at start and read for the rest of the run.
-	powerSyncPinnedAnnotation = "burnin.glimmer.ai/power-sync-pinned"
-
 	envSyncStart  = "BURNIN_SYNC_START_UNIX_NS"
 	envSyncPeriod = "BURNIN_SYNC_PERIOD_MS"
 	envSyncDuty   = "BURNIN_SYNC_DUTY_PCT"
 	envSyncOffset = "BURNIN_SYNC_PHASE_OFFSET_MS"
 )
+
+// powerSyncAnnotation is the request, written by a person.
+func powerSyncAnnotation() string { return identity.Key("power-sync") }
+
+// powerSyncPinnedAnnotation is the validated, defaulted request, written by
+// this operator at start and read for the rest of the run.
+func powerSyncPinnedAnnotation() string { return identity.Key("power-sync-pinned") }
 
 // powerSyncGuard is the minimum gap between one cohort stepping down and the
 // next stepping up. A device steps down when its in-flight kernel completes,
@@ -152,7 +154,7 @@ func parsePowerSync(raw string) (powerSyncSpec, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
 		return s, fmt.Errorf("annotation %s is not a valid power-sync request (want e.g. "+
-			`{"periodMs":20000,"dutyPct":25,"leadSeconds":90,"maxHighNodes":1}): %v`, powerSyncAnnotation, err)
+			`{"periodMs":20000,"dutyPct":25,"leadSeconds":90,"maxHighNodes":1}): %v`, powerSyncAnnotation(), err)
 	}
 	return s, nil
 }
@@ -160,7 +162,7 @@ func parsePowerSync(raw string) (powerSyncSpec, error) {
 // validatePowerSync is every refusal, at start, before a node is touched.
 func validatePowerSync(s powerSyncSpec, p *plan, nodeCap int) error {
 	bad := func(format string, a ...any) error {
-		return fmt.Errorf("power-sync (%s): "+format, append([]any{powerSyncAnnotation}, a...)...)
+		return fmt.Errorf("power-sync (%s): "+format, append([]any{powerSyncAnnotation()}, a...)...)
 	}
 	switch {
 	case s.PeriodMs <= 0 || s.PeriodMs > 3600*1000:
@@ -223,7 +225,7 @@ func validatePowerSync(s powerSyncSpec, p *plan, nodeCap int) error {
 // pinPowerSync validates the run's power-sync request, if it has one, and pins
 // the result beside the plan. Called from start, before the pinning write.
 func pinPowerSync(run *burninv1alpha1.BurnInRun, p *plan, nodeCap int) error {
-	raw, ok := run.Annotations[powerSyncAnnotation]
+	raw, ok := run.Annotations[powerSyncAnnotation()]
 	if !ok {
 		return nil
 	}
@@ -238,13 +240,13 @@ func pinPowerSync(run *burninv1alpha1.BurnInRun, p *plan, nodeCap int) error {
 	if err != nil {
 		return fmt.Errorf("marshal power-sync: %w", err)
 	}
-	run.Annotations[powerSyncPinnedAnnotation] = string(pinned)
+	run.Annotations[powerSyncPinnedAnnotation()] = string(pinned)
 	return nil
 }
 
 // pinnedPowerSync is the run's pinned schedule, if it has one.
 func pinnedPowerSync(run *burninv1alpha1.BurnInRun) (powerSyncSpec, bool, error) {
-	raw, ok := run.Annotations[powerSyncPinnedAnnotation]
+	raw, ok := run.Annotations[powerSyncPinnedAnnotation()]
 	if !ok {
 		return powerSyncSpec{}, false, nil
 	}
@@ -281,7 +283,7 @@ func nextSyncStart(s powerSyncSpec, existing *int64, now time.Time) int64 {
 func (r *BurnInRunReconciler) existingSyncStart(ctx context.Context, run *burninv1alpha1.BurnInRun, testName string) (*int64, error) {
 	var pods corev1.PodList
 	if err := r.uncached().List(ctx, &pods, client.InNamespace(run.Namespace),
-		client.MatchingLabels{labelRun: run.Name, labelTest: testName}); err != nil {
+		client.MatchingLabels{labelRun(): run.Name, labelTest(): testName}); err != nil {
 		return nil, err
 	}
 	var found *int64

@@ -591,7 +591,7 @@ var sustainedLoadKinds = map[TestKind]bool{
 // deliberate load for its window, rather than taking a measurement and stopping.
 //
 // It exists for ONE consumer: the heat declaration the operator writes on a node
-// it is loading (AnnotationHeatExpected), which tells a node-local thermal
+// it is loading (AnnotationHeatExpectedKey()), which tells a node-local thermal
 // watchdog that a trip here is the test working rather than the cooling failing.
 // It is a statement about what the RUNNER does, and it belongs beside BurstOnly
 // for the same reason that one does — the fact is the kind's, and a controller

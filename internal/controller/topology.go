@@ -52,13 +52,13 @@ func (g *topologyGroups) place(node *corev1.Node, tray burninv1alpha1.RackTray) 
 		}
 		g.trays[k] = append(g.trays[k], tray)
 	}
-	if d := node.Labels[burninv1alpha1.LabelScaleUpDomain]; d != "" {
+	if d := node.Labels[burninv1alpha1.LabelScaleUpDomainKey()]; d != "" {
 		add(burninv1alpha1.TopologyScaleUpDomain, d)
 	}
-	for _, rail := range burninv1alpha1.ParseTopologyList(node.Annotations[burninv1alpha1.AnnotationFabricRails]) {
+	for _, rail := range burninv1alpha1.ParseTopologyList(node.Annotations[burninv1alpha1.AnnotationFabricRailsKey()]) {
 		add(burninv1alpha1.TopologyFabricRail, rail)
 	}
-	for _, feed := range burninv1alpha1.ParseTopologyList(node.Annotations[burninv1alpha1.AnnotationPowerFeeds]) {
+	for _, feed := range burninv1alpha1.ParseTopologyList(node.Annotations[burninv1alpha1.AnnotationPowerFeedsKey()]) {
 		add(burninv1alpha1.TopologyPowerFeed, feed)
 	}
 }
@@ -136,7 +136,7 @@ func (r *BurnInRunReconciler) checkScaleUpDomains(ctx context.Context, p *plan) 
 		if err := r.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
 			return fmt.Errorf("read target node %s for its scale-up domain: %w", name, err)
 		}
-		domainOf[name] = node.Labels[burninv1alpha1.LabelScaleUpDomain]
+		domainOf[name] = node.Labels[burninv1alpha1.LabelScaleUpDomainKey()]
 	}
 
 	for _, t := range same {
@@ -160,7 +160,7 @@ func (r *BurnInRunReconciler) checkScaleUpDomains(ctx context.Context, p *plan) 
 	for _, d := range domains {
 		var members corev1.NodeList
 		if err := r.uncached().List(ctx, &members,
-			client.MatchingLabels{burninv1alpha1.LabelScaleUpDomain: d}); err != nil {
+			client.MatchingLabels{burninv1alpha1.LabelScaleUpDomainKey(): d}); err != nil {
 			return err
 		}
 		var left []string
@@ -186,8 +186,8 @@ func (r *BurnInRunReconciler) checkScaleUpDomains(ctx context.Context, p *plan) 
 				"in it are not targeted — a scale-up domain's nodes share one NVLink/XGMI fabric, so testing part "+
 				"of it shares that fabric with whatever runs on the rest, and judges the domain without them; "+
 				"target the whole domain (for example spec.target.nodeSelector %s: %s)",
-			whole[0].Name, whole[0].Spec.Scope, d, burninv1alpha1.LabelScaleUpDomain, d,
-			strings.Join(named, ", "), more, burninv1alpha1.LabelScaleUpDomain, d)
+			whole[0].Name, whole[0].Spec.Scope, d, burninv1alpha1.LabelScaleUpDomainKey(), d,
+			strings.Join(named, ", "), more, burninv1alpha1.LabelScaleUpDomainKey(), d)
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func sameDomain(t plannedTest, targets []string, domainOf map[string]string) err
 		return fmt.Errorf(
 			"test %q is %s scope with scaleUpDomain: Same, but target node(s) %s carry no %s label, so they "+
 				"cannot be shown to share a scale-up domain; label them, or set scaleUpDomain: Any",
-			t.Name, t.Spec.Scope, strings.Join(unlabelled, ", "), burninv1alpha1.LabelScaleUpDomain)
+			t.Name, t.Spec.Scope, strings.Join(unlabelled, ", "), burninv1alpha1.LabelScaleUpDomainKey())
 	}
 	if len(domains) > 1 {
 		sort.Strings(domains)
@@ -224,7 +224,7 @@ func sameDomain(t plannedTest, targets []string, domainOf map[string]string) err
 			"test %q is %s scope with scaleUpDomain: Same, but its targets span scale-up domains %s — across "+
 				"domains it would measure the scale-out fabric, not the scale-up one; select one domain with "+
 				"spec.target.nodeSelector %s: <domain>",
-			t.Name, t.Spec.Scope, strings.Join(parts, "; "), burninv1alpha1.LabelScaleUpDomain)
+			t.Name, t.Spec.Scope, strings.Join(parts, "; "), burninv1alpha1.LabelScaleUpDomainKey())
 	}
 	return nil
 }

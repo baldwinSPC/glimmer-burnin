@@ -513,7 +513,7 @@ func (r *BurnInRunReconciler) upsertRecord(
 	if rec.Labels == nil {
 		rec.Labels = map[string]string{}
 	}
-	rec.Labels[labelRun] = run.Name
+	rec.Labels[labelRun()] = run.Name
 	if err := controllerutil.SetControllerReference(run, &rec, r.Scheme); err != nil {
 		return err
 	}
@@ -549,7 +549,7 @@ func (r *BurnInRunReconciler) upsertRecord(
 // run's UID is not this run's, whatever its name or labels say.
 func listRecords(ctx context.Context, reader client.Reader, run *burninv1alpha1.BurnInRun) (map[string]*burninv1alpha1.BurnInResult, error) {
 	var list burninv1alpha1.BurnInResultList
-	if err := reader.List(ctx, &list, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun: run.Name}); err != nil {
+	if err := reader.List(ctx, &list, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun(): run.Name}); err != nil {
 		return nil, err
 	}
 	out := map[string]*burninv1alpha1.BurnInResult{}

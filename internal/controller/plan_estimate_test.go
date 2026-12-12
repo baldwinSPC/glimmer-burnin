@@ -14,7 +14,7 @@ func TestPinPlanRecordsAnEstimate(t *testing.T) {
 	run := &burninv1alpha1.BurnInRun{
 		Spec: burninv1alpha1.BurnInRunSpec{MaxConcurrentNodes: &capN},
 	}
-	run.Annotations = map[string]string{nodePowerAnnotation: "1000"}
+	run.Annotations = map[string]string{nodePowerAnnotation(): "1000"}
 	p := &plan{Version: 1, Targets: []string{"a", "b", "c", "d"}, Tests: []plannedTest{
 		{Name: "soak", Spec: burninv1alpha1.BurnInTestSpec{DurationSeconds: 3600}},
 	}}

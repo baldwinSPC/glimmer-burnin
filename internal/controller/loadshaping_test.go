@@ -27,7 +27,7 @@ func thermalTest(name string, duration int32) *burninv1alpha1.BurnInTest {
 func shapedRun(name, request string, cap int32, nodes ...string) *burninv1alpha1.BurnInRun {
 	run := withNodeCap(newRun(name, "p", nodes...), cap)
 	if request != "" {
-		run.Annotations = map[string]string{loadShapingAnnotation: request}
+		run.Annotations = map[string]string{loadShapingAnnotation(): request}
 	}
 	return run
 }
@@ -91,7 +91,7 @@ func TestLoadRampStampedOnTheSoakPod(t *testing.T) {
 	h := shapedHarness(t, shapedRun("r", `{"rampSeconds":120}`, 2, "a", "b"), thermalTest("soak", 1200))
 	h.reconcile("r")
 	run := h.run("r")
-	run.Annotations[loadShapingAnnotation] = `{"rampSeconds":10}`
+	run.Annotations[loadShapingAnnotation()] = `{"rampSeconds":10}`
 	if err := h.c.Update(context.Background(), run); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestLoadRampStampedOnTheSoakPod(t *testing.T) {
 // Only a kind whose runner ramps gets the request.
 func TestLoadRampIsNotStampedOnOtherKinds(t *testing.T) {
 	run := shapedRun("r", "", 1, "a")
-	run.Annotations = map[string]string{loadShapingPinnedAnnotation: `{"rampSeconds":60,"rampSteps":3}`}
+	run.Annotations = map[string]string{loadShapingPinnedAnnotation(): `{"rampSeconds":60,"rampSteps":3}`}
 	h := shapedHarness(t, run, smokeTest("smoke"))
 	for _, tc := range []struct {
 		test plannedTest
@@ -221,7 +221,7 @@ func rackNode(name, rack string, w string) *corev1.Node {
 	n := gb10Node(name)
 	n.Labels["rack"] = rack
 	if w != "" {
-		n.Annotations = map[string]string{powerWattsAnnotation: w}
+		n.Annotations = map[string]string{powerWattsAnnotation(): w}
 	}
 	return n
 }
@@ -306,7 +306,7 @@ func TestFacilityCeilingHoldsALaunchAcrossRuns(t *testing.T) {
 	})
 	other := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "other-pod",
-			Labels: map[string]string{labelRun: "other", labelNode: "a"}},
+			Labels: map[string]string{labelRun(): "other", labelNode(): "a"}},
 		Spec:   corev1.PodSpec{NodeName: "a"},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
@@ -404,7 +404,7 @@ func TestFacilityCeilingAdmitsHeldRunsOldestFirst(t *testing.T) {
 	})
 	other := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "other-pod",
-			Labels: map[string]string{labelRun: "other", labelNode: "a"}},
+			Labels: map[string]string{labelRun(): "other", labelNode(): "a"}},
 		Spec:   corev1.PodSpec{NodeName: "a"},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}

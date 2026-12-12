@@ -44,10 +44,10 @@ func (h *harness) rankPod(runName string, rank int) *corev1.Pod {
 	var out *corev1.Pod
 	want := strconv.Itoa(rank)
 	for _, pod := range h.allPods(runName) {
-		if pod.Labels[labelRank] != want {
+		if pod.Labels[labelRank()] != want {
 			continue
 		}
-		if out == nil || pod.Labels[labelAttempt] > out.Labels[labelAttempt] {
+		if out == nil || pod.Labels[labelAttempt()] > out.Labels[labelAttempt()] {
 			out = pod
 		}
 	}
@@ -1204,7 +1204,7 @@ func TestGroup_AnEmDashDoesNotCostTheOtherRanks(t *testing.T) {
 // The undeclared-skip branch is clamped too, and it is the branch that needs it
 // most.
 //
-// summary() has two paths that embed a rank's own words. The ordinary one was
+// summary has two paths that embed a rank's own words. The ordinary one was
 // clamped; the UndeclaredSkip one returned early and was not — so the single
 // branch carrying the LEAST bounded text was the one branch that did not bound
 // it. An undeclared exit 2 is most often a crashed runner (a Go panic exits 2),

@@ -18,6 +18,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // progressMarker digests what counts as progress: every result's phase and
@@ -73,7 +74,7 @@ func stallWindow(run *burninv1alpha1.BurnInRun, p *plan) time.Duration {
 // and a gauge, and the run carries on. Only the deadline ends a run, as Error.
 func (r *BurnInRunReconciler) observeProgress(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) bool {
 	var podList corev1.PodList
-	if err := r.List(ctx, &podList, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun: run.Name}); err != nil {
+	if err := r.List(ctx, &podList, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun(): run.Name}); err != nil {
 		// Unknown is not stalled. Leave everything as it was.
 		return false
 	}
@@ -159,7 +160,7 @@ func (r *BurnInRunReconciler) warnEvent(ctx context.Context, run *burninv1alpha1
 		FirstTimestamp:      now,
 		LastTimestamp:       now,
 		Count:               1,
-		ReportingController: "burnin.glimmer.ai/burninrun-controller",
+		ReportingController: identity.APIGroup + "/burninrun-controller",
 		ReportingInstance:   "burninrun-controller",
 		Action:              action,
 	}

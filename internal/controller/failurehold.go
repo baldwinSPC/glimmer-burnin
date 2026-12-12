@@ -23,7 +23,7 @@ import (
 //     — which keys on the stamp — never sees a hold whose run has since been
 //     deleted and "repairs" it, and no later run's release can treat it as its
 //     own.
-//   - It must be undone exactly. The record (AnnotationFailureHold) carries the
+//   - It must be undone exactly. The record (AnnotationFailureHoldKey()) carries the
 //     schedulability the run found and the taint and label the hold added, so a
 //     release puts back what the run found and removes only what the hold
 //     wrote.
@@ -88,7 +88,7 @@ func applyFailureHold(node *corev1.Node, run *burninv1alpha1.BurnInRun, prior bo
 	switch rec.Action {
 	case burninv1alpha1.FailureTaint:
 		node.Spec.Unschedulable = prior
-		key, effect := burninv1alpha1.DefaultFailureTaintKey, corev1.TaintEffectNoSchedule
+		key, effect := burninv1alpha1.FailureTaintKey(), corev1.TaintEffectNoSchedule
 		if pol.Taint != nil {
 			if pol.Taint.Key != "" {
 				key = pol.Taint.Key
@@ -125,10 +125,10 @@ func applyFailureHold(node *corev1.Node, run *burninv1alpha1.BurnInRun, prior bo
 	if node.Annotations == nil {
 		node.Annotations = map[string]string{}
 	}
-	node.Annotations[burninv1alpha1.AnnotationFailureHold] = string(raw)
+	node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] = string(raw)
 }
 
-// parseFailureHold reads AnnotationFailureHold.
+// parseFailureHold reads AnnotationFailureHoldKey().
 func parseFailureHold(raw string) (burninv1alpha1.FailureHoldRecord, bool) {
 	var rec burninv1alpha1.FailureHoldRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.Run == "" {
@@ -146,15 +146,15 @@ func parseFailureHold(raw string) (burninv1alpha1.FailureHoldRecord, bool) {
 // operator cannot parse is left exactly as it is, release request included, for
 // parseCordonOwner's reason — "I cannot read this" is not permission to undo it.
 func releaseFailureHold(ctx context.Context, node *corev1.Node) bool {
-	if node.Annotations[burninv1alpha1.AnnotationReleaseHold] == "" {
+	if node.Annotations[burninv1alpha1.AnnotationReleaseHoldKey()] == "" {
 		return false
 	}
 	logger := log.FromContext(ctx)
-	raw, held := node.Annotations[burninv1alpha1.AnnotationFailureHold]
+	raw, held := node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()]
 	if !held {
 		// Nothing to release; consume the request so it cannot fire on a hold
 		// placed later.
-		delete(node.Annotations, burninv1alpha1.AnnotationReleaseHold)
+		delete(node.Annotations, burninv1alpha1.AnnotationReleaseHoldKey())
 		return true
 	}
 	rec, ok := parseFailureHold(raw)
@@ -163,7 +163,7 @@ func releaseFailureHold(ctx context.Context, node *corev1.Node) bool {
 			"node", node.Name, "hold", raw)
 		return false
 	}
-	if node.Annotations[burninv1alpha1.AnnotationCordonOwner] == "" {
+	if node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] == "" {
 		node.Spec.Unschedulable = rec.PriorUnschedulable
 	}
 	if rec.TaintKey != "" {
@@ -179,8 +179,8 @@ func releaseFailureHold(ctx context.Context, node *corev1.Node) bool {
 	if rec.Label != "" && node.Labels[rec.Label] == string(burninv1alpha1.RunFailed) {
 		delete(node.Labels, rec.Label)
 	}
-	delete(node.Annotations, burninv1alpha1.AnnotationFailureHold)
-	delete(node.Annotations, burninv1alpha1.AnnotationReleaseHold)
+	delete(node.Annotations, burninv1alpha1.AnnotationFailureHoldKey())
+	delete(node.Annotations, burninv1alpha1.AnnotationReleaseHoldKey())
 	logger.Info("released a failure hold", "node", node.Name, "heldBy", rec.Run,
 		"restoredUnschedulable", node.Spec.Unschedulable)
 	return true

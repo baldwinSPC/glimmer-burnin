@@ -144,7 +144,7 @@ func TestResults_BoundedStatusKeepsTheVerdictAndTheRecordsKeepTheDetail(t *testi
 		if owner == nil || owner.UID != run.UID || owner.Kind != "BurnInRun" {
 			t.Errorf("%s record is not controller-owned by the run: %+v", node, rec.OwnerReferences)
 		}
-		if rec.Spec.RunUID != string(run.UID) || rec.Labels[labelRun] != "run1" {
+		if rec.Spec.RunUID != string(run.UID) || rec.Labels[labelRun()] != "run1" {
 			t.Errorf("%s record does not identify its run: uid %q labels %v", node, rec.Spec.RunUID, rec.Labels)
 		}
 	}

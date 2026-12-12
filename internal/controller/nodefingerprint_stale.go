@@ -26,7 +26,7 @@ import (
 //
 // RE-VERIFICATION. BurnInSchedule is cron-only: it has no way to enqueue a run
 // for a node on demand, so nothing here launches one. The signal is the
-// VerdictStale condition and the label LabelRequalify=true on the
+// VerdictStale condition and the label LabelRequalifyKey()=true on the
 // NodeFingerprint, e.g.
 //
 //	kubectl get nodefingerprints -l burnin.glimmer.ai/requalify=true
@@ -161,12 +161,12 @@ func passedSince(runs []burninv1alpha1.BurnInRun, node string, t time.Time) bool
 	return false
 }
 
-// syncRequalifyLabel keeps LabelRequalify equal to the VerdictStale condition.
+// syncRequalifyLabel keeps LabelRequalifyKey() equal to the VerdictStale condition.
 func (r *NodeFingerprintReconciler) syncRequalifyLabel(
 	ctx context.Context, fp *burninv1alpha1.NodeFingerprint, desired *burninv1alpha1.NodeFingerprintStatus,
 ) error {
 	want := meta.IsStatusConditionTrue(desired.Conditions, burninv1alpha1.ConditionNodeFingerprintVerdictStale)
-	have := fp.Labels[burninv1alpha1.LabelRequalify] == "true"
+	have := fp.Labels[burninv1alpha1.LabelRequalifyKey()] == "true"
 	if want == have {
 		return nil
 	}
@@ -175,9 +175,9 @@ func (r *NodeFingerprintReconciler) syncRequalifyLabel(
 		if fp.Labels == nil {
 			fp.Labels = map[string]string{}
 		}
-		fp.Labels[burninv1alpha1.LabelRequalify] = "true"
+		fp.Labels[burninv1alpha1.LabelRequalifyKey()] = "true"
 	} else {
-		delete(fp.Labels, burninv1alpha1.LabelRequalify)
+		delete(fp.Labels, burninv1alpha1.LabelRequalifyKey())
 	}
 	return r.Patch(ctx, fp, client.MergeFrom(orig))
 }

@@ -110,7 +110,7 @@ func isOccupant(pod *corev1.Pod, d *burninv1alpha1.DrainSpec, sel labels.Selecto
 		// A static pod: the kubelet owns it and the Eviction API cannot remove it.
 		return false
 	}
-	if pod.Labels[labelRun] != "" {
+	if pod.Labels[labelRun()] != "" {
 		// A burn-in runner pod, this run's or another's. Never this policy's to
 		// evict: another run's load on the node is admission's business.
 		return false

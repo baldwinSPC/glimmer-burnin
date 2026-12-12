@@ -29,6 +29,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
@@ -773,7 +774,7 @@ func (r *BurnInRunReconciler) captureFingerprint(ctx context.Context, targets []
 			"arch=" + node.Status.NodeInfo.Architecture,
 		}
 		// Accelerator identity labels if present (device-plugin / GFD / glimmer).
-		for _, k := range []string{"nvidia.com/gpu.product", "glimmer.ai/gpu-arch", "glimmer.ai/hw-class"} {
+		for _, k := range []string{"nvidia.com/gpu.product", identity.NodeLabel("gpu-arch"), identity.NodeLabel("hw-class")} {
 			if v, ok := node.Labels[k]; ok {
 				parts = append(parts, k+"="+v)
 			}
@@ -795,10 +796,10 @@ func (r *BurnInRunReconciler) captureFingerprint(ctx context.Context, targets []
 func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	// Before anything else, cancel included: a run that has decided its terminal
 	// phase must never execute again. See resumeTermination.
-	if phase := run.Annotations[terminatingAnnotation]; phase != "" {
+	if phase := run.Annotations[terminatingAnnotation()]; phase != "" {
 		return r.resumeTermination(ctx, run, p, burninv1alpha1.RunPhase(phase))
 	}
-	if cancelRequested(run) || run.Annotations[cancellingAnnotation] != "" {
+	if cancelRequested(run) || run.Annotations[cancellingAnnotation()] != "" {
 		return r.cancel(ctx, run, p)
 	}
 	if r.deadlineExceeded(run) {
@@ -1406,7 +1407,7 @@ func (r *BurnInRunReconciler) advance(
 
 	// An out-of-band pod runs OFF its node by design (oob.go), so only its
 	// label can say which node it is about.
-	if !podOnNode(&pod, node) && !(isOutOfBand(&t.Spec) && pod.Labels[labelNode] == node) {
+	if !podOnNode(&pod, node) && !(isOutOfBand(&t.Spec) && pod.Labels[labelNode()] == node) {
 		// Issue #627: the name resolved to some OTHER execution's pod. Nothing
 		// it reports is about this node, so it is neither harvested nor killed;
 		// this attempt is closed as an Error and the next one gets a new name.
@@ -1549,7 +1550,7 @@ func segmentPodsToReap(namespace string, before map[int32]bool, res *burninv1alp
 func collisionMessage(pod *corev1.Pod, planned string) string {
 	return fmt.Sprintf("pod %s is labelled for node %q but this execution planned it on node %q — "+
 		"a pod name collision; its result is not this node's and no verdict was taken from it",
-		pod.Name, pod.Labels[labelNode], planned)
+		pod.Name, pod.Labels[labelNode()], planned)
 }
 
 // harvestPod turns a terminated pod into a parsed runner result, plus whatever
@@ -2599,7 +2600,7 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 	// Cancellation is one-way. Record that it was observed before doing
 	// anything irreversible, so clearing spec.cancel mid-drain cannot resume a
 	// run that has already begun releasing what it was holding.
-	if run.Annotations[cancellingAnnotation] == "" {
+	if run.Annotations[cancellingAnnotation()] == "" {
 		reason := run.Spec.CancelReason
 		if reason == "" {
 			reason = "cancelled with no reason given"
@@ -2607,13 +2608,13 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 		if run.Annotations == nil {
 			run.Annotations = map[string]string{}
 		}
-		run.Annotations[cancellingAnnotation] = reason
+		run.Annotations[cancellingAnnotation()] = reason
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
-	message := "run cancelled: " + run.Annotations[cancellingAnnotation]
+	message := "run cancelled: " + run.Annotations[cancellingAnnotation()]
 
 	// Harvest under BOTH policies before doing anything else. An execution
 	// whose pod has already terminated is not "in flight" under any reading of
@@ -2833,8 +2834,8 @@ func (r *BurnInRunReconciler) finalizeError(ctx context.Context, run *burninv1al
 //
 // THE ORDER, and why each step is where it is:
 //
-//  1. Intent, as METADATA: terminatingAnnotation (the decided phase) and
-//     pendingDeliveryAnnotation, in one small write. Nothing has been destroyed
+//  1. Intent, as METADATA: terminatingAnnotation() (the decided phase) and
+//     pendingDeliveryAnnotation(), in one small write. Nothing has been destroyed
 //     yet, so a failure here costs one pass and nothing else.
 //  2. Kill the live pods, then — only if that succeeded — release the cordons.
 //     Kill before release is issue #246: releasing first put a node under full
@@ -2883,7 +2884,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// no pass that could harvest anything, so it needs no intent mark either.
 	holds := controllerutil.ContainsFinalizer(run, burninv1alpha1.FinalizerCordonCleanup)
 
-	// 1. INTENT. pendingDeliveryAnnotation rides along: the envelope is owed
+	// 1. INTENT. pendingDeliveryAnnotation() rides along: the envelope is owed
 	// from this point, and until #461 a terminate that exited early could leave
 	// the verdict terminal with the annotation never set, so
 	// reconcileTerminal's retry loop never knew a delivery was owed. It is
@@ -2891,11 +2892,11 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
-	run.Annotations[pendingDeliveryAnnotation] = string(phase)
+	run.Annotations[pendingDeliveryAnnotation()] = string(phase)
 	// The verdict supersedes any checkpoint still owed.
 	r.dropCheckpoints(run, sinks)
 	if holds {
-		run.Annotations[terminatingAnnotation] = string(phase)
+		run.Annotations[terminatingAnnotation()] = string(phase)
 	}
 	if err := r.updateKeepingStatus(ctx, run); err != nil {
 		return ctrl.Result{}, err
@@ -2933,8 +2934,8 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		if r.Recorder != nil {
 			r.Recorder.Eventf(run, corev1.EventTypeWarning, "StatusWriteFailing",
 				"terminal phase %s cannot be written to status (%v); pods killed: %t, cordons released: %t — "+
-					"retrying; the burnin.glimmer.ai/terminating annotation names the decided phase",
-				phase, err, holds && sideErr == nil, released)
+					"retrying; the %s annotation names the decided phase",
+				phase, err, holds && sideErr == nil, released, terminatingAnnotation())
 		}
 		log.FromContext(ctx).Error(err, "terminal status cannot be written; pods and cordons were released regardless",
 			"run", run.Name, "phase", phase, "released", released)
@@ -2955,7 +2956,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// single checkpoint key once the verdict is written.
 	delivered := r.deliverTerminal(ctx, run, sinks, phase)
 	if delivered {
-		delete(run.Annotations, pendingDeliveryAnnotation)
+		delete(run.Annotations, pendingDeliveryAnnotation())
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -2967,8 +2968,8 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// failed pod deletion would leave a runner burning a node with nothing left
 	// to reap it. The intent mark goes with it: the phase is durable now, and a
 	// terminal run is never routed to step again.
-	_, marked := run.Annotations[terminatingAnnotation]
-	delete(run.Annotations, terminatingAnnotation)
+	_, marked := run.Annotations[terminatingAnnotation()]
+	delete(run.Annotations, terminatingAnnotation())
 	if controllerutil.RemoveFinalizer(run, burninv1alpha1.FinalizerCordonCleanup) || marked {
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
@@ -2983,7 +2984,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 // resumeTermination finishes a termination whose status write was lost after
 // its intent was recorded — issue #631.
 //
-// It NEVER EXECUTES. By the time terminatingAnnotation is durable, terminate may
+// It NEVER EXECUTES. By the time terminatingAnnotation() is durable, terminate may
 // already have killed the run's pods, and execute would harvest those as
 // interrupted or crashed attempts: issue #84, the operator condemning a node
 // for its own act. Instead it re-derives the terminal decision from durable
@@ -2997,7 +2998,7 @@ func (r *BurnInRunReconciler) resumeTermination(ctx context.Context, run *burnin
 	switch {
 	case phase == burninv1alpha1.RunCancelled:
 		message := "run cancelled"
-		if reason := run.Annotations[cancellingAnnotation]; reason != "" {
+		if reason := run.Annotations[cancellingAnnotation()]; reason != "" {
 			message += ": " + reason
 		}
 		r.settleRemaining(run, p, burninv1alpha1.RunCancelled, message)
@@ -3021,7 +3022,7 @@ func (r *BurnInRunReconciler) setStuck(run *burninv1alpha1.BurnInRun, stuck bool
 // updateKeepingStatus writes an object's METADATA without letting the write
 // clobber the status the caller has just computed.
 //
-// Update() refreshes the object in place from the server's response, and the
+// Update refreshes the object in place from the server's response, and the
 // server still holds the PRE-terminal status — so a bare Update silently
 // reverts everything the caller wrote into run.Status and the subsequent
 // Status().Update persists the reversion. This exists so that trap is written
@@ -3075,11 +3076,11 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 		}
 	}
 
-	if phase, pending := run.Annotations[pendingDeliveryAnnotation]; pending {
+	if phase, pending := run.Annotations[pendingDeliveryAnnotation()]; pending {
 		p, pinned, err := loadPlan(run)
 		if err != nil || !pinned {
 			// No plan means no sinks were ever known; nothing to deliver.
-			delete(run.Annotations, pendingDeliveryAnnotation)
+			delete(run.Annotations, pendingDeliveryAnnotation())
 			if updErr := r.Update(ctx, run); updErr != nil {
 				return ctrl.Result{}, updErr
 			}
@@ -3087,7 +3088,7 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 		}
 		ctx = contextWithPlan(ctx, run, p)
 		if r.deliverTerminal(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
-			delete(run.Annotations, pendingDeliveryAnnotation)
+			delete(run.Annotations, pendingDeliveryAnnotation())
 			if err := r.Update(ctx, run); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -3161,7 +3162,7 @@ func holdingNodes(run *burninv1alpha1.BurnInRun) map[string]bool {
 // already running and fan out on top of it.
 func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1.BurnInRun) (map[string]bool, bool, error) {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun: run.Name}); err != nil {
+	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun(): run.Name}); err != nil {
 		return nil, false, err
 	}
 	busy := map[string]bool{}
@@ -3179,10 +3180,10 @@ func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1
 		if !podStarted(pod) {
 			awaitingStart = true
 		}
-		if pod.Labels[labelOutOfBand] == "true" {
+		if pod.Labels[labelOutOfBand()] == "true" {
 			continue // not load on the node it is labelled with (oob.go)
 		}
-		busy[pod.Labels[labelNode]] = true
+		busy[pod.Labels[labelNode()]] = true
 	}
 	return busy, awaitingStart, nil
 }
@@ -3195,7 +3196,7 @@ func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1
 // may already have handed back to the scheduler.
 func (r *BurnInRunReconciler) deleteLivePods(ctx context.Context, run *burninv1alpha1.BurnInRun) error {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun: run.Name}); err != nil {
+	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun(): run.Name}); err != nil {
 		return err
 	}
 	for i := range pods.Items {

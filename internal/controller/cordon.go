@@ -36,7 +36,7 @@ import (
 // the run cordons its target and then waits forever for a pod the scheduler
 // will never place — a deadlock the operator builds for itself.
 
-// cordonOwnerID is the value written into AnnotationCordonOwner.
+// cordonOwnerID is the value written into AnnotationCordonOwnerKey().
 //
 // It carries the UID and not just namespace/name because names are reusable: a
 // deleted-and-recreated run of the same name is a different run, and must not
@@ -45,7 +45,7 @@ func cordonOwnerID(run *burninv1alpha1.BurnInRun) string {
 	return run.Namespace + "/" + run.Name + "/" + string(run.UID)
 }
 
-// cordonOwner is a parsed AnnotationCordonOwner value.
+// cordonOwner is a parsed AnnotationCordonOwnerKey() value.
 type cordonOwner struct {
 	namespace string
 	name      string
@@ -79,7 +79,7 @@ func parseCordonOwner(value string) (cordonOwner, bool) {
 // agent's thermal watchdog drains the node — by design, because that is what a
 // soak is.
 // The watchdog cannot tell that from a cooling failure on its own, so the
-// operator says so on the node: AnnotationHeatExpected is present for as long as
+// operator says so on the node: AnnotationHeatExpectedKey() is present for as long as
 // this run is loading it, and carries the instant after which the statement
 // stops being true. See issue #280 and the annotation's own documentation.
 //
@@ -112,7 +112,7 @@ func heatExpiry(now time.Time, spec *burninv1alpha1.BurnInTestSpec) time.Time {
 	return now.Add(podWindow(spec) + heatReleaseMargin)
 }
 
-// heatExpectedID is the value written into AnnotationHeatExpected: the ownership
+// heatExpectedID is the value written into AnnotationHeatExpectedKey(): the ownership
 // triple cordonOwnerID produces, plus the expiry, as
 // "<namespace>/<name>/<uid>/<RFC3339 expiry>".
 //
@@ -123,7 +123,7 @@ func heatExpectedID(run *burninv1alpha1.BurnInRun, expiry time.Time) string {
 	return cordonOwnerID(run) + "/" + expiry.UTC().Format(time.RFC3339)
 }
 
-// heatMarker is a parsed AnnotationHeatExpected value.
+// heatMarker is a parsed AnnotationHeatExpectedKey() value.
 type heatMarker struct {
 	cordonOwner
 	expiry time.Time
@@ -178,7 +178,7 @@ func parseHeatExpected(value string) (heatMarker, bool) {
 // consequence is a soak of this run's that gets drained, and the node is the
 // only place that would otherwise say why.
 func stampHeatExpected(ctx context.Context, node *corev1.Node, run *burninv1alpha1.BurnInRun, expiry time.Time) bool {
-	if raw, present := node.Annotations[burninv1alpha1.AnnotationHeatExpected]; present && raw != "" {
+	if raw, present := node.Annotations[burninv1alpha1.AnnotationHeatExpectedKey()]; present && raw != "" {
 		existing, ok := parseHeatExpected(raw)
 		switch {
 		case !ok:
@@ -197,7 +197,7 @@ func stampHeatExpected(ctx context.Context, node *corev1.Node, run *burninv1alph
 	if node.Annotations == nil {
 		node.Annotations = map[string]string{}
 	}
-	node.Annotations[burninv1alpha1.AnnotationHeatExpected] = heatExpectedID(run, expiry)
+	node.Annotations[burninv1alpha1.AnnotationHeatExpectedKey()] = heatExpectedID(run, expiry)
 	return true
 }
 
@@ -216,7 +216,7 @@ func stampHeatExpected(ctx context.Context, node *corev1.Node, run *burninv1alph
 // It reports whether it removed anything, so a caller whose only reason to write
 // the node is the withdrawal can skip the update.
 func dropHeatExpected(ctx context.Context, node *corev1.Node, uid string) bool {
-	raw, present := node.Annotations[burninv1alpha1.AnnotationHeatExpected]
+	raw, present := node.Annotations[burninv1alpha1.AnnotationHeatExpectedKey()]
 	if !present {
 		return false
 	}
@@ -229,7 +229,7 @@ func dropHeatExpected(ctx context.Context, node *corev1.Node, uid string) bool {
 		log.FromContext(ctx).Info("node carries another run's heat declaration; leaving it alone",
 			"node", node.Name, "marker", raw)
 	default:
-		delete(node.Annotations, burninv1alpha1.AnnotationHeatExpected)
+		delete(node.Annotations, burninv1alpha1.AnnotationHeatExpectedKey())
 		return true
 	}
 	return false
@@ -318,8 +318,8 @@ func (r *BurnInRunReconciler) capturePriorSchedulability(ctx context.Context, ta
 // still attests is that a BURN-IN cordoned the node, never an administrator.
 // Burn-in cordons are always temporary, so the node is owed back.
 func preBurnInSchedulability(node *corev1.Node) bool {
-	if _, stamped := node.Annotations[burninv1alpha1.AnnotationCordonOwner]; stamped {
-		return node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] == burninv1alpha1.PriorUnschedulableTrue
+	if _, stamped := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; stamped {
+		return node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()] == burninv1alpha1.PriorUnschedulableTrue
 	}
 	return node.Spec.Unschedulable
 }
@@ -357,7 +357,7 @@ func priorUnschedulable(run *burninv1alpha1.BurnInRun, name string, observed boo
 // wins. The node-side stamp stays authoritative when there is no record, because
 // it is the only account a run started under an older operator ever had.
 func restoredUnschedulable(run *burninv1alpha1.BurnInRun, node *corev1.Node) bool {
-	stamped := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] == burninv1alpha1.PriorUnschedulableTrue
+	stamped := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()] == burninv1alpha1.PriorUnschedulableTrue
 	return priorUnschedulable(run, node.Name, stamped)
 }
 
@@ -444,7 +444,7 @@ func (r *BurnInRunReconciler) cordonNode(
 	}
 
 	orig := node.DeepCopy()
-	switch existing := node.Annotations[burninv1alpha1.AnnotationCordonOwner]; {
+	switch existing := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; {
 	case existing == owner:
 		// Ours already. Re-assert the cordon in case a crash landed between the
 		// stamp and the cordon, push the heat declaration out to cover the pod
@@ -502,11 +502,11 @@ func (r *BurnInRunReconciler) cordonNode(
 		if node.Annotations == nil {
 			node.Annotations = map[string]string{}
 		}
-		node.Annotations[burninv1alpha1.AnnotationCordonOwner] = owner
+		node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] = owner
 		// When this node went from idle to burn-in load, for the rack ramp.
 		// In the same update as the stamp, so a held node never lacks it.
-		node.Annotations[burninv1alpha1.AnnotationLoadedSince] = r.now().UTC().Format(time.RFC3339)
-		node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] =
+		node.Annotations[burninv1alpha1.AnnotationLoadedSinceKey()] = r.now().UTC().Format(time.RFC3339)
+		node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()] =
 			strconv.FormatBool(priorUnschedulable(run, name, node.Spec.Unschedulable))
 		if declareHeat {
 			stampHeatExpected(ctx, &node, run, expiry)
@@ -620,15 +620,15 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 		// The node is gone; there is nothing to restore and nothing to owe.
 	case err != nil:
 		return false, err
-	case node.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner:
+	case node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] != owner:
 		// Not ours (any more). Drop the claim rather than the node's state.
 	default:
 		orig := node.DeepCopy()
 		prior := restoredUnschedulable(run, &node)
 		node.Spec.Unschedulable = prior
-		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
-		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
-		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
+		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwnerKey())
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSinceKey())
+		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulableKey())
 		dropHeatExpected(ctx, &node, string(run.UID))
 		if updErr := patchNode(ctx, r.Client, orig, &node); updErr != nil && !apierrors.IsNotFound(updErr) {
 			return false, updErr
@@ -710,14 +710,14 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 	failed := failedNodes(run)
 	for i := range metas.Items {
 		meta := &metas.Items[i]
-		if meta.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner {
+		if meta.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] != owner {
 			// A failed node this run is NOT stamping — released by a wave before
 			// the policy kept it, or by an operator version that had none — is
 			// still owed its hold. One that another run stamps is that run's,
 			// and one already held is done.
 			if holdOnRelease(run, failed, meta.Name) &&
-				meta.Annotations[burninv1alpha1.AnnotationCordonOwner] == "" &&
-				meta.Annotations[burninv1alpha1.AnnotationFailureHold] == "" {
+				meta.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] == "" &&
+				meta.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] == "" {
 				node := &corev1.Node{}
 				if err := r.uncached().Get(ctx, types.NamespacedName{Name: meta.Name}, node); err != nil {
 					if apierrors.IsNotFound(err) {
@@ -725,8 +725,8 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 					}
 					return changed, err
 				}
-				if node.Annotations[burninv1alpha1.AnnotationCordonOwner] != "" ||
-					node.Annotations[burninv1alpha1.AnnotationFailureHold] != "" {
+				if node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] != "" ||
+					node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] != "" {
 					// Stamped or held since the list; the fresh read decides.
 					continue
 				}
@@ -750,7 +750,7 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 			}
 			return changed, err
 		}
-		if node.Annotations[burninv1alpha1.AnnotationCordonOwner] != owner {
+		if node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] != owner {
 			// Released or re-owned since the list; the fresh read decides.
 			continue
 		}
@@ -771,9 +771,9 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 		if holdOnRelease(run, failed, node.Name) {
 			applyFailureHold(node, run, prior)
 		}
-		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
-		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
-		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
+		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwnerKey())
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSinceKey())
+		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulableKey())
 		dropHeatExpected(ctx, node, string(run.UID))
 		if err := patchNode(ctx, r.Client, orig, node); err != nil {
 			if apierrors.IsNotFound(err) {

@@ -55,18 +55,20 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 const (
-	// loadShapingAnnotation is the request, written by a person.
-	loadShapingAnnotation = "burnin.glimmer.ai/load-shaping"
-	// loadShapingPinnedAnnotation is the validated, defaulted request, written
-	// by this operator at start and read for the rest of the run.
-	loadShapingPinnedAnnotation = "burnin.glimmer.ai/load-shaping-pinned"
-
 	envLoadRampSeconds = "BURNIN_LOAD_RAMP_SECONDS"
 	envLoadRampSteps   = "BURNIN_LOAD_RAMP_STEPS"
 )
+
+// loadShapingAnnotation is the request, written by a person.
+func loadShapingAnnotation() string { return identity.Key("load-shaping") }
+
+// loadShapingPinnedAnnotation is the validated, defaulted request, written
+// by this operator at start and read for the rest of the run.
+func loadShapingPinnedAnnotation() string { return identity.Key("load-shaping-pinned") }
 
 const (
 	defaultRampSteps = 4
@@ -109,7 +111,7 @@ func parseLoadShaping(raw string) (loadShapingSpec, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
 		return s, fmt.Errorf("annotation %s is not a valid load-shaping request (want e.g. "+
-			`{"rampSeconds":120,"rampSteps":4,"startJitterSeconds":60}): %v`, loadShapingAnnotation, err)
+			`{"rampSeconds":120,"rampSteps":4,"startJitterSeconds":60}): %v`, loadShapingAnnotation(), err)
 	}
 	if s.RampSeconds > 0 && s.RampSteps == 0 {
 		s.RampSteps = defaultRampSteps
@@ -121,7 +123,7 @@ func parseLoadShaping(raw string) (loadShapingSpec, error) {
 // before a node is touched.
 func validateLoadShaping(s loadShapingSpec, p *plan) error {
 	bad := func(format string, a ...any) error {
-		return fmt.Errorf("load-shaping (%s): "+format, append([]any{loadShapingAnnotation}, a...)...)
+		return fmt.Errorf("load-shaping (%s): "+format, append([]any{loadShapingAnnotation()}, a...)...)
 	}
 	switch {
 	case s.RampSeconds < 0 || s.RampSeconds > maxRampSeconds:
@@ -173,7 +175,7 @@ func validateLoadShaping(s loadShapingSpec, p *plan) error {
 // load_ramp.h, so nothing here depends on which image a node resolves to — the
 // reconciler has no vendor branch (vendor_test.go).
 func pinLoadShaping(run *burninv1alpha1.BurnInRun, p *plan) error {
-	raw, ok := run.Annotations[loadShapingAnnotation]
+	raw, ok := run.Annotations[loadShapingAnnotation()]
 	if !ok {
 		return nil
 	}
@@ -188,13 +190,13 @@ func pinLoadShaping(run *burninv1alpha1.BurnInRun, p *plan) error {
 	if err != nil {
 		return fmt.Errorf("marshal load-shaping: %w", err)
 	}
-	run.Annotations[loadShapingPinnedAnnotation] = string(pinned)
+	run.Annotations[loadShapingPinnedAnnotation()] = string(pinned)
 	return nil
 }
 
 // pinnedLoadShaping is the run's pinned request, if it has one.
 func pinnedLoadShaping(run *burninv1alpha1.BurnInRun) (loadShapingSpec, bool, error) {
-	raw, ok := run.Annotations[loadShapingPinnedAnnotation]
+	raw, ok := run.Annotations[loadShapingPinnedAnnotation()]
 	if !ok {
 		return loadShapingSpec{}, false, nil
 	}

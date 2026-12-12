@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -70,9 +71,9 @@ const (
 	memoryLossFraction = 0.01
 	// maxCycleFindings bounds TestResult.Cycle.Findings.
 	maxCycleFindings = 8
-
-	labelCycleStep = "burnin.glimmer.ai/cycle-step"
 )
+
+func labelCycleStep() string { return identity.Key("cycle-step") }
 
 // CycleMethodFlagValues maps --allow-node-cycling's values to methods.
 var CycleMethodFlagValues = map[string]burninv1alpha1.CycleMethod{
@@ -623,7 +624,7 @@ func (r *BurnInRunReconciler) cycleActionPod(
 	}
 	// Named before prepareOutOfBand, which names the egress policy after it.
 	pod.Name = name
-	pod.Labels[labelCycleStep] = role
+	pod.Labels[labelCycleStep()] = role
 	switch c.Method {
 	case burninv1alpha1.CycleMethodReboot:
 		pod.Spec.HostPID = true
@@ -640,7 +641,7 @@ func (r *BurnInRunReconciler) cycleActionPod(
 // createCyclePod names, labels, owns and creates one pod of the loop.
 func (r *BurnInRunReconciler) createCyclePod(ctx context.Context, run *burninv1alpha1.BurnInRun, pod *corev1.Pod, name, role string) error {
 	pod.Name = name
-	pod.Labels[labelCycleStep] = role
+	pod.Labels[labelCycleStep()] = role
 	if err := controllerutil.SetControllerReference(run, pod, r.Scheme); err != nil {
 		return err
 	}

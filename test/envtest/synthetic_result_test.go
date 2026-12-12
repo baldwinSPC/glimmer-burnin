@@ -127,13 +127,13 @@ func TestAdmissionRefusalSettlesTheRunWithAReason(t *testing.T) {
 			t.Fatalf("%s: first run has %d pod(s), want 1 on the contested node", when, n)
 		}
 		n := getNode(t, node)
-		if !n.Spec.Unschedulable || n.Annotations[burninv1alpha1.AnnotationCordonOwner] == "" {
+		if !n.Spec.Unschedulable || n.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] == "" {
 			t.Fatalf("%s: node %s unschedulable=%v owner=%q — the first run is not holding it",
-				when, node, n.Spec.Unschedulable, n.Annotations[burninv1alpha1.AnnotationCordonOwner])
+				when, node, n.Spec.Unschedulable, n.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()])
 		}
 	}
 	holding("before the second run arrives")
-	ownerBefore := getNode(t, node).Annotations[burninv1alpha1.AnnotationCordonOwner]
+	ownerBefore := getNode(t, node).Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]
 
 	// The second run wants the same node and is not forced.
 	create(t, runFor(ns, "second", "acceptance", []string{node}, nil))
@@ -162,7 +162,7 @@ func TestAdmissionRefusalSettlesTheRunWithAReason(t *testing.T) {
 	// have touched nothing of the first run's: it keys on run label and cordon
 	// owner, never on the target node — and the node is shared.
 	holding("after the second run was refused")
-	if got := getNode(t, node).Annotations[burninv1alpha1.AnnotationCordonOwner]; got != ownerBefore {
+	if got := getNode(t, node).Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != ownerBefore {
 		t.Errorf("cordon owner changed from %q to %q across a refusal that held nothing", ownerBefore, got)
 	}
 }
