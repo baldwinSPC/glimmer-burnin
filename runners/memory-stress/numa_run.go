@@ -63,6 +63,8 @@ func runAll(cfg config, p plan, sys sysInfo, em *emitter, logTo io.Writer) (satR
 		err  error
 	}
 	outs := make([]outcome, len(p.nodes))
+	// The per-node tests log concurrently; one writer serialises their lines.
+	logTo = &lockedWriter{w: logTo}
 	totalCPUs := 0
 	for _, n := range p.nodes {
 		totalCPUs += len(n.cpus)
@@ -163,4 +165,17 @@ func emitNodeCoverage(em *emitter, sys sysInfo, cov nodeCoverage) {
 	em.int("memory_numa_nodes", int64(len(sys.nodes)))
 	em.int("memory_nodes_covered", int64(covered))
 	em.float("memory_node_min_covered_pct", minPct)
+}
+
+// lockedWriter serialises writes to w, so concurrent per-node tests can share
+// one log stream without interleaving or racing inside it.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
 }
