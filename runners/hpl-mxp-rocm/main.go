@@ -151,12 +151,12 @@ func run() int {
 		return fin(exitError, "this image carries no code for %s (built for %q); rebuild with GPU_TARGETS including it", strings.Join(bad, " "), builtTargets)
 	}
 	// The image carries code for the RDNA parts in the shared list, but the
-	// solve has never run on one and upstream targets CDNA only, so such a
-	// part is not judged: exit 3, before anything launches.
-	if rdna := unjudged(present); len(rdna) > 0 {
-		return fin(exitError, "%s: rocHPL-MxP is a CDNA (Instinct) benchmark upstream and has never been run on this architecture "+
-			"by this project, so the hardware is not judged; the image carries code for it only because every -rocm image builds the shared target list",
-			strings.Join(rdna, " "))
+	// solve has never run on one, so such a part is not judged: exit 3,
+	// before anything launches.
+	if other := unjudged(present); len(other) > 0 {
+		return fin(exitError, "%s: this runner judges only %s; rocHPL-MxP has never been run on this architecture by this project, "+
+			"so the hardware is not judged (the image may carry code for it because every -rocm image builds the shared target list)",
+			strings.Join(other, " "), judgedTargets)
 	}
 	vram := vramBytes(sysDRM, nodes)
 

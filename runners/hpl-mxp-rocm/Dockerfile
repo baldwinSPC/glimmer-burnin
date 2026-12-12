@@ -67,8 +67,9 @@ ARG ROCHPLMXP_SHA=a22a9870941366c29a980fe73eadfa8b46fe86ea
 # a row in thermal-soak-rocm/thermal_ceiling.h (runners/thermalceiling_test.go).
 #
 # The two RDNA parts are BUILT but not yet JUDGED: upstream targets CDNA only
-# and the solve has never run on RDNA, so the wrapper refuses a gfx11 part with
-# exit 3 (Error, hardware unjudged) before launching, rather than let an
+# and the solve has never run on RDNA, so the wrapper judges only gfx90a,
+# gfx942 and gfx950 (judgedTargets in devices.go) and refuses any other part
+# with exit 3 (Error, hardware unjudged) before launching, rather than let an
 # unverified port turn into a residual verdict about the part.
 ARG GPU_TARGETS=""
 

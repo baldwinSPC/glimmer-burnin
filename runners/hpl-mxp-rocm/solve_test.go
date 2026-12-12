@@ -232,11 +232,12 @@ func TestGfxNamesAndTheBuildTargetCheck(t *testing.T) {
 	}
 }
 
-// The image builds the RDNA entries of the shared target list, but only CDNA
-// parts are judged.
+// The image builds the RDNA entries of the shared target list, but only the
+// Instinct parts the runner was written for are judged. gfx1250 (CDNA 5,
+// Helios) is an Instinct part with a gfx12 name and is not judged either.
 func TestOnlyCDNAPartsAreJudged(t *testing.T) {
-	if got := unjudged([]string{"gfx1100", "gfx1151", "gfx90a", "gfx942", "gfx950"}); strings.Join(got, " ") != "gfx1100 gfx1151" {
-		t.Errorf("unjudged = %v, want [gfx1100 gfx1151]", got)
+	if got := unjudged([]string{"gfx1100", "gfx1151", "gfx1250", "gfx90a", "gfx942", "gfx950"}); strings.Join(got, " ") != "gfx1100 gfx1151 gfx1250" {
+		t.Errorf("unjudged = %v, want [gfx1100 gfx1151 gfx1250]", got)
 	}
 	if got := unjudged(nil); len(got) != 0 {
 		t.Errorf("an unreadable topology is unknown, not unjudged: %v", got)

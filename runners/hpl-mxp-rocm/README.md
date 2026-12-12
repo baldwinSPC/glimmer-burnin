@@ -89,11 +89,13 @@ binary. Every CDNA entry has a row in the shared AMD thermal-ceiling table
 library included, is collected from the devel image; AMD's apt repository
 stops at 7.2.4 and is not used.
 
-Only the **Instinct (CDNA) parts are judged**. The RDNA entries (gfx1100, and
+Only **gfx90a, gfx942 and gfx950** are judged. The RDNA entries (gfx1100, and
 the Strix Halo APU's gfx1151) are compiled because the list is shared, but
 upstream targets CDNA only and the solve has never been run on RDNA, so the
 wrapper refuses such a part with exit 3 (Error: hardware not judged) before
-launch. Any part in the box the image carries no code for is exit 3 too.
+launch; so too a site build for a newer Instinct part such as Helios's
+gfx1250 (see `docs/first-contact/helios.md`). Any part in the box the image
+carries no code for is exit 3 as well.
 
 ## Why there is no NVIDIA image
 

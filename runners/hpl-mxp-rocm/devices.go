@@ -143,18 +143,19 @@ func unsupported(present []string, built string) []string {
 	return out
 }
 
-// unjudged returns the targets present that are not CDNA (gfx9). The image
-// builds every entry of the shared rocm_targets list, RDNA included, but the
-// solve has only ever been meant for Instinct parts: a gfx11 part is refused
-// as unjudged rather than measured by an unverified port.
+// judgedTargets are the Instinct parts this runner was written and reviewed
+// for: rocHPL-MxP's own CDNA list, less the parts thermal-soak-rocm's ceiling
+// table has no row for. The image builds every entry of the shared rocm_targets
+// list, RDNA included, but building code for a part is not the same as having
+// run the solve on it. A part outside this set (gfx1100, the Strix Halo
+// APU's gfx1151, or a site build for a newer Instinct such as gfx1250) is
+// refused as unjudged rather than measured by an unverified port. An explicit
+// list rather than a gfx9 prefix, because CDNA 5 (gfx1250) is a gfx12 name.
+const judgedTargets = "gfx90a gfx942 gfx950"
+
+// unjudged returns the targets present that are not in judgedTargets.
 func unjudged(present []string) []string {
-	var out []string
-	for _, t := range present {
-		if !strings.HasPrefix(t, "gfx9") {
-			out = append(out, t)
-		}
-	}
-	return out
+	return unsupported(present, judgedTargets)
 }
 
 // vramBytes is the SMALLEST total VRAM across this pod's render nodes, read
