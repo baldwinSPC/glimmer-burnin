@@ -137,14 +137,40 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Every pinned runner image matches its source
+        # FAILS CLOSED. checkpins exits 1 when every pin was checked and some
+        # are stale, and 2 when a pin could not be checked at all: its tag is
+        # missing or has moved off the pinned digest, its image records no
+        # build commit, or the registry did not answer. The acknowledgement
+        # covers status 1 only. It used to cover any failure, so a pinned tag
+        # that did not exist could be acknowledged as if it were merely old.
+        # The program is built, not `go run`, because `go run` reports every
+        # non-zero exit as 1 and the two cases could not be told apart.
         env:
           ACK: ${{ inputs.acknowledge_stale_pins }}
         run: |
           set -uo pipefail
-          if go run ./hack/checkpins; then
-            echo "Every pinned runner image is built from the source in this tree." \
+          if ! go build -o "${RUNNER_TEMP}/checkpins" ./hack/checkpins; then
+            echo "::error::could not build hack/checkpins, so no pin was checked"
+            exit 1
+          fi
+          "${RUNNER_TEMP}/checkpins"
+          rc=$?
+          if [ "${rc}" -eq 0 ]; then
+            echo "Every pinned runner tag exists, names its pinned digest, and is built from the source in this tree." \
               >> "${GITHUB_STEP_SUMMARY}"
             exit 0
+          fi
+          if [ "${rc}" -ne 1 ]; then
+            {
+              echo "### Refusing to publish: a pinned runner image could not be checked"
+              echo
+              echo "A pinned tag is missing, has moved off its pinned digest, carries no"
+              echo "recorded build commit, or the registry could not be read (see the"
+              echo "log above). acknowledge_stale_pins does not cover this: an image"
+              echo "nobody can find or date is not a stale one."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::checkpins exited ${rc}: a pinned runner image could not be checked; see the job summary"
+            exit 1
           fi
           if [ "${ACK}" = "true" ]; then
             {
@@ -291,9 +317,11 @@ jobs:
             echo "::error::refusing to build malformed reference '${image}:${VERSION}'"
             exit 1
           fi
-          echo "package=${package}" >> "$GITHUB_OUTPUT"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "ref=${image}:${VERSION}" >> "$GITHUB_OUTPUT"
+          {
+            echo "package=${package}"
+            echo "image=${image}"
+            echo "ref=${image}:${VERSION}"
+          } >> "$GITHUB_OUTPUT"
           echo "publishing ${image}:${VERSION}"
 
       - name: The manifest must already pin this tag
@@ -506,12 +534,14 @@ jobs:
           REF: ${{ steps.ref.outputs.ref }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          echo "### Published" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "image:  ${REF}" >> "$GITHUB_STEP_SUMMARY"
-          echo "digest: ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
-          echo "arch:   linux/amd64, linux/arm64" >> "$GITHUB_STEP_SUMMARY"
-          echo "signed: cosign keyless + SLSA provenance (see docs/verifying-images.md)" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "NOTE: a newly created GHCR package is PRIVATE. Set the package" >> "$GITHUB_STEP_SUMMARY"
-          echo "visibility to Public before anyone tries to deploy this." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Published"
+            echo '```'
+            echo "image:  ${REF}"
+            echo "digest: ${DIGEST}"
+            echo "arch:   linux/amd64, linux/arm64"
+            echo "signed: cosign keyless + SLSA provenance (see docs/verifying-images.md)"
+            echo '```'
+            echo "NOTE: a newly created GHCR package is PRIVATE. Set the package"
+            echo "visibility to Public before anyone tries to deploy this."
+          } >> "$GITHUB_STEP_SUMMARY"

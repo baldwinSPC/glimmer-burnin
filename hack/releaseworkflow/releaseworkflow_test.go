@@ -220,10 +220,12 @@ var wantPermissions = map[string]map[string]map[string]string{
 	// own steps hold no write scope and no OIDC token at all.
 	"release.yml": {
 		"guard":    {},
+		"tag":      {"contents": "read"},
 		"notes":    {"contents": "read"},
 		"operator": publishPerms,
 		"chart":    publishPerms,
 		"cli":      {"contents": "write", "id-token": "write", "attestations": "write"},
+		"verify":   {"contents": "read", "packages": "read"},
 	},
 }
 
@@ -955,13 +957,20 @@ func TestReleaseNotesComeFromTheChangelogBeforeAnythingIsPublished(t *testing.T)
 
 // release.yml writes nothing of its own: no push, no pull request, no merge.
 // Every write it causes is a called publish workflow's, behind that workflow's
-// guard and environment.
+// guard and environment. Its own steps may read a release (gh release view) to
+// verify it, and nothing else of gh's release commands.
 func TestReleaseWritesNothingOfItsOwn(t *testing.T) {
+	ghRelease := regexp.MustCompile(`gh\s+release\s+(\S+)`)
 	for name, j := range loadFile(t, "release.yml").Jobs {
 		for _, s := range j.Steps {
-			for _, frag := range []string{"git push", "gh pr ", "gh release", "gh api"} {
+			for _, frag := range []string{"git push", "gh pr ", "gh api"} {
 				if strings.Contains(s.Run, frag) {
 					t.Errorf("release.yml job %q step %q runs %q", name, s.Name, frag)
+				}
+			}
+			for _, m := range ghRelease.FindAllStringSubmatch(s.Run, -1) {
+				if m[1] != "view" {
+					t.Errorf("release.yml job %q step %q runs %q; only gh release view is allowed", name, s.Name, m[0])
 				}
 			}
 		}
