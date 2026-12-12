@@ -183,3 +183,39 @@ func TestARunnersOwnErrorKeepsItsFirstStderrLine(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeExitOneSeparatesLaunchErrorsFromRunnerFailures(t *testing.T) {
+	for _, row := range []struct {
+		name, binary, stdout, stderr, detail string
+		phase                                api.RunPhase
+	}{
+		{"nerdctl CNI launch", "nerdctl", "", "Trying to start container\nFATA[0000] failed to set up network", "FATA[0000] failed to set up network", api.RunError},
+		{"nerdctl OCI launch", "nerdctl", "", `time="2026-12-08T12:00:00Z" level=fatal msg="failed to create task"`, "failed to create task", api.RunError},
+		{"podman image launch", "podman", "", "Error: initializing source docker://example.invalid/runner:test", "initializing source", api.RunError},
+		{"real failure without metrics", "nerdctl", "", "diagnostic header\nstep one\nstep two\nGPU self-test reported a fault", "GPU self-test reported a fault", api.RunFailed},
+		{"measured runner failure", "nerdctl", "tflops=4\n", "FATA[0000] runner detected a fault", "", api.RunFailed},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			script := fmt.Sprintf("printf '%%s' '%s'\nprintf '%%s' '%s' >&2\nexit 1\n", row.stdout, row.stderr)
+			dir := installFakes(t, map[string]string{row.binary: script})
+			rt := &CLIRuntime{Binary: filepath.Join(dir, row.binary)}
+			var raw Execution
+			rep, err := Run(context.Background(), onePlan(PlannedTest{Name: "t", Spec: testSpec(), Required: true}, 0), rt, Hooks{
+				OnExecution: func(_ string, _ int32, execution Execution) { raw = execution },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rep.Results) != 1 {
+				t.Fatalf("test results = %d, want one", len(rep.Results))
+			}
+			result := rep.Results[0]
+			if result.Phase != row.phase || !strings.Contains(result.Message, row.detail) {
+				t.Errorf("verdict = %s, message %q, want %s carrying %q", result.Phase, result.Message, row.phase, row.detail)
+			}
+			if raw.ExitCode != 1 || raw.Stdout != row.stdout || raw.Stderr != row.stderr {
+				t.Errorf("raw execution = %+v, want the original exit and streams", raw)
+			}
+		})
+	}
+}
