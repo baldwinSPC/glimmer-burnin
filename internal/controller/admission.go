@@ -244,12 +244,18 @@ func (r *BurnInRunReconciler) findConflictIndexed(
 	run *burninv1alpha1.BurnInRun,
 	wanted map[string]bool,
 ) (found *conflict, ahead int, err error) {
+	// unpinnedRunKey FIRST. A holding run's keys only ever move one way —
+	// unpinned, then its plan's nodes, then none once it lets go — and each
+	// key is a separate read, so a run can change keys between two of them.
+	// Read in that same direction and a run that moves is caught by the later
+	// read; read nodes first and an older run that pins in between is in
+	// neither answer, and this run admits beside it (#983).
 	keys := make([]string, 0, len(wanted)+1)
 	for n := range wanted {
 		keys = append(keys, n)
 	}
 	sort.Strings(keys)
-	keys = append(keys, unpinnedRunKey)
+	keys = append([]string{unpinnedRunKey}, keys...)
 
 	candidates := map[types.NamespacedName]bool{}
 	for _, key := range keys {
