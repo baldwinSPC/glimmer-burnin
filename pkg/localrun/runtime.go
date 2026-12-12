@@ -227,7 +227,7 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 		defer cancel()
 	}
 
-	if r.Policy != nil {
+	if r.Policy != nil && !spec.pulled {
 		var err error
 		if spec, err = r.Policy.Apply(ctx, spec); err != nil {
 			return Execution{}, fmt.Errorf("refused by policy: %w", err)
@@ -443,7 +443,11 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRun+"="+r.RunID)
 	}
-	if r.Policy != nil && r.Policy.Pull != "" {
+	switch {
+	case spec.pulled:
+		// docker, podman and nerdctl all take --pull never on run.
+		args = append(args, "--pull", "never")
+	case r.Policy != nil && r.Policy.Pull != "":
 		args = append(args, "--pull", r.Policy.Pull)
 	}
 

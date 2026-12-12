@@ -329,6 +329,7 @@ func sweepRunContainers(ctx context.Context, rt localrun.RunContainers, j *fileJ
 	if f := j.st.InFlight; f != nil {
 		last = f.StartedAt
 	}
+	// TODO(#1009): also take the latest StartedAt of j.st.StageInFlight.
 	if !last.IsZero() {
 		if wait := createWindow - time.Since(last); wait > 0 {
 			fmt.Fprintf(os.Stderr, "burnin: waiting %s for any container the last session's runtime is still creating\n",

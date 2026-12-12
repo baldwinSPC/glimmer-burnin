@@ -133,3 +133,41 @@ func TestSweepRunRecordsAFailedLookup(t *testing.T) {
 		t.Errorf("sweep %+v; want both failed lookups recorded", s)
 	}
 }
+
+// slowPullRuntime takes ten minutes of the fake clock to pull.
+type slowPullRuntime struct {
+	soakRuntime
+	pulledAt []time.Time
+}
+
+func (r *slowPullRuntime) Pull(_ context.Context, spec RunSpec) RunSpec {
+	r.clock.t = r.clock.t.Add(10 * time.Minute)
+	r.pulledAt = append(r.pulledAt, r.clock.t)
+	return spec
+}
+
+// startsJournal keeps every attempt it is told is starting.
+type startsJournal struct{ starts []InFlight }
+
+func (j *startsJournal) AttemptStarting(a InFlight) error { j.starts = append(j.starts, a); return nil }
+func (j *startsJournal) AttemptRecorded(TestResult) error { return nil }
+func (j *startsJournal) TestSettled(TestResult) error     { return nil }
+
+// #1011: the pull happens before the attempt is recorded as in flight, so a
+// slow pull does not eat into the window a resume waits for a create.
+func TestASlowPullFinishesBeforeTheAttemptIsInFlight(t *testing.T) {
+	clock := &fakeClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	rt := &slowPullRuntime{soakRuntime: soakRuntime{clock: clock}}
+	j := &startsJournal{}
+	if _, err := RunWithOptions(context.Background(), onePlan(soakTest(), 0), rt, Hooks{}, Options{Clock: clock.now, Journal: j}); err != nil {
+		t.Fatal(err)
+	}
+	if len(j.starts) == 0 || len(j.starts) != len(rt.pulledAt) {
+		t.Fatalf("%d attempt(s) started, %d pull(s); want one pull before each", len(j.starts), len(rt.pulledAt))
+	}
+	for i, a := range j.starts {
+		if a.StartedAt.Before(rt.pulledAt[i]) {
+			t.Errorf("attempt %d recorded as started at %s, before its pull finished at %s", i+1, a.StartedAt, rt.pulledAt[i])
+		}
+	}
+}

@@ -279,3 +279,33 @@ func TestListRunFindsContainersByTheirRunLabel(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A slow pull runs as its own call before the container's create, which then
+// never pulls.
+func TestPullFetchesBeforeTheRunAndTheRunNeverPulls(t *testing.T) {
+	s := newStubRuntime(t, 1, false)
+	t.Setenv("STUB_IMAGE_ABSENT", "1")
+	t.Setenv("STUB_PULL_SECONDS", "1")
+	begun := time.Now()
+	spec := s.rt.Pull(context.Background(), RunSpec{Image: "example.invalid/x"})
+	if time.Since(begun) < time.Second || !spec.pulled {
+		t.Fatalf("Pull returned after %s, pulled=%v; want the slow pull done and the spec marked", time.Since(begun), spec.pulled)
+	}
+	if _, err := s.rt.Run(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	calls := s.calls(t)
+	if len(calls) != 3 || !strings.HasPrefix(calls[0], "image inspect ") || calls[1] != "pull example.invalid/x" ||
+		!strings.HasPrefix(calls[2], "run --rm --name ") || !strings.Contains(calls[2], " --pull never ") {
+		t.Errorf("calls %q; want inspect, pull, then a run with --pull never", calls)
+	}
+}
+
+// An image already present is not pulled again.
+func TestPullSkipsAnImageAlreadyPresent(t *testing.T) {
+	s := newStubRuntime(t, 1, false)
+	spec := s.rt.Pull(context.Background(), RunSpec{Image: "example.invalid/x"})
+	if calls := s.calls(t); !spec.pulled || len(calls) != 1 || !strings.HasPrefix(calls[0], "image inspect ") {
+		t.Errorf("pulled=%v calls %q; want only the inspect", spec.pulled, calls)
+	}
+}

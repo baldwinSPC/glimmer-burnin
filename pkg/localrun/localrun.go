@@ -592,6 +592,11 @@ func runTest(
 				segment = res.Segments.Completed + 1
 			}
 
+			if pl, ok := rt.(Puller); ok {
+				// Fetched before the attempt is in flight, so a resume's
+				// create window bounds only create and start (#1011).
+				spec = pl.Pull(ctx, spec)
+			}
 			started = now()
 			if o.Journal != nil {
 				spec.Name = NewContainerName()

@@ -16,8 +16,9 @@ import (
 // `docker run` was still pulling or creating leaves that client running, and
 // the container it creates can appear after a resume has stopped everything it
 // found (#1011). A resume that begins within this window of an in-flight
-// attempt's start waits out the rest of it and looks again. An image already
-// present, as a pinned runner's is after its first run, is created in seconds.
+// attempt's start waits out the rest of it and looks again. The image is
+// pulled before the attempt is recorded as started (Puller), and the container
+// created with --pull never, so the window bounds only create and start.
 const CreateWindow = 60 * time.Second
 
 // RunContainers lists and stops the containers labelled with a run's id.
@@ -120,4 +121,49 @@ func (r *CLIRuntime) ListRun(runID string) ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// Puller is a runtime that can fetch a spec's image before its container is
+// created. The engine pulls before it records an attempt as in flight, so a
+// slow pull is never inside the window a resume waits for a create to land.
+type Puller interface {
+	// Pull applies the runtime's policy and fetches the image as that policy
+	// says, returning the spec to run. It never fails: a spec it could not
+	// prepare is returned as given, and the run pulls as it did before.
+	Pull(ctx context.Context, spec RunSpec) RunSpec
+}
+
+// Pull fetches spec's image under the policy's --pull (missing when unset),
+// and marks the spec so its container is created with --pull never.
+func (r *CLIRuntime) Pull(ctx context.Context, spec RunSpec) RunSpec {
+	prepared := spec
+	if r.Policy != nil {
+		var err error
+		if prepared, err = r.Policy.Apply(ctx, spec); err != nil {
+			// Refused again by the run, with the policy's own message.
+			return spec
+		}
+	}
+	mode := "missing"
+	if r.Policy != nil && r.Policy.Pull != "" {
+		mode = r.Policy.Pull
+	}
+	switch mode {
+	case "never":
+	case "missing":
+		if exec.CommandContext(ctx, r.Binary, "image", "inspect", prepared.Image).Run() == nil {
+			break
+		}
+		fallthrough
+	default:
+		out, err := exec.CommandContext(ctx, r.Binary, "pull", prepared.Image).CombinedOutput()
+		if err != nil {
+			if r.Logf != nil {
+				r.Logf("pulling %s before its attempt failed (%s); the run pulls it instead", prepared.Image, failure(out, err))
+			}
+			return spec
+		}
+	}
+	prepared.pulled = true
+	return prepared
 }

@@ -90,6 +90,11 @@ type RunSpec struct {
 	// Kind is the test's kind, for parsing the heartbeat out of stdout with
 	// the kind's own aliases.
 	Kind string
+
+	// pulled says Pull already applied the policy and fetched the image, so
+	// the container is created with --pull never and nothing is fetched while
+	// the attempt is in flight.
+	pulled bool
 }
 
 // GPUAccess is which accelerators to expose.

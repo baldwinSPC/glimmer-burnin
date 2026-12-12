@@ -7,6 +7,8 @@
 #                     --label
 #   STUB_TICKS        50 ms ticks a container runs before exiting 0 by itself;
 #                     unset or 0 runs it until it is killed
+#   STUB_PULL_SECONDS how long a pull takes; an image is present unless
+#                     STUB_IMAGE_ABSENT is 1
 #   STUB_DAEMON_DOWN  when 1, kill and rm fail as they do with no daemon
 #   STUB_HEARTBEAT    "once" prints heartbeat_seq=1 and then never again (a
 #                     hung runner); "tick" prints an advancing one every tick
@@ -60,6 +62,14 @@ kill | rm)
 	# docker's rm --force exits 0 for a container that is already gone.
 	if [ "$1" = rm ]; then exit 0; fi
 	exit 1
+	;;
+image)
+	if [ "${STUB_IMAGE_ABSENT:-}" = 1 ]; then exit 1; fi
+	exit 0
+	;;
+pull)
+	sleep "${STUB_PULL_SECONDS:-0}" >/dev/null 2>&1
+	exit 0
 	;;
 ps)
 	# Only the form ListRun uses: --filter label=KEY=VALUE --format {{.Names}}.
