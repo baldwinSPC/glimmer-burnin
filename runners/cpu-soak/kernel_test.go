@@ -51,9 +51,12 @@ func TestSoakTimesCompleteWindowsAndCountsWork(t *testing.T) {
 // A core that lies once warm: the reference is computed first, then the kernel
 // starts returning a wrong answer. Every such iteration is a miscompare.
 func TestSoakCatchesACoreThatGoesWrong(t *testing.T) {
+	// soak computes one reference per worker before timing anything, so every
+	// call after those two lies, however few iterations a slow (race-enabled)
+	// CI runner fits into the window.
 	var calls atomic.Int64
 	liar := func(seed uint64) uint64 {
-		if calls.Add(1) > 50 {
+		if calls.Add(1) > 2 {
 			return kernel(seed) ^ 1
 		}
 		return kernel(seed)
