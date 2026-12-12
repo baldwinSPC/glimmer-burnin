@@ -424,6 +424,12 @@ Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):
 pkg/plan/            profile entry -> executions: variant expansion, the axis
                      vocabulary, and the refusal of an axis a runner could
                      never receive
+pkg/engine/          one runner execution -> phase, message, evidence
+                     (Outcome, Gate, InterruptedFailure): the attempt verdict
+                     both attemptOutcome and localrun's outcome call (#646).
+                     The two keep their own message Wording; the phase and
+                     evidence cannot differ. pkg/engine/enginetest is the
+                     table both dispatchers' tests run through their own path
 ```
 
 **`pkg/verdict` was not Kubernetes-free until #274 was fixed, and this file has
