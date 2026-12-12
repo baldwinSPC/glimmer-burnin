@@ -121,7 +121,7 @@ func (r *BurnInRunReconciler) deliverTestCompleted(
 // waiting in the outbox rather than queueing behind it.
 //
 // With an Outbox the latest undelivered sequence is also kept on the run, in
-// pendingCheckpointAnnotation, so a manager restart does not lose it: the new
+// pendingCheckpointAnnotation(), so a manager restart does not lose it: the new
 // manager's first pass over the run replays it (replayCheckpoint). The marker
 // is one integer, overwritten in place, and cleared once the checkpoint has
 // settled — so it cannot grow with the run.
@@ -151,7 +151,7 @@ func (r *BurnInRunReconciler) deliverCheckpoint(
 			}
 		}
 	}
-	cur, has := run.Annotations[pendingCheckpointAnnotation]
+	cur, has := run.Annotations[pendingCheckpointAnnotation()]
 	if mark == has && (!mark || cur == want) {
 		return out.ok
 	}
@@ -159,9 +159,9 @@ func (r *BurnInRunReconciler) deliverCheckpoint(
 		if run.Annotations == nil {
 			run.Annotations = map[string]string{}
 		}
-		run.Annotations[pendingCheckpointAnnotation] = want
+		run.Annotations[pendingCheckpointAnnotation()] = want
 	} else {
-		delete(run.Annotations, pendingCheckpointAnnotation)
+		delete(run.Annotations, pendingCheckpointAnnotation())
 	}
 	if err := r.updateKeepingStatus(ctx, run); err != nil {
 		// Not fatal: the delivery itself is queued. A lost marker only costs
@@ -177,13 +177,13 @@ func (r *BurnInRunReconciler) deliverCheckpoint(
 // checkpoint back; otherwise the Submit finds it already queued (and only
 // refreshes its envelope) or settled, and the marker is cleared.
 func (r *BurnInRunReconciler) replayCheckpoint(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) {
-	v, ok := run.Annotations[pendingCheckpointAnnotation]
+	v, ok := run.Annotations[pendingCheckpointAnnotation()]
 	if !ok || r.Outbox == nil {
 		return
 	}
 	seq, err := strconv.Atoi(v)
 	if err != nil || seq < 0 {
-		delete(run.Annotations, pendingCheckpointAnnotation)
+		delete(run.Annotations, pendingCheckpointAnnotation())
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			log.FromContext(ctx).V(1).Info("could not clear a malformed checkpoint marker", "error", err.Error())
 		}
@@ -196,7 +196,7 @@ func (r *BurnInRunReconciler) replayCheckpoint(ctx context.Context, run *burninv
 // terminal envelope supersedes it, and one landing after the verdict would
 // put a stale snapshot back next to it.
 func (r *BurnInRunReconciler) dropCheckpoints(run *burninv1alpha1.BurnInRun, sinks []string) {
-	delete(run.Annotations, pendingCheckpointAnnotation)
+	delete(run.Annotations, pendingCheckpointAnnotation())
 	if r.Outbox == nil {
 		return
 	}

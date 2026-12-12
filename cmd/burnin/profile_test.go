@@ -57,7 +57,7 @@ func TestGeneratedProfilesAreSoundAndMarked(t *testing.T) {
 			if err := yaml.UnmarshalStrict([]byte(d), &p); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if p.Annotations[annProvenance] != "generated" {
+			if p.Annotations[annProvenance()] != "generated" {
 				t.Errorf("%s/%s: provenance annotation missing", name, p.Name)
 			}
 			for _, pt := range p.Spec.Tests {

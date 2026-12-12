@@ -43,7 +43,7 @@ func reconcileUntilPods(h *harness, run string, n int) []*corev1.Pod {
 
 func oobPod(pods []*corev1.Pod) *corev1.Pod {
 	for _, p := range pods {
-		if p.Labels[labelOutOfBand] == "true" {
+		if p.Labels[labelOutOfBand()] == "true" {
 			return p
 		}
 	}
@@ -65,7 +65,7 @@ func TestRun_RedfishPodRunsOffTheTargetAndHoldsNothing(t *testing.T) {
 		t.Fatalf("pods = %d, want one per target at once — an out-of-band read is not load", len(pods))
 	}
 	for _, pod := range pods {
-		if pod.Labels[labelOutOfBand] != "true" {
+		if pod.Labels[labelOutOfBand()] != "true" {
 			t.Errorf("%s: not labelled out-of-band", pod.Name)
 		}
 		if len(pod.Spec.NodeSelector) != 0 {

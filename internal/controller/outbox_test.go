@@ -115,7 +115,7 @@ func TestOutbox_ASlowSinkDoesNotStallReconcile(t *testing.T) {
 	if got := h.run("run1").Status.Phase; got != burninv1alpha1.RunPassed {
 		t.Fatalf("phase = %q, want Passed while the sink hangs", got)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; !pending {
 		t.Fatal("the terminal delivery is not marked pending while the sink hangs")
 	}
 	h.assertNoStrandedCordons()
@@ -132,7 +132,7 @@ func TestOutbox_ASlowSinkDoesNotStallReconcile(t *testing.T) {
 		t.Fatal("the outbox never woke the run after its terminal delivery landed")
 	}
 	h.reconcile("run1")
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; pending {
 		t.Error("the terminal delivery landed but the run still says it is pending")
 	}
 	mu.Lock()
@@ -292,7 +292,7 @@ func TestOutbox_CredentialsNeverReachStatusEventsOrLogs(t *testing.T) {
 	h.finishPod(h.pods("run1")["spark-a"], 0, fp4Stdout, "Completed")
 	waitFor(t, "the terminal delivery to be given up", func() bool {
 		h.reconcile("run1")
-		_, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]
+		_, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]
 		return h.run("run1").Status.Phase == burninv1alpha1.RunPassed && !pending
 	})
 

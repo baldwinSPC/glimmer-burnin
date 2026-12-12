@@ -3,6 +3,8 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Capability is a Linux capability RunnerSpec.Capabilities may add.
@@ -383,11 +385,16 @@ type PairSchedule struct {
 	Rails []string `json:"rails,omitempty"`
 }
 
-// BMCCredentialLabel is the opt-in a Secret must carry before the operator
+// BMCCredentialLabelKey is the opt-in a Secret must carry before the operator
 // will hand its username and password to a redfish-oob runner. The runner
 // sends them to whatever endpoint the test names, so an unlabelled Secret is
 // refused rather than any Secret in the namespace being one profile edit away
 // from leaving the cluster.
+func BMCCredentialLabelKey() string { return identity.Key("bmc-credential") }
+
+// BMCCredentialLabel is BMCCredentialLabelKey() under the default label domain.
+//
+// Deprecated: use BMCCredentialLabelKey(); correct only for the default label domain.
 const BMCCredentialLabel = "burnin.glimmer.ai/bmc-credential"
 
 // RedfishSpec says which BMC or rack manager a redfish-oob test reads, and

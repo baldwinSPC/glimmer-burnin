@@ -207,7 +207,7 @@ func shippedManagerContainer(t *testing.T) map[string]any {
 // in its memory.
 func TestTheCacheHoldsOnlyWhatTheOperatorOwns(t *testing.T) {
 	opts := managerOptions(":8080", ":8081", true, "glimmer-burnin-system", true)
-	owned := labels.Set{controller.OwnedObjectLabel: "run1"}
+	owned := labels.Set{controller.OwnedObjectLabel(): "run1"}
 	foreign := labels.Set{"app": "somebody-else"}
 	for _, obj := range []client.Object{&corev1.Pod{}, &corev1.Service{}} {
 		var by *cache.ByObject

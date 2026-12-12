@@ -17,14 +17,14 @@ import (
 func topoNode(name, rack, domain, rails, feeds string) *corev1.Node {
 	n := rackedNode(name, rack, "")
 	if domain != "" {
-		n.Labels[burninv1alpha1.LabelScaleUpDomain] = domain
+		n.Labels[burninv1alpha1.LabelScaleUpDomainKey()] = domain
 	}
 	n.Annotations = map[string]string{}
 	if rails != "" {
-		n.Annotations[burninv1alpha1.AnnotationFabricRails] = rails
+		n.Annotations[burninv1alpha1.AnnotationFabricRailsKey()] = rails
 	}
 	if feeds != "" {
-		n.Annotations[burninv1alpha1.AnnotationPowerFeeds] = feeds
+		n.Annotations[burninv1alpha1.AnnotationPowerFeedsKey()] = feeds
 	}
 	return n
 }
@@ -213,7 +213,7 @@ func TestTopology_SameScaleUpDomain(t *testing.T) {
 		{"pair across domains", same(pairTest("ib")), pairRun("run1", "p", "spark-a", "spark-b"), "d1", "d2",
 			"span scale-up domains d1 (spark-a); d2 (spark-b)"},
 		{"pair with an unlabelled node", same(pairTest("ib")), pairRun("run1", "p", "spark-a", "spark-b"), "d1", "",
-			"spark-b carry no " + burninv1alpha1.LabelScaleUpDomain},
+			"spark-b carry no " + burninv1alpha1.LabelScaleUpDomainKey()},
 		{"pair within one domain", same(pairTest("ib")), pairRun("run1", "p", "spark-a", "spark-b"), "d1", "d1", ""},
 		{"group across domains", same(groupTest("ib")), groupRun("run1", "p", "spark-a", "spark-b"), "d1", "d2",
 			"span scale-up domains"},
@@ -260,7 +260,7 @@ func TestNodeFingerprint_LabelsTheScaleUpDomainFromDiscovery(t *testing.T) {
 	withClique["nvidia.com/gpu.clique"] = clique
 	preset := sparkLabels()
 	preset["nvidia.com/gpu.clique"] = clique
-	preset[burninv1alpha1.LabelScaleUpDomain] = "nvl72-row3-rack7"
+	preset[burninv1alpha1.LabelScaleUpDomainKey()] = "nvl72-row3-rack7"
 	invalid := sparkLabels()
 	invalid["nvidia.com/gpu.clique"] = "not a label value!"
 
@@ -275,7 +275,7 @@ func TestNodeFingerprint_LabelsTheScaleUpDomainFromDiscovery(t *testing.T) {
 		if err := h.c.Get(context.Background(), types.NamespacedName{Name: name}, &n); err != nil {
 			t.Fatal(err)
 		}
-		return n.Labels[burninv1alpha1.LabelScaleUpDomain]
+		return n.Labels[burninv1alpha1.LabelScaleUpDomainKey()]
 	}
 	if got := domainOf("derived"); got != clique {
 		t.Errorf("derived domain = %q, want %q", got, clique)

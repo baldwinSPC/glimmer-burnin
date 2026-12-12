@@ -203,7 +203,7 @@ func (h *harness) node(name string) *corev1.Node {
 func (h *harness) allPods(runName string) []*corev1.Pod {
 	h.t.Helper()
 	var list corev1.PodList
-	if err := h.c.List(context.Background(), &list, client.InNamespace("burnin"), client.MatchingLabels{labelRun: runName}); err != nil {
+	if err := h.c.List(context.Background(), &list, client.InNamespace("burnin"), client.MatchingLabels{labelRun(): runName}); err != nil {
 		h.t.Fatalf("list pods: %v", err)
 	}
 	out := make([]*corev1.Pod, 0, len(list.Items))
@@ -221,9 +221,9 @@ func (h *harness) pods(runName string) map[string]*corev1.Pod {
 	out := map[string]*corev1.Pod{}
 	best := map[string]string{}
 	for _, pod := range h.allPods(runName) {
-		node := pod.Labels[labelNode]
-		if prev, ok := best[node]; !ok || pod.Labels[labelAttempt] > prev {
-			best[node] = pod.Labels[labelAttempt]
+		node := pod.Labels[labelNode()]
+		if prev, ok := best[node]; !ok || pod.Labels[labelAttempt()] > prev {
+			best[node] = pod.Labels[labelAttempt()]
 			out[node] = pod
 		}
 	}
@@ -275,10 +275,10 @@ func (h *harness) pairPod(runName, role string) *corev1.Pod {
 	h.t.Helper()
 	var out *corev1.Pod
 	for _, pod := range h.allPods(runName) {
-		if pod.Labels[labelPairRole] != role {
+		if pod.Labels[labelPairRole()] != role {
 			continue
 		}
-		if out == nil || pod.Labels[labelAttempt] > out.Labels[labelAttempt] {
+		if out == nil || pod.Labels[labelAttempt()] > out.Labels[labelAttempt()] {
 			out = pod
 		}
 	}
@@ -289,7 +289,7 @@ func (h *harness) pairPod(runName, role string) *corev1.Pod {
 func (h *harness) rendezvousServices(runName string) []*corev1.Service {
 	h.t.Helper()
 	var list corev1.ServiceList
-	if err := h.c.List(context.Background(), &list, client.InNamespace("burnin"), client.MatchingLabels{labelRun: runName}); err != nil {
+	if err := h.c.List(context.Background(), &list, client.InNamespace("burnin"), client.MatchingLabels{labelRun(): runName}); err != nil {
 		h.t.Fatalf("list services: %v", err)
 	}
 	out := make([]*corev1.Service, 0, len(list.Items))
@@ -311,7 +311,7 @@ func (h *harness) cordonedNodes() []string {
 	}
 	var out []string
 	for i := range nodes.Items {
-		if _, owned := nodes.Items[i].Annotations[burninv1alpha1.AnnotationCordonOwner]; owned {
+		if _, owned := nodes.Items[i].Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; owned {
 			out = append(out, nodes.Items[i].Name)
 		}
 	}
@@ -400,19 +400,19 @@ func (h *harness) assertNoStrandedCordons() {
 	}
 	for i := range nodes.Items {
 		n := &nodes.Items[i]
-		if owner, ok := n.Annotations[burninv1alpha1.AnnotationCordonOwner]; ok {
+		if owner, ok := n.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; ok {
 			h.t.Errorf("node %s is still stamped as cordoned by %q — the fleet has silently lost it", n.Name, owner)
 		}
-		if _, ok := n.Annotations[burninv1alpha1.AnnotationPriorUnschedulable]; ok {
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()]; ok {
 			h.t.Errorf("node %s still carries the prior-unschedulable record", n.Name)
 		}
-		if _, ok := n.Annotations[burninv1alpha1.AnnotationLoadedSince]; ok {
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationLoadedSinceKey()]; ok {
 			h.t.Errorf("node %s still carries the rack ramp's loaded-since stamp", n.Name)
 		}
 		// The heat declaration comes off with the cordon, in the same update. A
 		// node back in the scheduler still declaring heat is one whose thermal
 		// watchdog has been told to stand down while ordinary workload lands.
-		if v, ok := n.Annotations[burninv1alpha1.AnnotationHeatExpected]; ok {
+		if v, ok := n.Annotations[burninv1alpha1.AnnotationHeatExpectedKey()]; ok {
 			h.t.Errorf("node %s still declares heat as %q with no run left to produce it — the "+
 				"thermal watchdog is disabled on a node nothing is burning", n.Name, v)
 		}
@@ -554,7 +554,7 @@ func boolp(v bool) *bool    { return &v }
 
 // withPinnedPlan pins an execution plan onto a run directly, reproducing a run
 // that STARTED UNDER AN OLDER OPERATOR: Reconcile finds the annotation, skips
-// start() entirely, and never re-derives the plan.
+// start entirely, and never re-derives the plan.
 //
 // It is the only way to reach a path guarded by a plan-time check that did not
 // exist when the plan was pinned — which is a real state, not a contrivance, and
@@ -875,7 +875,7 @@ func TestRun_RequiredFailureBeatsRequiredErrorInTheRunPhase(t *testing.T) {
 	podFor := func(testName string) *corev1.Pod {
 		t.Helper()
 		for _, pod := range h.allPods("run1") {
-			if pod.Labels[labelTest] == testName {
+			if pod.Labels[labelTest()] == testName {
 				return pod
 			}
 		}
@@ -1223,7 +1223,7 @@ func TestRun_BrokenSinkDoesNotWedgeTheRun(t *testing.T) {
 	if res.RequeueAfter == terminalDeliveryRetryInterval {
 		t.Errorf("a permanently failing sink is still requeued every %v", terminalDeliveryRetryInterval)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; pending {
 		t.Error("permanently failed terminal delivery is still pending — it would be retried forever")
 	}
 	if c := meta.FindStatusCondition(h.run("run1").Status.Conditions, conditionDeliveryFailed); c == nil || c.Status != metav1.ConditionTrue {
@@ -1263,7 +1263,7 @@ func TestRun_TransientSinkFailureKeepsTerminalDeliveryPending(t *testing.T) {
 	if res.RequeueAfter != terminalDeliveryRetryInterval {
 		t.Errorf("RequeueAfter = %v, want the terminal-delivery retry interval", res.RequeueAfter)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; !pending {
 		t.Error("transient failure dropped the pending marker")
 	}
 }
@@ -2609,7 +2609,7 @@ func TestRun_CancelIsOneWay(t *testing.T) {
 	}
 	h.reconcile("run1") // observes the cancel and starts draining
 
-	if h.run("run1").Annotations[cancellingAnnotation] == "" {
+	if h.run("run1").Annotations[cancellingAnnotation()] == "" {
 		t.Fatal("the cancel was not recorded durably; clearing the flag would resume the run")
 	}
 
@@ -2732,10 +2732,10 @@ func TestRun_CordonsTargetsAndRestoresOnSuccess(t *testing.T) {
 		t.Fatal("the target node was not held out of the scheduler; workloads would land beside the burn-in and corrupt the measurement")
 	}
 	wantOwner := "burnin/run1/uid-run1"
-	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwner]; got != wantOwner {
+	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != wantOwner {
 		t.Fatalf("cordon owner = %q, want %q", got, wantOwner)
 	}
-	if got := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable]; got != burninv1alpha1.PriorUnschedulableFalse {
+	if got := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()]; got != burninv1alpha1.PriorUnschedulableFalse {
 		t.Errorf("prior-unschedulable = %q, want %q", got, burninv1alpha1.PriorUnschedulableFalse)
 	}
 	if got := h.run("run1").Status.CordonedNodes; len(got) != 1 || got[0] != "spark-a" {
@@ -2784,7 +2784,7 @@ func TestRun_CordonRestoredOnFailure(t *testing.T) {
 				t.Fatal("setup: run did not fail")
 			}
 			node := h.node("spark-a")
-			_, hold := node.Annotations[burninv1alpha1.AnnotationFailureHold]
+			_, hold := node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()]
 			if node.Spec.Unschedulable != tc.held || hold != tc.held {
 				t.Errorf("unschedulable=%t failure-hold=%t, want both %t", node.Spec.Unschedulable, hold, tc.held)
 			}
@@ -2810,7 +2810,7 @@ func TestRun_PriorUnschedulableIsRestoredExactly(t *testing.T) {
 	h.reconcile("run1")
 	h.reconcile("run1")
 
-	if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationPriorUnschedulable]; got != burninv1alpha1.PriorUnschedulableTrue {
+	if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()]; got != burninv1alpha1.PriorUnschedulableTrue {
 		t.Fatalf("prior-unschedulable = %q, want %q", got, burninv1alpha1.PriorUnschedulableTrue)
 	}
 
@@ -2821,7 +2821,7 @@ func TestRun_PriorUnschedulableIsRestoredExactly(t *testing.T) {
 	if !node.Spec.Unschedulable {
 		t.Error("a node that was already drained was returned to service by a burn-in finishing")
 	}
-	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwner]; ok {
+	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; ok {
 		t.Error("the ownership stamp outlived the run")
 	}
 }
@@ -2831,8 +2831,8 @@ func TestRun_NeverUncordonsANodeItDidNotCordon(t *testing.T) {
 	other := gb10Node("spark-a")
 	other.Spec.Unschedulable = true
 	other.Annotations = map[string]string{
-		burninv1alpha1.AnnotationCordonOwner:        "burnin/other-run/uid-other",
-		burninv1alpha1.AnnotationPriorUnschedulable: burninv1alpha1.PriorUnschedulableFalse,
+		burninv1alpha1.AnnotationCordonOwnerKey():        "burnin/other-run/uid-other",
+		burninv1alpha1.AnnotationPriorUnschedulableKey(): burninv1alpha1.PriorUnschedulableFalse,
 	}
 	h := newHarness(t,
 		other,
@@ -2845,7 +2845,7 @@ func TestRun_NeverUncordonsANodeItDidNotCordon(t *testing.T) {
 	if got := h.run("run1").Status.CordonedNodes; len(got) != 0 {
 		t.Fatalf("status.cordonedNodes = %v — the run claimed a hold it never placed", got)
 	}
-	if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationCordonOwner]; got != "burnin/other-run/uid-other" {
+	if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != "burnin/other-run/uid-other" {
 		t.Fatalf("cordon owner = %q; the stamp was overwritten and the real owner can no longer release it", got)
 	}
 
@@ -2857,7 +2857,7 @@ func TestRun_NeverUncordonsANodeItDidNotCordon(t *testing.T) {
 	if !node.Spec.Unschedulable {
 		t.Error("another owner's cordon was released; a node under maintenance is now taking production traffic")
 	}
-	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwner]; got != "burnin/other-run/uid-other" {
+	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != "burnin/other-run/uid-other" {
 		t.Errorf("cordon owner = %q after the run, want the original owner", got)
 	}
 }
@@ -3096,7 +3096,7 @@ func TestRun_RestartNeverAdoptsAnUnattributedCordonAsPreExisting(t *testing.T) {
 	h.r = h.newReconciler()
 	h.reconcile("run1")
 
-	if got := h.node("spark-85a9").Annotations[burninv1alpha1.AnnotationPriorUnschedulable]; got != burninv1alpha1.PriorUnschedulableFalse {
+	if got := h.node("spark-85a9").Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()]; got != burninv1alpha1.PriorUnschedulableFalse {
 		// Diagnostic: the assertion that matters is the node's actual
 		// schedulability at the end, so let the run finish either way.
 		t.Errorf("prior-unschedulable = %q, want %q — the run adopted a cordon it cannot attribute to anybody "+
@@ -3143,7 +3143,7 @@ func TestRun_PriorStampNeverOutranksTheRunsOwnRecord(t *testing.T) {
 	if !node.Spec.Unschedulable {
 		t.Fatal("setup: the target was not cordoned")
 	}
-	node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] = burninv1alpha1.PriorUnschedulableTrue
+	node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()] = burninv1alpha1.PriorUnschedulableTrue
 	if err := h.c.Update(context.Background(), node); err != nil {
 		t.Fatal(err)
 	}
@@ -3558,8 +3558,8 @@ func TestRun_EmptyHarvestIsRetriedThenSettlesError(t *testing.T) {
 	// A second pod exists only because the first attempt was Error, not Fail.
 	h.reconcile("run1")
 	second := h.pods("run1")["spark-a"]
-	if second.Labels[labelAttempt] != "2" {
-		t.Fatalf("attempt label = %q, want 2 — an empty harvest must be retryable", second.Labels[labelAttempt])
+	if second.Labels[labelAttempt()] != "2" {
+		t.Fatalf("attempt label = %q, want 2 — an empty harvest must be retryable", second.Labels[labelAttempt()])
 	}
 	h.finishPod(second, 0, "", "Completed")
 	h.reconcileUntilSettled("run1")
@@ -3703,7 +3703,7 @@ func TestRun_FailFastCleansUpInFlightPods(t *testing.T) {
 	}
 	remaining := map[string]bool{}
 	for _, pod := range h.allPods("run1") {
-		remaining[pod.Labels[labelNode]] = true
+		remaining[pod.Labels[labelNode()]] = true
 	}
 	if remaining["spark-b"] {
 		t.Error("failFast left spark-b's pod running behind a terminal run")
@@ -3773,7 +3773,7 @@ func TestRun_PendingTerminalDeliveryEventuallyClears(t *testing.T) {
 	for i := 0; i < 10 && h.run("run1").Status.Phase != burninv1alpha1.RunPassed; i++ {
 		h.reconcile("run1")
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; !pending {
 		t.Fatal("terminal delivery failure was not marked pending")
 	}
 
@@ -3783,7 +3783,7 @@ func TestRun_PendingTerminalDeliveryEventuallyClears(t *testing.T) {
 	}
 	h.reconcile("run1")
 
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; pending {
 		t.Error("pending marker not cleared after the sink accepted the terminal envelope")
 	}
 	found := false
@@ -4559,7 +4559,7 @@ func TestPair_HostPathsReachBothEndsOfTheLink(t *testing.T) {
 	server, client := runPairToStart(h)
 
 	for _, pod := range []*corev1.Pod{server, client} {
-		role := pod.Labels[labelPairRole]
+		role := pod.Labels[labelPairRole()]
 		vm, vol := mountOf(t, pod, "/dev/infiniband")
 		if vol.HostPath == nil || vol.HostPath.Path != "/dev/infiniband" {
 			t.Errorf("%s end: hostPath = %+v, want /dev/infiniband — this end cannot open uverbs and the link is not measured",
@@ -4643,7 +4643,7 @@ func TestPair_PrepareStepsReachBothEndsOfTheLink(t *testing.T) {
 	server, client := runPairToStart(h)
 
 	for _, pod := range []*corev1.Pod{server, client} {
-		role := pod.Labels[labelPairRole]
+		role := pod.Labels[labelPairRole()]
 		if len(pod.Spec.InitContainers) != 1 {
 			t.Errorf("%s end: initContainers = %d, want 1", role, len(pod.Spec.InitContainers))
 			continue

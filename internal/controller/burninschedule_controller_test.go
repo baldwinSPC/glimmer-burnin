@@ -197,7 +197,7 @@ func ownedRun(sched *burninv1alpha1.BurnInSchedule, name string, created time.Ti
 			Namespace:         sched.Namespace,
 			UID:               types.UID("uid-" + name),
 			CreationTimestamp: metav1.Time{Time: created},
-			Labels:            map[string]string{labelSchedule: sched.Name},
+			Labels:            map[string]string{labelSchedule(): sched.Name},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: burninv1alpha1.GroupVersion.String(),
 				Kind:       "BurnInSchedule",
@@ -295,7 +295,7 @@ func TestSchedule_NeverBurstsAfterAnOutage(t *testing.T) {
 		t.Fatalf("outage recovery created %d runs; a burn-in backlog must never be replayed as a burst", len(runs))
 	}
 	// The one run must be for the most recent tick, not the oldest.
-	if got := runs[0].Annotations[annotationScheduledAt]; got != schedBase.Format(time.RFC3339) {
+	if got := runs[0].Annotations[annotationScheduledAt()]; got != schedBase.Format(time.RFC3339) {
 		t.Errorf("scheduled-at = %q, want the most recent tick %q", got, schedBase.Format(time.RFC3339))
 	}
 	if got := h.schedule("hourly").Status.MissedSchedules; got != 167 {
@@ -317,7 +317,7 @@ func TestSchedule_StartingDeadlineDropsStaleTicks(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("expected 1 run, got %d", len(runs))
 	}
-	if got := runs[0].Annotations[annotationScheduledAt]; got != schedBase.Format(time.RFC3339) {
+	if got := runs[0].Annotations[annotationScheduledAt()]; got != schedBase.Format(time.RFC3339) {
 		t.Errorf("scheduled-at = %q, want %q", got, schedBase.Format(time.RFC3339))
 	}
 	// 5 ticks elapsed (-4h..0h); 4 dropped, 1 fired.
@@ -403,7 +403,7 @@ func TestSchedule_ForbidSkipsTickWhileRunActive(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("expected 2 runs after the active one finished, got %d", len(runs))
 	}
-	if got := runs[0].Annotations[annotationScheduledAt]; got != schedBase.Add(3*time.Hour).Format(time.RFC3339) {
+	if got := runs[0].Annotations[annotationScheduledAt()]; got != schedBase.Add(3*time.Hour).Format(time.RFC3339) {
 		t.Errorf("scheduled-at = %q, want the current tick, not a replayed one", got)
 	}
 }
@@ -725,8 +725,8 @@ func TestSchedule_StampsTemplateOntoCreatedRun(t *testing.T) {
 	if f := run.Spec.OnFailure; f == nil || f.Action != burninv1alpha1.FailureTaint || f.Label != "verdict" {
 		t.Errorf("OnFailure = %+v, want the template's", f)
 	}
-	if run.Labels[labelSchedule] != "weekly" {
-		t.Errorf("schedule label = %q, want weekly", run.Labels[labelSchedule])
+	if run.Labels[labelSchedule()] != "weekly" {
+		t.Errorf("schedule label = %q, want weekly", run.Labels[labelSchedule()])
 	}
 	if !metav1.IsControlledBy(&run, h.schedule("weekly")) {
 		t.Error("created run is not controller-owned by the schedule")
@@ -897,7 +897,7 @@ func TestSchedule_IgnoresRunsItDoesNotOwn(t *testing.T) {
 	foreign := ownedRun(other, "foreign", schedBase, burninv1alpha1.RunRunning)
 	stray := ownedRun(s, "stray", schedBase, burninv1alpha1.RunRunning)
 	stray.OwnerReferences = nil
-	stray.Labels = map[string]string{labelSchedule: "hourly"}
+	stray.Labels = map[string]string{labelSchedule(): "hourly"}
 
 	h := newSchedHarness(t, s, other, foreign, stray)
 	h.at(schedBase.Add(time.Hour)).reconcile("hourly")

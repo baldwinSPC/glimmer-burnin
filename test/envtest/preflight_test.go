@@ -127,7 +127,7 @@ func TestEachPreflightCheckRefusesOnItsOwnCondition(t *testing.T) {
 			if node.Annotations == nil {
 				node.Annotations = map[string]string{}
 			}
-			node.Annotations[burninv1alpha1.AnnotationFailureHold] = `{"run":"other/old/u1","action":"KeepCordoned"}`
+			node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] = `{"run":"other/old/u1","action":"KeepCordoned"}`
 			if err := admin.Update(context.Background(), node); err != nil {
 				t.Fatal(err)
 			}

@@ -51,7 +51,7 @@ func (w *killOrderWatcher) funcs(inner client.Client) interceptor.Funcs {
 			}
 			w.deletes++
 
-			runName := pod.Labels[labelRun]
+			runName := pod.Labels[labelRun()]
 			if runName != "" {
 				var run burninv1alpha1.BurnInRun
 				if err := inner.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: runName}, &run); err == nil {
@@ -73,7 +73,7 @@ func (w *killOrderWatcher) funcs(inner client.Client) interceptor.Funcs {
 // A started-but-unfinished attempt is not enough: that is the state the pod is
 // already in, and it is precisely what an inverted order leaves behind.
 func durablyAccountedFor(run *burninv1alpha1.BurnInRun, pod *corev1.Pod) bool {
-	node := pod.Labels[labelNode]
+	node := pod.Labels[labelNode()]
 	for i := range run.Status.Results {
 		res := &run.Status.Results[i]
 		onThisNode := false
@@ -205,7 +205,7 @@ func TestKillOrder_TheRetryBudgetIsChargedForAnOverduePod(t *testing.T) {
 // to its timeout, and used a SKIPPING Pair test as the evidence. That was
 // wrong, and the two Pair tests below are the correction: both condemn sites go
 // through podOverdue exactly like the Node one, so what was missing was
-// backdate() rather than a harness capability. I read a skip as a limitation
+// backdate rather than a harness capability. I read a skip as a limitation
 // instead of checking what the code gates on. Recorded because the failure mode
 // — a test that skips itself and is then believed — is the one this file is
 // otherwise about.
@@ -355,7 +355,7 @@ func TestKillOrder_AnOverduePodIsKilledWhileOtherTargetsArePending(t *testing.T)
 	}
 
 	for _, pod := range h.livePods("run1") {
-		if pod.Labels[labelNode] == "spark-a" {
+		if pod.Labels[labelNode()] == "spark-a" {
 			t.Errorf("spark-a's overdue pod %s is still alive after its Error was recorded — the kill "+
 				"list was dropped because another target was pending (#616)", pod.Name)
 		}

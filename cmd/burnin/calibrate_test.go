@@ -149,11 +149,11 @@ func TestCalibratedOutputIsASoundCalibratedProfile(t *testing.T) {
 	}
 	for _, o := range []interface{ GetAnnotations() map[string]string }{s.Profiles["node"], s.Tests["node-memory-bw"], s.Tests["node-gpu-burn"]} {
 		a := o.GetAnnotations()
-		if a[annProvenance] != "calibrated" || !strings.Contains(a[annCalibration], `"n":5`) ||
-			!strings.Contains(a[annCalibration], `"date":"2026-12-11"`) || !strings.Contains(a[annCalibration], `"inputsDigest":"sha256:`) {
+		if a[annProvenance()] != "calibrated" || !strings.Contains(a[annCalibration()], `"n":5`) ||
+			!strings.Contains(a[annCalibration()], `"date":"2026-12-11"`) || !strings.Contains(a[annCalibration()], `"inputsDigest":"sha256:`) {
 			t.Errorf("annotations = %v", a)
 		}
-		if a[annBasis] != "" && a[annPredictedBasis] == "" {
+		if a[annBasis()] != "" && a[annPredictedBasis()] == "" {
 			t.Errorf("the predicted basis was dropped: %v", a)
 		}
 	}
