@@ -89,8 +89,37 @@ func emittableMetrics(t *testing.T) map[string]map[string]bool {
 			}
 		}
 	}
+	// Metrics the OPERATOR writes onto a kind's result, because the operator
+	// and not the runner did the measuring: node-cycle's loop runs across
+	// reboots, so cyclesCompleted, cycleFailures and cycleReadyMaxS come from
+	// internal/controller/cycle.go (cycleMetrics), never from a runner pod.
+	for kind, src := range operatorMetricSources {
+		body, err := os.ReadFile(filepath.Join("..", src))
+		if err != nil {
+			t.Fatalf("read %s: %v", src, err)
+		}
+		if out[kind] == nil {
+			out[kind] = map[string]bool{}
+		}
+		found := 0
+		for _, m := range operatorMetricRe.FindAllStringSubmatch(string(body), -1) {
+			out[kind][m[1]] = true
+			found++
+		}
+		if found == 0 {
+			t.Errorf("%s names no operator-written metric for %s; this exemption is checking nothing", src, kind)
+		}
+	}
 	return out
 }
+
+// operatorMetricSources maps a kind to the controller file that writes metrics
+// onto its results, and operatorMetricRe finds the keys it writes: a map entry
+// `"name": strconv...` or an assignment `m["name"] = ...`.
+var (
+	operatorMetricSources = map[string]string{"node-cycle": "internal/controller/cycle.go"}
+	operatorMetricRe      = regexp.MustCompile(`"([A-Za-z][A-Za-z0-9]*)"(?:\s*:\s*strconv\.|\]\s*=)`)
+)
 
 type sampleDoc struct {
 	Kind     string `json:"kind"`
