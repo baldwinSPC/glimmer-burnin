@@ -7,7 +7,9 @@
 // in every runners/*/kmsg/ directory that carries kmsg_watch.h. Edit the table in
 // pkg/kernsig and regenerate; a test in internal/kernsigstamp fails on drift.
 // Patterns are in the subset std::regex (ECMAScript) and Go RE2 share; the Xid
-// line pattern is matched case-insensitively, every other one case-sensitively.
+// patterns and the host rows marked fold are matched case-insensitively, every
+// other one case-sensitively. One line gets ONE class: Xid, else the first
+// amdgpu row, else the first host row (kmsg::ClassifyLine).
 
 #ifndef GLIMMER_BURNIN_KERNSIG_TABLE_H
 #define GLIMMER_BURNIN_KERNSIG_TABLE_H
@@ -33,9 +35,23 @@ struct AmdgpuRow {
   const char *requires_; // substring the line must contain first; "" for none
 };
 
+struct HostRow {
+  const char *cls;
+  Severity severity;
+  const char *counter; // per-class counter, kmsg_<counter>_events; "" for none
+  bool hw;             // counted in kernel_hw_errors
+  bool fold;           // case-insensitive
+  const char *pattern;
+  const char *requires_;
+};
+
 inline const char *kNoDevice = "unattributed";
+inline const char *kXidUnparsed = "unparsed";
+inline const char *kXidUnclassified = "unclassified";
 inline const char *kXidLinePattern = R"sig(NVRM:\s*Xid\s*(?:\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\))?\s*:\s*(\d+))sig";
+inline const char *kXidAnyPattern = R"sig(NVRM:\s*Xid)sig";
 inline const char *kAmdgpuDevicePattern = R"sig(amdgpu\s+([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]):)sig";
+inline const char *kPciAddressPattern = R"sig(\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?\b)sig";
 
 inline const std::vector<XidRow> &xidRows() {
   static const std::vector<XidRow> rows = {
@@ -77,6 +93,43 @@ inline const std::vector<AmdgpuRow> &amdgpuRows() {
       {"gpu_page_fault", kInfo, R"sig(page fault \(src_id:\d+ ring:\d+ vmid:\d+ pasid:\d+\))sig", "amdgpu"},
   };
   return rows;
+}
+
+// Ordered: the FIRST matching row wins.
+inline const std::vector<HostRow> &hostRows() {
+  static const std::vector<HostRow> rows = {
+      {"sxid_fatal", kFatal, "sxid", true, true, R"sig(\bSXid\b[^,]*:\s*\d+,\s*fatal\b)sig", ""},
+      {"sxid", kWarn, "sxid", true, true, R"sig(\bSXid\b)sig", ""},
+      {"xid_critical", kFatal, "", false, true, R"sig(\bXid\b.*\bcritical\b)sig", ""},
+      {"aer_uncorrected_fatal", kFatal, "aer_uncorrected", true, true, R"sig(\bAER:\s*(?:multiple\s+)?uncorrected\s*\(fatal\)|PCIe Bus Error:.*severity=uncorrected\s*\(fatal\))sig", ""},
+      {"aer_uncorrected", kWarn, "aer_uncorrected", true, true, R"sig(\bAER:\s*(?:multiple\s+)?uncorrected\s*\((?:non-)?fatal\)|PCIe Bus Error:.*severity=uncorrected)sig", ""},
+      {"aer_corrected", kInfo, "aer_corrected", true, true, R"sig(\bAER:\s*(?:multiple\s+)?corrected\s+error|PCIe Bus Error:.*severity=corrected)sig", ""},
+      {"aer_error", kInfo, "", true, true, R"sig(pcieport.*\bAER:.*\berror\b)sig", ""},
+      {"ghes_uncorrected", kFatal, "", true, true, R"sig(event severity:\s*(?:fatal|recoverable))sig", ""},
+      {"mce_uncorrected", kFatal, "mce_uncorrected", true, true, R"sig(\bmachine check exception\b|\bfatal machine check\b|\b(?:mce|hardware error\]):.*\buncorrected\b|\bMCE:.*hardware event\b)sig", ""},
+      {"mce", kWarn, "mce", true, true, R"sig(\bmce:|machine check)sig", ""},
+      {"edac_ue", kWarn, "edac_ue", true, false, R"sig(\bEDAC\b.*\bUE\b)sig", "EDAC"},
+      {"edac_ce", kInfo, "edac_ce", true, false, R"sig(\bEDAC\b.*\bCE\b)sig", "EDAC"},
+      {"uncorrected_error", kFatal, "", true, true, R"sig(\buncorrected error\b)sig", ""},
+      {"uncorrectable_error", kWarn, "", true, true, R"sig(uncorrectable error)sig", ""},
+      {"amdgpu_unclassified", kInfo, "", true, true, R"sig(amdgpu.*(?:gpu reset|ras))sig", ""},
+      {"hardware_error", kInfo, "", true, true, R"sig(\[hardware error\])sig", ""},
+      {"mlx5_health", kWarn, "mlx5_health", true, true, R"sig(\bmlx5_core\b.*(?:health compromised|fatal error|assert_var|firmware internal error|health poll failed|fw_fatal))sig", ""},
+      {"nvme_timeout", kWarn, "nvme_timeout", true, true, R"sig(\bnvme\d*\b.*(?:\btimeout\b|controller is down|resetting controller))sig", ""},
+      {"kernel_panic", kFatal, "", false, true, R"sig(\bkernel panic\b)sig", ""},
+      {"thermal_trip", kWarn, "thermal_trip", false, true, R"sig(\bcritical temperature reached\b|\btemperature above threshold\b)sig", ""},
+      {"soft_lockup", kWarn, "soft_lockup", false, true, R"sig(\bBUG: soft lockup\b)sig", ""},
+      {"hung_task", kWarn, "hung_task", false, true, R"sig(\bINFO: task .* blocked for more than \d+ seconds)sig", ""},
+      {"rcu_stall", kWarn, "rcu_stall", false, true, R"sig(\brcu\b.*\b(?:self-detected stall|detected stalls)\b)sig", ""},
+      {"oom_kill", kInfo, "oom_kill", false, true, R"sig(\bout of memory: kill(?:ed)? process\b|\boom-kill:)sig", ""},
+  };
+  return rows;
+}
+
+// The host rows' per-class counters, in emission order.
+inline const std::vector<const char *> &hostCounters() {
+  static const std::vector<const char *> names = {"sxid", "aer_uncorrected", "aer_corrected", "mce_uncorrected", "mce", "edac_ue", "edac_ce", "mlx5_health", "nvme_timeout", "thermal_trip", "soft_lockup", "hung_task", "rcu_stall", "oom_kill"};
+  return names;
 }
 
 } // namespace kernsig

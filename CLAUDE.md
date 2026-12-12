@@ -1231,7 +1231,10 @@ the invariants; the playbook is the procedure, and it does not restate them.
   to land silently: `runners/thermal-soak/soak_contract_test.go` for the soak
   pair (`soak_core.cuh`, and `nvml_dynamic.h`, which every CUDA runner carries
   byte-identically since #952), and `runners/ib-write-bw/fabric_contract_test.go`
-  for the fabric trio.
+  for the fabric trio. `runners/sharedsource_test.go` derives the rest from
+  filenames, one subdirectory deep (`kmsg/`), so a shared `kmsg/` header that
+  drifts fails it; every `kmsg/kmsg_watch.h` must also be listed in
+  `internal/kernsigstamp.HeaderDirs` so its `kernsig_table.h` is regenerated.
   The fabric table is TOTAL — every filename present in two or more of
   ib-write-bw/nccl/gpudirect-rdma must be declared either shared (byte-identical)
   or forked (with the reason), and a new duplicate fails until it is. nccl's

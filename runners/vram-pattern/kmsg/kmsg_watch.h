@@ -16,10 +16,10 @@
 // of drift this project's "duplication that cannot be removed is duplication
 // that has to be checked" rule exists to catch — a fix to the EPIPE handling
 // landing in the NVIDIA copies and never reaching the ROCm ones would be
-// invisible until somebody hit the same bug twice on AMD hardware. The
-// NVIDIA-specific functions (LineHasXid, ExtractXidCode) go unused in a ROCm
-// build and cost it nothing observable: they are never called from
-// soak_core_rocm.h and are eliminated as dead code at -O3.
+// invisible until somebody hit the same bug twice on AMD hardware. Nothing in
+// it is vendor-specific any more: the signatures are kernsig_table.h, and the
+// vendor only decides which classified lines xidCount means (ObserveNvidia,
+// ObserveAmdgpu).
 //
 // It lives in this subdirectory, sibling to kmsg_watch_test.cc, rather than
 // beside soak_core.cuh/soak_core_rocm.h directly, because runners/thermal-soak/
@@ -118,10 +118,14 @@
 // xid_fatal_other_devices) and attributed to no verdict; a fatal line that names
 // no device cannot be ruled out, so it counts against the devices under test.
 //
-// PATTERNS ARE VENDOR-SPECIFIC; THE MECHANISM IS NOT. LineHasXid/ExtractXidCode
-// keep the loose NVIDIA match that COUNTS every Xid. Classification (which code
-// is fatal, which amdgpu line is a ring timeout or a poisoned page) comes from
-// kernsig_table.h, the same table host-health uses, generated from pkg/kernsig.
+// ONE SIGNATURE TABLE, ONE CLASS PER LINE. Every pattern this file applies is
+// kernsig_table.h, generated from pkg/kernsig, the same table the Go runners'
+// matcher (zz_kernsig.go) applies. ClassifyLine gives each line exactly one
+// class in the order pkg/kernsig fixes, and every counter here (xidCount,
+// fatalByDevice, the per-class kmsg_*_events of EvidenceLines) is derived from
+// that one answer. kmsg_watch_test.cc asserts testdata/kmsg/classes.tsv and
+// expected.tsv record by record, the same files the Go matcher is asserted
+// against, so the two languages cannot classify one line differently.
 
 #ifndef GLIMMER_BURNIN_KMSG_WATCH_H
 #define GLIMMER_BURNIN_KMSG_WATCH_H
@@ -149,157 +153,56 @@ namespace kmsg {
 // project has no way to grant a test process /dev/kmsg access in CI, so this
 // boundary is where the logic that decides a VERDICT-FEEDING count is checked.
 
-// ToLowerAscii, IsSpaceAscii and IsDigitAscii avoid the locale-sensitive
-// <cctype> classifiers, which a kernel log line — English, ASCII,
-// machine-generated — never needs and which a container running under an
-// unexpected LC_ALL could answer differently on two nodes. IsSpaceAscii is
-// exactly Go's \s ([\t\n\f\r ] plus \v), so the LineHasXid mirror of
-// host-health's regex cannot diverge from it by locale.
+// ToLowerAscii and IsDigitAscii avoid the locale-sensitive <cctype>
+// classifiers, which a kernel log line — English, ASCII, machine-generated —
+// never needs and which a container running under an unexpected LC_ALL could
+// answer differently on two nodes.
 inline char ToLowerAscii(char c) {
   if (c >= 'A' && c <= 'Z') return static_cast<char>(c - 'A' + 'a');
   return c;
 }
 
-inline bool IsSpaceAscii(char c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-
 inline bool IsDigitAscii(char c) { return c >= '0' && c <= '9'; }
 
-// ContainsCI is a case-insensitive substring search, hand-rolled rather than
-// pulling in <regex>: every pattern this file matches is a fixed literal, never
-// a shape that needs alternation or repetition, and <regex>'s compile cost is
-// not free on a binary launched fresh for every burn-in pod.
-inline bool ContainsCI(const std::string &haystack, const std::string &needle) {
-  if (needle.empty()) return true;
-  if (needle.size() > haystack.size()) return false;
-  for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
-    bool match = true;
-    for (size_t j = 0; j < needle.size(); ++j) {
-      if (ToLowerAscii(haystack[i + j]) != ToLowerAscii(needle[j])) {
-        match = false;
-        break;
-      }
-    }
-    if (match) return true;
-  }
-  return false;
-}
+// Record is one parsed /dev/kmsg record: the text, plus the sequence number
+// when the "<prio>,<seq>,<usec>,<flags>;" header parsed — the resume point the
+// next segment of a soak reads after, the same field the Go matcher's
+// kmwRecord carries.
+struct Record {
+  std::string msg;
+  bool stamped = false;
+  unsigned long long seq = 0;
+};
 
-// MatchesAll is a generic AND-matcher: every substring in `all` must appear
-// somewhere in the line, case-insensitively, IN ANY ORDER. Nothing in the soak
-// engines drives it any more: the ROCm engine classifies with the signature
-// table (ClassifyLine), which replaced its two-pattern amdgpu list. It stays as
-// a tested utility.
-inline bool MatchesAll(const std::string &line, const std::vector<std::string> &all) {
-  for (const auto &needle : all) {
-    if (!ContainsCI(line, needle)) return false;
-  }
-  return true;
-}
-
-// LineHasXid mirrors host-health's xidPattern, `(?i)NVRM:\s*Xid`. Deliberately
-// loose about what follows "Xid" — the message body has changed shape across
-// driver generations, and a scan that silently stops matching after a driver
-// upgrade is worse than one that occasionally over-matches on a line that was
-// never going to be counted as anything else anyway.
-inline bool LineHasXid(const std::string &line) {
-  size_t pos = 0;
-  for (;;) {
-    size_t at = std::string::npos;
-    for (size_t i = pos; i + 5 <= line.size(); ++i) {
-      if (ToLowerAscii(line[i]) == 'n' && ToLowerAscii(line[i + 1]) == 'v' &&
-          ToLowerAscii(line[i + 2]) == 'r' && ToLowerAscii(line[i + 3]) == 'm' && line[i + 4] == ':') {
-        at = i;
-        break;
-      }
-    }
-    if (at == std::string::npos) return false;
-    size_t j = at + 5;
-    while (j < line.size() && IsSpaceAscii(line[j])) ++j;
-    if (j + 3 <= line.size() && ToLowerAscii(line[j]) == 'x' && ToLowerAscii(line[j + 1]) == 'i' &&
-        ToLowerAscii(line[j + 2]) == 'd') {
-      return true;
-    }
-    pos = at + 5; // keep scanning: a line can carry more than one "NVRM:" clause
-  }
-}
-
-// ExtractXidCode reads the integer that follows the NVRM-attributed "Xid" in a
-// line LineHasXid already matched, e.g.
-//
-//   NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception
-//   NVRM: Xid: 79
-//
-// Both shapes appear in host-health's own captured fixtures. The code is
-// whatever contiguous run of digits appears after the NEXT ':' following "Xid"
-// (skipping an optional parenthesised PCI clause first) — deliberately not
-// "the first number anywhere on the line", because the PCI bus id embeds its
-// own digits and would be read as the code otherwise.
-//
-// The anchor is the "Xid" that FOLLOWS an "NVRM:" clause — the same walk
-// LineHasXid makes — never the first x-i-d substring anywhere in the line. A
-// message whose earlier prose happens to contain those letters ("...oxidation
-// state...; NVRM: Xid: 79") would otherwise lock the extractor onto the wrong
-// position, dropping the real code or, worse, reading an unrelated number as
-// an Xid code and storing it as evidence.
-inline bool ExtractXidCode(const std::string &line, long *code) {
-  size_t xid = std::string::npos;
-  size_t pos = 0;
-  for (;;) {
-    size_t at = std::string::npos;
-    for (size_t i = pos; i + 5 <= line.size(); ++i) {
-      if (ToLowerAscii(line[i]) == 'n' && ToLowerAscii(line[i + 1]) == 'v' &&
-          ToLowerAscii(line[i + 2]) == 'r' && ToLowerAscii(line[i + 3]) == 'm' && line[i + 4] == ':') {
-        at = i;
-        break;
-      }
-    }
-    if (at == std::string::npos) return false;
-    size_t j = at + 5;
-    while (j < line.size() && IsSpaceAscii(line[j])) ++j;
-    if (j + 3 <= line.size() && ToLowerAscii(line[j]) == 'x' && ToLowerAscii(line[j + 1]) == 'i' &&
-        ToLowerAscii(line[j + 2]) == 'd') {
-      xid = j;
-      break;
-    }
-    pos = at + 5;
-  }
-  size_t i = xid + 3;
-  // Skip one parenthesised clause, e.g. "(PCI:0000:01:00)", if present —
-  // otherwise its own digits would be mistaken for the code.
-  while (i < line.size() && IsSpaceAscii(line[i])) ++i;
-  if (i < line.size() && line[i] == '(') {
-    size_t close = line.find(')', i);
-    if (close == std::string::npos) return false;
-    i = close + 1;
-  }
-  while (i < line.size() && IsSpaceAscii(line[i])) ++i;
-  if (i >= line.size() || line[i] != ':') return false;
-  ++i;
-  while (i < line.size() && IsSpaceAscii(line[i])) ++i;
-  size_t start = i;
-  while (i < line.size() && IsDigitAscii(line[i])) ++i;
-  if (i == start) return false;
-  *code = std::strtol(line.substr(start, i - start).c_str(), nullptr, 10);
-  return true;
-}
-
-// ParseKmsgRecord extracts the human-readable text of one /dev/kmsg record,
-// the same contract as host-health's parseKmsgRecord: a record is
+// ParseKmsgRecord parses one /dev/kmsg record, the same contract as the Go
+// matcher's kmwParseRecord: a record is
 // "<prio>,<seq>,<usec>,<flags>[,<k>=<v>...];<message>", optionally followed by
 // continuation lines the caller has already stripped. Anything not shaped like
-// that is returned as-is rather than dropped, so an unparsed line that still
-// contains "Xid" is still counted. (One knowing difference from the Go: the
-// no-semicolon branch does not trim a trailing newline, because the one
-// caller, VisitKmsgChunk, splits on newlines first and can never pass one.)
-inline std::string ParseKmsgRecord(const std::string &rec) {
+// that comes back as-is in msg, unstamped, rather than dropped, so an unparsed
+// line that still contains "Xid" is still counted.
+inline Record ParseKmsgRecord(const std::string &rec) {
+  Record r;
   size_t semi = rec.find(';');
-  if (semi == std::string::npos) return rec;
-  std::string msg = rec.substr(semi + 1);
-  size_t nl = msg.find('\n');
-  if (nl != std::string::npos) msg = msg.substr(0, nl);
-  return msg;
+  if (semi == std::string::npos) {
+    r.msg = rec;
+    return r;
+  }
+  r.msg = rec.substr(semi + 1);
+  size_t nl = r.msg.find('\n');
+  if (nl != std::string::npos) r.msg = r.msg.substr(0, nl);
+  const std::string head = rec.substr(0, semi);
+  size_t c1 = head.find(',');
+  if (c1 == std::string::npos) return r;
+  size_t c2 = head.find(',', c1 + 1);
+  if (c2 == std::string::npos) return r;
+  const std::string seq = head.substr(c1 + 1, c2 - c1 - 1);
+  if (seq.empty()) return r;
+  for (char c : seq) {
+    if (!IsDigitAscii(c)) return r;
+  }
+  r.seq = std::strtoull(seq.c_str(), nullptr, 10);
+  r.stamped = true;
+  return r;
 }
 
 // VisitKmsgChunk hands one read's records to visit and returns any trailing
@@ -308,7 +211,7 @@ inline std::string ParseKmsgRecord(const std::string &rec) {
 // assume that: a single read of a regular file (BURNIN_KMSG_PATH pointed at a
 // captured log, or a test fixture) returns as many records as fit in the
 // buffer, and dropping all but the first would silently lose Xids.
-inline std::string VisitKmsgChunk(const std::string &chunk, const std::function<void(const std::string &)> &visit) {
+inline std::string VisitKmsgChunk(const std::string &chunk, const std::function<void(const Record &)> &visit) {
   size_t start = 0;
   for (;;) {
     size_t nl = chunk.find('\n', start);
@@ -322,20 +225,26 @@ inline std::string VisitKmsgChunk(const std::string &chunk, const std::function<
   }
 }
 
-// ── classification ──────────────────────────────────────────────────────────
+// ── classification: ONE class per line, from kernsig_table.h ────────────────
 
-// Signature is what kernsig_table.h says one kernel line is.
+// Signature is what kernsig_table.h says one kernel line is. A line has at
+// most one: ClassifyLine stops at the first family and the first row that
+// claims it, in the order pkg/kernsig fixes (Xid, amdgpu, host), exactly as the
+// Go matcher's kmwClassify does. testdata/kmsg/classes.tsv pins the answer for
+// a corpus both languages run.
 struct Signature {
-  bool isXid = false;
-  long xidCode = 0;
-  std::string cls;                              // "unclassified" for an Xid code the table has no row for
+  std::string family;                           // "xid", "amdgpu" or "host"
+  std::string cls;                              // the row's class
   kernsig::Severity severity = kernsig::kInfo;
-  std::string pci;                              // normalised "dddd:bb:dd.f", or "" when the line names none
+  std::string counter;                          // host rows: the per-class counter, "" for none
+  bool hw = false;                              // counted in kernel_hw_errors
+  bool haveCode = false;                        // an Xid whose code parsed
+  long xidCode = 0;
+  std::string pci;                              // Xid/amdgpu: normalised "dddd:bb:dd.f", "" when the line names none
 };
 
-// NormalizePci gives a PCI address one spelling, the same as host-health's
-// normalizePCI: lower case, a four-digit domain (NVML prints eight, with leading
-// zeros) and a function number (an Xid line omits it, meaning function 0).
+// NormalizePci gives a PCI address one spelling: lower case, with a function
+// number (the Xid line prints domain:bus:device; a missing function is 0).
 inline std::string NormalizePci(const std::string &raw) {
   std::string s;
   for (char c : raw) s += ToLowerAscii(c);
@@ -347,24 +256,41 @@ inline std::string NormalizePci(const std::string &raw) {
   return s;
 }
 
-// ClassifyLine reports whether a line is in the signature table, and what it is.
-// Xid first, then the ordered amdgpu rows, the first match winning.
+inline const char *SeverityName(kernsig::Severity s) {
+  switch (s) {
+    case kernsig::kWarn: return "warn";
+    case kernsig::kFatal: return "fatal";
+    default: return "info";
+  }
+}
+
+// ClassifyLine fills `out` with the line's one signature, or returns false when
+// no row claims it.
 inline bool ClassifyLine(const std::string &line, Signature *out) {
   static const std::regex xidRe(kernsig::kXidLinePattern, std::regex::ECMAScript | std::regex::icase);
+  static const std::regex xidAnyRe(kernsig::kXidAnyPattern, std::regex::ECMAScript | std::regex::icase);
   static const std::regex devRe(kernsig::kAmdgpuDevicePattern, std::regex::ECMAScript);
   static const std::vector<std::regex> amdRes = [] {
     std::vector<std::regex> v;
     for (const auto &row : kernsig::amdgpuRows()) v.emplace_back(row.pattern, std::regex::ECMAScript);
     return v;
   }();
+  static const std::vector<std::regex> hostRes = [] {
+    std::vector<std::regex> v;
+    for (const auto &row : kernsig::hostRows()) {
+      v.emplace_back(row.pattern, row.fold ? std::regex::ECMAScript | std::regex::icase : std::regex::ECMAScript);
+    }
+    return v;
+  }();
 
+  Signature s;
   std::smatch m;
   if (std::regex_search(line, m, xidRe)) {
-    Signature s;
-    s.isXid = true;
+    s.family = "xid";
+    s.haveCode = true;
     s.xidCode = std::strtol(m[2].str().c_str(), nullptr, 10);
     if (m[1].matched) s.pci = NormalizePci(m[1].str());
-    s.cls = "unclassified";
+    s.cls = kernsig::kXidUnclassified;
     for (const auto &row : kernsig::xidRows()) {
       if (row.code == s.xidCode) {
         s.cls = row.cls;
@@ -375,65 +301,142 @@ inline bool ClassifyLine(const std::string &line, Signature *out) {
     *out = s;
     return true;
   }
-  const auto &rows = kernsig::amdgpuRows();
-  for (size_t i = 0; i < rows.size(); ++i) {
-    if (rows[i].requires_[0] != '\0' && line.find(rows[i].requires_) == std::string::npos) continue;
+  if (std::regex_search(line, xidAnyRe)) {
+    s.family = "xid";
+    s.cls = kernsig::kXidUnparsed;
+    *out = s;
+    return true;
+  }
+  const auto &amd = kernsig::amdgpuRows();
+  for (size_t i = 0; i < amd.size(); ++i) {
+    if (amd[i].requires_[0] != '\0' && line.find(amd[i].requires_) == std::string::npos) continue;
     if (!std::regex_search(line, amdRes[i])) continue;
-    Signature s;
-    s.cls = rows[i].cls;
-    s.severity = rows[i].severity;
+    s.family = "amdgpu";
+    s.cls = amd[i].cls;
+    s.severity = amd[i].severity;
+    s.hw = true;
     std::smatch d;
     if (std::regex_search(line, d, devRe)) s.pci = NormalizePci(d[1].str());
+    *out = s;
+    return true;
+  }
+  const auto &host = kernsig::hostRows();
+  for (size_t i = 0; i < host.size(); ++i) {
+    if (host[i].requires_[0] != '\0' && line.find(host[i].requires_) == std::string::npos) continue;
+    if (!std::regex_search(line, hostRes[i])) continue;
+    s.family = "host";
+    s.cls = host[i].cls;
+    s.severity = host[i].severity;
+    s.counter = host[i].counter;
+    s.hw = host[i].hw;
     *out = s;
     return true;
   }
   return false;
 }
 
-// Tally accumulates matches across however many drains the caller makes —
-// CUMULATIVELY, across the whole soak, not reset between calls. That is what
-// lets it be updated on the same periodic cadence soak_core.cuh already uses
-// for every other metric: each periodic drain adds whatever is new since the
-// last one, so a pod killed between two drains still has an up-to-date count
-// from the last one it completed, exactly like throttleEvents already does.
+// One classified line kept as evidence.
+struct Event {
+  std::string cls;
+  std::string severity;
+  unsigned long long seq = 0;
+  std::string line;
+};
+
+// Tally accumulates classified lines across however many drains the caller
+// makes — CUMULATIVELY, across the whole soak, not reset between calls. That is
+// what lets it be updated on the same periodic cadence soak_core.cuh already
+// uses for every other metric: each periodic drain adds whatever is new since
+// the last one, so a pod killed between two drains still has an up-to-date
+// count from the last one it completed, exactly like throttleEvents already
+// does.
+//
+// Every line is classified ONCE (ClassifyLine) and every counter below is
+// derived from that one signature, the same derivation the Go matcher's
+// kmwTally.Fold makes.
 struct Tally {
   // ONE counter for both vendors, deliberately: the emitted key is xid_count
   // on both (the metric name means the severity class, not the literal NVIDIA
   // word), and a parallel per-vendor pair here would be write-only on one side
   // of every build, inviting an increment to land on one and not the other with
-  // nothing compiled that could notice. On AMD it counts lines the signature
-  // table classes FATAL.
+  // nothing compiled that could notice. On NVIDIA it counts every Xid-family
+  // line; on AMD the lines the signature table classes amdgpu FATAL.
   long xidCount = 0;
   bool haveLastXidCode = false;
   long lastXidCode = 0;
 
-  // Fatal lines by device, then class. The device key is a normalised PCI
-  // address, or kernsig::kNoDevice. Which of these were on a device under test
-  // is decided at the END, when the caller knows its devices — see FatalOn().
+  // The aggregates and the host table's per-class counters, by the same names
+  // the Go matcher uses: "xid" (Xid-family lines), "hw" (hardware-reported
+  // classes; evidence only), "fatal" (Fatal classes, any family), and each
+  // host row's counter. Cumulative like xidCount.
+  std::map<std::string, long> counts;
+  long xidFatal = 0; // Xid lines classed fatal, every device
+  long amdFatal = 0; // amdgpu lines classed fatal, every device
+  std::vector<Event> events; // the first kMaxEvents classified lines
+  long eventsDropped = 0;
+  static constexpr size_t kMaxEvents = 256;
+
+  // Fatal Xid and amdgpu lines by device, then class. The device key is a
+  // normalised PCI address, or kernsig::kNoDevice. Which of these were on a
+  // device under test is decided at the END, when the caller knows its
+  // devices — see FatalOn(). A host-table line is never attributed to a GPU.
   std::map<std::string, std::map<std::string, long>> fatalByDevice;
 
-  // ObserveNvidia is what kmsg_watch.h's own OS-facing reader calls for the
-  // NVIDIA soak kinds. It counts EVERY Xid line (loosely, as before) and
-  // additionally records the ones the table classes fatal.
-  void ObserveNvidia(const std::string &line) {
-    if (!LineHasXid(line)) return;
-    xidCount++;
-    long code = 0;
-    if (ExtractXidCode(line, &code)) {
-      haveLastXidCode = true;
-      lastXidCode = code;
-    }
-    RecordIfFatal(line);
+  long Count(const std::string &name) const {
+    auto it = counts.find(name);
+    return it == counts.end() ? 0 : it->second;
   }
 
-  // ObserveAmdgpu is what the ROCm engine drives. It counts a line only when the
-  // table classes it FATAL: ring timeout, GPU reset, RAS poison, uncorrectable
-  // error, bad-page threshold, SMU failure, critical temperature, KFD eviction
-  // failure. No code is ever extracted — AMD's kernel messages carry no single
-  // canonical numeric field the way NVIDIA's "Xid: NN" does.
-  void ObserveAmdgpu(const std::string &line) {
-    if (RecordIfFatal(line)) xidCount++;
+  // Fold counts one record under its signature (classified by the caller, or
+  // by Observe). Returns the signature's family, "" when unclassified.
+  std::string Fold(const Record &r) {
+    Signature s;
+    if (!ClassifyLine(r.msg, &s)) return "";
+    const bool fatal = s.severity == kernsig::kFatal;
+    if (fatal) counts["fatal"]++;
+    if (s.hw) counts["hw"]++;
+    if (s.family == "xid") {
+      counts["xid"]++;
+      if (s.haveCode) {
+        haveLastXidCode = true;
+        lastXidCode = s.xidCode;
+        if (fatal) {
+          xidFatal++;
+          fatalByDevice[s.pci.empty() ? kernsig::kNoDevice : s.pci]["xid" + std::to_string(s.xidCode) + ":" + s.cls]++;
+        }
+      }
+    } else if (s.family == "amdgpu") {
+      if (fatal) {
+        amdFatal++;
+        fatalByDevice[s.pci.empty() ? kernsig::kNoDevice : s.pci][s.cls]++;
+      }
+    } else if (!s.counter.empty()) {
+      counts[s.counter]++;
+    }
+    if (events.size() < kMaxEvents) {
+      events.push_back({s.cls, SeverityName(s.severity), r.seq, r.msg});
+    } else {
+      eventsDropped++;
+    }
+    return s.family == "amdgpu" && fatal ? "amdgpu-fatal" : s.family;
   }
+
+  // ObserveNvidia is what the NVIDIA soak kinds drive: xidCount counts every
+  // Xid-family line, parsed or not.
+  void ObserveNvidia(const Record &r) {
+    if (Fold(r) == "xid") xidCount++;
+  }
+  void ObserveNvidia(const std::string &line) { ObserveNvidia(Record{line, false, 0}); }
+
+  // ObserveAmdgpu is what the ROCm engine drives. It counts a line only when the
+  // table classes it amdgpu FATAL: ring timeout, GPU reset, RAS poison,
+  // uncorrectable error, bad-page threshold, SMU failure, critical temperature,
+  // KFD eviction failure. No code is ever extracted — AMD's kernel messages
+  // carry no single canonical numeric field the way NVIDIA's "Xid: NN" does.
+  void ObserveAmdgpu(const Record &r) {
+    if (Fold(r) == "amdgpu-fatal") xidCount++;
+  }
+  void ObserveAmdgpu(const std::string &line) { ObserveAmdgpu(Record{line, false, 0}); }
 
   // FatalOn counts fatal lines attributable to the devices under test: those
   // whose PCI address is in `devices`, plus every line that names no device (it
@@ -462,14 +465,6 @@ struct Tally {
   }
 
  private:
-  bool RecordIfFatal(const std::string &line) {
-    Signature s;
-    if (!ClassifyLine(line, &s) || s.severity != kernsig::kFatal) return false;
-    const std::string cls = s.isXid ? "xid" + std::to_string(s.xidCode) + ":" + s.cls : s.cls;
-    fatalByDevice[s.pci.empty() ? kernsig::kNoDevice : s.pci][cls]++;
-    return true;
-  }
-
   long Sum(const std::vector<std::string> &devices, bool onTest) const {
     long n = 0;
     for (const auto &dev : fatalByDevice) {
@@ -553,12 +548,17 @@ class Watch {
     return out;
   }
 
+  // LastSeq is the newest sequence number consumed, for the next segment of a
+  // soak to resume after (kmsg_last_seq). Meaningful only when HaveLastSeq().
+  bool HaveLastSeq() const { return haveLastSeq_; }
+  unsigned long long LastSeq() const { return lastSeq_; }
+
   // Collect drains whatever has arrived since the last call (or since Watch()
-  // positioned the descriptor, on the first call), calling onMessage with each
-  // record's text. A no-op, safely, when the probe is unavailable. The caller
+  // positioned the descriptor, on the first call), calling onRecord with each
+  // parsed record. A no-op, safely, when the probe is unavailable. The caller
   // supplies the vendor's own observation logic — Tally::ObserveNvidia for the
   // NVIDIA soak kinds, or ObserveAmdgpu for the ROCm engine — so this class stays vendor-neutral.
-  void Collect(const std::function<void(const std::string &)> &onMessage) {
+  void Collect(const std::function<void(const Record &)> &onRecord) {
     if (!available_) return;
     char buf[16384];
     for (int reads = 0; reads < kMaxReadsPerDrain; ++reads) {
@@ -587,7 +587,13 @@ class Watch {
       // records per read and never hits this; a regular file (a captured log
       // via BURNIN_KMSG_PATH, or a test fixture) hits it at every buffer
       // boundary and at a writer's mid-line EOF.
-      pending_ = VisitKmsgChunk(pending_ + std::string(buf, static_cast<size_t>(n)), onMessage);
+      pending_ = VisitKmsgChunk(pending_ + std::string(buf, static_cast<size_t>(n)), [&](const Record &r) {
+        if (r.stamped && (!haveLastSeq_ || r.seq > lastSeq_)) {
+          lastSeq_ = r.seq;
+          haveLastSeq_ = true;
+        }
+        onRecord(r);
+      });
       if (pending_.size() > kMaxPendingBytes) {
         // Nothing /dev/kmsg-shaped produces a record this long — the kernel
         // caps one record well under 16 KiB — so a pending buffer past this
@@ -623,11 +629,44 @@ class Watch {
   bool available_ = false;
   bool dropped_ = false;
   bool errnoWasPermission_ = false;
+  bool haveLastSeq_ = false;
+  unsigned long long lastSeq_ = 0;
   std::string why_;
   // A trailing partial record, carried across reads AND across Collect calls —
   // see the comment at its use in Collect.
   std::string pending_;
 };
+
+// EvidenceLines renders the tally's aggregates, the host table's per-class
+// counters, the first classified lines and the resume point as key=value lines,
+// in the spelling host-health and the Go load runners emit (zz_kernsig.go,
+// kmwEmitTally). Called only for a window that was watched START TO FINISH with
+// no dropped drain — the caller's xidClean — because a count that could not be
+// taken is absent, never zero.
+inline std::string EvidenceLines(const Tally &t, const Watch &w) {
+  std::string out;
+  out += "kernel_hw_errors=" + std::to_string(t.Count("hw")) + "\n";
+  out += "kernel_fatal_errors=" + std::to_string(t.Count("fatal")) + "\n";
+  for (const char *name : kernsig::hostCounters()) {
+    out += std::string("kmsg_") + name + "_events=" + std::to_string(t.Count(name)) + "\n";
+  }
+  if (!t.events.empty()) {
+    std::string detail;
+    for (size_t i = 0; i < t.events.size() && i < 3; ++i) {
+      if (i) detail += " | ";
+      detail += "[" + t.events[i].severity + " " + t.events[i].cls + " seq=" + std::to_string(t.events[i].seq) + "] " +
+                t.events[i].line;
+    }
+    if (t.events.size() > 3) detail += " | (+" + std::to_string(t.events.size() - 3) + " more)";
+    // One line: a value carrying a newline would split into a bogus key.
+    for (char &c : detail) {
+      if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+    }
+    out += "kmsg_event_detail=" + detail + "\n";
+  }
+  if (w.HaveLastSeq()) out += "kmsg_last_seq=" + std::to_string(w.LastSeq()) + "\n";
+  return out;
+}
 
 } // namespace kmsg
 } // namespace burnin

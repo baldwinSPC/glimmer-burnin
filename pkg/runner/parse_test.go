@@ -1378,3 +1378,34 @@ func TestParse_SoakReferenceKeys(t *testing.T) {
 		}
 	}
 }
+
+// Every kind that wraps its window in mem_health.h prints the same block, so
+// it must land on the same registered names whichever kind printed it (#952).
+// Without a kind's xid aliases its xid_count would normalise to an
+// unregistered xidCount and a profile's xidFatalEvents gate would fail closed
+// on every node.
+func TestParse_MemHealthBlockLandsOnTheSameNamesInEveryKind(t *testing.T) {
+	const block = "ecc_corrected=2\necc_uncorrected=0\necc_corrected_dram=2\necc_uncorrected_dram=0\n" +
+		"remapped_rows=0\nremapped_rows_pending=0\nremapped_rows_failure=0\n" +
+		"pcie_link_gen_deficit=0\npcie_link_width_deficit=0\n" +
+		"xid_source=kmsg\nxid_windows_watched=1\nxid_count=1\nxid_fatal_count=0\nxid_fatal_other_devices=0\n"
+	want := map[string]string{
+		"eccCorrected": "2", "eccUncorrected": "0", "eccCorrectedDram": "2", "eccUncorrectedDram": "0",
+		"remappedRows": "0", "remappedRowsPending": "0", "remappedRowsFailure": "0",
+		"pcieLinkGenDeficit": "0", "pcieLinkWidthDeficit": "0",
+		"xidWindowsWatched": "1", "xidEvents": "1", "xidFatalEvents": "0",
+	}
+	for _, kind := range []string{"vram-pattern", "memory-bw", "clockprobe", "gemm-sweep", "compute-smoke"} {
+		got := Parse(kind, block, 0)
+		for name, v := range want {
+			if got.Metrics[name] != v {
+				t.Errorf("%s: %s = %q, want %q (metrics %v)", kind, name, got.Metrics[name], v, got.Metrics)
+			}
+		}
+		for _, n := range got.InvalidNames {
+			if strings.HasPrefix(n, "xid") || strings.HasPrefix(n, "ecc") || strings.HasPrefix(n, "remapped") {
+				t.Errorf("%s: %s is not a registered name", kind, n)
+			}
+		}
+	}
+}
