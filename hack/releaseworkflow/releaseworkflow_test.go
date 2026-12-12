@@ -204,8 +204,10 @@ var wantPermissions = map[string]map[string]map[string]string{
 		"build":   {"contents": "read", "packages": "write"},
 		"scan":    {"packages": "read"},
 		"merge":   {"packages": "write", "id-token": "write", "attestations": "write"},
-		// Pushes the pin branch and opens or updates its pull request (#1014).
-		"pins": {"contents": "write", "pull-requests": "write"},
+		// Pushes the pin branch and opens or updates its pull request with a
+		// GitHub App token (TestPinsUseTheAppTokenAndNeverGitHubToken), so its
+		// GITHUB_TOKEN only reads.
+		"pins": {"contents": "read"},
 	},
 	"publish-chart.yml": {
 		"guard":   {},
@@ -398,6 +400,13 @@ func TestPrivilegedJobsAreGatedByAnEnvironmentAndGuardsComeFirst(t *testing.T) {
 			}
 			p := j.Permissions
 			privileged := p["packages"] == "write" || p["id-token"] == "write" || p["contents"] == "write" || p["attestations"] == "write" || p["pull-requests"] == "write"
+			for _, s := range j.Steps {
+				// A job that mints a GitHub App token writes with it, whatever
+				// its GITHUB_TOKEN permissions say.
+				if strings.HasPrefix(s.Uses, "actions/create-github-app-token@") {
+					privileged = true
+				}
+			}
 			switch {
 			case privileged && j.Environment != want[f]:
 				t.Errorf("%s: job %q holds a write or OIDC permission but environment = %q, want %q", f, name, j.Environment, want[f])
