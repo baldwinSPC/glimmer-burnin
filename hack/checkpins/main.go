@@ -31,6 +31,15 @@
 // (the supply-chain job already makes network calls of this shape:
 // govulncheck, the Helm chart lint, golangci-lint's linter downloads).
 //
+// # Exit status
+//
+// 0: every pin checked and current. 1: every pin checked, some stale.
+// 2: some pin could not be checked — its tag is missing or moved off the
+// pinned digest, its image has no recorded build commit, or the registry or
+// git did not answer. Only 1 may be acknowledged by a publisher; see
+// publish-operator.yml's pins job, which builds this program rather than
+// `go run`ning it because `go run` reports every failure as status 1.
+//
 // It also needs full git history to resolve an arbitrarily old pinned commit,
 // which a shallow checkout does not carry — the CI step that runs this must
 // check out with fetch-depth: 0.
@@ -41,6 +50,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
@@ -100,47 +110,128 @@ func sourceMovedSince(rev, dir string) (bool, error) {
 	return false, fmt.Errorf("git diff %s..HEAD -- %s: %w", rev, dir, err)
 }
 
-func main() {
-	var stale []string
-	var problems []string
+// Exit codes. The publish workflows read them: acknowledge_stale_pins may
+// override exitStale and nothing else, so a pin this program could not check
+// (a tag that does not exist, a tag that moved off its pinned digest, an image
+// with no recorded build commit, a registry that did not answer) can never be
+// waved through as if it were merely old.
+const (
+	exitStale     = 1
+	exitUnchecked = 2
+)
 
-	for kind, ref := range runnerimages.PublishedRunners() {
-		dir := "runners/" + string(kind)
-		if _, err := os.Stat(dir); err != nil {
+// registry is the two registry reads this program makes, so the checks can be
+// exercised against a fake without a network.
+type registry interface {
+	Config(ref string) (map[string]any, error)
+	Digest(ref string) (string, error)
+}
+
+type crane struct{}
+
+func (crane) Config(ref string) (map[string]any, error) { return craneConfig(ref) }
+
+func (crane) Digest(ref string) (string, error) {
+	out, err := exec.Command("go", "run", craneModule, "digest", ref).Output()
+	if err != nil {
+		detail := err.Error()
+		if ee, ok := err.(*exec.ExitError); ok {
+			detail = strings.TrimSpace(string(ee.Stderr))
+		}
+		return "", fmt.Errorf("crane digest %s: %s", ref, detail)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// checkPin answers, for one pinned reference, whether its tag exists, whether
+// the tag still names the pinned digest, and whether the image was built from
+// the source now in dir. It returns at most one of stale or problem.
+//
+// A reference pinned as name:tag@digest is pulled by digest, so reading the
+// image config alone would succeed even if the tag had been deleted or moved
+// to other bytes. The tag is what a person reads and what publish-runner.yml
+// promised never to move, so it is resolved separately and must name exactly
+// the pinned digest.
+func checkPin(reg registry, moved func(rev, dir string) (bool, error), kind, ref, dir string) (stale, problem string) {
+	if tagged, digest, ok := strings.Cut(ref, "@"); ok {
+		got, err := reg.Digest(tagged)
+		if err != nil {
+			return "", fmt.Sprintf("%s: pinned tag %s could not be resolved, so it may not exist: %v", kind, tagged, err)
+		}
+		if got != digest {
+			return "", fmt.Sprintf("%s: pinned tag %s now resolves to %s, not the pinned %s — a published tag moved", kind, tagged, got, digest)
+		}
+	}
+	cfg, err := reg.Config(ref)
+	if err != nil {
+		return "", fmt.Sprintf("%s: %v", kind, err)
+	}
+	rev, ok := buildRevision(cfg)
+	if !ok {
+		return "", fmt.Sprintf(
+			"%s: pinned image %s carries no org.opencontainers.image.revision label — this program cannot "+
+				"date it, so it cannot vouch for it either", kind, ref)
+	}
+	m, err := moved(rev, dir)
+	if err != nil {
+		return "", fmt.Sprintf("%s: %v", kind, err)
+	}
+	if m {
+		short := rev
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		return fmt.Sprintf(
+			"%s: pinned %s was built from %s, but %s has changed since — republish before trusting this pin",
+			kind, ref, short, dir), ""
+	}
+	return "", ""
+}
+
+// check runs checkPin over every pin and returns the exit code: 0 when every
+// pin is checked and current, exitUnchecked when any pin could not be checked
+// (whatever else is stale), and exitStale when every pin was checked and some
+// lag their source.
+func check(pins map[string]string, reg registry, moved func(rev, dir string) (bool, error), dirExists func(string) bool) (code int, stale, problems []string) {
+	kinds := make([]string, 0, len(pins))
+	for k := range pins {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		ref := pins[kind]
+		dir := "runners/" + kind
+		if !dirExists(dir) {
 			// Not every pinned kind's directory name matches the repo layout
 			// 1:1 forever — this program must not invent a mapping table
 			// that can drift from runners/pins_test.go's own kindForDir, so
 			// an unresolvable directory is reported and skipped rather than
 			// guessed at.
-			problems = append(problems, fmt.Sprintf("%s: pinned image %s, but runners/%s does not exist", kind, ref, kind))
+			problems = append(problems, fmt.Sprintf("%s: pinned image %s, but %s does not exist", kind, ref, dir))
 			continue
 		}
-
-		cfg, err := craneConfig(ref)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", kind, err))
-			continue
+		s, p := checkPin(reg, moved, kind, ref, dir)
+		if s != "" {
+			stale = append(stale, s)
 		}
-		rev, ok := buildRevision(cfg)
-		if !ok {
-			problems = append(problems, fmt.Sprintf(
-				"%s: pinned image %s carries no org.opencontainers.image.revision label — this program cannot "+
-					"date it, so it cannot vouch for it either", kind, ref))
-			continue
-		}
-
-		moved, err := sourceMovedSince(rev, dir)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", kind, err))
-			continue
-		}
-		if moved {
-			stale = append(stale, fmt.Sprintf(
-				"%s: pinned %s was built from %s, but %s has changed since — republish before trusting this pin",
-				kind, ref, rev[:12], dir))
+		if p != "" {
+			problems = append(problems, p)
 		}
 	}
+	switch {
+	case len(problems) > 0:
+		return exitUnchecked, stale, problems
+	case len(stale) > 0:
+		return exitStale, stale, problems
+	}
+	return 0, stale, problems
+}
 
+func main() {
+	code, stale, problems := check(runnerimages.PublishedRunners(), crane{}, sourceMovedSince, func(dir string) bool {
+		_, err := os.Stat(dir)
+		return err == nil
+	})
 	if len(problems) > 0 {
 		fmt.Println("Could not check every pin (treated as failures, not passes — an unresolvable pin is not a clean one):")
 		for _, p := range problems {
@@ -153,8 +244,8 @@ func main() {
 			fmt.Println("  - " + s)
 		}
 	}
-	if len(problems) > 0 || len(stale) > 0 {
-		os.Exit(1)
+	if code != 0 {
+		os.Exit(code)
 	}
-	fmt.Println("Every pinned runner image matches its runner's current source.")
+	fmt.Println("Every pinned runner tag exists, names its pinned digest, and matches its runner's current source.")
 }

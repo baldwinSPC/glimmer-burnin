@@ -190,6 +190,31 @@ jobs:
           name: ${{ inputs.release_notes_artifact }}
           path: ${{ runner.temp }}/release-notes
 
+      # Published releases are immutable. goreleaser adds assets to a release
+      # that already exists for the tag, so without this a re-run, or a release
+      # someone created by hand, would gain or mix assets under a tag that was
+      # already announced. FAILS CLOSED: only an explicit "release not found"
+      # counts as free; a denial, a timeout or anything unrecognised stops the
+      # run. Skipped on a dry run, which publishes nothing.
+      - name: Refuse to publish over an existing release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -uo pipefail
+          if out=$(gh release view "${TAG}" --json tagName 2>&1); then
+            echo "::error::a release for ${TAG} already exists — pick a new version"
+            exit 1
+          fi
+          if grep -qi 'release not found' <<<"${out}"; then
+            echo "no release exists for ${TAG}"
+            exit 0
+          fi
+          echo "::error::could not tell whether a release for ${TAG} exists, so refusing to publish: ${out}"
+          exit 1
+
       - name: Release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
