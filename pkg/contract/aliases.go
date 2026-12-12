@@ -32,6 +32,9 @@ import "sort"
 //     canonical name, so UnitOf (which reads the suffix) agrees on both.
 //
 // Old names keep working: nothing here changes what a canonical name means.
+//
+// deprecatedMetricNames below is the one exception to "not a second name in
+// the data", and it is temporary by design.
 var metricAliases = map[string]string{
 	// Clocks. The "SM" is NVIDIA's compute unit; AMD's is a CU, and the ROCm
 	// runners report the shader clock under the same canonical names.
@@ -57,56 +60,108 @@ var metricAliases = map[string]string{
 
 	// The management library's refusals, whichever library it is.
 	"driverRefusedReads": "nvmlUnsupported",
-
-	// fingerprint-probe's link metrics (#725), named for InfiniBand (#685).
-	// They read /sys/class/infiniband ports whose link layer is InfiniBand;
-	// the alias names the place on the node, the scale-out fabric link, so a
-	// profile for a fleet whose fabric is not InfiniBand-branded is not spelt
-	// in that fabric's terms. What each counts is unchanged.
-	"fabricLinkPortCount":          "ibPortCount",
-	"fabricLinkPortsNotActive":     "ibPortsNotActive",
-	"fabricLinkPortsNotLinkUp":     "ibPortsNotLinkUp",
-	"fabricLinkRateMinGbps":        "ibPortRateMinGbps",
-	"fabricLinkWidthMin":           "ibPortWidthMin",
-	"fabricLinkSymbolErrorsDelta":  "ibSymbolErrorsDelta",
-	"fabricLinkSymbolErrorsTotal":  "ibSymbolErrorsTotal",
-	"fabricLinkErrorRecoveryDelta": "ibLinkErrorRecoveryDelta",
-	"fabricLinkDownedDelta":        "ibLinkDownedDelta",
-	"fabricLinkRcvErrorsDelta":     "ibPortRcvErrorsDelta",
 }
 
-// ResolveMetric returns the canonical name for a vendor-neutral alias, and any
-// other name unchanged.
+// deprecatedMetricNames maps a metric name the project used to make canonical
+// to the vendor-neutral name that replaced it (#685).
+//
+// fingerprint-probe's link metrics (#718, #724, #725) were first registered
+// under InfiniBand names (ibPortCount, ibSymbolErrorsDelta, ...). They read
+// /sys/class/infiniband ports whose link layer is InfiniBand, and the
+// measurand is the node's scale-out fabric link; a profile for a fleet whose
+// fabric is Ultra Ethernet should not be spelt in InfiniBand's terms, and a
+// node with no InfiniBand port should not report InfiniBand-named keys at all.
+// So the neutral fabricLink* names are now the registered, canonical ones and
+// the ib* names are deprecated aliases of them. What each counts is unchanged.
+//
+// Unlike a vendor-neutral alias, a deprecated name IS still in the data for a
+// while, and from two sources: runner images published before the rename,
+// which report only the ib* names, and the current probe, which reports the
+// ib* names alongside the neutral ones on a node that has InfiniBand ports (and
+// only the neutral ones on an Ethernet fabric). MeasuredKey therefore resolves
+// in both directions: a threshold on a deprecated name reads it when the result
+// carries it and the neutral name otherwise, and a threshold on the neutral
+// name falls back to the deprecated one on a result from an older image. Either
+// spelling judges the same value on every result shape.
+//
+// The rules, held by TestDeprecatedMetricNames*: every deprecated name resolves
+// to a registered canonical name, is not itself registered, is not also a
+// vendor-neutral alias, and declares its canonical name's unit.
+var deprecatedMetricNames = map[string]string{
+	"ibPortCount":              "fabricLinkPortCount",
+	"ibPortsNotActive":         "fabricLinkPortsNotActive",
+	"ibPortsNotLinkUp":         "fabricLinkPortsNotLinkUp",
+	"ibPortRateMinGbps":        "fabricLinkRateMinGbps",
+	"ibPortWidthMin":           "fabricLinkWidthMin",
+	"ibSymbolErrorsDelta":      "fabricLinkSymbolErrorsDelta",
+	"ibSymbolErrorsTotal":      "fabricLinkSymbolErrorsTotal",
+	"ibLinkErrorRecoveryDelta": "fabricLinkErrorRecoveryDelta",
+	"ibLinkDownedDelta":        "fabricLinkDownedDelta",
+	"ibPortRcvErrorsDelta":     "fabricLinkRcvErrorsDelta",
+}
+
+// ResolveMetric returns the canonical name for a vendor-neutral alias or a
+// deprecated name, and any other name unchanged.
 func ResolveMetric(name string) string {
 	if canonical, ok := metricAliases[name]; ok {
+		return canonical
+	}
+	if canonical, ok := deprecatedMetricNames[name]; ok {
 		return canonical
 	}
 	return name
 }
 
-// IsMetricAlias reports whether name is a vendor-neutral alias rather than a
-// canonical name.
+// IsMetricAlias reports whether name is an alias — vendor-neutral or
+// deprecated — rather than a canonical name.
 func IsMetricAlias(name string) bool {
-	_, ok := metricAliases[name]
-	return ok
+	_, neutral := metricAliases[name]
+	_, deprecated := deprecatedMetricNames[name]
+	return neutral || deprecated
 }
 
-// AliasesOf returns the vendor-neutral aliases of a canonical name, sorted.
+// DeprecatedMetricReplacement returns the canonical name that replaced a
+// deprecated metric name, and whether name is deprecated.
+func DeprecatedMetricReplacement(name string) (string, bool) {
+	c, ok := deprecatedMetricNames[name]
+	return c, ok
+}
+
+// AliasesOf returns every alias of a canonical name, vendor-neutral and
+// deprecated, sorted.
 func AliasesOf(canonical string) []string {
 	var out []string
-	for alias, c := range metricAliases {
-		if c == canonical {
-			out = append(out, alias)
+	for _, table := range []map[string]string{metricAliases, deprecatedMetricNames} {
+		for alias, c := range table {
+			if c == canonical {
+				out = append(out, alias)
+			}
 		}
 	}
 	sort.Strings(out)
 	return out
 }
 
-// MetricAliases returns a copy of the alias table, alias to canonical name.
+// deprecatedNamesOf returns the deprecated names of a canonical name, sorted.
+func deprecatedNamesOf(canonical string) []string {
+	var out []string
+	for old, c := range deprecatedMetricNames {
+		if c == canonical {
+			out = append(out, old)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// MetricAliases returns a copy of the alias table, vendor-neutral and
+// deprecated, alias to canonical name.
 func MetricAliases() map[string]string {
-	out := make(map[string]string, len(metricAliases))
+	out := make(map[string]string, len(metricAliases)+len(deprecatedMetricNames))
 	for a, c := range metricAliases {
+		out[a] = c
+	}
+	for a, c := range deprecatedMetricNames {
 		out[a] = c
 	}
 	return out
@@ -114,13 +169,27 @@ func MetricAliases() map[string]string {
 
 // MeasuredKey is the key a threshold on name reads from a result: the name as
 // written when the result carries it, as a value or as an unmeasurable
-// declaration, otherwise its canonical name. Either map may be nil.
+// declaration; otherwise its canonical name when the result carries that;
+// otherwise a deprecated name of the canonical one that the result carries (a
+// result from a runner image published before the rename); otherwise the
+// canonical name, which the result does not carry, so the gate fails closed as
+// not reported. Either map may be nil.
 func MeasuredKey(name string, metrics map[string]string, unmeasurable map[string]bool) string {
-	if _, ok := metrics[name]; ok {
+	carries := func(k string) bool {
+		_, ok := metrics[k]
+		return ok || unmeasurable[k]
+	}
+	if carries(name) {
 		return name
 	}
-	if unmeasurable[name] {
-		return name
+	canonical := ResolveMetric(name)
+	if carries(canonical) {
+		return canonical
 	}
-	return ResolveMetric(name)
+	for _, old := range deprecatedNamesOf(canonical) {
+		if carries(old) {
+			return old
+		}
+	}
+	return canonical
 }
