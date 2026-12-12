@@ -305,6 +305,27 @@ var aliases = map[string]map[string]string{
 		"xid_fatal_count": "xidFatalEvents",
 	},
 
+	// #942. "gbs" folds to "Gbs", not the registered "GBs" suffix, so every
+	// bandwidth would otherwise be stored as a bare number; and the soak
+	// family's kernel-log keys, read the same way from the same kmsg_watch.h.
+	"pcie-link-soak": {
+		"pcie_bandwidth_min_gbs": "pcieBandwidthMinGBs",
+		"pcie_h2d_min_gbs":       "pcieH2dMinGBs",
+		"pcie_d2h_min_gbs":       "pcieD2hMinGBs",
+		"pcie_h2d_mean_gbs":      "pcieH2dMeanGBs",
+		"pcie_d2h_mean_gbs":      "pcieD2hMeanGBs",
+		"xid_count":              "xidEvents",
+		"xid_fatal_count":        "xidFatalEvents",
+	},
+
+	// #944. "gbs" folds to "Gbs" and "gb" to "Gb", not the registered "GBs"
+	// and "GB" suffixes.
+	"gpudirect-storage": {
+		"gds_write_bandwidth_gbs": "gdsWriteBandwidthGBs",
+		"gds_read_bandwidth_gbs":  "gdsReadBandwidthGBs",
+		"gds_verified_gb":         "gdsVerifiedGB",
+	},
+
 	"gpu-burn": {
 		// gpu_burn calls a mismatched result an "error"; ours is the more
 		// specific word, and keeping it distinct from eccErrors matters — a
@@ -439,6 +460,15 @@ var aliases = map[string]map[string]string{
 		"xid_count":         "xidEvents",
 		"xid_fatal_count":   "xidFatalEvents",
 		"pcie_replay_count": "pcieReplayErrors",
+	},
+
+	// #941. "gbs" folds to "Gbs", not the registered "GBs" suffix, so the
+	// bandwidth floor would otherwise be stored as a bare number. The xid keys
+	// are the soak family's, from the same kmsg/kmsg_watch.h.
+	"p2p-link-soak": {
+		"p2p_link_min_bandwidth_gbs": "p2pLinkMinBandwidthGBs",
+		"xid_count":                  "xidEvents",
+		"xid_fatal_count":            "xidFatalEvents",
 	},
 
 	"nccl": {

@@ -84,8 +84,18 @@ func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, run *burninv1a
 	if err != nil {
 		return false, "", err
 	}
+	// A ramp reads other runs' loaded-since stamps, which a cache that has not
+	// caught up with a cordon made a moment ago would miss, so the nodes are
+	// read uncached whenever a ceiling ramps — the rack ramp's rule too.
+	var nodeReader client.Reader = r.Client
+	for i := range ceilings.Items {
+		if ceilingRamps(&ceilings.Items[i]) {
+			nodeReader = r.uncached()
+			break
+		}
+	}
 	var nodeList corev1.NodeList
-	if err := r.List(ctx, &nodeList); err != nil {
+	if err := nodeReader.List(ctx, &nodeList); err != nil {
 		return false, "", err
 	}
 	byName := make(map[string]*corev1.Node, len(nodeList.Items))
@@ -95,6 +105,9 @@ func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, run *burninv1a
 	sort.Slice(ceilings.Items, func(i, j int) bool { return ceilings.Items[i].Name < ceilings.Items[j].Name })
 	for i := range ceilings.Items {
 		if ok, why := ceilingAdmits(&ceilings.Items[i], byName, loaded, nodes); !ok {
+			return false, why, nil
+		}
+		if ok, why := ceilingRampAdmits(&ceilings.Items[i], byName, loaded, nodes, r.now()); !ok {
 			return false, why, nil
 		}
 	}
@@ -354,6 +367,84 @@ func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*co
 					where, sum, strings.Join(adding[d], ","), *c.Spec.MaxWatts)
 			}
 		}
+	}
+	return true, ""
+}
+
+// ceilingRamps says whether a ceiling stages its domains' load.
+func ceilingRamps(c *burninv1alpha1.BurnInFacilityCeiling) bool {
+	return c.Spec.RampNodesPer != nil && *c.Spec.RampNodesPer > 0 &&
+		c.Spec.RampIntervalSeconds != nil && *c.Spec.RampIntervalSeconds > 0
+}
+
+// ceilingRampAdmits says whether launching on candidates keeps every domain of
+// a ramping ceiling within its ramp: no more than rampNodesPer nodes of one
+// domain brought to load within any rampIntervalSeconds, counting every run.
+//
+// This is what the per-rack ramp cannot see. Each rack's ramp counts its own
+// rack, so N racks ramping at once in one row step that row up N times as fast
+// as any one of them allows; counted over the ceiling's domain, the racks share
+// one ramp. A node's step is its loaded-since stamp, which a run writes in the
+// same update as its cordon; a held node without one counts as loaded long ago,
+// as it does for the rack ramp. Pure, so every case is a table row.
+func ceilingRampAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*corev1.Node,
+	loaded map[string]bool, candidates []string, now time.Time) (bool, string) {
+	if !ceilingRamps(c) {
+		return true, ""
+	}
+	step := int(*c.Spec.RampNodesPer)
+	interval := time.Duration(*c.Spec.RampIntervalSeconds) * time.Second
+
+	adding := map[string][]string{}
+	for _, name := range candidates {
+		if loaded[name] || !governs(c, nodes[name]) {
+			continue
+		}
+		d, ok := domainOf(c, nodes, name)
+		if !ok {
+			// ceilingAdmits has already refused this; never admit it here.
+			return false, fmt.Sprintf("BurnInFacilityCeiling %s: node %s has no power domain", c.Name, name)
+		}
+		adding[d] = append(adding[d], name)
+	}
+	if len(adding) == 0 {
+		return true, ""
+	}
+
+	since := now.Add(-interval)
+	recent := map[string][]string{}
+	for name, n := range nodes {
+		if n.Annotations[burninv1alpha1.AnnotationCordonOwner] == "" || !governs(c, n) {
+			continue
+		}
+		at, ok := loadedSince(n)
+		if !ok || !at.After(since) {
+			continue
+		}
+		if d, ok := domainOf(c, nodes, name); ok {
+			if _, touched := adding[d]; touched {
+				recent[d] = append(recent[d], name)
+			}
+		}
+	}
+
+	domains := make([]string, 0, len(adding))
+	for d := range adding {
+		domains = append(domains, d)
+	}
+	sort.Strings(domains)
+	for _, d := range domains {
+		if len(recent[d])+len(adding[d]) <= step {
+			continue
+		}
+		where := "the cluster"
+		if c.Spec.TopologyKey != "" {
+			where = fmt.Sprintf("%s=%s", c.Spec.TopologyKey, d)
+		}
+		return false, fmt.Sprintf("BurnInFacilityCeiling %s: %s ramps at most %d node(s) to burn-in load per %s, "+
+			"counting every run and every rack in it; %d were brought to load in the last %s and %s would make %d "+
+			"— waiting for the ramp", c.Name, where, step, interval, len(recent[d]), interval,
+			strings.Join(adding[d], ","), len(recent[d])+len(adding[d]))
 	}
 	return true, ""
 }

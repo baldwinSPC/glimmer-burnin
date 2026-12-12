@@ -106,6 +106,17 @@ func importSoak(res, prior *burninv1alpha1.TestResult, from string) {
 		c.LastLoadEndedAt = latestFinish(prior)
 	}
 	res.Continuity = c
+	if tc := prior.ThermalCycle; tc != nil {
+		// A thermal cycling soak's record of the cycles it finished. Only the
+		// record: the loop itself restarts at a fresh baseline in this run
+		// (see thermalHealth), so no stage, baseline or boot ID is carried.
+		res.ThermalCycle = &burninv1alpha1.ThermalCycleProgress{
+			Stage:           burninv1alpha1.ThermalStageBaseline,
+			Cycles:          append([]burninv1alpha1.ThermalCycleRecord(nil), tc.Cycles...),
+			CyclesCompleted: tc.CyclesCompleted,
+			SwingMinC:       tc.SwingMinC,
+		}
+	}
 	res.Message = fmt.Sprintf("resumed from run %s with %d/%d segment(s) completed", from, res.SegmentsCompleted, res.SegmentsRequired)
 }
 

@@ -137,6 +137,7 @@ whose field-id header is checked at build time. Regenerate with
 | gpu-burn-rocm | - | 7.14.0 | - | - | - |
 | gpu-burn | 13.0.1 | - | - | - | - |
 | gpudirect-rdma | 12.9.1 | - | - | - | 4.4-0.37 |
+| gpudirect-storage | 13.0.1 | - | - | - | - |
 | hpl-mxp-rocm | - | 7.14.0 | - | - | - |
 | hpl-mxp | 13.0.1 | - | - | - | - |
 | ib-write-bw | - | - | - | - | 4.4-0.37 |
@@ -144,6 +145,10 @@ whose field-id header is checked at build time. Regenerate with
 | memory-bw | 13.0.1 | - | - | - | - |
 | nccl-rocm | - | 7.14.0 | RCCL, as shipped in the ROCm image | - | - |
 | nccl | 12.9.1 | - | 2.27.7-1 | - | - |
+| p2p-link-soak-rocm | - | 7.14.0 | - | - | - |
+| p2p-link-soak | 13.0.1 | - | - | - | - |
+| pcie-link-soak-rocm | - | 7.14.0 | - | - | - |
+| pcie-link-soak | 13.0.1 | - | - | - | - |
 | power-swing-rocm | - | 7.14.0 | - | - | - |
 | power-swing | 13.0.1 | - | - | - | - |
 | rvs-diag | - | 7.2.4 | - | - | - |

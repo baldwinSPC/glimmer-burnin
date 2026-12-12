@@ -99,6 +99,25 @@ spec:
                 format: int64
                 minimum: 0
                 type: integer
+              rampIntervalSeconds:
+                description: RampIntervalSeconds is the window rampNodesPer counts
+                  over.
+                format: int32
+                minimum: 1
+                type: integer
+              rampNodesPer:
+                description: |-
+                  RampNodesPer, with RampIntervalSeconds, stages a domain's load: at most
+                  this many of its nodes may go from idle to burn-in load within any
+                  rampIntervalSeconds, counting every run. It is the per-rack ramp
+                  (spec.racks, the operator's --rack-ramp-* flags) counted over the
+                  ceiling's domain instead, so racks ramping at the same time in one row
+                  or behind one PDU cannot step that domain up faster than this between
+                  them. A node's step is read from its burnin.glimmer.ai/loaded-since
+                  stamp; a loaded node without one counts as loaded long ago.
+                format: int32
+                minimum: 1
+                type: integer
               topologyKey:
                 description: |-
                   TopologyKey is the node label whose value names a power domain — a rack,
@@ -109,8 +128,10 @@ spec:
                 type: string
             type: object
             x-kubernetes-validations:
-            - message: set maxLoadedNodes, maxWatts, or both
-              rule: has(self.maxLoadedNodes) || has(self.maxWatts)
+            - message: set maxLoadedNodes, maxWatts, a ramp, or any combination
+              rule: has(self.maxLoadedNodes) || has(self.maxWatts) || has(self.rampNodesPer)
+            - message: a ramp needs both rampNodesPer and rampIntervalSeconds
+              rule: has(self.rampNodesPer) == has(self.rampIntervalSeconds)
             - message: 'maxWatts needs nodeWatts: the draw assumed for a node with
                 no burnin.glimmer.ai/power-watts annotation'
               rule: '!has(self.maxWatts) || has(self.nodeWatts)'
@@ -199,6 +220,25 @@ spec:
                 format: int64
                 minimum: 0
                 type: integer
+              rampIntervalSeconds:
+                description: RampIntervalSeconds is the window rampNodesPer counts
+                  over.
+                format: int32
+                minimum: 1
+                type: integer
+              rampNodesPer:
+                description: |-
+                  RampNodesPer, with RampIntervalSeconds, stages a domain's load: at most
+                  this many of its nodes may go from idle to burn-in load within any
+                  rampIntervalSeconds, counting every run. It is the per-rack ramp
+                  (spec.racks, the operator's --rack-ramp-* flags) counted over the
+                  ceiling's domain instead, so racks ramping at the same time in one row
+                  or behind one PDU cannot step that domain up faster than this between
+                  them. A node's step is read from its burnin.glimmer.ai/loaded-since
+                  stamp; a loaded node without one counts as loaded long ago.
+                format: int32
+                minimum: 1
+                type: integer
               topologyKey:
                 description: |-
                   TopologyKey is the node label whose value names a power domain — a rack,
@@ -209,8 +249,10 @@ spec:
                 type: string
             type: object
             x-kubernetes-validations:
-            - message: set maxLoadedNodes, maxWatts, or both
-              rule: has(self.maxLoadedNodes) || has(self.maxWatts)
+            - message: set maxLoadedNodes, maxWatts, a ramp, or any combination
+              rule: has(self.maxLoadedNodes) || has(self.maxWatts) || has(self.rampNodesPer)
+            - message: a ramp needs both rampNodesPer and rampIntervalSeconds
+              rule: has(self.rampNodesPer) == has(self.rampIntervalSeconds)
             - message: 'maxWatts needs nodeWatts: the draw assumed for a node with
                 no burnin.glimmer.ai/power-watts annotation'
               rule: '!has(self.maxWatts) || has(self.nodeWatts)'

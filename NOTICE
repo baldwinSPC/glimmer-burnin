@@ -164,6 +164,14 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       runner's own metricnames_test.go rejects any import outside the standard
       library, so this stays a fact rather than an intention.
 
+  runners/gpudirect-storage
+    - no third-party component. cuFile (libcufile) is an NVIDIA redistributable
+      under the CUDA Toolkit EULA and is therefore NOT in the image: the binary
+      is compiled against cufile.h at build time only and dlopen()s the HOST's
+      libcufile from a read-only hostPaths mount at run time. The Dockerfile's
+      ldd guard refuses libcufile in the binary's dependencies, and
+      runners/gpudirectstorage_test.go refuses a build that links or copies it.
+
   runners/host-health
     - no third-party component: a CGO-free Apache-2.0 Go binary over the Go
       standard library (BSD-3-Clause).

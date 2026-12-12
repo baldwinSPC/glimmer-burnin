@@ -1183,6 +1183,35 @@ spec:
               passed:
                 format: int32
                 type: integer
+              pendingDeliveries:
+                description: |-
+                  PendingDeliveries are the Running and TestCompleted envelopes not yet
+                  settled at every sink. Recorded in the same write as the result they
+                  announce, so an operator restart re-sends them; cleared once they
+                  settle or the run reaches a verdict, whose envelope carries them.
+                items:
+                  description: PendingDelivery is one envelope a run still owes its
+                    sinks.
+                  properties:
+                    key:
+                      description: Key is the event key the envelope's deliveryId
+                        is derived from.
+                      type: string
+                    reason:
+                      description: Reason is the envelope's reason.
+                      type: string
+                    since:
+                      description: Since is when it became owed; the delivery max
+                        age counts from it.
+                      format: date-time
+                      type: string
+                  required:
+                  - key
+                  - reason
+                  - since
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               phase:
                 default: Pending
                 description: |-
@@ -1889,6 +1918,88 @@ spec:
                         look like a slow one.
                       format: date-time
                       type: string
+                    thermalCycle:
+                      description: ThermalCycle is a thermal cycling soak's progress
+                        (spec.soak.thermalCycle).
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the power-cycle pod was seen
+                            to finish or start.
+                          format: date-time
+                          type: string
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the health test's device and ECC
+                            readings before cycle 1.
+                          type: object
+                        bootID:
+                          description: BootID is the node's boot ID when the cool-down's
+                            power cycle was taken.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycles:
+                          description: Cycles records each cycle, the most recent
+                            last, bounded.
+                          items:
+                            description: ThermalCycleRecord is what one completed
+                              cycle measured.
+                            properties:
+                              cycle:
+                                description: Cycle is 1-based.
+                                format: int32
+                                type: integer
+                              eccGrowth:
+                                description: EccGrowth is the lifetime ECC growth
+                                  over the baseline after this cycle.
+                                format: int64
+                                type: integer
+                              idleC:
+                                description: IdleC is the health test's reading after
+                                  the cool-down.
+                                type: string
+                              peakC:
+                                description: PeakC is the hottest reading of the cycle's
+                                  load window.
+                                type: string
+                              swingC:
+                                description: SwingC is PeakC minus IdleC, absent when
+                                  either was not reported.
+                                type: string
+                            required:
+                            - cycle
+                            type: object
+                          maxItems: 64
+                          type: array
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose post-cycle
+                            health check passed.
+                          format: int32
+                          type: integer
+                        eccGrowth:
+                          description: EccGrowth is the lifetime ECC growth over the
+                            baseline at the last check.
+                          format: int64
+                          type: integer
+                        idleSince:
+                          description: IdleSince is when the current cool-down began.
+                          format: date-time
+                          type: string
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                        swingMinC:
+                          description: SwingMinC is the smallest SwingC over every
+                            cycle so far.
+                          type: string
+                      required:
+                      - cycle
+                      - stage
+                      type: object
                     truncatedAttempts:
                       description: |-
                         TruncatedAttempts counts the passing segments dropped from Attempts to
@@ -3400,6 +3511,35 @@ spec:
               passed:
                 format: int32
                 type: integer
+              pendingDeliveries:
+                description: |-
+                  PendingDeliveries are the Running and TestCompleted envelopes not yet
+                  settled at every sink. Recorded in the same write as the result they
+                  announce, so an operator restart re-sends them; cleared once they
+                  settle or the run reaches a verdict, whose envelope carries them.
+                items:
+                  description: PendingDelivery is one envelope a run still owes its
+                    sinks.
+                  properties:
+                    key:
+                      description: Key is the event key the envelope's deliveryId
+                        is derived from.
+                      type: string
+                    reason:
+                      description: Reason is the envelope's reason.
+                      type: string
+                    since:
+                      description: Since is when it became owed; the delivery max
+                        age counts from it.
+                      format: date-time
+                      type: string
+                  required:
+                  - key
+                  - reason
+                  - since
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               phase:
                 default: Pending
                 description: |-
@@ -4106,6 +4246,88 @@ spec:
                         look like a slow one.
                       format: date-time
                       type: string
+                    thermalCycle:
+                      description: ThermalCycle is a thermal cycling soak's progress
+                        (spec.soak.thermalCycle).
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the power-cycle pod was seen
+                            to finish or start.
+                          format: date-time
+                          type: string
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the health test's device and ECC
+                            readings before cycle 1.
+                          type: object
+                        bootID:
+                          description: BootID is the node's boot ID when the cool-down's
+                            power cycle was taken.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycles:
+                          description: Cycles records each cycle, the most recent
+                            last, bounded.
+                          items:
+                            description: ThermalCycleRecord is what one completed
+                              cycle measured.
+                            properties:
+                              cycle:
+                                description: Cycle is 1-based.
+                                format: int32
+                                type: integer
+                              eccGrowth:
+                                description: EccGrowth is the lifetime ECC growth
+                                  over the baseline after this cycle.
+                                format: int64
+                                type: integer
+                              idleC:
+                                description: IdleC is the health test's reading after
+                                  the cool-down.
+                                type: string
+                              peakC:
+                                description: PeakC is the hottest reading of the cycle's
+                                  load window.
+                                type: string
+                              swingC:
+                                description: SwingC is PeakC minus IdleC, absent when
+                                  either was not reported.
+                                type: string
+                            required:
+                            - cycle
+                            type: object
+                          maxItems: 64
+                          type: array
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose post-cycle
+                            health check passed.
+                          format: int32
+                          type: integer
+                        eccGrowth:
+                          description: EccGrowth is the lifetime ECC growth over the
+                            baseline at the last check.
+                          format: int64
+                          type: integer
+                        idleSince:
+                          description: IdleSince is when the current cool-down began.
+                          format: date-time
+                          type: string
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                        swingMinC:
+                          description: SwingMinC is the smallest SwingC over every
+                            cycle so far.
+                          type: string
+                      required:
+                      - cycle
+                      - stage
+                      type: object
                     truncatedAttempts:
                       description: |-
                         TruncatedAttempts counts the passing segments dropped from Attempts to
