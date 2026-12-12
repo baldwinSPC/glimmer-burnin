@@ -700,6 +700,31 @@ var conformanceMatrix = map[string]conformance{
 		},
 	},
 
+	"rvs-diag": {
+		measurands: []string{"tests_run", "tests_failed", "device_memory_errors"},
+		exec: []execCase{
+			{
+				id: caseToolNotFound, name: "no rvs binary at the configured path",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "5", "BURNIN_RVS_BIN": "{dir}/no-such-rvs",
+					"BURNIN_RVS_KFD_PATH": "/dev/null"},
+				want:   runner.VerdictError,
+				marker: `^RVS_DIAG_ERROR: `,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseNoDevice:          {"rvs-diag/run_test.go:TestNoDevicesIsAnErrorNeverASkip"},
+			caseFewerDevices:      {"rvs-diag/result_test.go:TestASilentDeviceIsACoverageGapNotAPass"},
+			caseTelemetryMissing:  {"rvs-diag/run_test.go:TestNoResultFileIsAnErrorWhateverTheExitCode"},
+			caseCounterUnreadable: {"rvs-diag/result_test.go:TestAModuleThatWroteNothingIsAnErrorNotAPass"},
+			caseFaultMidWindow:    {"rvs-diag/run_test.go:TestAFailedModuleExitsOneEvenWhenRVSExitsZero"},
+			caseTruncatedOutput:   {"rvs-diag/run_test.go:TestATruncatedFileIsAnErrorNotAPass"},
+			caseTimeout:           {"rvs-diag/run_test.go:TestTheRunnerBoundsItselfAtTheDuration"},
+		},
+		gaps: map[caseID]string{
+			caseSIGTERM: "no test sends SIGTERM while RVS runs; the runner bounds itself at the duration instead; follow-up",
+		},
+	},
+
 	"tcp-baseline": {
 		measurands: []string{"tcpThroughputGbps", "tcpRetransmits", "tcpRttUs"},
 		exec: []execCase{
