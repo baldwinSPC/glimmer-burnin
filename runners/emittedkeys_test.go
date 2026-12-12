@@ -304,7 +304,12 @@ func TestEveryRunnersPrintedKeysAreRegistered(t *testing.T) {
 // non-test sources print.
 func ekPrintedKeys(dir string) ([]string, error) {
 	set := map[string]bool{}
-	err := filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	err = filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
@@ -316,7 +321,11 @@ func ekPrintedKeys(dir string) ([]string, error) {
 		case ".go":
 			return ekGoPrintedKeys(path, set)
 		case ".cc", ".cu", ".cuh", ".h", ".cpp", ".hip":
-			src, err := os.ReadFile(path)
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			src, err := root.ReadFile(rel)
 			if err != nil {
 				return err
 			}
