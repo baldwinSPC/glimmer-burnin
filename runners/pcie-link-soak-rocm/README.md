@@ -19,10 +19,10 @@ AMD notes:
   (`Tally::ObserveAmdgpu`), so `xid_count` counts fatal lines only, as it does
   for the ROCm soak family.
 - There is no device code of its own, so there is no `gfx_offload.h`
-  refusal: `hipMemcpyAsync` launches nothing from the image. It is still
-  compiled as HIP for the shared `rocm_targets` list, on the shared ROCm devel
-  image, and `check_offload.sh` checks the result at build time, exactly as
-  every other `-rocm` image; the runtime is collected from the devel image,
-  never from AMD's apt repository.
+  refusal: `hipMemcpyAsync` launches nothing from the image. Like nccl-rocm it
+  is a host-code build on the shared ROCm devel image, with no offload list and
+  no `check_offload.sh` (a binary with no kernel carries no code objects to
+  check). The runtime is collected from the devel image, never from AMD's apt
+  repository.
 - `gfx_target` replaces `compute_cap` in the identity lines.
 - `linux/amd64` only, like every `-rocm` runner.
