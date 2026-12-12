@@ -40,10 +40,11 @@ locally for the first runs, verified, and published afterwards.
 | B300, GB300 | `compute-smoke` on `sm_10x` | open PR #890 (`compute-smoke-sm10x`) |
 | B300, GB300 | `gemm-sweep` on `sm_10x` | not built (#651) |
 | MI355X | every `-rocm` runner for `gfx950` | open PR #876 (needs maintainer sign-off: moves five runners to ROCm 7.14.0) |
-| MI355X | XGMI peer matrix, RCCL budget/soak/RDMA, RVS, rocHPL-MxP, bare-metal AMD devices | open PRs #886, #888, #887, and #939 (from #863 and #866) |
+| MI355X | XGMI peer matrix, RCCL budget/soak/RDMA | open PRs #886 and #888 |
+| MI355X | RVS (`rvs-diag`), rocHPL-MxP (`hpl-mxp`), bare-metal AMD devices | on `main`; `rvs-diag` and `hpl-mxp` are in tree, **not published** |
 | Helios | a `gfx` target, a catalog entry | not built (#685) |
-| every platform | baseline-free gates and `burnin profile generate` | open PR #815 |
-| every platform | `burnin predict` and `provenance: predicted` on thresholds | open PR #939 (from #862) |
+| every platform | baseline-free gates and `burnin profile generate` | on `main` |
+| every platform | `burnin predict` and `provenance: predicted` on thresholds | on `main` |
 | every platform | a fault watch that spans the whole run | open PR #884, held out of #939 |
 
 ## Shared prerequisites
@@ -146,7 +147,7 @@ first; the others add `--root <rank 0 address>`), then
 
 - **Raw vendor tool output**: `nvidia-smi -q -x` and `nvidia-smi nvlink -e`
   (NVML), `dcgmi diag -r <level> -j` (DCGM), `amd-smi ... --json` and
-  `rocminfo` (ROCm), RVS module output (#887), and the amdgpu sysfs files
+  `rocminfo` (ROCm), RVS module output (`rvs-diag`), and the amdgpu sysfs files
   (`ras/*_err_count`, `gpu_vram_bad_pages`, `gpu_metrics`, hwmon `*_label`,
   `power1_cap`, `pp_dpm_*`).
 - **Kernel log**: `dmesg` filtered for `NVRM: Xid` or `amdgpu`, at rest and
@@ -230,12 +231,12 @@ it gives to an open question on the platform's first-contact page.
    `config/samples/predicted-hgx-b300.yaml`, `predicted-gb300-nvl72-tray.yaml`
    and `predicted-mi355x-8.yaml` (#775 for the AMD family), each marked
    `burnin.glimmer.ai/provenance: predicted` with its `burnin.glimmer.ai/basis`.
-   Open PR #939 (from #862) adds `burnin predict --device VENDOR:DEVICE`, which
-   derives floors from `pkg/hwcatalog` and marks each threshold
-   `provenance: predicted`, so a pass against them reports as provisional.
-   Open PR #815 adds `burnin profile generate --platform NAME` (`rtx-pro-6000`,
-   `hgx-b300`, `gb300-nvl72`, `mi355x-8`; Helios is refused) and
-   `burnin profile platforms`.
+   `burnin predict --device VENDOR:DEVICE` derives floors from
+   `pkg/hwcatalog` and marks each threshold `provenance: predicted`, so a pass
+   against them reports as provisional. `burnin profile generate --platform NAME`
+   (`rtx-pro-6000`, `hgx-b300`, `gb300-nvl72`, `mi355x-8`; Helios is refused)
+   writes baseline-free profiles, and `burnin profile platforms` lists the
+   names.
 2. **Run it thresholdless five times** and calibrate:
    `burnin calibrate -f PROFILE --repeat 5 --work-dir cal/ --node NODE --out OUT`,
    or `--results-dir` once per existing run. Each floor becomes the 5th
@@ -334,14 +335,14 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #598 | Node-scope NCCL over PCIe/SHM | R3.5 | validates |
 | #648 | RTX PRO 6000 8-GPU qualification | R3, R4 | validates |
 | #651 | SM10x FP4 for compute-smoke and gemm-sweep | B3.3, G3.5 | compute-smoke half only; gemm-sweep SM10x not built |
-| #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture; the gate needs #815 |
+| #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture; the gate comes from `burnin profile generate` |
 | #656 | dma-buf GPUDirect | B3.9 | **capture only**: detection not built |
 | #659 | dcgm-diag levels 3, 4, version matrix | R3.7, B3.6 | validates |
 | #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink counters not built |
 | #661 | ROCm runners on an MI300X-class node | M3 | validates (needs #876 for `gfx950`) |
 | #663 | amdgpu telemetry | M4 | validates the captures the reader is built from |
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
-| #672 | bare-metal AMD devices | M3.2 (with #939 or #609) | validates |
+| #672 | bare-metal AMD devices | M3.2 | validates |
 | #675 | DRA, ComputeDomain, IMEX | G4 | **capture only**: not built |
 | #677 | collectives with every GPU per rank | M3.12 (with #888) | AMD half only; NVIDIA not built |
 | #679 | NVLink and scale-up link health | B4, G4, H3 | **capture only**: no reader built |
@@ -350,7 +351,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #708 | message-size and precision sweeps | B3.10, R3.4, G3.6 | validates |
 | #717 | run-scoped fault watcher | R3.3, M3.4 (with #884) | validates once #884 merges |
 | #721 | cpu-bench on a high-core-count part | none | **no step**: the runner change is not built |
-| #763 | cross-segment reference and drift | R3.8, B3.7, M3.8 (with #939) | validates |
+| #763 | cross-segment reference and drift | R3.8, B3.7, M3.8 | validates |
 | #772 | H100 and H200 on HGX | none | **no step**: no Hopper part on the list |
 | #773 | HGX B300 qualification | B3, B4, B5 | validates |
 | #775 | predicted MI300X, MI325X, MI355X profiles | M5 | MI355X only; MI300X and MI325X not on the list |

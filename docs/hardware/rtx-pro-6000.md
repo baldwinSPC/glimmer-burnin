@@ -123,9 +123,9 @@ named `rtx-pro-6000-<what>.<ext>`, in the directory the table names.
 
 There is no predicted RTX PRO 6000 sample on main. Either:
 
-- generate one with `burnin profile generate --platform rtx-pro-6000` (open
-  PR #815; it marks every object `provenance: generated`), or
-- take `burnin predict --device 10de:2bb1` output (open PR #939, from #862)
+- generate one with `burnin profile generate --platform rtx-pro-6000` (it
+  marks every object `provenance: generated`), or
+- take `burnin predict --device 10de:2bb1` output
   for the `memory-bw` floors the catalog can bound, and
   `burnin predict --kind gemm-sweep --device 10de:2bb1` for the one gemm-sweep
   floor it predicts today (FP4, Workstation and Max-Q editions only; the
