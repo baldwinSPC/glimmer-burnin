@@ -421,9 +421,11 @@ device 0's, evidence exactly as before (`throughputTflops` was never a
 benchmark on a single device and folding it would not make it one). A device
 whose scope/kernel/arch gate fails leaves the WHOLE test unjudged for that
 device (Error), and the combined verdict across devices is Fail > Error >
-Skip > Pass (device_fold.h's `combineExitCodes`) — a device is a PART, so a
+Pass (device_fold.h's `combineDeviceOutcomes`) — a device is a PART, so a
 measured NaN on one device does not erase a measured pass on another, but a
-device that was never launched cannot be soundly folded into a Pass. New
+device that was never launched cannot be soundly folded into a Pass. A device
+outside the kind's scope (exit 2 for that device) is set aside and counted in
+`devices_unjudged`; the test is a Skip only when every device is. New
 keys: `deviceCount`, `devicesVisible`, `deviceWindowS` (always `0`, a burst
 has no window), `deviceConcurrency` (always `sequential`),
 `worstDeviceIndex`/`worstDevicePciBusId` (named from `nonfiniteCount`, the

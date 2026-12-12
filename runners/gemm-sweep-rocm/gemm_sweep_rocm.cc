@@ -828,7 +828,20 @@ int runMain() {
 
 	std::vector<int> codes;
 	for (auto &r : results) codes.push_back(r.exitCode);
-	const int combined = devices::combineExitCodes(codes);
+	// A device that declared the test inapplicable to ITSELF is set aside, not
+	// allowed to turn a board whose other devices were measured into a Skip: the
+	// measured devices are judged, and the set-aside ones are counted and named
+	// (device_fold.h, combineDeviceOutcomes).
+	const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+	const int combined = outcome.code;
+	if (combined != kExitSkip) {
+		std::printf("devices_unjudged=%d\n", outcome.unjudged);
+		for (const auto &r : results) {
+			if (r.exitCode == kExitSkip) {
+				std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+			}
+		}
+	}
 	if (combined == kExitPass) {
 		std::printf("GEMM_SWEEP_PASS\n");
 		return kExitPass;
