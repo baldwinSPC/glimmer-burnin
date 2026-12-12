@@ -666,7 +666,7 @@ func (e *emitter) setFloat(key string, v float64, state counterState) {
 	}
 }
 
-func minOf(v []float64) float64 {
+func minFloat(v []float64) float64 {
 	m := v[0]
 	for _, x := range v[1:] {
 		if x < m {
@@ -711,9 +711,9 @@ func (t *gpuTable) linkDeficit(curField, maxField string) (float64, counterState
 func emitDeviceLimits(out *emitter, t0, t1 *gpuTable) {
 	m1, s1 := t1.perGPU(fTLimit)
 	if s1 == counterOK {
-		margin := minOf(m1)
-		if m0, s0 := t0.perGPU(fTLimit); s0 == counterOK && minOf(m0) < margin {
-			margin = minOf(m0)
+		margin := minFloat(m1)
+		if m0, s0 := t0.perGPU(fTLimit); s0 == counterOK && minFloat(m0) < margin {
+			margin = minFloat(m0)
 		}
 		out.setFloat("thermal_margin_c", margin, counterOK)
 	} else {
