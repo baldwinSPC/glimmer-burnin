@@ -1567,8 +1567,8 @@ var registry = map[string]Metric{
 	},
 	"pcieLinkSamples": {
 		Name: "pcieLinkSamples", Unit: UnitNone,
-		Description:  "samples that read the link state, on the device with fewest — context for the downgrade count",
-		Aggregation:  AggLast,
+		Description:  "samples that read the link state, on the device with fewest — context for the downgrade count. Min across the windows of a segmented soak, as across devices: the thinnest watch any device had in any segment",
+		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"pcieAerCorrectable": {
