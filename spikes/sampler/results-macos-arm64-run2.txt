@@ -1,0 +1,36 @@
+== host: Darwin arm64, go1.26.12, rustc 1.100.1
+
+impl     size_KiB   gz_KiB   once_RSS   startup_ms  cpu_us/sample    20k_RSS_KiB  serve_RSS_KiB
+go           2576     1065       9280         7.24          214.0          16368          14176
+rust          436      195       2176         5.14          177.5           2816           2576
+
+sampling-loop CPU overhead while serving (whole process, user+sys over 10 s, % of one core):
+   1000 ms interval:  go  0.126 %  rust  0.101 %
+    100 ms interval:  go  0.618 %  rust  0.473 %
+     10 ms interval:  go  5.939 %  rust  3.367 %
+
+build (release/stripped):
+  clean        go   3907 ms (empty GOCACHE, std compiled too)   rust    724 ms (std prebuilt)
+  incremental  go     97 ms                                     rust    534 ms
+
+lines (non-blank, non-comment): go 338, rust 417
+
+unsafe / FFI surface:
+  go:   cgo call sites 14 (distinct C functions 12), unsafe.Pointer uses 8, C shim lines in the cgo preamble 16
+  rust: unsafe blocks 6, unsafe fns 1, extern "C" declarations 3, fn-pointer types 8
+
+cross-check: both -once snapshots byte-identical?
+  yes
+dynamic dependencies:
+  go: 	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 5027.1.8)
+  go: 	/usr/lib/libresolv.9.dylib (compatibility version 1.0.0, current version 1.0.0)
+  go: 	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)
+  rust: 	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)
+
+module / crate graph and licences:
+  go module: github.com/baldwinSPC/glimmer-burnin/spikes/sampler/go 
+  go non-std package: github.com/baldwinSPC/glimmer-burnin/spikes/sampler/go
+  rust crate: sampler-spike 0.0.0  Apache-2.0
+
+Linux cross-build (Rust only; static musl, rust-lld; NOT the shipping shape, see README):
+  rust x86_64-unknown-linux-musl stripped 540 KiB (gzip -9: 262 KiB)
