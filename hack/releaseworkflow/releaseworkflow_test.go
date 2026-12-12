@@ -29,6 +29,9 @@ type workflow struct {
 
 type job struct {
 	Needs       yaml.Node         `yaml:"needs"`
+	If          string            `yaml:"if"`
+	Uses        string            `yaml:"uses"`
+	With        map[string]any    `yaml:"with"`
 	Permissions map[string]string `yaml:"permissions"`
 	Environment string            `yaml:"environment"`
 	Steps       []step            `yaml:"steps"`
@@ -177,7 +180,13 @@ func TestSyftDownloadIsChecksumVerified(t *testing.T) {
 // credentials that can push an image or a release and mint a signing identity:
 // whatever any of them gets wrong is signed with the project's name on it.
 
-var publishWorkflows = []string{"publish-operator.yml", "publish-runner.yml", "publish-chart.yml", "release-cli.yml"}
+var publishWorkflows = []string{"publish-operator.yml", "publish-runner.yml", "publish-chart.yml", "release-cli.yml", "release.yml"}
+
+// publishPerms is what a job that calls a publish workflow must grant: the
+// union of the scopes that workflow's own jobs hold, since a caller that grants
+// less does not start and a caller that grants more hands a called job nothing
+// extra but misstates what the stage can do.
+var publishPerms = map[string]string{"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}
 
 // wantPermissions is the exact permission set each publishing job may hold, and
 // the only place a write scope or an OIDC token may appear. A job missing from
@@ -205,6 +214,16 @@ var wantPermissions = map[string]map[string]map[string]string{
 		"guard":   {},
 		"test":    {"contents": "read"},
 		"release": {"contents": "write", "id-token": "write", "attestations": "write"},
+	},
+	// release.yml's own jobs. The calling jobs hold what the called workflow's
+	// jobs hold (TestReleaseCallersGrantExactlyWhatTheCalleesHold); release.yml's
+	// own steps hold no write scope and no OIDC token at all.
+	"release.yml": {
+		"guard":    {},
+		"notes":    {"contents": "read"},
+		"operator": publishPerms,
+		"chart":    publishPerms,
+		"cli":      {"contents": "write", "id-token": "write", "attestations": "write"},
 	},
 }
 
@@ -249,6 +268,7 @@ func TestPublishTriggersAreNarrow(t *testing.T) {
 			key, val := w.On.Content[i].Value, w.On.Content[i+1]
 			switch key {
 			case "workflow_dispatch":
+			case "workflow_call":
 			case "push":
 				// Only a tag filter, and only for release tags: no branches.
 				var push struct {
@@ -258,8 +278,8 @@ func TestPublishTriggersAreNarrow(t *testing.T) {
 				if err := val.Decode(&push); err != nil {
 					t.Fatal(err)
 				}
-				if f != "release-cli.yml" {
-					t.Errorf("%s: only the CLI release may trigger on push", f)
+				if f != "release.yml" {
+					t.Errorf("%s: only release.yml may trigger on a tag push; the others are called by it or dispatched", f)
 				}
 				if len(push.Branches) != 0 || len(push.Tags) == 0 {
 					t.Errorf("%s: push trigger must filter on tags only, got %+v", f, push)
@@ -284,11 +304,11 @@ func guardScript(t *testing.T, f string) string {
 		t.Fatalf("%s: no guard job", f)
 	}
 	for _, s := range j.Steps {
-		if strings.Contains(s.Run, "refs/heads/main") {
+		if strings.Contains(s.Run, "refs/tags/v[0-9]") {
 			return s.Run
 		}
 	}
-	t.Fatalf("%s: guard job does not check refs/heads/main", f)
+	t.Fatalf("%s: guard job does not check the release-tag ref", f)
 	return ""
 }
 
@@ -336,7 +356,16 @@ func TestGuardRefusesEverythingButMainAndReleaseTags(t *testing.T) {
 	}
 	for _, f := range publishWorkflows {
 		script := guardScript(t, f)
+		if f == "release.yml" {
+			cases["refs/tags/v1"] = false // a tag, but not a version
+			cases["refs/tags/v1.2.3-rc.1"] = true
+		}
 		for ref, ok := range cases {
+			if f == "release.yml" {
+				// The tag-driven release runs on a SemVer tag and nothing else:
+				// not main, and not a tag that is not a version.
+				ok = ok && strings.HasPrefix(ref, "refs/tags/v")
+			}
 			cmd := exec.Command(bash, "-c", script)
 			cmd.Env = []string{"REF=" + ref, "PATH=" + os.Getenv("PATH")}
 			err := cmd.Run()
@@ -351,12 +380,20 @@ func TestGuardRefusesEverythingButMainAndReleaseTags(t *testing.T) {
 }
 
 func TestPrivilegedJobsAreGatedByAnEnvironmentAndGuardsComeFirst(t *testing.T) {
-	want := map[string]string{"publish-operator.yml": "publish", "publish-runner.yml": "publish", "publish-chart.yml": "publish", "release-cli.yml": "release"}
+	want := map[string]string{"publish-operator.yml": "publish", "publish-runner.yml": "publish", "publish-chart.yml": "publish", "release-cli.yml": "release", "release.yml": "release"}
 	for _, f := range publishWorkflows {
 		w := loadFile(t, f)
 		for name, j := range w.Jobs {
+			if j.Uses != "" {
+				// A job that calls a workflow cannot name an environment; the
+				// called workflow's own jobs do, and this test covers them.
+				if j.Environment != "" {
+					t.Errorf("%s: calling job %q names an environment, which a workflow call does not allow", f, name)
+				}
+				continue
+			}
 			p := j.Permissions
-			privileged := p["packages"] == "write" || p["id-token"] == "write" || p["contents"] == "write" || p["attestations"] == "write"
+			privileged := p["packages"] == "write" || p["id-token"] == "write" || p["contents"] == "write" || p["attestations"] == "write" || p["pull-requests"] == "write"
 			switch {
 			case privileged && j.Environment != want[f]:
 				t.Errorf("%s: job %q holds a write or OIDC permission but environment = %q, want %q", f, name, j.Environment, want[f])
@@ -669,5 +706,264 @@ func TestChartPublishIsVerifiedAndConfined(t *testing.T) {
 	}
 	if !strings.Contains(chartStepRun(t, "publish", "Sign the chart"), `cosign sign --yes "${CHART}@${DIGEST}"`) {
 		t.Error("the chart is not signed by digest")
+	}
+}
+
+// ---- The tag-driven release -------------------------------------------------
+
+type callInput struct {
+	Required bool `yaml:"required"`
+	Type     string
+	Default  any `yaml:"default"`
+}
+
+// triggers returns a workflow's on: block as trigger name -> node.
+func triggers(t *testing.T, f string) map[string]*yaml.Node {
+	t.Helper()
+	w := loadFile(t, f)
+	if w.On.Kind != yaml.MappingNode {
+		t.Fatalf("%s: on: is not a mapping", f)
+	}
+	out := map[string]*yaml.Node{}
+	for i := 0; i < len(w.On.Content); i += 2 {
+		out[w.On.Content[i].Value] = w.On.Content[i+1]
+	}
+	return out
+}
+
+// calledInputs is the inputs a workflow accepts when called.
+func calledInputs(t *testing.T, f string) map[string]callInput {
+	t.Helper()
+	n, ok := triggers(t, f)["workflow_call"]
+	if !ok {
+		t.Fatalf("%s: no workflow_call trigger, so release.yml cannot call it", f)
+	}
+	var v struct {
+		Inputs map[string]callInput `yaml:"inputs"`
+	}
+	if err := n.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v.Inputs
+}
+
+func calledFile(j job) string { return strings.TrimPrefix(j.Uses, "./.github/workflows/") }
+
+// Every stage is a call to the existing publish workflow in this repository at
+// the tag's own commit (a local path, never another repository or a moving
+// ref), and each of those workflows can still be dispatched by hand.
+func TestReleaseCallsTheExistingPublishWorkflowsAndTheyStayDispatchable(t *testing.T) {
+	w := loadFile(t, "release.yml")
+	want := map[string]string{
+		"operator": "publish-operator.yml",
+		"chart":    "publish-chart.yml",
+		"cli":      "release-cli.yml",
+	}
+	for name, file := range want {
+		j, ok := w.Jobs[name]
+		if !ok {
+			t.Errorf("release.yml has no %q job", name)
+			continue
+		}
+		if j.Uses != "./.github/workflows/"+file {
+			t.Errorf("release.yml job %q uses %q, want the local ./.github/workflows/%s", name, j.Uses, file)
+		}
+		if _, ok := triggers(t, file)["workflow_dispatch"]; !ok {
+			t.Errorf("%s lost its workflow_dispatch trigger; manual publishing must keep working", file)
+		}
+		if _, ok := triggers(t, file)["push"]; ok {
+			t.Errorf("%s still triggers on push, so a tag would run it twice: once directly and once through release.yml", file)
+		}
+	}
+	for name, j := range w.Jobs {
+		if j.Uses == "" {
+			continue
+		}
+		if _, ok := want[name]; !ok || !strings.HasPrefix(j.Uses, "./.github/workflows/") {
+			t.Errorf("release.yml job %q calls %q; only the operator, chart and CLI workflows of this repository at this commit may be called", name, j.Uses)
+		}
+	}
+}
+
+// A release tag publishes the operator release only. Runner images are executed
+// by a node's readiness gate and are published by a deliberate, manual dispatch
+// of publish-runner.yml after the kernel was verified on hardware, never as a
+// side effect of a tag. release.yml must neither call publish-runner.yml nor
+// dispatch it (or any workflow), and must hold no scope that could.
+func TestReleaseNeverCallsOrDispatchesTheRunnerPublish(t *testing.T) {
+	w := loadFile(t, "release.yml")
+	dispatch := regexp.MustCompile(`(?i)publish-runner|gh\s+workflow\s+run|gh\s+api\b.*dispatch|/dispatches|createWorkflowDispatch|repository_dispatch|workflow_dispatch`)
+	for name, j := range w.Jobs {
+		if strings.Contains(j.Uses, "publish-runner") {
+			t.Errorf("release.yml job %q calls %q; a tag must never publish a runner image", name, j.Uses)
+		}
+		for k := range j.Permissions {
+			if k == "actions" && j.Permissions[k] == "write" {
+				t.Errorf("release.yml job %q holds actions: write, which can dispatch publish-runner.yml", name)
+			}
+		}
+		for _, v := range j.With {
+			if s, ok := v.(string); ok && strings.Contains(s, "runner") {
+				t.Errorf("release.yml job %q passes %q to a called workflow; no stage takes a runner", name, s)
+			}
+		}
+		for _, s := range j.Steps {
+			if dispatch.MatchString(s.Run) {
+				t.Errorf("release.yml job %q step %q dispatches a workflow: %q", name, s.Name, s.Run)
+			}
+			if s.Uses != "" && !strings.HasPrefix(s.Uses, "actions/") {
+				t.Errorf("release.yml job %q step uses %q; only actions/* steps are expected here, and a third-party action could dispatch a workflow", name, s.Uses)
+			}
+		}
+	}
+	for k, v := range w.Permissions {
+		if v != "read" {
+			t.Errorf("release.yml workflow-level permission %s: %s; only read is allowed", k, v)
+		}
+	}
+	// The YAML above is the structure; this is the raw file, so a trigger,
+	// secrets: inherit, or a job added under a key the struct does not decode
+	// cannot hide a call.
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(data), "\n") {
+		code := line
+		if c := strings.Index(code, "#"); c >= 0 {
+			code = code[:c]
+		}
+		if strings.Contains(code, "publish-runner") || strings.Contains(code, "secrets: inherit") {
+			t.Errorf("release.yml:%d: %q", i+1, strings.TrimSpace(line))
+		}
+	}
+	// publish-runner.yml keeps no path a caller could take: it is dispatched by
+	// hand and nothing else.
+	for trig := range triggers(t, "publish-runner.yml") {
+		if trig != "workflow_dispatch" {
+			t.Errorf("publish-runner.yml triggers on %q; runner images are published by manual dispatch only", trig)
+		}
+	}
+}
+
+// What release.yml passes is exactly what the callee accepts: no unknown input,
+// and every required one present.
+func TestReleasePassesExactlyTheInputsTheCalleesAccept(t *testing.T) {
+	for name, j := range loadFile(t, "release.yml").Jobs {
+		if j.Uses == "" {
+			continue
+		}
+		in := calledInputs(t, calledFile(j))
+		for k := range j.With {
+			if _, ok := in[k]; !ok {
+				t.Errorf("release.yml job %q passes %q, which %s does not accept", name, k, calledFile(j))
+			}
+		}
+		for k, v := range in {
+			if _, ok := j.With[k]; v.Required && !ok {
+				t.Errorf("release.yml job %q does not pass required input %q of %s", name, k, calledFile(j))
+			}
+		}
+	}
+}
+
+// A calling job's permissions are exactly the union of the scopes the called
+// workflow's jobs hold: a caller that grants less does not start, and one that
+// grants more misstates what the stage can do. A job that runs its own steps
+// holds no write scope and no OIDC token.
+func TestReleaseCallersGrantExactlyWhatTheCalleesHold(t *testing.T) {
+	rank := map[string]int{"read": 1, "write": 2}
+	for name, j := range loadFile(t, "release.yml").Jobs {
+		if j.Uses == "" {
+			for k, v := range j.Permissions {
+				if v != "read" {
+					t.Errorf("release.yml job %q runs its own steps with %s: %s; only called workflows may write or mint tokens", name, k, v)
+				}
+			}
+			continue
+		}
+		union := map[string]string{}
+		for _, cj := range loadFile(t, calledFile(j)).Jobs {
+			for k, v := range cj.Permissions {
+				if rank[v] > rank[union[k]] {
+					union[k] = v
+				}
+			}
+		}
+		if !reflect.DeepEqual(j.Permissions, union) {
+			t.Errorf("release.yml job %q grants %v, but the jobs of %s hold %v", name, j.Permissions, calledFile(j), union)
+		}
+	}
+}
+
+func TestReleaseRunsTheStagesInOrder(t *testing.T) {
+	w := loadFile(t, "release.yml")
+	edges := map[string][]string{
+		"notes":    {"guard"},
+		"operator": {"guard", "notes"},
+		"chart":    {"operator"},
+		"cli":      {"chart", "notes"},
+	}
+	for name, deps := range edges {
+		got := map[string]bool{}
+		for _, n := range needs(w.Jobs[name]) {
+			got[n] = true
+		}
+		for _, d := range deps {
+			if !got[d] {
+				t.Errorf("release.yml job %q does not need %q", name, d)
+			}
+		}
+	}
+	// A later stage must not run after an earlier one failed or was skipped.
+	for name, j := range w.Jobs {
+		if strings.Contains(j.If, "always()") || strings.Contains(j.If, "failure()") || strings.Contains(j.If, "cancelled()") {
+			t.Errorf("release.yml job %q condition %q can run after a failed stage", name, j.If)
+		}
+	}
+}
+
+// Stale runner pins are never affirmed by a tag: nobody is there to read the
+// list, and the runner images that would resolve it are published by hand.
+func TestReleaseNeverAcknowledgesStalePins(t *testing.T) {
+	got, ok := loadFile(t, "release.yml").Jobs["operator"].With["acknowledge_stale_pins"]
+	if ok && got != false {
+		t.Errorf("acknowledge_stale_pins = %v; a tag run must leave the operator's stale-pin gate strict", got)
+	}
+}
+
+// The notes come from CHANGELOG.md, in a job that holds no write token, and
+// reach the release as an artifact.
+func TestReleaseNotesComeFromTheChangelogBeforeAnythingIsPublished(t *testing.T) {
+	w := loadFile(t, "release.yml")
+	n := w.Jobs["notes"]
+	if len(n.Permissions) != 1 || n.Permissions["contents"] != "read" {
+		t.Errorf("notes permissions = %v, want only contents: read", n.Permissions)
+	}
+	ran, uploaded := false, false
+	for _, s := range n.Steps {
+		ran = ran || strings.Contains(s.Run, "go run ./hack/releasenotes")
+		uploaded = uploaded || strings.HasPrefix(s.Uses, "actions/upload-artifact@")
+	}
+	if !ran || !uploaded {
+		t.Errorf("notes job: releasenotes run = %v, artifact uploaded = %v", ran, uploaded)
+	}
+	if got := w.Jobs["cli"].With["release_notes_artifact"]; got != "release-notes" {
+		t.Errorf("cli release_notes_artifact = %v, want release-notes", got)
+	}
+}
+
+// release.yml writes nothing of its own: no push, no pull request, no merge.
+// Every write it causes is a called publish workflow's, behind that workflow's
+// guard and environment.
+func TestReleaseWritesNothingOfItsOwn(t *testing.T) {
+	for name, j := range loadFile(t, "release.yml").Jobs {
+		for _, s := range j.Steps {
+			for _, frag := range []string{"git push", "gh pr ", "gh release", "gh api"} {
+				if strings.Contains(s.Run, frag) {
+					t.Errorf("release.yml job %q step %q runs %q", name, s.Name, frag)
+				}
+			}
+		}
 	}
 }

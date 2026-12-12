@@ -1139,6 +1139,18 @@ the invariants; the playbook is the procedure, and it does not restate them.
   operator image of the same tag exists, at a chart version equal to the tag
   without its `v`. It follows the same publish-path rules as the other publish
   workflows and is covered by `hack/releaseworkflow`.
+- **An operator release is one tag-driven pipeline** (`release.yml`, on `v*`
+  tags): notes (read-only; no `CHANGELOG.md` section for the tag stops the run
+  before anything is published) -> operator image -> chart -> CLI. The stages
+  are `publish-operator.yml`, `publish-chart.yml` and `release-cli.yml`
+  *called* (`workflow_call`), not copies, so every publish-path rule applies to
+  each stage, and each stays dispatchable by hand. `release-cli.yml` does not
+  trigger on a tag push itself (the tag would run it twice). Each calling job
+  grants exactly the union of the callee's job permissions. **A tag never
+  publishes a runner image**: `release.yml` neither calls nor dispatches
+  `publish-runner.yml`, and `hack/releaseworkflow` fails if it does. The
+  operator's stale-pin affirmation is always `false` on a tag run, so republish
+  stale runners by hand and merge their pins before tagging.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
