@@ -22,7 +22,7 @@ import (
 // this runner yet, and a fixture of imagined output would assert nothing — so
 // a key added to p2p_soak.h without a registry entry fails here.
 func TestP2PLinkSoakKeysReachRegisteredNames(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("p2p-link-soak", "p2p_soak.h"))
+	raw, err := os.ReadFile(filepath.Join(commonDir, "p2p_soak.h"))
 	if err != nil {
 		t.Fatal(err)
 	}

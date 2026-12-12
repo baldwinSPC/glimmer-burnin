@@ -176,7 +176,7 @@ spec:
 ---
 # The soak's full-HBM mode. BURNIN_SOAK_MEMORY_FRACTION fills that share of
 # each device's free memory with independent GEMM operand sets, less a fixed
-# 512 MiB reserve (runners/gpu-burn/vram_budget.h), and rotates the load
+# 512 MiB reserve (runners/common/vram_budget.h), and rotates the load
 # through them, so HBM carries hot traffic under the soak's bitwise reference
 # check. The runner refuses (Error) when it cannot size the fill, and reports
 # what it covered as soakMemoryCoveragePct.

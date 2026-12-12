@@ -37,8 +37,9 @@ RUN set -eu; \
 
 # rocm_targets is carried as in every -rocm image (and kept byte-identical), but
 # this host-code build compiles no offload list and runs no check_offload.sh.
-COPY pcie_link_soak_rocm.cc pcie_link.h device_fold.h amd_ras.h amd_health.h rocm_targets /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY pcie_link_soak_rocm.cc rocm_targets /src/
+COPY --from=common pcie_link.h device_fold.h amd_ras.h amd_health.h /src/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 RUN set -eu; \
     mkdir -p /out; cd /src; \
     /opt/rocm/bin/hipcc \

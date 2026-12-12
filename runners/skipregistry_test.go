@@ -31,22 +31,15 @@ func printedSkipMarkers(t *testing.T, dir string) []string {
 		t.Fatalf("opening %s: %v", dir, err)
 	}
 	defer func() { _ = root.Close() }()
-	err = filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			return err
-		}
+	isSource := func(path string) bool {
 		switch filepath.Ext(path) {
 		case ".go", ".cu", ".cuh", ".cc", ".h":
 		default:
-			return nil
+			return false
 		}
-		if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "_test.cc") {
-			return nil
-		}
-		raw, readErr := readUnder(root, dir, path)
-		if readErr != nil {
-			return readErr
-		}
+		return !strings.HasSuffix(path, "_test.go") && !strings.HasSuffix(path, "_test.cc")
+	}
+	scan := func(raw []byte) {
 		// Line comments go first and per line, so the `/*markerPrefix=*/"X"`
 		// idiom (a block comment that names the field a prefix belongs to) is
 		// still visible to markerPrefixesIn; block comments are removed only for
@@ -68,10 +61,30 @@ func printedSkipMarkers(t *testing.T, dir string) []string {
 			}
 		}
 		prefixes = append(prefixes, markerPrefixesIn(withBlocks)...)
+	}
+	err = filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !isSource(path) {
+			return err
+		}
+		raw, readErr := readUnder(root, dir, path)
+		if readErr != nil {
+			return readErr
+		}
+		scan(raw)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("walking runners/%s: %v", dir, err)
+	}
+	// The shared sources it COPYs from runners/common print markers too.
+	shared, err := readCommonFiles(dir)
+	if err != nil {
+		t.Fatalf("reading runners/%s's shared sources: %v", dir, err)
+	}
+	for path, raw := range shared {
+		if isSource(path) {
+			scan(raw)
+		}
 	}
 	for _, s := range suffixes {
 		for _, p := range prefixes {

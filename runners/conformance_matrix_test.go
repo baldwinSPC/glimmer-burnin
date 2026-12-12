@@ -942,53 +942,53 @@ var conformanceMatrix = map[string]conformance{
 	// the rest waits on simulated devices (#771).
 
 	"clockprobe": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"clockprobe-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"clockprobe-rocm/sysfs_clocks_test.cc", amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
 	"compute-smoke": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke/arch_match_test.cc"},
 	}),
 	"compute-smoke-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"compute-smoke-rocm/gfx_gate_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
 	"compute-smoke-sm10x": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke-sm10x/arch_match_test.cc"},
 	}),
 	"cpu-bench": cxxRow(nil),
 	"gemm-sweep": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
-		caseCounterUnreadable: {"gemm-sweep/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
 	}),
 	"gemm-sweep-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"gemm-sweep-rocm/gfx_precision_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
 	"gpudirect-storage": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"gpu-burn": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"gpu-burn-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"memory-bw": cxxRow(map[caseID][]string{
-		caseFewerDevices:    {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices:    {"common/device_fold_test.cc"},
 		caseTruncatedOutput: {"memory-bw/scan_test.cc"},
 	}),
 	"memory-bw-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
@@ -997,39 +997,39 @@ var conformanceMatrix = map[string]conformance{
 		caseFaultMidWindow:    {amdRASTest},
 	}),
 	"p2p-link-soak": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"p2p-link-soak-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"pcie-link-soak": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
-		caseCounterUnreadable: {"pcie-link-soak/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseCounterUnreadable: {"common/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
 	}),
 	"pcie-link-soak-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
-		caseCounterUnreadable: {"pcie-link-soak/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseCounterUnreadable: {"common/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
 	}),
 	"power-swing": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"power-swing-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"vram-pattern": cxxRow(map[caseID][]string{
-		caseFewerDevices:   {"gpu-burn/device_fold_test.cc"},
-		caseFaultMidWindow: {"vram-pattern/vram_pattern_test.cc:testAbsorbAndSummarize"},
+		caseFewerDevices:   {"common/device_fold_test.cc"},
+		caseFaultMidWindow: {"common/vram_pattern_test.cc:testAbsorbAndSummarize"},
 	}),
 	"vram-pattern-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
-		caseFaultMidWindow:    {"vram-pattern/vram_pattern_test.cc:testAbsorbAndSummarize", amdRASTest},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseFaultMidWindow:    {"common/vram_pattern_test.cc:testAbsorbAndSummarize", amdRASTest},
 		caseCounterUnreadable: {amdRASTest},
 	}),
 	"thermal-soak": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"thermal-soak-rocm": cxxRow(map[caseID][]string{
-		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 }
 
@@ -1038,7 +1038,7 @@ var conformanceMatrix = map[string]conformance{
 // between the two reads fails it (a fault mid-window), and a block or page list
 // that cannot be read at either end is omitted, never zeroed (a counter
 // unreadable).
-const amdRASTest = "thermal-soak-rocm/amd_ras_test.cc:gpu_vram_bad_pages"
+const amdRASTest = "common/amd_ras_test.cc:gpu_vram_bad_pages"
 
 // cxxRow is a C++/CUDA/HIP runner's row: what the host-side tests cover, and
 // every other required case a gap until devices can be simulated.

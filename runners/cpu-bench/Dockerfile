@@ -22,7 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends g++ binutils \
     && rm -rf /var/lib/apt/lists/*
 
 COPY cpu_bench.cc cpu_topology.h host_sensors.h load_sensors.h machine_check.h memory_population.h /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h kmsg/machine_check_table.h /src/kmsg/
+COPY kmsg/machine_check_table.h /src/kmsg/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -ffp-contract=fast makes each acc*a+b one fused instruction, which is what
 # the FMA figure claims to measure.

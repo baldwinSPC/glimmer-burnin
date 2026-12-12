@@ -143,15 +143,15 @@ func TestEveryRocmRunnerThatJudgesTemperatureReadsTheClassCeilings(t *testing.T)
 
 // The shared soak engine reads temperatures through hwmon_labels.h, so every
 // runner carrying the engine must carry and COPY the header too, or its image
-// fails to build. sharedsource_test.go holds the copies identical.
+// fails to build. The header is one copy, in runners/common.
 func TestSoakEngineRunnersShipHwmonLabels(t *testing.T) {
 	n := 0
 	for _, d := range rocmRunners(t) {
-		if _, err := os.Stat(filepath.Join(d, "soak_core_rocm.h")); err != nil {
+		if err := statRunnerFile(t, d, "soak_core_rocm.h"); err != nil {
 			continue
 		}
 		n++
-		if _, err := os.Stat(filepath.Join(d, "hwmon_labels.h")); err != nil {
+		if err := statRunnerFile(t, d, "hwmon_labels.h"); err != nil {
 			t.Errorf("%s carries soak_core_rocm.h but not hwmon_labels.h", d)
 		}
 		docker, err := os.ReadFile(filepath.Join(d, "Dockerfile"))

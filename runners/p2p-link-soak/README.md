@@ -96,7 +96,7 @@ without it `xid_source=none` and the fatal-event check cannot run.
 ## Build
 
 ```sh
-docker build -t p2p-link-soak runners/p2p-link-soak
+docker build --build-context common=runners/common -t p2p-link-soak runners/p2p-link-soak
 ```
 
 The build fails if `ldd` finds `libcudart`, `libcuda`, `libcublas`, `libnccl`

@@ -172,7 +172,7 @@ func TestDelegatedConformanceTestsExist(t *testing.T) {
 	for _, dir := range sortedMatrixKeys() {
 		for id, refs := range conformanceMatrix[dir].delegated {
 			for _, ref := range refs {
-				if err := checkDelegation(dir, ref); err != nil {
+				if err := checkDelegation(t, dir, ref); err != nil {
 					t.Errorf("runners/%s %q → %s: %v", dir, id, ref, err)
 				}
 			}
@@ -222,7 +222,8 @@ func TestConformanceKeysAreKeysTheRunnerPrints(t *testing.T) {
 	}
 }
 
-func checkDelegation(dir, ref string) error {
+func checkDelegation(t *testing.T, dir, ref string) error {
+	t.Helper()
 	path, symbol, _ := strings.Cut(ref, ":")
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -258,7 +259,9 @@ func checkDelegation(dir, ref string) error {
 	if err != nil {
 		return fmt.Errorf("%s tests %s/%s, which does not exist: %v", path, owner, under, err)
 	}
-	mine, err := os.ReadFile(filepath.Join(dir, under))
+	// A test in runners/common tests the shared copy itself; this runner is
+	// covered when it COPYs that same file --from=common (#693).
+	mine, err := readRunnerSource(t, dir, under)
 	if err != nil {
 		return fmt.Errorf("delegates to %s, which tests %s — and runners/%s holds no copy of it", path, under, dir)
 	}

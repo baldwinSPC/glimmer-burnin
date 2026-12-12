@@ -97,27 +97,20 @@ func TestEachCoveredRunnerFoldsWithCombineDeviceOutcomes(t *testing.T) {
 func runnerSource(t *testing.T, dir string) string {
 	t.Helper()
 	var src strings.Builder
-	err := filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			return err
-		}
+	for _, path := range runnerSourceFiles(t, dir) {
 		switch filepath.Ext(path) {
 		case ".cu", ".cuh", ".cc", ".h":
 		default:
-			return nil
+			continue
 		}
 		if strings.HasSuffix(path, "_test.cc") || filepath.Base(path) == "device_fold.h" {
-			return nil
+			continue
 		}
-		b, rerr := os.ReadFile(path) //nolint:gosec // a path under runners/, walked by this test
-		if rerr != nil {
-			return rerr
+		b, err := os.ReadFile(path) //nolint:gosec // a path under runners/
+		if err != nil {
+			t.Fatalf("reading runners/%s: %v", path, err)
 		}
 		src.WriteString(blockComment.ReplaceAllString(lineComment.ReplaceAllString(string(b), ""), ""))
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("reading runners/%s: %v", dir, err)
 	}
 	return src.String()
 }

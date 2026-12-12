@@ -37,7 +37,7 @@ FROM ${ROCM_IMAGE} AS build
 #   gfx950   Instinct MI350X/MI355X
 ARG GPU_TARGETS=""
 
-COPY devlog.h /src/devlog.h
+COPY --from=common devlog.h /src/devlog.h
 
 RUN set -eu; \
     hipcc=/opt/rocm/bin/hipcc; \
@@ -50,8 +50,9 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY gpu_burn_rocm.cc soak_core_rocm.h gemm_index.h device_fold.h device_handles.h gfx_offload.h hang_watch.h rocm_targets check_offload.sh load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h vram_budget.h amd_ras.h /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY gpu_burn_rocm.cc rocm_targets check_offload.sh /src/
+COPY --from=common soak_core_rocm.h gemm_index.h device_fold.h device_handles.h gfx_offload.h hang_watch.h load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h vram_budget.h amd_ras.h /src/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.

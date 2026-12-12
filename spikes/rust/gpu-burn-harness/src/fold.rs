@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 
-//! Port of runners/gpu-burn/device_fold.h. Same rules, same stdout bytes —
+//! Port of runners/common/device_fold.h. Same rules, same stdout bytes —
 //! tests/differential.rs runs both over one scenario corpus and compares.
 
 use crate::cfmt::g17;

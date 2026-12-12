@@ -61,7 +61,9 @@ func runnerDirs(t *testing.T) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() {
+		// runners/common is the shared source tree, not a runner: it has no
+		// Dockerfile and publishes no image (see sharedtree_test.go).
+		if e.IsDir() && e.Name() != commonDir {
 			out = append(out, e.Name())
 		}
 	}
@@ -250,8 +252,8 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 			if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "_test.cc") {
 				return nil
 			}
-			// device_fold.h is copied byte-identical into every accelerator
-			// runner (sharedsource_test.go enforces it) and documents
+			// device_fold.h is carried by every accelerator runner (one copy,
+			// in runners/common) and documents
 			// deviceWindowSeconds, a helper a NON-burst kind calls to divide
 			// BURNIN_DURATION_SECONDS across devices. That comment is real and
 			// belongs in the one shared copy every kind carries — a burst kind
@@ -275,6 +277,26 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 		if err != nil {
 			t.Errorf("walking runners/%s: %v", d, err)
 			continue
+		}
+		// The shared sources it COPYs from runners/common are its source too:
+		// the soak engines read the duration in soak_core.cuh.
+		shared, err := readCommonFiles(d)
+		if err != nil {
+			t.Errorf("reading runners/%s's shared sources: %v", d, err)
+			continue
+		}
+		for path, src := range shared {
+			switch filepath.Ext(path) {
+			case ".go", ".cu", ".cuh", ".cc", ".h":
+			default:
+				continue
+			}
+			if strings.HasSuffix(path, "_test.cc") || filepath.Base(path) == "device_fold.h" {
+				continue
+			}
+			if strings.Contains(string(src), durationEnv) {
+				reads = true
+			}
 		}
 
 		switch {
@@ -1120,6 +1142,23 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 		if err != nil {
 			t.Fatalf("walking %s: %v", d, err)
 		}
+		// So are the shared sources it COPYs from runners/common, named as
+		// they land in /src (rack_barrier.h, not common/rack_barrier.h).
+		shared, err := readCommonFiles(d)
+		if err != nil {
+			t.Fatalf("reading %s's shared sources: %v", d, err)
+		}
+		for path, body := range shared {
+			switch filepath.Ext(path) {
+			case ".go", ".c", ".cc", ".cu", ".h", ".cuh":
+			default:
+				continue
+			}
+			if strings.Contains(string(body), rootVar) {
+				rel, _ := filepath.Rel(commonDir, path)
+				carriers = append(carriers, filepath.ToSlash(rel))
+			}
+		}
 		// A source only counts if it reaches the image: the Dockerfile copies
 		// it, and a header is included by another source. A copy of
 		// rack_barrier.h sitting unused beside a runner is not a runner that
@@ -1200,10 +1239,8 @@ func shipsSource(t *testing.T, dir, rel string) bool {
 // A shallow clone retains the tag object, so the build can tell the two apart
 // and print the right one. This asserts every runner does.
 //
-// It is a guard rather than a shared snippet because each runner is its own
-// Docker build context and COPY cannot reach outside it — the same reason
-// soak_core.cuh and the fabric sources are physically duplicated. Duplication
-// that cannot be removed is duplication that has to be checked.
+// It is a guard rather than a shared snippet because the snippet is a RUN step
+// in each Dockerfile, not a file a runner could COPY from runners/common.
 //
 // The diagnosis has a silent failure mode of its own, and the sweep checks for
 // it: both of its git commands must run INSIDE the clone. The pin assertion

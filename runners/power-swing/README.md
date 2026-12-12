@@ -313,7 +313,7 @@ setting the `BURNIN_SYNC_*` variables in the suite's `runner.env`.
 ## Build
 
 ```sh
-docker build -t power-swing runners/power-swing
+docker build --build-context common=runners/common -t power-swing runners/power-swing
 docker run --rm --gpus all \
   -e BURNIN_DURATION_SECONDS=60 \
   -e BURNIN_POWER_SWING_ON_SECONDS=10 \

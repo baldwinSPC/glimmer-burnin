@@ -33,18 +33,10 @@ var GoDirs = []string{"host-health", "memory-stress", "memory-retention", "disk-
 const HeaderName = "kernsig_table.h"
 
 // HeaderDirs are the kmsg/ directories (under runners/) that carry the header,
-// the same ones that carry kmsg_watch.h: the six soak runners, the four link
-// soaks, cpu-bench, the two ROCm memory runners vram-pattern-rocm and
-// memory-bw-rocm (#953), and the NVIDIA runners that watch the kernel log
-// around their own window through mem_health.h (#952).
-var HeaderDirs = []string{
-	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
-	"power-swing-rocm/kmsg", "pcie-link-soak/kmsg", "pcie-link-soak-rocm/kmsg", "p2p-link-soak/kmsg",
-	"p2p-link-soak-rocm/kmsg", "cpu-bench/kmsg", "vram-pattern-rocm/kmsg",
-	"vram-pattern/kmsg", "memory-bw/kmsg", "clockprobe/kmsg", "gemm-sweep/kmsg",
-	"compute-smoke/kmsg", "compute-smoke-sm10x/kmsg",
-	"memory-bw-rocm/kmsg",
-}
+// the same ones that carry kmsg_watch.h. Since #693 that is one: runners/common,
+// which every runner watching the kernel log (the soak runners, the link soaks,
+// cpu-bench, the NVIDIA and ROCm memory runners) COPYs --from=common.
+var HeaderDirs = []string{"common/kmsg"}
 
 // MachineCheckHeaderName is the host machine-check table, carried only where a
 // runner counts machine checks during its load window. It is a header of its

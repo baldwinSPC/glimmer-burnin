@@ -44,6 +44,12 @@ func TestCxxUnitTests(t *testing.T) {
 	// UndefinedBehaviorSanitizer (CI sets it). Off by default so a laptop
 	// without the sanitizer runtimes still runs the plain suite.
 	sanitize := os.Getenv("BURNIN_CXX_SANITIZE") != ""
+	// The shared headers live in runners/common (#693) and land beside each
+	// runner's own sources in its image's /src; -I gives a test the same view.
+	common, err := filepath.Abs(commonDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, src := range tests {
 		t.Run(src, func(t *testing.T) {
 			dir, file := filepath.Split(src)
@@ -51,7 +57,7 @@ func TestCxxUnitTests(t *testing.T) {
 
 			// The same invocation each file documents in its own header, so a
 			// developer running it by hand sees what CI saw.
-			args := []string{"-std=c++17", "-O1", "-Wall", "-Wextra"}
+			args := []string{"-std=c++17", "-O1", "-Wall", "-Wextra", "-I", common, "-I", filepath.Join(common, "kmsg")}
 			if sanitize {
 				// A UBSan report is a failure, not a log line: without
 				// -fno-sanitize-recover the program carries on and exits 0.

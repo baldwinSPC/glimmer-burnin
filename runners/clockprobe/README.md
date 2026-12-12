@@ -429,7 +429,7 @@ An unparseable value is an `Error`, never a silent fallback to the default.
 ## Build
 
 ```sh
-docker build -t glimmer-burnin-clockprobe:dev .
+docker build --build-context common=../common -t glimmer-burnin-clockprobe:dev .
 ```
 
 Build args: `CUDA_IMAGE`, `CUDA_ARCH_FLAGS`.

@@ -33,7 +33,7 @@ import (
 //
 // Only parts the published gemm-sweep image runs on are predicted: it builds
 // device code for GEMMArchTargets alone and refuses every other part before
-// launching (runners/gemm-sweep/precision.h, archCovers).
+// launching (runners/common/precision.h, archCovers).
 
 // GEMMKind is the test kind the GEMM floors are for.
 const GEMMKind = contract.KindGemmSweep

@@ -39,7 +39,8 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_120,code=sm_120 \
 -gencode arch=compute_120,code=compute_120"
 
-COPY gpudirect_storage.cu gds_plan.h device_fold.h /src/
+COPY gpudirect_storage.cu gds_plan.h /src/
+COPY --from=common device_fold.h /src/
 
 # The header only: a build-time input, like cuda_runtime.h. Fail clearly if
 # the devel image stops carrying it rather than at an include error.

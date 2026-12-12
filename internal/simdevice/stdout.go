@@ -120,7 +120,7 @@ var DeviceKinds = []DeviceKind{
 				"gds_host_miscompares", "gds_io_errors", "gds_verified_gb", "gds_passes"}},
 	},
 	{Kind: contract.KindP2PLinkSoak,
-		// The engine and its fold table are p2p_soak.h, shared byte for byte.
+		// The engine and its fold table are p2p_soak.h, one copy in runners/common.
 		NVIDIA: &Runner{Dir: "p2p-link-soak", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold},
 		AMD:    &Runner{Dir: "p2p-link-soak-rocm", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold},
 		// Every key is a peer link's: one device has none.

@@ -64,6 +64,9 @@ func emittableMetrics(t *testing.T) map[string]map[string]bool {
 			}
 			return nil
 		})
+		for f := range commonFiles(dir) { // the shared sources it COPYs from runners/common
+			files = append(files, filepath.Join(commonDir, f))
+		}
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") || strings.HasSuffix(f, "_test.cc") {
 				continue

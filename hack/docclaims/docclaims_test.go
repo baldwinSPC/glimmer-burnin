@@ -224,35 +224,36 @@ func TestReadmeArchListsMatchTheDockerfiles(t *testing.T) {
 	}
 }
 
-// soak_core.cuh is byte-identical across every runner that carries it, and its
-// header names all of them. (The byte-identity itself is checked in
-// runners/thermal-soak; this checks that the prose tells the truth about it.)
+// soak_core.cuh is one file in runners/common (#693), COPYd --from=common by
+// every runner that runs the engine, and its header names all of them. (That
+// each soak runner takes it is checked in runners/thermal-soak; this checks
+// that the prose tells the truth about who carries it.)
 func TestSoakCoreHeaderNamesEveryCopy(t *testing.T) {
 	var copies []string
 	runners, err := os.ReadDir(filepath.Join("..", "..", "runners"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	takes := regexp.MustCompile(`(?m)^\s*COPY\s+--from=common\s.*\bsoak_core\.cuh\b`)
 	for _, e := range runners {
-		if _, err := os.Stat(filepath.Join("..", "..", "runners", e.Name(), "soak_core.cuh")); err == nil {
+		df, err := os.ReadFile(filepath.Join("..", "..", "runners", e.Name(), "Dockerfile"))
+		if err == nil && takes.Match(df) {
 			copies = append(copies, e.Name())
 		}
 	}
 	sort.Strings(copies)
 	if len(copies) < 3 {
-		t.Fatalf("expected at least three copies of soak_core.cuh, found %v", copies)
+		t.Fatalf("expected at least three runners carrying soak_core.cuh, found %v", copies)
 	}
-	for _, c := range copies {
-		hdr := read(t, "runners/"+c+"/soak_core.cuh")
-		i := strings.Index(hdr, "SHARED FILE")
-		if i < 0 || len(hdr) < i+700 {
-			t.Fatalf("runners/%s/soak_core.cuh: no SHARED FILE note", c)
-		}
-		note := hdr[i : i+700]
-		for _, name := range copies {
-			if !strings.Contains(note, "runners/"+name+"/") {
-				t.Errorf("runners/%s/soak_core.cuh: the SHARED FILE note does not name runners/%s/", c, name)
-			}
+	hdr := read(t, "runners/common/soak_core.cuh")
+	i := strings.Index(hdr, "SHARED FILE")
+	if i < 0 || len(hdr) < i+700 {
+		t.Fatalf("runners/common/soak_core.cuh: no SHARED FILE note")
+	}
+	note := hdr[i : i+700]
+	for _, name := range copies {
+		if !strings.Contains(note, "runners/"+name+"/") {
+			t.Errorf("runners/common/soak_core.cuh: the SHARED FILE note does not name runners/%s/", name)
 		}
 	}
 }

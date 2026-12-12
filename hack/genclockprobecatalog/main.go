@@ -2,7 +2,7 @@
 // Copyright the Glimmer authors.
 
 // Command genclockprobecatalog is `go run ./hack/genclockprobecatalog`: it
-// rewrites the hwcatalog_gen.h copies in runners/clockprobe and runners/clockprobe-rocm from pkg/hwcatalog. Run it from
+// rewrites runners/common/hwcatalog_gen.h (shared by clockprobe and clockprobe-rocm) from pkg/hwcatalog. Run it from
 // the repository root after changing a catalog value that clockprobe compares.
 package main
 

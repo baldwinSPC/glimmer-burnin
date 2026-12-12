@@ -18,10 +18,10 @@ import (
 )
 
 // Headers are the paths, relative to the repository root, of the rendered
-// file: each runner image is its own build context, so each carries a copy.
+// file: one copy in runners/common, which clockprobe and clockprobe-rocm both
+// COPY --from=common (#693).
 var Headers = []string{
-	"runners/clockprobe/hwcatalog_gen.h",
-	"runners/clockprobe-rocm/hwcatalog_gen.h",
+	"runners/common/hwcatalog_gen.h",
 }
 
 func known(f hwcatalog.Fact[int]) int {
