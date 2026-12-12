@@ -4458,7 +4458,7 @@ var registry = map[string]Metric{
 	},
 	"nvmeCriticalWarning": {
 		Name: "nvmeCriticalWarning", Unit: UnitNone,
-		Description:  "the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. Gate at 0",
+		Description:  "the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. host-health declares it n/a on a node it established has no NVMe controller (none in /sys/class/nvme and no PCI function of the NVM Express class), so gate it RequiredIfMeasurable where some nodes carry no NVMe. Gate at 0",
 		Aggregation:  AggMax,
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -4472,7 +4472,7 @@ var registry = map[string]Metric{
 	},
 	"nvmeMediaErrorsDelta": {
 		Name: "nvmeMediaErrorsDelta", Unit: UnitNone,
-		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. Gate at 0",
+		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. disk-io differences it over its measurement, host-health over its observation window; host-health declares it n/a on a node with no NVMe controller, under the same rule as nvmeCriticalWarning. Gate at 0",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,

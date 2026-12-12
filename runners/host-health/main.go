@@ -172,6 +172,10 @@ var gatedKeys = []string{
 	keyAMDBadPagesWindow,
 	keyAMDBadPagesOverThreshold,
 	keyPCIeLinkWidthDeficit,
+	// NVMe SMART (nvmehealth.go): a drive raising a critical warning, or
+	// recording a media error while host-health watched.
+	keyNVMeCriticalWarning,
+	keyNVMeMediaErrorsDelta,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps
@@ -234,6 +238,12 @@ type config struct {
 	sysfsRoot    string
 	nvidiaSMI    string
 	probeTimeout time.Duration
+
+	// devRoot is where the NVMe controllers' device nodes are ("" is /dev),
+	// and readSmartLog fetches one's SMART log (nil is the ioctl). Both are
+	// injectable so tests never open a device.
+	devRoot      string
+	readSmartLog func(devPath string) ([]byte, error)
 
 	// acceleratorModes is the profile's BURNIN_ACCELERATOR_MODES: which MIG,
 	// CC, virtualisation and partition modes it accepts. Empty means the
@@ -335,6 +345,7 @@ func run(cfg config, w io.Writer) (code int) {
 	klog.baseline()
 
 	st.reached(stageProbeFirst)
+	nvme0 := probeNVMe(cfg)
 	gpu0 := probeGPU(cfg)
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
@@ -354,6 +365,7 @@ func run(cfg config, w io.Writer) (code int) {
 	out.setInt("observation_window_s", int64(cfg.sleepWindow().Round(time.Second)/time.Second))
 
 	st.reached(stageProbeSecond)
+	nvme1 := probeNVMe(cfg)
 	gpu1 := probeGPU(cfg)
 	aer1 := probeAER(cfg.sysfsRoot)
 	nic1 := probeNIC(cfg.sysfsRoot)
@@ -379,6 +391,7 @@ func run(cfg config, w io.Writer) (code int) {
 	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
 	emitEDAC(out.set, edac0, edac1)
+	emitNVMe(out, nvme0, nvme1)
 	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))

@@ -529,6 +529,20 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
+    # NVMe SMART: a drive raising a critical warning, or recording a media
+    # error while the runner watched. Readable only because of `privileged`
+    # and `runAsUser: 0` above (the admin ioctl needs CAP_SYS_ADMIN and the
+    # /dev/nvmeN nodes); a controller that cannot be read omits the metric and
+    # the gate fails closed, so drop these two if you drop that grant. A node
+    # with no NVMe controller declares them n/a and they are not evaluated.
+    - metric: nvmeCriticalWarning
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: nvmeMediaErrorsDelta
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile
