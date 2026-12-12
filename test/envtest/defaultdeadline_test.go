@@ -169,7 +169,7 @@ func TestScheduleStampsDeadlineOverheadAndStallAndCRDDefaultApplies(t *testing.T
 	sched := &burninv1alpha1.BurnInSchedule{
 		ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: ns},
 		Spec: burninv1alpha1.BurnInScheduleSpec{
-			Schedule:   "* * * * *",
+			Schedule:   "0 * * * *",
 			ProfileRef: "acceptance",
 			Target:     burninv1alpha1.TargetSelector{NodeNames: []string{"n1"}},
 			RunTemplate: burninv1alpha1.BurnInRunTemplate{
@@ -181,7 +181,8 @@ func TestScheduleStampsDeadlineOverheadAndStallAndCRDDefaultApplies(t *testing.T
 	create(t, sched)
 	r := &controller.BurnInScheduleReconciler{
 		Client: admin, Scheme: scheme,
-		Now: func() time.Time { return time.Now().Add(3 * time.Minute) },
+		// Past the next top of the hour: schedules may tick at most hourly.
+		Now: func() time.Time { return time.Now().Add(61 * time.Minute) },
 	}
 	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: "nightly"}}); err != nil {
 		t.Fatalf("schedule reconcile: %v", err)

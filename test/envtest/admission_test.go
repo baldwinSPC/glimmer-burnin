@@ -319,12 +319,17 @@ func TestAdmissionLimitsCapDurationAndAllowListRegistriesHostPathsAndCapabilitie
 	}
 	expectAdmit(t, "hostPath equal to a prefix", good("hp1", mount("/dev/kmsg")))
 	expectAdmit(t, "hostPath under a prefix", good("hp2", mount("/dev/infiniband/uverbs0")))
-	expectDeny(t, "hostPath outside", "hostPathPrefixes", good("hp3", mount("/etc")))
+	// /sys/class/net passes the CRD (no forbidden host directory) but is outside
+	// every prefix, so the refusal is the policy's.
+	expectDeny(t, "hostPath outside", "hostPathPrefixes", good("hp3", mount("/sys/class/net")))
 	expectDeny(t, "sibling sharing a string prefix", "hostPathPrefixes", good("hp4", mount("/dev/kmsg-evil")))
-	expectDeny(t, "traversal out of a prefix", "hostPathPrefixes", good("hp5", mount("/dev/infiniband/../../etc")))
+	// The CRD refuses a ".." element before the policy is consulted.
+	expectDeny(t, "traversal out of a prefix", "hostPaths[0].path", good("hp5", mount("/dev/infiniband/../../etc")))
 
 	// Capabilities: "allowedCapabilities" is empty here, so SYSLOG is not allowed.
+	// runAsUser 0, because the CRD refuses a capability for a non-root uid.
 	expectDeny(t, "capability not listed", "allowedCapabilities", good("cap", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec.Runner.RunAsUser = int64p(0)
 		bt.Spec.Runner.Capabilities = []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}
 	}))
 
@@ -346,9 +351,9 @@ func TestAdmissionLimitsCapDurationAndAllowListRegistriesHostPathsAndCapabilitie
 	expectDeny(t, "profile registry", "allowedRegistries", inline("p-reg",
 		burninv1alpha1.BurnInTestSpec{Runner: &burninv1alpha1.RunnerSpec{Image: "evil.invalid/x:1"}}))
 	expectDeny(t, "profile hostPath", "hostPathPrefixes", inline("p-hp", burninv1alpha1.BurnInTestSpec{Runner: &burninv1alpha1.RunnerSpec{
-		HostPaths: []burninv1alpha1.HostPathMount{{Path: "/etc", MountPath: "/m"}}}}))
+		HostPaths: []burninv1alpha1.HostPathMount{{Path: "/sys/class/net", MountPath: "/m"}}}}))
 	expectDeny(t, "profile capability", "allowedCapabilities", inline("p-cap", burninv1alpha1.BurnInTestSpec{Runner: &burninv1alpha1.RunnerSpec{
-		Capabilities: []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}}}))
+		RunAsUser: int64p(0), Capabilities: []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}}}))
 	expectDeny(t, "profile duration", "maxDurationSeconds", inline("p-dur", burninv1alpha1.BurnInTestSpec{DurationSeconds: 4000, Runner: okRunner()}))
 	expectDeny(t, "a variant raises the duration past the cap", "maxDurationSeconds", inline("p-var",
 		burninv1alpha1.BurnInTestSpec{DurationSeconds: 600, Runner: okRunner()},
@@ -377,6 +382,7 @@ func TestAdmissionLimitDefaultsAdmitTheProjectsOwnRunners(t *testing.T) {
 	expectAdmit(t, "default registry, kmsg, SYSLOG, a day", customTest(ns, "ok", func(bt *burninv1alpha1.BurnInTest) {
 		bt.Spec.Runner.Image = "ghcr.io/baldwinspc/glimmer-burnin-host-health:v1"
 		bt.Spec.Runner.HostPaths = []burninv1alpha1.HostPathMount{{Path: "/dev/kmsg", MountPath: "/dev/kmsg"}}
+		bt.Spec.Runner.RunAsUser = int64p(0) // host-health's kmsg recipe runs as root
 		bt.Spec.Runner.Capabilities = []burninv1alpha1.Capability{burninv1alpha1.CapabilitySYSLOG}
 		bt.Spec.DurationSeconds = 86400
 	}))
