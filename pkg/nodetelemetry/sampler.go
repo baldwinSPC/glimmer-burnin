@@ -109,13 +109,13 @@ func (s *Sampler) Run(ctx context.Context) {
 	}
 }
 
-// Open starts a window: every sample from now until Close is written to w as
-// one node-telemetry.jsonl record and folded into the window's aggregates.
+// Open starts a window for one attempt of a test: every sample from now until
+// Close is written to w as one node-telemetry.jsonl record and folded into the window's aggregates.
 // The header line is written now. A nil w keeps only the aggregates.
-func (s *Sampler) Open(test string, w io.Writer) *Window {
+func (s *Sampler) Open(test string, attempt int32, w io.Writer) *Window {
 	win := &Window{test: test, w: w, start: s.o.Now(), keys: map[string]*keyAgg{}, unread: map[string]*unreadTally{}}
 	win.writeLine(header{
-		Schema: SchemaName, Version: SchemaVersion, Test: test,
+		Schema: SchemaName, Version: SchemaVersion, Test: test, Attempt: attempt,
 		IntervalS: s.o.Interval.Seconds(), Start: win.start.UTC().Format(time.RFC3339Nano),
 		Fields: headerFields(),
 	})
@@ -138,6 +138,7 @@ type header struct {
 	Schema    string        `json:"schema"`
 	Version   int           `json:"version"`
 	Test      string        `json:"test,omitempty"`
+	Attempt   int32         `json:"attempt,omitempty"`
 	IntervalS float64       `json:"sampleIntervalS"`
 	Start     string        `json:"start"`
 	Fields    []headerField `json:"fields"`

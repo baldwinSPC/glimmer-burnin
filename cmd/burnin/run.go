@@ -17,6 +17,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
@@ -101,6 +102,12 @@ FLAGS
   --max-interruptions N
                     a soak's interruption budget: segments lost to a reboot, a
                     crash or a stop, paid for before --retry-on-error (default 0)
+  --node-telemetry-interval D
+                    how often the node sampler reads CPU, EDAC, NVMe, NIC,
+                    thermal-zone and GPU hwmon fields during every test
+                    (default 1s; 0 disables it). Each attempt's slice is
+                    raw/<test>/node-telemetry.jsonl and its node* aggregates
+                    join the test's metrics (docs/node-telemetry.md)
 
 SOAKS THAT OUTLIVE THE SESSION
 
@@ -228,6 +235,7 @@ type runFlags struct {
 	logPath          string
 	maxInterruptions int
 	signKey          string
+	nodeTelemetry    time.Duration
 }
 
 type multiFlag []string
@@ -272,6 +280,7 @@ func runRunWith(args []string, res *resumeRun) error {
 	fs.StringVar(&f.logPath, "log", "", "where a detached run writes its output")
 	fs.IntVar(&f.maxInterruptions, "max-interruptions", 0, "a soak's interruption budget")
 	fs.StringVar(&f.signKey, "sign-key", "", "private key that signs the results and deliveries")
+	fs.DurationVar(&f.nodeTelemetry, "node-telemetry-interval", nodetelemetry.DefaultInterval, "node sampler period; 0 disables it")
 
 	f.policy.register(fs)
 
@@ -504,7 +513,10 @@ func runRunWith(args []string, res *resumeRun) error {
 			opts.Resume = journal.resumeState(res.cause, res.from)
 		}
 	}
+	nt, stopSampler := startNodeTelemetry(ctx, f.nodeTelemetry, f.resultsDir)
+	opts.NodeTelemetry = nt
 	report, runErr := localrun.RunWithOptions(ctx, resolved, rt, hooks, opts)
+	stopSampler()
 	if journal != nil {
 		end, finished := "completed", runErr == nil && ctx.Err() == nil
 		switch {

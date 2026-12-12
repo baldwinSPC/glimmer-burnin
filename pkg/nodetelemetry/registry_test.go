@@ -111,7 +111,7 @@ func TestWindowFoldsAndNeverZeroFills(t *testing.T) {
 	}}
 	s := New(Options{Interval: time.Second, Collectors: []Collector{fc}, Now: func() time.Time { clock = clock.Add(time.Second); return clock }})
 	var buf bytes.Buffer
-	w := s.Open("thermal-soak", &buf)
+	w := s.Open("thermal-soak", 1, &buf)
 	for i := 0; i < 3; i++ {
 		s.Sample(context.Background())
 	}
@@ -157,7 +157,7 @@ func TestWindowFoldsAndNeverZeroFills(t *testing.T) {
 
 func TestPanickingCollectorIsUnreadableNotFatal(t *testing.T) {
 	s := New(Options{Collectors: []Collector{panicky{}}})
-	w := s.Open("x", nil)
+	w := s.Open("x", 1, nil)
 	s.Sample(context.Background())
 	agg := s.Close(w)
 	if agg.Metrics["nodeEdacCorrectedErrors"] != NotAvailable || !strings.Contains(agg.Reasons["nodeEdacCorrectedErrors"], "panicked") {
