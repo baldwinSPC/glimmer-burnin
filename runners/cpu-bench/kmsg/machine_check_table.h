@@ -27,6 +27,9 @@ struct MachineCheckRow {
   const char *requires_; // substring the line must contain first; "" for none
 };
 
+// Group 1 is the logical CPU of an x86 bank record, for socket attribution.
+inline const char *kMachineCheckCpuPattern = R"sig(CPU (\d+): Machine Check)sig";
+
 inline const std::vector<MachineCheckRow> &machineCheckRows() {
   static const std::vector<MachineCheckRow> rows = {
       {"mce_exception", kFatal, R"sig(Machine Check Exception: [0-9a-f]+ Bank \d+: [0-9a-f]{16})sig", "Hardware Error"},

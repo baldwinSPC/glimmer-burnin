@@ -213,15 +213,20 @@ class FreqWindow {
 // usually a motherboard sensor, not the CPU.
 
 // hottestThermalZoneC is the highest temp (millidegrees) across thermal zones
-// of the given type. False when there is none.
-inline bool hottestThermalZoneC(const std::string &root, const std::string &type, double *out) {
+// of the given type. False when there is none. *unreadable, when given, is set
+// true when a zone of that type exists and its temp cannot be read.
+inline bool hottestThermalZoneC(const std::string &root, const std::string &type, double *out,
+                                bool *unreadable = nullptr) {
   const std::string tz = root + "/sys/class/thermal";
   bool any = false;
   double best = 0;
   for (const std::string &z : listDir(tz)) {
     if (z.rfind("thermal_zone", 0) != 0 || readSmall(tz + "/" + z + "/type") != type) continue;
     unsigned long long milli = 0;
-    if (!parseUnsigned(readSmall(tz + "/" + z + "/temp"), &milli)) continue;
+    if (!parseUnsigned(readSmall(tz + "/" + z + "/temp"), &milli)) {
+      if (unreadable != nullptr) *unreadable = true;
+      continue;
+    }
     const double c = static_cast<double>(milli) / 1000.0;
     if (!any || c > best) best = c;
     any = true;
@@ -233,8 +238,8 @@ inline bool hottestThermalZoneC(const std::string &root, const std::string &type
 // gracePowerW sums the "Grace Power Socket" meters. The attributes live on the
 // ACPI device (hwmonN/device/) with the acpi_power_meter driver; hwmonN/ itself
 // is read as well. Any matching meter unreadable drops the whole reading, as a
-// partial sum would under-report.
-inline bool gracePowerW(const std::string &root, double *out) {
+// partial sum would under-report; *unreadable, when given, is then set true.
+inline bool gracePowerW(const std::string &root, double *out, bool *unreadable = nullptr) {
   const std::string hw = root + "/sys/class/hwmon";
   bool any = false;
   double w = 0;
@@ -243,7 +248,10 @@ inline bool gracePowerW(const std::string &root, double *out) {
     for (const std::string &base : {hw + "/" + h + "/device", hw + "/" + h}) {
       if (readSmall(base + "/power1_oem_info").rfind("Grace Power Socket", 0) != 0) continue;
       unsigned long long uw = 0;
-      if (!parseUnsigned(readSmall(base + "/power1_input"), &uw)) return false;
+      if (!parseUnsigned(readSmall(base + "/power1_input"), &uw)) {
+        if (unreadable != nullptr) *unreadable = true;
+        return false;
+      }
       w += static_cast<double>(uw) / 1e6;
       any = true;
       break;
@@ -252,6 +260,66 @@ inline bool gracePowerW(const std::string &root, double *out) {
   if (any) *out = w;
   return any;
 }
+
+// ── One sample, three states ─────────────────────────────────────────────────
+// cpuTempC is the hottest CPU sensor in one sample: k10temp or coretemp, else
+// on arm64 the acpitz zones. kAbsent only when NONE of those exists (an x86
+// host has no Grace sensors to look for, so it never falls through to acpitz);
+// one that exists and cannot be read is kUnreadable, never a fall-through to
+// a different source.
+inline Reading cpuTempC(const std::string &root, bool aarch64, double *out, const char **source) {
+  bool bad = false;
+  const bool hw = hottestCpuTempC(root, out, &bad);
+  if (bad) return Reading::kUnreadable;
+  if (hw) {
+    *source = "hwmon";
+    return Reading::kOk;
+  }
+  if (!aarch64) return Reading::kAbsent;
+  const bool tz = hottestThermalZoneC(root, "acpitz", out, &bad);
+  if (bad) return Reading::kUnreadable;
+  if (!tz) return Reading::kAbsent;
+  *source = "acpitz";
+  return Reading::kOk;
+}
+
+// gracePower is gracePowerW as a Reading: kAbsent where no Grace Power Socket
+// meter exists (every x86 host), kUnreadable where one exists and cannot be read.
+inline Reading gracePower(const std::string &root, double *out) {
+  bool bad = false;
+  if (gracePowerW(root, out, &bad)) return Reading::kOk;
+  return bad ? Reading::kUnreadable : Reading::kAbsent;
+}
+
+// SampledSeries folds once-a-second Readings of one quantity into a peak and a
+// mean. The window is kOk only when EVERY sample was; kAbsent only when every
+// sample was absent; anything else (one unreadable sample, a sensor that came
+// and went, no sample at all) is kUnreadable, so the caller omits it.
+class SampledSeries {
+ public:
+  void add(Reading r, double v) {
+    ++samples_;
+    if (r == Reading::kOk) {
+      ++ok_;
+      sum_ += v;
+      if (ok_ == 1 || v > peak_) peak_ = v;
+    } else if (r == Reading::kAbsent) {
+      ++absent_;
+    }
+  }
+  Reading state() const {
+    if (samples_ == 0) return Reading::kUnreadable;
+    if (ok_ == samples_) return Reading::kOk;
+    if (absent_ == samples_) return Reading::kAbsent;
+    return Reading::kUnreadable;
+  }
+  double peak() const { return peak_; }
+  double mean() const { return ok_ > 0 ? sum_ / static_cast<double>(ok_) : 0; }
+
+ private:
+  size_t samples_ = 0, ok_ = 0, absent_ = 0;
+  double sum_ = 0, peak_ = 0;
+};
 
 }  // namespace cpubench
 

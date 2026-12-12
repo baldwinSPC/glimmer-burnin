@@ -547,6 +547,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"cpuMceCorrected":               {UnitNone, ThresholdUseAcceptance},
 		"cpuMceUncorrected":             {UnitNone, ThresholdUseAcceptance},
 		"cpuMceSource":                  {UnitNone, ThresholdUseEvidence},
+		"cpuMceCorrectedPerHour":        {UnitNone, ThresholdUseAcceptance},
+		"cpuMceUnattributed":            {UnitNone, ThresholdUseEvidence},
 		"hostStreamCopyGBs":             {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"hostStreamScaleGBs":            {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"hostStreamAddGBs":              {UnitGigabytesPerSecond, ThresholdUseAcceptance},

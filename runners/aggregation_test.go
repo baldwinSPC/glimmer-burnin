@@ -70,6 +70,7 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"cpu-bench", "cpu_bench.cc", "cpuPackageThrottleEventsDelta", `std::printf("cpuPackageThrottleEventsDelta=%llu\n", pkgEv);`},
 		{"cpu-bench", "cpu_bench.cc", "cpuMceCorrected", `std::printf("cpuMceCorrected=%ld\n", mce.corrected);`},
 		{"cpu-bench", "cpu_bench.cc", "cpuMceUncorrected", `std::printf("cpuMceUncorrected=%ld\n", mce.uncorrected);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuMceUnattributed", `std::printf("cpuMceUnattributed=%ld\n", mce.unattributed);`},
 		// host-health's windowed event counters.
 		{"host-health", "kernlog.go", "xid_count", `kmwEmitTally(out.set, &k.win.t)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},

@@ -13,7 +13,7 @@ import (
 // (ECMAScript) reads the same way. The generated header is compiled in a
 // container build nobody runs on a laptop, so the subset is enforced here.
 func TestPatternsAreInTheSharedSubset(t *testing.T) {
-	pats := []string{XidLine, XidAny, AMDGPUDevice, PCIAddress}
+	pats := []string{XidLine, XidAny, AMDGPUDevice, PCIAddress, MachineCheckCPU}
 	for _, r := range AMDGPUs {
 		pats = append(pats, r.Pattern)
 	}
@@ -192,6 +192,35 @@ func TestMachineCheckLinesClassify(t *testing.T) {
 	} {
 		if got, ok := classifyMachineCheck(line); ok {
 			t.Errorf("%q classified %q; it reports no hardware error", line, got.Class)
+		}
+	}
+}
+
+// MachineCheckCPU names the CPU of every x86 bank record, and of nothing the
+// other rows match: those are counted without a socket.
+func TestMachineCheckCPU(t *testing.T) {
+	re := regexp.MustCompile(MachineCheckCPU)
+	for line, want := range map[string]string{
+		"mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: 9c00000000800400":           "3",
+		"mce: [Hardware Error]: CPU 127: Machine Check: 0 Bank 4: bd80000000100134":         "127",
+		"mce: [Hardware Error]: CPU 0: Machine Check Exception: 5 Bank 4: 9000000000000000": "0",
+	} {
+		m := re.FindStringSubmatch(line)
+		if m == nil || m[1] != want {
+			t.Errorf("%q: cpu %v, want %s", line, m, want)
+		}
+		if r, ok := classifyMachineCheck(line); !ok || !strings.HasPrefix(r.Class, "mce_") {
+			t.Errorf("%q: not a bank record row", line)
+		}
+	}
+	for _, line := range []string{
+		"mce: [Hardware Error]: Machine check events logged",
+		"{1}[Hardware Error]: event severity: corrected",
+		"EDAC MC0: 1 CE memory read error on CPU_SrcID#0_Ha#0_Chan#0_DIMM#0 (channel:0 slot:0 page:0x1 offset:0x0 grain:32 syndrome:0x0)",
+		"mce: CPU0: Thermal monitoring enabled (TM2)",
+	} {
+		if re.MatchString(line) {
+			t.Errorf("%q: attributed to a CPU; it names none", line)
 		}
 	}
 }

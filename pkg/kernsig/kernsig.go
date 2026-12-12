@@ -270,6 +270,19 @@ type MachineCheck struct {
 	Source   string
 }
 
+// MachineCheckCPU pulls the logical CPU out of an x86 bank record (the
+// mce_exception, mce_uncorrected and mce_corrected rows), for attributing it to
+// a socket through that CPU's topology/physical_package_id:
+//
+//	mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: 9c00000000800400
+//
+// Source: arch/x86/kernel/cpu/mce/core.c __print_mce(), HW_ERR "CPU %d: Machine
+// Check%s: ...", where %d is m->extcpu, the kernel's own CPU number and so the
+// one sysfs names. The other rows (events logged, GHES, EDAC, memory_failure)
+// name no CPU, or name a socket or controller in a driver-specific form that is
+// not reliably physical_package_id; they are counted, unattributed.
+const MachineCheckCPU = `CPU (\d+): Machine Check`
+
 // MachineChecks is ORDERED, first match wins, like AMDGPUs: the uncorrected
 // rows precede the wider corrected row for the same line shape.
 //
