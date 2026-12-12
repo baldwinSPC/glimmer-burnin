@@ -58,15 +58,17 @@ same sampling limit but not the quantisation.
 Thresholdless on every swing figure, exactly as on NVIDIA: **Fail (1)** only for
 a bitwise miscompare or a non-finite value under load. Nobody has observed a
 real transient on this project's hardware, so there is no calibrated floor to
-gate on. **Error (3)** for a HIP failure, a duration that cannot hold two cycles,
-an image with no code for the part, or zero iterations. **Skip (2)** only when
-no accelerator is visible, with the `POWER_SWING_SKIP:` marker.
+gate on. It is also a Fail when the node is known to carry more accelerators
+(`BURNIN_EXPECTED_ACCELERATORS`) than the runtime shows (`ExpectedHardwareAbsent`).
+**Error (3)** for a HIP failure, a duration that cannot hold two cycles, an image
+with no code for the part, or zero iterations. **Skip (2)** only when no
+accelerator is visible and none is expected, with the `POWER_SWING_SKIP:` marker.
 
 ## Status
 
 **Not verified on hardware.** Never built with a real device under it, no
 published image, no registered default; amd64-only (#319). Covers gfx1151,
-gfx1100 and gfx942 — the load is plain fp32 with no matrix-instruction
+gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list) — the load is plain fp32 with no matrix-instruction
 dependency. What a hardware pass must establish:
 
 - that the duty cycle really idles the part in its OFF phase (power and DPM
@@ -75,6 +77,4 @@ dependency. What a hardware pass must establish:
   discrete board's VRMs are different questions;
 - that a multi-GPU Instinct node correlates each HIP device to its own sysfs
   card (the unverified piece thermal-soak-rocm's README describes) — a wrong
-  match here would attribute one card's ramp to another;
-- MI355 (gfx950) is not in the offload list; it gets an Error naming the
-  rebuild, not a measurement.
+  match here would attribute one card's ramp to another.

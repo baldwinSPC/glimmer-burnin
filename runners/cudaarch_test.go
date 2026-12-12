@@ -239,7 +239,7 @@ func TestArchScriptWithoutCuobjdumpIsNotAPass(t *testing.T) {
 // seconds, rather than after an image build.
 func TestSoakDockerfileGencodeListsCoverTheCatalog(t *testing.T) {
 	re := regexp.MustCompile(`-gencode arch=compute_(\d+),code=(sm|compute)_(\d+)`)
-	for _, d := range []string{"clockprobe", "thermal-soak", "gpu-burn", "power-swing"} {
+	for _, d := range []string{"clockprobe", "thermal-soak", "gpu-burn", "power-swing", "vram-pattern"} {
 		body, err := os.ReadFile(filepath.Join(d, "Dockerfile"))
 		if err != nil {
 			t.Fatal(err)

@@ -529,6 +529,9 @@ struct Measurement {
 	// classification the shared header now makes available, not a behaviour
 	// change anyone asked to keep.
 	bool skip = false;
+	// The node is known to carry accelerators the runtime cannot show; a
+	// measured fault, so the caller reports exit 1 and not an Error.
+	bool fail = false;
 	// fault: a device faulted AFTER it had been measured — a wrong answer, a
 	// non-finite one, or a device that stopped responding mid-soak. A hardware
 	// Fail (exit 1), never an Error, because an Error is retryable and a
@@ -1478,7 +1481,12 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	const devices::Budget budget =
 	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-	const devices::Plan plan = devices::planIteration(visible, budget);
+	const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Fail) {
+		m.fail = true;
+		m.error = plan.message;
+		return m;
+	}
 	if (plan.outcome == devices::Plan::Skip) {
 		m.skip = true;
 		m.error = plan.message;
