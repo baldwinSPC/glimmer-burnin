@@ -19,6 +19,11 @@ The publish workflows refuse to run from any ref except `main` and release tags
 identity below says so: it is pinned to the workflow file **and** to those two
 refs.
 
+A release tag publishes the operator image through `release.yml`, which calls
+`publish-operator.yml`. The certificate identity is the called workflow's file
+at the tag, so the same expressions verify an image whether it was dispatched by
+hand or published by a release. Runner images are only ever dispatched by hand.
+
 ```sh
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-operator\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
@@ -119,6 +124,99 @@ cosign download attestation ghcr.io/baldwinspc/glimmer-burnin:v0.10.4
 
 Attestations answer "how was this built". The signature answers "did this come
 from where it claims to". You want both, and they are not substitutes.
+
+## Unverified images
+
+Some runner images are published **before anyone has run them on real
+hardware**. They are tagged `<version>-unverified`, never plain `<version>` and
+never `latest`, and they carry the OCI annotation (on the index a tag points
+at, and on each platform's manifest) and the label:
+
+```
+ai.glimmer.burnin.hardware-verification=unverified-on-hardware
+```
+
+A hardware-verified publish carries the same key with the value
+`hardware-verified`. Images published before this key existed carry neither.
+
+An unverified image is signed and attested **exactly** like any other. The
+cosign command above verifies it unchanged, and that is deliberate: "nobody has
+watched this pass on silicon" is a statement about what the image has been
+tested against, not about where it came from. Verify the signature either way.
+
+Read the annotation back with:
+
+```sh
+docker buildx imagetools inspect --raw ghcr.io/baldwinspc/glimmer-burnin-<runner>:<version>-unverified \
+  | jq -r '.annotations["ai.glimmer.burnin.hardware-verification"]'
+```
+
+### Defaults are pinned only to verified digests
+
+The operator and `burnin run` never select an unverified image on their own.
+The default for each kind, in `pkg/runnerimages/images.go`, is pinned only to a
+hardware-verified tag, and `TestNoDefaultIsAnUnverifiedTag` fails the build if
+one ever points at an `-unverified` tag. Publishing an unverified image changes
+no default.
+
+### Opting in
+
+To run one, name it yourself in `spec.runner.image`, preferably by digest:
+
+```yaml
+spec:
+  kind: memory-retention
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:<version>-unverified@sha256:<digest>
+```
+
+You then own the claim that it works on your hardware. Its own verdict still
+applies: a runner that cannot measure your part reports **Error** (hardware
+unjudged), not Pass. An unverified image still fails closed.
+
+### What is verified and what is not
+
+The source of truth for the defaults is `pkg/runnerimages/images.go`, which
+also records what each pin was verified against. This table summarises it.
+The unverified tags are created by a `publish-runner.yml` dispatch with
+`mode=unverified` and `runners=all`, run from `main` after this mode merged.
+That dispatch publishes every runner except `xpu-diag`, which stays unpublished
+(see `runners/xpu-diag/README.md`), and its run records the version it used.
+
+| Runner | Hardware-verified tag | Default? | Unverified tag |
+|---|---|---|---|
+| `compute-smoke` | `v0.7.0` | yes | `<version>-unverified` |
+| `clockprobe` | `v0.7.1` | yes | `<version>-unverified` |
+| `dcgm-diag` | `v0.7.3` | yes | `<version>-unverified` |
+| `host-health` | `v0.7.2` | yes | `<version>-unverified` |
+| `memory-bw` | `v0.8.0` | yes | `<version>-unverified` |
+| `memory-stress` | `v0.6.2` | yes | `<version>-unverified` |
+| `thermal-soak` | `v0.7.2` | yes | `<version>-unverified` |
+| `gpu-burn` | `v0.7.2` | yes | `<version>-unverified` |
+| `ib-write-bw` | `v0.6.5` | yes | `<version>-unverified` |
+| `nccl` | `v0.9.1` | yes | `<version>-unverified` |
+| `gpudirect-rdma` | `v0.6.4` | yes | `<version>-unverified` |
+| `tcp-baseline` | `v0.1.2` | yes | `<version>-unverified` |
+| `disk-io` | `v0.1.2` | yes | `<version>-unverified` |
+| `gemm-sweep` | `v0.7.0` | yes | `<version>-unverified` |
+| `clockprobe-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
+| `compute-smoke-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
+| `memory-bw-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
+| `gpu-burn-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
+| `thermal-soak-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
+| `nccl-rocm` | none | no | `<version>-unverified` |
+| `cpu-bench` | none published | no | `<version>-unverified` |
+| `memory-retention` | none | no | `<version>-unverified` |
+| `power-swing` | none | no | `<version>-unverified` |
+| `fingerprint-probe` | none | no | `<version>-unverified` |
+| `fabric-soak` | none | no | `<version>-unverified` |
+| `xpu-diag` | none | no | not published |
+
+Several verified pins are older than their runner's current source
+(`go run ./hack/checkpins` lists them). The unverified tag of such a runner is
+newer than its pin and has not been run on hardware; the pin has. Moving a pin
+to a newer tag is a separate hardware-verification claim, made one runner at a
+time.
 
 ## If verification fails
 

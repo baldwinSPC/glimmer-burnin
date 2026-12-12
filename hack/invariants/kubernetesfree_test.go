@@ -51,6 +51,9 @@ var kubernetesFree = []string{
 	"pkg/runner",
 	"pkg/report",
 	"pkg/hostinfo",
+	// The node agent: stdlib plus pkg/hostinfo, and TestNoThirdPartyImports
+	// in its own package holds the stricter rule.
+	"pkg/nodeagent",
 	// Freed by the #274 hoist: the acceptance vocabulary moved to pkg/contract,
 	// so the shared verdict brain no longer imports the CRD to get its own
 	// words. This is the entry that had to move for the ledger to stay exact.

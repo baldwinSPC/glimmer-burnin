@@ -361,8 +361,15 @@ func debugNeverExit(result int) {
 	logf("fabric-soak: FABRIC_SOAK_DEBUG_NEVER_EXIT is set — the server already finished its loop "+
 		"(would have exited %d) but is now blocking forever instead of returning. Debug/test only; "+
 		"never set this on a real fleet.", result)
-	select {}
+	blockForever()
 }
+
+// blockForever is debugNeverExit's block. A variable only so its test can run
+// debugNeverExit to completion on the test goroutine: a real block there would
+// leave a goroutine behind that had written to os.Stdout with no ordering
+// against the next test's captureStdout swapping it, which the race detector
+// reports against that unrelated test (#983).
+var blockForever = func() { select {} }
 
 // serverDeadline is when the server stops restarting ib_write_bw, computed
 // from its own start time rather than the client's — the server never learns

@@ -21,7 +21,7 @@
 #
 # KINDS THAT STILL NEED AN EXPLICIT spec.runner.image (generated — do not edit
 # by hand; the guard above compares this line against runnerimages.WithoutDefault):
-#   cpu-bench, cpu-soak, custom, disk-soak, fabric-bw, fabric-soak, fingerprint-probe, hpl-mxp, memory-retention, node-cycle, power-swing, redfish-oob, vram-pattern, xpu-diag
+#   cpu-bench, cpu-soak, custom, disk-soak, fabric-bw, fabric-soak, fingerprint-probe, hpl-mxp, memory-retention, node-cycle, power-swing, redfish-oob, rvs-diag, vram-pattern, xpu-diag
 #
 # ─── THRESHOLDS FAIL CLOSED ───────────────────────────────────────────────────
 #
@@ -453,6 +453,16 @@ spec:
     # emitted fails closed — correctly. The gate was unsatisfiable on every node
     # in any fleet with kernel.dmesg_restrict=1, which is the default on Ubuntu
     # and most distributions. See issue #134.
+    #
+    # WHY privileged AND NOT `capabilities: [SYSLOG]` (#302). The narrower
+    # field exists and SYSLOG is the one value it admits, but in-cluster it
+    # clears only the capability gate: a hostPath CharDevice mount adds no
+    # device-cgroup rule for /dev/kmsg (1:11), so the open still fails EPERM
+    # without privileged — measured on GB10. Under `burnin run` on a bare
+    # host the CharDevice mount becomes `docker run --device`, which DOES
+    # grant the device cgroup, so there the least-privilege form works: drop
+    # `privileged` and add `capabilities: [SYSLOG]`, keeping runAsUser: 0 and
+    # the mount. See runners/host-health/README.md.
     privileged: true
     # Without this the mount above is necessary and not sufficient, and the
     # xidEvents gate below can never be satisfied. If your policy forbids a root

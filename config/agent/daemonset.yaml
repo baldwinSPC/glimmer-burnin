@@ -1,0 +1,89 @@
+# The node agent (`burnin agent`, pkg/nodeagent) as a DaemonSet. Optional:
+# nothing in the operator needs it, and applying config/crd, config/rbac and
+# config/manager does not apply this. See docs/node-agent.md.
+#
+# It runs from the operator's own image, which carries /burnin alongside
+# /manager. The tag moves with config/manager/manager.yaml (hack/chart asserts
+# the two agree). Images published before the agent existed do not contain
+# /burnin; use one built from the commit that added it, or later.
+#
+# What it is granted, and why each is the minimum:
+#   - privileged + runAsUser 0 + the /dev/kmsg CharDevice mount: the three-part
+#     grant reading the kernel log needs on these nodes. Any one alone reads
+#     EPERM or finds no device (runners/host-health/README.md has the
+#     measurements).
+#   - no service account token: the agent never talks to the apiserver. It
+#     holds no Kubernetes credentials and reads no secrets.
+#   - no hostPID, no hostNetwork: it reads the kernel log, sysfs and procfs
+#     files that are not namespaced, and serves on a unix socket in a hostPath,
+#     so it needs neither.
+#   - /run/glimmer-burnin: the socket, where runners on the host can reach it.
+#   - /var/lib/glimmer-burnin: the persisted last sample, which is what lets
+#     the next boot report what a node that locked up last saw.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: burnin-node-agent
+  namespace: glimmer-burnin-system
+  labels:
+    app.kubernetes.io/name: glimmer-burnin
+    app.kubernetes.io/component: node-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: glimmer-burnin
+      app.kubernetes.io/component: node-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: glimmer-burnin
+        app.kubernetes.io/component: node-agent
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Accelerator nodes are commonly tainted, and a node under burn-in is
+      # cordoned; the agent has to stay on both, because those are the nodes
+      # whose evidence matters. (A DaemonSet tolerates unschedulable already.)
+      tolerations:
+        - operator: Exists
+      # Restrict to accelerator nodes with a nodeSelector here if wanted.
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: agent
+          image: ghcr.io/baldwinspc/glimmer-burnin:v0.10.4
+          command: ["/burnin", "agent"]
+          args:
+            - --socket=/run/glimmer-burnin/agent.sock
+            - --state-dir=/var/lib/glimmer-burnin/agent
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            runAsGroup: 0
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: kmsg
+              mountPath: /dev/kmsg
+              readOnly: true
+            - name: run
+              mountPath: /run/glimmer-burnin
+            - name: state
+              mountPath: /var/lib/glimmer-burnin
+      volumes:
+        - name: kmsg
+          hostPath:
+            path: /dev/kmsg
+            type: CharDevice
+        - name: run
+          hostPath:
+            path: /run/glimmer-burnin
+            type: DirectoryOrCreate
+        - name: state
+          hostPath:
+            path: /var/lib/glimmer-burnin
+            type: DirectoryOrCreate

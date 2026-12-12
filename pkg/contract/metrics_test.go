@@ -372,6 +372,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"throttleReasonsMask":            {UnitNone, ThresholdUseEvidence},
 		"unsupportedReads":               {UnitNone, ThresholdUseEvidence},
 		"diagTestsFailed":                {UnitNone, ThresholdUseAcceptance},
+		"deviceMemoryErrors":             {UnitNone, ThresholdUseAcceptance},
 		"iterationsCompleted":            {UnitNone, ThresholdUseAcceptance},
 		"samplesTaken":                   {UnitNone, ThresholdUseEvidence},
 		"loadLaunches":                   {UnitNone, ThresholdUseEvidence},

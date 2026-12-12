@@ -86,6 +86,7 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindClockProbe:   {NonRoot: true, Why: gpuRuntime},
 	contract.KindGemmSweep:    {NonRoot: true, Why: gpuRuntime},
 	contract.KindVRAMPattern:  {NonRoot: true, Why: gpuRuntime},
+	contract.KindRVSDiag:      {NonRoot: true, Why: gpuRuntime},
 	contract.KindHPLMxP:       {NonRoot: true, Why: gpuRuntime},
 }
 
