@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -68,7 +69,7 @@ const faultWatchResultName = "fault-watch"
 
 // labelFaultWatch marks a watcher pod with its run's name. Deliberately NOT
 // labelRun: see the file comment.
-const labelFaultWatch = "burnin.glimmer.ai/fault-watch"
+func labelFaultWatch() string { return identity.Key("fault-watch") }
 
 // faultWatchInterval is the cadence the operator asks the watcher to re-read its
 // counters at. It is passed explicitly so the wait below is sized from the same
@@ -109,9 +110,9 @@ func (r *BurnInRunReconciler) watcherPod(ctx context.Context, run *burninv1alpha
 	}
 	pod.Name = faultWatchPodName(run, node)
 	pod.Labels = map[string]string{
-		labelFaultWatch: run.Name,
-		labelNode:       node,
-		labelTest:       fw.Name,
+		labelFaultWatch(): run.Name,
+		labelNode():       node,
+		labelTest():       fw.Name,
 	}
 	// No deadline of its own: its window is the run's, and the run ends it.
 	pod.Spec.ActiveDeadlineSeconds = nil
@@ -134,14 +135,14 @@ func (r *BurnInRunReconciler) watcherPod(ctx context.Context, run *burninv1alpha
 // watcherPods returns this run's watcher pods by node.
 func (r *BurnInRunReconciler) watcherPods(ctx context.Context, run *burninv1alpha1.BurnInRun) (map[string]*corev1.Pod, error) {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelFaultWatch: run.Name}); err != nil {
+	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelFaultWatch(): run.Name}); err != nil {
 		return nil, err
 	}
 	out := map[string]*corev1.Pod{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if ownedBy(pod, run) {
-			out[pod.Labels[labelNode]] = pod
+			out[pod.Labels[labelNode()]] = pod
 		}
 	}
 	return out, nil

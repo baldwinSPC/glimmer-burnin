@@ -59,12 +59,12 @@ func (h *harness) watchers(runName string) map[string]*corev1.Pod {
 	h.t.Helper()
 	var list corev1.PodList
 	if err := h.c.List(context.Background(), &list, client.InNamespace("burnin"),
-		client.MatchingLabels{labelFaultWatch: runName}); err != nil {
+		client.MatchingLabels{labelFaultWatch(): runName}); err != nil {
 		h.t.Fatalf("list watchers: %v", err)
 	}
 	out := map[string]*corev1.Pod{}
 	for i := range list.Items {
-		out[list.Items[i].Labels[labelNode]] = &list.Items[i]
+		out[list.Items[i].Labels[labelNode()]] = &list.Items[i]
 	}
 	return out
 }
@@ -73,7 +73,7 @@ func (h *harness) watchers(runName string) map[string]*corev1.Pod {
 func (h *harness) podOf(runName, test string) *corev1.Pod {
 	h.t.Helper()
 	for _, p := range h.allPods(runName) {
-		if p.Labels[labelTest] == test {
+		if p.Labels[labelTest()] == test {
 			return p
 		}
 	}
@@ -102,7 +102,7 @@ func TestFaultWatch_AFaultDuringALaterTestFailsTheRunAndIsAttributed(t *testing.
 	if w == nil {
 		t.Fatal("no watcher was started with the node's first test")
 	}
-	if _, has := w.Labels[labelRun]; has {
+	if _, has := w.Labels[labelRun()]; has {
 		t.Error("a watcher must not carry labelRun: it is not load, and the interlock counts labelRun pods")
 	}
 	if w.Spec.ActiveDeadlineSeconds != nil {
