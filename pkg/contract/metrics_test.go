@@ -730,6 +730,10 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"linkRetrainMaxS":    {UnitSeconds, ThresholdUseAcceptance},
 		"linkRetrainMeanS":   {UnitSeconds, ThresholdUseAcceptance},
 		"linkErrorsDelta":    {UnitNone, ThresholdUseAcceptance},
+		// thermal cycling soak (#943), written by the operator.
+		"thermalCyclesCompleted": {UnitNone, ThresholdUseAcceptance},
+		"thermalSwingMinC":       {UnitCelsius, ThresholdUseAcceptance},
+		"thermalEccGrowth":       {UnitNone, ThresholdUseAcceptance},
 		// Accelerator modes: host-health judges them against
 		// BURNIN_ACCELERATOR_MODES, fingerprint-probe records the sysfs half.
 		// Labels and evidence counts, never gates.

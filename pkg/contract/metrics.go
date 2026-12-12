@@ -4747,6 +4747,26 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// A thermal cycling soak's own metrics (#943), written by the operator,
+	// which drives the cycles.
+	"thermalCyclesCompleted": {
+		Name: "thermalCyclesCompleted", Unit: UnitNone,
+		Description:  "thermal cycles (a load window, a cool-down and, with powerCycleTest, a power cycle) after which the post-cycle health check passed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"thermalSwingMinC": {
+		Name: "thermalSwingMinC", Unit: UnitCelsius,
+		Description:  "the smallest temperature swing of any thermal cycle: the load window's peak minus the post-cool-down health check's reading. A floor on it says every cycle actually cycled. Absent when no cycle had both readings",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"thermalEccGrowth": {
+		Name: "thermalEccGrowth", Unit: UnitNone,
+		Description:  "how far the health test's lifetime ECC counters (eccUncorrectedLifetime plus remappedRows) grew over its pre-cycling baseline, at the last post-cycle check. Past spec.soak.thermalCycle.maxEccGrowth (default 0) is a Fail",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"linkFlapsCompleted": {
 		Name: "linkFlapsCompleted", Unit: UnitNone,
 		Description:  "link flaps (down, hold, up) the node-cycle runner performed on the named interface",

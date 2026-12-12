@@ -140,6 +140,10 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 			seg := int64(s.SegmentSeconds)
 			d = (d + seg - 1) / seg * seg
 		}
+		// A thermal cycling soak holds the node through every cool-down too.
+		if n := ThermalCycles(t.Spec); n > 0 {
+			d += int64(n) * int64(t.Spec.Soak.ThermalCycle.IdleSeconds)
+		}
 		te.ExecutionSeconds = d
 
 		switch t.Spec.Scope {

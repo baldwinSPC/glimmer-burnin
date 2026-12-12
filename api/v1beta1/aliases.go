@@ -109,6 +109,10 @@ type (
 	PCIObservation            = v1alpha1.PCIObservation
 	CycleMethod               = v1alpha1.CycleMethod
 	BurnInFacilityCeilingSpec = v1alpha1.BurnInFacilityCeilingSpec
+	ThermalCycleSpec          = v1alpha1.ThermalCycleSpec
+	ThermalCycleStage         = v1alpha1.ThermalCycleStage
+	ThermalCycleRecord        = v1alpha1.ThermalCycleRecord
+	ThermalCycleProgress      = v1alpha1.ThermalCycleProgress
 )
 
 const (
@@ -275,6 +279,12 @@ const (
 	BMCCredentialLabel                               = v1alpha1.BMCCredentialLabel
 	MaxCycles                                        = v1alpha1.MaxCycles
 	CycleMethodLinkFlap                              = v1alpha1.CycleMethodLinkFlap
+	ThermalStageBaseline                             = v1alpha1.ThermalStageBaseline
+	ThermalStageLoad                                 = v1alpha1.ThermalStageLoad
+	ThermalStageIdle                                 = v1alpha1.ThermalStageIdle
+	ThermalStageAction                               = v1alpha1.ThermalStageAction
+	ThermalStageAwaitingReady                        = v1alpha1.ThermalStageAwaitingReady
+	ThermalStageHealth                               = v1alpha1.ThermalStageHealth
 	KindNodeCycle                                    = v1alpha1.KindNodeCycle
 	PairRing                                         = v1alpha1.PairRing
 	PairBipartite                                    = v1alpha1.PairBipartite
