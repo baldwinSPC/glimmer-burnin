@@ -45,9 +45,10 @@ please do not add one.
 | `admissionPolicies.enabled` | `false` | ValidatingAdmissionPolicies for the [tenancy model](../../../docs/tenancy.md): node pools per namespace, privileged runners by allow-list, digest-pinned images, plus registry / hostPath / capability allowlists and a duration cap from `admissionPolicies.limits`. Off because a namespace with no `burnin.glimmer.ai/node-pool` label cannot start a run once it is on. Needs Kubernetes 1.30+ |
 | `metrics.prometheusRule.enabled` | `false` | alerts over the operator's own series; same CRD requirement. `runningRunMaxSeconds` (default a week) bounds the stuck-run alert, so set it above your longest soak |
 | `metrics.grafanaDashboard.enabled` | `false` | the operator dashboard as a ConfigMap for Grafana's sidecar. See [`docs/observability.md`](../../../docs/observability.md) |
+| `envelopeSigning.secretName` | `""` | a Secret holding a PKCS#8 PEM key under `envelopeSigning.key` (default `key.pem`); when set, every webhook delivery is signed into a `Burnin-Attestation` header and every ConfigMap-sink entry into `binaryData["<deliveryId>.dsse.json"]`. An unreadable key stops the manager from starting rather than delivering unsigned |
 | `scale.maxConcurrentReconciles` | `1` | BurnInRun workers; admission and the cordon stamp keep runs that share a node apart, so raising it only stops unrelated runs queueing |
 | `scale.cacheOwnedOnly` | `true` | caches only the Pods and Services the operator created, and reads ConfigMaps directly, instead of holding every one in the cluster |
-| `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run |
+| `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run.|
 | `gc.reapRendezvous` | `true` | deletes a Pair or Group attempt's Service once recorded, and its pods when it passed with its logs read; failing attempts keep their pods until the run's TTL |
 | `gc.scheduleRunTTL` | `168h` | TTL for schedule-created runs whose template sets none; `0s` keeps them until the schedule's history limits remove them |
 
@@ -65,9 +66,9 @@ git checkout v0.10.4
 kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/
 ```
 
-Or without a checkout, from the chart in the registry. **This works only once
-the chart is published there**, which nothing in this repository does yet
-(#571); until it is, use the checkout form above:
+Or without a checkout, from the chart in the registry. **This works only from
+the first release that publishes the chart** (see below); until then, use the
+checkout form above:
 
 ```sh
 helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.10.4 \
@@ -82,6 +83,20 @@ serve two API versions (`v1alpha1` and `v1beta1`) and are too large to be a
 comfortable fit for client-side apply's annotation. What each version promises,
 which one is stored, and how a version is retired is in
 [`docs/api-versioning.md`](../../../docs/api-versioning.md).
+
+## Where the chart is published
+
+`.github/workflows/publish-chart.yml` pushes the chart to
+`oci://ghcr.io/baldwinspc/charts/glimmer-burnin` at a chart version equal to the
+release tag without its `v` (tag `v0.10.5` is chart `0.10.5`), once the operator
+image for that tag exists. The chart is signed by digest with cosign (keyless)
+and carries SLSA provenance, verified as in
+[`docs/verifying-images.md`](../../../docs/verifying-images.md) with the
+`publish-chart.yml` workflow path. The release notes record the digest, so a
+consumer can pin `--version` and the digest.
+
+**No release has published the chart yet**, so the `oci://` commands in this
+README work from the next release onward; until then install from a clone.
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing

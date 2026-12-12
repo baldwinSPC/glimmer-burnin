@@ -56,7 +56,8 @@ decision**, so a failing, interrupted or erroring run still yields its evidence.
 | `elapsed_s` | `elapsedS` | wall clock of the test body, allocation and pattern fill included |
 | `sat_run_s` | `satRunS` | stressapptest's own run time, which excludes that setup |
 | `duration_requested_s` | `durationRequestedS` | what `BURNIN_DURATION_SECONDS` asked for |
-| `memory_covered_pct` | `memoryCoveredPct` | the region tested, as a percentage of the node's **total** RAM |
+| `memory_covered_pct` | `memoryCoveredPct` | the region tested, as a percentage of the node's **total** RAM. Evidence |
+| `memory_available_covered_pct` | `memoryAvailableCoveredPct` | the region tested, as a percentage of `MemAvailable`. The figure the runner's own coverage floor uses, and the one to gate on |
 | `edac_ce_delta` | `edacCeDelta` | corrected errors the host memory controllers counted during the run (EDAC `ce_count`, summed). `n/a` when the node has no EDAC controllers or the counters could not be compared. |
 | `edac_ue_delta` | `edacUeDelta` | uncorrected errors counted during the run (EDAC `ue_count`, summed); same `n/a` rule |
 | `edac_controllers` | `edacControllers` | how many `mc*` controllers were sampled |
@@ -68,6 +69,32 @@ decision**, so a failing, interrupted or erroring run still yields its evidence.
 parser is last-occurrence-wins, so a soak that is evicted or cancelled at hour
 three still reports how far it actually got via `spec.checkpointIntervalSeconds`
 rather than reporting nothing at all.
+
+### Coverage floor
+
+A pass is worth what was tested. A pod limited to a few GiB on a terabyte host
+used to exercise a sliver of the DIMMs and come back clean, so the runner now
+refuses (exit 3, the node was not judged) when the region is under
+`BURNIN_MEMORY_MIN_COVERAGE_PCT` of `MemAvailable` (default 50; the default
+sizing tests 70). The refusal applies to an explicit `BURNIN_MEMORY_MB` too.
+`0` disables the refusal and keeps the metric. The same figure is registered, so
+a profile can also gate it (`memoryAvailableCoveredPct` `GreaterThanOrEqual`).
+
+### NUMA
+
+With two or more NUMA nodes holding memory (`/sys/devices/system/node`), the
+region is split across them in proportion to each node's free memory and one
+stressapptest runs per node, concurrently, bound to that node's memory and CPUs
+(`set_mempolicy` and `sched_setaffinity` on the thread that starts it; the child
+inherits both). Results are merged: counters and throughput add, and any node
+that fails, errors or does not complete decides the verdict. Reported:
+`memory_numa_nodes`, `memory_nodes_covered`, `memory_node<N>_covered_pct` and
+`memory_node_min_covered_pct` (minimum over every node, 0 for one that did not
+complete; canonical `memoryNodesCovered` and `memoryNodeMinCoveredPct`). If
+binding is refused the run still happens, unbound, and these are **omitted**, so
+a gate on them fails closed. A kernel with no NUMA topology reports `n/a`.
+Binding needs no capability, but a cpuset that excludes a node's memory or CPUs
+will refuse it. Not exercised on real multi-node hardware.
 
 Two metrics that are deliberately **not** emitted:
 

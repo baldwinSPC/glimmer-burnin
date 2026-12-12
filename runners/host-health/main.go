@@ -314,6 +314,8 @@ func run(cfg config, w io.Writer) (code int) {
 	gpu0 := probeGPU(cfg)
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
+	nh0 := probeNICHealth(cfg.sysfsRoot)
+	dl0 := probeDevlink(devlinkExchange)
 	amd0 := probeAMD(cfg.sysfsRoot)
 	ras0 := probeAMDRAS(cfg.sysfsRoot)
 
@@ -330,6 +332,8 @@ func run(cfg config, w io.Writer) (code int) {
 	gpu1 := probeGPU(cfg)
 	aer1 := probeAER(cfg.sysfsRoot)
 	nic1 := probeNIC(cfg.sysfsRoot)
+	nh1 := probeNICHealth(cfg.sysfsRoot)
+	dl1 := probeDevlink(devlinkExchange)
 	amd1 := probeAMD(cfg.sysfsRoot)
 	ras1 := probeAMDRAS(cfg.sysfsRoot)
 
@@ -345,6 +349,8 @@ func run(cfg config, w io.Writer) (code int) {
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
+	emitNICHealth(out, nh0, nh1)
+	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
 	emitModes(out, modes)
 

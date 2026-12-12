@@ -128,6 +128,17 @@ func TestTheChartAndTheManifestsAgreeOnTheImage(t *testing.T) {
 	}
 }
 
+// The chart version is the release tag without its "v", and appVersion is the
+// tag. publish-chart.yml refuses to publish otherwise; this fails a PR earlier.
+func TestChartVersionIsAppVersionWithoutTheV(t *testing.T) {
+	chart := read(t, "deploy/charts/glimmer-burnin/Chart.yaml")
+	version := strings.Trim(field(t, chart, "version:"), `"`)
+	app := strings.Trim(field(t, chart, "appVersion:"), `"`)
+	if "v"+version != app {
+		t.Errorf("chart version %q and appVersion %q must differ only by the leading v", version, app)
+	}
+}
+
 // image.digest exists, defaults to empty (so the default render is unchanged),
 // and the image helper appends it as @digest only when set. helm is not
 // required to run this: the template is read as text.

@@ -306,6 +306,12 @@
           "phase": {
             "type": "string"
           },
+          "runnerImages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "scope": {
             "type": "string"
           },
