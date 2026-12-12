@@ -446,6 +446,7 @@ struct PeerOutcome {
 	int exitCode = kExitPass;
 	std::string reason;
 	std::vector<peermatrix::Cell> cells;
+	std::vector<std::string> topology;  // one evidence line per device
 	bool floorsDisabled = false;
 	double elapsedS = 0;
 };
@@ -519,6 +520,10 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 		devs[d].pciAddress = addr;
 		devs[d].pciIdKnown = peermatrix::parsePciId(
 		    readSmallFile(std::string("/sys/bus/pci/devices/") + addr + "/device"), &devs[d].pciDevice);
+		// The hive and XGMI device ID name each cell's link independently of
+		// this boot's ordinals, and gate the floor; see peer_matrix.h.
+		devs[d].xgmi = peermatrix::readXgmiIdentity("/sys/bus/pci/devices", addr);
+		out->topology.push_back(peermatrix::topologyLine(di, devs[d]));
 
 		if ((e = hipMalloc(&src[d], bytes)) != hipSuccess) { setError(tag + "hipMalloc src", e); return; }
 		if ((e = hipMalloc(&dst[d], bytes)) != hipSuccess) { setError(tag + "hipMalloc dst", e); return; }
@@ -559,6 +564,8 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 			peermatrix::Cell c;
 			c.src = si;
 			c.dst = dI;
+			c.srcXgmi = devs[s].xgmi;
+			c.dstXgmi = devs[d].xgmi;
 			std::uint32_t linkType = 0, hops = 0;
 			if (hipExtGetLinkTypeAndHopCount(si, dI, &linkType, &hops) == hipSuccess) {
 				c.linkType = static_cast<int>(linkType);
@@ -577,7 +584,7 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 				c.floorGBs = 0;
 				c.noFloorWhy = "floors disabled by MEMORY_BW_PEER_FLOOR=off";
 			}
-			const std::string pair = peermatrix::pairName(si, dI);
+			const std::string pair = peermatrix::cellName(c);
 
 			// Two directions, each into a cleared destination, each verified.
 			struct Dir {
@@ -781,6 +788,7 @@ static int runMain() {
 	PeerOutcome peer;
 	if (planCount >= 2) {
 		runPeerMatrix(planCount, bufferMiB, peerPasses, peerFloorsOff, &peer);
+		for (const std::string &line : peer.topology) std::printf("%s\n", line.c_str());
 		for (const peermatrix::Cell &c : peer.cells) {
 			std::printf("%s\n", peermatrix::cellLine(c).c_str());
 		}
@@ -831,7 +839,7 @@ static int runMain() {
 			std::string untimed;
 			for (const peermatrix::Cell &c : peer.cells) {
 				if (c.reachable && (!c.read.measured() || !c.write.measured())) {
-					untimed += (untimed.empty() ? "" : ", ") + peermatrix::pairName(c.src, c.dst);
+					untimed += (untimed.empty() ? "" : ", ") + peermatrix::cellName(c);
 				}
 			}
 			if (!untimed.empty()) {

@@ -124,10 +124,19 @@ would be measured as the link. Every cell also prints one evidence line. The
 line has no `=`, so it never becomes a metric:
 
 ```
-peer cell 0->1: link xgmi, 1 hops, read 48.10-49.00 GB/s, write 47.90-48.80 GB/s, latency 9.8 us, floor 32.00 GB/s (predicted)
+peer device 0 (0000:05:00.0): xgmi hive 1234605616436508552, xgmi device 2
+peer cell 0->1 [hive 1234605616436508552, xgmi 2->3]: link xgmi, 1 hops, read 48.10-49.00 GB/s, write 47.90-48.80 GB/s, latency 9.8 us, floor 32.00 GB/s (predicted)
 ```
 
-Link type and hop count come from `hipExtGetLinkTypeAndHopCount`.
+Link type and hop count come from `hipExtGetLinkTypeAndHopCount`. The
+bracketed link identity comes from amdgpu's sysfs:
+`/sys/bus/pci/devices/<address>/xgmi_hive_info/xgmi_hive_id` and
+`.../xgmi_device_id`. HIP ordinals are an enumeration order that can change
+between boots. The hive and XGMI device IDs name the same physical link every
+time, so every cell line, floor violation and unreachable-pair reason carries
+them when both ends expose them. One `peer device` line per device records
+what was read. A node without XGMI, or a kernel that exposes neither file,
+prints `xgmi topology not exposed` and the cell names carry only the ordinals.
 
 ### Per-link floors, and why they are predicted
 
@@ -137,6 +146,10 @@ A floor is applied only where every fact behind it is established:
   `/sys/bus/pci/devices/<address>/device`. An unreadable ID means no floor.
 - The runtime reports the pair as **XGMI with one hop**. A PCIe path is never
   held to an XGMI floor.
+- The XGMI topology agrees. When sysfs states a hive for both devices, they
+  are in the **same hive**. When it states a hive for only one of them, the
+  pair is inconsistent and gets no floor. When neither exposes one, the
+  runtime's link type and hop count decide alone.
 - The node is **not partitioned**. Two logical devices on one PCI function
   (CPX/DPX) share that part's links, and a whole-device floor would fail healthy
   hardware.

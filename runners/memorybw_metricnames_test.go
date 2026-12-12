@@ -114,8 +114,10 @@ func TestASingleGPUNodeDeclaresThePeerMatrixUnmeasurable(t *testing.T) {
 // hardware: no multi-GPU Instinct node has run it yet.
 func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
 	out := strings.Join([]string{
-		"peer cell 0->1: link xgmi, 1 hops, read 48.10-49.00 GB/s, write 47.90-48.80 GB/s, latency 9.8 us, floor 32.00 GB/s (predicted)",
-		"peer cell 1->0: link xgmi, 1 hops, read 48.30-49.10 GB/s, write 48.00-48.70 GB/s, latency 10.1 us, floor 32.00 GB/s (predicted)",
+		"peer device 0 (0000:05:00.0): xgmi hive 1234605616436508552, xgmi device 2",
+		"peer device 1 (0000:15:00.0): xgmi hive 1234605616436508552, xgmi device 3",
+		"peer cell 0->1 [hive 1234605616436508552, xgmi 2->3]: link xgmi, 1 hops, read 48.10-49.00 GB/s, write 47.90-48.80 GB/s, latency 9.8 us, floor 32.00 GB/s (predicted)",
+		"peer cell 1->0 [hive 1234605616436508552, xgmi 3->2]: link xgmi, 1 hops, read 48.30-49.10 GB/s, write 48.00-48.70 GB/s, latency 10.1 us, floor 32.00 GB/s (predicted)",
 		"peer_read_bandwidth_gbs=48.10",
 		"peerReadBandwidthMaxGBs=49.10",
 		"peer_write_bandwidth_gbs=47.90",
@@ -157,8 +159,9 @@ func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
 		}
 	}
 	for name := range res.Metrics {
-		if strings.Contains(name, "cell") || strings.Contains(name, "->") {
-			t.Errorf("a per-cell evidence line became metric %q", name)
+		if strings.Contains(name, "cell") || strings.Contains(name, "->") ||
+			strings.Contains(strings.ToLower(name), "hive") || strings.Contains(strings.ToLower(name), "xgmi") {
+			t.Errorf("a per-cell or topology evidence line became metric %q", name)
 		}
 	}
 }
