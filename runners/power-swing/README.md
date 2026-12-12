@@ -104,6 +104,9 @@ Checked in this order:
 1. `miscompares > 0` — silent data corruption.
 2. `nonfiniteCount > 0` — a NaN or Inf in a result whose operands are all
    finite.
+3. `eccUncorrected > 0` — an uncorrected ECC error during the window, gpu-burn's
+   rule (`ecc_gate.h`, #950). Judged only when the counter was read; an unread
+   counter is omitted, so a profile's `eccUncorrected` gate fails closed.
 
 **That is the whole list.** Unlike `thermal-soak`, there is no throttle check
 and no clock-floor check here — see the next section.

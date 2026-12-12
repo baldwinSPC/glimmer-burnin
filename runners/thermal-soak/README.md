@@ -164,10 +164,13 @@ Otherwise, checked in this order, so the most serious finding is the one reporte
 1. `miscompares > 0` — silent data corruption. Reported first because a part
    that got the wrong answer has failed regardless of how cool it stayed.
 2. `nonfiniteCount > 0` — a NaN or Inf in a result whose operands are all finite.
-3. `throttleEvents > 0` — the part had to protect itself. **This is the thermal
+3. `eccUncorrected > 0` — an uncorrected ECC error during the window, gpu-burn's
+   rule (`ecc_gate.h`, #950). Judged only when the counter was read; an unread
+   counter is omitted, so a profile's `eccUncorrected` gate fails closed.
+4. `throttleEvents > 0` — the part had to protect itself. **This is the thermal
    verdict proper.**
-4. `sustainedClockPct` below `THERMAL_SOAK_MIN_CLOCK_PCT`.
-5. peak temperature above `THERMAL_SOAK_MAX_TEMP_C`, **only if that variable is
+5. `sustainedClockPct` below `THERMAL_SOAK_MIN_CLOCK_PCT`.
+6. peak temperature above `THERMAL_SOAK_MAX_TEMP_C`, **only if that variable is
    set** — see [What is deliberately not asserted](#what-is-deliberately-not-asserted).
 
 ---
@@ -354,7 +357,7 @@ counter here follows. A site that declines root soak pods simply leaves the
 gate off this kind and keeps it on `host-health`.
 
 **The Xid count never changes this runner's own exit code; a fatal kernel-log
-event does.** Like `eccErrors`, `xidEvents` is a metric for a *profile* to gate
+event does.** Like `eccErrors` (the corrected-plus-uncorrected total), `xidEvents` is a metric for a *profile* to gate
 via `spec.thresholds`, because a verdict baked into the binary would depend on
 whether an optional host grant was remembered. The one exception is a line the shared signature table (`kmsg/kernsig_table.h`) classes as **fatal** — hardware damage, such as a GPU fallen off the bus — naming a device this run exercised: that is exit 1 (`THERMAL_SOAK_FAIL`), counted as `xid_fatal_count`, and it outranks an Error, because a GPU that fell off the bus also makes its own measurement fail and reporting that as "could not measure" would hide the cause. A fatal line naming a device not under test is only recorded (`xid_fatal_other_devices`), and a watch that read nothing cannot reach this verdict.
 

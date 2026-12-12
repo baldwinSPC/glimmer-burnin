@@ -238,6 +238,31 @@ spec:
     - metric: diagTestsFailed
       comparison: Equal
       value: "0"
+    # Faults DCGM counted DURING the diag, whatever its subtests concluded
+    # (#950). Both are window deltas of DCGM's own counters; a part that took
+    # an uncorrectable ECC error or replayed its PCIe link under the diag's load
+    # has failed, even when every subtest reported Pass. Measured on GB10:
+    # both read 0 there (runners/dcgm-diag/README.md). A delta DCGM could not
+    # read is omitted and fails closed; a counter reset mid-diag reads n/a and
+    # is reported not evaluated, never satisfied.
+    - metric: eccDbeTotal
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: pcieReplayErrors
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # Rows remapped during the diag (correctable + uncorrectable), OPT-IN: DCGM
+    # reports both remap fields N/A on GB10, the part this file was measured
+    # on, so the runner omits the key and this gate would fail every Spark.
+    # On a part with a row remapper, uncomment it; host-health below gates the
+    # remapper's actionable states (failure, pending) on every part.
+    #
+    #   - metric: remappedRows
+    #     comparison: Equal
+    #     value: "0"
+    #     applicability: RequiredIfMeasurable
     # A DCGM WARNING PASSES THIS NODE UNLESS YOU GATE IT.
     #
     # dcgm-diag deliberately does not promote a warning to a failure: it did not
@@ -477,7 +502,20 @@ spec:
     - metric: xidEvents
       comparison: Equal
       value: "0"
+    # Uncorrected or fatal hardware events in the kernel log during the window:
+    # GHES fatal/recoverable, MCE, critical Xid, panic (#950). From the same
+    # /dev/kmsg scan as xidEvents, so it is reported exactly when that is.
+    - metric: kernelFatalErrors
+      comparison: Equal
+      value: "0"
     - metric: pcieReplayErrors
+      comparison: Equal
+      value: "0"
+    # Fatal PCIe AER errors during the window, any device (#950). The lifetime
+    # total is history and stays evidence. A host with no AER in sysfs reports
+    # aer_status=absent and no count, so this fails closed there: delete it for
+    # such a host rather than accept its links unwatched.
+    - metric: pcieAerFatal
       comparison: Equal
       value: "0"
     - metric: eccUncorrectedLifetime

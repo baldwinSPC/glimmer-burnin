@@ -56,10 +56,11 @@ same sampling limit but not the quantisation.
 ## Verdicts
 
 Thresholdless on every swing figure, exactly as on NVIDIA: **Fail (1)** only for
-a bitwise miscompare or a non-finite value under load, or a kernel-log line the
-signature table (`kmsg/kernsig_table.h`) classes as **fatal** naming a device
-this run exercised (`xid_fatal_count`; the `xidEvents` count itself never changes
-the exit code). Nobody has observed a
+a bitwise miscompare or a non-finite value under load, an uncorrectable or
+deferred RAS error (ue + de) during the window (`ecc_gate.h`, #950), or a
+kernel-log line the signature table (`kmsg/kernsig_table.h`) classes as
+**fatal** naming a device this run exercised (`xid_fatal_count`; the
+`xidEvents` count itself never changes the exit code). Nobody has observed a
 real transient on this project's hardware, so there is no calibrated floor to
 gate on. **Error (3)** for a HIP failure, a duration that cannot hold two cycles,
 an image with no code for the part, or zero iterations. **Skip (2)** only when

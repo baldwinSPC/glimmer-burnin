@@ -31,6 +31,14 @@ spec:
   scope: Node
   durationSeconds: 5400
   thresholds:
+    # Uncorrected ECC during the soak (#950). The runner now fails on it
+    # itself, as gpu-burn does; the gate adds the fail-closed half: a counter
+    # the runner could not read is omitted, and this fails rather than passes.
+    # n/a on a part with no ECC subsystem (GB10), so not evaluated there.
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
     - metric: throttleEvents
       comparison: Equal
       value: "0"

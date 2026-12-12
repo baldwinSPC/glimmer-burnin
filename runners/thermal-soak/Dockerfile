@@ -75,6 +75,7 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 COPY thermal_soak.cu /src/thermal_soak.cu
 COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
+COPY ecc_gate.h /src/ecc_gate.h
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY device_handles.h /src/device_handles.h

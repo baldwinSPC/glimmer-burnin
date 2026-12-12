@@ -65,6 +65,7 @@ COPY rack_barrier.h /src/rack_barrier.h
 COPY power_swing.cu /src/power_swing.cu
 COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
+COPY ecc_gate.h /src/ecc_gate.h
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY device_handles.h /src/device_handles.h
