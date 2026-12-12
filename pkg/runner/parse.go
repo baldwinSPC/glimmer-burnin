@@ -469,6 +469,22 @@ var aliases = map[string]map[string]string{
 	},
 }
 
+// Aliases returns a copy of the kind's alias table: the runner's own key, mapped
+// to the canonical name it is recorded under. A kind with no table answers nil.
+// It exists so the generated runner reference (hack/refdocs) can show the
+// mapping without a second copy of it.
+func Aliases(kind string) map[string]string {
+	t, ok := aliases[kind]
+	if !ok {
+		return nil
+	}
+	out := make(map[string]string, len(t))
+	for k, v := range t {
+		out[k] = v
+	}
+	return out
+}
+
 // Parse turns a runner's stdout and exit code into a Result.
 //
 // kind selects the alias table. An unknown or custom kind still gets the

@@ -1327,3 +1327,19 @@ func TestSkipMustUseAMarkerTheKindCanPrint(t *testing.T) {
 		}
 	}
 }
+
+// Aliases hands out a copy: the generated runner reference reads it, and a
+// caller editing what it got must not change how the parser maps keys.
+func TestAliasesReturnsACopy(t *testing.T) {
+	a := Aliases("nccl")
+	if a["busbw"] != "busBandwidthGBs" {
+		t.Fatalf("Aliases(nccl)[busbw] = %q, want busBandwidthGBs", a["busbw"])
+	}
+	a["busbw"] = "tampered"
+	if Parse("nccl", "busbw=1\n", 0).Metrics["busBandwidthGBs"] != "1" {
+		t.Fatal("editing the returned map changed the parser's alias table")
+	}
+	if Aliases("no-such-kind") != nil {
+		t.Fatal("an unknown kind should have no alias table")
+	}
+}

@@ -224,6 +224,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/design/`](docs/design/README.md) | the design in one read: CRDs, plan pinning, the verdict model, the runner contract, sinks, soaks |
 | [`docs/concepts.md`](docs/concepts.md) | the CRDs, the scopes, and how a run actually proceeds |
 | [`docs/runner-contract.md`](docs/runner-contract.md) | **the extension point** — exit codes, metrics, the `BURNIN_*` environment, host access |
+| [`docs/reference/`](docs/reference/README.md) | generated from the code: every CRD field at both versions, every registered metric, and every runner |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
 | [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
 | [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |

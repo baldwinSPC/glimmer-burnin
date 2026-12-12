@@ -32,6 +32,10 @@ manifests: ## Generate CRDs + RBAC.
 	$(CONTROLLER_GEN) crd rbac:roleName=burnin-manager-role webhook paths=./... \
 		output:crd:artifacts:config=config/crd output:rbac:artifacts:config=config/rbac
 
+.PHONY: docs
+docs: ## Regenerate docs/reference (CRD, metric and runner reference) from the code.
+	go run ./hack/refdocs
+
 .PHONY: fmt
 fmt:
 	gofmt -w .
