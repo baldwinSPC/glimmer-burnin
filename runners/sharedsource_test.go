@@ -49,6 +49,12 @@ var perRunner = map[string]bool{
 // so a reader can tell "these two runners answer a question differently" from
 // "somebody edited one and forgot the other".
 var divergent = map[string]string{
+	"edac.go": "memory-stress samples EDAC around ONE stress window and reports the totals; " +
+		"host-health also keeps per-slot detail, names the slots that moved for the run-scoped " +
+		"fault watch's events, and omits the totals on a node with no EDAC controller rather than " +
+		"declaring them n/a (an empty EDAC directory cannot tell non-ECC RAM from an unloaded " +
+		"driver, and n/a is reserved for what a runner positively established). The trust rules " +
+		"(backwards or reshaped counters omit the totals) and the metric keys are the same.",
 	"rendezvous.go": "nccl speaks the GROUP contract (BURNIN_RANK/NRANKS/ROOT_HOST); " +
 		"ib-write-bw and gpudirect-rdma speak the PAIR contract (BURNIN_ROLE/PEER_HOST). " +
 		"Different rendezvous, so different code — not drift.",

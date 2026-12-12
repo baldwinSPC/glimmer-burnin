@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// SHARED FILE. This header is byte-identical in runners/thermal-soak/ and
-// runners/gpu-burn/, and TestSharedSoakSourcesAreIdentical (in
-// runners/thermal-soak/soak_contract_test.go) fails if the two copies drift. It
+// SHARED FILE. This header is byte-identical in runners/thermal-soak/,
+// runners/gpu-burn/ and runners/power-swing/, and TestSharedSoakSourcesAreIdentical
+// (in runners/thermal-soak/soak_contract_test.go) fails if the copies drift. It
 // is duplicated rather than referenced because the publish workflow builds each
 // runner with its own directory as the Docker build context, and COPY cannot
 // reach outside a build context. Edit one, copy it to the other.
@@ -468,9 +468,8 @@ struct Samples {
   double powerSum = 0.0;
   double powerMax = 0.0;
 
-  long utilN = 0;
-  double utilSum = 0.0;
-  double memUtilSum = 0.0;
+  // On-phase samples only; see soakseries::UtilTally.
+  soakseries::UtilTally util;
 
   long reasonsN = 0;
   unsigned long long reasonMask = 0;
@@ -519,7 +518,7 @@ struct SamplerState {
 };
 
 inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples *s,
-                       SamplerState *ok) {
+                       SamplerState *ok, bool loadOn = true) {
   unsigned int sm = 0;
   if (nvml.deviceGetClockInfo(dev, nvmlrt::kClockSM, &sm) != nvmlrt::kSuccess) return;
 
@@ -573,9 +572,7 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
   if (ok->util && nvml.deviceGetUtilizationRates != nullptr) {
     nvmlrt::Utilization u{0, 0};
     if (nvml.deviceGetUtilizationRates(dev, &u) == nvmlrt::kSuccess) {
-      s->utilN++;
-      s->utilSum += u.gpu;
-      s->memUtilSum += u.memory;
+      s->util.add(u.gpu, u.memory, loadOn);
     } else {
       ok->util = false;
       noteUnsupported("utilization");
@@ -665,7 +662,9 @@ struct Measurement {
 
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccKnown = false; // a real delta was computed on at least one device
-  unsigned long long eccErrors = 0;
+  unsigned long long eccErrors = 0;      // eccCorrected + eccUncorrected
+  unsigned long long eccCorrected = 0;   // window delta of the volatile corrected counter
+  unsigned long long eccUncorrected = 0; // window delta of the volatile uncorrected counter
 
   bool sustainedTflopsKnown = false;
   double sustainedTflops = 0.0;
@@ -682,10 +681,16 @@ struct Measurement {
   bool haveLastXidCode = false;
   long lastXidCode = 0;
   std::string xidUnavailableReason;
-  // The shared table's per-class counters, the first matched lines and the
-  // resume point, pre-rendered by kmsg::EvidenceLines (kmsg/kmsg_watch.h) in the
-  // key=value spelling host-health emits. Printed only for a window that was
-  // watched start to finish, exactly like xid_count.
+  // Signature-table findings (kmsg/kernsig_table.h). A fatal line attributed to
+  // a device under test is a runner-level Fail; one on another device is
+  // recorded only. xidFatalLabel names every fatal line by PCI address.
+  long xidFatalOnTest = 0;
+  long xidFatalElsewhere = 0;
+  std::string xidFatalLabel;
+  // The tally's aggregates, the host table's per-class counters, the first
+  // classified lines and the resume point, pre-rendered by kmsg::EvidenceLines
+  // in the key=value spelling host-health emits. Printed only for a window that
+  // was watched start to finish, exactly like xid_count.
   std::string kmsgEvidence;
 
   // Duty-cycle evidence (power-swing only). ALL of it stays at its zero value
@@ -769,8 +774,12 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   // and only when the part itself said it has no ECC subsystem. See EccSupport.
   if (m.eccSupport == nvmlrt::kEccAbsent) {
     std::printf("ecc_errors=n/a\n");
+    std::printf("ecc_corrected=n/a\n");
+    std::printf("ecc_uncorrected=n/a\n");
   } else if (m.eccKnown) {
     std::printf("ecc_errors=%llu\n", m.eccErrors);
+    std::printf("ecc_corrected=%llu\n", m.eccCorrected);
+    std::printf("ecc_uncorrected=%llu\n", m.eccUncorrected);
   }
   // xid_source is printed unconditionally, exactly as host-health does: it is
   // the label a reader checks FIRST when xid_count is absent, to tell "nothing
@@ -814,6 +823,14 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   } else if (!m.xidUnavailableReason.empty()) {
     std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
   }
+  // Fatal lines by the signature table. Printed with the same discipline as
+  // xid_count: a number only from a clean watch (zero included), or when a
+  // fatal line was positively seen even through a drop, where it is a floor.
+  if (xidClean || m.xidFatalOnTest > 0 || m.xidFatalElsewhere > 0) {
+    std::printf("xid_fatal_count=%ld\n", m.xidFatalOnTest);
+    std::printf("xid_fatal_other_devices=%ld\n", m.xidFatalElsewhere);
+    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", m.xidFatalLabel.c_str());
+  }
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
   if (m.dutyCycleKnown) {
@@ -834,11 +851,11 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
 
 // ── per-device state ────────────────────────────────────────────────────────
 
-// readEccTotal sums the volatile corrected and uncorrected ECC counters.
+// readEccCounts reads the volatile corrected and uncorrected ECC counters.
 // Returns false if either half could not be read: a total assembled from one
 // half would understate the damage while looking like a complete answer.
-inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
-                         unsigned long long *out) {
+inline bool readEccCounts(const nvmlrt::Library &nvml, nvmlrt::Device dev,
+                          unsigned long long *outCorrected, unsigned long long *outUncorrected) {
   if (nvml.deviceGetTotalEccErrors == nullptr) return false;
   unsigned long long corrected = 0, uncorrected = 0;
   if (nvml.deviceGetTotalEccErrors(dev, nvmlrt::kMemoryErrorTypeCorrected, nvmlrt::kVolatileEcc,
@@ -849,7 +866,8 @@ inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
                                    &uncorrected) != nvmlrt::kSuccess) {
     return false;
   }
-  *out = corrected + uncorrected;
+  *outCorrected = corrected;
+  *outUncorrected = uncorrected;
   return true;
 }
 
@@ -861,8 +879,9 @@ inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
 struct DeviceCtx {
   int index = 0;
   bool active = false;   // still iterating; false once finished, skipped, or errored
-  int exitCode = kExitPass; // this device's own outcome: 0 ran cleanly, 2 skip, 3 error
+  int exitCode = kExitPass; // this device's own outcome: 0 ran cleanly, 1 fault, 2 skip, 3 error
   std::string detail;    // why, for combineExitCodes' caller to explain
+  bool lost = false;     // stopped responding after completing an iteration (device_lost=)
 
   cudaDeviceProp props{};
   std::string busId;
@@ -878,7 +897,8 @@ struct DeviceCtx {
 
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccStartKnown = false;
-  unsigned long long eccStart = 0;
+  unsigned long long eccStartCorrected = 0;
+  unsigned long long eccStartUncorrected = 0;
 
   int n = 0;
   size_t elems = 0;
@@ -922,17 +942,28 @@ struct DeviceCtx {
 };
 
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
-// (any pointer may still be null).
+// (any pointer may still be null) and repeated calls. Each handle is cleared as
+// it is released: setupDevice's failure path releases, and the run's teardown
+// releases every context again, so without clearing a setup failure freed the
+// same buffers twice.
 inline void releaseDevice(DeviceCtx *d) {
   cudaSetDevice(d->index);
   cudaFree(d->dA);
+  d->dA = nullptr;
   cudaFree(d->dB);
+  d->dB = nullptr;
   cudaFree(d->dC);
+  d->dC = nullptr;
   cudaFree(d->dRef);
+  d->dRef = nullptr;
   cudaFree(d->dCounters);
+  d->dCounters = nullptr;
   if (d->evStart != nullptr) cudaEventDestroy(d->evStart);
+  d->evStart = nullptr;
   if (d->evStop != nullptr) cudaEventDestroy(d->evStop);
+  d->evStop = nullptr;
   if (d->stream != nullptr) cudaStreamDestroy(d->stream);
+  d->stream = nullptr;
 }
 
 // setupDevice resolves the device's identity, its NVML handle, its ECC start
@@ -1033,7 +1064,7 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       if (d->index == 0) {
         std::printf("ecc_mode=%s\n", current == nvmlrt::kFeatureEnabled ? "enabled" : "disabled");
       }
-      d->eccStartKnown = readEccTotal(nvml, d->nvdev, &d->eccStart);
+      d->eccStartKnown = readEccCounts(nvml, d->nvdev, &d->eccStartCorrected, &d->eccStartUncorrected);
       if (!d->eccStartKnown) noteUnsupported("eccCounters");
     } else if (ercc == nvmlrt::kErrorNotSupported) {
       // The part says it has no ECC subsystem. This — and only this — is the
@@ -1178,9 +1209,13 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
   r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostCounters[kCounterMiscompares]);
   r.values["nonfinite_count"] = static_cast<double>(d.hostCounters[kCounterNonfinite]);
   if (d.eccSupport == nvmlrt::kEccPresent && d.eccStartKnown) {
-    unsigned long long now = 0;
-    if (readEccTotal(nvml, d.nvdev, &now)) {
-      r.values["ecc_errors"] = static_cast<double>(now > d.eccStart ? now - d.eccStart : 0);
+    unsigned long long nowC = 0, nowU = 0;
+    if (readEccCounts(nvml, d.nvdev, &nowC, &nowU)) {
+      const unsigned long long dc = nowC > d.eccStartCorrected ? nowC - d.eccStartCorrected : 0;
+      const unsigned long long du = nowU > d.eccStartUncorrected ? nowU - d.eccStartUncorrected : 0;
+      r.values["ecc_errors"] = static_cast<double>(dc + du);
+      r.values["ecc_corrected"] = static_cast<double>(dc);
+      r.values["ecc_uncorrected"] = static_cast<double>(du);
     }
   }
 
@@ -1239,6 +1274,8 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   if (get("ecc_errors", &v)) {
     m->eccKnown = true;
     m->eccErrors = static_cast<unsigned long long>(v);
+    if (get("ecc_corrected", &v)) m->eccCorrected = static_cast<unsigned long long>(v);
+    if (get("ecc_uncorrected", &v)) m->eccUncorrected = static_cast<unsigned long long>(v);
   }
   // Duty-cycle evidence (power-swing only). These keys are simply absent from
   // the fold for thermal-soak and gpu-burn — buildDeviceReport never adds them
@@ -1251,6 +1288,19 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   m->swingRampPowerKnown = get("swing_peak_ramp_power_w", &v);
   if (m->swingRampPowerKnown) m->swingPeakRampPowerW = v;
   if (get("swing_new_throttle_events", &v)) m->swingNewThrottleEvents = static_cast<long>(v);
+}
+
+// pciAddressesOf lists the PCI addresses of the devices this run exercised, for
+// attributing a fatal kernel-log line. It returns an EMPTY list when any device's
+// address is unknown, which Tally reads as "cannot say, count everything": the
+// fail-closed direction.
+inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &devs) {
+  std::vector<std::string> out;
+  for (const DeviceCtx *d : devs) {
+    if (!d->busIdOk) return {};
+    out.push_back(d->busId);
+  }
+  return out;
 }
 
 // emitDeviceMeasurementImpl folds `reportable` and prints the same
@@ -1298,6 +1348,12 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
   m.xidCount = xidTally.xidCount;
   m.haveLastXidCode = xidTally.haveLastXidCode;
   m.lastXidCode = xidTally.lastXidCode;
+  {
+    const std::vector<std::string> under = pciAddressesOf(reportable);
+    m.xidFatalOnTest = xidTally.FatalOn(under);
+    m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
+    m.xidFatalLabel = xidTally.FatalLabel();
+  }
   m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
@@ -1311,9 +1367,9 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
       m.powerCapEvents = first->s.powerCapEvents;
       m.reasonMask = first->s.reasonMask;
     }
-    if (first->s.utilN > 0) {
+    if (first->s.util.known()) {
       m.utilKnown = true;
-      m.meanUtilPct = first->s.mean(first->s.utilSum, first->s.utilN);
+      m.meanUtilPct = first->s.util.meanGpu();
     }
   }
 
@@ -1357,6 +1413,45 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   const double sampleIntervalS = static_cast<double>(sampleIntervalMs) / 1000.0;
   double lastProgress = nowSeconds();
 
+  // latchFault ends the soak at the FIRST hardware fault: a wrong answer, a
+  // non-finite one, or a device that stops responding after it has already
+  // completed an iteration. The device's outcome becomes Fail (exit 1), which
+  // combineExitCodes ranks above every other code, and every other device's
+  // window closes at its next poll.
+  //
+  // Two reasons not to burn on. The verdict is already decided — every main
+  // fails a part that miscompared, whenever it happened. And a fault that is
+  // only reported when the window ends is lost if anything ends the pod first
+  // (a hang, a deadline kill, an eviction): the operator then records an
+  // Error, which is retryable, and the retry can pass. The line printed here
+  // is the sticky record of the fault, flushed before anything else can go
+  // wrong.
+  //
+  // A device that never completed an iteration is NOT latched: a kernel that
+  // fails on its first launch is a runner or driver problem until proven
+  // otherwise, and stays exit 3.
+  //
+  // A LOST device is also counted in device_lost=, printed here at once (the
+  // sticky copy; parsing is last-occurrence-wins) and again in the final
+  // report, so a gate on deviceLost sees it even if the pod never gets there.
+  auto latchFault = [&](DeviceCtx *d, const std::string &what, bool lost) {
+    d->exitCode = kExitFail;
+    d->detail = what;
+    d->active = false;
+    d->lost = lost;
+    std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+    if (lost) {
+      int n = 0;
+      for (DeviceCtx *o : active) n += o->lost ? 1 : 0;
+      std::printf("device_lost=%d\n", n);
+    }
+    std::fflush(stdout);
+    const double now = nowSeconds();
+    for (DeviceCtx *o : active) {
+      if (o->deadline > now) o->deadline = now;
+    }
+  };
+
   auto launchOne = [&](DeviceCtx *d) {
     cudaSetDevice(d->index);
     d->measuringThisLaunch = nowSeconds() >= d->warmupUntil;
@@ -1371,6 +1466,14 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
     // query would let a kernel that never ran look like a completed iteration.
     const cudaError_t launchErr = cudaGetLastError();
     if (launchErr != cudaSuccess) {
+      if (d->iterations > 0) {
+        // The same launch succeeded before. A sticky error surfacing here is
+        // the device going away under load, not a bad launch configuration.
+        latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+                          " iteration(s): " + cudaGetErrorString(launchErr),
+                   /*lost=*/true);
+        return;
+      }
       d->exitCode = kExitError;
       d->detail = std::string("soak launch failed: ") + cudaGetErrorString(launchErr);
       d->active = false;
@@ -1432,8 +1535,18 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
               d->totalGemmSeconds += ms / 1000.0;
             }
           }
-          if (cudaMemcpy(d->hostCounters, d->dCounters, sizeof(d->hostCounters),
-                         cudaMemcpyDeviceToHost) != cudaSuccess) {
+          const cudaError_t readErr = cudaMemcpy(d->hostCounters, d->dCounters, sizeof(d->hostCounters),
+                                                 cudaMemcpyDeviceToHost);
+          if (readErr != cudaSuccess) {
+            // iterations already counts THIS one, so > 1 means an earlier
+            // iteration's counters were read from this same buffer.
+            if (d->iterations > 1) {
+              latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations - 1) +
+                                " iteration(s): could not read the device counter block: " +
+                                cudaGetErrorString(readErr),
+                         /*lost=*/true);
+              continue;
+            }
             d->exitCode = kExitError;
             d->detail = "could not read the device counter block";
             d->active = false;
@@ -1443,6 +1556,14 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
             d->sdcDetections++;
             d->prevMiscompares = d->hostCounters[kCounterMiscompares];
           }
+          if (d->hostCounters[kCounterMiscompares] > 0 || d->hostCounters[kCounterNonfinite] > 0) {
+            latchFault(d, std::to_string(d->hostCounters[kCounterMiscompares]) + " wrong and " +
+                              std::to_string(d->hostCounters[kCounterNonfinite]) +
+                              " non-finite element(s) in iteration " + std::to_string(d->iterations) +
+                              " — the part returned a different answer to identical arithmetic",
+                       /*lost=*/false);
+            continue;
+          }
           if (nowSeconds() >= d->deadline) {
             d->active = false; // this device's window is done
           } else if (duty == nullptr || d->dutyOn) {
@@ -1451,9 +1572,18 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           // else: duty cycling and this device is in its OFF phase — stay
           // genuinely idle (no kernel in flight) until the next ON flip.
         } else if (q != cudaErrorNotReady) {
-          d->exitCode = kExitError;
-          d->detail = std::string("soak kernel failed: ") + cudaGetErrorString(q);
-          d->active = false;
+          if (d->iterations > 0) {
+            // The kernel completed on this device before and died now: off the
+            // bus, an uncorrectable ECC error, an Xid. That is a fact about the
+            // part, and exit 3 would let the operator retry it into a pass.
+            latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+                              " iteration(s): " + cudaGetErrorString(q),
+                       /*lost=*/true);
+          } else {
+            d->exitCode = kExitError;
+            d->detail = std::string("soak kernel failed: ") + cudaGetErrorString(q);
+            d->active = false;
+          }
         }
       } else if (duty != nullptr) {
         // Idle (off-phase) device. This is the ONLY place that can end its
@@ -1490,7 +1620,9 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
         // real clock dip, or fabricating a false one, exactly during the
         // event this kind exists to catch.
         const long nBefore = d->s.n;
-        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk);
+        // Utilization is judged over ON-phase samples only: an OFF-phase
+        // sample reads idle by design, not because the load failed to land.
+        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk, duty == nullptr || d->dutyOn);
         d->lastSampleAt = now;
         const bool sampleLanded = d->s.n > nBefore;
         if (sampleLanded) {
@@ -1547,7 +1679,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // same reason a single-device run does: a pod killed between two
       // progress prints still has an xidCount current as of the last drain.
       // The watch is process-wide, not per device.
-      xidWatch.Collect([&](const std::string &line) { xidTally.ObserveNvidia(line); });
+      xidWatch.Collect([&](const kmsg::Record &r) { xidTally.ObserveNvidia(r); });
       emitDeviceMeasurementImpl(k, reportable, foldRules, nvml, seq, nowSeconds() - runStart, visible,
                                windowS, mode, /*underMig=*/false, /*final=*/false, xidWatch, xidTally,
                                duty);
@@ -1726,8 +1858,18 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     // periodic snapshots from reading as a probe failure on the devices still
     // waiting their turn.
     std::vector<DeviceCtx *> finishedSoFar;
+    const DeviceCtx *faulted = nullptr;
     for (auto &d : ctxs) {
       if (!d.active) continue;
+      if (faulted != nullptr) {
+        // The soak stops at the first fault (see latchFault), so the devices
+        // still waiting their turn are never started. Error, not Pass: they
+        // were not measured, and combineExitCodes ranks the fault above it.
+        d.active = false;
+        d.exitCode = kExitError;
+        d.detail = "not run: the soak stopped at a fault on device " + std::to_string(faulted->index);
+        continue;
+      }
       std::vector<DeviceCtx *> one = {&d};
       std::vector<DeviceCtx *> reportable = finishedSoFar;
       reportable.push_back(&d);
@@ -1738,17 +1880,24 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       runActiveDevices(one, reportable, nvml, sampleIntervalMs, progressIntervalS, k, foldRules, xidWatch,
                        xidTally, &seq, visible, windowS, conc.mode, runStart, duty);
       finishedSoFar.push_back(&d);
+      if (d.exitCode == kExitFail) faulted = &d;
     }
   }
 
   const double finished = nowSeconds();
-  xidWatch.Collect([&](const std::string &line) { xidTally.ObserveNvidia(line); });
+  xidWatch.Collect([&](const kmsg::Record &r) { xidTally.ObserveNvidia(r); });
   m->xidAvailable = xidWatch.Available();
   m->xidDropped = xidWatch.Dropped();
   m->xidUnavailableReason = xidWatch.Why();
   m->xidCount = xidTally.xidCount;
   m->haveLastXidCode = xidTally.haveLastXidCode;
   m->lastXidCode = xidTally.lastXidCode;
+  std::vector<DeviceCtx *> fatalScope;
+  for (auto &d : ctxs) fatalScope.push_back(&d);
+  const std::vector<std::string> devicesUnderTest = pciAddressesOf(fatalScope);
+  m->xidFatalOnTest = xidTally.FatalOn(devicesUnderTest);
+  m->xidFatalElsewhere = xidTally.FatalElsewhere(devicesUnderTest);
+  m->xidFatalLabel = xidTally.FatalLabel();
   m->kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
   // ── final report ─────────────────────────────────────────────────────────
@@ -1758,6 +1907,14 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
   emitDeviceMeasurementImpl(k, allPtrs, foldRules, nvml, &seq, finished - runStart, visible, windowS, conc.mode,
                            underMig, /*final=*/true, xidWatch, xidTally, duty);
+  // How many devices stopped responding after completing an iteration. Always
+  // printed: 0 is a positive fact, since every device's stream was polled to
+  // the end of its window or to the fault that ended the soak.
+  {
+    int lost = 0;
+    for (auto &d : ctxs) lost += d.lost ? 1 : 0;
+    std::printf("device_lost=%d\n", lost);
+  }
 
   // Re-fold once more into *m for the caller's own assertions, from exactly
   // the same reports the final emission just printed.
@@ -1785,9 +1942,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     m->reasonMask = ctxs.front().s.reasonMask;
     m->powerCapEvents = ctxs.front().s.powerCapEvents;
   }
-  if (!ctxs.empty() && ctxs.front().s.utilN > 0) {
+  if (!ctxs.empty() && ctxs.front().s.util.known()) {
     m->utilKnown = true;
-    m->meanUtilPct = ctxs.front().s.mean(ctxs.front().s.utilSum, ctxs.front().s.utilN);
+    m->meanUtilPct = ctxs.front().s.util.meanGpu();
   }
   if (!ctxs.empty() && ctxs.front().s.tempN > 0) {
     m->tempKnown = m->tempKnown || ctxs.front().s.tempN > 0;
@@ -1817,9 +1974,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       }
       if (d0.s.memN > 0) std::printf("memClockMHz=%.0f\n", d0.s.memSum / d0.s.memN);
       if (d0.s.powerN > 0) std::printf("mean_power_w=%.2f\n", d0.s.mean(d0.s.powerSum, d0.s.powerN));
-      if (d0.s.utilN > 0) {
-        std::printf("gpu_utilization_pct=%.2f\n", d0.s.mean(d0.s.utilSum, d0.s.utilN));
-        std::printf("mem_utilization_pct=%.2f\n", d0.s.mean(d0.s.memUtilSum, d0.s.utilN));
+      if (d0.s.util.known()) {
+        std::printf("gpu_utilization_pct=%.2f\n", d0.s.util.meanGpu());
+        std::printf("mem_utilization_pct=%.2f\n", d0.s.util.meanMem());
       }
       if (d0.s.reasonsN > 0) {
         std::printf("throttled_samples=%ld\n", d0.s.protectedSamples);
@@ -1881,11 +2038,33 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   for (auto &d : ctxs) releaseDevice(&d);
   nvml.close();
 
+  if (combined == kExitFail) {
+    // A device faulted after it had been measured (see latchFault). Every
+    // metric is already on stdout; the verdict is the runner's own.
+    std::string reasons;
+    for (auto &d : ctxs) {
+      if (d.exitCode == kExitFail && !d.detail.empty()) {
+        if (!reasons.empty()) reasons += "; ";
+        reasons += "device " + std::to_string(d.index) + ": " + d.detail;
+      }
+    }
+    return fail(k, reasons.empty() ? "a device faulted during the soak" : reasons);
+  }
   if (combined == kExitSkip) {
     // Every device that could not be measured was MIG; nothing was skipped
     // silently — the per-device mig_mode lines above already said which.
     return skip(k, "every allocated device is MIG-enabled; clock, temperature and power cannot be "
                    "attributed to one instance's load");
+  }
+  // A fatal kernel-log line on a device this run exercised is a hardware
+  // finding, and it outranks an Error: a GPU that fell off the bus also makes
+  // its own measurement fail, and reporting that as "could not measure" would
+  // hide the cause. A watch that read nothing cannot reach here — see
+  // kmsg/kmsg_watch.h. A fatal line on another device is only recorded.
+  if (m->xidFatalOnTest > 0) {
+    return fail(k, std::to_string(m->xidFatalOnTest) +
+                       " fatal kernel-log event(s) on a device under test (" + m->xidFatalLabel +
+                       "); the signature table classes these as hardware damage");
   }
   if (combined == kExitError) {
     std::string reasons;

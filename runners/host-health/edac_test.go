@@ -87,17 +87,22 @@ func TestProbeEDACReadsDimmAndCsrowLayouts(t *testing.T) {
 	}
 }
 
-// No EDAC driver is a declaration about the platform, never a zero, and it
-// neither fails nor passes the node by itself.
-func TestEDACAbsentIsUnmeasurable(t *testing.T) {
+// No EDAC controller is never a zero, and it neither fails nor passes the node
+// by itself. Nor is it n/a: an empty EDAC directory cannot tell non-ECC RAM
+// from an unloaded driver, so the totals are omitted and a gate on them fails
+// closed.
+func TestEDACAbsentOmitsTheTotals(t *testing.T) {
 	res, out, code := runEDAC(t, "", nil)
 	if code != exitPass {
 		t.Fatalf("exit = %d, want 0:\n%s", code, out)
 	}
 	for _, name := range []string{"edacCeDelta", "edacUeDelta"} {
-		if !res.IsUnmeasurable(name) {
-			t.Errorf("%s not declared unmeasurable: metrics=%v", name, res.Metrics)
+		if v, ok := res.Metrics[name]; ok || res.IsUnmeasurable(name) {
+			t.Errorf("%s = %q (unmeasurable=%v) with no EDAC controller; it must be omitted", name, v, res.IsUnmeasurable(name))
 		}
+	}
+	if strings.Contains(out, unmeasurableValue) {
+		t.Errorf("no EDAC controller must not be declared n/a:\n%s", out)
 	}
 	if res.Metrics["edacStatus"] != "absent" {
 		t.Errorf("edacStatus = %q", res.Metrics["edacStatus"])
@@ -210,7 +215,7 @@ func TestWatchTurnsAnEDACErrorIntoAFailingEvent(t *testing.T) {
 	}
 	var found bool
 	for _, e := range rep.Events {
-		if e.Source == "counter" && e.Severity == "uncorrected" && e.Device == "mc1" &&
+		if e.Source == "counter" && e.Severity == "warn" && e.Device == "mc1" &&
 			strings.Contains(e.Detail, "mc1/dimm0 (P1 CHANNEL A DIMM 0) ce +0 ue +1") {
 			found = true
 		}

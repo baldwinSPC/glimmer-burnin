@@ -1,0 +1,113 @@
+# PREDICTED — NOT MEASURED. An acceptance profile for an 8-GPU HGX H100 node
+# (H100 SXM5 80GB), written before this project has run on one.
+#
+# Every gate below is derived from a vendor specification figure with a wide
+# margin, never from a measurement. The provenance annotation on each object
+# says so in a form a tool can read; replace it with measured thresholds after
+# first contact, and delete the annotation when you do.
+#
+# Rules every predicted profile follows (config/samples/predicted-*.yaml):
+#   - A floor is at most 50% of the vendor's peak figure, per direction.
+#   - A count is the vendor's stated count, gated Equal.
+#   - A figure no primary source confirms, or one the runner cannot yet
+#     measure on this part, has NO threshold. The comment says why.
+#   - Counters that read zero on any healthy part (miscompares) are gated.
+#
+# Sources (checked 2026-12-10, and the same values as pkg/hwcatalog):
+#   NVIDIA H100 page, H100 SXM column: 3.35 TB/s memory bandwidth, NVLink
+#     900 GB/s, PCIe Gen5 128 GB/s, HGX H100 with 4 or 8 GPUs and DGX H100
+#     with 8.
+#
+# Runner images: the NVIDIA defaults. Their sm_90 coverage is asserted by
+# #774; this profile does not re-check it.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hgx-h100-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA H100 page, H100 SXM: NVLink 900 GB/s, PCIe Gen5 128 GB/s, 8 GPUs per HGX/DGX H100"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  thresholds:
+    # PCIe Gen5 at 128 GB/s bidirectional is 64 GB/s per direction; 50% is
+    # 32. A link that trained at Gen4 x16 or at Gen5 x8 measures well under
+    # that, which is the fault this gate is for.
+    - metric: hostToDeviceBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+    - metric: deviceToHostBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+    # NVLink 900 GB/s bidirectional per GPU is 450 GB/s per direction, all of
+    # it reachable by one peer through the NVLink switches; 50% is 225. The
+    # worst cell of the all-pairs matrix is what is gated, so one degraded
+    # link fails the node. RequiredIfMeasurable because the registry marks the
+    # peer matrix n/a on a single-device node; gpu-burn's deviceCount gate
+    # below is what proves all eight devices were there.
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "225"
+      applicability: RequiredIfMeasurable
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "225"
+      applicability: RequiredIfMeasurable
+    # NO THRESHOLD on deviceToDeviceBandwidthGBs: whether nvbandwidth counts a
+    # device-local copy's bytes once or twice against the 3.35 TB/s figure is
+    # not established here, so no floor can be derived from the spec. The
+    # NVIDIA runner does not emit memoryBandwidthGBs or claim deviceCount.
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hgx-h100-gpu-burn
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA H100 page: 8 GPUs per HGX/DGX H100; miscompares and eccErrors are zero on any healthy part"
+spec:
+  kind: gpu-burn
+  scope: Node
+  durationSeconds: 600
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: eccErrors
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # 8 GPUs per HGX H100 board. HGX H100 also ships with 4; change this and
+    # the limit below together for a 4-GPU board.
+    - metric: deviceCount
+      comparison: Equal
+      value: "8"
+    # NO THRESHOLD on throttleEvents or sustainedClockPct: the TDP is
+    # configurable up to 700 W, so a power-capped sustained clock is not a
+    # fault this spec can tell from a healthy part.
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: hgx-h100
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA H100 page, H100 SXM column; margins in config/samples/predicted-hgx-h100.yaml"
+spec:
+  failFast: false
+  tests:
+    - testRef: hgx-h100-memory-bw
+    - testRef: hgx-h100-gpu-burn
+    # NOT INCLUDED: an intra-node NCCL all-reduce and DCGM level 3 or 4. Bus
+    # bandwidth depends on the algorithm and message size as much as on the
+    # link, so no spec figure gives a floor; both belong in the profile once
+    # #660 and #659 have measured them.
+  sinks: []

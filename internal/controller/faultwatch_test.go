@@ -16,17 +16,20 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
-// watchProfile is a profile whose run is watched by an inline host-health
-// watcher gated on xidEvents.
+// watchTestName is the BurnInTest every watchProfile's spec.faultWatch names.
+const watchTestName = "watch"
+
+// watchTest is the host-health watcher a watchProfile refers to, gated on
+// xidEvents. spec.faultWatch takes only a testRef, so every harness running a
+// watchProfile must also hold this object.
+func watchTest() *burninv1alpha1.BurnInTest {
+	return healthTest(watchTestName, burninv1alpha1.Threshold{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"})
+}
+
+// watchProfile is a profile whose run is watched by watchTest.
 func watchProfile(name string, tests ...burninv1alpha1.ProfileTest) *burninv1alpha1.BurnInProfile {
 	p := profile(name, nil, false, tests...)
-	p.Spec.FaultWatch = &burninv1alpha1.FaultWatchSpec{Inline: &burninv1alpha1.BurnInTestSpec{
-		Kind:  burninv1alpha1.KindHostHealth,
-		Scope: burninv1alpha1.ScopeNode,
-		Thresholds: []burninv1alpha1.Threshold{
-			{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"},
-		},
-	}}
+	p.Spec.FaultWatch = &burninv1alpha1.FaultWatchSpec{TestRef: watchTestName}
 	return p
 }
 
@@ -87,7 +90,7 @@ func faultWatchResult(run *burninv1alpha1.BurnInRun, node string) *burninv1alpha
 func TestFaultWatch_AFaultDuringALaterTestFailsTheRunAndIsAttributed(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"),
-		smokeTest("first"), smokeTest("second"),
+		smokeTest("first"), smokeTest("second"), watchTest(),
 		watchProfile("acceptance", testRef("first"), testRef("second")),
 		newRun("run1", "acceptance", "spark-a"),
 	)
@@ -207,12 +210,41 @@ func TestFaultWatch_AttributionUsesTheAttemptWindows(t *testing.T) {
 	}
 }
 
+// spec.faultWatch takes only a testRef. One naming no BurnInTest refuses the
+// run as a config Error before any pod starts, exactly as a profile test's
+// dangling testRef does — never a run that quietly goes unwatched.
+func TestFaultWatch_ADanglingTestRefRefusesTheRun(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("only"), // and no watchTest()
+		watchProfile("acceptance", testRef("only")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	h.reconcileUntilSettled("run1")
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error", run.Status.Phase)
+	}
+	var named bool
+	for _, res := range run.Status.Results {
+		if res.Name == burninv1alpha1.SyntheticResultResolve && strings.Contains(res.Message, "spec.faultWatch.testRef") {
+			named = true
+		}
+	}
+	if !named {
+		t.Errorf("no %s result names spec.faultWatch.testRef: %+v", burninv1alpha1.SyntheticResultResolve, run.Status.Results)
+	}
+	if n := len(h.allPods("run1")); n != 0 {
+		t.Errorf("%d pod(s) started for a run whose watch could not be resolved", n)
+	}
+}
+
 // An image older than the watch mode runs its 15-second sample and exits. That
 // must never read as a clean watch.
 func TestFaultWatch_AnImageThatDoesNotSpeakTheWatchIsAnError(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"),
-		smokeTest("only"),
+		smokeTest("only"), watchTest(),
 		watchProfile("acceptance", testRef("only")),
 		newRun("run1", "acceptance", "spark-a"),
 	)
@@ -245,7 +277,7 @@ func TestFaultWatch_AnImageThatDoesNotSpeakTheWatchIsAnError(t *testing.T) {
 func TestFaultWatch_AnOptionalWatchDoesNotDecideTheRun(t *testing.T) {
 	p := watchProfile("acceptance", testRef("only"))
 	p.Spec.FaultWatch.Required = boolp(false)
-	h := newHarness(t, gb10Node("spark-a"), smokeTest("only"), p, newRun("run1", "acceptance", "spark-a"))
+	h := newHarness(t, gb10Node("spark-a"), smokeTest("only"), watchTest(), p, newRun("run1", "acceptance", "spark-a"))
 	h.reconcile("run1")
 	h.reconcile("run1")
 	pod := h.pods("run1")["spark-a"]
@@ -271,7 +303,7 @@ func TestFaultWatch_AnOptionalWatchDoesNotDecideTheRun(t *testing.T) {
 func TestFaultWatch_FinalizeWaitsForAReportPastTheLastTest(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"),
-		smokeTest("only"),
+		smokeTest("only"), watchTest(),
 		watchProfile("acceptance", testRef("only")),
 		newRun("run1", "acceptance", "spark-a"),
 	)
@@ -309,7 +341,7 @@ func TestFaultWatch_FinalizeWaitsForAReportPastTheLastTest(t *testing.T) {
 func TestFaultWatch_AWatcherThatNeverCatchesUpIsAnError(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("spark-a"),
-		smokeTest("only"),
+		smokeTest("only"), watchTest(),
 		watchProfile("acceptance", testRef("only")),
 		newRun("run1", "acceptance", "spark-a"),
 	)
@@ -340,7 +372,7 @@ func TestFaultWatch_AWatcherThatNeverCatchesUpIsAnError(t *testing.T) {
 func TestFaultWatch_WatchersFollowTheWaveAndHoldNoSlot(t *testing.T) {
 	h := newHarness(t,
 		gb10Node("n1"), gb10Node("n2"),
-		smokeTest("only"),
+		smokeTest("only"), watchTest(),
 		watchProfile("acceptance", testRef("only")),
 		newRun("run1", "acceptance", "n1", "n2"),
 	)

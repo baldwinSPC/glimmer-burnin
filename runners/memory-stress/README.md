@@ -57,6 +57,9 @@ decision**, so a failing, interrupted or erroring run still yields its evidence.
 | `sat_run_s` | `satRunS` | stressapptest's own run time, which excludes that setup |
 | `duration_requested_s` | `durationRequestedS` | what `BURNIN_DURATION_SECONDS` asked for |
 | `memory_covered_pct` | `memoryCoveredPct` | the region tested, as a percentage of the node's **total** RAM |
+| `edac_ce_delta` | `edacCeDelta` | corrected errors the host memory controllers counted during the run (EDAC `ce_count`, summed). `n/a` when the node has no EDAC controllers or the counters could not be compared. |
+| `edac_ue_delta` | `edacUeDelta` | uncorrected errors counted during the run (EDAC `ue_count`, summed); same `n/a` rule |
+| `edac_controllers` | `edacControllers` | how many `mc*` controllers were sampled |
 | `threads` | `threads` | memory copy threads used |
 | `tool`, `tool_version` | `tool`, `toolVersion` | `stressapptest` and the exact upstream ref the image was built from |
 | `sat_status` | `satStatus` | the tool's own final status: `pass`, `fail-hardware` or `fail-procedural` |
@@ -307,31 +310,42 @@ upstream's `COPYING` stops being Apache-2.0.
 
 ## Not yet verified
 
-- **No container build has been run against this Dockerfile** — there was no
-  container daemon available where it was written. The upstream ref, commit,
-  licence and command-line flags were verified against the upstream repository,
-  but the compile, the `ldd` assertions and the distroless runtime have not been
-  executed.
-- **Never run against real hardware.** The output shapes the parser expects were
-  taken from stressapptest's own format strings, not from a live capture.
+- **The state of verification is recorded in `pkg/runnerimages/images.go`**, not
+  here: the image is built and published, and a full-fleet pass on two GB10
+  nodes executed it. Other platforms (x86 DIMM configurations, an AMD APU) have
+  not been exercised, and the parser's output shapes were taken from
+  stressapptest's own format strings rather than a capture from every platform.
 - The base images are pinned by tag, not by digest. Pin digests before the first
   publish; the publish workflow records the resulting image digest, but not the
   bases it was built from.
-- `memory-stress` has no entry in the operator's `defaultRunnerImages`
-  (`internal/controller/pods.go`) and is not in the `publish-runner` workflow's
-  runner list. Both are deliberate: an entry pointing at a tag nobody has pushed
-  is an ImagePullBackOff on every node. Add them when this image has been built,
-  verified on real hardware, and published.
+- `memory-stress` is published and has a `defaults` entry in
+  `pkg/runnerimages/images.go`. An entry is only ever added once the image has
+  been built, verified on real hardware, and published: one pointing at a tag
+  nobody has pushed is an ImagePullBackOff on every node.
+
+## EDAC counters
+
+stressapptest only sees data that read back wrong. A DIMM correcting a stream
+of single-bit errors passes it, so the runner also samples the kernel's EDAC
+counters under `/sys/devices/system/edac/mc` before and after the run
+(layout: kernel ABI document `Documentation/ABI/testing/sysfs-devices-edac`;
+`amd64_edac` on EPYC and `skx_edac`/`i10nm_edac` on Xeon publish it) and emits
+the growth. Per-DIMM deltas, where the driver exposes them, go to the log with
+the DIMM label. The deltas are `n/a`, never `0`, when there is nothing to read
+or a counter went backwards mid-run. They are evidence a profile can gate on
+(`edacUeDelta Equal 0`); the runner does not fail a run on them by itself.
 
 ## Kernel-log watch
 
-The test window is watched through the shared kernel-log matcher stamped into
-`zz_runnerlib.go` (the same reader and pattern table host-health uses). It
+The test window is also watched through the shared kernel-log matcher in
+`zz_kernsig.go`, generated from `pkg/kernsig` (the same reader, signature table
+and one-class-per-line classifier host-health and the soak family use). It
 opens `/dev/kmsg` (`BURNIN_KMSG_PATH`) at the tail just before the load and
 reads it just after, so a fault is attributed to this test and nothing earlier
 is charged to it. It emits `xid_source` always; `xid_count`, `last_xid_code`,
-`kernel_hw_errors`, `kernel_fatal_errors` and the per-class `kmsg_*_events`
-counters only when the drain completed; `xid_source_detail` when the log could
-not be opened (it needs the same grant as host-health); `xid_log_dropped=1`
-when records were lost. `BURNIN_KMSG_AFTER_SEQ` makes it resume from a prior
-segment's `kmsg_last_seq` instead of the tail.
+`kernel_hw_errors`, `kernel_fatal_errors`, `xid_fatal_count`,
+`amdgpu_fatal_count`, the per-class `kmsg_*_events` counters (EDAC UE/CE and
+machine checks among them) only when the drain completed; `xid_source_detail`
+when the log could not be opened (it needs the same grant as host-health);
+`xid_log_dropped=1` when records were lost. `BURNIN_KMSG_AFTER_SEQ` makes it
+resume from a prior segment's `kmsg_last_seq` instead of the tail.

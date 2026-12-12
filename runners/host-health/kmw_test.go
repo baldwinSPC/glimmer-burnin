@@ -9,14 +9,15 @@ import (
 	"testing"
 )
 
-// Tests for the shared kernel-log matcher stamped into zz_runnerlib.go (kmw*).
-// They live here because host-health is the runner with the fixture and
-// kernel-log test infrastructure; every other runner compiles the same bytes.
+// Tests for the shared kernel-log matcher (kmw*, zz_kernsig.go, generated from
+// pkg/kernsig and internal/kernsigstamp/matcher.go.src). They live here because
+// host-health is the runner with the fixture and kernel-log test
+// infrastructure; every other Go runner compiles the same bytes.
 //
-// The fixtures are in /testdata/kmsg and expected.tsv is the CROSS-LANGUAGE
-// CONTRACT: the C++ soak watch (kmsg/kmsg_watch.h) is meant to be asserted
-// against the same files, so a driver generation changing a line shape is fixed
-// once in the table, not in one language and not the other.
+// The fixtures are in /testdata/kmsg, and classes.tsv and expected.tsv are the
+// CROSS-LANGUAGE CONTRACT: kmsg_watch_test.cc (the C++ soak watch) asserts the
+// same files, so every line of the corpus gets the same ONE class in both
+// languages and the same counters follow from it.
 
 const kmsgFixtures = "../../testdata/kmsg"
 
@@ -27,6 +28,26 @@ func fixture(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// tsv returns the non-comment rows of a contract file, each with n fields.
+func tsv(t *testing.T, name string, n int) [][]string {
+	t.Helper()
+	var rows [][]string
+	for _, line := range strings.Split(fixture(t, name), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != n {
+			t.Fatalf("bad %s row %q: want %d fields", name, line, n)
+		}
+		rows = append(rows, f)
+	}
+	if len(rows) == 0 {
+		t.Fatalf("%s held no rows; the contract checked nothing", name)
+	}
+	return rows
 }
 
 // drainAll runs a whole captured log through a watch and returns it.
@@ -45,52 +66,95 @@ func drainAll(t *testing.T, content string, o kmwOptions) *kmwWatch {
 	return w
 }
 
-func TestFixturesMatchTheCrossLanguageContract(t *testing.T) {
-	rows := 0
-	for _, line := range strings.Split(fixture(t, "expected.tsv"), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		f := strings.Split(line, "\t")
-		if len(f) != 3 {
-			t.Fatalf("bad expected.tsv row %q", line)
-		}
+// counter reads a contract counter name off a tally: the aggregates, the
+// per-GPU fatal totals, and the host table's per-class counters.
+func counter(tl *kmwTally, name string) int64 {
+	switch name {
+	case "xid_fatal":
+		return tl.XidFatal
+	case "amdgpu_fatal":
+		return tl.AMDFatal
+	}
+	return tl.Counts[name]
+}
+
+// Every record of every fixture gets exactly the class classes.tsv names, and
+// every record is listed: an unlisted one would be a line nobody pinned.
+func TestEveryFixtureLineHasExactlyTheContractedClass(t *testing.T) {
+	want := map[string][]string{} // "file/seq" -> family, class, severity
+	for _, f := range tsv(t, "classes.tsv", 5) {
+		want[f[0]+"/"+f[1]] = f[2:]
+	}
+	logs, _ := filepath.Glob(filepath.Join(kmsgFixtures, "*.log"))
+	if len(logs) == 0 {
+		t.Fatal("no fixture logs")
+	}
+	seen := 0
+	for _, path := range logs {
+		name := filepath.Base(path)
+		kmwVisitChunk(fixture(t, name), func(r kmwRecord) {
+			key := name + "/" + strconv.FormatUint(r.Seq, 10)
+			got := []string{"-", "-", "-"}
+			if s, ok := kmwClassify(r.Msg); ok {
+				got = []string{s.Family, s.Class, s.Severity.String()}
+			}
+			exp, ok := want[key]
+			if !ok {
+				t.Errorf("%s (%q) is not in classes.tsv; it classifies as %v", key, r.Msg, got)
+				return
+			}
+			seen++
+			if strings.Join(got, " ") != strings.Join(exp, " ") {
+				t.Errorf("%s %q: class %v, want %v", key, r.Msg, got, exp)
+			}
+		})
+	}
+	if seen != len(want) {
+		t.Errorf("classes.tsv lists %d records, the fixtures hold %d of them", len(want), seen)
+	}
+}
+
+func TestFixturesMatchTheCrossLanguageCounters(t *testing.T) {
+	for _, f := range tsv(t, "expected.tsv", 3) {
 		want, _ := strconv.ParseInt(f[2], 10, 64)
 		w := drainAll(t, fixture(t, f[0]), kmwOptions{})
-		if got := w.Tally.Counts[f[1]]; got != want {
+		if got := counter(&w.Tally, f[1]); got != want {
 			t.Errorf("%s: %s = %d, want %d", f[0], f[1], got, want)
 		}
-		rows++
-	}
-	if rows == 0 {
-		t.Fatal("expected.tsv held no rows; the contract checked nothing")
 	}
 }
 
-func TestEveryTableCounterIsExercisedByAFixture(t *testing.T) {
+// Every row of the table is exercised by a corpus line, so a pattern nobody
+// ever matched cannot hide in it.
+func TestEveryTableRowIsExercisedByTheCorpus(t *testing.T) {
+	classes := map[string]bool{}
+	for _, f := range tsv(t, "classes.tsv", 5) {
+		classes[f[2]+"/"+f[3]] = true
+	}
+	for _, r := range kmwAMDGPUSigs {
+		if !classes[kmwFamilyAMDGPU+"/"+r.class] {
+			t.Errorf("amdgpu row %q has no corpus line", r.class)
+		}
+	}
+	for _, r := range kmwHostSigs {
+		if !classes[kmwFamilyHost+"/"+r.class] {
+			t.Errorf("host row %q has no corpus line", r.class)
+		}
+	}
+	for _, c := range []string{kmwXidUnparsed, kmwXidUnclassified} {
+		if !classes[kmwFamilyXid+"/"+c] {
+			t.Errorf("xid class %q has no corpus line", c)
+		}
+	}
 	exp := fixture(t, "expected.tsv")
-	for _, c := range kmwCounters {
-		if c == "hw" { // evidence heuristic, covered through the legacy tests
-			continue
-		}
+	for _, c := range append([]string{"xid", "hw", "fatal", "xid_fatal", "amdgpu_fatal"}, kmwHostCounters...) {
 		if !strings.Contains(exp, "\t"+c+"\t") {
-			t.Errorf("counter %q has no fixture row in expected.tsv", c)
-		}
-	}
-	for _, p := range kmwPatterns {
-		for _, c := range p.Counters {
-			found := false
-			for _, k := range kmwCounters {
-				found = found || k == c
-			}
-			if !found {
-				t.Errorf("row %s names counter %q that kmwCounters does not list, so it would never be emitted", p.Class, c)
-			}
+			t.Errorf("counter %q has no row in expected.tsv", c)
 		}
 	}
 }
 
-func TestEventsCarryCodeDeviceAndRawLine(t *testing.T) {
+func TestEventsCarryClassCodeDeviceAndRawLine(t *testing.T) {
 	w := drainAll(t, fixture(t, "nvidia.log"), kmwOptions{})
 	if w.Tally.LastXid != 79 {
 		t.Errorf("LastXid = %d, want 79", w.Tally.LastXid)
@@ -104,7 +168,8 @@ func TestEventsCarryCodeDeviceAndRawLine(t *testing.T) {
 	if xid79 == nil {
 		t.Fatal("no event for Xid 79")
 	}
-	if xid79.BDF != "0000:02:00" || xid79.Seq != 104 || xid79.Usec != 51000000 || !strings.Contains(xid79.Line, "fallen off the bus") {
+	if xid79.BDF != "0000:02:00" || xid79.Seq != 104 || xid79.Usec != 51000000 || xid79.Class != "fell_off_bus" ||
+		xid79.Severity != "fatal" || !strings.Contains(xid79.Line, "fallen off the bus") {
 		t.Errorf("event = %+v", *xid79)
 	}
 	if idx := kmwDeviceIndex(xid79.BDF, []string{"0000:01:00.0", "0000:02:00.0"}); idx != 1 {
@@ -215,7 +280,8 @@ func TestEmitContract(t *testing.T) {
 	w := drainAll(t, fixture(t, "nvidia.log"), kmwOptions{})
 	m := collect(w, nil, nil)
 	if m["xid_source"] != "kmsg" || m["xid_count"] != "2" || m["last_xid_code"] != "79" ||
-		m["kmsg_sxid_events"] != "2" || m["kmsg_last_seq"] != "107" || m["kmsg_event_detail"] == "" {
+		m["kmsg_sxid_events"] != "2" || m["kmsg_last_seq"] != "107" || m["kmsg_event_detail"] == "" ||
+		m["xid_fatal_count"] != "1" || m["xid_codes"] != "13x1,79x1" || m["kernel_fatal_devices"] != "0000:02:00.0=xid79:fell_off_busx1" {
 		t.Errorf("readable emission = %v", m)
 	}
 	if _, ok := m["xid_log_dropped"]; ok {

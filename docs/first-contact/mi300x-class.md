@@ -1,0 +1,137 @@
+# AMD Instinct MI300X, MI325X and MI355X: first-contact plan
+
+**Status: written before the hardware arrives. Nothing on this page has been
+measured by this project, and no `-rocm` runner has run on Instinct
+hardware here.** The checklist part of [#775]; the catalog entries, profiles
+and CI build targets that issue also asks for are separate. Read
+[the shared rules](README.md#rules-that-apply-on-every-platform) first.
+
+One plan covers three parts because they share a node shape: eight OAM GPUs,
+fully connected over Infinity Fabric, on one baseboard. MI300X nodes rent by
+the hour, so the first contact is likely an MI300X on a node this project
+does not own; the same captures then repeat on MI325X and MI355X.
+
+## Platform facts
+
+Each row is what the linked AMD or kernel page states, and nothing more.
+
+| Fact | MI300X | MI325X | MI355X | Source |
+|---|---|---|---|---|
+| LLVM target | `gfx942` | `gfx942` | `gfx950` | [ROCm GPU specs][rocm-specs] |
+| VRAM | 192 GiB | 256 GiB | 288 GiB | [ROCm GPU specs][rocm-specs] |
+| Compute units | 304 | 304 | 256 | [ROCm GPU specs][rocm-specs] |
+| Node topology | 8 OAM, 7 Infinity Fabric links each, fully connected | — | 8 GPUs fully connected, 7 links each at 36 Gbps | [MI300 microarchitecture][rocm-mi300], [MI350 microarchitecture][rocm-mi350] |
+| Power and cooling | — | — | 1400 W, direct liquid cooled (the MI350X is 1000 W, air cooled) | [MI350 microarchitecture][rocm-mi350] |
+
+**Unconfirmed**: the MI300X and MI325X power envelopes (no AMD page
+consulted could be reached or stated them), MI325X topology detail, and the
+host-side per-link Infinity Fabric bandwidth on MI300X. Read power caps from
+the device.
+
+Documented sysfs paths, all under `/sys/class/drm/card*/device/`:
+
+| Path | What | Source |
+|---|---|---|
+| `ras/features`, `ras/<block>_err_count` | RAS enable state, per-block correctable and uncorrectable counts | [amdgpu RAS][k-ras] |
+| `ras/gpu_vram_bad_pages` | one line per bad page: `pfn : size : flags`, flags `R` reserved, `P` pending, `F` could not be reserved | [amdgpu RAS][k-ras] |
+| `xgmi_hive_info/xgmi_hive_id`, `xgmi_hive_info/node<N>/xgmi_device_id` | the hive and its members | [amdgpu XGMI][k-xgmi] |
+| `gpu_metrics` | current GPU metrics, including throttler status | [amdgpu thermal][k-thermal] |
+| `product_name`, `serial_number`, `unique_id`, `pcie_replay_count` | identity and PCIe replays | [amdgpu misc][k-misc] |
+
+`host-health` already reads `ras/*_err_count`. Nothing in this project reads
+the others yet.
+
+## Capture, in order
+
+1. **Redfish tree, read-only**, where a BMC is reachable (owned hardware): a
+   `GET` crawl of `/redfish/v1`, split by subtree. On a rented node, record
+   "no BMC access". Resource names vary by system vendor.
+2. **Host inventory**: `amd-smi static --json`, `amd-smi list --json`,
+   `rocminfo`, `lspci -nn`, the identity files above, and a
+   `fingerprint-probe` run. Confirm the `gfx` target from the device, not the
+   order.
+3. **Power and throttle**: `amd-smi metric --json` per GPU (power cap and
+   draw, clocks, temperatures), and a raw copy of each `gpu_metrics` file as
+   a fixture. The fixture is the input a future parser is tested
+   against; decoding it is not first-contact work.
+4. **Infinity Fabric topology at rest**: `amd-smi topology --json`,
+   `amd-smi xgmi` (link metrics; flags vary by version, so record
+   `amd-smi version` beside it), and the whole `xgmi_hive_info/` tree. All
+   eight GPUs should share one hive ID.
+5. **RAS and bad pages at rest**: every `ras/` file above, and
+   `amd-smi bad-pages`. This is the zero-load record.
+6. **Kernel log baseline** where root allows: `dmesg` filtered for `amdgpu`.
+7. **Repeat steps 3 to 5 after each load phase.**
+
+## Run thresholdless first
+
+Every run below uses a profile with no thresholds and `spec.baseline: true`.
+The `-rocm` images are built by the site from this repository: their default
+`GPU_TARGETS` is `gfx1151 gfx1100 gfx942`, which covers MI300X and MI325X but
+**not MI355X** — an MI355X node needs `gfx950` added to the build first, or
+every GPU runner reports an error (hardware unjudged) instead of a
+measurement: HIP has no JIT fallback.
+
+1. `fingerprint-probe` (`acceleratorCount` should be 8), `host-health`
+   (compare its `amd_ras_*` metrics against step 5's raw files).
+2. `memory-stress`, `disk-io`, `tcp-baseline`, then `ib-write-bw` (Pair) to a
+   second node if one exists.
+3. `memory-bw` with the `-rocm` image, including peer cases across the
+   Infinity Fabric.
+4. `clockprobe`, `thermal-soak`, `gpu-burn` with their `-rocm` images, one GPU
+   before all eight, step 3's readings logged throughout.
+5. `nccl` with the `nccl-rocm` (rccl-tests) image at Node scope.
+6. A site-supplied diagnostic image (RVS, or a licensed AGFHC) through
+   `spec.runner.image`.
+
+Expected outcomes that are not faults: `compute-smoke-rocm` carries gfx11
+code only and reports a CDNA part as an error (hardware unjudged), by design;
+`dcgm-diag` and `gpudirect-rdma` do not apply to AMD.
+
+## Open questions
+
+- **Bad-page semantics on these parts**: whether `gpu_vram_bad_pages` exists
+  on all three and uses the documented format, and whether `amd-smi bad-pages`
+  agrees with it.
+- **XGMI link health**: the kernel documents hive membership only. Per-link
+  state and error counts are available through `amd-smi` (an XGMI error flag
+  appears in its documented `metric` options in some versions); whether any
+  per-link error counter exists in sysfs is **unconfirmed**.
+- **Throttle status**: `gpu_metrics` carries throttler status, but its layout
+  differs by metrics-table version, and which version each part reports is
+  **unconfirmed**. Whether `amd-smi metric` names throttle reasons is also
+  unconfirmed.
+- **Power envelopes** for MI300X and MI325X, read in step 3.
+- **ROCm build on `gfx950`**: whether each `-rocm` runner builds and runs
+  with `gfx950` added; the CI assertion is [#775]'s work.
+
+## Go/no-go
+
+**Go** to pin thresholds when every line holds:
+
+- [ ] 8 GPUs visible, `gfx` target and VRAM recorded, one XGMI hive across
+      all eight.
+- [ ] All Infinity Fabric links up, error counts unchanged across load.
+- [ ] Every RAS uncorrectable count zero; `gpu_vram_bad_pages` empty, or every
+      entry `R` and explained.
+- [ ] The `-rocm` runners produce measurements on this part, not errors or
+      skips.
+- [ ] Five clean thresholdless runs promoted with `burnin baseline promote`,
+      all on the same node.
+- [ ] Fixtures committed (sanitised), including the raw `gpu_metrics` files
+      and the `ras/` tree, and every open question answered here or filed as
+      an issue.
+
+**No-go**: fewer than 8 GPUs or more than one hive; any uncorrectable RAS
+count; any bad page flagged `P` or `F` on first contact; an MI355X without
+liquid cooling confirmed. On a rented node, a no-go means return the node and
+record why; it is not a verdict on the SKU.
+
+[#775]: https://github.com/baldwinSPC/glimmer-burnin/issues/775
+[rocm-specs]: https://rocm.docs.amd.com/en/latest/reference/gpu-arch-specs.html
+[rocm-mi300]: https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi300.html
+[rocm-mi350]: https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi350.html
+[k-ras]: https://docs.kernel.org/gpu/amdgpu/ras.html
+[k-xgmi]: https://docs.kernel.org/gpu/amdgpu/xgmi.html
+[k-thermal]: https://docs.kernel.org/gpu/amdgpu/thermal.html
+[k-misc]: https://docs.kernel.org/gpu/amdgpu/driver-misc.html

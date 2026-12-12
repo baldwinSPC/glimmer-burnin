@@ -256,7 +256,7 @@ func run() int {
 	// The kernel-log watch spans this endpoint's whole soak and is published on
 	// every exit, so a driver or link fault during THIS test's window is
 	// attributed to it and nothing earlier is. Both ends watch their own node.
-	defer watchKernelLog()()
+	defer watchKernelLog(metric)()
 
 	if role == pairRoleServer {
 		// The one real handshake is done; keep the listener answering the
@@ -615,9 +615,10 @@ func clientArgs(p rdmaPort, peerHost string, seconds, messageBytes, qps int) []s
 
 // watchKernelLog opens the shared kernel-log watch at the tail of
 // BURNIN_KMSG_PATH (default /dev/kmsg) and returns the function that drains it
-// and publishes the window's counters. When the log cannot be read the counters
-// are absent and xid_source says why, which fails a gate on them closed.
-func watchKernelLog() func() {
+// and publishes the window's counters through set. When the log cannot be read
+// the counters are absent and xid_source says why, which fails a gate on them
+// closed.
+func watchKernelLog(set func(key, value string)) func() {
 	path := envOr("BURNIN_KMSG_PATH", "/dev/kmsg")
 	w, openErr := kmwStart(path, kmwOptionsFromEnv())
 	return func() {
@@ -626,6 +627,6 @@ func watchKernelLog() func() {
 			drainErr = w.Drain()
 			defer w.Close()
 		}
-		kmwEmit(metric, path, w, openErr, drainErr)
+		kmwEmit(set, path, w, openErr, drainErr)
 	}
 }

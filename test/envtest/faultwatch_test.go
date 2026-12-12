@@ -35,18 +35,22 @@ func TestFaultWatchOverARealApiserver(t *testing.T) {
 	charDev := corev1.HostPathCharDev
 	kmsg := burninv1alpha1.HostPathMount{Path: "/dev/kmsg", MountPath: "/dev/kmsg", Type: &charDev}
 	prof := profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "probe"})
-	prof.Spec.FaultWatch = &burninv1alpha1.FaultWatchSpec{Inline: &burninv1alpha1.BurnInTestSpec{
-		Kind:  burninv1alpha1.KindHostHealth,
-		Scope: burninv1alpha1.ScopeNode,
-		Runner: &burninv1alpha1.RunnerSpec{
-			Privileged: true,
-			RunAsUser:  func() *int64 { v := int64(0); return &v }(),
-			HostPaths:  []burninv1alpha1.HostPathMount{kmsg},
-		},
-		Thresholds: []burninv1alpha1.Threshold{{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"}},
-	}}
+	prof.Spec.FaultWatch = &burninv1alpha1.FaultWatchSpec{TestRef: "watch"}
+	watch := customTest(ns, "watch", func(bt *burninv1alpha1.BurnInTest) {
+		bt.Spec = burninv1alpha1.BurnInTestSpec{
+			Kind:  burninv1alpha1.KindHostHealth,
+			Scope: burninv1alpha1.ScopeNode,
+			Runner: &burninv1alpha1.RunnerSpec{
+				Privileged: true,
+				RunAsUser:  func() *int64 { v := int64(0); return &v }(),
+				HostPaths:  []burninv1alpha1.HostPathMount{kmsg},
+			},
+			Thresholds: []burninv1alpha1.Threshold{{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"}},
+		}
+	})
 	create(t,
 		customTest(ns, "probe", nil),
+		watch,
 		prof,
 		runFor(ns, "run", "acceptance", []string{node}, nil),
 	)

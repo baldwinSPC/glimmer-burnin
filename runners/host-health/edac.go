@@ -28,8 +28,13 @@ import (
 // standard-library-only main package.
 //
 // What the keys mean here:
-//   - no controller at all (no EDAC driver, a VM, non-ECC RAM): n/a, a claim
-//     about the platform, never a zero;
+//   - no controller at all: edac_status=absent and both totals OMITTED, never
+//     a zero. Not n/a: the runner contract reserves n/a for what a runner
+//     positively established about the hardware, and an empty EDAC directory
+//     cannot tell non-ECC RAM from an EDAC driver that is simply not loaded
+//     (or a VM). A profile gating edacUeDelta therefore fails closed on such a
+//     node, and the runner's own gate neither passes nor fails it. (This also
+//     keeps n/a meaning one thing in this runner's output: a GPU property.)
 //   - a controller that exists but cannot be read, or whose counters went
 //     BACKWARDS or changed shape between the two reads (reset_counters, a
 //     driver reload): OMITTED, so a gate on it fails closed — a wrapped
@@ -44,7 +49,7 @@ type edacCounts struct{ ce, ue uint64 }
 
 // edacSample is one reading of every controller beneath the sysfs root.
 type edacSample struct {
-	// present: at least one mc<N> exists. False is the n/a case.
+	// present: at least one mc<N> exists. False is the absent case.
 	present bool
 	// err is set when a controller exists but its counters could not be read.
 	err error
@@ -165,8 +170,6 @@ func emitEDAC(out *emitter, before, after edacSample) {
 	switch {
 	case !before.present && !after.present:
 		out.set("edac_status", "absent")
-		out.set(keyEDACCeDelta, unmeasurableValue)
-		out.set(keyEDACUeDelta, unmeasurableValue)
 		return
 	case before.err != nil || after.err != nil || !before.present || !after.present:
 		out.set("edac_status", "unreadable")

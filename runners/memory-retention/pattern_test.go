@@ -5,7 +5,6 @@ package main
 
 import (
 	"testing"
-	"time"
 )
 
 func TestFillPatternSetsEveryByte(t *testing.T) {
@@ -110,14 +109,21 @@ func TestRunTestDetectsARealFlipDuringTheHold(t *testing.T) {
 	// unit tests to stand in for the integration.
 	buf := make([]byte, 64)
 	p := plan{holdSeconds: 1} // real wall-clock seconds; short enough to keep the test fast
-	never := func() (string, bool) { return "", false }
+	// The fault is injected from the stop poll, which runTest calls on its own
+	// goroutine: once before pattern 1's fill, then on every tick of the hold.
+	// The second call is therefore after the fill and before the verify, and
+	// because it runs on the same goroutine as the fill and verify there is no
+	// data race (a separate goroutine writing buf is a race under -race).
+	polls := 0
+	inject := func() (string, bool) {
+		polls++
+		if polls == 2 {
+			buf[10] &^= 0x01 // clear one bit runTest's fill just set to 1
+		}
+		return "", false
+	}
 
-	go func() {
-		time.Sleep(300 * time.Millisecond) // inside pattern 1's (0xFF) hold
-		buf[10] &^= 0x01                   // clear one bit runTest's fill just set to 1
-	}()
-
-	res, err := runTest(buf, p, never, &emitter{w: discard{}}, func(string, ...any) {})
+	res, err := runTest(buf, p, inject, &emitter{w: discard{}}, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("runTest: %v", err)
 	}

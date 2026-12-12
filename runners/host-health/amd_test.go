@@ -17,6 +17,10 @@ type amdCard struct {
 	// ras maps a block file name to its contents. A nil map means NO ras/
 	// directory at all, which is the unmeasurable case.
 	ras map[string]string
+	// class is the PCI class file contents; empty means the file is absent.
+	class string
+	// badPages is the body of ras/gpu_vram_bad_pages; empty means absent.
+	badPages string
 }
 
 func amdFixture(t *testing.T, cards []amdCard) string {
@@ -36,6 +40,11 @@ func amdFixture(t *testing.T, cards []amdCard) string {
 				t.Fatal(err)
 			}
 		}
+		if c.class != "" {
+			if err := os.WriteFile(filepath.Join(device, "class"), []byte(c.class+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if c.ras == nil {
 			continue
 		}
@@ -45,6 +54,11 @@ func amdFixture(t *testing.T, cards []amdCard) string {
 		}
 		for name, body := range c.ras {
 			if err := os.WriteFile(filepath.Join(rasDir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.badPages != "" {
+			if err := os.WriteFile(filepath.Join(rasDir, badPagesFile), []byte(c.badPages), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -274,5 +288,87 @@ func TestTheNVIDIAPathKeepsItsCounterOnAMixedNode(t *testing.T) {
 	}
 	if v, _ := out.get("ecc_vendor_conflict"); v != "nvidia+amd" {
 		t.Errorf("the conflict was not recorded: %q", v)
+	}
+}
+
+// #715: amdgpu has no row remapper, so the three row-remap gates are declared
+// unmeasurable. Omitting them failed every AMD node under RequiredIfMeasurable.
+func TestAMDNodeDeclaresRowRemapUnmeasurable(t *testing.T) {
+	root := amdFixture(t, []amdCard{{name: "card0", driver: "amdgpu", ras: clean("0", "0")}})
+	out := newEmitter()
+	s := probeAMD(root)
+	emitAMD(out, s, s)
+	for _, key := range []string{keyRowsRemapped, keyRowsRemappedPending, keyRowsRemappedFailure} {
+		if v, ok := out.get(key); !ok || v != unmeasurableValue {
+			t.Errorf("%s = %q, %v; want the %q declaration", key, v, ok, unmeasurableValue)
+		}
+	}
+}
+
+func TestAMDBadPagesAreReportedUnderTheirOwnNames(t *testing.T) {
+	pages := "gpu bad page info\n0x00000001 : 0x00001000 : R\n0x00000002 : 0x00001000 : R\n0x00000003 : 0x00001000 : P\n"
+	root := amdFixture(t, []amdCard{
+		{name: "card0", driver: "amdgpu", ras: clean("0", "0"), badPages: pages},
+		{name: "card1", driver: "amdgpu", ras: clean("0", "0"), badPages: "gpu bad page info\n0x00000009 : 0x00001000 : F\n"},
+	})
+	out := newEmitter()
+	s := probeAMD(root)
+	emitAMD(out, s, s)
+	for key, want := range map[string]string{
+		"amd_bad_pages_reserved": "2", "amd_bad_pages_pending": "1", "amd_bad_pages_failed": "1",
+	} {
+		if v, _ := out.get(key); v != want {
+			t.Errorf("%s = %q, want %s", key, v, want)
+		}
+	}
+	// Never folded into the remap counters, which stay declarations.
+	if v, _ := out.get(keyRowsRemapped); v != unmeasurableValue {
+		t.Errorf("%s = %q; bad pages are not remapped rows", keyRowsRemapped, v)
+	}
+}
+
+func TestAnUnparseableBadPageListIsOmittedAndDoesNotDropECC(t *testing.T) {
+	root := amdFixture(t, []amdCard{{name: "card0", driver: "amdgpu", ras: clean("0", "0"),
+		badPages: "0x00000001 : 0x00001000 : ?\n"}})
+	out := newEmitter()
+	s := probeAMD(root)
+	emitAMD(out, s, s)
+	if _, ok := out.get("amd_bad_pages_reserved"); ok {
+		t.Error("an unreadable list was reported as a count")
+	}
+	if v, _ := out.get(keyECCErrors); v != "0" {
+		t.Errorf("%s = %q; bad-page evidence must not take the ECC total down", keyECCErrors, v)
+	}
+}
+
+// #600: an integrated display GPU is not the node's accelerator. Counting it
+// produced an "ECC unmeasurable on this hardware" declaration for a node whose
+// real accelerators were NVIDIA's.
+func TestAnIntegratedDisplayGPUNeverStandsInForTheAccelerator(t *testing.T) {
+	root := amdFixture(t, []amdCard{{name: "card0", driver: "amdgpu", class: "0x030000"}})
+	s := probeAMD(root)
+	if s.isAMDNode() || s.cards != 0 {
+		t.Fatalf("sample = %+v, want no accelerator", s)
+	}
+	out := newEmitter()
+	emitAMD(out, s, s)
+	for _, key := range []string{keyECCErrors, keyRowsRemapped, "amd_gpus", "ecc_source"} {
+		if v, ok := out.get(key); ok {
+			t.Errorf("emitted %s=%q for an integrated GPU", key, v)
+		}
+	}
+	if v, _ := out.get("amd_integrated_gpus_ignored"); v != "1" {
+		t.Errorf("amd_integrated_gpus_ignored = %q, want 1", v)
+	}
+}
+
+func TestAnAMDAcceleratorBesideAnIntegratedGPUStillCounts(t *testing.T) {
+	root := amdFixture(t, []amdCard{
+		{name: "card0", driver: "amdgpu", class: "0x030000"},
+		{name: "card1", driver: "amdgpu", class: "0x038000", ras: clean("0", "0")},
+	})
+	s := probeAMD(root)
+	if s.cards != 1 || s.integrated != 1 || amdState(s) != counterOK {
+		t.Fatalf("sample = %+v, state %v", s, amdState(s))
 	}
 }

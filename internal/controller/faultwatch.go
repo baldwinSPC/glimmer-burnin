@@ -545,19 +545,16 @@ func (r *BurnInRunReconciler) resolveFaultWatch(ctx context.Context, run *burnin
 		return nil, nil
 	}
 	required := fw.Required == nil || *fw.Required
-	switch {
-	case fw.TestRef != "" && fw.Inline != nil:
-		return nil, fmt.Errorf("spec.faultWatch sets both testRef and inline")
-	case fw.TestRef != "":
-		var t burninv1alpha1.BurnInTest
-		if err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: fw.TestRef}, &t); err != nil {
-			return nil, fmt.Errorf("spec.faultWatch.testRef %q: %w", fw.TestRef, err)
-		}
-		return &plannedTest{Name: faultWatchResultName, Required: required, Spec: t.Spec}, nil
-	case fw.Inline != nil:
-		return &plannedTest{Name: faultWatchResultName, Required: required, Spec: *fw.Inline}, nil
+	if fw.TestRef == "" {
+		// The CRD rejects this (MinLength=1); kept for objects that reached
+		// the reconciler some other way, such as a unit test.
+		return nil, fmt.Errorf("spec.faultWatch names no testRef")
 	}
-	return nil, fmt.Errorf("spec.faultWatch names no testRef and no inline spec")
+	var t burninv1alpha1.BurnInTest
+	if err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: fw.TestRef}, &t); err != nil {
+		return nil, fmt.Errorf("spec.faultWatch.testRef %q: %w", fw.TestRef, err)
+	}
+	return &plannedTest{Name: faultWatchResultName, Required: required, Spec: t.Spec}, nil
 }
 
 // attachFaultWatch validates the resolved watch and pins it on the plan.

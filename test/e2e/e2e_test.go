@@ -13,10 +13,12 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
@@ -72,6 +74,7 @@ func TestTheShippedManifestsAreInstalledAndTheOperatorIsRunning(t *testing.T) {
 		"burninsinks.burnin.glimmer.ai",
 		"burninschedules.burnin.glimmer.ai",
 		"nodefingerprints.burnin.glimmer.ai",
+		"burninresults.burnin.glimmer.ai",
 	} {
 		// Read as unstructured: the CRD type lives in apiextensions-apiserver,
 		// and this repository has no reason to take a direct dependency on it
@@ -180,6 +183,38 @@ func TestANodeScopeRunSchedulesOntoTheNodeItCordoned(t *testing.T) {
 			"interaction this test exists for was not exercised", node)
 	}
 	assertNoStrandedCordon(t, ns, "run", node)
+	assertResultRecordsAreOwnedAndCollected(t, ns, run, node)
+}
+
+// assertResultRecordsAreOwnedAndCollected checks the run's BurnInResult record
+// for node holds the result, and that deleting the run takes it away (issue
+// #630). envtest runs no garbage collector, so this is the tier that can see
+// the owner reference actually do its job.
+func assertResultRecordsAreOwnedAndCollected(t *testing.T, ns string, run *burninv1alpha1.BurnInRun, node string) {
+	t.Helper()
+	ctx := context.Background()
+	list := func() []burninv1alpha1.BurnInResult {
+		var recs burninv1alpha1.BurnInResultList
+		if err := k8s.List(ctx, &recs, client.InNamespace(ns),
+			client.MatchingLabels{"burnin.glimmer.ai/run": run.Name}); err != nil {
+			t.Fatalf("list BurnInResults: %v", err)
+		}
+		return recs.Items
+	}
+	recs := list()
+	if len(recs) != 1 || recs[0].Spec.Node != node || len(recs[0].Spec.Results) != 1 ||
+		recs[0].Spec.Results[0].Phase != run.Status.Phase {
+		t.Fatalf("records = %+v, want one for %s holding the %s result", recs, node, run.Status.Phase)
+	}
+	if err := k8s.Delete(ctx, run); err != nil {
+		t.Fatalf("delete run: %v", err)
+	}
+	eventually(t, 2*time.Minute, "the run's BurnInResult records to be garbage-collected", func() error {
+		if n := len(list()); n > 0 {
+			return fmt.Errorf("%d record(s) outlived their run", n)
+		}
+		return nil
+	})
 }
 
 // TestAThresholdViolationIsAHardwareFailAndNotAnError keeps the two apart.
@@ -227,7 +262,53 @@ func TestAThresholdViolationIsAHardwareFailAndNotAnError(t *testing.T) {
 				"the report has to say so", v.Metric, v.Cause)
 		}
 	}
+
+	// spec.onFailure defaults to KeepCordoned (#634): the node that failed stays
+	// out of service, carrying a failure hold and NOT the run's cordon stamp,
+	// until a human releases it.
+	t.Cleanup(func() { requestHoldRelease(t, node) })
+	eventually(t, 2*time.Minute, "the failed node to be held for a human", func() error {
+		n := getNode(t, node)
+		if !n.Spec.Unschedulable {
+			return fmt.Errorf("node %s is schedulable — a node that failed acceptance went back to the scheduler", node)
+		}
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+			return fmt.Errorf("node %s carries no failure hold", node)
+		}
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationCordonOwner]; ok {
+			return fmt.Errorf("node %s still carries the run's cordon stamp", node)
+		}
+		return nil
+	})
+
+	// The documented release (what `burnin release` sets), acted on by the
+	// running operator.
+	requestHoldRelease(t, node)
+	eventually(t, 2*time.Minute, "the release to clear the hold", func() error {
+		if _, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHold]; ok {
+			return fmt.Errorf("node %s is still held", node)
+		}
+		return nil
+	})
 	assertNoStrandedCordon(t, ns, "run", node)
+}
+
+// requestHoldRelease sets the release annotation `burnin release` sets, on a
+// node that carries a failure hold.
+func requestHoldRelease(t *testing.T, node string) {
+	t.Helper()
+	n := getNode(t, node)
+	if _, held := n.Annotations[burninv1alpha1.AnnotationFailureHold]; !held {
+		return
+	}
+	patch := client.MergeFrom(n.DeepCopy())
+	if n.Annotations == nil {
+		n.Annotations = map[string]string{}
+	}
+	n.Annotations[burninv1alpha1.AnnotationReleaseHold] = time.Now().UTC().Format(time.RFC3339)
+	if err := k8s.Patch(context.Background(), n, patch); err != nil {
+		t.Errorf("request release of %s: %v", node, err)
+	}
 }
 
 // TestAnUndeclaredExitTwoIsAnErrorNotASkip is the cluster-level proof for #103.
@@ -281,9 +362,15 @@ func TestASkippingRunnerIsNotAFailure(t *testing.T) {
 	)
 
 	run := awaitTerminal(t, ns, "run", 5*time.Minute)
-	if run.Status.Phase != burninv1alpha1.RunPassed {
-		t.Fatalf("phase = %q, want Passed — a skip is not evidence either way: %s",
+	// Not Failed: a skip is not a hardware verdict. Not Passed either: the only
+	// required test skipped, so nothing was measured, and the run is Error with
+	// reason NoEvidence rather than an acceptance of an unmeasured node.
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error — a skip is not evidence either way: %s",
 			run.Status.Phase, summarise(run))
+	}
+	if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionEvidenceSufficient); c == nil || c.Reason != burninv1alpha1.ReasonNoEvidence {
+		t.Errorf("condition %s = %+v, want reason %s", burninv1alpha1.ConditionEvidenceSufficient, c, burninv1alpha1.ReasonNoEvidence)
 	}
 	if run.Status.Skipped != 1 || run.Status.Failed != 0 {
 		t.Errorf("counters skipped=%d failed=%d, want 1 and 0", run.Status.Skipped, run.Status.Failed)

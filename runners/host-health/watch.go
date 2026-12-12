@@ -294,7 +294,7 @@ func (wt *watcher) observe(r kmwRecord) {
 		Source:   source,
 		Seq:      e.Seq,
 		Severity: e.Severity,
-		Classes:  e.Classes,
+		Classes:  []string{e.Class},
 		Device:   e.BDF,
 		Code:     e.Code,
 		Detail:   clampDetail(e.Line),
@@ -353,15 +353,38 @@ func watchCounters(aer aerSample, nic nicSample, amd amdSample, edac edacSample)
 	return m
 }
 
-// counterSeverity is what one increment of each counter means, in the shared
-// table's vocabulary.
-var counterSeverity = map[string]string{
-	"pcie_aer_correctable":   "corrected",
-	"pcie_aer_nonfatal":      "uncorrected",
-	"pcie_aer_fatal":         "fatal",
-	"nic_link_down":          "fault",
-	"amdgpu_ras_uncorrected": "uncorrected",
-	"amdgpu_ras_corrected":   "corrected",
+// counterSeverity is what one increment of each sysfs counter means, in the
+// ONE severity vocabulary every fault event uses: pkg/kernsig's info, warn and
+// fatal, the same words a kernel-log event carries. A counter's movement and
+// the kernel line that reports the same fault therefore read the same, and the
+// mapping is taken from the kernsig row for that line wherever one exists:
+//
+//	counter                  severity  kernsig row describing the same event
+//	pcie_aer_correctable     info      aer_corrected (Info)
+//	pcie_aer_nonfatal        warn      aer_uncorrected (Warn)
+//	pcie_aer_fatal           fatal     aer_uncorrected_fatal (Fatal)
+//	amdgpu_ras_corrected     info      (corrected: the repair worked)
+//	amdgpu_ras_uncorrected   fatal     ras_uncorrectable (Fatal)
+//	edac_mc<N>_ce            info      edac_ce (Info)
+//	edac_mc<N>_ue            warn      edac_ue (Warn)
+//	nic_link_down            warn      none; a flap is worth a human's eyes
+//
+// The words the sysfs counters used to be described in — corrected,
+// uncorrected, fault — are what the counter NAMES already say, so they are
+// not repeated as a second severity scale. Severity is a label for a human
+// reading the timeline and never gates: what gates is the counter, judged by
+// the profile's thresholds (edac_ue_delta, nic_link_down and the AER totals
+// gate whatever their events are labelled).
+//
+// The values are zz_kernsig.go's own kmwSeverity constants, rendered by its
+// String method, so the two sides cannot spell a level differently.
+var counterSeverity = map[string]kmwSeverity{
+	"pcie_aer_correctable":   kmwSevInfo,
+	"pcie_aer_nonfatal":      kmwSevWarn,
+	"pcie_aer_fatal":         kmwSevFatal,
+	"nic_link_down":          kmwSevWarn,
+	"amdgpu_ras_uncorrected": kmwSevFatal,
+	"amdgpu_ras_corrected":   kmwSevInfo,
 }
 
 // severityOf adds the per-controller EDAC counters, whose names carry the
@@ -369,11 +392,11 @@ var counterSeverity = map[string]string{
 func severityOf(name string) string {
 	if strings.HasPrefix(name, "edac_") {
 		if strings.HasSuffix(name, "_ue") {
-			return "uncorrected"
+			return kmwSevWarn.String()
 		}
-		return "corrected"
+		return kmwSevInfo.String()
 	}
-	return counterSeverity[name]
+	return counterSeverity[name].String()
 }
 
 // counterEvents turns counter movement between two reads into events. The
