@@ -810,6 +810,10 @@ type TestResult struct {
 	// +optional
 	Cycle *CycleProgress `json:"cycle,omitempty"`
 
+	// ThermalCycle is a thermal cycling soak's progress (spec.soak.thermalCycle).
+	// +optional
+	ThermalCycle *ThermalCycleProgress `json:"thermalCycle,omitempty"`
+
 	// RunnerImages are the runner images this test actually executed: the
 	// kubelet's imageID for every runner container that started, across every
 	// attempt and every pod of the unit (both ends of a Pair, every rank of a
