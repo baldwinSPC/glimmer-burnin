@@ -183,6 +183,20 @@ jobs:
           go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.2 crd rbac:roleName=burnin-manager-role webhook paths=./... output:crd:artifacts:config=config/crd output:rbac:artifacts:config=config/rbac
           git diff --exit-code api/ config/ || { echo "::error::generated code/manifests are stale — run 'make generate manifests' and commit"; exit 1; }
 
+      # Blocking, and the same shape as the CRD drift check above: the reference
+      # under docs/reference is generated from api/, pkg/contract and runners/,
+      # and a page that no longer matches the code is worse than no page.
+      # hack/refdocs' TestReferenceIsCurrent asserts the same thing inside
+      # `go test`; this step also catches a page the generator would now delete.
+      - name: Reference docs drift check
+        run: |
+          go run ./hack/refdocs
+          if [ -n "$(git status --porcelain docs/reference)" ]; then
+            git status --porcelain docs/reference
+            echo "::error::docs/reference is stale — run 'make docs' and commit"
+            exit 1
+          fi
+
   # ── supply chain: licences, vulnerabilities, lint ─────────────────────────────
   #
   # BLOCKING, all three, like everything else in this file. #177 filed these as a

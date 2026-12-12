@@ -99,6 +99,7 @@ is injected at runtime from the host driver by the NVIDIA Container Toolkit.
 ```sh
 make generate        # deepcopy methods (controller-gen)
 make manifests       # CRDs + RBAC
+make docs            # docs/reference: CRD, metric and runner reference
 make test            # unit tests + envtest (envtest skips without its binaries)
 make lint            # gofmt + go vet
 make build           # binary
@@ -135,6 +136,17 @@ manifests`, copy `config/crd/*` into `deploy/charts/glimmer-burnin/crds/`, and
 **commit the results** (`zz_generated.deepcopy.go`, `config/crd/*`,
 `config/rbac/*`, the chart copies). CI checks for drift.
 
+**`docs/reference/` is generated: run `make docs` after changing anything it is
+read from, and commit the result.** That is an API type or marker (`api/`), a
+registered metric (`pkg/contract/metrics.go`, `sweep.go`), a runner's source,
+image pin, posture, skip markers or aliases, or the per-runner verdict table
+`hack/refdocs/runnermeta.go`. Never edit the pages by hand.
+`hack/refdocs/TestReferenceIsCurrent` and a CI step fail while a page is stale,
+so a merge that changes a metric or a runner needs only `make docs` after it.
+A new runner directory needs a `runnermeta.go` entry (summary, and when it
+exits 1, 2 and 3), and a registered metric no runner source names needs a
+`Composes` or `operatorDerived` entry; the tests there say which.
+
 **Both API versions have ONE schema, and that is enforced.** Every type below
 the root kinds in `api/v1beta1` is an alias of its `v1alpha1` type, so a field
 change is made once, in `api/v1alpha1`. The apiserver converts with strategy
@@ -149,7 +161,7 @@ kind markers in `api/v1beta1/types.go` must mirror `v1alpha1`'s (with
 `+kubebuilder:storageversion` only on `v1alpha1`).
 
 CI (`.github/workflows/ci.yml`) runs build, vet, gofmt, test, the
-standalone-import guard, the CRD drift check, and the supply-chain job (licence
+standalone-import guard, the CRD drift check, the reference-docs drift check, and the supply-chain job (licence
 policy, `govulncheck`, `golangci-lint`). All of them are **blocking** — nothing
 there is informational.
 
