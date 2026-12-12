@@ -1,0 +1,40 @@
+# Statistic names from `ethtool -S` on an mlx5_core port (ConnectX-6 Dx,
+# 100GbE), trimmed to the groups this reader classifies plus neighbours it
+# must NOT classify. Names are the driver's own (en_stats.c).
+rx_packets: 0
+rx_bytes: 0
+tx_packets: 0
+rx_csum_complete: 0
+rx_out_of_buffer: 0
+rx_packets_phy: 0
+rx_bytes_phy: 0
+tx_bytes_phy: 0
+rx_discards_phy: 0
+tx_discards_phy: 0
+rx_crc_errors_phy: 0
+rx_in_range_len_errors_phy: 0
+rx_symbol_err_phy: 0
+tx_pause_ctrl_phy: 0
+rx_pause_ctrl_phy: 0
+rx_unsupported_op_phy: 0
+rx_pcs_symbol_err_phy: 0
+rx_corrected_bits_phy: 0
+rx_err_lane_0_phy: 0
+rx_err_lane_1_phy: 0
+rx_prio0_bytes: 0
+rx_prio0_packets: 0
+rx_prio0_discards: 0
+tx_prio0_bytes: 0
+rx_prio0_pause: 0
+rx_prio0_pause_duration: 0
+tx_prio0_pause: 0
+tx_prio0_pause_duration: 0
+rx_prio0_pause_transition: 0
+rx_prio3_pause: 0
+rx_prio3_pause_duration: 0
+tx_prio3_pause: 0
+tx_prio3_pause_duration: 0
+rx_prio7_pause: 0
+tx_prio7_pause: 0
+module_unplug: 0
+module_bus_stuck: 0

@@ -70,7 +70,7 @@ RUN set -eu; \
       fi; \
     done
 
-COPY rccl_pair.cc collective_bw.h /src/
+COPY rccl_pair.cc collective_bw.h fabric_counters.h /src/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \

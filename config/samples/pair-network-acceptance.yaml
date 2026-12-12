@@ -163,6 +163,20 @@ spec:
     - metric: bandwidthGbps
       comparison: GreaterThanOrEqual
       value: "89"
+    # The link's error counters at both ends over the test (#948). Commented
+    # out ON PURPOSE: the default image pin predates them, and a gate on a
+    # metric the runner never emits fails every node (absence is not a
+    # declaration, under any applicability). Uncomment once the default pin
+    # is rebuilt from source carrying zz_fabriccounters.go and re-verified,
+    # or set spec.runner.image to such a build.
+    # - metric: fabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
+    # - metric: serverFabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
@@ -269,6 +283,20 @@ spec:
     - metric: busBandwidthGBs
       comparison: GreaterThanOrEqual
       value: "19.913"
+    # The link's error counters at both ends over the test (#948). Commented
+    # out ON PURPOSE: the default image pin predates them, and a gate on a
+    # metric the runner never emits fails every node (absence is not a
+    # declaration, under any applicability). Uncomment once the default pin
+    # is rebuilt from source carrying zz_fabriccounters.go and re-verified,
+    # or set spec.runner.image to such a build.
+    # - metric: fabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
+    # - metric: serverFabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

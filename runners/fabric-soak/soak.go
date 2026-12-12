@@ -67,6 +67,10 @@ type soak struct {
 	// window's bandwidth in a UTC-timed bucket, each failed or refused window
 	// as an event. Evidence only; nothing above reads it.
 	log devLog
+
+	// fabric is the per-window fabric counter series (#948, fabricseries.go).
+	// nil records nothing, which is what the window tests use.
+	fabric *fabricWindowLog
 }
 
 // recordConnectRetry counts one refused attempt that a later attempt recovered.

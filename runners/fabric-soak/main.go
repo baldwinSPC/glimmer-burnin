@@ -284,6 +284,9 @@ func run() int {
 		// request always has one to difference against.
 		sysfs := sysfsRoot()
 		before := readRailCounters(sysfs, ports)
+		// The shared reader's wider set (#948) over the same span, reported by
+		// this end itself as serverFabricErrorDelta.
+		fw := StartFabricWatch(sysfs, fabricActivePorts(ports), FabricSystemEthtool())
 		railReason := ""
 		if railErr != nil {
 			railReason = railErr.Error()
@@ -304,7 +307,7 @@ func run() int {
 			}
 			return fin(exitError, "a rail on this node cannot be exercised: %v", railErr)
 		}
-		result := runServer(deadline, cs, ports, before)
+		result := runServer(deadline, cs, ports, before, fw)
 		debugNeverExit(result)
 		return result
 	}
@@ -389,7 +392,7 @@ func serverDeadline(start time.Time, durationSeconds, windowSeconds int) time.Ti
 // everywhere in this project. It takes its part in each window when the client
 // asks over the control channel (controlServer.window): a listener for a
 // forward window, the sender for a reverse one.
-func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before railCounters) int {
+func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before railCounters, fw *FabricWatch) int {
 	time.Sleep(time.Until(deadline))
 	cs.stopRunning()
 	launches := cs.launches.Load()
@@ -400,6 +403,9 @@ func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before r
 	// client fetched after its last window (serveControl): the client decides
 	// the pair, so that is where a threshold on it is evaluated.
 	logServerCounters(before, readRailCounters(sysfsRoot(), ports))
+	if why := FabricReport(fw.Finish(), true, metric, logf); why != "" {
+		return fin(exitError, "%s (the %s end)", why, pairRoleServer)
+	}
 	// "launch(es)", never "window(s)": this counts how many times THIS END
 	// started perftest, not how many windows completed — the server has no
 	// view of that and never decides the verdict (see above). Printed as a
@@ -419,8 +425,13 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 	// included it would attribute the setup's errors to the soak.
 	sysfs := sysfsRoot()
 	before := readRailCounters(sysfs, ports)
+	// The shared reader (#948): the run's delta, and a reading after every
+	// window for the series.
+	fports := fabricActivePorts(ports)
+	fw := StartFabricWatch(sysfs, fports, FabricSystemEthtool())
 
 	var s soak
+	s.fabric = newFabricWindowLog(sysfs, fports, FabricSystemEthtool())
 	s.begin(time.Now())
 	if msg := soakWindows(&s, rot, wr, deadline, memlockSoft); msg != "" {
 		return fin(exitError, "%s", msg)
@@ -441,6 +452,8 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 
 	emit(&s, rot, &counterReport{rails: rails, clean: clean, read: read}, false)
 	emitServerCounters(server)
+	fabricWhy := FabricReport(fw.Finish(), false, metric, logf)
+	fmt.Print(s.fabric.artifact())
 	// The per-window series, once, at the end: evidence for burnin compare
 	// --drift, never part of the verdict (pkg/runner lifts the fence out before
 	// the metric scanner sees it).
@@ -477,6 +490,9 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 		return fin(exitError, "a port error counter went backwards or disappeared on the %s end (node %s) "+
 			"during the soak, so its port was reset mid-run and the error delta over the window does not exist; "+
 			"the link is unjudged", pairRoleServer, peerNode)
+	}
+	if fabricWhy != "" {
+		return fin(exitError, "%s (against %s, node %s)", fabricWhy, peerHost, peerNode)
 	}
 
 	logf("fabric-soak: %d windows, min %.2f / mean %.2f / max %.2f Gb/s, sd %.2f",
@@ -550,6 +566,8 @@ func soakWindows(s *soak, rot *rotation, wr windowRunner, deadline time.Time, me
 				s.recordAt(sl, bw.AverageGbps, true)
 			}
 		}
+
+		s.fabric.window()
 
 		if time.Since(lastEmit) >= emitEverySeconds*time.Second {
 			emit(s, rot, nil, true)

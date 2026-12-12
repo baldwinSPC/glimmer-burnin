@@ -57,6 +57,22 @@ var metricAliases = map[string]string{
 
 	// The management library's refusals, whichever library it is.
 	"driverRefusedReads": "nvmlUnsupported",
+
+	// fingerprint-probe's link metrics (#725), named for InfiniBand (#685).
+	// They read /sys/class/infiniband ports whose link layer is InfiniBand;
+	// the alias names the place on the node, the scale-out fabric link, so a
+	// profile for a fleet whose fabric is not InfiniBand-branded is not spelt
+	// in that fabric's terms. What each counts is unchanged.
+	"fabricLinkPortCount":          "ibPortCount",
+	"fabricLinkPortsNotActive":     "ibPortsNotActive",
+	"fabricLinkPortsNotLinkUp":     "ibPortsNotLinkUp",
+	"fabricLinkRateMinGbps":        "ibPortRateMinGbps",
+	"fabricLinkWidthMin":           "ibPortWidthMin",
+	"fabricLinkSymbolErrorsDelta":  "ibSymbolErrorsDelta",
+	"fabricLinkSymbolErrorsTotal":  "ibSymbolErrorsTotal",
+	"fabricLinkErrorRecoveryDelta": "ibLinkErrorRecoveryDelta",
+	"fabricLinkDownedDelta":        "ibLinkDownedDelta",
+	"fabricLinkRcvErrorsDelta":     "ibPortRcvErrorsDelta",
 }
 
 // ResolveMetric returns the canonical name for a vendor-neutral alias, and any

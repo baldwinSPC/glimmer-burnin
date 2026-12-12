@@ -266,6 +266,15 @@ internal/hwcatalogstamp/ renders pkg/hwcatalog's model and arch target as the
 internal/kernsigstamp/ renders pkg/kernsig as host-health's Go copy and the soak
                      family's kmsg/kernsig_table.h (go run ./hack/kernsigstamp;
                      a test here holds both byte-identical)
+internal/fabriccounters/ the one fabric port health reader (#948): RDMA
+                     counters + hw_counters, ethtool pause/FEC/PHY errors by
+                     driver, module DOM and alarm flags; before/after deltas
+                     (backwards or vanished = Error) and fabric-soak's
+                     per-window fabric-counters.jsonl. nccl-rocm's C++ half,
+                     fabric_counters.h, is held to it by cxx_test.go
+internal/fabriccountersstamp/ renders it into every Go fabric runner as
+                     zz_fabriccounters*.go (go run ./hack/fabriccountersstamp;
+                     a test here holds the copies byte-identical)
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples

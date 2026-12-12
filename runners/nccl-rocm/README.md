@@ -166,6 +166,33 @@ or no size producing a timed result. Hardware unjudged, retry available.
 **Skip (2)** — a Node-scope invocation with fewer than two devices — every
 Strix Halo box, one iGPU each. When the operator reports `BURNIN_RUN_NODE_COUNT=1` the reason leads with "only one node in scope for a collective; nothing to pair with". That count only changes the wording; the decision is still the device count. A Pair or Group test over one node is refused at plan time as an `Error` (a misconfigured run), not skipped.
 
+## Fabric counters (#948)
+
+Every fabric runner (ib-write-bw, gpudirect-rdma, nccl, nccl-rocm, fabric-bw,
+fabric-soak) reads the ports it exercises before and after the measurement
+with one shared reader, `internal/fabriccounters`, stamped into the Go runners
+as `zz_fabriccounters*.go` (`go run ./hack/fabriccountersstamp`; never edit a
+copy) and written again in C++ as nccl-rocm's `fabric_counters.h`. It reads
+the RDMA port `counters/` and `hw_counters/`, the netdev's ethtool statistics
+by driver (mlx5_core, bnxt_en: per-priority pause, FEC corrected bits and
+uncorrectable blocks, post-FEC frame errors) and the module EEPROM (temperature,
+lane power and bias, the module's own alarm flags; needs CAP_NET_ADMIN).
+
+- `fabricErrorDelta` (client or Group rank) and `serverFabricErrorDelta` (a
+  Pair's server end) sum the error-class counters that moved. Gate `Equal 0`
+  with `RequiredIfMeasurable`. Omitted when no error counter could be read.
+- A counter that went backwards or disappeared, or a port that vanished, makes
+  the run Error: the delta over the run does not exist.
+- Congestion (`fabricPauseFramesDelta`, `fabricEcnMarkedDelta`,
+  `fabricCnpSentDelta`, `fabricCnpHandledDelta`, `fabricOutOfSequenceDelta`)
+  is evidence. Pre-FEC corrections are gated as a rate, `fabricPreFecBer`, and
+  symbol errors as `fabricSymbolErrorRate`, per bit received.
+- fabric-soak also reads after every window and emits the series as the
+  `fabric-counters.jsonl` artifact, one line per port per window.
+
+nccl-rocm reads only the sysfs half (every ACTIVE port): no ethtool or
+module figures yet.
+
 ## Status — read before pinning
 
 - **NOT VERIFIED ON HARDWARE.** The bandwidth arithmetic and sweep selection are
