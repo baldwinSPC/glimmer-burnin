@@ -366,10 +366,14 @@ var conformanceMatrix = map[string]conformance{
 			"randReadIops", "randReadP99LatencyUs"},
 		exec: []execCase{
 			{
+				// With no DISK_IO_PATH it measures the NVMe-backed mounts it
+				// finds through /proc/self/mountinfo and /sys/block, so on a
+				// host with a local NVMe namespace this is not a no-path run.
 				id: caseNoDevice, name: "no declared path to measure",
-				env:    map[string]string{"BURNIN_DURATION_SECONDS": "5"},
-				want:   runner.VerdictSkip,
-				marker: `^DISK_IO_SKIP: `,
+				env:           map[string]string{"BURNIN_DURATION_SECONDS": "5"},
+				requireAbsent: []string{"/sys/block/nvme*"},
+				want:          runner.VerdictSkip,
+				marker:        `^DISK_IO_SKIP: `,
 			},
 		},
 		delegated: map[caseID][]string{
