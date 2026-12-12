@@ -464,6 +464,14 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		}
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
+	// A mixed-load stage whose members' summed requests a target cannot hold
+	// at once is refused now, while the run holds nothing (stages.go).
+	if err := r.checkStageFit(ctx, p); err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
 	// Scale-up domains: a Same-domain Pair or Group inside one domain, and no
 	// Rack or Group run taking only part of a domain.
 	if err := r.checkScaleUpDomains(ctx, p); err != nil {
@@ -1942,7 +1950,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 				res.SegmentsCompleted+1, message, res.Continuity.Interruptions, maxInterruptions(&t.Spec))
 			return
 		}
-		if res.ErrorRetries < retryOnErrorLimit(run) {
+		if res.ErrorRetries < retryLimitFor(run, t) { // a stage member: never (stages.go)
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
 			// repeat nor a segment: RepeatsCompleted and SegmentsCompleted are

@@ -38,12 +38,81 @@ soak is admitted only when two slots are free, and never at the default cap of 1
 (the run refuses at start with that explanation). **A Group needs
 `maxConcurrentNodes >= ` its target count**, refused at start otherwise.
 
+**A mixed-load stage counts as its longest member.** Profile entries that share
+a `stage` name run at the same time on each node, so `status.estimate` and
+`burnin plan estimate` add the stage's longest member once, not the sum of its
+members, and add no retries for them (a stage member is never retried; see
+below). Rows marked `[stage <name>]` in the CLI's table overlap; summing them
+overstates the run.
+
 ### Getting capacity back now
 
 `spec.cancel` with `CancelImmediate` is the tool. It is not graceful and is not
 meant to be: it exists for the case where somebody needs the hardware back this
 minute. A cancelled run's results are kept and its verdict is `Cancelled`, which
 is terminal and is never a hardware finding.
+
+---
+
+## Combined load: several runners on one node at once
+
+Many faults show only under combined load: VRM droop when the GPUs and the host
+draw together, thermal coupling between neighbouring parts, PCIe or NVLink errors
+once the board is hot. A runner on its own passes on a node that fails all of
+them together. A **mixed-load stage** runs them together:
+[`config/samples/combined-load.yaml`](../config/samples/combined-load.yaml) holds
+a thermal soak, a power swing, a Node-scope NCCL all-reduce and a host memory
+stress on each node as one stage.
+
+```yaml
+spec:
+  tests:
+    - {testRef: combined-compute, stage: combined}
+    - {testRef: combined-power,   stage: combined}
+    - {testRef: combined-fabric,  stage: combined}
+    - {testRef: combined-memory,  stage: combined}
+```
+
+What the operator does with a stage:
+
+- **One window.** Every member that honours a duration is pinned to the
+  longest member duration, so the node carries every load for the whole stage.
+- **One start.** The members launch in the same pass. Under the load-shaping
+  annotation they share **one** start-jitter draw, keyed on the stage, so all of
+  them start at the same moment; the run's ramp is their shared warm-up. A
+  power-swing member jitters with the stage; only when the run pins a
+  rack-synchronised power-swing schedule does the whole stage skip the jitter.
+- **One unit of load.** The first member takes the node's concurrency slot and
+  the rest find the node already held. The rack gate and budget, the
+  BurnInPolicy and every BurnInFacilityCeiling count the node **once**, at its
+  declared full-load draw (`burnin.glimmer.ai/power-watts`, or the ceiling's
+  `nodeWatts`). That figure is the whole node under load, which is what a
+  combined load is. The API has no per-test power figure to add up.
+- **No double-booked devices.** At start, before anything is cordoned, the
+  members' requests are summed per resource (each resolved for the node's
+  vendor) and held against every target's allocatable. A stage that does not
+  fit, such as two members each asking for the whole board, is refused as
+  `InfeasibleStage`, naming the resource and both figures. Split the board
+  between the members instead: the sample gives 4, 2 and 2 of an 8-GPU node to
+  the soak, the swing and the collective.
+- **Each member keeps its own verdict**, judged on its own thresholds.
+  `status.stages` adds one fail-closed verdict per (stage, node): any member
+  Failed fails it; an Error, or members whose final attempts never overlapped,
+  makes it an Error.
+- **No retries.** A stage member is never retried, whatever
+  `retryOnErrorLimit` says. Its partners have usually finished by then, so the
+  retry would run alone and its pass would describe a load the node never
+  carried. Its Error stands, and the stage is an Error with it.
+
+Members must be adjacent in the profile, Node scope, not out-of-band, neither
+segmented nor repeated, and there must be at least two; the run is refused at
+start otherwise. Pair-scope fabric tests (`fabric-soak`, `fabric-bw`) span two
+nodes and cannot join a stage; the Node-scope `nccl` collective is the fabric
+load. It runs its sweep and exits rather than filling the window
+(`BURNIN_NCCL_ITERS` lengthens it).
+
+`burnin run` refuses a staged profile: it executes tests one after another, so
+it could never apply the combined load. Run it under the operator.
 
 ---
 
