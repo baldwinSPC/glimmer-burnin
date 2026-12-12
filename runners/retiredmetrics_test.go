@@ -28,7 +28,14 @@ var retiredMetrics = map[string]string{
 func TestNoRunnerSourceEmitsARetiredMetric(t *testing.T) {
 	sources := map[string]bool{".go": true, ".h": true, ".cuh": true, ".cu": true, ".cc": true, ".cpp": true, ".hip": true}
 	checked := 0
-	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+	// Read through an os.Root so the walk cannot be led out of runners/.
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	fsys := root.FS()
+	err = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !sources[filepath.Ext(p)] {
 			return err
 		}
@@ -37,7 +44,7 @@ func TestNoRunnerSourceEmitsARetiredMetric(t *testing.T) {
 		if strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, "_test.cc") {
 			return nil
 		}
-		b, err := os.ReadFile(p)
+		b, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err
 		}
