@@ -152,7 +152,7 @@ const openMPIDiagnostic = "btl_tcp_if_include=eth0\n"
 
 func TestRelayedSolverOutputParsesAsProse(t *testing.T) {
 	var buf bytes.Buffer
-	pw := &prefixWriter{prefix: "[hpl-mxp-solver] | ", out: &buf}
+	pw := &prefixWriter{prefix: "[hpl-mxp-solver] | ", stderr: &buf}
 	_, _ = pw.Write([]byte(passingReport + failingReport + errorReport + openMPIDiagnostic))
 	pw.flush()
 	res := runner.Parse(kind, buf.String(), 0)

@@ -187,7 +187,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.float("write_bandwidth_mbs", res.writeMBs())
 		em.text("sat_status", string(res.status))
 	}
-	fmt.Fprint(stdout, res.devlogArtifact()) // #755
+	writeDevlog(stdout, res.devlogArtifact()) // #755
 
 	return decide(res, runErr)
 }

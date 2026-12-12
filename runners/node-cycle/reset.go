@@ -99,7 +99,7 @@ func runPowerCycle(ctx context.Context, cfg resetConfig, w io.Writer) int {
 	}
 	// A line, not metrics: the operator drives the loop and writes the loop's
 	// metrics; this pod's job ends at "the BMC accepted it".
-	fmt.Fprintf(w, "%s accepted ResetType %s for %s\n", base.Host, cfg.resetType, system)
+	fmt.Fprintf(w, "%s accepted ResetType %s for %s\n", sanitize(base.Host), sanitize(cfg.resetType), sanitize(system))
 	return exitPass
 }
 

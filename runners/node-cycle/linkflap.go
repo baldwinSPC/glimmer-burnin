@@ -149,10 +149,10 @@ func runLinkFlap(ctx context.Context, cfg linkFlapConfig, l links, w io.Writer) 
 		return errorOut(w, "interrupted after %d of %d flaps on %s", done, cfg.count, cfg.iface)
 	}
 	if failures > 0 {
-		fmt.Fprintf(w, "%s did not retrain within %s after %d of %d flaps\n", cfg.iface, cfg.linkTimeout, failures, done)
+		fmt.Fprintf(w, "%s did not retrain within %s after %d of %d flaps\n", sanitize(cfg.iface), cfg.linkTimeout, failures, done)
 		return exitFail
 	}
-	fmt.Fprintf(w, "%s retrained after every one of %d flaps\n", cfg.iface, done)
+	fmt.Fprintf(w, "%s retrained after every one of %d flaps\n", sanitize(cfg.iface), done)
 	return exitPass
 }
 

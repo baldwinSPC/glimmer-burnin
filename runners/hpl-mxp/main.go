@@ -309,7 +309,7 @@ func mpirunArgs(hostname string, nranks, perNode, n, nb int, precision string, s
 // relayed line is prose whatever it says.
 func runJob(args []string) (int, string) {
 	var buf bytes.Buffer
-	pw := &prefixWriter{prefix: "[hpl-mxp-solver] | ", out: os.Stderr}
+	pw := &prefixWriter{prefix: "[hpl-mxp-solver] | ", stderr: os.Stderr}
 	cmd := exec.Command(filepath.Join(ompiPrefix, "bin", "mpirun"), args...)
 	sink := io.MultiWriter(&buf, pw)
 	cmd.Stdout = sink
@@ -330,7 +330,7 @@ func runJob(args []string) (int, string) {
 type prefixWriter struct {
 	mu      sync.Mutex
 	prefix  string
-	out     io.Writer
+	stderr  io.Writer // the benchmark's prose goes to stderr, never stdout
 	partial []byte
 }
 
@@ -343,7 +343,7 @@ func (p *prefixWriter) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		fmt.Fprintf(p.out, "%s%s\n", p.prefix, p.partial[:i])
+		fmt.Fprintf(p.stderr, "%s%s\n", p.prefix, p.partial[:i])
 		p.partial = p.partial[i+1:]
 	}
 	return len(b), nil
@@ -353,7 +353,7 @@ func (p *prefixWriter) flush() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.partial) > 0 {
-		fmt.Fprintf(p.out, "%s%s\n", p.prefix, p.partial)
+		fmt.Fprintf(p.stderr, "%s%s\n", p.prefix, p.partial)
 		p.partial = nil
 	}
 }

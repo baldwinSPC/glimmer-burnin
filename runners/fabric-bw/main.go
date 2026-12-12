@@ -770,7 +770,7 @@ func runTool(args []string, timeout time.Duration) (string, error) {
 func echo(phase, out string) {
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if strings.TrimSpace(line) != "" {
-			fmt.Printf("| %s | %s\n", phase, line)
+			fmt.Printf("| %s | %s\n", flatten(phase), flatten(line))
 		}
 	}
 }
