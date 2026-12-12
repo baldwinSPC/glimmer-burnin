@@ -55,6 +55,12 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
       -I /src \
       -o /out/gpudirect_storage /src/gpudirect_storage.cu -ldl
 
+# The image must carry device code for every part in the catalog; which sm_*
+# targets a build really has is otherwise checked by nobody.  The target list
+# lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/gpudirect_storage
+
 # Fail the build rather than ship an image that drags in an NVIDIA .so —
 # libcufile included, which is the one this runner is most tempted by.
 RUN ldd /out/gpudirect_storage | tee /out/ldd.txt \

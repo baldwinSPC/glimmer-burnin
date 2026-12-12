@@ -52,6 +52,12 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
       -I /src \
       -o /out/p2p_link_soak /src/p2p_link_soak.cu
 
+# The image must carry device code for every part in the catalog; which sm_*
+# targets a build really has is otherwise checked by nobody.  The target list
+# lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/p2p_link_soak
+
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
 # libcublas and libnccl are in the pattern on purpose: they are what a future
 # edit of a GPU-to-GPU runner is most likely to reach for.
