@@ -1,0 +1,106 @@
+# Rack-synchronised power steps: power-swing pulse mode at GROUP scope. Every
+# target node's GPUs step idle -> full -> idle on one millisecond grid, and the
+# nodes start that grid at the same instant, so the power shelf and busbar see
+# the SUM of every node's step. See runners/power-swing/README.md, "Across a
+# rack: Group scope".
+#
+# How the nodes line up: each rank sets its devices up, then meets the others
+# at a start barrier on rank 0. Rank 0 measures every rank's clock against its
+# own and releases them all at one instant, expressed on each rank's own clock,
+# so the alignment does not depend on NTP. syncBarrierSkewBoundMs reports the
+# worst start skew between any two nodes.
+#
+# THE RUN IS REFUSED until the power it puts on the feed is written down:
+#   - every target Node carries burnin.glimmer.ai/power-watts (whole watts, the
+#     node's draw at full load), e.g.
+#       kubectl annotate node tray-01 burnin.glimmer.ai/power-watts=1400
+#   - the BurnInRun carries burnin.glimmer.ai/rack-power-budget-watts, the watts
+#     the facility has agreed this step may draw.
+# The targets' draws must sum to no more than the budget. Stage the amplitude
+# through the target list: two nodes first, then more, run by run.
+#
+# The power-swing image is not published or pinned yet (no hardware pass), so
+# the image below is a placeholder to replace with your own build.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: power-pulse-rack
+spec:
+  kind: power-swing
+  scope: Group
+  durationSeconds: 300
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
+    env:
+      # Required at Group scope: only pulse mode has the start barrier.
+      - name: BURNIN_POWER_SWING_MODE
+        value: pulse
+      - name: BURNIN_POWER_PULSE_PERIOD_MS
+        value: "100"
+      - name: BURNIN_POWER_PULSE_DUTY_PCT
+        value: "50"
+    # Rank 0 listens for the other ranks on this port (BURNIN_SYNC_BARRIER_PORT,
+    # default 29411). The probe makes rank 0's Ready mean "the barrier is
+    # listening", which is what the operator waits for before creating the
+    # other ranks; the barrier drops a probe connection that says nothing. The
+    # probe lands on every rank, and only rank 0 listens, so the other ranks
+    # show not-Ready; the operator never waits on their readiness. Without the
+    # probe the workers start as soon as rank 0's container does and retry the
+    # connection, which also works.
+    readinessProbe:
+      tcpSocket:
+        port: 29411
+      periodSeconds: 2
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # Folded across the rack: Sum, so one node's lost device fails the rack
+    # result, and the message names which tray it was.
+    - metric: pulseLostDevices
+      comparison: Equal
+      value: "0"
+    - metric: pulseXidEvents
+      comparison: Equal
+      value: "0"
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: pulsePowerCapDrops
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: pulseHwSlowdownEvents
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: power-pulse-rack
+spec:
+  tests:
+    - testRef: power-pulse-rack
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInRun
+metadata:
+  name: power-pulse-rack-stage-1
+  annotations:
+    # Two 1400 W trays: 2800 W must fit.
+    burnin.glimmer.ai/rack-power-budget-watts: "3000"
+spec:
+  profileRef: power-pulse-rack
+  target:
+    nodeNames:
+      - tray-01
+      - tray-02
+  # A Group holds every rank at once, so the cap must cover them all.
+  maxConcurrentNodes: 2

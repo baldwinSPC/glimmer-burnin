@@ -367,41 +367,104 @@ func readEnvelopes(dirs []string) (*envelopeSet, error) {
 		if fi, err := os.Stat(filepath.Join(d, "envelopes")); err == nil && fi.IsDir() {
 			root = filepath.Join(d, "envelopes")
 		}
-		err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || filepath.Ext(p) != ".json" {
-				return err
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			var env contract.Envelope
-			// Unknown fields are ignored; a newer schema major is refused.
-			if err := json.Unmarshal(data, &env); err != nil {
-				return fmt.Errorf("%s is not an envelope: %w", p, err)
-			}
-			if err := env.CheckReadable(); err != nil {
-				return fmt.Errorf("%s: %w", p, err)
-			}
-			set.Envs = append(set.Envs, &env)
-			sum := sha256.Sum256(data)
-			hexsum := hex.EncodeToString(sum[:])
-			sums = append(sums, hexsum)
-			rel, rerr := filepath.Rel(filepath.Dir(root), p)
-			if rerr != nil || root == p {
-				rel = filepath.Base(p)
-			}
-			set.Files = append(set.Files, envelopeFile{Input: i, Path: p, Rel: filepath.ToSlash(rel), SHA256: hexsum})
-			return nil
-		})
+		found, err := walkEnvelopes(root)
 		if err != nil {
 			return nil, err
+		}
+		for _, f := range found {
+			set.Envs = append(set.Envs, f.env)
+			sum := sha256.Sum256(f.data)
+			hexsum := hex.EncodeToString(sum[:])
+			sums = append(sums, hexsum)
+			rel, rerr := filepath.Rel(filepath.Dir(root), f.path)
+			if rerr != nil || root == f.path {
+				rel = filepath.Base(f.path)
+			}
+			set.Files = append(set.Files, envelopeFile{Input: i, Path: f.path, Rel: filepath.ToSlash(rel), SHA256: hexsum})
 		}
 	}
 	sort.Strings(sums)
 	h := sha256.Sum256([]byte(strings.Join(sums, "\n")))
 	set.Digest = "sha256:" + hex.EncodeToString(h[:])
 	return set, nil
+}
+
+// walkedEnvelope is one envelope file walkEnvelopes read: the envelope, the
+// bytes it was parsed from, and its path under the walked root.
+type walkedEnvelope struct {
+	env  *contract.Envelope
+	data []byte
+	path string
+}
+
+// walkEnvelopes reads every envelope under root, in path order.
+//
+// The walk and every read go through an os.Root opened on root, so a file in
+// the tree that is a symlink out of it — or a directory swapped for one while
+// the walk is under way — is refused rather than followed: a comparison reads
+// what is in the results directory it was pointed at, and nothing else.
+//
+// A root that is one file, not a directory, is read through a Root opened on
+// its parent, by its own name.
+func walkEnvelopes(root string) ([]walkedEnvelope, error) {
+	if fi, err := os.Stat(root); err == nil && !fi.IsDir() {
+		return walkEnvelopeFile(root)
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+
+	var out []walkedEnvelope
+	err = fs.WalkDir(r.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || filepath.Ext(rel) != ".json" {
+			return err
+		}
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		data, err := r.ReadFile(filepath.FromSlash(rel))
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		var env contract.Envelope
+		// Unknown fields are ignored; a newer schema major is refused.
+		if err := json.Unmarshal(data, &env); err != nil {
+			return fmt.Errorf("%s is not an envelope: %w", p, err)
+		}
+		if err := env.CheckReadable(); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		out = append(out, walkedEnvelope{env: &env, data: data, path: p})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// walkEnvelopeFile is walkEnvelopes for a root that is a single file.
+func walkEnvelopeFile(path string) ([]walkedEnvelope, error) {
+	if filepath.Ext(path) != ".json" {
+		return nil, nil
+	}
+	r, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	data, err := r.ReadFile(filepath.Base(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var env contract.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("%s is not an envelope: %w", path, err)
+	}
+	if err := env.CheckReadable(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return []walkedEnvelope{{env: &env, data: data, path: path}}, nil
 }
 
 // loadEnvelopes is readEnvelopes without the record of what was read.

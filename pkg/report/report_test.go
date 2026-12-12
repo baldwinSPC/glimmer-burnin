@@ -292,3 +292,20 @@ func TestLoadIgnoresUnknownFieldsRefusesNewerMajor(t *testing.T) {
 		t.Fatalf("newer major must be refused, got %v", err)
 	}
 }
+
+// A symlink that leads out of the results directory is refused, not followed:
+// the walk reads through an os.Root scoped to the directory it was given, so a
+// report can only describe what is actually in that directory.
+func TestLoadDirRefusesASymlinkOutOfTheDirectory(t *testing.T) {
+	outside := t.TempDir()
+	writeJSON(t, filepath.Join(outside, "elsewhere.json"), env(nil))
+
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "good.json"), env(nil))
+	if err := os.Symlink(filepath.Join(outside, "elsewhere.json"), filepath.Join(dir, "escape.json")); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if _, err := LoadDir(dir); err == nil {
+		t.Fatal("LoadDir followed a symlink out of the directory it was pointed at")
+	}
+}

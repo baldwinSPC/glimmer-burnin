@@ -79,7 +79,7 @@ func assertEnv(t *testing.T, env []string, want map[string]string) {
 // is left alone.
 func TestNcclEnvRequestsTransportLogging(t *testing.T) {
 	t.Setenv("NCCL_DEBUG", "")
-	env := ncclEnv(nil, nil)
+	env := ncclEnv(nil, nil, nil)
 	want := map[string]bool{"NCCL_DEBUG=INFO": false, "NCCL_DEBUG_SUBSYS=INIT,GRAPH": false}
 	for _, e := range env {
 		if _, ok := want[e]; ok {
@@ -92,7 +92,7 @@ func TestNcclEnvRequestsTransportLogging(t *testing.T) {
 		}
 	}
 	t.Setenv("NCCL_DEBUG", "WARN")
-	for _, e := range ncclEnv(nil, nil) {
+	for _, e := range ncclEnv(nil, nil, nil) {
 		if strings.HasPrefix(e, "NCCL_DEBUG=") || strings.HasPrefix(e, "NCCL_DEBUG_SUBSYS=") {
 			t.Errorf("operator's NCCL_DEBUG must win, got %s", e)
 		}

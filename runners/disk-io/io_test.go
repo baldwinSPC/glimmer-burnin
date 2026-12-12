@@ -17,6 +17,7 @@ func TestBuffersAreAlignedBecauseODirectRefusesAnythingElse(t *testing.T) {
 		if len(buf) != size {
 			t.Errorf("size %d: got a buffer of %d", size, len(buf))
 		}
+		//nolint:gosec // G103: reads the buffer's address to check its alignment; nothing is dereferenced
 		if addr := uintptr(unsafe.Pointer(&buf[0])); addr%alignment != 0 {
 			t.Errorf("size %d: buffer starts at %#x, which is not %d-aligned", size, addr, alignment)
 		}

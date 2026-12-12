@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -256,13 +257,13 @@ func serveControl(ln *net.TCPListener, cs *controlServer) {
 // design (serverDeadline), so it is listening, and a peer that does not answer
 // within this budget is reported by the caller as an unread server end, never
 // as a zero.
-func fetchPeerCounters(host string, port int, timeout time.Duration) (before, after railCounters, err error) {
+func fetchPeerCounters(peers *peerAllowlist, host string, port int, timeout time.Duration) (before, after railCounters, err error) {
 	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			time.Sleep(time.Second)
 		}
-		before, after, err = fetchPeerCountersOnce(addr, timeout)
+		before, after, err = fetchPeerCountersOnce(peers, host, port, timeout)
 		if err == nil {
 			return before, after, nil
 		}
@@ -270,8 +271,8 @@ func fetchPeerCounters(host string, port int, timeout time.Duration) (before, af
 	return nil, nil, fmt.Errorf("asking the %s endpoint at %s for its port counters: %w", pairRoleServer, addr, err)
 }
 
-func fetchPeerCountersOnce(addr string, timeout time.Duration) (railCounters, railCounters, error) {
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+func fetchPeerCountersOnce(peers *peerAllowlist, host string, port int, timeout time.Duration) (railCounters, railCounters, error) {
+	conn, err := peers.dial("tcp", host, port, timeout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -293,13 +294,16 @@ func fetchPeerCountersOnce(addr string, timeout time.Duration) (railCounters, ra
 // ask sends one request on its own connection and returns the reply, retrying
 // only a connection that could not be opened: a request that reached the server
 // is never repeated, because a window it started is already running.
-func ask(addr string, req message, wantKind string, timeout time.Duration) (message, error) {
+//
+// The connection is dialled through the scheduled-peer allowlist (peers.go),
+// like every other connection this runner opens to its peer.
+func ask(peers *peerAllowlist, host string, port int, req message, wantKind string, timeout time.Duration) (message, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			time.Sleep(time.Second)
 		}
-		conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
+		conn, err := peers.dial("tcp", host, port, 10*time.Second)
 		if err != nil {
 			lastErr = err
 			continue
@@ -326,11 +330,11 @@ func ask(addr string, req message, wantKind string, timeout time.Duration) (mess
 // fetchServerRails asks the server which rails it can run windows on. It is
 // patient for a short while: the client asks right after its hello, while the
 // server may still be choosing its port.
-func fetchServerRails(host string, port int, within time.Duration) ([]railInfo, error) {
+func fetchServerRails(peers *peerAllowlist, host string, port int, within time.Duration) ([]railInfo, error) {
 	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	deadline := time.Now().Add(within)
 	for {
-		m, err := ask(addr, message{Kind: kindRails}, kindRailsReply, 10*time.Second)
+		m, err := ask(peers, host, port, message{Kind: kindRails}, kindRailsReply, 10*time.Second)
 		switch {
 		case err == nil && m.RailErr != "":
 			return nil, fmt.Errorf("the %s node cannot exercise every rail: %s", pairRoleServer, m.RailErr)
@@ -352,12 +356,18 @@ func fetchServerRails(host string, port int, within time.Duration) ([]railInfo, 
 // the endpoint controller and can lag the pod by a moment, and a client that
 // resolved once and gave up would report a fabric fault about a name that was
 // simply not published yet.
-func dialPeer(host string, port int, within time.Duration, log func(string, ...any)) error {
+//
+// A host that is not on the scheduled-peer allowlist is refused at once and
+// not retried: waiting longer does not make it the peer.
+func dialPeer(peers *peerAllowlist, host string, port int, within time.Duration, log func(string, ...any)) error {
 	deadline := time.Now().Add(within)
 	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	var lastErr error
 	for attempt := 1; ; attempt++ {
-		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+		conn, err := peers.dial("tcp", host, port, 5*time.Second)
+		if errors.Is(err, errPeerRefused) {
+			return err
+		}
 		if err == nil {
 			ch := newChannel(conn)
 			sendErr := ch.send(message{Kind: kindHello})

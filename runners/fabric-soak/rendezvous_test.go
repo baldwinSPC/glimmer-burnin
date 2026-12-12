@@ -36,7 +36,7 @@ func TestAwaitPeer_LearnsThePeerFromTheAcceptedConnection(t *testing.T) {
 		got <- result{ip, err}
 	}()
 
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer: %v", err)
 	}
 
@@ -94,7 +94,7 @@ func TestAwaitPeer_DropsConnectionsWithNoHelloAndKeepsWaiting(t *testing.T) {
 		// Still waiting, as it should be.
 	}
 
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer: %v", err)
 	}
 
@@ -163,7 +163,7 @@ func TestDialPeer_RetriesUntilTheListenerAnswers(t *testing.T) {
 		_, _ = awaitPeer(tln, 5*time.Second, discardLog)
 	}()
 
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer gave up instead of retrying: %v", err)
 	}
 }
@@ -187,7 +187,7 @@ func TestTolerateProbes_KeepsAcceptingAfterTheHandshake(t *testing.T) {
 		_, _ = awaitPeer(tln, 5*time.Second, discardLog)
 		close(done)
 	}()
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer: %v", err)
 	}
 	<-done
@@ -228,7 +228,7 @@ func TestServerCountersReachTheClient(t *testing.T) {
 	defer probe.Close()
 
 	start := time.Now()
-	before, after, err := fetchPeerCounters("127.0.0.1", port, 2*time.Second)
+	before, after, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
 	if err != nil {
 		t.Fatalf("fetchPeerCounters: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestAServerThatResetMidSoakIsNotClean(t *testing.T) {
 	go serveControl(tln, newControlServer(func() (railCounters, railCounters) {
 		return railCounters{"mlx5_0/1": {"link_downed": 5}}, railCounters{"mlx5_0/1": {"link_downed": 0}}
 	}, nil, "", ""))
-	before, after, err := fetchPeerCounters("127.0.0.1", port, 2*time.Second)
+	before, after, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
 	if err != nil {
 		t.Fatalf("fetchPeerCounters: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestAnUnreachableServerIsAnErrorNotEmptyCounters(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 
-	if _, _, err := fetchPeerCounters("127.0.0.1", port, 500*time.Millisecond); err == nil {
+	if _, _, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 500*time.Millisecond); err == nil {
 		t.Fatal("no error from a closed port; the caller would report the server end as read")
 	}
 }

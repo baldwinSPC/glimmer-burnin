@@ -51,6 +51,10 @@ spec:
             {{- with .Values.gc.scheduleRunTTL }}
             - --schedule-run-ttl={{ . }}
             {{- end }}
+            - --allow-eviction={{ .Values.drain.allowEviction }}
+            {{- with .Values.rbac.watchNamespaces }}
+            - --watch-namespaces={{ join "," . }}
+            {{- end }}
             {{- if .Values.envelopeSigning.secretName }}
             - --envelope-signing-key=/etc/burnin/signing/{{ .Values.envelopeSigning.key }}
             {{- end }}

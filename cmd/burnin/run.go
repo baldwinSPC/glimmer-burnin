@@ -351,6 +351,12 @@ func runRun(args []string) error {
 	rt.Logf = warn
 
 	hooks := Hooks(os.Stderr)
+	if f.resultsDir != "" {
+		// Each attempt's fenced artifacts, filed as the attempt ends so an
+		// interrupted run keeps the evidence of every attempt that finished
+		// (artifacts.go).
+		hooks.OnAttempt = artifactHook(f.resultsDir, hooks.OnAttempt)
+	}
 	hooks.OnCheckpoint = checkpointHook(ctx, os.Stderr, id, resolved, sender, rz)
 
 	report, runErr := localrun.Run(ctx, resolved, rt, hooks)

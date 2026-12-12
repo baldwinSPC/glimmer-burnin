@@ -72,6 +72,27 @@ func TestCompareRefusesASanitisedResult(t *testing.T) {
 	}
 }
 
+// A symlink out of the results directory is refused, not read: the envelope
+// walk goes through an os.Root scoped to that directory, so a comparison judges
+// only what is in the results it was pointed at.
+func TestCompareRefusesASymlinkOutOfTheResultsDir(t *testing.T) {
+	dir := writeFirmwareRun(t, "spark-a", "1.0")
+	other := writeFirmwareRun(t, "spark-b", "1.0")
+	link := filepath.Join(dir, "envelopes", "002-borrowed.json")
+	if err := os.Symlink(filepath.Join(other, "envelopes", "001-RunPhaseChanged.json"), link); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if _, err := loadEnvelopes([]string{dir}); err == nil {
+		t.Fatal("loadEnvelopes followed a symlink out of the results directory")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if envs, err := loadEnvelopes([]string{dir}); err != nil || len(envs) != 1 {
+		t.Fatalf("loadEnvelopes = %d envelopes, %v; want the one real envelope", len(envs), err)
+	}
+}
+
 func writeFirmwareRun(t *testing.T, node, bios string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), node)

@@ -301,7 +301,7 @@ func loopbackServer(t *testing.T, rails []railInfo) (windowRunner, *controlServe
 	t.Cleanup(func() { _ = ln.Close() })
 	cs := newControlServer(func() (railCounters, railCounters) { return nil, nil }, rails, "", "127.0.0.1")
 	go serveControl(ln.(*net.TCPListener), cs)
-	return newWindowRunner("127.0.0.1", ln.Addr().(*net.TCPAddr).Port, 1, 4096, 1), cs
+	return newWindowRunner(mustPeers(t, "127.0.0.1"), "127.0.0.1", ln.Addr().(*net.TCPAddr).Port, 1, 4096, 1), cs
 }
 
 func ibRail(dev string) railInfo {
@@ -418,7 +418,7 @@ func TestTheServerSaysWhichOfItsRailsCannotBeExercised(t *testing.T) {
 	cs := newControlServer(nil, nil, "roce1/1 is ACTIVE but has no RoCE v2 IPv4 GID to run perftest over", "")
 	go serveControl(ln.(*net.TCPListener), cs)
 
-	_, err = fetchServerRails("127.0.0.1", ln.Addr().(*net.TCPAddr).Port, time.Second)
+	_, err = fetchServerRails(mustPeers(t, "127.0.0.1"), "127.0.0.1", ln.Addr().(*net.TCPAddr).Port, time.Second)
 	if err == nil || !strings.Contains(err.Error(), "roce1/1") {
 		t.Fatalf("the client was not told which server rail is at fault: %v", err)
 	}

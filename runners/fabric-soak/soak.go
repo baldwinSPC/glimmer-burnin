@@ -4,8 +4,10 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"sort"
+	"time"
 )
 
 // The accumulator, and what a fabric soak is actually for.
@@ -54,6 +56,11 @@ type soak struct {
 	// (errWindowSetup), which is counted here too.
 	connectRetries  int
 	connectFailures int
+
+	// log is the per-window series and event log (#755, devlog.go): each
+	// window's bandwidth in a UTC-timed bucket, each failed or refused window
+	// as an event. Evidence only; nothing above reads it.
+	log devLog
 }
 
 // recordConnectRetry counts one refused attempt that a later attempt recovered.
@@ -68,13 +75,21 @@ func (s *soak) recordConnectRetries(n int) { s.connectRetries += n }
 // windows[] stays empty and runClient's existing "no window completed" path
 // reports Error — unjudged — which is the correct verdict for a link nobody
 // measured.
-func (s *soak) recordConnectFailure() { s.connectFailures++ }
+func (s *soak) recordConnectFailure() {
+	s.connectFailures++
+	s.log.event(0, time.Now(), "connect_refused", "a window never opened its control connection")
+}
 
 func (s *soak) record(gbps float64, ok bool) { s.recordAt(0, gbps, ok) }
 
 // recordAt records one window on a given slot of the rotation.
 func (s *soak) recordAt(slot int, gbps float64, ok bool) {
 	s.windows = append(s.windows, window{slot: slot, gbps: gbps, ok: ok})
+	if ok {
+		s.log.sample(0, time.Now(), map[string]float64{"gbps": gbps})
+	} else {
+		s.log.event(0, time.Now(), "window_failed", fmt.Sprintf("window %d failed or was unreadable", len(s.windows)))
+	}
 }
 
 // attemptsIn is how many windows ran on a slot, good or not. Zero means the
@@ -104,6 +119,35 @@ func (s *soak) minWhere(in func(slot int) bool) (float64, bool) {
 		}
 	}
 	return lo, found
+}
+
+// devlogArtifact is the fenced devlog.ndjson, with the port-counter deltas
+// the final reading found added as events. Rendered once, at the end.
+func (s *soak) devlogArtifact(c *counterReport) string {
+	if c != nil && c.read && c.clean {
+		rails := make([]string, 0, len(c.rails))
+		for rail := range c.rails {
+			rails = append(rails, rail)
+		}
+		sort.Strings(rails)
+		for _, rail := range rails {
+			d := c.rails[rail]
+			names := make([]string, 0, len(d))
+			for name := range d {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if v := d[name]; v != 0 {
+					s.log.event(0, time.Now(), "port_counter", fmt.Sprintf("%s on %s rose by %d over the soak", name, rail, v))
+				}
+			}
+		}
+	}
+	if s.log.empty() {
+		return ""
+	}
+	return s.log.render(devlogBudget)
 }
 
 // iterations is every window attempted, good or not.

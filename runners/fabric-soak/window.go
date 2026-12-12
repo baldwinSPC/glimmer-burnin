@@ -6,7 +6,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"sync"
@@ -170,13 +169,14 @@ func (cs *controlServer) stopRunning() {
 // windowRunner is the client end of one window.
 type windowRunner struct {
 	peerHost          string // where the forward sender dials: the server
-	control           string // the server's control listener, host:port
+	peers             *peerAllowlist
+	controlPort       int // the server's control listener, on peerHost
 	seconds           int
 	messageBytes, qps int
 }
 
-func newWindowRunner(peerHost string, healthPort, seconds, messageBytes, qps int) windowRunner {
-	return windowRunner{peerHost: peerHost, control: net.JoinHostPort(peerHost, fmt.Sprint(healthPort)),
+func newWindowRunner(peers *peerAllowlist, peerHost string, healthPort, seconds, messageBytes, qps int) windowRunner {
+	return windowRunner{peers: peers, peerHost: peerHost, controlPort: healthPort,
 		seconds: seconds, messageBytes: messageBytes, qps: qps}
 }
 
@@ -189,7 +189,7 @@ func (w windowRunner) run(p railPair, d direction) (string, int, error) {
 	limit := time.Duration(w.seconds+windowGraceSeconds)*time.Second + windowSetupSlack
 	switch d {
 	case dirForward:
-		m, err := ask(w.control, message{Kind: kindWindow, Window: spec}, kindWindowReply, windowSetupSlack)
+		m, err := ask(w.peers, w.peerHost, w.controlPort, message{Kind: kindWindow, Window: spec}, kindWindowReply, windowSetupSlack)
 		if err != nil {
 			return "", 0, fmt.Errorf("%w: %s: %v", errWindowSetup, pairRoleServer, err)
 		}
@@ -203,7 +203,7 @@ func (w windowRunner) run(p railPair, d direction) (string, int, error) {
 			return "", 0, fmt.Errorf("%w: starting the ib_write_bw listener on %s: %v", errWindowSetup, p.Client.Key, err)
 		}
 		defer listener.stop(5 * time.Second)
-		m, err := ask(w.control, message{Kind: kindWindow, Window: spec}, kindWindowReply, limit)
+		m, err := ask(w.peers, w.peerHost, w.controlPort, message{Kind: kindWindow, Window: spec}, kindWindowReply, limit)
 		if err != nil {
 			return "", 0, fmt.Errorf("%w: %s: %v", errWindowSetup, pairRoleServer, err)
 		}

@@ -26,7 +26,12 @@ func printedSkipMarkers(t *testing.T, dir string) []string {
 	t.Helper()
 	found := map[string]bool{}
 	var suffixes, prefixes []string
-	err := filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("opening %s: %v", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+	err = filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
@@ -38,7 +43,7 @@ func printedSkipMarkers(t *testing.T, dir string) []string {
 		if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "_test.cc") {
 			return nil
 		}
-		raw, readErr := os.ReadFile(path)
+		raw, readErr := readUnder(root, dir, path)
 		if readErr != nil {
 			return readErr
 		}
@@ -128,4 +133,16 @@ func TestSkipMarkerRegistryMatchesRunnerSources(t *testing.T) {
 			t.Errorf("built-in kind %q is missing from pkg/runner.SkipMarkers; with no entry it would accept any marker", k)
 		}
 	}
+}
+
+// readUnder reads a path that filepath.WalkDir produced under dir, through an
+// os.Root opened on dir. The walk lists what is in the tree; the read cannot
+// leave it, so a symlink in a runner directory that points elsewhere fails the
+// scan instead of quietly feeding it someone else's source.
+func readUnder(root *os.Root, dir, path string) ([]byte, error) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return nil, err
+	}
+	return root.ReadFile(rel)
 }

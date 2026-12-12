@@ -165,7 +165,13 @@ func TestCycle_RefusedUnlessTheOperatorAllowsTheMethod(t *testing.T) {
 func TestCycle_RebootLoopPassesWhenEveryCycleKeepsItsInventory(t *testing.T) {
 	h := cycleHarness(t, burninv1alpha1.CycleMethodReboot, 2)
 	base := h.cyclePod("run1", "base")
-	if base.Spec.Containers[0].Image != "example.invalid/fingerprint-probe:dev" || len(base.Spec.Volumes) != 1 {
+	hostPaths := 0
+	for _, v := range base.Spec.Volumes {
+		if v.HostPath != nil {
+			hostPaths++
+		}
+	}
+	if base.Spec.Containers[0].Image != "example.invalid/fingerprint-probe:dev" || hostPaths != 1 {
 		t.Errorf("baseline pod is not the probe test's pod: image %s volumes %v", base.Spec.Containers[0].Image, base.Spec.Volumes)
 	}
 	if got := h.cordonedNodes(); len(got) != 1 {

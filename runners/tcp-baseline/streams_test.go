@@ -111,11 +111,11 @@ func TestLinkSpeedIsReadFromSysfsAndUnreadableIsZero(t *testing.T) {
 
 func TestStreamsOverrideWinsAndIsCapped(t *testing.T) {
 	t.Setenv("TCP_BASELINE_STREAMS", "6")
-	if n, _ := chooseStreams("127.0.0.1"); n != 6 {
+	if n, _ := chooseStreams(mustPeers(t, "127.0.0.1"), "127.0.0.1"); n != 6 {
 		t.Errorf("override gave %d", n)
 	}
 	t.Setenv("TCP_BASELINE_STREAMS", "5000")
-	if n, _ := chooseStreams("127.0.0.1"); n != maxStreams {
+	if n, _ := chooseStreams(mustPeers(t, "127.0.0.1"), "127.0.0.1"); n != maxStreams {
 		t.Errorf("uncapped override gave %d", n)
 	}
 }

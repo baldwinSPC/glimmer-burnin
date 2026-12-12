@@ -195,12 +195,14 @@ func run() int {
 	// no route to the other at all, which perftest reports as a connection
 	// failure that reads as a dead link.
 	var peerIP net.IP
+	var peers *peerAllowlist
 	var probeListener *net.TCPListener
 	switch role {
 	case pairRoleServer:
 		// The SERVER cannot resolve peerHost — see rendezvous.go's package
 		// comment for why that is not a race but a name that cannot exist yet.
 		// It learns its peer from the accepted connection instead.
+		//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", healthPort))
 		if err != nil {
 			return fin(exitError, "binding the rendezvous/readiness port %d: %v", healthPort, err)
@@ -217,7 +219,18 @@ func run() int {
 			return fin(exitError, "%v — the link was never exercised", err)
 		}
 		logf("fabric-soak: %s endpoint connected from %s", pairRoleClient, peerIP)
+		// A Pair server is not told its peer (#287): the rendezvous it just
+		// completed is the schedule, so the hello's source is the one address
+		// it may route to.
+		if peers, err = newPeerAllowlist(peerIP.String()); err != nil {
+			_ = probeListener.Close()
+			return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+		}
 	case pairRoleClient:
+		var err error
+		if peers, err = newPeerAllowlist(peerHost); err != nil {
+			return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+		}
 		// A peer that does not resolve is not fatal here for PORT SELECTION:
 		// selectPort falls back to its own preference order, and the reason is
 		// logged either way. It IS fatal below for the handshake itself — the
@@ -230,12 +243,12 @@ func run() int {
 			logf("fabric-soak: could not resolve %s (%v); selecting a port without a route hint",
 				peerHost, rerr)
 		}
-		if err := dialPeer(peerHost, healthPort, time.Until(deadline), logf); err != nil {
+		if err := dialPeer(peers, peerHost, healthPort, time.Until(deadline), logf); err != nil {
 			return fin(exitError, "%v", err)
 		}
 	}
 
-	port, why, perr := selectPort(ports, peerIP)
+	port, why, perr := selectPort(ports, peers, peerIP)
 	if perr != nil {
 		return fin(exitError, "choosing an RDMA port: %v", perr)
 	}
@@ -299,7 +312,7 @@ func run() int {
 	if railErr != nil {
 		return fin(exitError, "a rail on this node cannot be exercised, and the soak runs every rail: %v", railErr)
 	}
-	serverRails, err := fetchServerRails(peerHost, healthPort, 60*time.Second)
+	serverRails, err := fetchServerRails(peers, peerHost, healthPort, 60*time.Second)
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
@@ -316,7 +329,7 @@ func run() int {
 	}
 	logf("fabric-soak: rotating %d windows of %ds across %d rail pair(s) in both directions",
 		duration/windowSeconds, windowSeconds, len(pairs))
-	wr := newWindowRunner(peerHost, healthPort, windowSeconds, messageBytes, qps)
+	wr := newWindowRunner(peers, peerHost, healthPort, windowSeconds, messageBytes, qps)
 	return runClient(rot, wr, ports, peerHost, peerNode, healthPort, duration, soft)
 }
 
@@ -419,7 +432,7 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 	// Unreachable is an unread end (n/a), never a zero and never a fault in the
 	// link: the control port is this runner's own machinery.
 	server := counterReport{}
-	if sb, sa, ferr := fetchPeerCounters(peerHost, healthPort, 10*time.Second); ferr != nil {
+	if sb, sa, ferr := fetchPeerCounters(wr.peers, peerHost, healthPort, 10*time.Second); ferr != nil {
 		logf("fabric-soak: %v; serverLinkErrorEvents is n/a", ferr)
 	} else {
 		server.rails, server.clean, server.read = railDelta(sb, sa)
@@ -659,6 +672,7 @@ func emit(s *soak, rot *rotation, c *counterReport, partial bool) {
 		}
 	}
 	_ = partial
+	fmt.Print(s.devlogArtifact(c)) // #755: after the final figures, once
 }
 
 func trim(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }

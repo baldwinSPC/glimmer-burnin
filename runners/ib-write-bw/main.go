@@ -391,6 +391,7 @@ func (p plan) latPort() int { return p.perftestPort + 1 }
 // ── server ───────────────────────────────────────────────────────────────────
 
 func runServer(ports []rdmaPort, cfg plan) int {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort))
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
@@ -409,7 +410,15 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
 
-	port, why, err := selectPort(ports, peerIP)
+	// A Pair server is not told its peer (#287): the rendezvous it just
+	// completed is the schedule, so the hello's source is the one address it
+	// may route to.
+	peers, err := newPeerAllowlist(peerIP.String())
+	if err != nil {
+		return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+	}
+
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		// Hardware present, no link up. That is a fact about the fabric.
@@ -603,7 +612,11 @@ func tcpListening(port int) bool {
 // ── client ───────────────────────────────────────────────────────────────────
 
 func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
 	if err != nil {
 		// The peer is machinery, not fabric: a server that never came up says
 		// nothing about the link. Error, not Fail — see pair.go's precedence.
@@ -612,7 +625,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
-	port, why, err := selectPort(ports, peerIP)
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)

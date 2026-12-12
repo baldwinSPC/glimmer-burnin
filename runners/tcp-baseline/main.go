@@ -29,6 +29,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -134,10 +135,16 @@ func run() int {
 	// route-lookup guard for ITS OWN interface, unchanged. That protects the
 	// client's management path; it says nothing about the server's, which is
 	// what the handshake inside runClient establishes next.
-	if code, ok := guardPath(peerHost); !ok {
+	// Every dial this client makes — the route lookup, the guard handshake,
+	// the listener wait — is held to the one peer the rendezvous scheduled.
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	if code, ok := guardPath(peers, peerHost); !ok {
 		return code
 	}
-	return runClient(peerHost, peerNode, port, guardPort, duration)
+	return runClient(peers, peerHost, peerNode, port, guardPort, duration)
 }
 
 // guardPath runs the management-path guard for THIS pod's own route to the
@@ -147,7 +154,7 @@ func run() int {
 // Client-only since #482: a server has no resolvable peer at the point it
 // would need to run this, so its half of the guard is the accept-then-classify
 // handshake in runServer instead.
-func guardPath(peerHost string) (int, bool) {
+func guardPath(peers *peerAllowlist, peerHost string) (int, bool) {
 	route, err := os.ReadFile("/proc/net/route")
 	if err != nil {
 		return fin(exitError, "could not read /proc/net/route (%v), so the management-path guard cannot "+
@@ -161,7 +168,7 @@ func guardPath(peerHost string) (int, bool) {
 	explicit := strings.TrimSpace(os.Getenv("TCP_BASELINE_INTERFACE"))
 	testIface := explicit
 	if testIface == "" && peerHost != "" {
-		testIface, _ = ifaceForAddr(peerHost, hostIfaces())
+		testIface, _ = ifaceForAddr(peers, peerHost, hostIfaces())
 	}
 
 	// Which network namespace this is, established positively where it can be.
@@ -249,14 +256,14 @@ func runServer(port, guardPort, duration int, peerNode string) int {
 // listener.
 const serverGraceSeconds = 60
 
-func runClient(peerHost, peerNode string, port, guardPort, duration int) int {
+func runClient(peers *peerAllowlist, peerHost, peerNode string, port, guardPort, duration int) int {
 	logf("tcp-baseline: client → %s:%d (node %s) for %ds", peerHost, port, peerNode, duration)
 
 	// The handshake, before anything iperf3-shaped: the server cannot classify
 	// its own path until a real peer exists to classify it FROM (#482), and
 	// this is that peer's arrival. dialGuard retries across the same ordering
 	// gap waitForListener already tolerates below.
-	v, err := dialGuard(peerHost, guardPort, time.Duration(connectWaitSeconds)*time.Second)
+	v, err := dialGuard(peers, peerHost, guardPort, time.Duration(connectWaitSeconds)*time.Second)
 	if err != nil {
 		return fin(exitError, "could not complete the management-path handshake with %s:%d (node %s): %v",
 			peerHost, guardPort, peerNode, err)
@@ -286,13 +293,13 @@ func runClient(peerHost, peerNode string, port, guardPort, duration int) int {
 	// operator gates on the server pod being Ready, which without a
 	// readinessProbe only means the container started, and on bare metal the
 	// ordering is whatever a human or a script did.
-	if err := waitForListener(peerHost, port, time.Duration(connectWaitSeconds)*time.Second); err != nil {
+	if err := waitForListener(peers, peerHost, port, time.Duration(connectWaitSeconds)*time.Second); err != nil {
 		return fin(exitError, "no listener on %s:%d after %ds (node %s): %v — the server end never came up, "+
 			"which is a statement about this run and not about the link",
 			peerHost, port, connectWaitSeconds, peerNode, err)
 	}
 
-	streams, why := chooseStreams(peerHost)
+	streams, why := chooseStreams(peers, peerHost)
 	logf("tcp-baseline: %d parallel stream(s) (%s)", streams, why)
 
 	out, err := runIperf(peerHost, port, duration, streams)
@@ -398,14 +405,18 @@ const connectWaitSeconds = 120
 // A dial and an immediate close: it proves a listener is bound without sending
 // anything iperf3 would have to interpret. The polling interval is short
 // because the wait is usually near-zero — the server is normally already up,
-// and this loop is here for the case where it is not.
-func waitForListener(host string, port int, within time.Duration) error {
+// and this loop is here for the case where it is not. A host that is not the
+// scheduled peer is refused at once rather than polled.
+func waitForListener(peers *peerAllowlist, host string, port int, within time.Duration) error {
 	deadline := time.Now().Add(within)
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
 	var last error
 	for attempt := 1; ; attempt++ {
-		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+		conn, err := peers.dial("tcp", host, port, 5*time.Second)
+		if errors.Is(err, errPeerRefused) {
+			return err
+		}
 		if err == nil {
 			_ = conn.Close()
 			if attempt > 1 {
@@ -515,7 +526,7 @@ func linkSpeedMbps(root, iface string) int {
 
 // chooseStreams returns the stream count and the reason, for the log.
 // TCP_BASELINE_STREAMS wins when set to a valid count.
-func chooseStreams(peerHost string) (int, string) {
+func chooseStreams(peers *peerAllowlist, peerHost string) (int, string) {
 	if n := envInt("TCP_BASELINE_STREAMS", 0); n > 0 {
 		if n > maxStreams {
 			n = maxStreams
@@ -524,7 +535,7 @@ func chooseStreams(peerHost string) (int, string) {
 	}
 	iface := strings.TrimSpace(os.Getenv("TCP_BASELINE_INTERFACE"))
 	if iface == "" {
-		iface, _ = ifaceForAddr(peerHost, hostIfaces())
+		iface, _ = ifaceForAddr(peers, peerHost, hostIfaces())
 	}
 	speed := linkSpeedMbps("/", iface)
 	if speed == 0 {

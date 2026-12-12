@@ -51,6 +51,7 @@ const (
 	KindCPUBench         = contract.KindCPUBench
 	KindRedfishOOB       = contract.KindRedfishOOB
 	KindNodeCycle        = contract.KindNodeCycle
+	KindVRAMPattern      = contract.KindVRAMPattern
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
 )

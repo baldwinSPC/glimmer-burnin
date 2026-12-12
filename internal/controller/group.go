@@ -278,6 +278,12 @@ func (r *BurnInRunReconciler) startGroup(
 	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
 	}
+	// #761: start jitter and the facility ceiling, for the whole unit. See
+	// loadshaping.go.
+	gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, nil)
+	if gateErr != nil || gate.wait > 0 {
+		return advancePending, gate.effect(), gateErr
+	}
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {
@@ -320,7 +326,7 @@ func (r *BurnInRunReconciler) startGroup(
 	for _, n := range nodes {
 		busy[n] = true
 	}
-	return advanceRunning, advanceEffect{dirty: cordoned, rendezvous: true}, nil
+	return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty, rendezvous: true}, nil
 }
 
 // gateWorkersOnRoot is the ready gate: ranks 1..N-1 are created only once rank 0

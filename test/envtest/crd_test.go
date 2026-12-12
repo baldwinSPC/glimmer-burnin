@@ -290,6 +290,24 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 			}}
 		},
 		want: "minimumEvidence",
+	}, {
+		name: "schedule that keeps no failed runs",
+		// The operator deletes a schedule's runs under its OWN identity, so a
+		// limit of 0 would let the schedule's author erase every failure.
+		obj: func() *unstructured.Unstructured {
+			return &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "burnin.glimmer.ai/v1alpha1",
+				"kind":       "BurnInSchedule",
+				"metadata":   map[string]any{"name": "no-failures", "namespace": ns},
+				"spec": map[string]any{
+					"schedule":               "0 3 * * 0",
+					"profileRef":             "whatever",
+					"target":                 map[string]any{"nodeNames": []any{"node-a"}},
+					"failedRunsHistoryLimit": int64(0),
+				},
+			}}
+		},
+		want: "failedRunsHistoryLimit",
 	}}
 
 	for _, tc := range cases {
@@ -559,4 +577,45 @@ func rawRun(ns, name string, specOverrides map[string]any) *unstructured.Unstruc
 		"metadata":   map[string]any{"name": name, "namespace": ns},
 		"spec":       spec,
 	}}
+}
+
+// The BurnInPolicy's two CEL rules, against a real apiserver: a subtly wrong CEL
+// expression does not fail loudly, it accepts everything. The policy is a
+// cluster-scoped singleton, so a VALID one is never created here — it would
+// govern every other test's runs — and anything wrongly accepted is deleted.
+func TestApiserverRejectsAnUnusableBurnInPolicy(t *testing.T) {
+	cases := []struct {
+		name string
+		obj  map[string]any
+		want string
+	}{{
+		name: "a policy the operator would never read",
+		obj: map[string]any{
+			"metadata": map[string]any{"name": "team-a"},
+			"spec":     map[string]any{},
+		},
+		want: "named default",
+	}, {
+		name: "a power budget with no node draw",
+		obj: map[string]any{
+			"metadata": map[string]any{"name": burninv1alpha1.BurnInPolicyName},
+			"spec":     map[string]any{"facility": map[string]any{"maxPowerWatts": int64(1000)}},
+		},
+		want: "maxPowerWatts needs",
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &unstructured.Unstructured{Object: tc.obj}
+			u.SetAPIVersion("burnin.glimmer.ai/v1alpha1")
+			u.SetKind("BurnInPolicy")
+			err := admin.Create(context.Background(), u)
+			if err == nil {
+				_ = admin.Delete(context.Background(), u)
+				t.Fatalf("apiserver ACCEPTED a BurnInPolicy the schema must refuse (%q)", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("rejected, but not for the expected reason (%q not in %q)", tc.want, err.Error())
+			}
+		})
+	}
 }

@@ -156,12 +156,13 @@ func TestGeneratedRBACIsEnoughForAPairScopeRun(t *testing.T) {
 		t.Errorf("pair result nodes = %v, want [%s %s]", got, server, peer)
 	}
 
-	// The Service is the artefact the missing rule was about, and it is listed
-	// through the SERVICE ACCOUNT's own client: read as admin, a run that could
-	// not create one would still look fine here.
+	// The Service is the artefact the missing rule was about. It is listed as
+	// ADMIN because the operator only ever creates one — it holds no read verb
+	// on Services. The run above went through the service account, so a
+	// Forbidden create would already have failed it.
 	var services corev1.ServiceList
-	if err := sa.List(context.Background(), &services, client.InNamespace(ns)); err != nil {
-		t.Fatalf("the operator's service account cannot list services: %v%s", err, forbiddenHint(err))
+	if err := admin.List(context.Background(), &services, client.InNamespace(ns)); err != nil {
+		t.Fatalf("list services: %v", err)
 	}
 	if len(services.Items) == 0 {
 		t.Fatal("no headless Service was created for the pair rendezvous")
@@ -276,12 +277,10 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"burnin.glimmer.ai", "burninresults", "", "list", "default", "verdict-time record check"},
 		// Cordoning is a destructive edit to an object the operator does not own.
 		{"", "nodes", "", "update", "", "cordon and release"},
+		{"", "nodes", "", "patch", "", "cordon and release (patchNode), scale-up domain label"},
 		{"", "nodes", "", "watch", "", "target resolution by selector"},
 		{"", "services", "", "create", "default", "Pair rendezvous"},
-		{"", "services", "", "delete", "default", "Pair rendezvous cleanup"},
-		// spec.target.drain evicts through the Eviction API, which is what
-		// honours a PodDisruptionBudget; a plain pod delete would not.
-		{"", "pods", "eviction", "create", "default", "drain before load"},
+		{"", "services", "", "delete", "default", "rendezvous reaping (--reap-rendezvous)"},
 	}
 	forbidden := []check{
 		// One secret is read by name to resolve a sink token. Listing every
@@ -296,6 +295,15 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"", "pods", "", "update", "default", "runner pods are created and deleted, never edited"},
 		{"apps", "deployments", "", "get", "default", "the operator has no business with workloads"},
 		{"rbac.authorization.k8s.io", "clusterroles", "", "create", "", "no privilege-escalation path"},
+		// Verbs the role used to grant and no code issued (hack/rbac derives
+		// the set from the source).
+		// Evict drain is opt-in at install (the chart's drain.allowEviction);
+		// the generated role never grants it, and without it the operator
+		// refuses spec.target.drain.mode Evict rather than failing mid-drain.
+		{"", "pods", "eviction", "create", "default", "eviction is granted only by drain.allowEviction"},
+		{"", "configmaps", "", "patch", "default", "the ConfigMap sink and artifacts use Update"},
+		{"burnin.glimmer.ai", "burninschedules", "", "update", "default", "a schedule is only read and status-updated"},
+		{"burnin.glimmer.ai", "nodefingerprints", "", "update", "default", "fingerprints are created and status-updated"},
 	}
 
 	for _, c := range allowed {

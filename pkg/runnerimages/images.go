@@ -522,6 +522,9 @@ func WithoutDefault() []contract.TestKind {
 		// #764: source and fixture tests against DMTF mockups only; no node
 		// has been cycled by it and no tag exists.
 		contract.KindNodeCycle,
+		// #649: source only. Neither the image nor the kernel has been built or
+		// run on real hardware yet, so no tag exists to default to.
+		contract.KindVRAMPattern,
 	}
 }
 

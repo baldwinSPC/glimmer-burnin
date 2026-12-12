@@ -11,6 +11,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -5560,8 +5561,15 @@ func TestRunAsUserIsSeparateFromPrivileged(t *testing.T) {
 	}
 
 	t.Run("neither set leaves the image's own USER alone", func(t *testing.T) {
-		if sc := uidFor(func(*burninv1alpha1.RunnerSpec) {}); sc != nil {
-			t.Errorf("a test asking for no privilege got a SecurityContext: %+v", sc)
+		sc := uidFor(func(*burninv1alpha1.RunnerSpec) {})
+		if sc == nil {
+			t.Fatal("every runner container carries the default hardening; got no SecurityContext")
+		}
+		if sc.RunAsUser != nil || (sc.Privileged != nil && *sc.Privileged) {
+			t.Errorf("a test asking for no privilege got a uid or privileged: %+v", sc)
+		}
+		if len(sc.Capabilities.Add) != 0 {
+			t.Errorf("a test asking for no capability got %v", sc.Capabilities.Add)
 		}
 	})
 
@@ -5698,7 +5706,7 @@ func TestBaselineRunWithoutThresholdsMeasuresAndSaysSo(t *testing.T) {
 // #535: a group-only device (AMD's /dev/kfd, 0660 root:render) is opened by
 // joining its group, not by becoming root. The gids reach the POD's security
 // context, change nothing about the uid, and a test that asks for none gets no
-// PodSecurityContext at all.
+// supplementalGroups at all.
 func TestSupplementalGroupsReachThePodAndGrantNothingElse(t *testing.T) {
 	podFor := func(groups []int64) *corev1.Pod {
 		spec := burninv1alpha1.BurnInTestSpec{
@@ -5713,15 +5721,17 @@ func TestSupplementalGroupsReachThePodAndGrantNothingElse(t *testing.T) {
 		return pod
 	}
 
-	if pod := podFor(nil); pod.Spec.SecurityContext != nil {
-		t.Errorf("a test asking for no group got a PodSecurityContext: %+v", pod.Spec.SecurityContext)
+	none := podFor(nil)
+	if psc := none.Spec.SecurityContext; psc != nil && len(psc.SupplementalGroups) != 0 {
+		t.Errorf("a test asking for no group got supplementalGroups: %v", psc.SupplementalGroups)
 	}
 	pod := podFor([]int64{992})
 	psc := pod.Spec.SecurityContext
 	if psc == nil || len(psc.SupplementalGroups) != 1 || psc.SupplementalGroups[0] != 992 {
 		t.Fatalf("supplementalGroups did not reach the pod: %+v", psc)
 	}
-	if psc.RunAsUser != nil || pod.Spec.Containers[0].SecurityContext != nil {
+	if psc.RunAsUser != nil || !equality.Semantic.DeepEqual(
+		pod.Spec.Containers[0].SecurityContext, none.Spec.Containers[0].SecurityContext) {
 		t.Error("a group grant silently changed the uid or the container's security context")
 	}
 }

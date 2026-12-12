@@ -212,3 +212,54 @@ type BurnInBaselineList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []BurnInBaseline `json:"items"`
 }
+
+// BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
+// power domain. It is optional: with none, runs are bounded only by their own
+// maxConcurrentNodes.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,shortName=bifc,categories=burnin
+// +kubebuilder:printcolumn:name="Topology",type=string,JSONPath=`.spec.topologyKey`
+// +kubebuilder:printcolumn:name="Max Nodes",type=integer,JSONPath=`.spec.maxLoadedNodes`
+// +kubebuilder:printcolumn:name="Max W",type=integer,JSONPath=`.spec.maxWatts`
+type BurnInFacilityCeiling struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec BurnInFacilityCeilingSpec `json:"spec,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// BurnInFacilityCeilingList contains a list of BurnInFacilityCeiling.
+type BurnInFacilityCeilingList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BurnInFacilityCeiling `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(&BurnInFacilityCeiling{}, &BurnInFacilityCeilingList{})
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,categories=burnin
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'default'",message="the operator reads only the BurnInPolicy named default"
+
+// BurnInPolicy is the cluster-wide policy on which namespaces may burn in which
+// nodes, and the facility ceilings on all runs together. A singleton named
+// "default".
+type BurnInPolicy struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              BurnInPolicySpec `json:"spec,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// BurnInPolicyList contains a list of BurnInPolicy.
+type BurnInPolicyList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BurnInPolicy `json:"items"`
+}
