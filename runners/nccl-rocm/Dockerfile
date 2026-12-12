@@ -82,7 +82,7 @@ RUN set -eu; \
       fi; \
     done
 
-COPY rccl_pair.cc collective_bw.h device_fold.h rccl_transport.h gfx_offload.h /src/
+COPY rccl_pair.cc collective_bw.h device_fold.h rccl_transport.h gfx_offload.h amd_health.h amd_ras.h /src/
 # rccl_pair is host code: it launches no kernel of its own, so there is no
 # offload list to compile or check here (no --offload-arch, no check_offload.sh).
 # The device code that matters is RCCL's, asserted per target above;

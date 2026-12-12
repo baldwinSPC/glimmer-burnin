@@ -42,7 +42,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY vram_pattern_rocm.cc vram_pattern.h vram_budget.h device_fold.h gfx_offload.h rocm_targets check_offload.sh /src/
+COPY vram_pattern_rocm.cc vram_pattern.h vram_budget.h device_fold.h gfx_offload.h rocm_targets check_offload.sh amd_health.h amd_ras.h /src/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.

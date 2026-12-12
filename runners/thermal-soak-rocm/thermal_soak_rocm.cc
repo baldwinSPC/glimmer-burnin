@@ -186,6 +186,9 @@ static int runMain() {
 	if (std::string why; eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable, &why)) {
 		return soak::fail(kKeys, why);
 	}
+	// The same rule per block (amd_ras.h, #953): it still holds when one block
+	// is unreadable and the summed counter above is therefore unknown.
+	if (m.rasFail) return soak::fail(kKeys, m.rasReason);
 	// No "iterations == 0" check here: m.iterations is device 0's count
 	// specifically (evidence, not folded), and device 0 alone reading zero
 	// while other devices measured fine must not discard their result.

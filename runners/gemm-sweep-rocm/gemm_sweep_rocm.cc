@@ -66,6 +66,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "gfx_precision.h"
@@ -851,7 +852,13 @@ int runMain() {
 			}
 		}
 	}
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) {
+			std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+			return kExitFail;
+		}
 		std::printf("GEMM_SWEEP_PASS\n");
 		return kExitPass;
 	}
@@ -877,7 +884,11 @@ int runMain() {
 // HIP runtime's teardown must not replace the exit code this runner decided.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	std::fflush(stdout);
 	std::fflush(stderr);
 	std::_Exit(rc);

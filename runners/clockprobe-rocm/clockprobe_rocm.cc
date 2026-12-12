@@ -88,6 +88,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "spec_check.h"
@@ -118,6 +119,9 @@ void warn(const std::string &w) {
 }
 
 int emitMarker(const char *marker, const std::string &reason, int code) {
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
 	if (reason.empty()) {
 		std::printf("%s\n", marker);
@@ -820,7 +824,12 @@ static int runMain() {
 		}
 	}
 
-	if (combined == kExitPass) return emitMarker("CLOCKPROBE_PASS", "", kExitPass);
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
+	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) return fail(why);
+		return emitMarker("CLOCKPROBE_PASS", "", kExitPass);
+	}
 	std::string reasons;
 	for (auto &r : results) {
 		if (r.exitCode == combined && !r.reason.empty()) {
@@ -842,6 +851,7 @@ static int runMain() {
 // load every -rocm runner exited 139 with empty stdout.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
 	std::fflush(stdout);
 	std::fflush(stderr);
