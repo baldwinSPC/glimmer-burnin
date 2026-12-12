@@ -364,8 +364,12 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 
 	var s soak
 	lastEmit := time.Now()
+	var hb heartbeat
 
 	for time.Now().Before(deadline) {
+		// Beaten from the loop itself, once per window, so it stops when a
+		// window wedges — see heartbeat in zz_runnerlib.go.
+		hb.beat()
 		out, retries, err := runWindow(port, peerHost, windowSeconds, messageBytes, qps)
 		s.recordConnectRetries(retries)
 		if err != nil && looksLikeMemlockExhaustion(out) {

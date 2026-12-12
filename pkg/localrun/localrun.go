@@ -472,7 +472,11 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 		h.attempt(t.Name, attempt, parsed)
 
 		phase, message, ev := outcome(t, parsed)
-		if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
+		if exec.HeartbeatLost {
+			// The watchdog's account leads, as the operator's does: it is the
+			// cause, and whatever the runner last printed is not.
+			phase, message = api.RunError, strings.TrimSpace(firstLine(exec.Stderr)+bracket(parsed.Message))
+		} else if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
 			// Nothing on stdout explained an Error. The runtime's own words are
 			// the only account of what happened, and dropping them leaves a
 			// verdict nobody can act on.

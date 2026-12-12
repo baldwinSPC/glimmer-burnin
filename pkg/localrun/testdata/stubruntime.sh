@@ -7,6 +7,8 @@
 #   STUB_TICKS        50 ms ticks a container runs before exiting 0 by itself;
 #                     unset or 0 runs it until it is killed
 #   STUB_DAEMON_DOWN  when 1, kill and rm fail as they do with no daemon
+#   STUB_HEARTBEAT    "once" prints heartbeat_seq=1 and then never again (a
+#                     hung runner); "tick" prints an advancing one every tick
 state=${STUB_STATE:?}
 printf '%s\n' "$*" >>"$state/argv"
 
@@ -23,7 +25,9 @@ run)
 	# and drops it, so the client stays attached and the container runs on.
 	trap '' TERM INT
 	n=0
+	if [ "${STUB_HEARTBEAT:-}" = once ]; then echo heartbeat_seq=1; fi
 	while [ -f "$state/running.$name" ]; do
+		if [ "${STUB_HEARTBEAT:-}" = tick ]; then echo "heartbeat_seq=$n"; fi
 		if [ "${STUB_TICKS:-0}" -gt 0 ] && [ "$n" -ge "$STUB_TICKS" ]; then
 			rm -f "$state/running.$name"
 			echo tflops=101

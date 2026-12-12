@@ -182,6 +182,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"messageRateMpps":            {UnitNone, ThresholdUseAcceptance},
 		"latencyUs":                  {UnitMicroseconds, ThresholdUseAcceptance},
 		"elapsedS":                   {UnitSeconds, ThresholdUseAcceptance},
+		"maxLoadGapS":                {UnitSeconds, ThresholdUseAcceptance},
+		"loadDutyPct":                {UnitPercent, ThresholdUseAcceptance},
 		"durationRequestedS":         {UnitSeconds, ThresholdUseEvidence},
 		"warmupS":                    {UnitSeconds, ThresholdUseEvidence},
 		"sampleWindowS":              {UnitSeconds, ThresholdUseEvidence},

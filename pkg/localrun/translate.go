@@ -56,6 +56,13 @@ type RunSpec struct {
 	// Timeout kills the container. Mirrors activeDeadlineSeconds: the test's
 	// duration plus a grace period, so a runner that hangs cannot hang the run.
 	Timeout time.Duration
+	// HeartbeatTimeout kills the container sooner when a runner that prints a
+	// heartbeat stops advancing it for this long; 0 disables the watchdog.
+	// Resolved by plan.HeartbeatTimeout, the bound the operator applies.
+	HeartbeatTimeout time.Duration
+	// Kind is the test's kind, for parsing the heartbeat out of stdout with
+	// the kind's own aliases.
+	Kind string
 }
 
 // GPUAccess is which accelerators to expose.
@@ -154,6 +161,9 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		// The same grace the operator gives a pod beyond its declared duration,
 		// so a runner that would have been killed in-cluster is killed here too.
 		Timeout: time.Duration(duration+deadlineGraceSeconds) * time.Second,
+		// The operator's bound, so the two dispatchers call the same stall a hang.
+		HeartbeatTimeout: plan.HeartbeatTimeout(&t.Spec),
+		Kind:             string(t.Spec.Kind),
 	}
 
 	// Variant axes, injected BEFORE the test's own env so an explicit setting

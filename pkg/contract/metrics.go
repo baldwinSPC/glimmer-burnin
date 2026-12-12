@@ -600,6 +600,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"maxLoadGapS": {
+		Name: "maxLoadGapS", Unit: UnitSeconds,
+		Description:  "the longest time a segmented soak left the part WITHOUT load between one attempt finishing and the next starting — an outage, a drain, a slow reschedule; published by the operator from its own record of the soak, not measured by the runner, so a profile can refuse a soak that passed with a hole in it",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"loadDutyPct": {
+		Name: "loadDutyPct", Unit: UnitPercent,
+		Description:  "the share of a segmented soak's wall-clock time, since its first segment started, that a runner pod was actually loading the part; published by the operator, and Last rather than Min because it is recomputed over the whole soak each time and can recover",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"warmupS": {
 		Name: "warmupS", Unit: UnitSeconds,
 		Description:  "seconds of load applied before sampling began, so an unwarmed part's legitimately idle clocks are not sampled; a probe's own schedule, not a property of the part",

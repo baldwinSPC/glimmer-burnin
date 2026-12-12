@@ -235,6 +235,89 @@ its duration by less than one segment. A short remainder segment would be below
 the floor and — worse — a counter summed over a ten-second window is not
 comparable to the same counter summed over a fifteen-minute one.
 
+### A hung runner, and interruptions
+
+**The heartbeat watchdog.** A runner that prints a progress counter —
+`snapshotSeq` on every CUDA soak snapshot (`thermal-soak`, `gpu-burn`,
+`power-swing`), `heartbeatSeq` from the Go runners' shared helper
+(`fabric-soak`'s client today) — is watched while it runs. If the counter stops
+advancing for `spec.heartbeatTimeoutSeconds` (default 900; `0` turns it off; at
+least 60 otherwise), the attempt is recorded as an **Error** whose message starts
+`HeartbeatLost:`, and the pod is destroyed once that record is durable. Before
+this, a wedged kernel or NVML call was noticed only at the pod deadline. The
+watchdog arms only after it has seen a heartbeat, so a runner that never prints
+one (the ROCm soak engine, burst kinds, custom images) is never judged by it.
+Its state is held in the manager's memory: a manager restart can delay a
+detection by up to one bound, never cause one. Keep the bound well above the
+runner's own interval (`BURNIN_SOAK_PROGRESS_INTERVAL_S`, 15 s by default, for
+the CUDA soak; once per pass of the loop for the Go runners). `burnin run`
+applies the same bound to a local execution and settles it `Error` the same way.
+
+**The kernel-hang watchdog.** The CUDA soak's snapshots come from the loop that
+polls the device, so a kernel that never completes does not stop them. The
+soak engines (CUDA and ROCm) therefore watch their own kernels: one in flight
+longer than max(`BURNIN_SOAK_HANG_FLOOR_S`, default 300 s; 50 × that device's
+mean kernel time) — twice the floor before its first kernel completes — ends
+the runner with a `hang_watch:` line, `kernel_hang_device=N` and
+`<KIND>_ERROR: KernelHang: …` (exit 3). Error, because a hang is as often the
+driver or runtime as the part; it is retried, and a part that hangs again is
+for a human to weigh.
+
+**A node lost under load.** While a soak's pod is running, the operator watches
+the node's `Ready` condition. A node that reports **itself** `NotReady` for three
+minutes after the load started is the finding a burn-in exists to provoke: the
+attempt is **Failed** with a message starting `NodeLostUnderLoad:`. A node whose
+status goes `Unknown` (the control plane lost contact) is the network as much as
+the node: that is an **Error** starting `NodeUnreachable:`, and an interruption.
+A node that was already unhealthy before the load started is not judged. Runner
+pods tolerate the `not-ready` and `unreachable` `NoExecute` taints indefinitely,
+as well as the operator's own cordon, so the taint manager's five-minute
+eviction does not pre-empt this judgement.
+
+**Pause on drain.** Before a segmented soak launches its next segment, it checks
+the node. One that is `NotReady`, or carries a `NoSchedule`/`NoExecute` taint the
+runner does not tolerate (someone draining it), gets no pod: the soak stays
+open, says `soak paused before segment N: …` and resumes when the node is fit
+again. A pause is charged to no budget; the time it took shows up as a gap.
+
+**`soak.maxInterruptions`.** An errored segment whose message starts
+`HeartbeatLost:`, `PodVanished:` or `PodInterrupted:` was lost to the cluster,
+not to the hardware. With `maxInterruptions` set, such a segment is paid for
+from that budget instead of `retryOnErrorLimit`, and the soak resumes at the
+same segment index. Once the budget is spent, interruptions draw on
+`retryOnErrorLimit` as every Error does. A runner's own Error (exit 3, a crash,
+an image pull) is never charged to it. `NodeUnreachable:` is an interruption
+too.
+
+**`status.results[].continuity`** records, for every segmented soak,
+`interruptions` and `lastInterruption`, `loadSeconds` (time a pod was running on
+the hardware), `maxLoadGapSeconds` (the longest the part sat unloaded between one
+attempt and the next) and `loadDutyPct` (load as a share of the wall clock since
+the first segment started). On its own it is bookkeeping: a soak that passed
+with a two-hour hole in it passes, and says so here. To refuse one, gate on the
+two figures the operator publishes into the soak's aggregate metrics,
+`maxLoadGapS` and `loadDutyPct`:
+
+```yaml
+thresholds:
+  - { metric: maxLoadGapS, comparison: LessThanOrEqual, value: "600" }
+  - { metric: loadDutyPct, comparison: GreaterThanOrEqual, value: "95" }
+```
+
+**`spec.resumeFrom`** (on the BurnInRun) continues an earlier, finished run's
+segmented soaks instead of starting them over — a run that hit its deadline,
+exhausted its retries in an outage, or was cancelled for maintenance on day
+five. When a soak's first segment would launch, the earlier run's result for
+the same test on the same nodes is imported: its completed segments, aggregate,
+unmeasurable list and continuity, with the time between the runs counted as a
+gap. Only a result that ended `Error` or `Cancelled`, with the same kind,
+segment length and segment count, from a run that has finished, is imported. A
+`Failed` soak is never resumed — a new run does not retract a fault — and
+anything that does not match starts from segment 1 with a message saying why.
+`continuity.resumedFrom` names the run it continued. It is a run-level field
+rather than `soak.resumeFrom` because what it names is a run, and a test
+definition is shared by every run that uses it.
+
 ---
 
 ## Reading a soak that ended badly

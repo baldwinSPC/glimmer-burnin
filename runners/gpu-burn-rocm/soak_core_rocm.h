@@ -110,6 +110,7 @@
 
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "hang_watch.h"
 #include "hwmon_temp.h"
 #include "kmsg/kmsg_watch.h"
 
@@ -975,6 +976,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			return;
 		}
 		d->launched = true;
+		hangwatch::Guard::launched(d->index);
 	};
 
 	for (DeviceCtx *d : active) launchOne(d);
@@ -987,6 +989,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			hipSetDevice(d->index);
 			if (d->launched) {
 				const hipError_t q = hipStreamQuery(d->stream);
+				if (q != hipErrorNotReady) hangwatch::Guard::settled(d->index);
 				if (q == hipSuccess) {
 					d->launched = false;
 					d->iterations++;
@@ -1109,6 +1112,9 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	}
 
 	const double runStart = nowSeconds();
+	// A kernel that never completes would otherwise hold the soak to its
+	// deadline while the poll loop kept sampling (hang_watch.h).
+	hangwatch::Guard hangGuard(k.markerPrefix, kExitError);
 
 	if (conc.mode == devices::Concurrency::All) {
 		std::vector<DeviceCtx *> active;
