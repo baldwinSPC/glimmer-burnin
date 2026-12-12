@@ -100,7 +100,12 @@ store them as metrics.
 |---|---|
 | 0 | every device clean (`VRAM_PATTERN_PASS`) |
 | 1 | a miscompare or an uncorrectable ECC error on any device (`VRAM_PATTERN_FAIL`) |
-| 2 | nothing to measure: no device, or an **integrated** part whose memory is host RAM (`VRAM_PATTERN_SKIP`) |
+| 2 | nothing to measure: no device, or **every** device an **integrated** part whose memory is host RAM (`VRAM_PATTERN_SKIP`) |
+
+An integrated device beside discrete devices that were measured does not make
+the run a Skip: the discrete devices are judged, and the integrated one is
+named on stderr and counted in `devices_unjudged` (→ `devicesUnjudged`, printed
+whenever the run is not a Skip, `0` included).
 | 3 | could not measure: bad configuration, allocation budget mismatch, nothing allocatable, CUDA error (`VRAM_PATTERN_ERROR`) |
 
 ## Tests

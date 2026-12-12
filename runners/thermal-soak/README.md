@@ -115,8 +115,15 @@ evidence for.
 ### Skip (exit 2) — the test does not apply
 
 - no accelerator is visible to the container
-- MIG is enabled: clock, temperature and power are device-wide properties and
-  cannot be attributed to one instance's load
+- MIG is enabled on **every** allocated device: clock, temperature and power
+  are device-wide properties and cannot be attributed to one instance's load
+
+A MIG-enabled device beside devices that were measured does **not** make the
+test a Skip: the measured devices are judged as usual, and the MIG device is
+set aside, named on stderr and counted in `devices_unjudged` (→
+`devicesUnjudged`, always printed when the run is not a Skip, `0` included).
+`deviceCount` counts only the measured devices, so a `deviceCount Equal N`
+gate still fails a board measured short.
 
 ### Error (exit 3) — we do not know, and will not guess
 
@@ -346,11 +353,10 @@ node** instead of certifying it, exactly the fail-closed rule every other
 counter here follows. A site that declines root soak pods simply leaves the
 gate off this kind and keeps it on `host-health`.
 
-**The Xid watch never changes this runner's own exit code.** Like `eccErrors`,
-`xidEvents` is a metric for a *profile* to gate via `spec.thresholds`: the
-runner's own pass/fail stays exactly the five checks listed above, because a
-verdict baked into the binary would depend on whether an optional host grant
-was remembered.
+**The Xid count never changes this runner's own exit code; a fatal kernel-log
+event does.** Like `eccErrors`, `xidEvents` is a metric for a *profile* to gate
+via `spec.thresholds`, because a verdict baked into the binary would depend on
+whether an optional host grant was remembered. The one exception is a line the shared signature table (`kmsg/kernsig_table.h`) classes as **fatal** — hardware damage, such as a GPU fallen off the bus — naming a device this run exercised: that is exit 1 (`THERMAL_SOAK_FAIL`), counted as `xid_fatal_count`, and it outranks an Error, because a GPU that fell off the bus also makes its own measurement fail and reporting that as "could not measure" would hide the cause. A fatal line naming a device not under test is only recorded (`xid_fatal_other_devices`), and a watch that read nothing cannot reach this verdict.
 
 Three companion keys complete the story. `last_xid_code` says *which* Xid
 arrived — window-scoped, unlike `dcgm-diag`'s lifetime-scoped reading of the

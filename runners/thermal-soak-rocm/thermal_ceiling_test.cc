@@ -108,9 +108,9 @@ int main() {
 		Peaks atLimit;
 		atLimit.junction = 100.0;
 		check(judge(atLimit, mi).outcome == Outcome::Pass, "exactly at the ceiling is not over it");
-		// No sensor at all on a CDNA part: n/a, never Pass.
-		check(judge(Peaks{}, mi).outcome == Outcome::NotApplicable, "CDNA with no readable sensor is n/a");
-		// ...but a Fail elsewhere still wins over n/a ordering: n/a needs NO reading.
+		// No sensor at all on a CDNA part: unjudged (exit 3), never Pass, never Skip.
+		check(judge(Peaks{}, mi).outcome == Outcome::Unjudged, "CDNA with no readable sensor is unjudged");
+		// ...but a Fail elsewhere still wins: Unjudged needs NO reading.
 		check(judge(hotJ, mi).outcome == Outcome::Fail, "a reading over its ceiling is a Fail");
 	}
 	{
@@ -125,7 +125,7 @@ int main() {
 		Peaks j;
 		j.junction = 120.0;
 		check(judge(j, halo).outcome == Outcome::Pass, "a Halo junction reading has no ceiling and is evidence");
-		check(judge(Peaks{}, halo).outcome == Outcome::Pass, "non-CDNA with no sensor keeps the old behaviour");
+		check(judge(Peaks{}, halo).outcome == Outcome::Unjudged, "non-CDNA with no sensor is unjudged too, never a pass");
 	}
 	{
 		// A mixed pod takes the strictest of each ceiling.
@@ -134,7 +134,7 @@ int main() {
 		check(m.cdna && m.junctionC == 100.0 && m.memoryC == 95.0 && m.edgeC == 90.0, "mixed pod strictest per sensor");
 		const Pick unlisted = pickOf("gfx908");
 		check(unlisted.cdna && !unlisted.known, "an unlisted CDNA arch is still CDNA, on the fallback edge");
-		check(judge(Peaks{}, unlisted).outcome == Outcome::NotApplicable, "unlisted CDNA with no sensor is n/a");
+		check(judge(Peaks{}, unlisted).outcome == Outcome::Unjudged, "unlisted CDNA with no sensor is unjudged");
 	}
 
 	if (failures == 0) std::printf("thermal_ceiling_test: all checks passed\n");

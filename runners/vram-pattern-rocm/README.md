@@ -29,8 +29,9 @@ the kernel launch syntax and the device API differ.
 ## AMD specifics
 
 - **APUs.** An APU such as gfx1151 reports `integrated`. Its memory is host
-  RAM, so the runner declares `VRAM_PATTERN_SKIP` and checks this before the
-  gfx-offload refusal.
+  RAM, so the runner sets it aside, checking this before the gfx-offload
+  refusal: `VRAM_PATTERN_SKIP` when every device is an APU, otherwise the
+  discrete devices are judged and the APU is counted in `devices_unjudged`.
 - **Unsupported parts.** If this image has no device code for a part, the
   runner refuses before launching anything and exits 3 (#564). The parts it
   carries code for are listed in `GPU_TARGETS` in the Dockerfile.

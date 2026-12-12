@@ -825,7 +825,10 @@ disagree about the same hardware. One brain, two dispatchers.
   miscompare on one is a fact another's enumeration failure does not erase,
   while a Pair endpoint is HALF A LINK and a machinery failure at either end
   means the link was never measured. Both orders are invariants; the
-  discriminator is what the reporters are. The fold lives in one CUDA-free
+  discriminator is what the reporters are. A device that declares the test
+  inapplicable to ITSELF (MIG in a soak, an integrated part in vram-pattern)
+  never turns a measured board into a Skip: `combineDeviceOutcomes` sets it
+  aside and the runner prints `devices_unjudged`. The fold lives in one CUDA-free
   header (`device_fold.h`, byte-identical across runners, unit-tested under
   `make test`); `runners/devicefold_test.go` holds every runner to
   CONVERTED / EXEMPT-with-reason / PENDING-with-step, so a new accelerator

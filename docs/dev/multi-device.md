@@ -248,8 +248,9 @@ suffix-bearing name must never hold a non-float, and a dimension in
    measurement of anything.
    **MIG instances** enumerate as devices, share one power, thermal and clock
    domain, and are folded as devices for correctness counters only; every
-   spread is `n/a` under MIG (thermal-soak already skips under MIG for the
-   same reason). `migMode` is already a label.
+   spread is `n/a` under MIG (thermal-soak sets a MIG device aside for the
+   same reason — counted in `devicesUnjudged`, and a Skip only when every
+   device is MIG). `migMode` is already a label.
 7. **Per-device tables go in a fenced artifact, `per-device.json`**
    (`application/json`), one per pod — so one per segment of a soak, and the
    result's ref list grows with segments; a soak's evidence is not one document.

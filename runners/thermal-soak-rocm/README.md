@@ -55,9 +55,10 @@ of it. Sensors are read **by hwmon label**
 (`hwmon_labels.h`: `edge`, `junction`, `mem`), because an MI300-class part may
 expose no edge sensor at all. The run reports `temp_junction_max_c` and
 `temp_mem_max_c` (`tempJunctionMaxC`, `tempMemMaxC`) beside `peak_temp_c`, and
-fails if ANY readable sensor is over its ceiling. A CDNA part with no readable
-sensor is SKIP (n/a), never a pass; a Halo with nothing readable behaves as
-before.
+fails if ANY readable sensor is over its ceiling. A part with no readable
+sensor — CDNA or Halo — is an **Error** (exit 3, hardware unjudged), never a
+pass and never a skip: an unread temperature is not evidence that a thermal
+soak does not apply.
 
 ## The clock floor is looser than clockprobe's, deliberately
 
@@ -124,7 +125,14 @@ fail this kind too: a part that changed its answer during a soak has failed the
 soak, and staying silent because another kind owns that question would let a run
 pass on evidence of corruption it had in hand.
 
-**Error (3)** — HIP failure, or zero iterations completed. Hardware unjudged.
+A kernel-log line the signature table (`kmsg/kernsig_table.h`) classes as
+**fatal**, naming a device this run exercised, is also a Fail
+(`xid_fatal_count`); the `xidEvents` count itself never changes the exit code.
+
+**Error (3)** — HIP failure, zero iterations completed, or no temperature or
+clock readable on a device that ran. Hardware unjudged.
+
+**Skip (2)** — only when no accelerator is visible (`THERMAL_SOAK_SKIP`).
 
 ## Multi-device
 

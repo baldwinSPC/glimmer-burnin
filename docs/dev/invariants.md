@@ -669,6 +669,12 @@ kind this page exists to prevent. The full design, reviewed before code, is
   enumeration failure does not erase. A Pair endpoint is *half a link*: a
   machinery failure at either end means the link was never measured. Both
   orders are invariants; the discriminator is what the reporters are.
+- **A device that declares the test inapplicable to ITSELF does not make a
+  measured board a Skip.** A MIG-enabled part in a soak, an integrated part in
+  vram-pattern: `combineDeviceOutcomes` sets it aside, combines the rest, and
+  the runner prints `devices_unjudged` (→ `devicesUnjudged`). The test is a Skip
+  only when every device declared it. Runners still on `combineExitCodes` with
+  a per-device skip are listed in `runners/deviceoutcomes_test.go`.
 
 The fold lives in one CUDA-free header, `device_fold.h`, byte-identical across
 the runners that carry it and unit-tested under `make test`;

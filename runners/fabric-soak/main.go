@@ -20,8 +20,8 @@
 //
 //	exit 0                                  the link was soaked
 //	exit 1                                  measured and wrong: iterations failed
-//	exit 2  FABRIC_SOAK_SKIP: <reason>      no fabric here, or not half of a Pair
-//	exit 3  FABRIC_SOAK_ERROR: <reason>     machinery; the link is UNJUDGED
+//	exit 2  FABRIC_SOAK_SKIP: <reason>      no RDMA device here, or a Node-scope run (no Pair)
+//	exit 3  FABRIC_SOAK_ERROR: <reason>     machinery, or Group scope; the link is UNJUDGED
 //
 // It speaks the ordinary Pair rendezvous and adds no environment of its own
 // beyond its tuning knobs — one image is the server on one node and the client
@@ -112,7 +112,11 @@ func run() int {
 	peerNode := strings.TrimSpace(os.Getenv("BURNIN_PEER_NODE"))
 
 	if os.Getenv("BURNIN_RANK") != "" && role == "" {
-		return fin(exitSkip, "BURNIN_RANK is set, so this is a Group execution; this runner speaks "+
+		// An Error, never a Skip (docs/runner-contract.md §5, issue #118): "this
+		// image cannot do Group scope" is a fact about the image, not the
+		// hardware, and a Skip would settle the run around a collective nobody
+		// ran.
+		return fin(exitError, "BURNIN_RANK is set, so this is a Group execution; this runner speaks "+
 			"only the Pair rendezvous. Group-scope fabric soak is not wired up yet")
 	}
 	if role == "" {
@@ -148,11 +152,15 @@ func run() int {
 	}
 
 	ports, err := discoverPorts()
+	// errNoRDMA is positive evidence — sysfs has no RDMA class at all, or no
+	// device under it has a port — so it is the documented Skip, exactly as in
+	// ib-write-bw. Any other enumeration failure is machinery.
+	if errors.Is(err, errNoRDMA) || (err == nil && len(ports) == 0) {
+		return fin(exitSkip, "this node has no RDMA device (%s is absent or empty), so there is no fabric to soak",
+			sysInfiniband)
+	}
 	if err != nil {
 		return fin(exitError, "enumerating RDMA devices: %v", err)
-	}
-	if len(ports) == 0 {
-		return fin(exitSkip, "this node has no RDMA device, so there is no fabric to soak")
 	}
 
 	// THE MEMLOCK LIMIT, CHECKED UP FRONT.

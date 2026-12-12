@@ -326,6 +326,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		// RequiredIfMeasurable; the rest is attribution and context.
 		"deviceCount":                    {UnitNone, ThresholdUseAcceptance},
 		"devicesVisible":                 {UnitNone, ThresholdUseEvidence},
+		"devicesUnjudged":                {UnitNone, ThresholdUseAcceptance},
 		"deviceWindowS":                  {UnitSeconds, ThresholdUseEvidence},
 		"worstDeviceIndex":               {UnitNone, ThresholdUseEvidence},
 		"worstDevicePciBusId":            {UnitNone, ThresholdUseEvidence},
@@ -926,6 +927,7 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		"worstDeviceIndex":        {AggAttribution, "names the device behind the aggregate's figure, from the same window"},
 		"worstDevicePciBusId":     {AggAttribution, "travels with worstDeviceIndex, or the slot and the index disagree"},
 		"deviceWindowS":           {AggLast, "one device's window, the same every segment"},
+		"devicesUnjudged":         {AggMax, "a device set aside in ANY window was not judged for the whole soak"},
 		"sustainedClockSpreadPct": {AggMax, "the worst window's spread describes the board"},
 		"gemmThroughputSpreadPct": {AggMax, "likewise"},
 

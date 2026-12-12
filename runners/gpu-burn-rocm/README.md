@@ -73,8 +73,10 @@ arithmetic is right at all.
 
 ## Verdicts
 
-**Fail (1)** — a bitwise miscompare or a non-finite value under load. Nothing
-else.
+**Fail (1)** — a bitwise miscompare or a non-finite value under load, or a
+kernel-log line the signature table (`kmsg/kernsig_table.h`) classes as
+**fatal** naming a device this run exercised (`xid_fatal_count`). Nothing else:
+the `xidEvents` count itself never changes the exit code.
 
 Temperature and clock are reported as **evidence and deliberately not gated
 here** — they are thermal-soak's verdict, and two kinds failing a node for the

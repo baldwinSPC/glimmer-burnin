@@ -385,10 +385,11 @@ int main() {
 #endif
   (void)avx512;
 #if defined(__x86_64__)
-  std::printf("cpuBenchIsa=%s\n", cpubench::selectIsa(avx512, true));
+  const char *isa = cpubench::selectIsa(avx512, true);
 #else
-  std::printf("cpuBenchIsa=%s\n", "baseline");
+  const char *isa = "baseline";
 #endif
+  std::printf("cpuBenchIsa=%s\n", isa);
 
   // Package energy and the hottest CPU sensor span the whole measurement.
   // Unreadable is n/a, never 0 (see host_sensors.h).
@@ -489,36 +490,6 @@ int main() {
     coreMismatches = bad.size();
     std::printf("fmaCoreMismatches=%zu\n", coreMismatches);
     for (size_t i : bad) std::fprintf(stderr, "cpu-bench: cpu%d returned a different FMA result than most cores\n", coreIds[i]);
-  }
-#if defined(__x86_64__)
-  if (avx512) {
-    const Kernel k512{fmaCall512, kFlopsPerCall512};
-    // Taken from the single-core window's tail would shorten a fixed phase;
-    // the AVX-512 pair gets a short fixed slice of its own instead.
-    const double s512 = std::max(1.0, w.fmaSingle / 4);
-    const std::vector<double> s1 = fmaSingle(k512, perfCore, s512);
-    if (!s1.empty()) std::printf("fmaAvx512SingleCoreGflops=%.2f\n", cpubench::median(s1));
-    const std::vector<double> sa = fmaAll(k512, cpus, s512);
-    if (!sa.empty()) std::printf("fmaAvx512AllCoreGflops=%.2f\n", cpubench::median(sa));
-  }
-#endif
-  if (perNode) {
-    std::vector<double> perNodeFma;
-    for (const auto &n : nodes) {
-      const std::vector<double> r = fmaAll(k256, n.cpus, fmaSlice);
-      if (r.empty()) continue;
-      const double g = cpubench::median(r);
-      perNodeFma.push_back(g);
-      std::printf("fmaNode%dGflops=%.2f\n", n.id, g);
-    }
-    if (perNodeFma.size() >= 2) {
-      std::printf("fmaNodeMinGflops=%.2f\n", *std::min_element(perNodeFma.begin(), perNodeFma.end()));
-      std::printf("fmaNodeMaxGflops=%.2f\n", *std::max_element(perNodeFma.begin(), perNodeFma.end()));
-      std::printf("fmaNodeSpreadPct=%.2f\n", cpubench::spreadPct(perNodeFma));
-    }
-  } else {
-    // One node has nothing to compare: declared, not omitted.
-    std::printf("fmaNodeMinGflops=n/a\nfmaNodeMaxGflops=n/a\nfmaNodeSpreadPct=n/a\n");
   }
 
   // Populated modules and channels. n/a means unreadable, never "none installed".

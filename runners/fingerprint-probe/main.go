@@ -16,15 +16,15 @@
 // ordinary channel into envelopes and reports.
 //
 // THE RUNNER ITSELF NEVER FAILS A NODE: it passes whenever it could look and
-// skips when it could not. A verdict, if a profile wants one, comes from a
+// errors when it could not. It never skips: every node has a PCI bus, so
+// nothing it can observe is evidence that the probe does not apply. A verdict, if a profile wants one, comes from a
 // threshold — see the note at the bottom of this file for why a count may be
 // gated and an identity string may not.
 //
 // Contract:
 //
 //	exit 0                                     the hardware was read
-//	exit 2  FINGERPRINT_PROBE_SKIP: <reason>   nothing to read from
-//	exit 3  FINGERPRINT_PROBE_ERROR: <reason>  machinery
+//	exit 3  FINGERPRINT_PROBE_ERROR: <reason>  the sysfs mount, or the PCI bus under it, is unreadable
 //
 // There is deliberately no exit 1: this runner reads, it does not judge. See the
 // note at the bottom of this file for what may and may not be gated on.
@@ -33,6 +33,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,6 @@ import (
 
 const (
 	exitPass  = 0
-	exitSkip  = 2
 	exitError = 3
 )
 
@@ -55,10 +55,7 @@ func main() { os.Exit(run()) }
 
 func fin(code int, format string, args ...any) int {
 	msg := fmt.Sprintf(format, args...)
-	switch code {
-	case exitSkip:
-		fmt.Printf("FINGERPRINT_PROBE_SKIP: %s\n", sanitize(msg))
-	case exitError:
+	if code == exitError {
 		fmt.Printf("FINGERPRINT_PROBE_ERROR: %s\n", sanitize(msg))
 	}
 	logf("%s", msg)
@@ -72,13 +69,23 @@ func run() int {
 	}
 
 	if _, err := os.Stat(sysfs); err != nil {
-		// A SKIP, and this is the honest phase: the runner was not given the
-		// mount it needs, so it did not look. Reporting zero accelerators here
-		// would be a fabricated measurement of exactly the kind that certifies
-		// a fleet nobody examined.
-		return fin(exitSkip, "%s is not readable (%v) — this runner needs the host's sysfs mounted "+
+		// An ERROR, never a Skip: the runner was not given the mount it needs,
+		// so it did not look. That is not evidence the probe does not apply —
+		// every node has a PCI bus — and a Skip would settle the node as one
+		// acceptance does not cover. Reporting zero accelerators would be worse
+		// still: a fabricated measurement of exactly the kind that certifies a
+		// fleet nobody examined.
+		return fin(exitError, "%s is not readable (%v) — this runner needs the host's sysfs mounted "+
 			"read-only through spec.runner.hostPaths, and reports nothing rather than guessing without it",
 			sysfs, err)
+	}
+	// The mount exists but the PCI bus under it cannot be listed: a mount of the
+	// wrong directory, or a permission problem. scan() treats that as an
+	// omission, and acceleratorCount below is ALWAYS emitted, so continuing
+	// would print acceleratorCount=0 for a bus nobody read.
+	if _, err := os.ReadDir(filepath.Join(sysfs, "bus", "pci", "devices")); err != nil {
+		return fin(exitError, "the PCI bus under %s cannot be listed (%v) — is the host's /sys mounted there? "+
+			"Reporting nothing rather than zero accelerators", sysfs, err)
 	}
 
 	res := scan(sysfs)

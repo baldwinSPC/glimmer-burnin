@@ -168,8 +168,6 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 
 	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
 
-	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
-
 	// Every measurement first, decision second.
 	em.float("elapsed_s", wall.Seconds())
 	if res.toolSeconds > 0 {
