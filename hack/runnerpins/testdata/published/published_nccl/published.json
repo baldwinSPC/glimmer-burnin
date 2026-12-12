@@ -1,0 +1,1 @@
+{"runner":"nccl","image":"ghcr.io/baldwinspc/glimmer-burnin-nccl","tag":"v0.9.2","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","verification":"hardware-verified","run_url":"https://github.com/baldwinSPC/glimmer-burnin/actions/runs/1000"}

@@ -24,6 +24,11 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Added
 
+- A verified `publish-runner.yml` run now opens (or updates) one pull request
+  that pins the default runner images it published to their new digests,
+  through `hack/runnerpins` (fixture-tested, with `-dry-run`). Unverified
+  publishes never touch the defaults (#1014).
+
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,
   frequency and RAPL power, EDAC ce/ue, NVMe composite temperature and alarm,
