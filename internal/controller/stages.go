@@ -1,14 +1,19 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
 // ─── Mixed-load stages and node-major ordering ────────────────────────────────
@@ -27,12 +32,22 @@ import (
 //     between its tests. Test-major (the default) finishes each test on every
 //     target before the next test starts anywhere.
 //
-// Everything here is either a plan-time decision (planStages) or a pure read of
-// the plan and status. The sweep calls in at four one-line hooks — sweepOn,
-// nodeMajorHolding, reachable and foldStages — and the run verdict at one,
-// hasRequiredStageError. No pod is created, no attempt is completed and no
-// TestResult is written from this file: completeAttempt remains the one place a
-// test's verdict is decided.
+// Everything here is either a plan-time decision (planStages), an admission
+// read made at start while the run holds nothing (checkStageFit), or a pure
+// read of the plan and status. The sweep calls in at four one-line hooks —
+// sweepOn, nodeMajorHolding, reachable and foldStages — the run verdict at one,
+// hasRequiredStageError, load shaping at one, stageMembers (one start-jitter
+// draw per stage), and the retry budget at one, retryLimitFor. No pod is
+// created, no attempt is completed and no TestResult is written from this file:
+// completeAttempt remains the one place a test's verdict is decided.
+//
+// A stage is ONE unit of load on its node. Every member launches through
+// advance, the single place load is added: the first member takes the slot and
+// the node, and the rest find the node already busy and already loaded, so the
+// concurrency cap, the rack gate and budget, the facility ceiling and the
+// BurnInPolicy all count the node once, at its declared full-load draw
+// (power-watts / nodeWatts). That figure is the whole node under load, which is
+// what a combined load is; the API has no per-test power figure to sum.
 
 // inStage stamps a profile entry's stage onto every cell it expanded to.
 func inStage(stage string, cells []plannedTest) []plannedTest {
@@ -102,6 +117,17 @@ func planStages(p *plan, profileOrder, runOrder burninv1alpha1.ExecutionOrder) e
 					"add the tests it should run beside, or drop the stage", st.name, members[0].Name)
 		}
 		for _, t := range members {
+			if t.Spec.Scope != "" && t.Spec.Scope != burninv1alpha1.ScopeNode {
+				return fmt.Errorf(
+					"test %q in stage %q is %s scope: a stage is loads held together on ONE node, and a %s "+
+						"execution spans several, so it cannot share the stage's window on each node",
+					t.Name, st.name, t.Spec.Scope, t.Spec.Scope)
+			}
+			if isOutOfBand(&t.Spec) {
+				return fmt.Errorf(
+					"test %q in stage %q is out-of-band (redfish): it runs off the node and applies no load to it, "+
+						"so it adds nothing to the stage's combined load", t.Name, st.name)
+			}
 			if segmentSeconds(&t.Spec) > 0 {
 				return fmt.Errorf(
 					"test %q in stage %q is a segmented soak (spec.soak): its segments are separate pods over time, "+
@@ -373,9 +399,9 @@ func foldStage(
 
 	// THE OVERLAP: the interval in which every member that applied load was
 	// running its final attempt. This is what the stage actually measured, and
-	// it can be shorter than the planned window — a member retried after an
-	// Error runs its retry beside whichever siblings are still going, and alone
-	// if none are.
+	// it can be shorter than the planned window — a member that started late
+	// (an image pull, a slow scheduler) ran part of the window alone. A member
+	// is never retried (retryLimitFor), so a retry cannot shrink it further.
 	var lo, hi time.Time
 	overlapKnown := len(loaded) > 0
 	for i, res := range loaded {
@@ -444,4 +470,152 @@ func hasRequiredStageError(run *burninv1alpha1.BurnInRun, p *plan) bool {
 		}
 	}
 	return false
+}
+
+// stageMembers is the set of test names in one stage.
+func stageMembers(p *plan, stage string) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range p.Tests {
+		if t.Stage == stage {
+			out[t.Name] = true
+		}
+	}
+	return out
+}
+
+// stageJitterExempt says whether a stage skips the start jitter. It is
+// decided for the stage as a whole, never per member, or a member that skipped
+// it would start its load up to startJitterSeconds ahead of the rest.
+//
+// A power-swing test is exempt on its own because a rack-synchronised swing
+// shares one wall-clock schedule (powersync.go). In a stage that exemption
+// holds only while the run actually pins that schedule; then the whole stage
+// is exempt with it. Otherwise the power-swing member jitters with the stage.
+func stageJitterExempt(run *burninv1alpha1.BurnInRun, p *plan, stage string) bool {
+	if _, synced, err := pinnedPowerSync(run); err != nil || !synced {
+		return false
+	}
+	for _, t := range p.Tests {
+		if t.Stage == stage && syncedTest(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// retryLimitFor is retryOnErrorLimit for one planned test. A stage member is
+// never retried: its partners have usually finished by the time its Error is
+// seen, so the retry would run it ALONE, and a pass from that window would be
+// counted toward a stage about a combined load the node never carried. Its
+// Error stands, and the stage folds to Error with it.
+func retryLimitFor(run *burninv1alpha1.BurnInRun, t plannedTest) int32 {
+	if t.Stage != "" {
+		return 0
+	}
+	return retryOnErrorLimit(run)
+}
+
+// checkStageFit refuses a stage whose members cannot all be placed on a target
+// at once: for every resource the members request, their summed request must
+// fit the node's allocatable. The kubelet gives each pod its own devices, so a
+// sum past the board is never double-booked; it is a member that sits Pending
+// beside its partners for the whole window, and a "combined" load that was one
+// runner. Each member's requests are resolved for the node's own vendor, as
+// its pod's will be.
+//
+// A device (an extended resource) the node does not advertise at all is
+// refused, since it is a property of the hardware; cpu and memory are compared
+// only where the node advertises them. A target that cannot be read is refused,
+// never assumed to fit.
+//
+// It needs a cluster read, so it runs at start beside the other admission
+// checks, before the plan is pinned and while the run holds nothing.
+func (r *BurnInRunReconciler) checkStageFit(ctx context.Context, p *plan) error {
+	spans := stageSpans(p)
+	if len(spans) == 0 {
+		return nil
+	}
+	var bad []string
+	for _, name := range p.Targets {
+		vendors := r.vendorFor(ctx, name)
+		var node *corev1.Node
+		for _, st := range spans {
+			need := summedRequests(p.Tests[st.first:st.last+1], vendors)
+			if len(need) == 0 {
+				continue
+			}
+			if node == nil {
+				node = &corev1.Node{}
+				if err := r.Get(ctx, types.NamespacedName{Name: name}, node); err != nil {
+					return fmt.Errorf("read target node %s to fit its mixed-load stages: %w", name, err)
+				}
+			}
+			if why := fitsAllocatable(need, node.Status.Allocatable); why != "" {
+				bad = append(bad, fmt.Sprintf("stage %q does not fit node %s: %s", st.name, name, why))
+			}
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf("InfeasibleStage: %s — its members could not all run at once, so no combined load "+
+		"could be applied; no verdict", strings.Join(bad, "; "))
+}
+
+// summedRequests is what the members ask of one node together: each runner's
+// request, or its limit where it set no request (the apiserver defaults the
+// one from the other, and an extended resource must have both equal), summed
+// per resource. A member whose runner does not resolve for these vendors adds
+// its spec's own resources; its pod fails to build on its own account.
+func summedRequests(members []plannedTest, vendors []string) corev1.ResourceList {
+	out := corev1.ResourceList{}
+	for i := range members {
+		m := &members[i]
+		res := m.Spec.Resources
+		if sel, err := runnerimages.ResolveTest(&m.Spec, vendors); err == nil {
+			res = sel.Resources
+		}
+		res = kindDefaultResources(m.Spec.Kind, res)
+		for name, q := range res.Requests {
+			addQuantity(out, name, q)
+		}
+		for name, q := range res.Limits {
+			if _, ok := res.Requests[name]; !ok {
+				addQuantity(out, name, q)
+			}
+		}
+	}
+	for name, q := range out {
+		if q.IsZero() {
+			delete(out, name)
+		}
+	}
+	return out
+}
+
+func addQuantity(list corev1.ResourceList, name corev1.ResourceName, q resource.Quantity) {
+	sum := list[name]
+	sum.Add(q)
+	list[name] = sum
+}
+
+// fitsAllocatable names every resource need exceeds, or "".
+func fitsAllocatable(need, allocatable corev1.ResourceList) string {
+	names := make([]string, 0, len(need))
+	for name := range need {
+		names = append(names, string(name))
+	}
+	sort.Strings(names)
+	var over []string
+	for _, n := range names {
+		q := need[corev1.ResourceName(n)]
+		have, ok := allocatable[corev1.ResourceName(n)]
+		switch {
+		case !ok && isDeviceResource(corev1.ResourceName(n)):
+			over = append(over, fmt.Sprintf("%s %s requested, the node advertises none", n, q.String()))
+		case ok && q.Cmp(have) > 0:
+			over = append(over, fmt.Sprintf("%s %s requested together, %s allocatable", n, q.String(), have.String()))
+		}
+	}
+	return strings.Join(over, ", ")
 }
