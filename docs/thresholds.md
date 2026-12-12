@@ -410,7 +410,7 @@ not evaluated, never satisfied.
 | `dcgm-diag` | `eccDbeTotal`, `pcieReplayErrors` | `Equal 0`, `RequiredIfMeasurable` | `node-acceptance` | DCGM counters differenced over the diag. Both read 0 on GB10 |
 | `dcgm-diag` | `remappedRows` | **opt-in** | `node-acceptance` (commented) | DCGM reports N/A on GB10, so the key is omitted there |
 | `host-health` | `kernelFatalErrors` | `Equal 0` | `node-acceptance` | Same kmsg scan as `xidEvents` |
-| `host-health` | `pcieAerFatal` | `Equal 0` | `node-acceptance` | Window delta of `aer_dev_fatal`. Fails closed on a host with no AER in sysfs |
+| `host-health` | `pcieAerFatal` | `Equal 0`, `RequiredIfMeasurable` | `node-acceptance` | Window delta of `aer_dev_fatal`. `n/a` only where the runner established no fatal AER: `pci=noaer` on the kernel command line, or a readable PCI tree with no device exposing `aer_dev_fatal`. Omitted, so the gate fails, when the tree cannot be read |
 | `disk-io` | `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` | **opt-in**, `Equal 0` | `disk-io` (commented) | The SMART log needs `CAP_SYS_ADMIN`, which a BurnInTest cannot grant (#302) |
 | `redfish-oob` | `cduUnhealthy`, `powerShelfUnhealthy` | `Equal 0`, `RequiredIfMeasurable` | `redfish-oob` | `n/a` where the BMC has no CDU or shelf |
 | `redfish-oob` | `inletTempMaxC` | **opt-in**, `LessThanOrEqual 35` | `redfish-oob` (commented) | Documented default: the top of ASHRAE class A2's allowable inlet range. Never measured on this project's fleet |

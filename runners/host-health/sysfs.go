@@ -40,6 +40,45 @@ type aerSample struct {
 	// rolling over. They are the same measurand as NVML's replay counter, for
 	// hosts (or accelerators) where NVML cannot supply it.
 	replay int64
+
+	// pciReadable is whether the PCI device tree could be listed and held at
+	// least one device: only then does "no device exposes aer_dev_fatal" say
+	// something about the host rather than about our view of it.
+	pciReadable bool
+	// noAER is the kernel's own pci=noaer on the command line: AER is off.
+	noAER bool
+}
+
+// fatalAERAbsent is whether the runner has POSITIVELY established that this
+// host reports no fatal AER at all, which is the one case pcie_aer_fatal may be
+// declared n/a (#950): the kernel booted with pci=noaer, or the PCI tree was
+// read and no device in it exposes aer_dev_fatal. A tree that could not be
+// read establishes nothing, and the count is then omitted so a gate fails
+// closed.
+func (s aerSample) fatalAERAbsent() bool {
+	return s.noAER || (s.pciReadable && !s.haveFatal)
+}
+
+// kernelDisabledAER reports whether the kernel command line carries
+// pci=noaer (alone or among other pci= options). An unreadable command line
+// establishes nothing.
+func kernelDisabledAER(cmdlinePath string) bool {
+	data, err := os.ReadFile(cmdlinePath) //nolint:gosec // a fixed /proc path, or a test fixture
+	if err != nil {
+		return false
+	}
+	for _, arg := range strings.Fields(string(data)) {
+		v, ok := strings.CutPrefix(arg, "pci=")
+		if !ok {
+			continue
+		}
+		for _, opt := range strings.Split(v, ",") {
+			if opt == "noaer" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // probeAER sums the per-device AER counters the kernel exposes.
@@ -49,8 +88,12 @@ type aerSample struct {
 // test would blame on the fabric.
 func probeAER(sysfsRoot string) aerSample {
 	var s aerSample
+	if entries, err := os.ReadDir(filepath.Join(sysfsRoot, "bus", "pci", "devices")); err == nil && len(entries) > 0 {
+		s.pciReadable = true
+	}
 	devs, err := filepath.Glob(filepath.Join(sysfsRoot, "bus", "pci", "devices", "*"))
 	if err != nil {
+		s.pciReadable = false
 		return s
 	}
 	for _, dev := range devs {
@@ -116,6 +159,9 @@ func sumCounts(counts map[string]int64) int64 {
 func emitAER(out *emitter, before, after aerSample) {
 	if !after.present {
 		out.set("aer_status", "absent")
+		if after.fatalAERAbsent() {
+			out.set("pcie_aer_fatal", unmeasurableValue)
+		}
 		return
 	}
 	out.set("aer_status", "ok")
@@ -132,6 +178,9 @@ func emitAER(out *emitter, before, after aerSample) {
 	}
 	if d, ok := delta(before.fatal, after.fatal, before.haveFatal, after.haveFatal); ok {
 		out.setInt("pcie_aer_fatal", d)
+	} else if after.fatalAERAbsent() {
+		// Established, not assumed: see fatalAERAbsent. Otherwise omitted.
+		out.set("pcie_aer_fatal", unmeasurableValue)
 	}
 }
 

@@ -1452,7 +1452,7 @@ var registry = map[string]Metric{
 	"pcieAerFatal": {
 		Name: "pcieAerFatal", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "fatal PCIe AER errors recorded DURING the host-health window: the sysfs aer_dev_fatal totals differenced across the window, summed over every device that exposes them. Omitted when AER is absent or a reading was unavailable, so a gate fails closed. Gate Equal 0",
+		Description:  "fatal PCIe AER errors recorded DURING the host-health window: the sysfs aer_dev_fatal totals differenced across the window, summed over every device that exposes them. n/a when the runner established the host reports no fatal AER (pci=noaer, or a readable PCI tree with no aer_dev_fatal anywhere); omitted when the tree or a reading was unavailable, so a gate fails closed. Gate Equal 0, RequiredIfMeasurable",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,

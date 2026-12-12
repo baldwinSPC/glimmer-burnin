@@ -512,12 +512,14 @@ spec:
       comparison: Equal
       value: "0"
     # Fatal PCIe AER errors during the window, any device (#950). The lifetime
-    # total is history and stays evidence. A host with no AER in sysfs reports
-    # aer_status=absent and no count, so this fails closed there: delete it for
-    # such a host rather than accept its links unwatched.
+    # total is history and stays evidence. n/a, so not evaluated, only where
+    # the runner established the host has no fatal AER (pci=noaer, or a
+    # readable PCI tree where no device exposes aer_dev_fatal); a tree it could
+    # not read leaves the count omitted and this fails closed.
     - metric: pcieAerFatal
       comparison: Equal
       value: "0"
+      applicability: RequiredIfMeasurable
     - metric: eccUncorrectedLifetime
       comparison: Equal
       value: "0"
