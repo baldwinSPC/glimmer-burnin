@@ -11,6 +11,11 @@
 // registry, the API's field names, the repository's paths and test names, and
 // every YAML document in any page must decode strictly.
 //
+// Three of the checks hold every page under docs/ and the README, not only the
+// runbook and the guides: every `burnin` subcommand and flag exists, every
+// relative link resolves, and no page calls a pull request open that has
+// merged.
+//
 // Something that exists only in an open pull request may be named, but only
 // from the pending tables below, and only on a page that cites that pull
 // request. When it merges, delete its entry: the check then holds it to main.
@@ -102,6 +107,37 @@ func load(t *testing.T, names []string) []page {
 
 func loadPages(t *testing.T) []page { return load(t, pages) }
 
+// everyPage is every markdown page under docs/, plus the README (named
+// "../README.md", so its links resolve from the repository root).
+func everyPage(t *testing.T) []page {
+	t.Helper()
+	var names []string
+	docs := filepath.Join(root, "docs")
+	err := filepath.WalkDir(docs, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !e.IsDir() && strings.HasSuffix(path, ".md") {
+			rel, err := filepath.Rel(docs, path)
+			if err != nil {
+				return err
+			}
+			names = append(names, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) < 50 {
+		t.Fatalf("found only %d pages under docs/; the walk is broken", len(names))
+	}
+	return load(t, append(names, "../README.md"))
+}
+
+// helpFlags are the flags Go's flag package answers without defining them.
+var helpFlags = map[string]bool{"h": true, "help": true}
+
 // sources concatenates every non-test file under dirs whose name passes keep.
 func sources(t *testing.T, keep func(string) bool, dirs ...string) string {
 	t.Helper()
@@ -177,7 +213,7 @@ func citesPR(doc string, pr int) bool {
 // burnin oci://...").
 var invocation = regexp.MustCompile(`(?:^\s*|\$\s*|\(\s*)burnin\s+([a-z][a-z-]*)((?:\s+[^\s;|&` + "`" + `]+)*)`)
 
-// Every `burnin` subcommand in the pages exists in the CLI's dispatch (or in a
+// Every `burnin` subcommand in any page exists in the CLI's dispatch (or in a
 // cited open pull request), and every flag given to it is one the CLI defines.
 func TestBurninCommandsAndFlagsExist(t *testing.T) {
 	mainSrc := read(t, "cmd/burnin/main.go")
@@ -200,7 +236,7 @@ func TestBurninCommandsAndFlagsExist(t *testing.T) {
 	cli := sources(t, goFiles, "cmd/burnin")
 
 	seen := 0
-	for _, p := range loadPages(t) {
+	for _, p := range everyPage(t) {
 		fenced, inline := codeSegments(p.text)
 		for _, seg := range append(fenced, inline...) {
 			for _, m := range invocation.FindAllStringSubmatch(seg, -1) {
@@ -227,7 +263,7 @@ func TestBurninCommandsAndFlagsExist(t *testing.T) {
 					}
 					name := strings.TrimLeft(tok, "-")
 					name, _, _ = strings.Cut(name, "=")
-					if !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(name) {
+					if !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(name) || helpFlags[name] {
 						continue
 					}
 					if !strings.Contains(cli, `"`+name+`"`) {
@@ -238,7 +274,7 @@ func TestBurninCommandsAndFlagsExist(t *testing.T) {
 		}
 	}
 	if seen < 20 {
-		t.Fatalf("found only %d burnin invocations in docs/hardware; the extraction is broken", seen)
+		t.Fatalf("found only %d burnin invocations in the docs; the extraction is broken", seen)
 	}
 }
 
@@ -447,11 +483,11 @@ func anchors(doc string) map[string]bool {
 	return out
 }
 
-// Every relative link resolves, and every anchor into a markdown file names a
+// Every relative link in any page resolves, and every anchor into a markdown file names a
 // heading in it.
 func TestLinksResolve(t *testing.T) {
 	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)
-	for _, p := range loadPages(t) {
+	for _, p := range everyPage(t) {
 		dir := filepath.Join(root, "docs", filepath.Dir(p.name))
 		for _, m := range link.FindAllStringSubmatch(p.text, -1) {
 			target := m[1]
