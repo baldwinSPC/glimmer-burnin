@@ -88,6 +88,26 @@ func startCLI(t *testing.T, args ...string) (*exec.Cmd, *bytes.Buffer, chan stru
 	return cli, &stderr, exited
 }
 
+// waitUnlocked waits for a killed session's lock on dir to be released. The
+// kernel drops it when the last descriptor closes, which under load can trail
+// the CLI's exit by a moment; a resume that raced it would be refused as a
+// second session, which is right for a live one and noise in a test.
+func waitUnlocked(t *testing.T, dir string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		unlock, err := lockDir(dir)
+		if err == nil {
+			unlock()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the killed session's lock on %s was never released: %v", dir, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func readJournal(t *testing.T, dir string) journalState {
 	t.Helper()
 	j, err := loadJournal(dir, time.Now)
@@ -147,6 +167,7 @@ func TestASoakKilledMidSegmentIsResumedSealedAndChained(t *testing.T) {
 	// The crash: no signal handler runs, nothing is filed, the container lives on.
 	_ = syscall.Kill(cli.Process.Pid, syscall.SIGKILL)
 	<-exited
+	waitUnlocked(t, dir)
 	if _, err := os.Stat(filepath.Join(dir, sumsFile)); err == nil {
 		t.Fatal("a killed run left a top-level seal; it never got to file anything")
 	}
@@ -247,6 +268,7 @@ func TestAResumeRefusesAnEditedSuite(t *testing.T) {
 	waitJournal(t, dir, stderr, "a segment in flight", func(st journalState) bool { return st.InFlight != nil })
 	_ = syscall.Kill(cli.Process.Pid, syscall.SIGKILL)
 	<-exited
+	waitUnlocked(t, dir)
 
 	if err := os.WriteFile(suite, []byte(strings.Replace(soakSuite, "durationSeconds: 900", "durationSeconds: 600", 1)), 0o644); err != nil {
 		t.Fatal(err)
