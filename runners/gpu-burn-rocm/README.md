@@ -5,16 +5,32 @@ The AMD runner image for the **`gpu-burn`** TestKind, selected per node with
 **does the part still get the RIGHT ANSWER while it is that hot?**
 
 Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`thermal-soak-rocm` (`runners/sharedsource_test.go` fails if the copies drift).
+`thermal-soak-rocm` and `power-swing-rocm` (`runners/sharedsource_test.go`
+fails if the copies drift; the duty cycle is a trailing parameter this runner
+never passes).
 
-## No ECC — which makes the arithmetic check matter *more*
+## ECC where there is some, `n/a` where there is none
 
-The NVIDIA gpu-burn watches ECC counters alongside the arithmetic. **gfx1151's
-LPDDR5X has no ECC at all**, so `eccErrors` is emitted as **`n/a`** rather than
-zero. That is exactly the case the contract's `RequiredIfMeasurable`
-applicability exists for: the hardware *positively declares* it has no such
-counter, which is different from a counter that could not be read. A fabricated
-`0` would satisfy an `eccErrors == 0` gate on a part with nothing to count.
+The runner reads amdgpu's RAS counters (`/sys/class/drm/cardN/device/ras/<block>_err_count`,
+`ue`/`ce`/`de` lines) at the start and end of each device's window and reports
+the delta: `eccErrors` is uncorrectable plus deferred, `ecc_corrected` is the
+correctable count. A positive `eccErrors` fails the run. Three states, never
+conflated:
+
+- **read**: a number.
+- **no `ras/` directory** on the card (gfx1151's LPDDR5X has no ECC): `n/a`,
+  the driver positively saying this ASIC has no RAS block, which
+  `RequiredIfMeasurable` exists for. A RAS-capable part booted with RAS
+  disabled also has no `ras/` directory and reads the same; the driver offers
+  nothing to tell them apart.
+- **could not be read** (unreadable or unparseable file, a counter that went
+  backwards): the key is omitted, so a gate on it fails closed, and
+  `nvml_unsupported` names `eccCounters`.
+
+On a multi-device node the node's answer needs every device's: all `n/a` is
+`n/a`, a mixture is omitted. The parsing lives in `amd_health.h`, shared
+byte-identically with `thermal-soak-rocm` and unit-tested without hardware.
+Not yet verified on an Instinct part.
 
 The arithmetic half is untouched, and it carries **more** weight here than on a
 part with ECC: with no ECC to catch a flipped bit in memory, the bitwise
@@ -81,3 +97,14 @@ fires if ANY device returned a wrong answer, not just device 0.
 
 **Not verified on hardware** (#320). No published image, no registered default;
 amd64-only (#319). Covers gfx1151, gfx1100 and gfx942.
+
+## Load ramp (#761)
+
+`BURNIN_LOAD_RAMP_SECONDS` and `BURNIN_LOAD_RAMP_STEPS` (default 4) bring each
+device up to full load in equal steps instead of at once, with the same
+stepping as the NVIDIA soak engine (`load_ramp.h`, shared byte for byte). The
+operator stamps them from a run's `burnin.glimmer.ai/load-shaping` annotation.
+The ramp is inside the window, shortened to half of it if longer; nothing is
+sampled and no kernel is timed during it, so every reported figure is about
+full load. Echoed as `load_ramp_s` and `load_ramp_steps`. A malformed value is
+an Error.

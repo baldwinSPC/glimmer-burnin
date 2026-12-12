@@ -21,7 +21,7 @@ break.
 
 ---
 
-## The six objects
+## The seven objects
 
 | Kind | Short name | What it is for |
 |---|---|---|
@@ -31,6 +31,8 @@ break.
 | `BurnInSchedule` | `bisc` | Creates BurnInRuns on a cron expression, with concurrency and history policy. |
 | `BurnInSink` | `bis` | Where a verdict is exported: a webhook, a ConfigMap, or Prometheus. |
 | `NodeFingerprint` | `nfp` | The captured hardware identity of a node, and the drift signal against it. Created by the operator, not by you. |
+| `BurnInResult` | `bires` | The per-execution detail of one run on one node: metrics, gates, attempts, and that node's own readings from Pair and Group tests. Owned by the run, written by the operator, never read as a reason to pass. |
+| `BurnInPolicy` | — | Cluster-scoped, optional, one named `default`: which namespaces may burn in which nodes, their ceilings, and facility ceilings across all runs. Written by the cluster administrator. |
 
 ### BurnInTest
 
@@ -49,6 +51,34 @@ are the ones that do not reproduce on the first try.
 
 A BurnInTest's status is deliberately almost empty. The definition is reusable;
 execution state belongs to the run.
+
+#### Limits and refused host access
+
+The apiserver enforces these at apply time, and both dispatchers refuse the
+same host access again at plan time (`pkg/plan/hostaccess.go`):
+
+| limit | value | largest shipped sample |
+|---|---|---|
+| `spec.runner.hostPaths` entries per test | 16 | 2 |
+| `spec.runner.prepare` entries per test | 4 | 1 |
+| length of a `hostPaths[].path` or `prepare[].mountPath` | 256 characters | 37 |
+| `spec.tests` entries per BurnInProfile | 64 | 12 |
+
+The bounds exist so the apiserver can afford the CEL rules below on every
+inline profile test. Objects already stored above them keep working until
+edited (CRD validation ratcheting).
+
+- A host path must have one spelling: absolute, no `//`, no `.` or `..`
+  segment, no trailing `/`.
+- `hostPaths[].path` may not be `/`, or under `/etc`, `/proc`, `/root`,
+  `/boot`, `/var/lib/{kubelet,docker,containerd,containers}`, or a container
+  runtime's state directory or socket (`/run` and `/var/run` forms of
+  containerd, CRI-O, docker and podman). `/sys` is admitted only with
+  `readOnly` left at its default of `true`.
+- `prepare[].mountPath` may not be `/`, `/usr`, `/var` or `/run`, or under the
+  runner's `/bin`, `/sbin`, `/lib*`, `/etc`, `/proc`, `/sys`, `/dev`, `/boot`,
+  `/usr/{bin,sbin,lib,lib32,lib64}` or its service-account secrets.
+  `/usr/local`, `/usr/libexec` and `/opt` stay open.
 
 ### BurnInProfile
 
@@ -105,6 +135,28 @@ Two deliberate departures from `CronJob`:
   versus 3). The successful runs are the boring ones; diagnosing degradation
   means comparing a failure against the ones before it, and that comparison is
   impossible if the evidence was garbage-collected down to the latest failure.
+  It cannot be set below 1.
+
+Ticks must be at least an hour apart. A spec that fires more often (`@every
+1s`, `*/30 * * * *`, or a five-minutely burst inside a weekly window) is
+reported `ScheduleValid=False` and creates nothing: every tick cordons its
+targets and loads them to their limits.
+
+**Who a schedule acts as.** The schedule controller creates and deletes
+BurnInRuns under the **operator's** service account, not its author's. So:
+
+- Being able to create a `BurnInSchedule` in a namespace is being able to
+  create `BurnInRun`s there, on a timer. Grant the two together or not at all.
+- A schedule's runs are created in the schedule's own namespace, and are
+  admitted exactly like hand-made runs — the cross-run conflict check and, when
+  a `BurnInPolicy` exists, that namespace's node allowlist and ceilings apply
+  to every tick. A schedule cannot reach a node its namespace could not.
+- The operator deletes only terminal runs the schedule owns (by owner
+  reference), never an active one, and always keeps at least the newest
+  failure — so a schedule author cannot use history collection to erase
+  evidence.
+- Nothing in the run records which human created the schedule. Audit who may
+  write `BurnInSchedule`s through RBAC and the apiserver audit log.
 
 ### BurnInSink
 
@@ -133,6 +185,19 @@ Two properties are load-bearing:
   that anything happened, usually within seconds and always before a human saw
   it.
 
+Drift is classified (#732). The status carries `hardwareDigest` (labels, GPUs,
+NICs) and `softwareDigest` (OS image, kernel) next to `digest`. A change to the
+OS image or kernel alone sets `SoftwareDrifted`, which is not sticky and clears
+when a later BurnInRun covering the node passes. A hardware digest change, or a
+firmware, driver, serial/UUID-digest, count, BIOS-setting or identity change in
+the inventory, sets `Drifted`, emits `HardwareDrift`, and sets `VerdictStale`
+(cleared by a later passing BurnInRun) plus the label
+`burnin.glimmer.ai/requalify=true` on the NodeFingerprint. Cosmetic inventory
+changes (list order, case, BIOS date or vendor string) are recorded as an
+`Evidence` Event only. Nothing launches a run: BurnInSchedule is cron-only, so
+an external scheduler selects `kubectl get nodefingerprints -l
+burnin.glimmer.ai/requalify=true` and creates the BurnInRun.
+
 The digest is written as `<scheme>:<hex>`. Digests of different schemes are not
 comparable and an incomparable pair is never reported as drift, so changing what
 the operator considers salient does not fire a false alarm on every node at
@@ -145,7 +210,7 @@ the verdict; nothing in the reconciler branches on it.
 
 ---
 
-## The three scopes, and what a verdict MEANS at each
+## The scopes, and what a verdict MEANS at each
 
 | | `Node` | `Pair` | `Group` |
 |---|---|---|---|
@@ -204,6 +269,51 @@ dispatch them is the only thing that protects a fleet running those tags. Today
 `nccl` is the one kind whose default image speaks the contract. `ib-write-bw`
 and `gpudirect-rdma` refuse Group scope and always will — a point-to-point RDMA
 write and a GPUDirect peer-memory check have no N-rank form.
+
+**Rack scope** runs exactly like Node scope: one execution, one slot and one
+`TestResult` per target, each target being one tray of a rack. On top of the
+trays' results it adds `status.rackVerdicts`, one per (test, rack) over the
+targeted trays, with the dissenting trays named (by their `burnin.glimmer.ai/tray`
+label when they have one). A rack verdict is `Passed` only if every tray passed;
+any `Failed` tray makes it `Failed`; a tray that errored, skipped or never ran
+leaves it `Error` (unjudged). It never decides the run: the trays' own results
+already do. Every target must carry the rack label (see "Per-rack limits"), or
+the run is refused at start, because a tray left out of its rack's verdict would
+let the rack pass without it. Use `spec.target.rack` to target a whole rack.
+Bare-metal `burnin run` runs a Rack-scope test on its one machine and warns that
+no rack verdict is formed.
+
+**Below the rack: scale-up domains, fabric rails, power feeds.** Each is a fact
+about a node, written on the node and read (never invented) by the operator, one
+key each:
+
+| Key | Kind | Value |
+|---|---|---|
+| `burnin.glimmer.ai/scale-up-domain` | label | the NVLink/XGMI domain the node's accelerators share a fabric with (e.g. one NVL72 rack's 18 compute trays) |
+| `burnin.glimmer.ai/fabric-rails` | annotation | comma-separated scale-out rails the node's NICs are cabled to, e.g. `rail0,rail1` |
+| `burnin.glimmer.ai/power-feeds` | annotation | comma-separated feeds (PDU or bus-bar circuits) the node draws from, e.g. `A,B` |
+
+The domain is a label so it can be selected on; rails and feeds are annotations
+because a node sits on several. The NodeFingerprint controller writes the domain
+label on a node that has none when the accelerator's own discovery label already
+names one (`<vendor>/gpu.clique`, e.g. from GPU feature discovery); it never
+overwrites a value that is there, so to re-derive it after recabling, remove it.
+
+They are used three ways:
+
+- A Rack-scope test's trays also roll up into `status.topologyVerdicts`, one per
+  (test, kind, name) for kinds `ScaleUpDomain`, `FabricRail` and `PowerFeed`, by
+  the rack verdict's fail-closed rule. A tray on two rails or feeds counts in
+  each; a tray with no domain, rail or feed is in no verdict of that kind (its
+  rack verdict still covers it). Membership is pinned at start.
+- `scaleUpDomain: Same` on a Pair or Group test refuses the run at start unless
+  every target carries the domain label with one value. Choose which domain with
+  `spec.target.nodeSelector` on the same label.
+- A run with a Rack- or Group-scope test whose targets take only **part** of a
+  scale-up domain is refused at start, naming the members left out: a domain's
+  trays share one fabric, so testing part of it shares that fabric with whatever
+  runs on the rest, and judges the domain without them. Membership is listed
+  uncached. Node and Pair scope may take part of a domain.
 
 A scope this operator version does not recognise (the enum is open at the API
 level) is recorded as a terminal `Error` for that test, never skipped: a
@@ -289,14 +399,121 @@ them failing thermal-soak with exit 137 — the kubelet killing sustained
 full-load soaks that were competing for one machine, reported as `Error` with
 nothing to say the cause was another run.
 
-The check **refuses rather than queues**. A burn-in is scheduled maintenance
-against hardware somebody is waiting on, and a run that silently waits behind
-another has an unpredictable end time, which is exactly what a maintenance
-window cannot tolerate. A refusal settles the run `Error` with the second
-synthetic result, named `admission`, whose message names the run in the way
-and the contested nodes. `spec.force` admits anyway and is recorded as
+By default the check **refuses rather than queues**. A burn-in is scheduled
+maintenance against hardware somebody is waiting on, and a run that silently
+waits behind another has an unpredictable end time, which is exactly what a
+maintenance window cannot tolerate. A refusal settles the run `Error` with the
+second synthetic result, named `admission`, whose message names the run in the
+way and the contested nodes — or, when that run is in another namespace, says only
+that it is, since its name is another tenant's business (the operator log has
+it). `spec.force` admits anyway and is recorded as
 `Admitted=True` with reason `AdmittedByForce`, so a verdict produced under
 deliberate contention is identifiable as such months later.
+
+### 2b. Pre-flight and occupancy
+
+Still before anything is held, the run checks its targets. Two parts:
+
+- **`spec.preflight`** (opt-in; `preflight: {}` runs every check, `skip: [...]`
+  drops named ones): `NodeExists`, `NodeReady`, `HostnameLabel` (the
+  `kubernetes.io/hostname` label runner pods select on equals the node name),
+  `NotHeld` (no failure hold from an earlier run, below),
+  `DevicesAllocatable` (every extended resource a test requests is allocatable
+  in that quantity), `FabricPrerequisites` (the non-accelerator resources of a
+  Pair or Group test — RDMA devices, NIC functions — are allocatable on every
+  target; each missing resource is reported by exactly one of these two),
+  `DeviceCount` (the accelerators a node can allocate number what its
+  NodeFingerprint records; a node with no fingerprint is not compared, and the
+  condition says which) and `ImagesResolve` (every test's runner image resolves
+  for each node's fingerprinted vendor, by the same ladder the pod builder
+  uses). A typo'd node name used to cost the scheduling grace period and end as
+  `Error`; it is now refused at once. Not checked: locked-memory limits (a
+  container-runtime setting the apiserver cannot see) and whether an image
+  exists in its registry or carries the node's architecture.
+- **Occupancy**, from `spec.target.drain`, which **defaults to `Refuse`**: a
+  target with an *occupant* on it refuses the run. An occupant is, by default, a
+  pod holding a device — any container requesting or limiting an extended
+  resource `<domain>/<name>` outside kubernetes.io; `drain.podSelector` replaces
+  that (`{}` selects every pod). Mirror pods, terminated pods and burn-in runner
+  pods never count; DaemonSet pods do not unless `ignoreDaemonSets: false`.
+
+Every check that ran is recorded as its own condition, `Preflight<Check>`
+(`PreflightNodeReady`, `PreflightNodeOccupied`, …): `True`/`CheckPassed`, or
+`False`/`CheckFailed` naming every failing node. A failure settles the run
+`Error` with `Admitted=False`, reason `PreflightFailed` (its message names the
+failing checks), and an `admission` result naming every failing node and check.
+Nothing was cordoned, so there is nothing to undo.
+
+**Draining instead of refusing.** `drain.mode: Evict` evicts occupants through
+the **Eviction API**, after the node is cordoned and before the runner pod is
+created, so a PodDisruptionBudget is honoured: a refused eviction is asked
+again on the next pass, with the node held cordoned and unloaded, until
+`drain.timeoutSeconds` (default 600), when the attempt settles `Error`
+(`DrainTimedOut`) and the node is given back. `drain.mode: None` restores the old
+behaviour of running beside whatever is there. Refuse is also re-checked at each
+wave, so a tenant that landed after admission makes that attempt an `Error`
+(`NodeOccupied`) rather than a contaminated measurement.
+Evicting other people's pods is a power the operator does not hold by default:
+the chart grants `create` on `pods/eviction` only with `drain.allowEviction:
+true`, which also starts the manager with `--allow-eviction`. Without it a run
+asking for `drain.mode: Evict` is refused at start, before it holds a node, as
+`Error` with `Admitted=False`, reason `EvictionNotGranted`.
+**`spec.admission: Queue`** waits instead, and never silently. The run stays
+`Pending` with `Admitted=False`, reason `Queued`, a message naming the run in
+the way, and `status.queuePosition` — how many active runs are ahead of it on
+its nodes (`kubectl get bir -o wide` shows it). It is admitted first-come
+first-served per node as they finish: the queue is the admission order itself
+(a started run first, then the older creation timestamp, then UID), so a run
+on disjoint nodes never waits, and a manager restart has no queue to lose.
+`spec.startingDeadlineSeconds` bounds the wait; past it the run is refused with
+reason `StartingDeadlineExceeded`. A queued run holds nothing, so `spec.cancel`
+ends it at once as `Cancelled`. Runs a `BurnInSchedule` creates queue by
+default (`runTemplate.admission`), with the schedule's own
+`startingDeadlineSeconds` as the bound — a tick that cannot start in time is a
+missed tick.
+
+**The operator's policy.** Every run field that bounds load is written by
+whoever creates the run. On a shared fleet that is not enough, so a cluster
+administrator can create one cluster-scoped `BurnInPolicy` named `default`.
+With none, nothing changes. With one, admission also refuses — `Error`,
+`Admitted=False`, reason `NotPermittedByPolicy` — a run whose namespace:
+
+- is not listed in `spec.namespaces`;
+- targets a node outside its `nodeSelector` (the message names the namespace
+  and each such node);
+- sets `maxConcurrentNodes` above its `maxConcurrentNodes`, or
+  `deadlineSeconds` above its `maxRunSeconds`;
+- sets `spec.force` without `allowForce: true`.
+
+A run with no deadline is given `maxRunSeconds` as its deadline. The ceilings a
+run was admitted under are recorded in `status.admittedCeilings`, which the
+run's author cannot write, and the run is held to them for its whole life:
+raising `maxConcurrentNodes` or `deadlineSeconds` afterwards does nothing.
+
+`spec.facility` bounds every admitted run together: `maxCordonedNodes`, and
+`maxPowerWatts` with each node's full-load draw given by the first matching
+`nodePower` rule or `nodePowerWatts`. A run counts as the most nodes it can
+drive at once — min(admitted `maxConcurrentNodes`, targets) — and, for power,
+the hungriest that many of its targets. A run that would take the total past a
+ceiling is refused with reason `FacilityCeilingReached`, never queued.
+
+```yaml
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInPolicy
+metadata:
+  name: default
+spec:
+  namespaces:
+    - namespace: team-a
+      nodeSelector:
+        matchLabels: {pool: team-a}
+      maxConcurrentNodes: 4
+      maxRunSeconds: 86400
+  facility:
+    maxCordonedNodes: 16
+    maxPowerWatts: 120000
+    nodePowerWatts: 7000
+```
 
 ### 3. Plan and lint
 
@@ -305,7 +522,9 @@ anything the rest of the controller depends on being true:
 
 - duplicate test names (names are result identity — the second would never run
   and its `required` flag could be silently overwritten by the first's);
-- Pair topology (exactly two distinct targets; `maxConcurrentNodes` ≥ 2);
+- Pair topology (exactly two distinct targets, or a `pairSchedule` whose
+  pattern can be formed from them — see [pair-matrix.md](pair-matrix.md);
+  `maxConcurrentNodes` ≥ 2);
 - Group topology (≥ 2 distinct targets; `maxConcurrentNodes` ≥ N; a
   Group-capable image);
 - host mounts that would produce a pod the apiserver rejects;
@@ -383,6 +602,14 @@ order, and the order is a bug fix that must not be undone:
 6. remove the finalizer;
 7. hand over to the TTL.
 
+A run's TTL is `spec.ttlSecondsAfterFinished`. A run a BurnInSchedule creates
+gets a week when its template sets none (the manager's `--schedule-run-ttl`;
+an explicit `0` in the template keeps it). Pair and Group attempts do not wait
+for the TTL to give back their rendezvous objects: once an attempt is recorded,
+its headless Service is deleted, and so are its pods if it passed and every
+log was read. A failing attempt keeps its pods for `kubectl logs` until the
+run is collected (`--reap-rendezvous=false` keeps everything).
+
 Killing the pods before the status write was the defect. When either write lost
 a `resourceVersion` race the reconcile returned an error, the terminal status
 was discarded, and the run went back to believing it was `Running` with an open
@@ -446,6 +673,30 @@ target and then waits forever for a pod the scheduler will never place — a
 deadlock the operator builds for itself.
 
 ---
+
+## A failed node stays out of service
+
+`spec.onFailure` decides what a run that settles **Failed** does with the nodes
+its failed results name. It **defaults to `KeepCordoned`**: the node stays
+unschedulable after the run, and its cordon stamp is replaced — in the same
+update — by a `burnin.glimmer.ai/failure-hold` annotation recording the run,
+the action, the schedulability the run found, and anything the hold added.
+Because the stamp is gone, the orphaned-cordon reaper and later runs leave the
+node alone, and `preflight`'s `NotHeld` refuses a run on it. `action: Taint`
+restores schedulability but adds a taint (`taint: {key, effect}`, default
+`burnin.glimmer.ai/failed:NoSchedule`); `label: <key>` also writes
+`<key>=Failed`. `action: Release` is the old behaviour.
+
+Only Failed is held. An `Error` is the machinery's fault and says nothing about
+the hardware, and a node that passed in a run that failed elsewhere goes back
+like any other. Under a holding policy a failed node is also kept cordoned
+across the rest of the run's waves rather than released in between.
+
+To return a held node, once it is repaired: `burnin release <node>`, or set the
+`burnin.glimmer.ai/release-hold` annotation on it yourself. The operator then
+restores the schedulability the run found (unless a live run is holding the
+node), removes only the taint and label the hold added, and removes both
+annotations.
 
 ## Declaring the heat
 
@@ -541,6 +792,65 @@ for that.
 **A Group needs `maxConcurrentNodes` ≥ its target count**, refused at start
 otherwise, for the same reason multiplied: a group is one indivisible unit that
 holds every one of its nodes for the whole test.
+
+### Per-rack limits
+
+`maxConcurrentNodes` bounds one run, and admission keeps two runs off one node,
+but neither bounds the **rack**: ten one-node runs against ten nodes behind the
+same PDUs are ten nodes at full power on one circuit. Per-rack limits close that
+gap, and they are counted across **every** run in the cluster — a node any
+burn-in holds (carries a `burnin.glimmer.ai/cordon-owner` stamp) counts against
+its rack.
+
+A rack is a **node label value**, not an object: the label is
+`spec.racks.topologyKey`, else the operator's `--rack-topology-key`, else
+`topology.kubernetes.io/zone`. This is the one place that default is defined
+(`burninv1alpha1.DefaultRackTopologyKey`), and a `BurnInFacilityCeiling` meant
+to bound the same racks should set its `topologyKey` to the same label. Nodes
+without the label count together as one unnamed rack. Two limits, each settable by the operator
+(`--max-concurrent-nodes-per-rack`, `--rack-power-budget-watts`) and by the run
+(`spec.racks.maxConcurrentNodesPerRack`, `spec.racks.powerBudgetWatts`) — where
+both are set the **lower** wins, so a run can tighten the facility's number but
+never loosen it:
+
+- **nodes per rack** under burn-in load at once;
+- **a power budget per rack**, summing each loaded node's estimated draw from
+  its `burnin.glimmer.ai/power-watts` annotation, else
+  `spec.racks.nodePowerWatts`. An unknown draw **fails closed**: a run whose own
+  target has no figure is refused at start, and a foreign node with no figure
+  counts as the whole budget.
+
+**Order of the gates.** A unit of work starts only if EVERY gate allows it:
+first the run's own `maxConcurrentNodes`, then these per-rack limits (operator
+flags and `spec.racks`, lower wins), then — where one exists — the cluster's
+`BurnInFacilityCeiling`, which is the facility-wide authority. Each gate can only
+hold work back, never let more through, so whichever bound is lowest is the one
+that applies. The per-rack limits are a stricter, per-run addition to the
+ceiling, not a replacement for it.
+
+The gate sits beside the cap — a unit starts only when both have room — and
+like the cap it is read live and never stops work already running. Work held
+back waits with `RackCapacity=False`, reason `RackSaturated`, naming the rack,
+and polls at the short interval because the capacity is freed by other runs. A
+Pair or Group whose nodes in one rack exceed the limits on their own could never
+start, so it is refused at start. `spec.target.rack` selects every node in a
+rack (ANDed with `nodeSelector`).
+
+**A staged ramp per rack.** `--rack-ramp-nodes` with `--rack-ramp-interval`,
+or `spec.racks.rampNodesPer` with `spec.racks.rampIntervalSeconds`: at most that
+many nodes in any one rack may go from idle to burn-in load within any interval,
+counting every run, so a rack reaches full power in steps. Where operator and
+run both set a half the more careful one wins (fewer nodes, longer interval); a
+run left with only one half is refused at start. When a run cordons a node for
+load it stamps `burnin.glimmer.ai/loaded-since` beside the cordon owner, and the
+ramp reads those stamps uncached; a held node without one counts as loaded long
+ago. Held-back work reports `RackCapacity=False`, reason `RackRamping`, and
+wakes when the oldest step in the interval ages out. A Pair or Group that brings
+more nodes in one rack to load at once than one step allows is refused at start.
+
+Not yet: cross-run ordering of rack slots — when several started runs wait on
+the same rack, whichever reconciles first after a slot frees takes it. The
+facility-wide ceiling (`BurnInFacilityCeiling`) orders its waiters oldest first.
 
 The cap is read **live** from the spec on every pass rather than pinned into the
 plan. It is not part of what a verdict describes — it is a standing instruction
@@ -863,11 +1173,24 @@ own fleet rather than from a spec sheet — see [thresholds](thresholds.md).)*
     delivered, status is written, any live pod is deleted, the finalizer comes
     off, and the run waits out its 24-hour TTL with its evidence intact.
 
-**What to read afterwards.** `kubectl get bir` shows the phase and the counters.
-`status.results[]` carries each execution's metrics, message, violations,
-`notEvaluated` gates and artifact references. `status.conditions` carries the
-admission decision and the threshold advisory. See [reports](reports.md) for the
-rendered forms.
+**What to read afterwards.** `kubectl get bir` shows the phase, the node count
+and the Passed/Failed/Errored/Skipped counters. `kubectl wait
+--for=condition=Complete bir/<name>` waits for any terminal phase, and the
+`Succeeded` condition is True only for `Passed` (its reason is the phase, so a
+`Cancelled` run is told apart from a `Failed` one). `status.nodeSummaries`
+(per-node counts, nodes with a failure or error first, at most 512) and
+`status.failingTests` (at most 32) are the bounded rollups; `status.settled`
+records every settled execution's phase, one character each, and is what the
+verdict is decided from. Each execution's metrics, message, violations,
+`notEvaluated` gates and artifact references are in the run's `BurnInResult`
+objects (`kubectl get bires -l burnin.glimmer.ai/run=<name>`), one per node, and
+the delivered envelope carries them too. `status.results[]` still holds them in
+the same shape on a run small enough to fit (roughly 150 executions); on a larger
+one it keeps the in-flight executions and as many settled ones as fit, Failed
+first, and `status.resultsElided` counts the rest. It is deprecated as the place
+to read settled detail and will hold only in-flight executions in a later API
+version. `status.conditions` also carries the admission decision and
+the threshold advisory. See [reports](reports.md) for the rendered forms.
 
 ## The profile library
 

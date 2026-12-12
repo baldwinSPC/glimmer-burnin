@@ -1,0 +1,18 @@
+#!/bin/sh
+# Installs the pinned burnin CLI. The download is checked against a digest
+# committed in pins.env BEFORE anything is extracted; a mismatch fails the build.
+set -eu
+. /work/src/pins.env
+case "$(uname -m)" in
+  x86_64)  arch=amd64; want=$BURNIN_SHA256_AMD64 ;;
+  aarch64) arch=arm64; want=$BURNIN_SHA256_ARM64 ;;
+  *) echo "unsupported architecture" >&2; exit 1 ;;
+esac
+f=burnin_${BURNIN_VERSION}_linux_${arch}.tar.gz
+cd "$(mktemp -d)"
+curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+  -o "$f" "https://github.com/baldwinSPC/glimmer-burnin/releases/download/v${BURNIN_VERSION}/${f}"
+echo "${want}  ${f}" | sha256sum --check --strict -
+tar -xzf "$f" burnin
+install -m 0755 burnin /usr/local/bin/burnin
+systemctl enable burnin-live.service systemd-networkd.service systemd-resolved.service

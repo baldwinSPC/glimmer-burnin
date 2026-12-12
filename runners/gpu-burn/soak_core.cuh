@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// SHARED FILE. This header is byte-identical in runners/thermal-soak/ and
-// runners/gpu-burn/, and TestSharedSoakSourcesAreIdentical (in
-// runners/thermal-soak/soak_contract_test.go) fails if the two copies drift. It
+// SHARED FILE. This header is byte-identical in runners/thermal-soak/,
+// runners/gpu-burn/ and runners/power-swing/, and TestSharedSoakSourcesAreIdentical
+// (in runners/thermal-soak/soak_contract_test.go) fails if the copies drift. It
 // is duplicated rather than referenced because the publish workflow builds each
 // runner with its own directory as the Docker build context, and COPY cannot
 // reach outside a build context. Edit one, copy it to the other.
@@ -79,6 +79,21 @@
 // have nothing to do with hardware health, and every node in the fleet would
 // fail. compute-smoke is the test that asserts the arithmetic is right at all.
 //
+// OPERAND SETS: HOW MUCH OF THE DEVICE THE LOAD TOUCHES (#649)
+// ------------------------------------------------------------
+// One A/B/reference set at the default N is about 1 GiB — about 1% of a 96 GB
+// part — so a soak that ran clean said nothing about the other 99% of memory.
+// BURNIN_SOAK_MEMORY_FRACTION (default 0: off, the soak as it always was) asks
+// for more: the device's free memory at start is turned into a budget by
+// vram_budget.h — the SAME function vram-pattern sizes itself with — and filled
+// with independent operand sets, each its own A, B and reference, sharing one
+// result buffer C. Iterations rotate through the sets, so every set's memory is
+// read by the GEMM and every set's reference is compared against, bitwise, on
+// its turn. Each set costs one reference GEMM at setup, before the timed window.
+// Fault injection applies to every set's reference, so an injected run still
+// fails with exactly N miscompares per iteration. The default stays off until
+// the larger working set has been run on real hardware for each soak kind.
+//
 // WHY THE COUNTERS ARE ONLY EVER EMITTED WHEN THEY WERE MEASURED
 // --------------------------------------------------------------
 // Every metric below is printed only if the driver actually answered. A
@@ -113,13 +128,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <string>
 #include <vector>
 
+#include "devlog.h"
 #include "device_fold.h"
+#include "device_handles.h"
 #include "soak_series.h"
+#include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
+#include "vram_budget.h"
 
 namespace soak {
 
@@ -132,6 +152,8 @@ namespace kmsg = burnin::kmsg;
 // below would be undeclared inside this namespace and every one of the four
 // soak images would fail to build.
 namespace devices = burnin::devices;
+// And for the memory budget shared with vram-pattern.
+namespace vram = burnin::vram;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -347,6 +369,11 @@ inline void sleepMillis(long ms) {
 
 inline std::string configWarnings;
 
+// loadRamp is this process's stepwise load ramp (#761), parsed once in run().
+// Inactive — and therefore inert — unless BURNIN_LOAD_RAMP_SECONDS asked for
+// one; see load_ramp.h.
+inline loadramp::Ramp loadRamp;
+
 inline void warn(const std::string &s) {
   if (!configWarnings.empty()) configWarnings += "; ";
   configWarnings += s;
@@ -468,9 +495,8 @@ struct Samples {
   double powerSum = 0.0;
   double powerMax = 0.0;
 
-  long utilN = 0;
-  double utilSum = 0.0;
-  double memUtilSum = 0.0;
+  // On-phase samples only; see soakseries::UtilTally.
+  soakseries::UtilTally util;
 
   long reasonsN = 0;
   unsigned long long reasonMask = 0;
@@ -519,7 +545,7 @@ struct SamplerState {
 };
 
 inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples *s,
-                       SamplerState *ok) {
+                       SamplerState *ok, bool loadOn = true) {
   unsigned int sm = 0;
   if (nvml.deviceGetClockInfo(dev, nvmlrt::kClockSM, &sm) != nvmlrt::kSuccess) return;
 
@@ -573,9 +599,7 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
   if (ok->util && nvml.deviceGetUtilizationRates != nullptr) {
     nvmlrt::Utilization u{0, 0};
     if (nvml.deviceGetUtilizationRates(dev, &u) == nvmlrt::kSuccess) {
-      s->utilN++;
-      s->utilSum += u.gpu;
-      s->memUtilSum += u.memory;
+      s->util.add(u.gpu, u.memory, loadOn);
     } else {
       ok->util = false;
       noteUnsupported("utilization");
@@ -617,11 +641,54 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
 // a VRM that cannot keep up or a PSU that sags when the board ramps. power-swing
 // alternates the load on a period and watches what happens in the seconds right
 // after each ramp.
-struct DutyCycle {
-  long onSeconds = 10;
-  long offSeconds = 10;
-  long rampWindowSeconds = 3; // how long after a ramp starts counts as "post-ramp"
+//
+// A phase decision, in nowSeconds()'s CLOCK_MONOTONIC timebase: whether the
+// load is on at the instant asked about, when that phase ends, and when it
+// was SCHEDULED to begin — which is what a step's lateness is measured from.
+struct DutyPhase {
+  bool on = false;
+  double until = 0.0;
+  double edge = 0.0;
 };
+
+struct DutyCycle {
+  double onSeconds = 10;
+  double offSeconds = 10;
+  double rampWindowSeconds = 3; // how long after a ramp starts counts as "post-ramp"
+
+  // Rack synchronisation (#686), also additive. Empty means the legacy
+  // schedule: every device toggles on its own clock, relative to its own
+  // start. Set, the phase at any instant is ASKED of this function instead,
+  // which is how power-swing places every node's steps on one shared
+  // wall-clock grid the operator stamped — the grid's arithmetic lives in
+  // power-swing's own CUDA-free sync_schedule.h, where it is unit-tested,
+  // rather than here. Each OFF->ON flip then also records how late it was
+  // against the scheduled edge (sync_step_lag_*).
+  std::function<DutyPhase(double now)> schedule;
+  // Under a schedule, a device may come up before the shared start and sit
+  // OFF until it. Its measurement window is counted from here rather than
+  // from its own start, so the wait does not eat the requested duration.
+  double windowStart = 0.0;
+};
+
+// initDutyPhase sets a device's first phase. Legacy: ON, for one onSeconds
+// from its own start. Scheduled: whatever the schedule says at this instant —
+// normally OFF until the shared start.
+inline void initDutyPhase(bool *dutyOn, double *dutyPhaseUntil, double *warmupUntil, double *deadline,
+                          double started, double windowS, const DutyCycle *duty) {
+  if (duty == nullptr) return;
+  if (!duty->schedule) {
+    *dutyPhaseUntil = started + duty->onSeconds;
+    return;
+  }
+  const DutyPhase ph = duty->schedule(started);
+  *dutyOn = ph.on;
+  *dutyPhaseUntil = ph.until;
+  if (duty->windowStart > started) {
+    *warmupUntil += duty->windowStart - started;
+    *deadline = duty->windowStart + windowS;
+  }
+}
 
 // ── what the engine hands back ──────────────────────────────────────────────
 //
@@ -665,7 +732,9 @@ struct Measurement {
 
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccKnown = false; // a real delta was computed on at least one device
-  unsigned long long eccErrors = 0;
+  unsigned long long eccErrors = 0;      // eccCorrected + eccUncorrected
+  unsigned long long eccCorrected = 0;   // window delta of the volatile corrected counter
+  unsigned long long eccUncorrected = 0; // window delta of the volatile uncorrected counter
 
   bool sustainedTflopsKnown = false;
   double sustainedTflops = 0.0;
@@ -682,6 +751,12 @@ struct Measurement {
   bool haveLastXidCode = false;
   long lastXidCode = 0;
   std::string xidUnavailableReason;
+  // Signature-table findings (kmsg/kernsig_table.h). A fatal line attributed to
+  // a device under test is a runner-level Fail; one on another device is
+  // recorded only. xidFatalLabel names every fatal line by PCI address.
+  long xidFatalOnTest = 0;
+  long xidFatalElsewhere = 0;
+  std::string xidFatalLabel;
 
   // Duty-cycle evidence (power-swing only). ALL of it stays at its zero value
   // for thermal-soak and gpu-burn, whose runs never pass a DutyCycle — that is
@@ -764,8 +839,12 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   // and only when the part itself said it has no ECC subsystem. See EccSupport.
   if (m.eccSupport == nvmlrt::kEccAbsent) {
     std::printf("ecc_errors=n/a\n");
+    std::printf("ecc_corrected=n/a\n");
+    std::printf("ecc_uncorrected=n/a\n");
   } else if (m.eccKnown) {
     std::printf("ecc_errors=%llu\n", m.eccErrors);
+    std::printf("ecc_corrected=%llu\n", m.eccCorrected);
+    std::printf("ecc_uncorrected=%llu\n", m.eccUncorrected);
   }
   // xid_source is printed unconditionally, exactly as host-health does: it is
   // the label a reader checks FIRST when xid_count is absent, to tell "nothing
@@ -808,6 +887,14 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   } else if (!m.xidUnavailableReason.empty()) {
     std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
   }
+  // Fatal lines by the signature table. Printed with the same discipline as
+  // xid_count: a number only from a clean watch (zero included), or when a
+  // fatal line was positively seen even through a drop, where it is a floor.
+  if (xidClean || m.xidFatalOnTest > 0 || m.xidFatalElsewhere > 0) {
+    std::printf("xid_fatal_count=%ld\n", m.xidFatalOnTest);
+    std::printf("xid_fatal_other_devices=%ld\n", m.xidFatalElsewhere);
+    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", m.xidFatalLabel.c_str());
+  }
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
   if (m.dutyCycleKnown) {
@@ -828,11 +915,11 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
 
 // ── per-device state ────────────────────────────────────────────────────────
 
-// readEccTotal sums the volatile corrected and uncorrected ECC counters.
+// readEccCounts reads the volatile corrected and uncorrected ECC counters.
 // Returns false if either half could not be read: a total assembled from one
 // half would understate the damage while looking like a complete answer.
-inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
-                         unsigned long long *out) {
+inline bool readEccCounts(const nvmlrt::Library &nvml, nvmlrt::Device dev,
+                          unsigned long long *outCorrected, unsigned long long *outUncorrected) {
   if (nvml.deviceGetTotalEccErrors == nullptr) return false;
   unsigned long long corrected = 0, uncorrected = 0;
   if (nvml.deviceGetTotalEccErrors(dev, nvmlrt::kMemoryErrorTypeCorrected, nvmlrt::kVolatileEcc,
@@ -843,20 +930,46 @@ inline bool readEccTotal(const nvmlrt::Library &nvml, nvmlrt::Device dev,
                                    &uncorrected) != nvmlrt::kSuccess) {
     return false;
   }
-  *out = corrected + uncorrected;
+  *outCorrected = corrected;
+  *outUncorrected = uncorrected;
   return true;
 }
+
+// The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
+// this is device code and the first build is the runner-image build in CI.
+struct CudaApi {
+  using Error = cudaError_t;
+  using Stream = cudaStream_t;
+  using Event = cudaEvent_t;
+  static constexpr Error kSuccess = cudaSuccess;
+  static Error allocate(void **p, size_t n) { return cudaMalloc(p, n); }
+  static Error allocateManaged(void **p, size_t n) { return cudaMallocManaged(p, n); }
+  static Error release(void *p) { return cudaFree(p); }
+  static Error streamCreate(Stream *s) { return cudaStreamCreate(s); }
+  static Error streamDestroy(Stream s) { return cudaStreamDestroy(s); }
+  static Error eventCreate(Event *e) { return cudaEventCreate(e); }
+  static Error eventDestroy(Event e) { return cudaEventDestroy(e); }
+};
+template <class T> using DeviceBuffer = burnin::handles::Buffer<CudaApi, T>;
+using DeviceStream = burnin::handles::Stream<CudaApi>;
+using DeviceEvent = burnin::handles::Event<CudaApi>;
 
 // DeviceCtx is everything ONE device's run needs, from setup through teardown.
 // One is constructed per index the plan says to iterate; a device that fails
 // setup stays `active = false` for the rest of the run but keeps whatever it
 // managed to read, so a partial identity can still feed homogeneity and the
 // per-device artifact.
+// One independent A/B/reference triple; see "OPERAND SETS" in the file header.
+struct OperandSet {
+  float *a = nullptr, *b = nullptr, *ref = nullptr;
+};
+
 struct DeviceCtx {
   int index = 0;
   bool active = false;   // still iterating; false once finished, skipped, or errored
-  int exitCode = kExitPass; // this device's own outcome: 0 ran cleanly, 2 skip, 3 error
+  int exitCode = kExitPass; // this device's own outcome: 0 ran cleanly, 1 fault, 2 skip, 3 error
   std::string detail;    // why, for combineExitCodes' caller to explain
+  bool lost = false;     // stopped responding after completing an iteration (device_lost=)
 
   cudaDeviceProp props{};
   std::string busId;
@@ -872,17 +985,23 @@ struct DeviceCtx {
 
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccStartKnown = false;
-  unsigned long long eccStart = 0;
+  unsigned long long eccStartCorrected = 0;
+  unsigned long long eccStartUncorrected = 0;
 
   int n = 0;
   size_t elems = 0;
   size_t bytes = 0;
   double flopsPerGemm = 0.0;
 
-  float *dA = nullptr, *dB = nullptr, *dC = nullptr, *dRef = nullptr;
-  unsigned long long *dCounters = nullptr;
-  cudaStream_t stream = nullptr;
-  cudaEvent_t evStart = nullptr, evStop = nullptr;
+  DeviceBuffer<float> dA, dB, dC, dRef;
+  // sets[0] is {dA, dB, dRef} (borrowed from the handles above); any further
+  // sets are the memory-fraction fill, owned raw and freed in releaseDevice.
+  // The load loop rotates through them, one per iteration.
+  std::vector<OperandSet> sets;
+  size_t nextSet = 0;
+  DeviceBuffer<unsigned long long> dCounters;
+  DeviceStream stream;
+  DeviceEvent evStart, evStop;
 
   Samples s;
   SamplerState samplerOk;
@@ -913,20 +1032,55 @@ struct DeviceCtx {
   unsigned long long dutySwingReasonMask = 0;   // reason bits seen during a ramp that were not in dutySteadyReasonMask, OR'd across every transition
   long dutySwingReasonEvents = 0;               // count of ramp windows during which at least one new reason bit appeared
   bool dutyRampReasonCounted = false;           // guards against double-counting within one ramp window
+  // Step alignment under a shared schedule (#686): how late each OFF->ON flip
+  // landed against the edge the schedule placed it on.
+  long syncSteps = 0;
+  double syncLagSumS = 0.0;
+  double syncLagMaxS = 0.0;
+  // Where in the load ramp's period this device's on-share begins (#761), so
+  // the devices of one node fill the period between them. See load_ramp.h.
+  double rampPhase = 0.0;
 };
 
+// inLoadRamp says whether a device is still inside its load ramp (#761). It is
+// not sampled there: every running statistic the engine reports (sustained
+// clock, minimum clock, mean power, utilisation) is a claim about FULL load, and
+// a device idling for part of each ramp period would drag every one of them
+// down on healthy hardware. A periodic snapshot taken during the ramp omits
+// them, as it would before any sample landed.
+inline bool inLoadRamp(const DeviceCtx *d, double now) {
+  return loadRamp.active() && now - d->started < loadRamp.seconds;
+}
+
+// loadAllowed is the ramp's gate on starting a kernel. Always true without a
+// ramp, so every caller that predates it is unchanged.
+inline bool loadAllowed(const DeviceCtx *d, double now) {
+  return loadramp::allowsLaunch(loadRamp, now - d->started, d->rampPhase);
+}
+
 // releaseDevice frees whatever setupDevice allocated, tolerating partial setup
-// (any pointer may still be null).
+// (any pointer may still be null) and repeated calls. Each handle is cleared as
+// it is released: setupDevice's failure path releases, and the run's teardown
+// releases every context again, so without clearing a setup failure freed the
+// same buffers twice.
 inline void releaseDevice(DeviceCtx *d) {
   cudaSetDevice(d->index);
-  cudaFree(d->dA);
-  cudaFree(d->dB);
-  cudaFree(d->dC);
-  cudaFree(d->dRef);
-  cudaFree(d->dCounters);
-  if (d->evStart != nullptr) cudaEventDestroy(d->evStart);
-  if (d->evStop != nullptr) cudaEventDestroy(d->evStop);
-  if (d->stream != nullptr) cudaStreamDestroy(d->stream);
+  // Events and stream first, then buffers, as before. reset() is a no-op on a
+  // handle setup never reached.
+  d->evStart.reset();
+  d->evStop.reset();
+  d->stream.reset();
+  for (size_t i = 1; i < d->sets.size(); ++i) { // sets[0] borrows dA/dB/dRef, reset below
+    cudaFree(d->sets[i].a);
+    cudaFree(d->sets[i].b);
+    cudaFree(d->sets[i].ref);
+  }
+  d->sets.clear();
+  d->dA.reset();
+  d->dB.reset();
+  d->dC.reset();
+  d->dRef.reset();
+  d->dCounters.reset();
 }
 
 // setupDevice resolves the device's identity, its NVML handle, its ECC start
@@ -935,7 +1089,8 @@ inline void releaseDevice(DeviceCtx *d) {
 // the caller excludes this device from the load loop but keeps whatever was
 // read. This is the single-device engine's old top half, unchanged in what it
 // checks, now scoped to one device among several instead of the whole process.
-inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml) {
+inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml,
+                        double memoryFraction) {
   if (cudaSetDevice(d->index) != cudaSuccess ||
       cudaGetDeviceProperties(&d->props, d->index) != cudaSuccess) {
     d->exitCode = kExitError;
@@ -1027,7 +1182,7 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       if (d->index == 0) {
         std::printf("ecc_mode=%s\n", current == nvmlrt::kFeatureEnabled ? "enabled" : "disabled");
       }
-      d->eccStartKnown = readEccTotal(nvml, d->nvdev, &d->eccStart);
+      d->eccStartKnown = readEccCounts(nvml, d->nvdev, &d->eccStartCorrected, &d->eccStartUncorrected);
       if (!d->eccStartKnown) noteUnsupported("eccCounters");
     } else if (ercc == nvmlrt::kErrorNotSupported) {
       // The part says it has no ECC subsystem. This — and only this — is the
@@ -1066,28 +1221,28 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
     releaseDevice(d);
   };
 
-  if (cudaMalloc(&d->dA, d->bytes) != cudaSuccess || cudaMalloc(&d->dB, d->bytes) != cudaSuccess ||
-      cudaMalloc(&d->dC, d->bytes) != cudaSuccess || cudaMalloc(&d->dRef, d->bytes) != cudaSuccess ||
-      cudaMalloc(&d->dCounters, kCounterSlots * sizeof(unsigned long long)) != cudaSuccess) {
+  if (d->dA.alloc(d->elems) != cudaSuccess || d->dB.alloc(d->elems) != cudaSuccess ||
+      d->dC.alloc(d->elems) != cudaSuccess || d->dRef.alloc(d->elems) != cudaSuccess ||
+      d->dCounters.alloc(kCounterSlots) != cudaSuccess) {
     fail("could not allocate device memory for the soak buffers");
     return;
   }
-  if (cudaMemcpy(d->dCounters, d->hostCounters, sizeof(d->hostCounters), cudaMemcpyHostToDevice) !=
+  if (cudaMemcpy(d->dCounters.get(), d->hostCounters, sizeof(d->hostCounters), cudaMemcpyHostToDevice) !=
       cudaSuccess) {
     fail("could not initialise the device counter block");
     return;
   }
-  if (cudaStreamCreate(&d->stream) != cudaSuccess || cudaEventCreate(&d->evStart) != cudaSuccess ||
-      cudaEventCreate(&d->evStop) != cudaSuccess) {
+  if (d->stream.create() != cudaSuccess || d->evStart.create() != cudaSuccess ||
+      d->evStop.create() != cudaSuccess) {
     fail("could not create CUDA stream/events");
     return;
   }
 
   const int fillBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dA, d->elems, 0x9E3779B9u);
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dB, d->elems, 0x85EBCA6Bu);
+  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dA.get(), d->elems, 0x9E3779B9u);
+  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dB.get(), d->elems, 0x85EBCA6Bu);
   cudaError_t e = cudaGetLastError();
-  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
     fail((std::string("operand fill failed: ") + cudaGetErrorString(e)).c_str());
     return;
@@ -1100,9 +1255,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
 
   // The reference. This first launch also pays for CUDA context creation and
   // module load, so it is deliberately outside the timed window.
-  sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream>>>(d->dA, d->dB, d->dRef, d->n);
+  sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream.get()>>>(d->dA.get(), d->dB.get(), d->dRef.get(), d->n);
   e = cudaGetLastError();
-  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
     fail((std::string("reference GEMM failed: ") + cudaGetErrorString(e)).c_str());
     return;
@@ -1110,9 +1265,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   // The reference is checked against itself: miscompares must be zero by
   // construction, but a non-finite value in it is a real result about the
   // hardware and is counted like any other.
-  verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(d->dRef, d->dRef, d->elems, d->dCounters);
+  verifyKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(d->dRef.get(), d->dRef.get(), d->elems, d->dCounters.get());
   e = cudaGetLastError();
-  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
     fail((std::string("reference verify failed: ") + cudaGetErrorString(e)).c_str());
     return;
@@ -1126,13 +1281,57 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   long inject = injectMiscompares;
   if (inject > static_cast<long>(d->elems)) inject = static_cast<long>(d->elems);
   if (inject > 0) {
-    injectKernel<<<256, 256, 0, d->stream>>>(d->dRef, d->elems, inject);
+    injectKernel<<<256, 256, 0, d->stream.get()>>>(d->dRef.get(), d->elems, inject);
     e = cudaGetLastError();
-    if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+    if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
     if (e != cudaSuccess) {
       fail((std::string("fault injection failed: ") + cudaGetErrorString(e)).c_str());
       return;
     }
+  }
+  d->sets.push_back({d->dA.get(), d->dB.get(), d->dRef.get()});
+
+  // The memory-fraction fill (#649; see "OPERAND SETS" in the file header):
+  // further independent sets, sized from what was free at start by the budget
+  // vram-pattern uses. Each gets its own seeds, its own reference GEMM, the
+  // same self-verify and the same injection as set 0. A set the allocator
+  // refuses ends the fill — fewer sets is a smaller working set, reported
+  // below, not an error.
+  if (memoryFraction > 0.0) {
+    const long want = vram::operandSets(vram::budgetBytes(freeBytes, memoryFraction), d->bytes);
+    for (long s = 1; s < want; ++s) {
+      OperandSet os;
+      if (cudaMalloc(&os.a, d->bytes) != cudaSuccess || cudaMalloc(&os.b, d->bytes) != cudaSuccess ||
+          cudaMalloc(&os.ref, d->bytes) != cudaSuccess) {
+        cudaFree(os.a);
+        cudaFree(os.b);
+        cudaFree(os.ref);
+        cudaGetLastError(); // an allocation failure is not sticky; clear it
+        warn("device " + std::to_string(d->index) + ": memory fill stopped at " + std::to_string(s) + " of " +
+             std::to_string(want) + " operand sets");
+        break;
+      }
+      d->sets.push_back(os); // owned from here, so fail() below frees it
+      const unsigned int salt = static_cast<unsigned int>(s) * 0x632BE5ABu;
+      fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(os.a, d->elems, 0x9E3779B9u + salt);
+      fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(os.b, d->elems, 0x85EBCA6Bu + salt);
+      sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream.get()>>>(os.a, os.b, os.ref, d->n);
+      verifyKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(os.ref, os.ref, d->elems, d->dCounters.get());
+      if (inject > 0) injectKernel<<<256, 256, 0, d->stream.get()>>>(os.ref, d->elems, inject);
+      e = cudaGetLastError();
+      if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
+      if (e != cudaSuccess) {
+        fail(("operand set " + std::to_string(s) + " setup failed: " + cudaGetErrorString(e)).c_str());
+        return;
+      }
+    }
+  }
+  if (d->index == 0) { // informational, device 0 only, like matrix_n
+    std::printf("soak_operand_sets=%zu\n", d->sets.size());
+    // lowerCamelCase for the same reason as ratedBoostClockMHz: "_gb" would
+    // normalise to "Gb", not the registered "GB" suffix.
+    std::printf("soakWorkingSetGB=%.2f\n",
+                static_cast<double>(1 + 3 * d->sets.size()) * static_cast<double>(d->bytes) / 1e9);
   }
 
   d->active = true;
@@ -1172,9 +1371,13 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
   r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostCounters[kCounterMiscompares]);
   r.values["nonfinite_count"] = static_cast<double>(d.hostCounters[kCounterNonfinite]);
   if (d.eccSupport == nvmlrt::kEccPresent && d.eccStartKnown) {
-    unsigned long long now = 0;
-    if (readEccTotal(nvml, d.nvdev, &now)) {
-      r.values["ecc_errors"] = static_cast<double>(now > d.eccStart ? now - d.eccStart : 0);
+    unsigned long long nowC = 0, nowU = 0;
+    if (readEccCounts(nvml, d.nvdev, &nowC, &nowU)) {
+      const unsigned long long dc = nowC > d.eccStartCorrected ? nowC - d.eccStartCorrected : 0;
+      const unsigned long long du = nowU > d.eccStartUncorrected ? nowU - d.eccStartUncorrected : 0;
+      r.values["ecc_errors"] = static_cast<double>(dc + du);
+      r.values["ecc_corrected"] = static_cast<double>(dc);
+      r.values["ecc_uncorrected"] = static_cast<double>(du);
     }
   }
 
@@ -1200,6 +1403,16 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
     // fabricated throttle_count.
     if (d.s.reasonsN > 0) {
       r.values["swing_new_throttle_events"] = static_cast<double>(d.dutySwingReasonEvents);
+    }
+    // Step alignment against a shared schedule (#686). Reported only when a
+    // schedule was in force and at least one step was taken against it: the
+    // lag of a step that never happened is not zero, it is absent.
+    if (duty->schedule) {
+      r.values["sync_steps"] = static_cast<double>(d.syncSteps);
+      if (d.syncSteps > 0) {
+        r.values["sync_step_lag_max_ms"] = 1000.0 * d.syncLagMaxS;
+        r.values["sync_step_lag_mean_ms"] = 1000.0 * d.syncLagSumS / static_cast<double>(d.syncSteps);
+      }
     }
   }
 
@@ -1233,6 +1446,8 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   if (get("ecc_errors", &v)) {
     m->eccKnown = true;
     m->eccErrors = static_cast<unsigned long long>(v);
+    if (get("ecc_corrected", &v)) m->eccCorrected = static_cast<unsigned long long>(v);
+    if (get("ecc_uncorrected", &v)) m->eccUncorrected = static_cast<unsigned long long>(v);
   }
   // Duty-cycle evidence (power-swing only). These keys are simply absent from
   // the fold for thermal-soak and gpu-burn — buildDeviceReport never adds them
@@ -1245,6 +1460,19 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   m->swingRampPowerKnown = get("swing_peak_ramp_power_w", &v);
   if (m->swingRampPowerKnown) m->swingPeakRampPowerW = v;
   if (get("swing_new_throttle_events", &v)) m->swingNewThrottleEvents = static_cast<long>(v);
+}
+
+// pciAddressesOf lists the PCI addresses of the devices this run exercised, for
+// attributing a fatal kernel-log line. It returns an EMPTY list when any device's
+// address is unknown, which Tally reads as "cannot say, count everything": the
+// fail-closed direction.
+inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &devs) {
+  std::vector<std::string> out;
+  for (const DeviceCtx *d : devs) {
+    if (!d->busIdOk) return {};
+    out.push_back(d->busId);
+  }
+  return out;
 }
 
 // emitDeviceMeasurementImpl folds `reportable` and prints the same
@@ -1292,6 +1520,12 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
   m.xidCount = xidTally.xidCount;
   m.haveLastXidCode = xidTally.haveLastXidCode;
   m.lastXidCode = xidTally.lastXidCode;
+  {
+    const std::vector<std::string> under = pciAddressesOf(reportable);
+    m.xidFatalOnTest = xidTally.FatalOn(under);
+    m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
+    m.xidFatalLabel = xidTally.FatalLabel();
+  }
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
   if (!reportable.empty()) {
@@ -1304,9 +1538,9 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
       m.powerCapEvents = first->s.powerCapEvents;
       m.reasonMask = first->s.reasonMask;
     }
-    if (first->s.utilN > 0) {
+    if (first->s.util.known()) {
       m.utilKnown = true;
-      m.meanUtilPct = first->s.mean(first->s.utilSum, first->s.utilN);
+      m.meanUtilPct = first->s.util.meanGpu();
     }
   }
 
@@ -1350,20 +1584,71 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   const double sampleIntervalS = static_cast<double>(sampleIntervalMs) / 1000.0;
   double lastProgress = nowSeconds();
 
+  // latchFault ends the soak at the FIRST hardware fault: a wrong answer, a
+  // non-finite one, or a device that stops responding after it has already
+  // completed an iteration. The device's outcome becomes Fail (exit 1), which
+  // combineExitCodes ranks above every other code, and every other device's
+  // window closes at its next poll.
+  //
+  // Two reasons not to burn on. The verdict is already decided — every main
+  // fails a part that miscompared, whenever it happened. And a fault that is
+  // only reported when the window ends is lost if anything ends the pod first
+  // (a hang, a deadline kill, an eviction): the operator then records an
+  // Error, which is retryable, and the retry can pass. The line printed here
+  // is the sticky record of the fault, flushed before anything else can go
+  // wrong.
+  //
+  // A device that never completed an iteration is NOT latched: a kernel that
+  // fails on its first launch is a runner or driver problem until proven
+  // otherwise, and stays exit 3.
+  //
+  // A LOST device is also counted in device_lost=, printed here at once (the
+  // sticky copy; parsing is last-occurrence-wins) and again in the final
+  // report, so a gate on deviceLost sees it even if the pod never gets there.
+  auto latchFault = [&](DeviceCtx *d, const std::string &what, bool lost) {
+    d->exitCode = kExitFail;
+    d->detail = what;
+    d->active = false;
+    d->lost = lost;
+    std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+    if (lost) {
+      int n = 0;
+      for (DeviceCtx *o : active) n += o->lost ? 1 : 0;
+      std::printf("device_lost=%d\n", n);
+    }
+    std::fflush(stdout);
+    const double now = nowSeconds();
+    for (DeviceCtx *o : active) {
+      if (o->deadline > now) o->deadline = now;
+    }
+  };
+
   auto launchOne = [&](DeviceCtx *d) {
     cudaSetDevice(d->index);
     d->measuringThisLaunch = nowSeconds() >= d->warmupUntil;
-    cudaEventRecord(d->evStart, d->stream);
-    sgemmKernel<<<dim3(d->n / kTileN, d->n / kTileM), dim3(kBlockDim, kBlockDim), 0, d->stream>>>(
-        d->dA, d->dB, d->dC, d->n);
-    cudaEventRecord(d->evStop, d->stream);
+    // One operand set per iteration, in rotation (see "OPERAND SETS"). With
+    // the fill off there is one set and this is the historical dA/dB/dRef.
+    const OperandSet &set = d->sets[d->nextSet];
+    d->nextSet = (d->nextSet + 1) % d->sets.size();
+    cudaEventRecord(d->evStart.get(), d->stream.get());
+    sgemmKernel<<<dim3(d->n / kTileN, d->n / kTileM), dim3(kBlockDim, kBlockDim), 0, d->stream.get()>>>(
+        set.a, set.b, d->dC.get(), d->n);
+    cudaEventRecord(d->evStop.get(), d->stream.get());
     const int verifyBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-    verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(d->dC, d->dRef, d->elems, d->dCounters);
+    verifyKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(d->dC.get(), set.ref, d->elems, d->dCounters.get());
     // A launch-configuration error is reported synchronously by
     // cudaGetLastError, not by the later synchronise/query. Checking only the
     // query would let a kernel that never ran look like a completed iteration.
     const cudaError_t launchErr = cudaGetLastError();
     if (launchErr != cudaSuccess) {
+      if (d->iterations > 0) {
+        // The same launch succeeded before. A sticky error surfacing here is
+        // the device going away under load, not a bad launch configuration.
+        latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+                          " iteration(s): " + cudaGetErrorString(launchErr),
+                   /*lost=*/true);
+        return;
+      }
       d->exitCode = kExitError;
       d->detail = std::string("soak launch failed: ") + cudaGetErrorString(launchErr);
       d->active = false;
@@ -1376,7 +1661,13 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
   // sequential mode gives each device its own later start time than the last,
   // and overwriting them here would collapse every device's warm-up window to
   // zero the instant its first kernel launched.
-  for (DeviceCtx *d : active) launchOne(d);
+  // A scheduled duty cycle can start a device OFF (waiting for the shared
+  // start), and that device must not put a kernel on the board early.
+  // A device the load ramp (#761) holds back starts in the idle branch below
+  // instead, as soon as its own share of the ramp period comes round.
+  for (DeviceCtx *d : active) {
+    if ((duty == nullptr || d->dutyOn) && loadAllowed(d, nowSeconds())) launchOne(d);
+  }
 
   for (;;) {
     bool anyActive = false;
@@ -1390,13 +1681,32 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // duty != nullptr so thermal-soak and gpu-burn, which never pass one,
       // never touch d->dutyOn/d->dutyPhaseUntil at all.
       if (duty != nullptr && nowSeconds() >= d->dutyPhaseUntil) {
-        d->dutyOn = !d->dutyOn;
-        if (d->dutyOn) {
+        const double flipAt = nowSeconds();
+        DutyPhase next;
+        if (duty->schedule) {
+          next = duty->schedule(flipAt);
+        } else {
+          next.on = !d->dutyOn;
+          next.edge = flipAt;
+          next.until = flipAt + (next.on ? duty->onSeconds : duty->offSeconds);
+        }
+        const bool flipped = next.on != d->dutyOn;
+        d->dutyOn = next.on;
+        d->dutyPhaseUntil = next.until;
+        if (!flipped) {
+          // Only reachable under a schedule, and only when this loop was late
+          // by a whole phase: nothing to do but wait for the next edge.
+        } else if (d->dutyOn) {
           // OFF -> ON: entering a ramp.
-          d->dutyPhaseUntil = nowSeconds() + duty->onSeconds;
           d->dutyTransitions++;
-          d->dutyRampWindowUntil = nowSeconds() + duty->rampWindowSeconds;
+          d->dutyRampWindowUntil = flipAt + duty->rampWindowSeconds;
           d->dutyRampReasonCounted = false;
+          if (duty->schedule) {
+            const double lag = std::max(0.0, flipAt - next.edge);
+            d->syncSteps++;
+            d->syncLagSumS += lag;
+            d->syncLagMaxS = std::max(d->syncLagMaxS, lag);
+          }
         } else {
           // ON -> OFF: seed the baseline reasons the next ramp will be
           // compared against, from whatever was last sampled under load —
@@ -1408,45 +1718,77 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           // sample lands in it at all. Left untouched when reasons are not
           // currently readable — an unsupported read must never silently
           // become "no reasons".
-          d->dutyPhaseUntil = nowSeconds() + duty->offSeconds;
           if (d->samplerOk.reasons) d->dutySteadyReasonMask = d->s.lastReasonMask;
         }
       }
 
       if (d->launched) {
-        const cudaError_t q = cudaStreamQuery(d->stream);
+        const cudaError_t q = cudaStreamQuery(d->stream.get());
         if (q == cudaSuccess) {
           d->launched = false;
           d->iterations++;
           if (d->measuringThisLaunch) {
             float ms = 0.0f;
-            if (cudaEventElapsedTime(&ms, d->evStart, d->evStop) == cudaSuccess && ms > 0.0f) {
+            if (cudaEventElapsedTime(&ms, d->evStart.get(), d->evStop.get()) == cudaSuccess && ms > 0.0f) {
               d->totalFlops += d->flopsPerGemm;
               d->totalGemmSeconds += ms / 1000.0;
+              devlog::process().throughput(d->index, devlog::wallNow(), d->flopsPerGemm / (ms / 1000.0) / 1e12);
             }
           }
-          if (cudaMemcpy(d->hostCounters, d->dCounters, sizeof(d->hostCounters),
-                         cudaMemcpyDeviceToHost) != cudaSuccess) {
+          const cudaError_t readErr = cudaMemcpy(d->hostCounters, d->dCounters.get(), sizeof(d->hostCounters),
+                                                 cudaMemcpyDeviceToHost);
+          if (readErr != cudaSuccess) {
+            // iterations already counts THIS one, so > 1 means an earlier
+            // iteration's counters were read from this same buffer.
+            if (d->iterations > 1) {
+              latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations - 1) +
+                                " iteration(s): could not read the device counter block: " +
+                                cudaGetErrorString(readErr),
+                         /*lost=*/true);
+              continue;
+            }
             d->exitCode = kExitError;
             d->detail = "could not read the device counter block";
             d->active = false;
             continue;
           }
           if (d->hostCounters[kCounterMiscompares] > d->prevMiscompares) {
+            devlog::process().event(d->index, devlog::wallNow(), "miscompare",
+                                    std::to_string(d->hostCounters[kCounterMiscompares] - d->prevMiscompares) +
+                                        " new miscompare(s), first bad index " +
+                                        std::to_string(d->hostCounters[kCounterFirstBadIndex]));
             d->sdcDetections++;
             d->prevMiscompares = d->hostCounters[kCounterMiscompares];
           }
+          if (d->hostCounters[kCounterMiscompares] > 0 || d->hostCounters[kCounterNonfinite] > 0) {
+            latchFault(d, std::to_string(d->hostCounters[kCounterMiscompares]) + " wrong and " +
+                              std::to_string(d->hostCounters[kCounterNonfinite]) +
+                              " non-finite element(s) in iteration " + std::to_string(d->iterations) +
+                              " — the part returned a different answer to identical arithmetic",
+                       /*lost=*/false);
+            continue;
+          }
           if (nowSeconds() >= d->deadline) {
             d->active = false; // this device's window is done
-          } else if (duty == nullptr || d->dutyOn) {
+          } else if ((duty == nullptr || d->dutyOn) && loadAllowed(d, nowSeconds())) {
             launchOne(d);
           }
-          // else: duty cycling and this device is in its OFF phase — stay
-          // genuinely idle (no kernel in flight) until the next ON flip.
+          // else: duty cycling and this device is in its OFF phase, or the
+          // load ramp is holding it — stay genuinely idle (no kernel in
+          // flight) until the next ON flip or the device's next ramp share.
         } else if (q != cudaErrorNotReady) {
-          d->exitCode = kExitError;
-          d->detail = std::string("soak kernel failed: ") + cudaGetErrorString(q);
-          d->active = false;
+          if (d->iterations > 0) {
+            // The kernel completed on this device before and died now: off the
+            // bus, an uncorrectable ECC error, an Xid. That is a fact about the
+            // part, and exit 3 would let the operator retry it into a pass.
+            latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+                              " iteration(s): " + cudaGetErrorString(q),
+                       /*lost=*/true);
+          } else {
+            d->exitCode = kExitError;
+            d->detail = std::string("soak kernel failed: ") + cudaGetErrorString(q);
+            d->active = false;
+          }
         }
       } else if (duty != nullptr) {
         // Idle (off-phase) device. This is the ONLY place that can end its
@@ -1468,10 +1810,20 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           // device's own deadline.
           launchOne(d);
         }
+      } else {
+        // Held back by the load ramp (#761), the only way a device with no
+        // duty cycle is ever idle. Without a ramp this branch is unreachable,
+        // for the reason the comment above gives. Like an off-phase device,
+        // it has to end its own window here.
+        if (nowSeconds() >= d->deadline) {
+          d->active = false; // this device's window is done
+        } else if (loadAllowed(d, nowSeconds())) {
+          launchOne(d);
+        }
       }
 
       const double now = nowSeconds();
-      if (now - d->lastSampleAt >= sampleIntervalS) {
+      if (now - d->lastSampleAt >= sampleIntervalS && !inLoadRamp(d, now)) {
         // takeSample() bails out before touching *anything* — including
         // s->n — the instant its own SM-clock read fails (the one read it
         // makes with no SamplerState gate). A transient failure on that
@@ -1483,7 +1835,9 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
         // real clock dip, or fabricating a false one, exactly during the
         // event this kind exists to catch.
         const long nBefore = d->s.n;
-        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk);
+        // Utilization is judged over ON-phase samples only: an OFF-phase
+        // sample reads idle by design, not because the load failed to land.
+        takeSample(nvml, d->nvdev, &d->s, &d->samplerOk, duty == nullptr || d->dutyOn);
         d->lastSampleAt = now;
         const bool sampleLanded = d->s.n > nBefore;
         if (sampleLanded) {
@@ -1498,6 +1852,17 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
           p.haveMask = d->s.lastMaskOk;
           p.throttleMask = d->s.lastReasonMask;
           d->s.series.add(p);
+          // #755: the same reading, wall-clock timed, into the bucketed log.
+          devlog::Sample ds;
+          ds.haveTemp = p.haveTemp;
+          ds.tempC = p.tempC;
+          ds.havePower = p.havePower;
+          ds.powerW = p.powerW;
+          ds.haveSm = true;
+          ds.smMHz = p.smMHz;
+          ds.haveMask = p.haveMask;
+          ds.throttleMask = p.throttleMask;
+          devlog::process().sample(d->index, devlog::wallNow(), ds);
         }
 
         // While genuinely idle (OFF phase), keep the "steady" throttle-reason
@@ -1540,7 +1905,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // same reason a single-device run does: a pod killed between two
       // progress prints still has an xidCount current as of the last drain.
       // The watch is process-wide, not per device.
-      xidWatch.Collect([&](const std::string &line) { xidTally.ObserveNvidia(line); });
+      xidWatch.Collect([&](const std::string &line) {
+        xidTally.ObserveNvidia(line);
+        if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+      });
       emitDeviceMeasurementImpl(k, reportable, foldRules, nvml, seq, nowSeconds() - runStart, visible,
                                windowS, mode, /*underMig=*/false, /*final=*/false, xidWatch, xidTally,
                                duty);
@@ -1581,6 +1949,11 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       !envLong("BURNIN_SOAK_INJECT_MISCOMPARES", 0, &injectMiscompares, &cfgErr)) {
     return errored(k, cfgErr);
   }
+  // #649: 0 (the default) is the soak's historical single operand set.
+  const vram::FractionChoice memFrac = vram::parseFraction(
+      "BURNIN_SOAK_MEMORY_FRACTION", std::getenv("BURNIN_SOAK_MEMORY_FRACTION"), 0.0, /*zeroMeansOff=*/true);
+  if (!memFrac.ok) return errored(k, memFrac.message);
+  if (!memFrac.message.empty()) warn(memFrac.message);
   if (injectMiscompares < 0) injectMiscompares = 0;
   const long durationRequested = durationSeconds;
   if (durationSeconds < kMinDurationSeconds) {
@@ -1598,6 +1971,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::printf("duration_requested_s=%ld\n", durationRequested);
   std::printf("sample_interval_ms=%ld\n", sampleIntervalMs);
   std::printf("progress_interval_s=%ld\n", progressIntervalS);
+  std::printf("soak_memory_fraction=%.2f\n", memFrac.value);
 
   // ── how many devices, and how ────────────────────────────────────────────
   int visible = 0;
@@ -1639,6 +2013,29 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
 
   std::printf("device_window_s=%ld\n", windowS);
   std::printf("warmup_s=%ld\n", effectiveWarmup);
+
+  // ── the load ramp (#761) ────────────────────────────────────────────────
+  // Malformed is an Error rather than "no ramp": a node that silently steps to
+  // full load is exactly what the request was made to prevent.
+  std::string rampErr;
+  if (!loadramp::parse(std::getenv("BURNIN_LOAD_RAMP_SECONDS"), std::getenv("BURNIN_LOAD_RAMP_STEPS"), &loadRamp,
+                       &rampErr)) {
+    return errored(k, rampErr);
+  }
+  if (loadRamp.active() && duty != nullptr) {
+    warn("BURNIN_LOAD_RAMP_SECONDS ignored: a duty-cycled run's load already moves in steps, and a ramp would "
+         "blunt the edges it measures");
+    loadRamp = loadramp::Ramp{};
+  }
+  if (loadRamp.active() && loadRamp.seconds > static_cast<double>(windowS) / 2.0) {
+    loadRamp.seconds = static_cast<double>(windowS) / 2.0;
+    warn("BURNIN_LOAD_RAMP_SECONDS shortened to half of the " + std::to_string(windowS) +
+         "s device window; the window must mostly be measured at full load");
+  }
+  if (loadRamp.active()) {
+    std::printf("load_ramp_s=%.0f\n", loadRamp.seconds);
+    std::printf("load_ramp_steps=%ld\n", loadRamp.steps);
+  }
 
   // Documented as always emitted (README: "Proving the detector works"), so
   // the key stays exactly `faults_injected` — the requested count. Each
@@ -1682,7 +2079,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::vector<DeviceCtx> ctxs(planCount);
   for (int i = 0; i < planCount; ++i) {
     ctxs[i].index = i;
-    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml);
+    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, memFrac.value);
   }
 
   std::vector<DeviceCtx *> allPtrs;
@@ -1700,12 +2097,16 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       d.started = nowSeconds();
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
+      // Nothing measured during the load ramp counts (#761); see inLoadRamp.
+      d.rampPhase = loadramp::phaseFor(static_cast<int>(active.size()), planCount);
+      if (loadRamp.active()) d.warmupUntil = std::max(d.warmupUntil, d.started + loadRamp.seconds);
       // Every device starts in the ON phase (DeviceCtx::dutyOn defaults true),
       // so its first dutyPhaseUntil is one onSeconds out from its own start —
       // set here, beside warmupUntil/deadline, rather than left at DeviceCtx's
       // compile-time default of 0.0, which would make the very first poll
-      // pass see nowSeconds() >= dutyPhaseUntil and flip immediately.
-      if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
+      // pass see nowSeconds() >= dutyPhaseUntil and flip immediately. Under a
+      // shared schedule (#686) the schedule decides instead — see initDutyPhase.
+      initDutyPhase(&d.dutyOn, &d.dutyPhaseUntil, &d.warmupUntil, &d.deadline, d.started, static_cast<double>(windowS), duty);
       active.push_back(&d);
     }
     if (!active.empty()) {
@@ -1719,29 +2120,50 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     // periodic snapshots from reading as a probe failure on the devices still
     // waiting their turn.
     std::vector<DeviceCtx *> finishedSoFar;
+    const DeviceCtx *faulted = nullptr;
     for (auto &d : ctxs) {
       if (!d.active) continue;
+      if (faulted != nullptr) {
+        // The soak stops at the first fault (see latchFault), so the devices
+        // still waiting their turn are never started. Error, not Pass: they
+        // were not measured, and combineExitCodes ranks the fault above it.
+        d.active = false;
+        d.exitCode = kExitError;
+        d.detail = "not run: the soak stopped at a fault on device " + std::to_string(faulted->index);
+        continue;
+      }
       std::vector<DeviceCtx *> one = {&d};
       std::vector<DeviceCtx *> reportable = finishedSoFar;
       reportable.push_back(&d);
       d.started = nowSeconds();
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
-      if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
+      if (loadRamp.active()) d.warmupUntil = std::max(d.warmupUntil, d.started + loadRamp.seconds);
+      initDutyPhase(&d.dutyOn, &d.dutyPhaseUntil, &d.warmupUntil, &d.deadline, d.started, static_cast<double>(windowS), duty);
       runActiveDevices(one, reportable, nvml, sampleIntervalMs, progressIntervalS, k, foldRules, xidWatch,
                        xidTally, &seq, visible, windowS, conc.mode, runStart, duty);
       finishedSoFar.push_back(&d);
+      if (d.exitCode == kExitFail) faulted = &d;
     }
   }
 
   const double finished = nowSeconds();
-  xidWatch.Collect([&](const std::string &line) { xidTally.ObserveNvidia(line); });
+  xidWatch.Collect([&](const std::string &line) {
+    xidTally.ObserveNvidia(line);
+    if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+  });
   m->xidAvailable = xidWatch.Available();
   m->xidDropped = xidWatch.Dropped();
   m->xidUnavailableReason = xidWatch.Why();
   m->xidCount = xidTally.xidCount;
   m->haveLastXidCode = xidTally.haveLastXidCode;
   m->lastXidCode = xidTally.lastXidCode;
+  std::vector<DeviceCtx *> fatalScope;
+  for (auto &d : ctxs) fatalScope.push_back(&d);
+  const std::vector<std::string> devicesUnderTest = pciAddressesOf(fatalScope);
+  m->xidFatalOnTest = xidTally.FatalOn(devicesUnderTest);
+  m->xidFatalElsewhere = xidTally.FatalElsewhere(devicesUnderTest);
+  m->xidFatalLabel = xidTally.FatalLabel();
 
   // ── final report ─────────────────────────────────────────────────────────
   bool underMig = false;
@@ -1750,6 +2172,14 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
   emitDeviceMeasurementImpl(k, allPtrs, foldRules, nvml, &seq, finished - runStart, visible, windowS, conc.mode,
                            underMig, /*final=*/true, xidWatch, xidTally, duty);
+  // How many devices stopped responding after completing an iteration. Always
+  // printed: 0 is a positive fact, since every device's stream was polled to
+  // the end of its window or to the fault that ended the soak.
+  {
+    int lost = 0;
+    for (auto &d : ctxs) lost += d.lost ? 1 : 0;
+    std::printf("device_lost=%d\n", lost);
+  }
 
   // Re-fold once more into *m for the caller's own assertions, from exactly
   // the same reports the final emission just printed.
@@ -1777,9 +2207,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     m->reasonMask = ctxs.front().s.reasonMask;
     m->powerCapEvents = ctxs.front().s.powerCapEvents;
   }
-  if (!ctxs.empty() && ctxs.front().s.utilN > 0) {
+  if (!ctxs.empty() && ctxs.front().s.util.known()) {
     m->utilKnown = true;
-    m->meanUtilPct = ctxs.front().s.mean(ctxs.front().s.utilSum, ctxs.front().s.utilN);
+    m->meanUtilPct = ctxs.front().s.util.meanGpu();
   }
   if (!ctxs.empty() && ctxs.front().s.tempN > 0) {
     m->tempKnown = m->tempKnown || ctxs.front().s.tempN > 0;
@@ -1809,9 +2239,9 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       }
       if (d0.s.memN > 0) std::printf("memClockMHz=%.0f\n", d0.s.memSum / d0.s.memN);
       if (d0.s.powerN > 0) std::printf("mean_power_w=%.2f\n", d0.s.mean(d0.s.powerSum, d0.s.powerN));
-      if (d0.s.utilN > 0) {
-        std::printf("gpu_utilization_pct=%.2f\n", d0.s.mean(d0.s.utilSum, d0.s.utilN));
-        std::printf("mem_utilization_pct=%.2f\n", d0.s.mean(d0.s.memUtilSum, d0.s.utilN));
+      if (d0.s.util.known()) {
+        std::printf("gpu_utilization_pct=%.2f\n", d0.s.util.meanGpu());
+        std::printf("mem_utilization_pct=%.2f\n", d0.s.util.meanMem());
       }
       if (d0.s.reasonsN > 0) {
         std::printf("throttled_samples=%ld\n", d0.s.protectedSamples);
@@ -1862,6 +2292,15 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       std::fputs(soakseries::renderArtifact(series, 200 * 1024, sampleIntervalMs / 1000.0).c_str(), stdout);
     }
   }
+  // #755: the bucketed series and the event log, every device, UTC-timed. The
+  // ECC delta each device's final report carries goes in as an event first.
+  for (const auto &r : finalReports) {
+    const auto ecc = r.values.find("ecc_errors");
+    if (ecc != r.values.end() && ecc->second > 0) {
+      devlog::process().counter(r.index, devlog::wallNow(), "ecc", static_cast<unsigned long long>(ecc->second));
+    }
+  }
+  if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 
   emitCommon();
 
@@ -1873,11 +2312,33 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   for (auto &d : ctxs) releaseDevice(&d);
   nvml.close();
 
+  if (combined == kExitFail) {
+    // A device faulted after it had been measured (see latchFault). Every
+    // metric is already on stdout; the verdict is the runner's own.
+    std::string reasons;
+    for (auto &d : ctxs) {
+      if (d.exitCode == kExitFail && !d.detail.empty()) {
+        if (!reasons.empty()) reasons += "; ";
+        reasons += "device " + std::to_string(d.index) + ": " + d.detail;
+      }
+    }
+    return fail(k, reasons.empty() ? "a device faulted during the soak" : reasons);
+  }
   if (combined == kExitSkip) {
     // Every device that could not be measured was MIG; nothing was skipped
     // silently — the per-device mig_mode lines above already said which.
     return skip(k, "every allocated device is MIG-enabled; clock, temperature and power cannot be "
                    "attributed to one instance's load");
+  }
+  // A fatal kernel-log line on a device this run exercised is a hardware
+  // finding, and it outranks an Error: a GPU that fell off the bus also makes
+  // its own measurement fail, and reporting that as "could not measure" would
+  // hide the cause. A watch that read nothing cannot reach here — see
+  // kmsg/kmsg_watch.h. A fatal line on another device is only recorded.
+  if (m->xidFatalOnTest > 0) {
+    return fail(k, std::to_string(m->xidFatalOnTest) +
+                       " fatal kernel-log event(s) on a device under test (" + m->xidFatalLabel +
+                       "); the signature table classes these as hardware damage");
   }
   if (combined == kExitError) {
     std::string reasons;

@@ -110,10 +110,57 @@ jobs:
       # have not drifted), and test/envtest (RBAC, CRD schema, status
       # subresource, and the destroy-after-durable-status invariant, against a
       # real apiserver).
+      #
+      # -race: the runners and the controller are concurrent, and a data race is
+      # a wrong answer that passes. -coverpkg=./... counts a package's coverage
+      # from every package's tests, so the envtest suite credits the controller.
       - name: Test
         env:
           BURNIN_ENVTEST: required
-        run: go test ./... -count=1
+        run: go test ./... -count=1 -race -coverprofile=cover.out -coverpkg=./...
+
+      # A floor, not a target: set just below the figure at the time it was added
+      # (67.8% without envtest, which CI adds to). Raise it when coverage rises;
+      # lowering it is a decision a reviewer should see.
+      - name: Coverage floor
+        env:
+          COVERAGE_FLOOR: "65.0"
+        run: |
+          total=$(go tool cover -func=cover.out | awk '/^total:/ {sub("%","",$3); print $3}')
+          echo "total statement coverage: ${total}% (floor ${COVERAGE_FLOOR}%)"
+          awk -v t="$total" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(t+0 >= f+0) }' \
+            || { echo "::error::coverage ${total}% is below the ${COVERAGE_FLOOR}% floor"; exit 1; }
+
+      # Fuzz the parsers that read untrusted bytes. Short on purpose: this is a
+      # smoke run on every PR, not a campaign. A crash writes its input under
+      # testdata/fuzz, which then runs as an ordinary test from then on.
+      - name: Fuzz (30s each)
+        run: |
+          go test ./pkg/runner -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+          go test ./pkg/runner -run '^$' -fuzz '^FuzzArtifactFenceNeverCorruptsParsing$' -fuzztime 30s
+          go test ./pkg/report -run '^$' -fuzz '^FuzzDecodeEnvelopes$' -fuzztime 30s
+          go test ./internal/controller -run '^$' -fuzz '^FuzzLoadPlan$' -fuzztime 30s
+          go test ./runners/dcgm-diag -run '^$' -fuzz '^FuzzParseDiagJSON$' -fuzztime 30s
+
+      # The host-only C++ unit tests again, rebuilt under ASan + UBSan (#733).
+      # The Test step above runs them plain; this is the same harness with
+      # BURNIN_CXX_SANITIZE set, so a memory error or undefined behaviour in the
+      # parsing/folding headers fails the build instead of exiting 0.
+      - name: C++ unit tests (ASan + UBSan)
+        env:
+          BURNIN_CXX_SANITIZE: "1"
+        run: go test ./runners -run TestCxxUnitTests -count=1 -v
+
+      - name: clang-tidy (host-only C++)
+        run: |
+          sudo apt-get install -y --no-install-recommends clang-tidy
+          # Every file is checked, then the step fails: stopping at the first
+          # finding would hide the rest behind it.
+          rc=0
+          while IFS= read -r -d '' f; do
+            clang-tidy --quiet "$f" -- -std=c++17 -I"$(dirname "$f")" || rc=1
+          done < <(find runners -name '*_test.cc' -print0)
+          exit $rc
 
       # The standalone invariant: this OSS operator must never depend on the
       # private Glimmer control plane. Integration is via BurnInSink only.
@@ -266,9 +313,12 @@ jobs:
     needs: build-test
     timeout-minutes: 40
     env:
-      # Bump alongside the node image kind ships with; kind picks its own default
-      # node image, so nothing else here has to know the Kubernetes version.
+      # The node image is pinned, so the Kubernetes version e2e runs on is a fact
+      # of this file (and docs/compatibility.md, which a test checks against it)
+      # rather than whatever kind's default is. kind v0.30.0's own default is this
+      # image; take a replacement and its digest from that kind release's notes.
       KIND_VERSION: v0.30.0
+      KIND_NODE_IMAGE: kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
       KIND_CLUSTER: glimmer-burnin-e2e
       E2E_IMG: glimmer-burnin:e2e
       E2E_RUNNER_IMAGE: busybox:1.37.0
@@ -311,7 +361,7 @@ jobs:
           }
 
       - name: Create the cluster
-        run: kind create cluster --name "$KIND_CLUSTER" --config test/e2e/kind.yaml --wait 3m
+        run: kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --config test/e2e/kind.yaml --wait 3m
 
       # ─────────────────────────────────────────────────────────────────────────
       # THE GATE. Nothing below runs if the shipped manifests do not apply.
@@ -613,6 +663,12 @@ jobs:
           - runner: thermal-soak-rocm
             platform: linux/arm64
           - runner: gpu-burn-rocm
+            platform: linux/arm64
+          - runner: power-swing-rocm
+            platform: linux/arm64
+          - runner: gemm-sweep-rocm
+            platform: linux/arm64
+          - runner: vram-pattern-rocm
             platform: linux/arm64
           # xpu-diag (#172, UNVERIFIED): its Dockerfile hardcodes amd64 Level
           # Zero .deb URLs and Intel Data Center GPUs pair with x86_64 hosts

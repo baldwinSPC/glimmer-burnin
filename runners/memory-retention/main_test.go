@@ -45,6 +45,9 @@ func TestExecuteEndToEndCleanRunPasses(t *testing.T) {
 	if m["region_mb"] != "1" {
 		t.Errorf("region_mb = %q, want \"1\"", m["region_mb"])
 	}
+	if m["retention_covered_pct"] != "0.00" { // 1 MiB of about 120 GiB
+		t.Errorf("retention_covered_pct = %q, want the region as a share of MemAvailable (0.00 for 1 MiB)", m["retention_covered_pct"])
+	}
 	if m["retention_patterns_completed"] != "2" {
 		t.Errorf("retention_patterns_completed = %q, want \"2\"", m["retention_patterns_completed"])
 	}

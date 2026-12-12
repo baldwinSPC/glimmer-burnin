@@ -132,10 +132,17 @@ const (
 	closingReserveSeconds = 15
 )
 
-// gatedKeys are the counters this runner decides pass/fail on. They are exactly
-// the five the host-health TestKind is defined by (see the alias table in
-// pkg/runner), which is what makes the runner's own exit code agree with the
-// profile thresholds it is written for (each `Equal 0`).
+// gatedKeys are the counters this runner decides pass/fail on. Each is gated at
+// zero, which is what makes the runner's own exit code agree with the profile
+// thresholds it is written for (each `Equal 0`).
+//
+// The row remapper is gated on its two ACTIONABLE states, a remap that FAILED
+// and one that is PENDING (a reset is needed to complete it), and not on the
+// lifetime count. A correctable remap is the repair mechanism doing its job, and
+// a node that once had one would otherwise fail every periodic re-verification
+// forever (#623). The lifetime count, `rows_remapped`, is still emitted as
+// evidence; how many historical remaps a given part model tolerates is policy,
+// so it is a threshold in the BurnInTest rather than a fail baked into the image.
 //
 // Everything else this runner prints is EVIDENCE: real, worth storing, and
 // available to a stricter profile as a threshold, but not something the runner
@@ -143,8 +150,10 @@ const (
 // and policy belongs in the BurnInTest, not baked into an image a fleet pins.
 var gatedKeys = []string{
 	keyXidCount,
+	keyAMDGPUFatalCount,
 	keyECCErrors,
-	keyRowsRemapped,
+	keyRowsRemappedFailure,
+	keyRowsRemappedPending,
 	keyPCIeReplayCount,
 	keyNICLinkDown,
 }
@@ -153,11 +162,20 @@ var gatedKeys = []string{
 // them to canonical names (xid_count -> xidEvents, and so on). They are
 // constants so the gating list above cannot drift from what the probes emit.
 const (
-	keyXidCount        = "xid_count"
-	keyECCErrors       = "ecc_errors"
-	keyRowsRemapped    = "rows_remapped"
-	keyPCIeReplayCount = "pcie_replay_count"
-	keyNICLinkDown     = "nic_link_down"
+	keyXidCount = "xid_count"
+	// Classified kernel-log signatures (kernsig.go). The Xid one is evidence:
+	// xid_count already gates every Xid. The amdgpu one gates, because the
+	// amdgpu path had no gated counter for a ring timeout or a RAS fault.
+	keyXidFatalCount    = "xid_fatal_count"
+	keyAMDGPUFatalCount = "amdgpu_fatal_count"
+	keyECCErrors        = "ecc_errors"
+	keyRowsRemapped     = "rows_remapped"
+	// The two actionable row-remap states. Emitted under their own names so they
+	// can be gated without gating the lifetime total.
+	keyRowsRemappedFailure = "remapped_rows_failure"
+	keyRowsRemappedPending = "remapped_rows_pending"
+	keyPCIeReplayCount     = "pcie_replay_count"
+	keyNICLinkDown         = "nic_link_down"
 )
 
 // unmeasurableValue is the runner contract's reserved metric value: this
@@ -185,6 +203,11 @@ type config struct {
 	nvidiaSMI    string
 	probeTimeout time.Duration
 
+	// acceleratorModes is the profile's BURNIN_ACCELERATOR_MODES: which MIG,
+	// CC, virtualisation and partition modes it accepts. Empty means the
+	// whole-device defaults; see accelmodes.go.
+	acceleratorModes string
+
 	// run executes an external command. Injectable so tests never fork.
 	run commandRunner
 	// now and sleep are injectable for the same reason.
@@ -204,6 +227,8 @@ func configFromEnv(start time.Time) config {
 		run:          execRunner,
 		now:          time.Now,
 		sleep:        time.Sleep,
+
+		acceleratorModes: os.Getenv(envAcceleratorModes),
 	}
 	return cfg
 }
@@ -281,7 +306,12 @@ func run(cfg config, w io.Writer) (code int) {
 	gpu0 := probeGPU(cfg)
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
+	nh0 := probeNICHealth(cfg.sysfsRoot)
+	dl0 := probeDevlink(devlinkExchange)
 	amd0 := probeAMD(cfg.sysfsRoot)
+
+	st.reached(stageProbeModes)
+	modes := probeModes(cfg)
 
 	// The window that was actually observed, which is not always the one that
 	// was asked for: the runner's own deadline can cut it short, and every
@@ -293,6 +323,8 @@ func run(cfg config, w io.Writer) (code int) {
 	gpu1 := probeGPU(cfg)
 	aer1 := probeAER(cfg.sysfsRoot)
 	nic1 := probeNIC(cfg.sysfsRoot)
+	nh1 := probeNICHealth(cfg.sysfsRoot)
+	dl1 := probeDevlink(devlinkExchange)
 	amd1 := probeAMD(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
@@ -301,17 +333,22 @@ func run(cfg config, w io.Writer) (code int) {
 	st.reached(stageEmit)
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
+	emitNVIDIAPresence(out, nvidiaPCIGPUs(cfg.sysfsRoot), gpu1)
 	emitAMD(out, amd0, amd1)
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
+	emitNICHealth(out, nh0, nh1)
+	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
+	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))
 
 	// The verdict is computed before anything is written, but written last: the
 	// metrics are the evidence for it and must survive a truncated log.
 	code, verdict := decide(out)
+	code, verdict = refuseUndeclaredModes(out, code, verdict, modes, cfg.acceleratorModes)
 	out.set("node_ready", strconv.FormatBool(code == exitPass))
 
 	st.reached(stageDone)
@@ -343,6 +380,7 @@ const (
 	stageStart           = "start"
 	stageKernlogBaseline = "kernlog-baseline"
 	stageProbeFirst      = "probe-first"
+	stageProbeModes      = "probe-modes"
 	stageWindow          = "observation-window"
 	stageProbeSecond     = "probe-second"
 	stageKernlogCollect  = "kernlog-collect"
@@ -437,12 +475,55 @@ func decide(out *emitter) (int, string) {
 		if len(unmeasurable) > 0 {
 			msg += "; unmeasurable on this hardware: " + strings.Join(unmeasurable, ", ")
 		}
+		if len(out.unjudged) > 0 {
+			msg += "; " + strings.Join(out.unjudged, "; ")
+		}
 		return exitError, msg
 	}
 	if len(faults) > 0 {
 		return exitFail, "HOST_HEALTH_FAULT: " + strings.Join(faults, " ")
 	}
+	if len(out.unjudged) > 0 {
+		// A measured fault above still wins: it is a real finding. But nothing
+		// measured on the REST of the node may pass it while part of what it
+		// carries could not be looked at.
+		return exitError, "HOST_HEALTH_ERROR: " + strings.Join(out.unjudged, "; ") +
+			" — the node is unjudged, not healthy"
+	}
 	return exitPass, "HOST_HEALTH_OK"
+}
+
+// refuseUndeclaredModes turns an observed accelerator mode the profile did not
+// declare into a refusal to judge the node.
+//
+// Only a PASS is converted. A measured fault still wins: a node with an
+// uncorrected ECC error has failed whatever mode it is in, and that fact is not
+// erased by also being in the wrong mode; an Error is already unjudged and
+// keeps its own explanation. A pass becomes exit 3, because
+// a pass recorded under MIG, a vGPU, CC or a partition the profile was not
+// written for certifies something nobody asked about. A malformed declaration
+// is the same exit for the same reason: a profile whose policy cannot be read
+// has no policy to certify against.
+func refuseUndeclaredModes(out *emitter, code int, verdict string, modes modeSample, declared string) (int, string) {
+	policy, err := parseModePolicy(declared)
+	if err != nil {
+		if code != exitPass {
+			return code, verdict
+		}
+		return exitError, "HOST_HEALTH_ERROR: " + err.Error() + " — the node is unjudged, not healthy"
+	}
+	undeclared := undeclaredModes(modes, policy)
+	if len(undeclared) == 0 {
+		return code, verdict
+	}
+	out.set(keyModesUndeclared, strings.Join(undeclared, ","))
+	if code != exitPass {
+		return code, verdict
+	}
+	return exitError, "HOST_HEALTH_ERROR: accelerator mode not declared by the profile: " +
+		strings.Join(undeclared, ", ") + " — in this mode a runner does not see the whole device, so the node " +
+		"is NOT CERTIFIED; declare the mode in " + envAcceleratorModes + " if this profile is meant for it, " +
+		"or return the node to its whole-device mode"
 }
 
 // ---------------------------------------------------------------------------
@@ -457,7 +538,14 @@ func decide(out *emitter) (int, string) {
 type emitter struct {
 	order []string
 	vals  map[string]string
+	// unjudged records reasons this node could not be judged at all, as opposed
+	// to a counter simply missing. A non-empty list turns an otherwise clean
+	// verdict into Error: the node is not healthy, it is unknown.
+	unjudged []string
 }
+
+// unjudge records why the node cannot be given a clean bill of health.
+func (e *emitter) unjudge(reason string) { e.unjudged = append(e.unjudged, reason) }
 
 func newEmitter() *emitter {
 	return &emitter{vals: map[string]string{}}

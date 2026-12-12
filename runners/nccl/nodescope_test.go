@@ -31,6 +31,17 @@ func TestNodeScopeDecision(t *testing.T) {
 	}
 }
 
+func TestSingleNodeLead(t *testing.T) {
+	if got := singleNodeLead(1); !strings.Contains(got, "only one node in scope for a collective; nothing to pair with") {
+		t.Errorf("one node: %q", got)
+	}
+	for _, n := range []int{0, 2, 4} {
+		if got := singleNodeLead(n); got != "" {
+			t.Errorf("run node count %d must say nothing about a single node, got %q", n, got)
+		}
+	}
+}
+
 func mustReason(t *testing.T, gpus int) string {
 	t.Helper()
 	_, reason := nodeScopeDecision(gpus)
@@ -164,26 +175,36 @@ func TestBusBandwidthFactorForCollective(t *testing.T) {
 // no multi-GPU node, and issue #406 is where a real
 // capture confirms or corrects the tokens matched here.
 func TestClassifyTransport(t *testing.T) {
+	const nvlGraph = "NCCL INFO Pattern 4, crossNic 0, nChannels 16, bw 40.000000/40.000000, type NVL/PIX, sameChannels 1\n"
+	const pcieGraph = "NCCL INFO Pattern 4, crossNic 0, nChannels 2, bw 12.000000/12.000000, type PHB/PIX, sameChannels 1\n"
 	cases := []struct {
 		name string
 		out  string
 		want string
 		ok   bool
 	}{
-		{"NVLS wins as the most specific claim", "NCCL INFO Channel 00/16 : 0 1 2 3 via NVLS", "nvlink", true},
-		{"an anchored NVLink transport line counts", "NCCL INFO Channel 00 : 0 1 via NVLink/GDRDMA", "nvlink", true},
-		// A bare topology mention must NOT count: NCCL_DEBUG_SUBSYS=INIT,GRAPH is
-		// set for this run, and GRAPH's own topology dump names NVLink whenever
-		// the hardware HAS it, whether or not the collective actually used it as
-		// its transport. Matching this unanchored would misclassify every node
-		// with NVLink present but not selected.
+		{"NVLS announcement is nvlink", "NCCL INFO NVLS multicast support is available on dev 0, transport 0", "nvlink", true},
+		{"NVLS reported unavailable is not a claim", "NCCL INFO NVLS multicast support is not available on dev 0", "", false},
+		{"connected NVLS tree is nvlink", "NCCL INFO Connected NVLS tree", "nvlink", true},
+		{"P2P with an NVL-typed graph is nvlink", nvlGraph + "NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM", "nvlink", true},
+		{"P2P with an NVB-typed graph is nvlink", "type NVB/PIX\nPattern 4, crossNic 0, nChannels 4, bw 9.0/9.0, type NVB/PIX, sameChannels 1\nNCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/IPC", "nvlink", true},
+		{"MNNVL P2P is nvlink without a graph line", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/MNNVL", "nvlink", true},
+		{"RCCL XGMI-typed graph is nvlink", "Pattern 4, crossNic 0, nChannels 2, bw 20.0/20.0, type XGMI/PIX, sameChannels 1\nNCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM", "nvlink", true},
+		// A bare topology mention must NOT count: GRAPH's topology dump names
+		// NVLink whenever the hardware HAS it, used or not.
 		{"a bare topology mention does NOT count", "NCCL INFO topology: GPU 0 -- NVLink -- GPU 1", "", false},
-		{"P2P without NVLS", "NCCL INFO Channel 00 : 0 1 via P2P/CUMEM", "p2p", true},
-		{"SHM fallback", "NCCL INFO Channel 00 : 0 1 via SHM/direct/direct", "shm", true},
-		{"NET fallback", "NCCL INFO Channel 00 : 0 1 via NET/IB/0", "net", true},
+		{"an NVL graph with no channel line does not count", nvlGraph, "", false},
+		{"P2P over a PCIe-typed graph is p2p", pcieGraph + "NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM", "p2p", true},
+		{"P2P with no graph line is p2p", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/direct pointer", "p2p", true},
+		{"SHM", "NCCL INFO Channel 00 : 0[0] -> 1[1] via SHM/direct", "shm", true},
+		{"NET IB send is rdma", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [send] via NET/IB/0/GDRDMA", "rdma", true},
+		{"NET IBext plugin is rdma", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [receive] via NET/IBext_v8/0", "rdma", true},
+		{"NET Socket is tcp", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [receive] via NET/Socket/0", "tcp", true},
+		{"any Socket line makes the run tcp", "via NET/IB/0\nNCCL INFO Channel 01/0 : 0[0] -> 1[1] [send] via NET/Socket/0", "tcp", true},
+		{"unrecognised NET plugin is net", "NCCL INFO Channel 00/0 : 0[0] -> 1[1] [send] via NET/Foo/0", "net", true},
 		{"no recognisable line at all", "some ordinary log output with no NCCL info in it", "", false},
 		{"empty output", "", "", false},
-		{"NVLS beats a P2P line appearing earlier in the same log", "via P2P/direct pointer\nvia NVLS\n", "nvlink", true},
+		{"NVL-typed P2P beats a SHM line in the same log", nvlGraph + "via SHM/direct\nNCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM\n", "nvlink", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -192,6 +213,29 @@ func TestClassifyTransport(t *testing.T) {
 				t.Errorf("classifyTransport(%q) = (%q, %v), want (%q, %v)", c.out, got, ok, c.want, c.ok)
 			}
 		})
+	}
+}
+
+func TestNormalizeExpectedTransportAndMatch(t *testing.T) {
+	for in, want := range map[string]string{"nvlink": "nvlink", " Fabric ": "fabric", "net": "fabric", "rdma": "rdma", "tcp": "tcp", "p2p": "p2p", "shm": "shm"} {
+		got, err := normalizeExpectedTransport(in)
+		if err != nil || got != want {
+			t.Errorf("normalizeExpectedTransport(%q) = (%q, %v), want %q", in, got, err, want)
+		}
+	}
+	if _, err := normalizeExpectedTransport("infiniband"); err == nil {
+		t.Error("an unknown expectation must be an error, not a guess")
+	}
+	for _, obs := range []string{"rdma", "tcp", "net"} {
+		if transportMatches(obs, "fabric") != "1" {
+			t.Errorf("fabric must match observed %s", obs)
+		}
+	}
+	if transportMatches("tcp", "rdma") != "0" || transportMatches("rdma", "tcp") != "0" || transportMatches("nvlink", "fabric") != "0" {
+		t.Error("rdma and tcp are distinct, and nvlink is not fabric")
+	}
+	if transportMatches("p2p", "nvlink") != "0" {
+		t.Error("transportMatches must be 1 on equality and 0 otherwise")
 	}
 }
 

@@ -142,7 +142,17 @@ evidence for.
 
 ### Fail (exit 1) — a verdict about the hardware
 
-Checked in this order, so the most serious finding is the one reported:
+**The burn stops at the first fault.** The first iteration that returns a wrong
+or non-finite element, or a device that stops responding after it has completed
+an iteration (off the bus, an uncorrectable ECC error, a kernel that dies
+mid-soak), ends every device's window at once. The runner prints a `fault:` line
+naming the device, flushes it, and exits 1 with the fault as its reason. Waiting
+for the window to end would lose the fault if anything ended the pod first, and
+the operator would record a retryable `Error`. A device that fails before its
+first iteration completes is still exit 3, below: that is a runner or driver
+problem until proven otherwise.
+
+Otherwise, checked in this order, so the most serious finding is the one reported:
 
 1. `miscompares > 0` — silent data corruption. Reported first because a part
    that got the wrong answer has failed regardless of how cool it stayed.
@@ -299,6 +309,18 @@ test in the profile — is never counted against this soak's window.
 [`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h) is the implementation, shared
 byte-identically by all four soak-family runners and unit-tested without a GPU
 in [`kmsg/kmsg_watch_test.cc`](kmsg/kmsg_watch_test.cc).
+
+**Fatal events are classified and attributed by PCI address.** Beyond counting,
+the watch classifies each line with the signature table in
+[`kmsg/kernsig_table.h`](kmsg/kernsig_table.h), generated from `pkg/kernsig` by
+`go run ./hack/kernsigstamp` (the same table host-health uses). A line the table
+classes fatal (for example Xid 48, 79 or 95, an amdgpu ring timeout, RAS poison,
+critical temperature) on a device this run exercised is a **runner-level Fail**.
+`xid_fatal_count` is that number; `xid_fatal_other_devices` counts fatal lines on
+other PCI devices, which are recorded and never attributed to this test;
+`kernel_fatal_devices` names each by address. A fatal line that names no device
+cannot be ruled out and counts against the devices under test. A watch that read
+nothing can never fail a node: only a line that was actually read can.
 
 **It is opt-in, and it degrades honestly.** `/dev/kmsg` is not in a container's
 default `/dev`, and this image runs as uid 65532 with no privileges. The pod
@@ -489,6 +511,8 @@ on.**
 | `BURNIN_SOAK_SAMPLE_INTERVAL_MS` | 250 | NVML sampling cadence, clamped to [10, 5000] |
 | `BURNIN_SOAK_PROGRESS_INTERVAL_S` | 15 | how often the full metric block is re-emitted, clamped to [5, 3600] |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | 0 | **self-test only** — see below |
+| `BURNIN_LOAD_RAMP_SECONDS` | 0 (off) | bring each device up to full load in steps over this many seconds instead of at once (#761); the operator stamps it from a run's `burnin.glimmer.ai/load-shaping` annotation. The ramp is inside the window, counted as warm-up and not sampled, and is shortened to half the device window. Echoed as `load_ramp_s` |
+| `BURNIN_LOAD_RAMP_STEPS` | 4 | how many equal steps the ramp takes, in [1, 20]. Each step's share of full load is applied as a duty cycle over a 1 s period, each device on its own phase so a node's devices fill the period between them (`load_ramp.h`). Echoed as `load_ramp_steps` |
 
 A value that cannot be parsed is a configuration Error, not a default: guessing
 would run a different test than the one that was asked for while reporting
@@ -561,7 +585,7 @@ record of what a new runner still owes.
    `.github/workflows/publish-runner.yml`. Without it the image cannot be built
    by the workflow at all, and `runners/pins_test.go` fails a runner that is
    missing from that list.
-2. `internal/controller/pods.go` pins a `defaultRunnerImages` entry. Before a tag
+2. `pkg/runnerimages/images.go` pins a `defaults` entry. Before a tag
    existed the kind deliberately had none, so it failed fast at plan time asking
    for an explicit `spec.runner.image` rather than pull-failing on every node —
    which is still the correct state for a kind whose runner has not been
@@ -648,8 +672,9 @@ handed one card fails instead of certifying it), `devicesVisible`,
 `deviceHomogeneous`, and `sustainedClockSpreadPct` (n/a on a single-device
 node, under MIG, or on a heterogeneous board — gate it `RequiredIfMeasurable`).
 When more than one device reported, a `per-device.json` artifact carries every
-device's own reading — the only sound attribution across a segmented soak's
-windows, since `worstDeviceIndex` names only the last window's worst device.
+device's own reading. Across a segmented soak, `worstDeviceIndex` and
+`worstDevicePciBusId` travel with `sustainedClockPct`: they name the slowest
+device of the window whose reading the aggregate kept, not of the last window.
 
 ## Requirements on the node
 
@@ -685,3 +710,44 @@ how long a soak runs is a scheduling choice, not a property of the part.
 
 Shared byte-for-byte with gpu-burn and power-swing through `soak_series.h`,
 whose unit test lives in `runners/gpu-burn/soak_series_test.cc`.
+
+## The device log: buckets and events, in UTC
+
+Beside `telemetry.jsonl`, every soak engine (this one, gpu-burn, power-swing
+and both ROCm soaks) emits a fenced `devlog.ndjson` artifact (#755), bounded to
+96 KiB. Its first line is a header carrying `"schema":1`; every other line is
+either
+
+- a **bucket**: one device's count and `[min, mean, max]` of temperature,
+  power, SM clock and per-kernel throughput (`tflops`: the slowest, mean and
+  fastest kernel that completed in the window), with the OR of the throttle
+  masks seen in it and the window's first and last reading as UTC timestamps;
+  or
+- an **event**: a throttle-mask transition, a gap in the sampler, new data
+  miscompares, a rise in the ECC error count (NVIDIA), or a kernel fault line
+  verbatim (NVIDIA Xid; amdgpu reset and uncorrectable-RAS lines on ROCm,
+  matched with the same patterns the ROCm verdict counts), each with the UTC
+  time it was observed.
+
+When a device's buckets fill, neighbours merge and the width doubles, so a
+week-long soak keeps the whole run at a coarser resolution, and a short
+excursion is still the max of whatever bucket now covers it, which plain
+subsampling cannot promise. Events keep the first and the last of the run and
+count what was dropped between them; throttle transitions are kept apart so a
+chattering power cap cannot push a miscompare out. A field the driver did not
+return is omitted, never written as zero. ROCm buckets carry no throttle mask.
+
+fabric-soak, memory-stress and memory-retention emit the same artifact from a
+Go copy (`devlog.go`, byte-identical in the three): per-window bandwidth and
+failed or refused windows with port-counter rises; stressapptest's hardware
+errors and final status; per-pattern bit flips and verify time.
+
+In-cluster, a run's artifacts share one 900 KiB ConfigMap. When a pod's
+evidence would not fit, the operator evicts the MIDDLE of the record first:
+the first and latest segment of each result, every non-passing segment and
+the one before it are never evicted, and an evicted ref keeps its name, size
+and digest with a note saying it was given up for space.
+
+Shared byte-for-byte through `devlog.h`, unit-tested by
+`runners/gpu-burn/devlog_test.cc` and, through the real `pkg/runner` parser and
+a JSON decoder, by `runners/devlog_test.go`.

@@ -1,0 +1,26 @@
+# A facility ceiling: at most 4 nodes, and at most 40000 W, of burn-in load per
+# rack at once — across EVERY BurnInRun in the cluster (#761).
+#
+# maxConcurrentNodes bounds one run; this bounds them all together. A launch
+# that would take a rack past either limit waits, and the run says why in its
+# FacilityCeiling condition. A node is loaded from the moment its runner pod is
+# created until the run no longer owes it a result, so a soak paused between
+# two segments keeps its place.
+#
+# Draw per node: the burnin.glimmer.ai/power-watts annotation (integer watts) on the
+# Node if it has one, nodeWatts otherwise; maxWatts is in watts too. Whatever the ceiling cannot account for —
+# a node without the rack label, an annotation that does not parse — is not
+# admitted.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInFacilityCeiling
+metadata:
+  name: per-rack-feed
+spec:
+  nodeSelector:
+    nvidia.com/gpu.present: "true"
+  # Whatever label your fleet puts a node's rack (or PDU, or row) on. Use
+  # topology.kubernetes.io/zone to bound a whole zone instead.
+  topologyKey: topology.example.com/rack
+  maxLoadedNodes: 4
+  maxWatts: 40000
+  nodeWatts: 10500

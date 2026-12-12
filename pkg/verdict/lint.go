@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
@@ -126,6 +127,10 @@ func ValidateThresholdsForKind(kind contract.TestKind, thresholds []contract.Thr
 
 		want, valErr := strconv.ParseFloat(th.Value, 64)
 		switch {
+		case th.Value == "" && th.FromBaseline != nil:
+			// Resolution happens when the plan is pinned; reaching here means
+			// nothing resolved it, and an empty value gates nothing.
+			add(SeverityMalformed, "fromBaseline %q was never resolved to a value; a dispatcher resolves it when the plan is pinned", th.FromBaseline.Baseline)
 		case valErr != nil:
 			add(SeverityMalformed, "value %q is not numeric; a threshold value is compared as float64", th.Value)
 		case math.IsNaN(want) || math.IsInf(want, 0):
@@ -169,10 +174,19 @@ func ValidateThresholdsForKind(kind contract.TestKind, thresholds []contract.Thr
 		// Skipped when the name already failed the grammar: "and it is not
 		// registered" adds nothing to "the parser will drop it", and a second
 		// finding on one typo is how a check earns its reputation for noise.
-		if _, registered := contract.Lookup(th.Metric); !registered && nameErr == nil && kind.IsBuiltIn() {
+		if _, registered := contract.Lookup(th.Metric); !registered && nameErr == nil && kind.IsBuiltIn() && !isManifestDerived(th.Metric) {
 			add(SeverityUnsound,
 				"%q is not in the metric registry, and %q is a kind whose runner this project ships. Either it is a first-party measurement whose entry in pkg/contract was forgotten — register it, since gating on a name is what promotes it from evidence to acceptance — or no runner emits it, in which case this gate is never satisfied, fails every node forever, and reports it in the shape of a hardware verdict. The registry stays open for runners this project does not ship: on kind %q an unregistered name is expected and nothing is said about it",
 				th.Metric, kind, contract.KindCustom)
+		}
+
+		// A name this kind's runner used to report and no longer does. The gate
+		// is never satisfied — nothing arrives under the old name — so it fails
+		// closed on every node, and the report reads as a hardware verdict.
+		if repl, retired := contract.ReplacementFor(kind, th.Metric); retired {
+			add(SeverityUnsound,
+				"kind %q no longer reports %q; the measurand this gate meant is now %q. %q is a different quantity on the kinds that still report it, so this gate is never satisfied on %q and fails every node, and the failure reads as a hardware verdict. Rename the metric to %q",
+				kind, th.Metric, repl, th.Metric, kind, repl)
 		}
 
 		// A metric the registry marks MayBeUnmeasurable is n/a — a positive
@@ -210,4 +224,20 @@ func ValidateThresholdsForKind(kind contract.TestKind, thresholds []contract.Thr
 	}
 
 	return problems
+}
+
+// isManifestDerived reports whether name is what ApplyManifest derives from a
+// REGISTERED metric (cpuModel -> cpuModelConformant). The pair is the
+// registry's own name plus a suffix this package defines, and the derived
+// value is always 1 or 0, so a gate on it is neither a forgotten registry
+// entry nor a gate no runner can satisfy: it is satisfied exactly when the
+// profile carries a manifest component for the base name, which is checked
+// where the manifest is.
+func isManifestDerived(name string) bool {
+	base, ok := strings.CutSuffix(name, conformantSuffix)
+	if !ok || base == "" {
+		return false
+	}
+	_, registered := contract.Lookup(base)
+	return registered
 }

@@ -64,6 +64,9 @@ var kubernetesFree = []string{
 	// started depending on something only the operator has, and the two
 	// dispatchers are about to disagree about a collective's verdict.
 	"pkg/group",
+	// Kubernetes-free so the operator and the bare-metal CLI build and read
+	// the same per-model baseline files (#699).
+	"pkg/modelbaseline",
 	// Kubernetes-free because a sanitised result is shared with people who do
 	// not run this operator — an RMA desk, another site — and the tool that
 	// makes it runs on a bare host.
@@ -72,6 +75,13 @@ var kubernetesFree = []string{
 	// baseline without linking the operator (#536).
 	"pkg/stats",
 	"pkg/compare",
+	// Kubernetes-free because whoever checks a signed result — a consumer
+	// gating admission, an auditor with a results directory — should not link
+	// a cluster client to verify a signature (#703).
+	"pkg/attest",
+	// Kubernetes-free because the facts about a part are needed wherever the
+	// part is examined, and the bare-metal path is one of those places (#766).
+	"pkg/hwcatalog",
 }
 
 // kubernetesCoupled are the packages that DO cost a consumer Kubernetes, each

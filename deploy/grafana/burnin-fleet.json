@@ -1,0 +1,92 @@
+{
+  "__inputs": [
+    { "name": "DS_PROMETHEUS", "label": "Prometheus", "type": "datasource", "pluginId": "prometheus", "pluginName": "Prometheus" }
+  ],
+  "title": "Burn-in fleet acceptance",
+  "uid": "burnin-fleet",
+  "description": "Fleet acceptance from the operator's /metrics. Series live only as long as the exporter holds the run (see burnin_exporter_runs_evicted_total); for history beyond that, ingest envelopes with `burnin history`. The exporter has no GPU model label, so rates here are by profile.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "tags": ["burnin"],
+  "time": { "from": "now-30d", "to": "now" },
+  "templating": {
+    "list": [
+      { "name": "DS_PROMETHEUS", "type": "datasource", "query": "prometheus", "label": "Prometheus" },
+      {
+        "name": "metric", "type": "query", "label": "Metric",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": { "query": "label_values(burnin_test_metric{threshold_use!=\"Evidence\"}, metric)", "refId": "metric" },
+        "refresh": 2, "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Nodes with a failed test",
+      "description": "Distinct nodes with at least one Failed test in the runs the exporter holds. Error is not counted: it means the hardware was not judged.",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "expr": "count(count by (node) (burnin_test_phase{phase=\"Failed\"})) or vector(0)" } ]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Nodes with an errored test",
+      "description": "Nodes whose last runs could not be judged. Alert on this separately from failures.",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "expr": "count(count by (node) (burnin_test_phase{phase=\"Error\"})) or vector(0)" } ]
+    },
+    {
+      "id": 3, "type": "stat", "title": "Runs evicted from the exporter",
+      "description": "Non-zero means this dashboard is losing runs; use the history store for the full record.",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "expr": "sum(increase(burnin_exporter_runs_evicted_total[$__range]))" } ]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Runs tracked",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "expr": "burnin_exporter_runs_tracked" } ]
+    },
+    {
+      "id": 5, "type": "bargauge", "title": "Pass rate by profile",
+      "description": "Passed / (Passed + Failed) over finished runs the exporter holds. Error, Cancelled and Skipped runs are excluded: they did not judge the hardware.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "targets": [ {
+        "refId": "A", "legendFormat": "{{profile}}",
+        "expr": "sum by (profile) (burnin_run_phase{phase=\"Passed\"}) / (sum by (profile) (burnin_run_phase{phase=\"Passed\"}) + sum by (profile) (burnin_run_phase{phase=\"Failed\"}))"
+      } ]
+    },
+    {
+      "id": 6, "type": "table", "title": "Repeat offenders",
+      "description": "Failed test executions per node across the retained runs, worst first. Two or more on one node is worth a look.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "instant": true, "format": "table", "expr": "topk(20, sum by (node) (burnin_test_phase{phase=\"Failed\"}) > 1)" } ]
+    },
+    {
+      "id": 7, "type": "table", "title": "Outliers: lowest $metric",
+      "description": "The ten lowest current readings of the selected metric. Whether low is bad depends on the metric; the registry's unit is in the unit label.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "instant": true, "format": "table", "expr": "bottomk(10, burnin_test_metric{metric=\"$metric\"})" } ]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Run duration (time to a verdict)",
+      "description": "Finish minus start for finished runs. This is how long a run took, not how long a node waited to be accepted; see the history dashboard for that.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [ { "refId": "A", "legendFormat": "{{run}}", "expr": "burnin_run_finish_time_seconds - on (namespace, run) burnin_run_start_time_seconds" } ]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "$metric by node",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [ { "refId": "A", "legendFormat": "{{node}}", "expr": "burnin_test_metric{metric=\"$metric\"}" } ]
+    }
+  ]
+}

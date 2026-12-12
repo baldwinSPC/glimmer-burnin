@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -40,6 +41,7 @@ const (
 	clockprobeDir      = "../clockprobe"
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
+	powerSwingRocmDir  = "../power-swing-rocm"
 )
 
 // sharedSources are byte-identical in both runner directories. They are copies
@@ -91,8 +93,8 @@ func TestSharedSoakSourcesAreIdentical(t *testing.T) {
 // TestKmsgWatchIsIdenticalAcrossEverySoakRunner is the N-WAY version of the
 // check above, for the one file kmsg/kmsg_watch.h's own header comment
 // promises is identical everywhere: thermal-soak, gpu-burn, power-swing, and
-// BOTH -rocm counterparts. Five today; the count is not the point, agreement
-// is.
+// all three -rocm counterparts. Six today; the count is not the point,
+// agreement is.
 //
 // It lives here rather than in runners/sharedsource_test.go because that
 // guard's scan is deliberately top-level-only (os.ReadDir, no recursion), so a
@@ -114,6 +116,7 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"power-swing":       powerSwingDir,
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
+		"power-swing-rocm":  powerSwingRocmDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))
@@ -285,7 +288,7 @@ func TestEmittedKeysObeyTheContract(t *testing.T) {
 	}{
 		{"thermal-soak", thermalSoakDir, []string{"thermal_soak.cu", "soak_core.cuh", "nvml_dynamic.h"}},
 		{"gpu-burn", gpuBurnDir, []string{"gpu_burn.cu", "soak_core.cuh", "nvml_dynamic.h"}},
-		{"power-swing", powerSwingDir, []string{"power_swing.cu", "soak_core.cuh", "nvml_dynamic.h"}},
+		{"power-swing", powerSwingDir, []string{"power_swing.cu", "soak_core.cuh", "nvml_dynamic.h", "pulse_train.cuh"}},
 	}
 
 	for _, c := range cases {
@@ -330,6 +333,73 @@ func TestEmittedKeysObeyTheContract(t *testing.T) {
 	}
 }
 
+// TestPulseModeVocabularyIsRegistered pins power-swing's pulse mode
+// (runners/power-swing/pulse_train.cuh) to pkg/contract. Every key it emits
+// must land on a REGISTERED name — a built-in kind's unregistered gate is
+// reported Unsound, and the fault counters the runner fails on are the ones a
+// profile is invited to gate — and the counters it may declare unmeasurable
+// must arrive as n/a, never as a number.
+func TestPulseModeVocabularyIsRegistered(t *testing.T) {
+	byRaw := canonicalise(t, "power-swing", emittedKeys(t, powerSwingDir, "pulse_train.cuh"))
+	pulseKeys := 0
+	for raw, name := range byRaw {
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("pulse mode emits %q -> %q, which pkg/contract does not register", raw, name)
+		}
+		if len(raw) > 6 && raw[:6] == "pulse_" {
+			pulseKeys++
+		}
+	}
+	if pulseKeys < 15 {
+		t.Fatalf("found only %d pulse_ keys in pulse_train.cuh; the extraction no longer matches the source", pulseKeys)
+	}
+
+	for _, name := range []string{
+		"pulseLostDevices", "pulseXidEvents", "pulseEccUncorrected", "pulsePowerCapDrops",
+		"pulseHwSlowdownEvents", "miscompares", "nonfiniteCount",
+	} {
+		if !containsValue(byRaw, name) {
+			t.Errorf("pulse mode does not emit %q, a fault it fails the node on", name)
+		}
+		if !contract.SafeToThresholdOn(name) {
+			t.Errorf("%q is a fault counter pulse mode fails on, but pkg/contract marks it unsafe to gate", name)
+		}
+	}
+	// The Group start barrier's figures (rack_barrier.h, printed by
+	// pulse_train.cuh) are registered with a Combination, so a Group fold keeps
+	// them instead of dropping a key the ranks disagree on.
+	for _, name := range []string{"syncBarrierRanks", "syncBarrierSkewBoundMs", "syncBarrierClockOffsetMaxMs", "syncBarrierWaitMs"} {
+		if !containsValue(byRaw, name) {
+			t.Errorf("pulse mode does not emit %q", name)
+		}
+		if contract.CombinationFor(name) == contract.CombineUnclassified {
+			t.Errorf("%q has no Combination; a Group fold would drop it", name)
+		}
+	}
+	// The power figures are NVML-averaged and cannot resolve a millisecond
+	// edge; none may be offered as a gate.
+	for _, name := range []string{"pulsePowerDeltaW", "pulsePowerOnW", "pulseMinClockPct", "pulseStepLagMaxMs"} {
+		if contract.SafeToThresholdOn(name) {
+			t.Errorf("%q is evidence only; pkg/contract must not mark it safe to gate", name)
+		}
+	}
+
+	out := "pulse_power_cap_drops=n/a\npulse_ecc_uncorrected=n/a\npulse_hw_slowdown_events=n/a\n" +
+		"pulse_power_delta_w=n/a\npulse_lost_devices=0\nPOWER_SWING_PASS\n"
+	res := runner.Parse("power-swing", out, 0)
+	for _, name := range []string{"pulsePowerCapDrops", "pulseEccUncorrected", "pulseHwSlowdownEvents", "pulsePowerDeltaW"} {
+		if !res.IsUnmeasurable(name) {
+			t.Errorf("%s=n/a was not recorded as unmeasurable: %v", name, res.Unmeasurable)
+		}
+		if v, stored := res.Metrics[name]; stored {
+			t.Errorf("%s=%q leaked into Metrics; the sentinel denies a measurement", name, v)
+		}
+	}
+	if res.Metrics["pulseLostDevices"] != "0" {
+		t.Errorf("pulseLostDevices = %v, want a stored 0", res.Metrics)
+	}
+}
+
 // TestBothKindsReportTheSameMeasurands is the "two kinds, two assertion sets,
 // one implementation" invariant, stated where it can fail loudly.
 //
@@ -350,7 +420,7 @@ func TestBothKindsReportTheSameMeasurands(t *testing.T) {
 	shared := []string{
 		"elapsedS", "iterationsCompleted", "miscompares", "sdcDetections",
 		"nonfiniteCount", "sustainedThroughputTflops", "sustainedClockPct",
-		"gpuTempC", "powerDrawW", "throttleEvents", "xidEvents",
+		"gpuTempC", "powerDrawW", "throttleEvents", "xidEvents", "deviceLost",
 	}
 	for _, name := range shared {
 		if !containsValue(thermal, name) {
@@ -444,4 +514,71 @@ func rawFor(m map[string]string, want string) string {
 		}
 	}
 	return ""
+}
+
+// TestPowerSwingRocmSpeaksTheSameSwingVocabulary holds the AMD power-swing image
+// to the NVIDIA one's duty-cycle keys. Both are selected for ONE kind through
+// imagesByVendor and parsed by ONE alias table, so a swing key spelled
+// differently on AMD would land on a different canonical name and a mixed
+// fleet's ramps would chart as two unrelated series. The one deliberate gap is
+// swing_new_throttle_reasons: it renders a throttle-reason mask amdgpu does not
+// publish (the AMD engine prints swing_new_throttle_events=n/a instead).
+func TestPowerSwingRocmSpeaksTheSameSwingVocabulary(t *testing.T) {
+	nvidia := emittedKeys(t, powerSwingDir, "power_swing.cu", "soak_core.cuh")
+	amd := emittedKeys(t, powerSwingRocmDir, "power_swing_rocm.cc", "soak_core_rocm.h")
+
+	notOnAMD := map[string]string{
+		"swing_new_throttle_reasons": "labels a throttle-reason mask amdgpu does not publish",
+	}
+	amdSet := map[string]bool{}
+	for _, k := range amd {
+		amdSet[k] = true
+	}
+	swing := 0
+	for _, k := range nvidia {
+		if !strings.HasPrefix(k, "swing_") {
+			continue
+		}
+		swing++
+		if _, gap := notOnAMD[k]; gap {
+			if amdSet[k] {
+				t.Errorf("%s is declared absent on AMD but power-swing-rocm emits it; remove it from notOnAMD", k)
+			}
+			continue
+		}
+		if !amdSet[k] {
+			t.Errorf("power-swing emits %s and power-swing-rocm does not: the two images for one kind "+
+				"must report the same duty-cycle evidence under the same names", k)
+		}
+	}
+	if swing == 0 {
+		t.Fatal("found no swing_ key in the NVIDIA power-swing sources; the extraction no longer matches")
+	}
+	for _, k := range amd {
+		if strings.HasPrefix(k, "swing_") && !containsString(nvidia, k) {
+			t.Errorf("power-swing-rocm emits %s, which the NVIDIA image does not — a vendor-only swing "+
+				"key is a series only half the fleet reports", k)
+		}
+	}
+
+	// And the AMD vocabulary as a whole survives the parser: no rejected
+	// names, no two keys collapsing onto one canonical name.
+	byRaw := canonicalise(t, "power-swing", amd)
+	owner := map[string]string{}
+	for _, raw := range sortedKeys(byRaw) {
+		name := byRaw[raw]
+		if first, clash := owner[name]; clash {
+			t.Errorf("power-swing-rocm: keys %q and %q both normalise to %q", first, raw, name)
+		}
+		owner[name] = raw
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }

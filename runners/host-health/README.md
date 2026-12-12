@@ -35,6 +35,7 @@ vendor-neutral path, not an error.
 | Fail — a fault counter is non-zero | `HOST_HEALTH_FAULT: <key>=<value> …` | 1 |
 | *(never emitted)* | — | 2 |
 | Error — nothing could be read; the node is **unjudged** | `HOST_HEALTH_ERROR: …` | 3 |
+| Error — the node is in an accelerator mode the profile did not declare; **refused, not certified** | `HOST_HEALTH_ERROR: accelerator mode not declared by the profile: …` | 3 |
 
 **Exit 2 is unreachable, deliberately.** Every node has host health, so "not
 applicable" is never the right answer. A node whose counters cannot be read has
@@ -56,16 +57,50 @@ canonical name.
 | Runner key | Canonical | Window or lifetime | Source |
 |------------|-----------|--------------------|--------|
 | `xid_count` | `xidEvents` | window | kernel log |
-| `ecc_errors` | `eccErrors` | lifetime (aggregate, **uncorrected only**) | NVML |
-| `rows_remapped` | `remappedRows` | lifetime (correctable + uncorrectable) | NVML |
+| `ecc_errors` | `eccUncorrectedLifetime` | lifetime (aggregate, **uncorrected only**) | NVML |
+| `remapped_rows_failure` | `remappedRowsFailure` | current state (a remap that failed) | NVML |
+| `remapped_rows_pending` | `remappedRowsPending` | current state (a remap awaiting reset) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
 
-These are exactly the five counters the `host-health` kind is defined by, each
-gated at `Equal 0`, so the runner's exit code agrees with the profile it is
-written for.
+`ecc_errors` used to be published as `eccErrors`. That name now means only the
+soak family's per-window delta (corrected + uncorrected ECC errors during the
+load window), which a segmented soak sums, while this runner's figure is a
+lifetime total that must never be summed. A profile still gating host-health on
+`eccErrors` gets an authoring-time warning naming `eccUncorrectedLifetime`.
+
+Each is gated at `Equal 0`, so the runner's exit code agrees with the profile it
+is written for. The row remapper is gated on its two *actionable* states, a
+failed remap and a pending one, and not on the lifetime count: one correctable
+remap is the repair mechanism working, and gating on it failed a node forever
+under periodic re-verification. `rows_remapped` (`remappedRows`, correctable +
+uncorrectable, lifetime) is still reported as evidence, and a profile can bound
+it with a `LessThanOrEqual` threshold suited to its part model.
+
+AMD parts have no row remapper. The AMD path declares `rows_remapped`,
+`remapped_rows_pending` and `remapped_rows_failure` as `n/a`, so those gates are
+reported as not evaluated instead of failing every AMD node; the bad-page list
+is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
+`amdBadPagesFailed`.
+
+**Unjudged nodes.** If NVIDIA GPUs are present on the PCI bus
+(`nvidia_pci_gpus`) but NVML cannot read them, or the closing NVML sample fails
+after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
+not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
+is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
+accelerator.
 
 ### Gateable, not gated by the runner
+
+**Classified signatures.** `kernsig.go` holds a table of kernel-log signatures
+(pattern, class, severity, device). `xidFatalEvents` counts Xids whose code the
+vendor catalog classes as hardware damage (48, 64, 74, 79, 94, 95, 119, 120, 140)
+and `amdgpuFatalEvents` counts amdgpu ring timeouts, GPU resets, RAS poison
+consumption and uncorrectable errors, bad-page threshold, and SMU failures.
+`amdgpuFatalEvents` is gated; `xid_count` already gates every Xid.
+`xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
+address, `unattributed` when the line names none) are evidence labels. The amdgpu
+strings come from upstream kernel source, not captures from hardware.
 
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
 that report an **uncorrected or fatal** hardware event: a GHES record whose
@@ -92,6 +127,36 @@ prefix on every line of every record, corrected ones included (#538).
 `observationWindowS`, `elapsedS`, `nodeReady`, and the probe statuses
 `nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `pcieReplaySource`.
 
+### NIC and DPU health from the host
+
+All read with the standard library only; anything unreadable is omitted, never
+zeroed.
+
+- `nicRxErrors`, `nicTxErrors`, `nicRxCrcErrors`, `nicRxMissedErrors`: window
+  deltas of the kernel's generic netdev counters
+  (`/sys/class/net/<if>/statistics/`), so mlx5, ionic and any other driver.
+- `nicTempC`: hottest `temp*_input` under `/sys/class/net/<if>/device/hwmon/`;
+  absent when the driver or firmware registers no hwmon device. `nicDrivers` is
+  a label.
+- `devlinkReportersUnhealthy`, `devlinkHealthErrors` (window delta),
+  `devlinkHealthRecoveries`, `devlinkReporters`, `devlinkUnhealthyReporters`,
+  `devlinkStatus`: devlink health reporters over generic netlink
+  (`DEVLINK_CMD_HEALTH_REPORTER_GET` dump). `devlinkStatus` is `ok`,
+  `unsupported` (refused, no devlink, or another network namespace: use
+  `hostNetwork`) or `error`; when it is not `ok` the rest are omitted.
+- RDMA `hw_counters`: the mlx5 error counters confirmed in
+  `drivers/infiniband/hw/mlx5/counters.c` (`req_cqe_error`, `resp_cqe_error`,
+  the remote-access, invalid-request, length, retry-exceeded and
+  `implied_nak_seq_err` ones) are gateable `roce_*` deltas. Every OTHER file in
+  any `hw_counters` directory, including ionic's whose names the device
+  firmware supplies, is reported as the evidence label `rdmaHwCounters`
+  (`name=delta` for those that moved), never gated.
+
+Not here: firmware inventory (#834), FEC counters and module DOM (#833), PCIe
+link width and port speed (#826). BlueField Arm-side OS, firmware and health
+are out of scope: they are visible only from the DPU's own cores or through
+vendor tooling, not from a host-side runner.
+
 Evidence metrics are real measurements and are all thresholdable — a stricter
 profile can and probably should gate on some of them (see below). They are not
 gated *by the image* because where that line falls is policy, and policy belongs
@@ -107,7 +172,7 @@ is *omitted*, never reported as `0`. `pkg/verdict` fails a threshold whose metri
 is missing, so an omission fails closed. A fabricated zero would silently satisfy
 acceptance, which is the exact false-negative this project forbids. Concretely:
 
-- a GPU with ECC **disabled** reports `N/A`, so `eccErrors` is omitted and a
+- a GPU with ECC **disabled** reports `N/A`, so `eccUncorrectedLifetime` is omitted and a
   threshold on it fails — the part has not proven it is error-free, it has
   proven nothing;
 - a node-level total is only emitted if **every** GPU answered, because the GPU
@@ -129,7 +194,7 @@ Where the driver was *asked* and answered `N/A` **for the counter and for
 emits the reserved value `n/a` (`ecc_errors=n/a`, `rows_remapped=n/a`) instead of
 staying silent. This is NVIDIA GB10 / DGX Spark: its unified LPDDR5X has on-die
 ECC that NVML cannot see, so every ECC and row-remap field reads `[N/A]` on a
-perfectly healthy part, and a plain `eccErrors Equal 0` gate fails the whole
+perfectly healthy part, and a plain `eccUncorrectedLifetime Equal 0` gate fails the whole
 fleet.
 
 A threshold marked `applicability: RequiredIfMeasurable` is then reported as
@@ -146,7 +211,7 @@ rather than failed. Nothing else relaxes:
 - omission is still a failure under every applicability. Only an explicit `n/a`
   from the runner can relax anything.
 
-**2. Damage is lifetime, events are windowed.** `eccErrors` and `remappedRows`
+**2. Damage is lifetime, events are windowed.** `eccUncorrectedLifetime` and `remappedRows`
 are cumulative properties of the part: a node that took an uncorrected ECC error
 last week is not a node that passes acceptance today, so the lifetime figure is
 what gates. `xidEvents`, `pcieReplayErrors` and `nicLinkDownEvents` are events,
@@ -197,11 +262,15 @@ spec:
     # and says so, while still failing an ECC-capable GPU whose counters have
     # moved OR whose ECC has been switched off. Drop the applicability (it
     # defaults to Required) on a fleet where every part has real ECC.
-    - metric: eccErrors
+    - metric: eccUncorrectedLifetime
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: remappedRows
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
@@ -378,6 +447,52 @@ destroy the evidence and be reported as an infrastructure Error.
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |
 | `BURNIN_NVIDIA_SMI` | `nvidia-smi` | path to `nvidia-smi` |
+| `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes accepted — set by the operator from the profile's `spec.acceleratorModes`; see [Accelerator modes](#accelerator-modes) |
+
+## Accelerator modes
+
+MIG, vGPU, confidential computing (CC) and AMD compute/memory partitions change
+what every other runner measures without changing the hardware. This runner
+records the mode and **refuses to certify** a node in a mode the profile did not
+declare: the run becomes an `Error` (exit 3), never a pass and never a skip. A
+measured fault still wins — a node with an uncorrected ECC error is `Fail` in
+any mode.
+
+| Dimension | Runner key → canonical | Read from | Values | Accepted by default |
+|---|---|---|---|---|
+| `mig` | `mig_mode` → `migMode` | `nvidia-smi --query-gpu=mig.mode.current` | `enabled`, `disabled` (`unsupported` is judged as `disabled`) | `disabled` |
+| `cc` | `cc_mode` → `ccMode` | `nvidia-smi conf-compute -f` | `on`, `off`, `devtools` | `off` |
+| `virtualization` | `virtualization_mode` → `virtualizationMode` | `nvidia-smi --query-gpu=virtualization_mode` | `none`, `passthrough`, `vgpu`, `hostvgpu`, `hostvsga` | `none`, `passthrough` |
+| `computePartition` | `compute_partition` → `computePartition` | `/sys/class/drm/card*/device/current_compute_partition` | `spx`, `dpx`, `tpx`, `qpx`, `cpx` | `spx` |
+| `memoryPartition` | `memory_partition` → `memoryPartition` | `/sys/class/drm/card*/device/current_memory_partition` | `nps1`, `nps2`, `nps3`, `nps4`, `nps6`, `nps8` | `nps1` |
+
+A node whose devices disagree prints every value joined by `+`
+(`disabled+enabled`); every one of them must be declared. On a refusal `accelerator_modes_undeclared` (→
+`acceleratorModesUndeclared`) lists them as `dimension:value`.
+
+Declare a partitioned fleet in the **profile**. The operator renders the
+declaration into this variable for every host-health test, and it refuses
+the same nodes at start from their NodeFingerprint, before anything is
+cordoned:
+
+```yaml
+spec:
+  acceleratorModes:
+    mig: [enabled]
+    computePartition: [cpx, spx]
+```
+
+On bare metal, or when running the image by hand, set the variable directly.
+The syntax is `mig=enabled,computePartition=cpx|spx`. Each listed dimension
+**replaces** its default, `any` accepts every value, and a typo is an `Error`.
+A test that sets the variable in-cluster must say exactly what the profile
+says, or the plan is refused.
+
+A mode that could not be read (an older driver, a part with no partition files)
+is **omitted and refuses nothing** — absence is not a declaration either way.
+All five are labels registered as `Evidence`: gate on them through
+`BURNIN_ACCELERATOR_MODES`, not a threshold. Which kinds can measure in which
+mode is in [`docs/dev/accelerator-modes.md`](../../docs/dev/accelerator-modes.md).
 
 ## Example output
 
@@ -519,13 +634,11 @@ BURNIN_NVIDIA_SMI=/tmp/fake-nvidia-smi BURNIN_DURATION_SECONDS=1 /tmp/host-healt
 
 ## Publishing
 
-Not published yet, so there is no entry in `defaultRunnerImages`
-(`internal/controller/pods.go`) and `spec.runner.image` is required. Per the
-project's rules, an entry is added only once the image has been built, verified
-on real hardware, and published by the manual `publish-runner` workflow — a
-speculative entry would turn into an `ImagePullBackOff` reported per node as an
-infrastructure Error. Publishing also needs `host-health` added to the
-workflow's `runner` choice list.
+Published, with a `defaults` entry in `pkg/runnerimages/images.go`, so
+`spec.runner.image` is optional. Per the project's rules an entry is added only
+once the image has been built, verified on real hardware, and published by the
+manual `publish-runner` workflow — a speculative entry would turn into an
+`ImagePullBackOff` reported per node as an infrastructure Error.
 
 ## Licensing
 

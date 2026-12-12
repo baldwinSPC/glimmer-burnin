@@ -37,6 +37,8 @@ type groupFlags struct {
 	rank   int
 	nranks int
 	root   string
+	// collective names the collective; every rank of one is given the same value.
+	collective string
 	// rankSet records whether --rank was given at all, because rank 0 is a
 	// legal value and its zero value is indistinguishable from absence. Getting
 	// this wrong would make every machine that forgot the flag believe it was
@@ -77,8 +79,9 @@ func (f groupFlags) rendezvous(node string) (*localrun.Rendezvous, error) {
 		// The root's own address, which rank 0 does not need and every other
 		// rank does. Rank 0 is told its own name for the messages a runner
 		// prints, never for addressing.
-		RootHost: f.root,
-		RootNode: node,
+		RootHost:     f.root,
+		RootNode:     node,
+		CollectiveID: f.collective,
 	}, nil
 }
 

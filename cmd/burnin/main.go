@@ -44,13 +44,23 @@ USAGE
 
 COMMANDS
   plan       resolve a suite and print what would run
+  plan estimate  wall-clock, node-hours and energy for a profile
   run        execute a profile on this machine
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
+  library    build the per-model baseline library from sealed runs
+  outliers   judge each node against its peers of the same model
   baseline   promote replicate runs into a baseline
   compare    compare a run against a baseline, or two nodes
+  calibrate  replace a predicted profile's thresholds with measured ones
   verify     check that a sealed results directory is unchanged
+  attest     sign or verify results with an Ed25519 key (DSSE + in-toto)
   sanitize   write a copy of a result that can leave the site
+  integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic, Kubernetes or Metal3
+  gate       answer pass, fail or unknown for a hardware serial, from history
+  history    keep envelopes in a local store; trends and a fleet dashboard
+  rma        bundle the evidence for a failing node into a sealed archive
+  release    return a node a failed run held out of service
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -67,6 +77,10 @@ func main() {
 	case "run":
 		err = runRun(os.Args[2:])
 	case "plan":
+		if len(os.Args) > 2 && os.Args[2] == "estimate" {
+			err = runEstimate(os.Args[3:], os.Stdout)
+			break
+		}
 		// A dry run under its own name, because "show me what this would do" is
 		// a question people ask before they trust a tool with their hardware.
 		err = runRun(append([]string{"--dry-run"}, os.Args[2:]...))
@@ -74,14 +88,32 @@ func main() {
 		err = runMerge(os.Args[2:])
 	case "report":
 		err = runReport(os.Args[2:])
+	case "library":
+		err = runLibrary(os.Args[2:])
+	case "outliers":
+		err = runOutliers(os.Args[2:])
 	case "baseline":
 		err = runBaseline(os.Args[2:])
 	case "compare":
 		err = runCompare(os.Args[2:])
+	case "calibrate":
+		err = runCalibrate(os.Args[2:])
 	case "verify":
 		err = runVerify(os.Args[2:])
+	case "attest":
+		err = runAttest(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
+	case "integrate":
+		err = runIntegrate(os.Args[2:])
+	case "gate":
+		err = runGate(os.Args[2:])
+	case "history":
+		err = runHistory(os.Args[2:])
+	case "rma":
+		err = runRMA(os.Args[2:])
+	case "release":
+		err = runRelease(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

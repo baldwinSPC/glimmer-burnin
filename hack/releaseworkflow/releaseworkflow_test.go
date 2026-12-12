@@ -182,7 +182,7 @@ func TestSyftDownloadIsChecksumVerified(t *testing.T) {
 
 var publishWorkflows = []string{"publish-operator.yml", "publish-runner.yml", "publish-chart.yml", "release-cli.yml", "release.yml"}
 
-// calledPermissions is what a job that calls a publish workflow must grant: the
+// publishPerms is what a job that calls a publish workflow must grant: the
 // union of the scopes that workflow's own jobs hold, since a caller that grants
 // less does not start and a caller that grants more hands a called job nothing
 // extra but misstates what the stage can do.
@@ -216,18 +216,14 @@ var wantPermissions = map[string]map[string]map[string]string{
 		"release": {"contents": "write", "id-token": "write", "attestations": "write"},
 	},
 	// release.yml's own jobs. The calling jobs hold what the called workflow's
-	// jobs hold (TestReleaseCallersGrantExactlyWhatTheCalleesHold); the only
-	// job that writes is pins-pr, and it runs no code from the tag.
+	// jobs hold (TestReleaseCallersGrantExactlyWhatTheCalleesHold); release.yml's
+	// own steps hold no write scope and no OIDC token at all.
 	"release.yml": {
-		"guard":        {},
-		"plan":         {"contents": "read"},
-		"notes":        {"contents": "read"},
-		"operator":     publishPerms,
-		"runners":      publishPerms,
-		"chart":        publishPerms,
-		"cli":          {"contents": "write", "id-token": "write", "attestations": "write"},
-		"pins-prepare": {"contents": "read"},
-		"pins-pr":      {"contents": "write", "pull-requests": "write"},
+		"guard":    {},
+		"notes":    {"contents": "read"},
+		"operator": publishPerms,
+		"chart":    publishPerms,
+		"cli":      {"contents": "write", "id-token": "write", "attestations": "write"},
 	},
 }
 
@@ -760,7 +756,6 @@ func TestReleaseCallsTheExistingPublishWorkflowsAndTheyStayDispatchable(t *testi
 	w := loadFile(t, "release.yml")
 	want := map[string]string{
 		"operator": "publish-operator.yml",
-		"runners":  "publish-runner.yml",
 		"chart":    "publish-chart.yml",
 		"cli":      "release-cli.yml",
 	}
@@ -781,8 +776,72 @@ func TestReleaseCallsTheExistingPublishWorkflowsAndTheyStayDispatchable(t *testi
 		}
 	}
 	for name, j := range w.Jobs {
-		if j.Uses != "" && !strings.HasPrefix(j.Uses, "./.github/workflows/") {
-			t.Errorf("release.yml job %q calls %q; only this repository's workflows at this commit may be called", name, j.Uses)
+		if j.Uses == "" {
+			continue
+		}
+		if _, ok := want[name]; !ok || !strings.HasPrefix(j.Uses, "./.github/workflows/") {
+			t.Errorf("release.yml job %q calls %q; only the operator, chart and CLI workflows of this repository at this commit may be called", name, j.Uses)
+		}
+	}
+}
+
+// A release tag publishes the operator release only. Runner images are executed
+// by a node's readiness gate and are published by a deliberate, manual dispatch
+// of publish-runner.yml after the kernel was verified on hardware, never as a
+// side effect of a tag. release.yml must neither call publish-runner.yml nor
+// dispatch it (or any workflow), and must hold no scope that could.
+func TestReleaseNeverCallsOrDispatchesTheRunnerPublish(t *testing.T) {
+	w := loadFile(t, "release.yml")
+	dispatch := regexp.MustCompile(`(?i)publish-runner|gh\s+workflow\s+run|gh\s+api\b.*dispatch|/dispatches|createWorkflowDispatch|repository_dispatch|workflow_dispatch`)
+	for name, j := range w.Jobs {
+		if strings.Contains(j.Uses, "publish-runner") {
+			t.Errorf("release.yml job %q calls %q; a tag must never publish a runner image", name, j.Uses)
+		}
+		for k := range j.Permissions {
+			if k == "actions" && j.Permissions[k] == "write" {
+				t.Errorf("release.yml job %q holds actions: write, which can dispatch publish-runner.yml", name)
+			}
+		}
+		for _, v := range j.With {
+			if s, ok := v.(string); ok && strings.Contains(s, "runner") {
+				t.Errorf("release.yml job %q passes %q to a called workflow; no stage takes a runner", name, s)
+			}
+		}
+		for _, s := range j.Steps {
+			if dispatch.MatchString(s.Run) {
+				t.Errorf("release.yml job %q step %q dispatches a workflow: %q", name, s.Name, s.Run)
+			}
+			if s.Uses != "" && !strings.HasPrefix(s.Uses, "actions/") {
+				t.Errorf("release.yml job %q step uses %q; only actions/* steps are expected here, and a third-party action could dispatch a workflow", name, s.Uses)
+			}
+		}
+	}
+	for k, v := range w.Permissions {
+		if v != "read" {
+			t.Errorf("release.yml workflow-level permission %s: %s; only read is allowed", k, v)
+		}
+	}
+	// The YAML above is the structure; this is the raw file, so a trigger,
+	// secrets: inherit, or a job added under a key the struct does not decode
+	// cannot hide a call.
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(data), "\n") {
+		code := line
+		if c := strings.Index(code, "#"); c >= 0 {
+			code = code[:c]
+		}
+		if strings.Contains(code, "publish-runner") || strings.Contains(code, "secrets: inherit") {
+			t.Errorf("release.yml:%d: %q", i+1, strings.TrimSpace(line))
+		}
+	}
+	// publish-runner.yml keeps no path a caller could take: it is dispatched by
+	// hand and nothing else.
+	for trig := range triggers(t, "publish-runner.yml") {
+		if trig != "workflow_dispatch" {
+			t.Errorf("publish-runner.yml triggers on %q; runner images are published by manual dispatch only", trig)
 		}
 	}
 }
@@ -809,11 +868,18 @@ func TestReleasePassesExactlyTheInputsTheCalleesAccept(t *testing.T) {
 }
 
 // A calling job's permissions are exactly the union of the scopes the called
-// workflow's jobs hold.
+// workflow's jobs hold: a caller that grants less does not start, and one that
+// grants more misstates what the stage can do. A job that runs its own steps
+// holds no write scope and no OIDC token.
 func TestReleaseCallersGrantExactlyWhatTheCalleesHold(t *testing.T) {
 	rank := map[string]int{"read": 1, "write": 2}
 	for name, j := range loadFile(t, "release.yml").Jobs {
 		if j.Uses == "" {
+			for k, v := range j.Permissions {
+				if v != "read" {
+					t.Errorf("release.yml job %q runs its own steps with %s: %s; only called workflows may write or mint tokens", name, k, v)
+				}
+			}
 			continue
 		}
 		union := map[string]string{}
@@ -833,14 +899,10 @@ func TestReleaseCallersGrantExactlyWhatTheCalleesHold(t *testing.T) {
 func TestReleaseRunsTheStagesInOrder(t *testing.T) {
 	w := loadFile(t, "release.yml")
 	edges := map[string][]string{
-		"plan":         {"guard"},
-		"notes":        {"guard"},
-		"operator":     {"plan", "notes"},
-		"runners":      {"operator", "plan"},
-		"chart":        {"operator", "runners"},
-		"cli":          {"chart", "notes"},
-		"pins-prepare": {"runners", "cli"},
-		"pins-pr":      {"pins-prepare"},
+		"notes":    {"guard"},
+		"operator": {"guard", "notes"},
+		"chart":    {"operator"},
+		"cli":      {"chart", "notes"},
 	}
 	for name, deps := range edges {
 		got := map[string]bool{}
@@ -853,61 +915,20 @@ func TestReleaseRunsTheStagesInOrder(t *testing.T) {
 			}
 		}
 	}
-	// Nothing is published before the changelog section and the plan exist.
-	for _, n := range []string{"notes", "plan"} {
-		found := false
-		for _, d := range needs(w.Jobs["operator"]) {
-			found = found || d == n
-		}
-		if !found {
-			t.Errorf("operator can start before %q has succeeded", n)
+	// A later stage must not run after an earlier one failed or was skipped.
+	for name, j := range w.Jobs {
+		if strings.Contains(j.If, "always()") || strings.Contains(j.If, "failure()") || strings.Contains(j.If, "cancelled()") {
+			t.Errorf("release.yml job %q condition %q can run after a failed stage", name, j.If)
 		}
 	}
 }
 
-// The chart stage runs after a skipped runner stage (nothing changed), and only
-// then or after a successful one. A failed or cancelled runner stage must stop it.
-func TestChartRunsAfterRunnersOnlyWhenTheyDidNotFail(t *testing.T) {
-	c := loadFile(t, "release.yml").Jobs["chart"].If
-	for _, frag := range []string{"!cancelled()", "needs.operator.result == 'success'", "needs.runners.result == 'success'", "needs.runners.result == 'skipped'"} {
-		if !strings.Contains(c, frag) {
-			t.Errorf("chart condition %q is missing %q", c, frag)
-		}
-	}
-	if strings.Contains(c, "always()") || strings.Contains(c, "failure()") {
-		t.Errorf("chart condition %q would run after a failure", c)
-	}
-}
-
-// Only the runners the plan found changed are published, one call each.
-func TestOnlyChangedRunnersArePublished(t *testing.T) {
-	w := loadFile(t, "release.yml")
-	r := w.Jobs["runners"]
-	if !strings.Contains(r.If, "needs.plan.outputs.has_runners == 'true'") {
-		t.Errorf("runners condition %q does not depend on the plan", r.If)
-	}
-	if got := r.With["runner"]; got != "${{ matrix.runner }}" {
-		t.Errorf("runners passes runner = %v, want the matrix value", got)
-	}
-	found := false
-	for _, s := range w.Jobs["plan"].Steps {
-		if strings.Contains(s.Run, "go run ./hack/checkpins -list") {
-			found = true
-			if !strings.Contains(s.Run, "set -euo pipefail") {
-				t.Error("the plan step does not fail on a checkpins error, so an unreadable pin would read as no change")
-			}
-		}
-	}
-	if !found {
-		t.Error("the plan job does not ask hack/checkpins which runners changed")
-	}
-}
-
-// The stale-pin affirmation is derived from the plan, never a literal true.
-func TestStalePinsAreAcknowledgedOnlyForRunnersThePlanRepublishes(t *testing.T) {
-	got := loadFile(t, "release.yml").Jobs["operator"].With["acknowledge_stale_pins"]
-	if got != "${{ needs.plan.outputs.has_runners == 'true' }}" {
-		t.Errorf("acknowledge_stale_pins = %v; it must be true only when the plan republishes runners", got)
+// Stale runner pins are never affirmed by a tag: nobody is there to read the
+// list, and the runner images that would resolve it are published by hand.
+func TestReleaseNeverAcknowledgesStalePins(t *testing.T) {
+	got, ok := loadFile(t, "release.yml").Jobs["operator"].With["acknowledge_stale_pins"]
+	if ok && got != false {
+		t.Errorf("acknowledge_stale_pins = %v; a tag run must leave the operator's stale-pin gate strict", got)
 	}
 }
 
@@ -932,53 +953,17 @@ func TestReleaseNotesComeFromTheChangelogBeforeAnythingIsPublished(t *testing.T)
 	}
 }
 
-// release.yml never pushes to main. Its one write is a new branch from a job
-// that executes nothing out of the tagged commit.
-func TestReleaseNeverPushesToMainAndTheWritingJobRunsNoRepoCode(t *testing.T) {
-	w := loadFile(t, "release.yml")
-	for name, j := range w.Jobs {
+// release.yml writes nothing of its own: no push, no pull request, no merge.
+// Every write it causes is a called publish workflow's, behind that workflow's
+// guard and environment.
+func TestReleaseWritesNothingOfItsOwn(t *testing.T) {
+	for name, j := range loadFile(t, "release.yml").Jobs {
 		for _, s := range j.Steps {
-			for _, line := range strings.Split(s.Run, "\n") {
-				l := strings.TrimSpace(line)
-				if strings.Contains(l, "git push") {
-					if name != "pins-pr" || !strings.Contains(l, `"HEAD:refs/heads/${branch}"`) {
-						t.Errorf("job %q: %q is not the one allowed push (a new branch, spelled out)", name, l)
-					}
-					if strings.Contains(l, "--force") || strings.Contains(l, " -f ") || strings.Contains(l, "main") {
-						t.Errorf("job %q: %q forces or names main", name, l)
-					}
-				}
-				if strings.Contains(l, "gh pr merge") || strings.Contains(l, "--auto") {
-					t.Errorf("job %q merges a pull request: %q", name, l)
+			for _, frag := range []string{"git push", "gh pr ", "gh release", "gh api"} {
+				if strings.Contains(s.Run, frag) {
+					t.Errorf("release.yml job %q step %q runs %q", name, s.Name, frag)
 				}
 			}
 		}
-	}
-	for name, j := range w.Jobs {
-		if j.Permissions["contents"] != "write" || j.Uses != "" {
-			continue
-		}
-		if name != "pins-pr" {
-			t.Errorf("job %q holds contents: write; only pins-pr may", name)
-		}
-		for _, s := range j.Steps {
-			if strings.HasPrefix(s.Uses, "actions/setup-go@") || regexp.MustCompile(`(?m)^\s*(go (run|test|build)|make)\b`).MatchString(s.Run) {
-				t.Errorf("job %q holds a write token and runs code from the tagged commit: %q", name, s.Run+s.Uses)
-			}
-		}
-	}
-	// The pin pull request is the bump of pkg/runnerimages and nothing else, and
-	// it is verified before anything is proposed.
-	prep := ""
-	for _, s := range w.Jobs["pins-prepare"].Steps {
-		prep += s.Run
-	}
-	for _, frag := range []string{"./hack/bumppins", "./hack/checkpins", "pkg/runnerimages/images.go"} {
-		if !strings.Contains(prep, frag) {
-			t.Errorf("pins-prepare does not run %q", frag)
-		}
-	}
-	if strings.Index(prep, "./hack/checkpins") < strings.Index(prep, "./hack/bumppins") {
-		t.Error("pins are verified before they are bumped")
 	}
 }

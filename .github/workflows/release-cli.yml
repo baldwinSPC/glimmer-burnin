@@ -9,9 +9,10 @@ name: release-cli
 # is the right trigger — nothing degrades a fleet because a tag was cut.
 #
 # A tag push no longer starts this directly: release.yml owns the tag trigger and
-# calls this workflow last, after the operator image, runner images and chart
-# are published, so a CLI release can no longer exist for a tag whose images do
-# not. Manual dispatch is unchanged (dry run by default).
+# calls this workflow last, after the operator image and chart are published, so
+# a CLI release can no longer exist for a tag whose operator image does not.
+# Runner images are never published by a tag. Manual dispatch is unchanged (dry
+# run by default).
 on:
   workflow_call:
     inputs:

@@ -19,10 +19,10 @@ The publish workflows refuse to run from any ref except `main` and release tags
 identity below says so: it is pinned to the workflow file **and** to those two
 refs.
 
-A release tag publishes these images through `release.yml`, which calls the
-publish workflows. The certificate identity is the called workflow's file at the
-tag, so the same expressions verify an image whether it was dispatched by hand
-or published by a release.
+A release tag publishes the operator image through `release.yml`, which calls
+`publish-operator.yml`. The certificate identity is the called workflow's file
+at the tag, so the same expressions verify an image whether it was dispatched by
+hand or published by a release. Runner images are only ever dispatched by hand.
 
 ```sh
 cosign verify \

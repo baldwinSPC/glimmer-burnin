@@ -38,11 +38,9 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
@@ -102,27 +100,8 @@ func sourceMovedSince(rev, dir string) (bool, error) {
 	return false, fmt.Errorf("git diff %s..HEAD -- %s: %w", rev, dir, err)
 }
 
-// staleList is what `-list` prints: the stale kinds' names, sorted, one per
-// line, and nothing else, so a workflow can read them without parsing prose.
-func staleList(kinds []string) string {
-	sorted := append([]string(nil), kinds...)
-	sort.Strings(sorted)
-	var b strings.Builder
-	for _, k := range sorted {
-		b.WriteString(k + "\n")
-	}
-	return b.String()
-}
-
 func main() {
-	list := flag.Bool("list", false,
-		"print only the names of kinds whose pin is stale, one per line, and exit 0 when that is the only finding. "+
-			"Used by release.yml to decide which runner images to republish. A pin that could not be checked "+
-			"is still a failure: an unresolvable pin is not a clean one, so it must not read as 'nothing changed'")
-	flag.Parse()
-
 	var stale []string
-	var staleKinds []string
 	var problems []string
 
 	for kind, ref := range runnerimages.All() {
@@ -156,26 +135,10 @@ func main() {
 			continue
 		}
 		if moved {
-			staleKinds = append(staleKinds, string(kind))
 			stale = append(stale, fmt.Sprintf(
 				"%s: pinned %s was built from %s, but %s has changed since — republish before trusting this pin",
 				kind, ref, rev[:12], dir))
 		}
-	}
-
-	if *list {
-		// Findings go to stderr so stdout is exactly the list.
-		for _, p := range problems {
-			fmt.Fprintln(os.Stderr, "unchecked: "+p)
-		}
-		for _, st := range stale {
-			fmt.Fprintln(os.Stderr, "stale: "+st)
-		}
-		if len(problems) > 0 {
-			os.Exit(1)
-		}
-		fmt.Print(staleList(staleKinds))
-		return
 	}
 
 	if len(problems) > 0 {

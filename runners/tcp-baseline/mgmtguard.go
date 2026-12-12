@@ -276,12 +276,15 @@ func defaultRouteIface(procNetRoute string) string {
 // the routing table, not a probe of the peer. That matters: the peer may not be
 // up yet, and a guard that needed it to be would refuse to protect the cluster
 // exactly when the run is starting.
-func ifaceForAddr(peer string, ifaces []hostIface) (string, string) {
-	conn, err := net.Dial("udp", net.JoinHostPort(peer, "9"))
+//
+// The peer must be on the scheduled-peer allowlist; anything else is refused
+// before the socket is opened.
+func ifaceForAddr(peers *peerAllowlist, peer string, ifaces []hostIface) (string, string) {
+	conn, err := peers.dial("udp", peer, 9, 0)
 	if err != nil {
 		return "", fmt.Sprintf("could not resolve or route to %q: %v", peer, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	local, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok || local.IP == nil {

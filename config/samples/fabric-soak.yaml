@@ -68,6 +68,16 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
+    # The same counters at the server end, the receiving side of the data
+    # direction, sent to the client after its last window.
+    - metric: serverLinkErrorEvents
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # minBandwidthGbps is the worst window over every rail and both
+    # directions; railBandwidthSpreadPct, if gated, is n/a on a one-rail node
+    # and needs RequiredIfMeasurable.
+    #
     # NO bandwidth floor yet. This fleet's fabric sustains ~99.6 Gb/s against
     # optics labelled 200; a threshold from the label fails every healthy node.
     # Soak thresholdless, read minBandwidthGbps off the fleet, then gate.

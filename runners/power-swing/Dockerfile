@@ -17,7 +17,8 @@
 # contains our Apache-2.0 binary on a distroless base and NO NVIDIA-licensed
 # redistributable libraries. libcuda.so.1 is injected at runtime from the host
 # driver by the NVIDIA Container Toolkit, so it is never baked in.
-#   - our source        Apache-2.0   (power_swing.cu, soak_core.cuh, nvml_dynamic.h)
+#   - our source        Apache-2.0   (power_swing.cu, soak_core.cuh, nvml_dynamic.h,
+#                                     pulse_train.cuh, pulse_core.h, rack_barrier.h)
 #   - third-party       none. The load is the same hand-written FP32 SGEMM
 #                       thermal-soak and gpu-burn use, so there is no NVIDIA
 #                       toolkit library to ship and no site mount to arrange.
@@ -28,7 +29,7 @@
 # the assertion below. The driver's own libnvidia-ml.so.1 is mounted into the
 # container by the toolkit when NVIDIA_DRIVER_CAPABILITIES includes "utility".
 
-ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04
+ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04@sha256:7d2f6a8c2071d911524f95061a0db363e24d27aa51ec831fcccf9e76eb72bc92
 FROM ${CUDA_IMAGE} AS build
 
 # Arch policy — identical reasoning to thermal-soak's own comment (this kind's
@@ -55,12 +56,23 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=sm_121 \
 -gencode arch=compute_121,code=compute_121"
 
+# Pulse mode (BURNIN_POWER_SWING_MODE=pulse): its CUDA/NVML half and the
+# CUDA-free halves runners/cxxtests_test.go unit-tests (the grid, and the
+# Group-scope start barrier). All Apache-2.0, ours.
+COPY pulse_train.cuh /src/pulse_train.cuh
+COPY pulse_core.h /src/pulse_core.h
+COPY rack_barrier.h /src/rack_barrier.h
 COPY power_swing.cu /src/power_swing.cu
+COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
+COPY device_handles.h /src/device_handles.h
+COPY vram_budget.h /src/vram_budget.h
 COPY soak_series.h /src/soak_series.h
-COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
+COPY load_ramp.h /src/load_ramp.h
+COPY sync_schedule.h /src/sync_schedule.h
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change. -static-libstdc++/-static-libgcc are host-compiler
@@ -83,7 +95,7 @@ RUN ldd /out/power_swing | tee /out/ldd.txt \
 # cc-debian13 carries a glibc at least as new as the ubuntu24.04 build stage.
 # An older base (cc-debian12, glibc 2.36) fails at runtime with GLIBC_2.38 errors.
 # A scratch/musl base will not work: the binary dlopen()s the driver and needs glibc.
-FROM gcr.io/distroless/cc-debian13
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 # The NVIDIA-provided CUDA images set these; leaving that base means we must set
 # them ourselves. "compute" is what mounts libcuda.so.1 so the binary can see the
