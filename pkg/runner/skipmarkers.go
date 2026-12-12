@@ -35,6 +35,8 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindDCGMDiag:         {"DCGM_DIAG_SKIP"},
 	contract.KindXPUDiag:          {},
 	contract.KindRVSDiag:          {}, // no skip marker: rvs-diag fails closed
+	contract.KindRedfishOOB:       {}, // no skip: a configured BMC answers or the run errors
+	contract.KindNodeCycle:        {}, // no skip: a refusal is always exit 3
 	contract.KindThermalSoak:      {"THERMAL_SOAK_SKIP"},
 	contract.KindNCCL:             {"NCCL_SKIP", "NCCL_PAIR_SKIP"},
 	contract.KindIBWriteBW:        {"IB_WRITE_BW_SKIP"},

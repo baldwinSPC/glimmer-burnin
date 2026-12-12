@@ -31,6 +31,27 @@
 #include <cstdlib>
 #include <vector>
 
+#include "device_handles.h"
+
+// The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
+// this is device code and the first build is the runner-image build in CI.
+struct CudaApi {
+  using Error = cudaError_t;
+  using Stream = cudaStream_t;
+  using Event = cudaEvent_t;
+  static constexpr Error kSuccess = cudaSuccess;
+  static Error allocate(void **p, size_t n) { return cudaMalloc(p, n); }
+  static Error allocateManaged(void **p, size_t n) { return cudaMallocManaged(p, n); }
+  static Error release(void *p) { return cudaFree(p); }
+  static Error streamCreate(Stream *s) { return cudaStreamCreate(s); }
+  static Error streamDestroy(Stream s) { return cudaStreamDestroy(s); }
+  static Error eventCreate(Event *e) { return cudaEventCreate(e); }
+  static Error eventDestroy(Event e) { return cudaEventDestroy(e); }
+};
+template <class T> using DeviceBuffer = burnin::handles::Buffer<CudaApi, T>;
+using DeviceStream = burnin::handles::Stream<CudaApi>;
+using DeviceEvent = burnin::handles::Event<CudaApi>;
+
 __global__ void initKernel(float *x, float *y, float *z, size_t n) {
   for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {
     x[i] = 1.0f;
@@ -84,19 +105,23 @@ int main(int argc, char **argv) {
       return 3;
     }
 
-    float *x = nullptr, *y = nullptr, *z = nullptr;
-    if ((e = cudaMallocManaged(&x, n * sizeof(float))) != cudaSuccess) return fail3("cudaMallocManaged", e);
-    if ((e = cudaMallocManaged(&y, n * sizeof(float))) != cudaSuccess) return fail3("cudaMallocManaged", e);
-    if ((e = cudaMallocManaged(&z, n * sizeof(float))) != cudaSuccess) return fail3("cudaMallocManaged", e);
+    // Owned by the handles, so the early returns below free them; x/y/z stay
+    // as the raw views the kernels and the host check already use.
+    DeviceBuffer<float> xOwner, yOwner, zOwner;
+    if ((e = xOwner.allocManaged(n)) != cudaSuccess) return fail3("cudaMallocManaged", e);
+    if ((e = yOwner.allocManaged(n)) != cudaSuccess) return fail3("cudaMallocManaged", e);
+    if ((e = zOwner.allocManaged(n)) != cudaSuccess) return fail3("cudaMallocManaged", e);
+    float *x = xOwner.get(), *y = yOwner.get(), *z = zOwner.get();
 
     const int threads = 256, blocks = 1024;
     initKernel<<<blocks, threads>>>(x, y, z, n);
     triadKernel<<<blocks, threads>>>(y, x, z, 3.0f, n);  // warm-up
     if ((e = cudaDeviceSynchronize()) != cudaSuccess) return fail3("warm-up", e);
 
-    cudaEvent_t a, b;
-    cudaEventCreate(&a);
-    cudaEventCreate(&b);
+    DeviceEvent aOwner, bOwner;
+    aOwner.create();
+    bOwner.create();
+    const cudaEvent_t a = aOwner.get(), b = bOwner.get();
     std::vector<double> gbs;
     for (int i = 0; i < iters; ++i) {
       cudaEventRecord(a);
@@ -107,8 +132,8 @@ int main(int argc, char **argv) {
       cudaEventElapsedTime(&ms, a, b);
       if (ms > 0) gbs.push_back(3.0 * n * sizeof(float) / 1e9 / (ms / 1000.0));
     }
-    cudaEventDestroy(a);
-    cudaEventDestroy(b);
+    aOwner.reset();
+    bOwner.reset();
 
     // 3·1 + 2 = 5 exactly in float. Checked on the host at evenly spaced
     // points plus both ends: a wrong value is corruption, not noise.
@@ -123,9 +148,9 @@ int main(int argc, char **argv) {
       std::printf("managed_triad_miscompare=%d\n", dev);
       return 1;
     }
-    cudaFree(x);
-    cudaFree(y);
-    cudaFree(z);
+    xOwner.reset();
+    yOwner.reset();
+    zOwner.reset();
 
     if (gbs.empty()) {
       std::printf("managed_triad_error=no timed iteration on device %d\n", dev);

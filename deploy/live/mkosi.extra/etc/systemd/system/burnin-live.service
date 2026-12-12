@@ -1,0 +1,24 @@
+[Unit]
+Description=Pre-OS burn-in: fetch a pinned suite, run it, deliver sealed results
+Documentation=https://github.com/baldwinSPC/glimmer-burnin/blob/main/docs/preos-live-image.md
+After=network-online.target systemd-resolved.service
+Wants=network-online.target
+# The suite is named on the kernel command line; without one there is nothing
+# to run and the machine just stays up.
+ConditionKernelCommandLine=burnin.suite_url
+
+[Service]
+Type=oneshot
+# Shown on the console so the person at the machine sees progress and verdict.
+StandardOutput=journal+console
+StandardError=journal+console
+RuntimeDirectory=burnin
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/libexec/burnin-live
+TimeoutStartSec=infinity
+# Burn-in exit codes are verdicts, handled by the script; the unit itself fails
+# only when the script could not do its job.
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

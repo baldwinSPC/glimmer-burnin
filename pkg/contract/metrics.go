@@ -93,6 +93,10 @@ const (
 	// as roughly 4000 here, not 3726. It cannot be confused with GBs under the
 	// suffix rule below, because GBs is checked first.
 	UnitGigabytes Unit = "GB"
+	// UnitLitersPerMinute is a coolant flow, as Redfish's CoolantConnector
+	// FlowLitersPerMinute reports it (#680). Without it a flow floor would be
+	// registered as a dimensionless counter.
+	UnitLitersPerMinute Unit = "Lpm"
 
 	// UnitNone marks a dimensionless counter. It has no suffix by rule 2.
 	UnitNone Unit = ""
@@ -110,6 +114,7 @@ var UnitSuffixes = []Unit{
 	UnitTeraflops,
 	UnitGigaflops,
 	UnitMegahertz,
+	UnitLitersPerMinute,
 	UnitMicroseconds,
 	UnitMilliseconds,
 	UnitPercent,
@@ -201,7 +206,7 @@ const (
 // all — the operator refuses it at plan time — and Last only ever decides what
 // such a name looks like as evidence.
 func AggregationFor(name string) Aggregation {
-	if m, ok := registry[name]; ok {
+	if m, ok := lookup(name); ok {
 		return m.Aggregation
 	}
 	return AggLast
@@ -297,7 +302,7 @@ const (
 // how a group-wide claim comes to rest on one member, which is the whole of
 // #121.
 func CombinationFor(name string) Combination {
-	if m, ok := registry[name]; ok {
+	if m, ok := lookup(name); ok {
 		return m.Combination
 	}
 	return CombineUnclassified
@@ -413,10 +418,59 @@ var registry = map[string]Metric{
 	},
 	"minBandwidthGbps": {
 		Name: "minBandwidthGbps", Unit: UnitGigabitsPerSecond,
-		Description:  "the WORST window of a fabric soak. The figure a link is accepted on: a soak that averaged fine and spent ninety seconds at a third of line rate has found a marginal optic, and the mean hides it completely",
+		Description:  "the WORST window of a fabric soak, over every ACTIVE rail and both directions the soak rotates through. The figure a link is accepted on: a soak that averaged fine and spent ninety seconds at a third of line rate has found a marginal optic, and the mean hides it completely",
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// #726: fabric-soak rotates its windows across every rail pair and both
+	// directions, and minBandwidthGbps is the floor over all of them. These say
+	// where that floor was.
+	"forwardMinBandwidthGbps": {
+		Name: "forwardMinBandwidthGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "the worst fabric-soak window in the forward direction (the client node writing to the server node), over every rail. Omitted when no forward window completed",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"reverseMinBandwidthGbps": {
+		Name: "reverseMinBandwidthGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "the worst fabric-soak window in the reverse direction (the server node writing to the client node), over every rail. A transmit side failing warm shows here and not in the forward figure. Omitted when no reverse window completed",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"directionImbalancePct": {
+		Name: "directionImbalancePct", Unit: UnitPercent,
+		Description:  "how far apart the two directions' worst fabric-soak windows are: (better − worse) / better × 100 of forwardMinBandwidthGbps and reverseMinBandwidthGbps. A ceiling. Omitted when either direction completed no window",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"railBandwidthSpreadPct": {
+		Name: "railBandwidthSpreadPct", Unit: UnitPercent,
+		Description:       "spread of the per-rail worst fabric-soak window across the node's rail pairs: (best − worst) / best × 100. One rail on a narrow or marginal link reads high here while the others pass. n/a on a node with one rail, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"railMinBandwidths": {
+		Name: "railMinBandwidths", Unit: UnitNone,
+		Description:  "a LABEL: each rail's worst fabric-soak window as comma-separated <device>/<port>=<Gb/s>, keyed by the client node's rail. Evidence for which rail set minBandwidthGbps; gate on minBandwidthGbps or railBandwidthSpreadPct instead",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"worstRail": {
+		Name: "worstRail", Unit: UnitNone,
+		Description:  "a LABEL: the rail pair, client<->server as <device>/<port>, whose worst window was the lowest of the fabric soak. Names the last segment's worst rail; not a quantity",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"railsSoaked": {
+		Name: "railsSoaked", Unit: UnitNone,
+		Description:  "how many rail pairs the fabric soak rotated its windows across, each in both directions. Context for minBandwidthGbps: one rail soaked on a node with eight is a different claim from eight",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"meanBandwidthGbps": {
 		Name: "meanBandwidthGbps", Unit: UnitGigabitsPerSecond,
@@ -440,6 +494,49 @@ var registry = map[string]Metric{
 		Name: "peakBandwidthGbps", Unit: UnitGigabitsPerSecond,
 		Description:  "best single-iteration RDMA write throughput on a link; the average (bandwidthGbps) is the figure a link is accepted on, since one good iteration does not survive a marginal cable",
 		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The shape of a message-size sweep, summarised. The per-size points are
+	// the bounded families in sweep.go; these two say where the curve flattens
+	// and what it flattens at. Emitted only when a sweep has at least three
+	// sizes — with fewer there is no curve to find a knee on, and the runner
+	// omits them rather than report a knee that is just the smallest size.
+	"bandwidthPlateauGbps": {
+		Name: "bandwidthPlateauGbps", Unit: UnitGigabitsPerSecond,
+		Description: "the flat top of an ib-write-bw message-size sweep: the mean RDMA write bandwidth of every " +
+			"swept size within 10% of the sweep's best. Steadier than the single best point, which one lucky " +
+			"size can set; emitted only for a sweep of three or more sizes",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"bandwidthKneeBytes": {
+		Name: "bandwidthKneeBytes", Unit: UnitNone,
+		Description: "the knee of an ib-write-bw message-size sweep: the SMALLEST swept size whose bandwidth " +
+			"reached half of bandwidthPlateauGbps (the half-performance message length). A link whose small " +
+			"messages degrade moves its knee to larger sizes while its plateau, and bandwidthGbps, stay " +
+			"healthy — the shape a single-size gate cannot see. Quantised to the sizes swept; gate it " +
+			"LessThanOrEqual. Emitted only for a sweep of three or more sizes",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"busBandwidthPlateauGBs": {
+		Name: "busBandwidthPlateauGBs", Unit: UnitGigabytesPerSecond,
+		Description: "the flat top of an nccl message-size sweep: the mean bus bandwidth of every swept size " +
+			"within 10% of the sweep's best (busBandwidthGBs). Emitted only for a sweep of three or more sizes",
+		Aggregation:  AggMin,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"busBandwidthKneeBytes": {
+		Name: "busBandwidthKneeBytes", Unit: UnitNone,
+		Description: "the knee of an nccl message-size sweep: the SMALLEST swept size whose bus bandwidth reached " +
+			"half of busBandwidthPlateauGBs. Moves right when small-message collectives degrade while the " +
+			"peak stays healthy. Quantised to the sizes swept; gate it LessThanOrEqual. Emitted only for a " +
+			"sweep of three or more sizes",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"busBandwidthGBs": {
@@ -1344,10 +1441,29 @@ var registry = map[string]Metric{
 	},
 	"tcpRetransmits": {
 		Name: "tcpRetransmits", Unit: UnitNone,
-		Description:  "count of TCP segment retransmissions during the test. The signal worth gating on: a link that reaches line rate while retransmitting heavily has a problem that throughput alone will not show, and it will surface later as tail latency in a collective",
+		Description:  "count of TCP segment retransmissions during the test, summed over all parallel streams. Gate it Equal 0 only on slow links; at 100G and above gate tcpRetransmitRate instead. The signal worth gating on: a link that reaches line rate while retransmitting heavily has a problem that throughput alone will not show, and it will surface later as tail latency in a collective",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tcpRetransmitRate": {
+		Name: "tcpRetransmitRate", Unit: UnitNone,
+		Description:  "TCP segments retransmitted per gigabyte the sender transmitted, summed over every parallel stream. The gate to write at 100G and above, where tcpRetransmits Equal 0 false-fails a healthy path: a count grows with link speed and test length, a rate does not. Pin the ceiling from a measured baseline, never from a spec. Omitted when iperf3 reported no byte count",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tcpStreams": {
+		Name: "tcpStreams", Unit: UnitNone,
+		Description:  "parallel TCP streams the test ran, sized to the link (one per 25 Gb/s, 4 when the speed is unreadable) or set by TCP_BASELINE_STREAMS. Context for tcpThroughputGbps: a floor measured at 8 streams is not comparable with one measured at 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tcpStreamImbalancePct": {
+		Name: "tcpStreamImbalancePct", Unit: UnitPercent,
+		Description:  "(fastest - slowest) / fastest x 100 across the parallel streams' own sender rates. Evidence: a path that steers flows unevenly can keep a healthy sum. n/a with a single stream, where there is nothing to compare",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"acceleratorCount": {
 		Name: "acceleratorCount", Unit: UnitNone,
@@ -1483,16 +1599,35 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"serverLinkErrorEvents": {
+		Name: "serverLinkErrorEvents", Unit: UnitNone,
+		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the far end of every window. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, or one went backwards",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"serverFabricRailsRead": {
+		Name: "serverFabricRailsRead", Unit: UnitNone,
+		Description:  "how many ACTIVE RDMA ports on the server node had their error counters read for serverLinkErrorEvents. Context for a zero, as fabricRailsRead is for the client. Omitted when serverLinkErrorEvents is n/a",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricRailsRead": {
+		Name: "fabricRailsRead", Unit: UnitNone,
+		Description:  "how many ACTIVE RDMA ports on the client node had their error counters read for linkErrorEvents. Context for a zero: one rail read on a node with eight is a different claim from eight of eight. Omitted when no counter was read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"soakServerRestarts": {
 		Name: "soakServerRestarts", Unit: UnitNone,
-		Description:  "how many times the server end restarted its listener during a soak. Evidence from the non-deciding end: perftest's server exits when its client disconnects, so this should track the client's iteration count and a large gap means windows never reached it",
+		Description:  "how many times the server end started perftest for a window during a soak: a listener for a forward window, the sender for a reverse one. Evidence from the non-deciding end: it should track the client's iteration count, and a large gap means windows never reached it",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"linkErrorEvents": {
 		Name: "linkErrorEvents", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "sum of the port error counters that MOVED during the soak — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
+		Description:  "sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1899,8 +2034,8 @@ var registry = map[string]Metric{
 	},
 	"ncclTransport": {
 		Name: "ncclTransport", Unit: UnitNone,
-		Description: "which transport NCCL actually selected for an intra-node (Node-scope) collective: one of " +
-			"nvlink|p2p|shm|net. BEST-EFFORT and self-omitting, not a probe result: it is read from " +
+		Description: "which transport NCCL actually selected for a collective: one of " +
+			"nvlink|p2p|shm|rdma|tcp|net (p2p is a P2P path NCCL's topology did not type as NVLink; rdma is NET/IB, tcp is NET/Socket, net an unrecognised NET plugin). Logged at Node, Pair and Group scope. BEST-EFFORT and self-omitting, not a probe result: it is read from " +
 			"NCCL_DEBUG=INFO's own log text rather than from anything this runner measured directly, so an " +
 			"NCCL upgrade that changes its wording makes this label simply absent from a future run rather than " +
 			"wrong — it can never become a hardware verdict, because it is Evidence and nothing in this project " +
@@ -1908,6 +2043,17 @@ var registry = map[string]Metric{
 			"the collective cross NVLink, or silently fall back to something slower within the same box",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	"ncclTransportMatches": {
+		Name: "ncclTransportMatches", Unit: UnitNone,
+		Description: "1 when the transport NCCL actually used (ncclTransport) is the one the profile expected via " +
+			"BURNIN_NCCL_EXPECT_TRANSPORT (nvlink, rdma, tcp, p2p, shm, or fabric meaning any NIC path), 0 when it differs. " +
+			"Emitted only when the profile set an expectation AND the transport could be read from NCCL's log; " +
+			"otherwise ABSENT, and a threshold on an absent metric fails closed, so an unreadable log can never " +
+			"pass an NVLink-versus-fabric gate. Gate with Equal 1",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pdWedgeSuspected": {
 		Name: "pdWedgeSuspected", Unit: UnitNone,
@@ -2414,6 +2560,18 @@ var registry = map[string]Metric{
 		Description:  "total system memory the kernel manages, summed over NUMA nodes, in decimal gigabytes. Below the marketed size by the firmware and kernel reservations, so gate it with a floor measured on a healthy node",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hcaCount": {
+		Name: "hcaCount", Unit: UnitNone,
+		Description:  "number of RDMA host channel adapters on the PCI bus, by class: InfiniBand controllers (0x0207) from any vendor, plus Ethernet-class (0x0200) devices from a vendor whose adapters present that way in Ethernet mode (Mellanox/NVIDIA 0x15b3). Counted from PCI, so an adapter whose driver never bound is still counted",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"driverBoundDeviceCount": {
+		Name: "driverBoundDeviceCount", Unit: UnitNone,
+		Description:  "number of PCI devices bound to the vendor accelerator drivers (nvidia, amdgpu), from the driver's own device list. Evidence: NVSwitches also bind the NVIDIA driver, so it can legitimately exceed acceleratorCount",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"nvmeCount": {
 		Name: "nvmeCount", Unit: UnitNone,
@@ -3656,11 +3814,219 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// redfish-oob (#680): out-of-band readings from a BMC or rack manager over
+	// Redfish. Counts of unhealthy parts are the WORST sample (Max); the
+	// present-part counts and the flow are floors (Min). No threshold lives in
+	// the runner: these are what a profile gates on.
+	"psuCount": {
+		Name: "psuCount", Unit: UnitNone,
+		Description:  "present power supplies (Status.State not Absent) the BMC reported in the redfish-oob window, the FEWEST in any sample. Gate it with GreaterThanOrEqual the number the chassis or shelf is built with: an empty bay reads as one fewer, not as a fault",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuUnhealthy": {
+		Name: "psuUnhealthy", Unit: UnitNone,
+		Description:  "present power supplies whose Status.Health was Warning or Critical, the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuRedundancyDegraded": {
+		Name: "psuRedundancyDegraded", Unit: UnitNone,
+		Description:  "PowerSupplyRedundancy (or legacy Power.Redundancy) groups reporting Health Warning/Critical or a State of UnavailableOffline, Disabled, Absent or Degraded — a group that can no longer survive the loss of a supply — the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuImbalancePct": {
+		Name: "psuImbalancePct", Unit: UnitPercent,
+		Description:  "the worst spread of output power across the delivering supplies of one power subsystem, (max-min)/mean x 100, over every sample of the redfish-oob window. n/a where no subsystem has two supplies reporting OutputPowerWatts",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfUnhealthy": {
+		Name: "powerShelfUnhealthy", Unit: UnitNone,
+		Description:  "PowerEquipment/PowerShelves members whose Status.Health was Warning or Critical, the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fanUnhealthy": {
+		Name: "fanUnhealthy", Unit: UnitNone,
+		Description:  "present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health was Warning or Critical, the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"inletTempMaxC": {
+		Name: "inletTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest intake temperature (a Sensor or legacy Thermal temperature with PhysicalContext Intake) the BMC reported in the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"sensorsCritical": {
+		Name: "sensorsCritical", Unit: UnitNone,
+		Description:  "chassis Sensors whose Status.Health was Critical, the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"leakDetectorCount": {
+		Name: "leakDetectorCount", Unit: UnitNone,
+		Description:  "distinct leak detectors the BMC reported (LeakDetectors collections and LeakDetection group excerpts, de-duplicated), the FEWEST in any sample. Gate it with GreaterThanOrEqual the number fitted, so a detector that drops off the bus is not a silent pass",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"leakDetectorsTriggered": {
+		Name: "leakDetectorsTriggered", Unit: UnitNone,
+		Description:  "leak detectors whose DetectorState was Warning or Critical — a leak — the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"leakDetectorFaults": {
+		Name: "leakDetectorFaults", Unit: UnitNone,
+		Description:  "leak detectors reporting no leak but a Status.Health of Warning or Critical (a short, a cut cable): detectors that can no longer see a leak, the MOST in any sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cduUnhealthy": {
+		Name: "cduUnhealthy", Unit: UnitNone,
+		Description:  "ThermalEquipment/CDUs members whose Status.Health was Warning or Critical, the MOST in any sample of the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"coolantFlowMinLpm": {
+		Name: "coolantFlowMinLpm", Unit: UnitLitersPerMinute,
+		Description:  "the lowest coolant flow any CoolantConnector (CDU primary or secondary, or a chassis ThermalSubsystem connector) reported in the redfish-oob window. A FLOOR: the worst sample describes the loop",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"coolantDeltaTMaxC": {
+		Name: "coolantDeltaTMaxC", Unit: UnitCelsius,
+		Description:  "the largest coolant temperature rise across any CoolantConnector (DeltaTemperatureCelsius, or Return minus Supply where only those are reported) in the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"coolantSupplyTempMaxC": {
+		Name: "coolantSupplyTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest coolant supply temperature any CoolantConnector reported in the redfish-oob window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"selCriticalNew": {
+		Name: "selCriticalNew", Unit: UnitNone,
+		Description:  "BMC event-log entries (Managers, Systems and Chassis LogServices) with Severity Critical that appeared during the redfish-oob window — entries present when it opened are not counted, by identity rather than by the BMC's clock",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"selWarningNew": {
+		Name: "selWarningNew", Unit: UnitNone,
+		Description:  "BMC event-log entries with Severity Warning that appeared during the redfish-oob window",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"redfishSamples": {
+		Name: "redfishSamples", Unit: UnitNone,
+		Description:  "how many polls of the BMC the redfish-oob window took. Gate it with GreaterThanOrEqual to prove the window was covered, not merely opened",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"redfishSampleFailures": {
+		Name: "redfishSampleFailures", Unit: UnitNone,
+		Description:  "polls in which at least one Redfish read failed. Its readings stand for the resources that answered; gate this Equal 0 to refuse a window with holes in it",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"redfishOffHostLinks": {
+		Name: "redfishOffHostLinks", Unit: UnitNone,
+		Description:  "links or redirects the BMC returned that named another host, refused and never followed (credentials go to the configured host only). Evidence of a misconfigured or hostile service",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishVersion": {
+		Name: "redfishVersion", Unit: UnitNone,
+		Description:  "the service root's RedfishVersion, e.g. 1.15.0 — a LABEL; gating it compares a version string as a decimal. Use it to explain a result, not to decide one",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishFirmwareInventory": {
+		Name: "redfishFirmwareInventory", Unit: UnitNone,
+		Description:  "UpdateService/FirmwareInventory as id=version pairs, sorted, the union of a read at each end of the window — a LABEL for drift comparison across nodes, never a gate",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishFirmwareComponents": {
+		Name: "redfishFirmwareComponents", Unit: UnitNone,
+		Description:  "how many firmware components the BMC's FirmwareInventory listed (the union of two reads)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishFirmwareInventoryUnstable": {
+		Name: "redfishFirmwareInventoryUnstable", Unit: UnitNone,
+		Description:  "firmware components present in only one of the two FirmwareInventory reads, or reporting a different version in each. Non-zero means a single read would have been incomplete",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"redfishOemVendors": {
+		Name: "redfishOemVendors", Unit: UnitNone,
+		Description:  "the vendor names under every Oem property the BMC returned, comma-separated, or none — OEM extensions are passed through as evidence only, never parsed into a gated reading",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// node-cycle (#764). A PowerCycle or Reboot loop's numbers are written by
+	// the operator, which drives the loop; a LinkFlap's by the runner, which
+	// flaps the link inside one pod. Failure counts are the verdict's own
+	// evidence; the timings are what a profile gates on.
+	"cyclesCompleted": {
+		Name: "cyclesCompleted", Unit: UnitNone,
+		Description:  "power cycles or reboots after which the node returned Ready under a new boot ID and was re-probed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cycleFailures": {
+		Name: "cycleFailures", Unit: UnitNone,
+		Description:  "completed cycles after which a device, CPU, memory or NVMe drive present in the pre-cycle fingerprint-probe baseline was missing. Any is a Fail",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cycleReadyMaxS": {
+		Name: "cycleReadyMaxS", Unit: UnitSeconds,
+		Description:  "the longest any cycle took from its action to the node reporting Ready under a new boot ID",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkFlapsCompleted": {
+		Name: "linkFlapsCompleted", Unit: UnitNone,
+		Description:  "link flaps (down, hold, up) the node-cycle runner performed on the named interface",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkFlapFailures": {
+		Name: "linkFlapFailures", Unit: UnitNone,
+		Description:  "link flaps after which the interface did not report carrier and operstate up within the link timeout. Any is a Fail",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkRetrainMaxS": {
+		Name: "linkRetrainMaxS", Unit: UnitSeconds,
+		Description:  "the longest time, over every flap that retrained, from setting the link up to carrier and operstate up",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkRetrainMeanS": {
+		Name: "linkRetrainMeanS", Unit: UnitSeconds,
+		Description:  "the mean retrain time over every flap that retrained",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkErrorsDelta": {
+		Name: "linkErrorsDelta", Unit: UnitNone,
+		Description:  "rx_errors + tx_errors + rx_crc_errors + rx_frame_errors on the flapped interface, end of the loop minus start, from /sys/class/net/<if>/statistics; omitted where the counters could not be read",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 }
 
-// Lookup returns the registered metric, if this is one the project owns.
+// Lookup returns the registered metric, if this is one the project owns —
+// either a name in the registry or a member of one of the bounded message-size
+// families (see sweep.go).
 func Lookup(name string) (Metric, bool) {
-	m, ok := registry[name]
+	m, ok := lookup(name)
 	return m, ok
 }
 
@@ -3689,7 +4055,7 @@ func IsFaultCounter(name string) bool {
 // suppression. A metric that is unsafe to threshold on is still worth
 // delivering, so nothing here filters what an envelope reports.
 func SafeToThresholdOn(name string) bool {
-	m, ok := registry[name]
+	m, ok := lookup(name)
 	if !ok {
 		return true
 	}
@@ -3709,7 +4075,7 @@ func SafeToThresholdOn(name string) bool {
 // peerReadBandwidthGBs and peerWriteBandwidthGBs carry the same
 // MayBeUnmeasurable=true without being spreads at all.
 func MayBeUnmeasurable(name string) bool {
-	m, ok := registry[name]
+	m, ok := lookup(name)
 	return ok && m.MayBeUnmeasurable
 }
 
@@ -3730,6 +4096,9 @@ var SpreadMetrics = []string{
 	"fmaNodeSpreadPct",
 	"hostStreamTriadNodeSpreadPct",
 	"fmaCoreSpreadPct",
+	// Across a fabric soak's rails rather than a node's devices, but the same
+	// shape and the same trap: n/a on a node with one rail.
+	"railBandwidthSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.
@@ -3744,6 +4113,11 @@ func IsSpreadMetric(name string) bool {
 
 // Registered lists every registered metric name, sorted. Useful for generating
 // documentation and for a consumer to discover what it should expect.
+//
+// It lists the FIXED names only. The per-message-size families are registered
+// too — Lookup answers for every member — and are listed by Families, because
+// spelling out 33 sizes per family here would bury the names a reader is
+// looking for.
 func Registered() []string {
 	names := make([]string, 0, len(registry))
 	for n := range registry {
@@ -3791,7 +4165,7 @@ func ValidateMetricName(name string) error {
 	// If the project owns this name, the registered unit is authoritative and
 	// the caller must not have invented a variant that reads the same but means
 	// something else.
-	if m, ok := registry[name]; ok {
+	if m, ok := lookup(name); ok {
 		if got := UnitOf(name); got != m.Unit {
 			return fmt.Errorf("metric %q is registered with unit %q but its name declares %q", name, m.Unit, got)
 		}

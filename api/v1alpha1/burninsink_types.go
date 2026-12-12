@@ -12,7 +12,7 @@ import (
 // a webhook, so a control plane — or Prometheus, or a customer's own system —
 // consumes burn-in verdicts without a code dependency. That standalone contract
 // is what makes this repo publishable on its own.
-// +kubebuilder:validation:Enum=Webhook;Prometheus;ConfigMap;OTLP
+// +kubebuilder:validation:Enum=Webhook;Prometheus;ConfigMap;S3;OTLP
 type SinkType string
 
 const (
@@ -22,6 +22,9 @@ const (
 	SinkPrometheus SinkType = "Prometheus"
 	// SinkConfigMap writes the result document into a ConfigMap (airgapped/no-egress).
 	SinkConfigMap SinkType = "ConfigMap"
+	// SinkS3 writes each delivery as an object in an S3-compatible bucket, for a
+	// durable history that outlives the run, the ConfigMap cap and the exporter.
+	SinkS3 SinkType = "S3"
 	// SinkOTLP pushes metrics and verdict-event logs to an OTLP/HTTP JSON endpoint.
 	SinkOTLP SinkType = "OTLP"
 )
@@ -45,6 +48,8 @@ type BurnInSinkSpec struct {
 	Webhook *WebhookSink `json:"webhook,omitempty"`
 	// ConfigMap config (Type=ConfigMap).
 	ConfigMap *ConfigMapSink `json:"configMap,omitempty"`
+	// S3 config (Type=S3).
+	S3 *S3Sink `json:"s3,omitempty"`
 	// OTLP config (Type=OTLP).
 	OTLP *OTLPSink `json:"otlp,omitempty"`
 }
@@ -61,6 +66,32 @@ type OTLPSink struct {
 	TokenSecretRef *corev1.SecretKeySelector `json:"tokenSecretRef,omitempty"`
 	// InsecureSkipVerify disables TLS verification (dev only).
 	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
+}
+
+// S3Sink writes each envelope as one object. Requests are signed with AWS
+// Signature V4 using credentials read from a Secret, so none is stored on the CR.
+//
+// Keys are <prefix>runs/<run uid>/<deliveryId>.json: derived from the envelope,
+// so a retry overwrites the same object, and `burnin history ingest` can read a
+// synced copy of the bucket as it is.
+type S3Sink struct {
+	// Endpoint is the https URL of the S3 API, e.g. https://s3.eu-west-1.amazonaws.com
+	// or a MinIO/Ceph/R2 endpoint. Plain http is refused. Addressing is path-style.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^https://`
+	Endpoint string `json:"endpoint"`
+	// +kubebuilder:validation:Required
+	Bucket string `json:"bucket"`
+	// Region is the signing region; most S3-compatible stores accept us-east-1.
+	// +kubebuilder:default=us-east-1
+	Region string `json:"region,omitempty"`
+	// Prefix is prepended to every key. Include a trailing slash.
+	Prefix string `json:"prefix,omitempty"`
+	// CredentialsSecretRef names a Secret in the sink's namespace holding
+	// accessKeyId and secretAccessKey, and optionally sessionToken. The Secret must carry the label
+	// burnin.glimmer.ai/sink-credential: "true"; an unlabelled one is refused.
+	// +kubebuilder:validation:Required
+	CredentialsSecretRef corev1.LocalObjectReference `json:"credentialsSecretRef"`
 }
 
 // WebhookSink POSTs the result document to URL. Auth is a bearer token read from

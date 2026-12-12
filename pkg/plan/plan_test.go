@@ -286,3 +286,81 @@ func TestRefuseUnsupportedCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestRefuseMisplacedRedfish(t *testing.T) {
+	rf := &api.RedfishSpec{Endpoint: "https://{node}-bmc.example", CredentialsSecret: "bmc"}
+	ok := []Test{
+		{Name: "oob", Spec: api.BurnInTestSpec{Kind: api.KindRedfishOOB, Redfish: rf}},
+		{Name: "oob-node", Spec: api.BurnInTestSpec{Kind: api.KindRedfishOOB, Scope: api.ScopeNode, Redfish: rf}},
+		{Name: "health", Spec: api.BurnInTestSpec{Kind: api.KindHostHealth}},
+	}
+	if err := RefuseMisplacedRedfish(ok); err != nil {
+		t.Fatalf("refused a well-formed profile: %v", err)
+	}
+	for name, spec := range map[string]api.BurnInTestSpec{
+		"kind without spec":      {Kind: api.KindRedfishOOB},
+		"spec on another kind":   {Kind: api.KindHostHealth, Redfish: rf},
+		"spec on a custom image": {Kind: api.KindCustom, Redfish: rf},
+		"pair scope":             {Kind: api.KindRedfishOOB, Scope: api.ScopePair, Redfish: rf},
+		"plain http":             {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "http://bmc", CredentialsSecret: "bmc"}},
+		"a path":                 {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "https://bmc/redfish/v1", CredentialsSecret: "bmc"}},
+		"user info":              {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "https://u@bmc", CredentialsSecret: "bmc"}},
+		"no secret":              {Kind: api.KindRedfishOOB, Redfish: &api.RedfishSpec{Endpoint: "https://bmc"}},
+	} {
+		if err := RefuseMisplacedRedfish([]Test{{Name: "t", Spec: spec}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestRefuseMisplacedCycle(t *testing.T) {
+	rf := &api.RedfishSpec{Endpoint: "https://{node}-bmc.example", CredentialsSecret: "bmc"}
+	power := &api.CycleSpec{Method: api.CycleMethodPowerCycle, Cycles: 3, ProbeTest: "fp"}
+	reboot := &api.CycleSpec{Method: api.CycleMethodReboot, Cycles: 3, ProbeTest: "fp"}
+	flap := &api.CycleSpec{Method: api.CycleMethodLinkFlap, Cycles: 10, Interface: "enp1s0f1"}
+	ok := []Test{
+		{Name: "power", Spec: api.BurnInTestSpec{Kind: api.KindNodeCycle, Cycle: power, Redfish: rf}},
+		{Name: "reboot", Spec: api.BurnInTestSpec{Kind: api.KindNodeCycle, Cycle: reboot}},
+		{Name: "flap", Spec: api.BurnInTestSpec{Kind: api.KindNodeCycle, Scope: api.ScopeNode, Cycle: flap}},
+		{Name: "health", Spec: api.BurnInTestSpec{Kind: api.KindHostHealth}},
+	}
+	if err := RefuseMisplacedCycle(ok); err != nil {
+		t.Fatalf("refused a well-formed profile: %v", err)
+	}
+	if err := RefuseMisplacedRedfish(ok); err != nil {
+		t.Fatalf("a PowerCycle's spec.redfish was refused: %v", err)
+	}
+	with := func(c api.CycleSpec, mut func(*api.CycleSpec)) *api.CycleSpec { mut(&c); return &c }
+	for name, spec := range map[string]api.BurnInTestSpec{
+		"kind without spec":        {Kind: api.KindNodeCycle},
+		"spec on another kind":     {Kind: api.KindHostHealth, Cycle: reboot},
+		"pair scope":               {Kind: api.KindNodeCycle, Scope: api.ScopePair, Cycle: reboot},
+		"zero cycles":              {Kind: api.KindNodeCycle, Cycle: with(*reboot, func(c *api.CycleSpec) { c.Cycles = 0 })},
+		"past the ceiling":         {Kind: api.KindNodeCycle, Cycle: with(*reboot, func(c *api.CycleSpec) { c.Cycles = api.MaxCycles + 1 })},
+		"reboot without a probe":   {Kind: api.KindNodeCycle, Cycle: with(*reboot, func(c *api.CycleSpec) { c.ProbeTest = "" })},
+		"reboot with a reset type": {Kind: api.KindNodeCycle, Cycle: with(*reboot, func(c *api.CycleSpec) { c.ResetType = "PowerCycle" })},
+		"flap without interface":   {Kind: api.KindNodeCycle, Cycle: with(*flap, func(c *api.CycleSpec) { c.Interface = "" })},
+		"flap of loopback":         {Kind: api.KindNodeCycle, Cycle: with(*flap, func(c *api.CycleSpec) { c.Interface = "lo" })},
+		"flap of a path":           {Kind: api.KindNodeCycle, Cycle: with(*flap, func(c *api.CycleSpec) { c.Interface = "../eth0" })},
+		"unknown method":           {Kind: api.KindNodeCycle, Cycle: with(*reboot, func(c *api.CycleSpec) { c.Method = "Unplug" })},
+		"unknown reset type":       {Kind: api.KindNodeCycle, Redfish: rf, Cycle: with(*power, func(c *api.CycleSpec) { c.ResetType = "Nmi" })},
+		"repeated":                 {Kind: api.KindNodeCycle, Cycle: reboot, RepeatCount: func() *int32 { n := int32(2); return &n }()},
+		"segmented":                {Kind: api.KindNodeCycle, Cycle: reboot, Soak: &api.SoakSpec{SegmentSeconds: 600}},
+		"concurrentWith": {Kind: api.KindNodeCycle, Cycle: power,
+			Redfish: &api.RedfishSpec{Endpoint: "https://bmc", CredentialsSecret: "bmc", ConcurrentWith: "soak"}},
+	} {
+		if err := RefuseMisplacedCycle([]Test{{Name: "t", Spec: spec}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// spec.redfish travels with a PowerCycle only.
+	for name, spec := range map[string]api.BurnInTestSpec{
+		"power cycle without a BMC": {Kind: api.KindNodeCycle, Cycle: power},
+		"reboot with a BMC":         {Kind: api.KindNodeCycle, Cycle: reboot, Redfish: rf},
+		"link flap with a BMC":      {Kind: api.KindNodeCycle, Cycle: flap, Redfish: rf},
+	} {
+		if err := RefuseMisplacedRedfish([]Test{{Name: "t", Spec: spec}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

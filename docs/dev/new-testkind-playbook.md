@@ -143,7 +143,7 @@ does not decide how long the test runs.
 lowerCamelCase. A **dimensional** metric ends in a registered unit suffix; a
 **dimensionless counter** does not.
 
-`Gbps` `GBs` `MBs` `GB` `Us` `Ms` `S` `C` `W` `Pct` `Tflops` `Gflops` `MHz`
+`Gbps` `GBs` `MBs` `GB` `Us` `Ms` `S` `C` `W` `Pct` `Tflops` `Gflops` `MHz` `Lpm`
 
 The casing is a trap and it is the quiet one. `gbs` folds to `Gbs`, which is not
 the registered `GBs` — so `h2d_bandwidth_gbs` normalises to a name `UnitOf()`
@@ -433,6 +433,7 @@ device-side assert inside the kernel.
 | Pair, two endpoints over a link | `ib-write-bw` |
 | Group, N ranks in a collective | `nccl` |
 | CUDA correctness kernel | `compute-smoke` |
+| out-of-band, over the network to a BMC | `redfish-oob` |
 
 ---
 

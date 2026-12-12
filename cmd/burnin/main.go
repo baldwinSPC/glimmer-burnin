@@ -48,12 +48,18 @@ COMMANDS
   run        execute a profile on this machine
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
+  library    build the per-model baseline library from sealed runs
+  outliers   judge each node against its peers of the same model
   baseline   promote replicate runs into a baseline
   compare    compare a run against a baseline, or two nodes
+  calibrate  replace a predicted profile's thresholds with measured ones
   verify     check that a sealed results directory is unchanged
   attest     sign or verify results with an Ed25519 key (DSSE + in-toto)
   sanitize   write a copy of a result that can leave the site
   agent      run the per-host node agent (systemd unit or DaemonSet)
+  integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic, Kubernetes or Metal3
+  gate       answer pass, fail or unknown for a hardware serial, from history
+  history    keep envelopes in a local store; trends and a fleet dashboard
   rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
   version    print the version
@@ -83,10 +89,16 @@ func main() {
 		err = runMerge(os.Args[2:])
 	case "report":
 		err = runReport(os.Args[2:])
+	case "library":
+		err = runLibrary(os.Args[2:])
+	case "outliers":
+		err = runOutliers(os.Args[2:])
 	case "baseline":
 		err = runBaseline(os.Args[2:])
 	case "compare":
 		err = runCompare(os.Args[2:])
+	case "calibrate":
+		err = runCalibrate(os.Args[2:])
 	case "verify":
 		err = runVerify(os.Args[2:])
 	case "attest":
@@ -95,6 +107,12 @@ func main() {
 		err = runSanitize(os.Args[2:])
 	case "agent":
 		err = runAgent(os.Args[2:])
+	case "integrate":
+		err = runIntegrate(os.Args[2:])
+	case "gate":
+		err = runGate(os.Args[2:])
+	case "history":
+		err = runHistory(os.Args[2:])
 	case "rma":
 		err = runRMA(os.Args[2:])
 	case "release":
