@@ -123,12 +123,14 @@ jobs:
           BURNIN_ENVTEST: required
         run: go test ./... -count=1 -race -coverprofile=cover.out -coverpkg=./...
 
-      # A floor, not a target: set just below the figure at the time it was added
-      # (67.8% without envtest, which CI adds to). Raise it when coverage rises;
-      # lowering it is a decision a reviewer should see.
+      # A ratchet, not a target: set AT the figure this step printed when it was
+      # last raised (71.9% on ubuntu-latest with envtest, Dec 2026), so a change
+      # that lowers coverage fails here. Raise it when coverage rises; lowering it
+      # is a decision a reviewer should see. Measure it from this step's output,
+      # not locally: a macOS run skips the Linux-only code and reads lower.
       - name: Coverage floor
         env:
-          COVERAGE_FLOOR: "65.0"
+          COVERAGE_FLOOR: "71.9"
         run: |
           total=$(go tool cover -func=cover.out | awk '/^total:/ {sub("%","",$3); print $3}')
           echo "total statement coverage: ${total}% (floor ${COVERAGE_FLOOR}%)"
