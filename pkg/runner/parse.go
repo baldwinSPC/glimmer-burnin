@@ -381,7 +381,10 @@ var aliases = map[string]map[string]string{
 		"xid_count":             "xidEvents",
 		"xid_fatal_count":       "xidFatalEvents",
 		"amdgpu_fatal_count":    "amdgpuFatalEvents",
-		"rows_remapped":         "remappedRows",
+		// #317. "count" would normalise to amdgpuPageFaultCount; the registered
+		// windowed-event spelling is Events, as for amdgpuFatalEvents.
+		"amdgpu_page_fault_count": "amdgpuPageFaultEvents",
+		"rows_remapped":           "remappedRows",
 		// #628. host-health's ecc_errors is the UNCORRECTED total since the
 		// counter was last reset — the part's history. The soak family prints
 		// the same raw key for a different measurand (corrected + uncorrected,

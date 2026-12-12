@@ -92,7 +92,21 @@ is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
 after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
 not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
 is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
-accelerator.
+accelerator, except on a node positively established to have **no NVIDIA
+hardware**: every PCI function's vendor read and none is `0x10de`, no `nvidia`
+or `nvgpu` module in `/sys/module`, and nvidia-smi absent or seeing no devices.
+There the display-class device is the accelerator (an APU such as gfx1151), and
+when amdgpu's `ras_enable` parameter is readable and not `0`, its missing `ras/`
+is the part having no RAS interface: `eccUncorrectedLifetime` and the row-remap
+gates are `n/a`, with `amdRasUnmeasurableReason`. With `ras_enable=0` RAS was
+switched off, not absent, so nothing is declared.
+
+**No NVIDIA, no Xid.** On a node established as above, a completed kernel-log
+scan with no Xid line reports `xidEvents`, `xidFatalEvents` and `xidPreexisting`
+as `n/a` with `xidUnmeasurableReason`, because an Xid is NVIDIA's report and
+cannot occur there; the amdgpu counters from the same scan are measured. If any
+leg is not established the old measured `0` stands, and a scan that did not run
+still omits them.
 
 ### Gateable, not gated by the runner
 
@@ -105,6 +119,16 @@ consumption and uncorrectable errors, bad-page threshold, and SMU failures.
 `xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
 address, `unattributed` when the line names none) are evidence labels. The amdgpu
 strings come from upstream kernel source, not captures from hardware.
+
+**AMD window.** `amdgpuPageFaultEvents` counts amdgpu VM page-fault lines
+(`pkg/kernsig` class `gpu_page_fault`) in the window, zero included. One fault is
+an application bug; gate a storm with `LessThanOrEqual`. `amdgpuFenceRingResets`
+counts rings whose debugfs `amdgpu_fence_info` `Last reset` fence changed during
+the window (`amdgpuFenceRings`, `amdgpuFenceResetRings` are evidence). It needs
+debugfs mounted at `<sysfs root>/kernel/debug` and root, and is omitted
+otherwise. There is no eviction delta: `amdgpu_evict_vram` and
+`amdgpu_evict_gtt` evict memory when read and return a status, not a count, so
+this runner never opens them.
 
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
 that report an **uncorrected or fatal** hardware event: a GHES record whose
