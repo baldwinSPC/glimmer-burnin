@@ -134,8 +134,13 @@ its healthy neighbour. A node with no NVMe controller makes no privileged call.
 A direction that moved no bytes emits **nothing** for itself rather than a zero:
 a zero MB/s is a measurement nobody took, and a floor gate on it would fail a
 node for a run that never started. `ioErrors=0` is the opposite case and is
-always emitted — the run reached the device and counted none, which is what a
-gate of `ioErrors Equal 0` needs to see to pass a healthy node.
+emitted whenever the run reached the device and counted none, which is what a
+gate of `ioErrors Equal 0` needs to see to pass a healthy node. A run that
+stopped before writing a byte (the free-space reserve refusal, a leftover file,
+an open that failed) reached nothing, so it emits no `ioErrors`, no NVMe health
+and no kernel-log counters, only `diskIoPath` and the `DISK_IO_ERROR` marker.
+With several directories, `ioErrors` is omitted if any of them never reached
+the device, unless the others already counted errors.
 
 `p99LatencyUs` is the metric worth having. A drive whose mean is fine and whose
 p99 is 40× the mean is a drive that stalls a training step, and a mean alone

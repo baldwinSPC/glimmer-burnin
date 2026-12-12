@@ -337,9 +337,12 @@ var conformanceMatrix = map[string]conformance{
 
 	"disk-io": {
 		measurands: []string{"writeBandwidthMBs", "readBandwidthMBs", "ioLatencyUs", "p99LatencyUs", "ioErrors",
-			"randReadIops", "randReadP99LatencyUs"},
+			"randReadIops", "randReadP99LatencyUs", "nvmeMediaErrorsDelta"},
 		exec: []execCase{
 			{
+				// With no DISK_IO_PATH it measures the NVMe-backed mounts it
+				// finds through /proc/self/mountinfo and /sys/block, so on a
+				// host with a local NVMe namespace this is not a no-path run.
 				id: caseNoDevice, name: "no declared path to measure",
 				env:    map[string]string{"BURNIN_DURATION_SECONDS": "5"},
 				want:   runner.VerdictSkip,
@@ -348,6 +351,21 @@ var conformanceMatrix = map[string]conformance{
 				// mounts in its own mount namespace, which on a host with local
 				// NVMe (some CI runners) are the host's: there is then a path.
 				requireAbsent: []string{"/sys/block/nvme*"},
+			},
+			{
+				// A 1 PiB write leaves less than the reserve free on any host,
+				// so the refusal fires before a byte is written whatever disk
+				// CI has (#1015: this printed ioErrors=0). The scratch dir is
+				// declared, so NVMe discovery never runs; the drives' health
+				// is read but must not be reported for a run with no I/O.
+				// O_DIRECT and statfs are Linux-only: elsewhere it is a Skip.
+				id: caseCounterUnreadable, name: "write refused by the free-space reserve",
+				env: map[string]string{"DISK_IO_PATH": "{dir}", "DISK_IO_SIZE_MB": "1073741824",
+					"BURNIN_DURATION_SECONDS": "5"},
+				onlyGOOS: "linux",
+				want:     runner.VerdictError,
+				marker:   `^DISK_IO_ERROR: writing .* would leave less than the .* reserve free`,
+				absent:   []string{"ioErrors", "nvmeSmartDrives"},
 			},
 		},
 		delegated: map[caseID][]string{
