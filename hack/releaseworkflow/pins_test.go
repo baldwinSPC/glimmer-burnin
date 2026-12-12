@@ -1,6 +1,8 @@
 package releaseworkflow
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -54,6 +56,119 @@ func TestPinsCanOpenAPullRequestAndNothingMore(t *testing.T) {
 		if strings.HasPrefix(step.Uses, "actions/download-artifact@") && (step.With["pattern"] != "published_*" || step.With["name"] != "") {
 			t.Errorf("pins downloads artifacts %q/%q; want only the published_* records", step.With["name"], step.With["pattern"])
 		}
+	}
+}
+
+// A pull request opened with GITHUB_TOKEN starts no CI, so the pins job pushes
+// and opens its pull request with a GitHub App installation token scoped to
+// this repository, and GITHUB_TOKEN keeps only read. Nothing in the job may
+// fall back to GITHUB_TOKEN when the App is not configured.
+func TestPinsUseTheAppTokenAndNeverGitHubToken(t *testing.T) {
+	if p := loadFile(t, "publish-runner.yml").Jobs["pins"].Permissions; len(p) != 1 || p["contents"] != "read" {
+		t.Errorf("pins permissions = %v, want exactly contents: read; writes go through the App token", p)
+	}
+	steps := loadRunnerWorkflow(t).Jobs["pins"].Steps
+	const appToken = "${{ steps.app-token.outputs.token }}"
+	check, mint := -1, -1
+	for i, s := range steps {
+		if s.Name == "Require the pins App secrets" {
+			check = i
+		}
+		if strings.HasPrefix(s.Uses, "actions/create-github-app-token@") {
+			mint = i
+			if !pinned.MatchString(s.Uses) {
+				t.Errorf("%q is not pinned to a commit SHA", s.Uses)
+			}
+			if s.If != "" {
+				t.Errorf("the token step has if: %q; it must always run", s.If)
+			}
+			want := map[string]string{
+				"app-id":                   "${{ secrets.PINS_APP_ID }}",
+				"private-key":              "${{ secrets.PINS_APP_PRIVATE_KEY }}",
+				"owner":                    "${{ github.repository_owner }}",
+				"repositories":             "${{ github.event.repository.name }}",
+				"permission-contents":      "write",
+				"permission-pull-requests": "write",
+			}
+			if len(s.With) != len(want) {
+				t.Errorf("token step with: %v, want exactly %v", s.With, want)
+			}
+			for k, v := range want {
+				if s.With[k] != v {
+					t.Errorf("token step with[%s] = %q, want %q", k, s.With[k], v)
+				}
+			}
+		}
+		for k, v := range s.Env {
+			if strings.Contains(v, "github.token") || strings.Contains(v, "secrets.GITHUB_TOKEN") {
+				t.Errorf("step %q env %s = %q falls back to GITHUB_TOKEN", s.Name, k, v)
+			}
+		}
+		for k, v := range s.With {
+			if strings.Contains(v, "github.token") || strings.Contains(v, "secrets.GITHUB_TOKEN") {
+				t.Errorf("step %q with %s = %q falls back to GITHUB_TOKEN", s.Name, k, v)
+			}
+		}
+		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["token"] != appToken {
+			t.Errorf("checkout token = %q, want %s so git push uses the App", s.With["token"], appToken)
+		}
+		if strings.Contains(s.Run, "gh pr") && s.Env["GH_TOKEN"] != appToken {
+			t.Errorf("step %q runs gh with GH_TOKEN %q, want %s", s.Name, s.Env["GH_TOKEN"], appToken)
+		}
+	}
+	if check != 0 {
+		t.Errorf("the secrets check is step %d, want it first", check)
+	}
+	if mint != check+1 {
+		t.Errorf("the token step is step %d, want it straight after the secrets check (%d)", mint, check)
+	}
+}
+
+// A missing secret fails the job with an error that names both secrets and
+// the docs section, whichever one is missing.
+func TestPinsFailClearlyWithoutTheAppSecrets(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	var check matrixStep
+	for _, s := range loadRunnerWorkflow(t).Jobs["pins"].Steps {
+		if s.Name == "Require the pins App secrets" {
+			check = s
+		}
+	}
+	if check.Run == "" {
+		t.Fatal("pins has no secrets check step")
+	}
+	if check.If != "" {
+		t.Errorf("the secrets check has if: %q; it must always run", check.If)
+	}
+	if check.Env["PINS_APP_ID"] != "${{ secrets.PINS_APP_ID }}" || check.Env["PINS_APP_PRIVATE_KEY"] != "${{ secrets.PINS_APP_PRIVATE_KEY }}" {
+		t.Errorf("secrets check env = %v, want both App secrets", check.Env)
+	}
+	run := func(env ...string) (string, error) {
+		cmd := exec.Command(bash, "-c", check.Run)
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for name, env := range map[string][]string{
+		"both missing":        {"PINS_APP_ID=", "PINS_APP_PRIVATE_KEY="},
+		"id missing":          {"PINS_APP_ID=", "PINS_APP_PRIVATE_KEY=key"},
+		"private key missing": {"PINS_APP_ID=1", "PINS_APP_PRIVATE_KEY="},
+	} {
+		out, err := run(env...)
+		if err == nil {
+			t.Errorf("%s: the check passed", name)
+		}
+		for _, want := range []string{"::error", "PINS_APP_ID", "PINS_APP_PRIVATE_KEY", "docs/verifying-images.md", "The pins GitHub App"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output %q does not contain %q", name, out, want)
+			}
+		}
+	}
+	if out, err := run("PINS_APP_ID=1", "PINS_APP_PRIVATE_KEY=key"); err != nil {
+		t.Errorf("both set: the check failed: %v\n%s", err, out)
 	}
 }
 

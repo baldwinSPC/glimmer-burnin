@@ -1180,15 +1180,44 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: publish
+    # The push and the pull request use a GitHub App installation token, not
+    # GITHUB_TOKEN: a pull request opened with GITHUB_TOKEN starts no CI, so it
+    # could never pass its required checks. GITHUB_TOKEN keeps only read.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     # Two publishes of different versions may finish together; their pin
     # updates go to the same branch, so they queue.
     concurrency:
       group: publish-runner-pins
       cancel-in-progress: false
     steps:
+      # No fallback to GITHUB_TOKEN: without the App the pull request would
+      # open with no CI, so a missing secret stops the job here instead.
+      - name: Require the pins App secrets
+        env:
+          PINS_APP_ID: ${{ secrets.PINS_APP_ID }}
+          PINS_APP_PRIVATE_KEY: ${{ secrets.PINS_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${PINS_APP_ID}" ] || missing="${missing} PINS_APP_ID"
+          [ -n "${PINS_APP_PRIVATE_KEY}" ] || missing="${missing} PINS_APP_PRIVATE_KEY"
+          if [ -n "${missing}" ]; then
+            echo "::error title=pins App not configured::missing repository secret(s):${missing}. The pins job needs both PINS_APP_ID and PINS_APP_PRIVATE_KEY to open its pull request with a GitHub App token, and does not fall back to GITHUB_TOKEN. See docs/verifying-images.md, section \"The pins GitHub App\"."
+            exit 1
+          fi
+
+      - name: Mint a token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.PINS_APP_ID }}
+          private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/published
@@ -1210,6 +1239,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # git push runs with the App token checkout persists.
+          token: ${{ steps.app-token.outputs.token }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ steps.any.outputs.count != '0' }}
@@ -1219,7 +1250,7 @@ jobs:
       - name: Rewrite the pins and open or update the pull request
         if: ${{ steps.any.outputs.count != '0' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BRANCH: automation/runner-pins
         run: |
           set -euo pipefail
