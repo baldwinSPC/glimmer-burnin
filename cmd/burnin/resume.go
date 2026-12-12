@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -33,7 +34,10 @@ USAGE
     counted twice.
   - The time the host sat without load is recorded as a gap in the soak's
     continuity (maxLoadGapSeconds, loadDutyPct).
-  - A container the last session left running is stopped first.
+  - A container the last session left running is stopped first: every one
+    labelled with the run's id, and, when an attempt was in flight, every one
+    found again once its runtime could no longer still be creating it (up to
+    a minute after it started). Any found that late is recorded.
 
   It REFUSES, and changes nothing, when:
   - another session is still running the directory;
@@ -311,4 +315,38 @@ func withoutDetach(args []string) []string {
 		out = append(out, a)
 	}
 	return out
+}
+
+// createWindow is how long after an in-flight attempt started a resume waits
+// before looking for its container again; a variable so a test can shorten it.
+var createWindow = localrun.CreateWindow
+
+// sweepRunContainers stops every container labelled with the run before the
+// resumed run starts anything, including one a killed session's runtime client
+// created after the first look (#1011), and records what it found in note.
+func sweepRunContainers(ctx context.Context, rt localrun.RunContainers, j *fileJournal, note *resumeNote) {
+	var last time.Time
+	if f := j.st.InFlight; f != nil {
+		last = f.StartedAt
+	}
+	if !last.IsZero() {
+		if wait := createWindow - time.Since(last); wait > 0 {
+			fmt.Fprintf(os.Stderr, "burnin: waiting %s for any container the last session's runtime is still creating\n",
+				wait.Round(time.Second))
+		}
+	}
+	s := localrun.SweepRun(ctx, rt, j.st.RunUID, last, createWindow, time.Now)
+	for _, o := range s.Orphans {
+		warn("a container the last session's runtime created after this resume first looked was found and stopped "+
+			"before resumed work started: %s", o)
+	}
+	for _, e := range s.Errors {
+		warn("this run's leftover containers could not be listed, so one may still be running: %s", e)
+	}
+	if s.Unconfirmed {
+		warn("a container of this run may still be running beside the resumed run; see the session's runContainers")
+	}
+	if !s.Empty() {
+		note.RunContainers = &s
+	}
 }
