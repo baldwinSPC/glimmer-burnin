@@ -446,8 +446,8 @@ int main() {
     if (!r.computeCap.empty()) std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(r.computeCap).c_str());
     if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(r.busId).c_str());
     if (r.link.watched) {
-      std::printf("pcie_link_expected=%s\n", pl::linkLabel(r.link.expected.gts, burnin::devices::sanitizeValue(r.link.expected.width)).c_str());
-      std::printf("pcie_link_worst=%s\n", pl::linkLabel(r.link.worstGTs, burnin::devices::sanitizeValue(r.link.worstWidth)).c_str());
+      std::printf("pcie_link_expected=%s\n", burnin::devices::sanitizeValue(pl::linkLabel(r.link.expected.gts, r.link.expected.width)).c_str());
+      std::printf("pcie_link_worst=%s\n", burnin::devices::sanitizeValue(pl::linkLabel(r.link.worstGTs, r.link.worstWidth)).c_str());
     }
     if (!r.ends.portBdf.empty()) std::printf("pcie_upstream_port=%s\n", burnin::devices::sanitizeValue(r.ends.portBdf).c_str());
   }
