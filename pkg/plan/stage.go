@@ -223,6 +223,8 @@ func FoldStage(name, node string, window int32, members []StageMember, now time.
 	case len(loaded) < 2:
 		out.Message = fmt.Sprintf("%d of %d members applied load on %s; the rest skipped, so the stage was not a mixed load here",
 			len(loaded), len(members), node)
+	case worst != nil:
+		out.Message = fmt.Sprintf("member %q is %s: %s", worst.Name, worst.Phase, worst.Message)
 	}
 	return out
 }

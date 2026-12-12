@@ -3,12 +3,10 @@ package controller
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
 // ─── Mixed-load stages and node-major ordering ────────────────────────────────
@@ -86,45 +84,13 @@ func planStages(p *plan, profileOrder, runOrder burninv1alpha1.ExecutionOrder) e
 		}
 	}
 
-	for _, st := range stageSpans(p) {
-		members := p.Tests[st.first : st.last+1]
-		for j := st.first; j <= st.last; j++ {
-			if p.Tests[j].Stage != st.name {
-				return fmt.Errorf(
-					"the members of stage %q must be adjacent in the profile, but test %q sits between them — "+
-						"a stage runs as one step, so a test in the middle of it could not run in order",
-					st.name, p.Tests[j].Name)
-			}
-		}
-		if len(members) < 2 {
-			return fmt.Errorf(
-				"stage %q has one member (%q) — a stage is tests run TOGETHER, and one test alone is not a mixed load; "+
-					"add the tests it should run beside, or drop the stage", st.name, members[0].Name)
-		}
-		for _, t := range members {
-			if segmentSeconds(&t.Spec) > 0 {
-				return fmt.Errorf(
-					"test %q in stage %q is a segmented soak (spec.soak): its segments are separate pods over time, "+
-						"so it cannot share one combined window with the rest of the stage", t.Name, st.name)
-			}
-			if repeatsRequired(&t.Spec) > 1 {
-				return fmt.Errorf(
-					"test %q in stage %q repeats (repeatCount %d): its repeats run one after another, so only the "+
-						"first could share the stage's combined window", t.Name, st.name, repeatsRequired(&t.Spec))
-			}
-		}
-
-		// THE COMBINED WINDOW. Every member that honours a duration runs for the
-		// longest one, so the node is under every load for the whole stage
-		// rather than under a shrinking subset of them. A burst-only kind is
-		// left alone: it does not read the duration, and giving it one would
-		// state a deadline and nothing else.
-		window := stageWindow(members)
-		for j := range members {
-			if !members[j].Spec.Kind.BurstOnly() {
-				members[j].Spec.DurationSeconds = window
-			}
-		}
+	// The stage rules and the combined window are pkg/plan's, the one copy
+	// `burnin run` applies too.
+	if err := burninplan.PlanStages(p.Tests); err != nil {
+		return err
+	}
+	for _, st := range burninplan.StageSpans(p.Tests) {
+		members := p.Tests[st.First : st.Last+1]
 
 		// LAUNCH ORDER WITHIN THE STAGE: the members that hold a sustained load
 		// are swept LAST. They launch in the same pass, one cordon call each,
@@ -136,46 +102,6 @@ func planStages(p *plan, profileOrder, runOrder burninv1alpha1.ExecutionOrder) e
 		})
 	}
 	return nil
-}
-
-// stageSpan is one stage's extent in plan order.
-type stageSpan struct {
-	name        string
-	first, last int
-}
-
-// stageSpans lists the plan's stages in order of first appearance.
-func stageSpans(p *plan) []stageSpan {
-	var out []stageSpan
-	at := map[string]int{}
-	for i, t := range p.Tests {
-		if t.Stage == "" {
-			continue
-		}
-		k, seen := at[t.Stage]
-		if !seen {
-			at[t.Stage] = len(out)
-			out = append(out, stageSpan{name: t.Stage, first: i, last: i})
-			continue
-		}
-		out[k].last = i
-	}
-	return out
-}
-
-// stageWindow is the longest duration among the members that honour one, or 0
-// when every member is burst-only.
-func stageWindow(members []plannedTest) int32 {
-	var window int32
-	for i := range members {
-		if members[i].Spec.Kind.BurstOnly() {
-			continue
-		}
-		if d := executionDurationSeconds(&members[i].Spec); d > window {
-			window = d
-		}
-	}
-	return window
 }
 
 // sweepOn reports whether the sweep should go on to the test after p.Tests[i]
@@ -273,10 +199,10 @@ func sustainedLoadOpenOn(run *burninv1alpha1.BurnInRun, node string) bool {
 // result, and a terminal result does not change.
 func foldStages(run *burninv1alpha1.BurnInRun, p *plan, now time.Time) bool {
 	changed := false
-	for _, st := range stageSpans(p) {
-		members := p.Tests[st.first : st.last+1]
+	for _, st := range burninplan.StageSpans(p.Tests) {
+		members := p.Tests[st.First : st.Last+1]
 		for _, node := range p.Targets {
-			if stageResultFor(run, st.name, node) != nil {
+			if stageResultFor(run, st.Name, node) != nil {
 				continue
 			}
 			results := make([]*burninv1alpha1.TestResult, 0, len(members))
@@ -291,7 +217,7 @@ func foldStages(run *burninv1alpha1.BurnInRun, p *plan, now time.Time) bool {
 			if results == nil {
 				continue
 			}
-			run.Status.Stages = append(run.Status.Stages, foldStage(st.name, node, members, results, now))
+			run.Status.Stages = append(run.Status.Stages, foldStage(st.Name, node, members, results, now))
 			changed = true
 		}
 	}
@@ -307,23 +233,6 @@ func stageResultFor(run *burninv1alpha1.BurnInRun, name, node string) *burninv1a
 	return nil
 }
 
-// stagePhaseRank is the fold's precedence: Error > Failed > Cancelled >
-// Skipped > Passed. It is the Pair and Group precedence with Cancelled placed
-// where it belongs — not a verdict, so below a real Fail, but never a Pass.
-func stagePhaseRank(p burninv1alpha1.RunPhase) int {
-	switch p {
-	case burninv1alpha1.RunPassed:
-		return 0
-	case burninv1alpha1.RunSkipped:
-		return 1
-	case burninv1alpha1.RunCancelled:
-		return 2
-	case burninv1alpha1.RunFailed:
-		return 3
-	}
-	return 4
-}
-
 // finalWindow is when a result's final attempt ran, or false if either end is
 // unknown.
 func finalWindow(res *burninv1alpha1.TestResult) (time.Time, time.Time, bool) {
@@ -337,92 +246,26 @@ func finalWindow(res *burninv1alpha1.TestResult) (time.Time, time.Time, bool) {
 	return start.Time, end.Time, true
 }
 
-// foldStage is the verdict of one stage on one node. Pure.
+// foldStage is the verdict of one stage on one node: pkg/plan's fold, the one
+// copy `burnin run` applies too, over the members' settled results. Pure.
 func foldStage(
 	name, node string,
 	members []plannedTest,
 	results []*burninv1alpha1.TestResult,
 	now time.Time,
 ) burninv1alpha1.StageResult {
-	out := burninv1alpha1.StageResult{
-		Name:          name,
-		Node:          node,
-		Phase:         burninv1alpha1.RunPassed,
-		WindowSeconds: stageWindow(members),
-	}
-	var worst *burninv1alpha1.TestResult
-	var finished time.Time
-	var loaded []*burninv1alpha1.TestResult
+	folded := make([]burninplan.StageMember, 0, len(results))
 	for _, res := range results {
-		out.Tests = append(out.Tests, res.Name)
-		if stagePhaseRank(res.Phase) > stagePhaseRank(out.Phase) {
-			out.Phase, worst = res.Phase, res
+		m := burninplan.StageMember{Name: res.Name, Phase: res.Phase, Message: res.Message}
+		if res.FinishedAt != nil {
+			m.FinishedAt = res.FinishedAt.Time
 		}
-		if res.FinishedAt != nil && res.FinishedAt.After(finished) {
-			finished = res.FinishedAt.Time
+		if start, end, ok := finalWindow(res); ok {
+			m.FinalStart, m.FinalEnd = start, end
 		}
-		if res.Phase != burninv1alpha1.RunSkipped {
-			loaded = append(loaded, res)
-		}
+		folded = append(folded, m)
 	}
-	if finished.IsZero() {
-		finished = now
-	}
-	fin := metav1.NewTime(finished)
-	out.FinishedAt = &fin
-
-	// THE OVERLAP: the interval in which every member that applied load was
-	// running its final attempt. This is what the stage actually measured, and
-	// it can be shorter than the planned window — a member retried after an
-	// Error runs its retry beside whichever siblings are still going, and alone
-	// if none are.
-	var lo, hi time.Time
-	overlapKnown := len(loaded) > 0
-	for i, res := range loaded {
-		s, e, ok := finalWindow(res)
-		if !ok {
-			overlapKnown = false
-			break
-		}
-		if i == 0 || s.After(lo) {
-			lo = s
-		}
-		if i == 0 || e.Before(hi) {
-			hi = e
-		}
-	}
-	if overlapKnown && hi.After(lo) {
-		a, b := metav1.NewTime(lo), metav1.NewTime(hi)
-		out.OverlapStartedAt, out.OverlapEndedAt = &a, &b
-		out.OverlapSeconds = int64(hi.Sub(lo) / time.Second)
-	}
-
-	switch {
-	case stagePhaseRank(out.Phase) > stagePhaseRank(burninv1alpha1.RunSkipped):
-		out.Message = fmt.Sprintf("member %q is %s: %s", worst.Name, worst.Phase, worst.Message)
-	case len(loaded) >= 2 && out.OverlapStartedAt == nil:
-		// FAIL CLOSED. Every member passed, but not together: the stage's whole
-		// claim — this node holds up under these loads AT ONCE — was never put
-		// to the hardware. Passing it would certify a combination nobody ran.
-		out.Phase = burninv1alpha1.RunError
-		out.Message = fmt.Sprintf(
-			"members %s passed but their final attempts never ran at the same time on %s — the stage's "+
-				"combined load was not applied; no verdict for the stage", strings.Join(names(loaded), ", "), node)
-	case len(loaded) < 2:
-		out.Message = fmt.Sprintf("%d of %d members applied load on %s; the rest skipped, so the stage was not a mixed load here",
-			len(loaded), len(results), node)
-	case worst != nil:
-		out.Message = fmt.Sprintf("member %q is %s: %s", worst.Name, worst.Phase, worst.Message)
-	}
-	return out
-}
-
-func names(results []*burninv1alpha1.TestResult) []string {
-	out := make([]string, 0, len(results))
-	for _, r := range results {
-		out = append(out, r.Name)
-	}
-	return out
+	return burninplan.FoldStage(name, node, burninplan.StageWindow(members), folded, now)
 }
 
 // hasRequiredStageError reports whether a stage with a required member folded

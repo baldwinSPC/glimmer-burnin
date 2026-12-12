@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -100,9 +101,23 @@ func TestAStageKilledMidWindowIsChargedOnResumeAndItsContainersStopped(t *testin
 	st := waitJournal(t, dir, stderr, "both stage members in flight", func(st journalState) bool {
 		return len(st.StageInFlight) == 2
 	})
+	// Both containers running, not just journalled as about to start.
+	for _, f := range st.StageInFlight {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Stat(filepath.Join(state, "running."+f.Container)); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s's container never started; stderr:\n%s", f.Test, stderr)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 	_ = syscall.Kill(cli.Process.Pid, syscall.SIGKILL)
 	<-exited
 	waitUnlocked(t, dir)
+	before, _ := os.ReadFile(filepath.Join(state, "argv"))
 
 	// The run settles Error, so the resume exits with the run's code.
 	var ee *exitErr
@@ -115,8 +130,17 @@ func TestAStageKilledMidWindowIsChargedOnResumeAndItsContainersStopped(t *testin
 			t.Errorf("resume never stopped %s (%s); runtime calls:\n%s", f.Container, f.Test, argv)
 		}
 	}
-	if n := strings.Count(string(argv), "\nrun ") + map[bool]int{true: 1}[strings.HasPrefix(string(argv), "run ")]; n != 2 {
-		t.Errorf("%d containers started across both sessions, want the two the first session started", n)
+	runs := func(b []byte) int {
+		n := 0
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(l, "run ") {
+				n++
+			}
+		}
+		return n
+	}
+	if added := runs(argv) - runs(before); added != 0 {
+		t.Errorf("the resume started %d container(s); an interrupted stage is not run again in part", added)
 	}
 	env := finalEnvelope(t, dir)
 	if env.Phase != string(api.RunError) || len(env.Stages) != 1 || env.Stages[0].Phase != string(api.RunError) {
