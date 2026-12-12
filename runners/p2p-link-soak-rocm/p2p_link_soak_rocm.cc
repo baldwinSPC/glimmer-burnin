@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "p2p_soak.h"
@@ -186,10 +187,20 @@ class HipBackend : public p2psoak::Backend {
 
 }  // namespace
 
+// finish prints the RAS deltas as evidence on every path (a no-op once the pass
+// path has printed and judged them), then the marker.
+static int finish(p2psoak::Result::Outcome o, const std::string &reason) {
+  amdras::process().Close(stdout, nullptr);
+  return p2psoak::finish(stdout, o, reason);
+}
+
 int main() {
+  // RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on a
+  // card this pod drove is a measured fault, so it turns a pass into a Fail.
+  amdras::process().Open();
   p2psoak::Config cfg;
   std::string err;
-  if (!p2psoak::configFromEnv(&cfg, &err)) return p2psoak::finish(stdout, p2psoak::Result::Error, err);
+  if (!p2psoak::configFromEnv(&cfg, &err)) return finish(p2psoak::Result::Error, err);
 
   // ── which devices ─────────────────────────────────────────────────────────
   int visible = 0;
@@ -197,13 +208,13 @@ int main() {
   if (ce == hipErrorNoDevice) {
     visible = 0;
   } else if (ce != hipSuccess) {
-    return p2psoak::finish(stdout, p2psoak::Result::Error, hipWhy("hipGetDeviceCount", ce));
+    return finish(p2psoak::Result::Error, hipWhy("hipGetDeviceCount", ce));
   }
   const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
   const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
-  if (plan.outcome == devices::Plan::Fail) return p2psoak::finish(stdout, p2psoak::Result::Fail, plan.message);
-  if (plan.outcome == devices::Plan::Skip) return p2psoak::finish(stdout, p2psoak::Result::Skip, plan.message);
-  if (plan.outcome == devices::Plan::Error) return p2psoak::finish(stdout, p2psoak::Result::Error, plan.message);
+  if (plan.outcome == devices::Plan::Fail) return finish(p2psoak::Result::Fail, plan.message);
+  if (plan.outcome == devices::Plan::Skip) return finish(p2psoak::Result::Skip, plan.message);
+  if (plan.outcome == devices::Plan::Error) return finish(p2psoak::Result::Error, plan.message);
   const int n = plan.count;
 
   HipBackend backend(n);
@@ -213,7 +224,7 @@ int main() {
     reps[d].index = d;
     hipDeviceProp_t prop{};
     if (hipGetDeviceProperties(&prop, d) != hipSuccess)
-      return p2psoak::finish(stdout, p2psoak::Result::Error,
+      return finish(p2psoak::Result::Error,
                              "could not read HIP device properties for device " + std::to_string(d));
     reps[d].name = prop.name;
     reps[d].computeCap = prop.gcnArchName;
@@ -221,7 +232,7 @@ int main() {
     // #564: refused BEFORE the first launch — see gfx_offload.h for why after
     // is too late.
     if (const std::string why = gfxoffload::refusal(gfxoffload::kBuiltTargets, prop.gcnArchName); !why.empty())
-      return p2psoak::finish(stdout, p2psoak::Result::Error, "device " + std::to_string(d) + ": " + why);
+      return finish(p2psoak::Result::Error, "device " + std::to_string(d) + ": " + why);
     char bus[32];
     std::snprintf(bus, sizeof(bus), "%04x:%02x:%02x.0", static_cast<unsigned>(prop.pciDomainID),
                   static_cast<unsigned>(prop.pciBusID), static_cast<unsigned>(prop.pciDeviceID));
@@ -245,7 +256,7 @@ int main() {
       lastDrain = t;
     }
   });
-  if (r.outcome == p2psoak::Result::Skip) return p2psoak::finish(stdout, r.outcome, r.reason);
+  if (r.outcome == p2psoak::Result::Skip) return finish(r.outcome, r.reason);
 
   p2psoak::printMetrics(stdout, r, &reps, visible, cfg);
   const long fatal = kmsg.emit(stdout, busIds);
@@ -253,10 +264,11 @@ int main() {
     std::fputs(p2psoak::renderTelemetry(r).c_str(), stdout);
     std::fputs(devices::renderPerDeviceArtifact(reps).c_str(), stdout);
   }
-  if (r.outcome != p2psoak::Result::Pass) return p2psoak::finish(stdout, r.outcome, r.reason);
+  if (r.outcome != p2psoak::Result::Pass) return finish(r.outcome, r.reason);
   if (fatal > 0)
-    return p2psoak::finish(stdout, p2psoak::Result::Fail,
+    return finish(p2psoak::Result::Fail,
                            std::to_string(fatal) + " fatal kernel event(s) against a device under test during the "
                                                    "soak: " + kmsg.tally.FatalLabel());
-  return p2psoak::finish(stdout, p2psoak::Result::Pass, "");
+  if (std::string why; amdras::process().Close(stdout, &why)) return finish(p2psoak::Result::Fail, why);
+  return finish(p2psoak::Result::Pass, "");
 }

@@ -43,7 +43,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY pcie_link_soak_rocm.cc pcie_link.h device_fold.h rocm_targets check_offload.sh /src/
+COPY pcie_link_soak_rocm.cc pcie_link.h device_fold.h amd_ras.h amd_health.h rocm_targets check_offload.sh /src/
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the

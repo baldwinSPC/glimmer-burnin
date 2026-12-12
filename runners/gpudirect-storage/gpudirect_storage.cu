@@ -553,7 +553,7 @@ int main() {
   std::printf("gds_size_mib=%llu\n", static_cast<unsigned long long>(cfg.sizeBytes >> 20));
   std::printf("gds_io_kib=%llu\n", static_cast<unsigned long long>(cfg.ioBytes >> 10));
   std::printf("gds_seed=%u\n", cfg.seed);
-  std::printf("gds_backends=%s\n", gds::directModes(facts.statusFlags).c_str());
+  std::printf("gds_backends=%s\n", burnin::devices::sanitizeValue(gds::directModes(facts.statusFlags)).c_str());
   std::printf("gds_nvfs_version=%u.%u\n", props.nvfs.major_version, props.nvfs.minor_version);
   if (cf.getVersion != nullptr) {
     int v = 0;
@@ -586,9 +586,9 @@ int main() {
   // ── report ──────────────────────────────────────────────────────────────
   for (const auto &r : results) {
     if (r.index != 0) continue;
-    if (!r.name.empty()) std::printf("gpu_name=%s\n", r.name.c_str());
-    if (!r.computeCap.empty()) std::printf("compute_cap=%s\n", r.computeCap.c_str());
-    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", r.busId.c_str());
+    if (!r.name.empty()) std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(r.name).c_str());
+    if (!r.computeCap.empty()) std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(r.computeCap).c_str());
+    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(r.busId).c_str());
   }
 
   // Only devices with a complete pass report a bandwidth: a number from a
@@ -638,7 +638,7 @@ int main() {
     if (!r.haveFirst) continue;
     std::printf("gds_first_fault_device=%d\n", r.index);
     std::printf("gds_first_fault_offset=0x%llx\n", static_cast<unsigned long long>(r.firstOffset));
-    std::printf("gds_first_fault_side=%s\n", r.firstSide);
+    std::printf("gds_first_fault_side=%s\n", burnin::devices::sanitizeValue(r.firstSide).c_str());
     break;
   }
 

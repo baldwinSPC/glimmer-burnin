@@ -509,7 +509,7 @@ inline void printMetrics(std::FILE *out, const Result &r, std::vector<devices::D
   }
   if (worst != nullptr && allMeasured) {
     std::fprintf(out, "p2p_link_min_bandwidth_gbs=%.2f\n", worstFloor);
-    std::fprintf(out, "p2p_worst_link=%s\n", worst->name().c_str());
+    std::fprintf(out, "p2p_worst_link=%s\n", burnin::devices::sanitizeValue(worst->name()).c_str());
     if (best > 0) std::fprintf(out, "p2p_link_bandwidth_spread_pct=%.2f\n", (best - worstFloor) / best * 100.0);
     double ws = 0;
     bool anyWs = false;
@@ -609,7 +609,7 @@ struct KernelWatch {
     } else if (watch.Available()) {
       std::fprintf(out, "xid_log_dropped=1\n");
     } else if (!watch.Why().empty()) {
-      std::fprintf(out, "xid_source_detail=%s\n", watch.Why().c_str());
+      std::fprintf(out, "xid_source_detail=%s\n", burnin::devices::sanitizeValue(watch.Why()).c_str());
     }
     const long onTest = tally.FatalOn(busIds);
     const long elsewhere = tally.FatalElsewhere(busIds);
@@ -617,7 +617,7 @@ struct KernelWatch {
       std::fprintf(out, "xid_fatal_count=%ld\n", onTest);
       std::fprintf(out, "xid_fatal_other_devices=%ld\n", elsewhere);
       const std::string label = tally.FatalLabel();
-      if (!label.empty()) std::fprintf(out, "kernel_fatal_devices=%s\n", label.c_str());
+      if (!label.empty()) std::fprintf(out, "kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(label).c_str());
     }
     return onTest;
   }

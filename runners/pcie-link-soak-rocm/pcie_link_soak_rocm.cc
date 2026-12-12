@@ -47,6 +47,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "kmsg/kmsg_watch.h"
 #include "pcie_link.h"
@@ -336,6 +337,9 @@ void omitUnlessEveryDevice(std::vector<devices::DeviceReport> *reports, const ch
 }
 
 int wholeRun(const char *marker, int code, const std::string &why) {
+  // The RAS deltas as evidence on every path; a no-op once the pass path has
+  // already printed and judged them.
+  amdras::process().Close(stdout, nullptr);
   std::printf("%s: %s\n", marker, why.c_str());
   return code;
 }
@@ -343,6 +347,9 @@ int wholeRun(const char *marker, int code, const std::string &why) {
 }  // namespace
 
 int main() {
+  // RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on a
+  // card this pod drove is a measured fault, so it turns a pass into a Fail.
+  amdras::process().Open();
   // ── configuration ─────────────────────────────────────────────────────────
   std::string err, warnings;
   auto warn = [&](const std::string &w) {
@@ -404,7 +411,7 @@ int main() {
   std::printf("pcie_chunk_mib=%ld\n", cfg.chunkMiB);
   std::printf("pcie_downgrade_samples=%ld\n", cfg.confirmSamples);
   if (cfg.corMaxPerHour >= 0) std::printf("pcie_aer_cor_max_per_hour=%ld\n", cfg.corMaxPerHour);
-  if (!warnings.empty()) std::printf("config_warnings=%s\n", warnings.c_str());
+  if (!warnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(warnings).c_str());
 
   // ── run ─────────────────────────────────────────────────────────────────
   // The kernel log is watched from here, for the whole window, while the
@@ -435,14 +442,14 @@ int main() {
   // ── report ──────────────────────────────────────────────────────────────
   for (const auto &r : results) {
     if (r.index != 0) continue;
-    if (!r.name.empty()) std::printf("gpu_name=%s\n", r.name.c_str());
-    if (!r.computeCap.empty()) std::printf("gfx_target=%s\n", r.computeCap.c_str());
-    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", r.busId.c_str());
+    if (!r.name.empty()) std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(r.name).c_str());
+    if (!r.computeCap.empty()) std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(r.computeCap).c_str());
+    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(r.busId).c_str());
     if (r.link.watched) {
-      std::printf("pcie_link_expected=%s\n", pl::linkLabel(r.link.expected.gts, r.link.expected.width).c_str());
-      std::printf("pcie_link_worst=%s\n", pl::linkLabel(r.link.worstGTs, r.link.worstWidth).c_str());
+      std::printf("pcie_link_expected=%s\n", pl::linkLabel(r.link.expected.gts, burnin::devices::sanitizeValue(r.link.expected.width)).c_str());
+      std::printf("pcie_link_worst=%s\n", pl::linkLabel(r.link.worstGTs, burnin::devices::sanitizeValue(r.link.worstWidth)).c_str());
     }
-    if (!r.ends.portBdf.empty()) std::printf("pcie_upstream_port=%s\n", r.ends.portBdf.c_str());
+    if (!r.ends.portBdf.empty()) std::printf("pcie_upstream_port=%s\n", burnin::devices::sanitizeValue(r.ends.portBdf).c_str());
   }
 
   std::vector<devices::DeviceReport> reports;
@@ -496,7 +503,7 @@ int main() {
   if (xidClean || fatalOn > 0 || fatalElsewhere > 0) {
     std::printf("xid_fatal_count=%ld\n", fatalOn);
     std::printf("xid_fatal_other_devices=%ld\n", fatalElsewhere);
-    if (!tally.FatalLabel().empty()) std::printf("kernel_fatal_devices=%s\n", tally.FatalLabel().c_str());
+    if (!tally.FatalLabel().empty()) std::printf("kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(tally.FatalLabel()).c_str());
   }
 
   devices::printFold(stdout, reports, visible, windowS, conc.mode, folded, /*spreads=*/{}, /*underMig=*/false);
@@ -515,8 +522,22 @@ int main() {
   // A fatal kernel-log line on a device under test is a measured fault on
   // that device, whatever its copy loop concluded.
   if (fatalOn > 0) codes.push_back(kExitFail);
-  const int combined = devices::combineExitCodes(codes);
+  // A device that declared itself out of scope (an integrated part with no PCIe
+  // link) beside measured ones is set aside, not allowed to turn the board into
+  // a Skip: the measured devices are judged, and the set-aside ones are counted
+  // (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (const auto &r : results) {
+      if (r.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+      }
+    }
+  }
   if (combined == kExitPass) {
+    if (std::string why; amdras::process().Close(stdout, &why)) return wholeRun("PCIE_LINK_SOAK_FAIL", kExitFail, why);
     std::printf("PCIE_LINK_SOAK_PASS\n");
     return kExitPass;
   }

@@ -853,6 +853,9 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
 		caseNoDevice:     {"gemm-sweep-rocm/gfx_precision_test.cc"},
 	}),
+	"gpudirect-storage": cxxRow(map[caseID][]string{
+		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+	}),
 	"gpu-burn": cxxRow(map[caseID][]string{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
 	}),
@@ -867,6 +870,20 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
 	}),
 	"nccl-rocm": cxxRow(nil),
+	"p2p-link-soak": cxxRow(map[caseID][]string{
+		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+	}),
+	"p2p-link-soak-rocm": cxxRow(map[caseID][]string{
+		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+	}),
+	"pcie-link-soak": cxxRow(map[caseID][]string{
+		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
+		caseCounterUnreadable: {"pcie-link-soak/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
+	}),
+	"pcie-link-soak-rocm": cxxRow(map[caseID][]string{
+		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
+		caseCounterUnreadable: {"pcie-link-soak/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
+	}),
 	"power-swing": cxxRow(map[caseID][]string{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
 	}),
