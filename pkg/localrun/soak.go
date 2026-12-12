@@ -9,7 +9,7 @@ import (
 	"time"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/engine"
 )
 
 // ─── Soaks that outlive the session running them ────────────────────────────
@@ -187,33 +187,15 @@ func recordContinuity(s *Segments, started time.Time, ended *time.Time) {
 	}
 }
 
-// gateAggregate applies a soak's gates ONCE to its aggregate, as the
-// operator's gateOutcome does at the last segment.
+// gateAggregate applies a soak's gates ONCE to its aggregate through
+// engine.Gate, as the operator's gateOutcome does at the last segment.
 func gateAggregate(t PlannedTest, agg map[string]string, unmeasurable []string, runnerSaid string) (api.RunPhase, string, evidence) {
 	declared := map[string]bool{}
 	for _, n := range unmeasurable {
 		declared[n] = true
 	}
-	ev := evidence{unmeasurable: append([]string(nil), unmeasurable...)}
-	out := verdict.Evaluate(agg, declared, t.Spec.Thresholds)
-	phase, message := api.RunPassed, runnerSaid
-	if !out.Passed {
-		phase, message = api.RunFailed, out.Message
-		if prior := strings.TrimSpace(runnerSaid); prior != "" {
-			message = strings.TrimSpace(message + " [" + prior + "]")
-		}
-		ev.violations = ViolationsFor(out)
-		if more := out.ViolationSummary(); more != "" {
-			message = strings.TrimSpace(message + " [" + more + "]")
-		}
-	}
-	for _, n := range out.NotEvaluated {
-		ev.notEvaluated = append(ev.notEvaluated, api.NotEvaluated{Metric: n.Metric, Reason: n.Reason})
-	}
-	if why := out.NotEvaluatedMessage(); why != "" {
-		message = strings.TrimSpace(message + " [" + why + "]")
-	}
-	ev.applied = AppliedFor(out)
+	phase, message, ev := evidenceOf(engine.Gate(agg, declared, t.Spec.Thresholds, runnerSaid))
+	ev.unmeasurable = append([]string(nil), unmeasurable...)
 	return phase, message, ev
 }
 
