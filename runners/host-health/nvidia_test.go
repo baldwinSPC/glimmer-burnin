@@ -31,6 +31,13 @@ func healthyGPU() map[string]string {
 		fPCIeReplay:     "0",
 		fTemp:           "41",
 		fPower:          "38.20",
+		fTLimit:         "45",
+		fLinkWidthCur:   "16",
+		fLinkWidthMax:   "16",
+		fLinkGenCur:     "5",
+		fLinkGenMax:     "5",
+		fPowerLimit:     "140.00",
+		fPowerDefault:   "140.00",
 	}
 }
 

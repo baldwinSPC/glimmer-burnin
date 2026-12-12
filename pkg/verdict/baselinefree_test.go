@@ -20,6 +20,16 @@ func TestBaselineFreeGatesAreLintClean(t *testing.T) {
 	}
 }
 
+// cpuSpreads are cpu-bench's spreads across a CPU's cores and NUMA nodes, not
+// across peer devices. They get no default gate on purpose: a heterogeneous
+// part such as GB10 (A725 + X925) spreads widely when healthy (see
+// config/samples/cpu-bench.yaml).
+var cpuSpreads = map[string]bool{
+	"fmaNodeSpreadPct":             true,
+	"hostStreamTriadNodeSpreadPct": true,
+	"fmaCoreSpreadPct":             true,
+}
+
 func TestBaselineFreeGatesCoverEverySpread(t *testing.T) {
 	seen := map[string]bool{}
 	for kind := range spreadGateKinds {
@@ -30,6 +40,9 @@ func TestBaselineFreeGatesCoverEverySpread(t *testing.T) {
 	for _, s := range contract.SpreadMetrics {
 		if s == "hostToDeviceBandwidthSpreadPct" {
 			continue // memory-bw is vendor-shared and only ROCm prints it
+		}
+		if cpuSpreads[s] {
+			continue
 		}
 		if !seen[s] {
 			t.Errorf("spread %s has no default gate on any kind", s)
