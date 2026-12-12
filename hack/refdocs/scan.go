@@ -119,45 +119,108 @@ func scanRunner(root, dir string) (runnerScan, error) {
 			}
 			return nil
 		}
-		switch filepath.Ext(path) {
-		case ".go", ".cu", ".cuh", ".cc", ".h":
-		default:
-			return nil
-		}
-		if strings.Contains(e.Name(), "_test.") {
-			return nil
-		}
 		rel, err := filepath.Rel(base, path)
 		if err != nil {
 			return err
 		}
-		raw, err := fsRoot.ReadFile(rel)
-		if err != nil {
-			return err
-		}
-		var lines []string
-		for _, l := range strings.Split(string(raw), "\n") {
-			lines = append(lines, lineComment.ReplaceAllString(l, ""))
-		}
-		code := blockComment.ReplaceAllString(strings.Join(lines, "\n"), "")
-		for _, se := range sharedEmitters {
-			if e.Name() != se.file && se.call.MatchString(code) {
-				for _, k := range se.keys() {
-					s.addMetrics(kind, k)
-				}
-			}
-		}
-		for _, loc := range quoted.FindAllStringIndex(code, -1) {
-			lit := code[loc[0]+1 : loc[1]-1]
-			s.addMetrics(kind, lit)
-			lineStart := strings.LastIndexByte(code[:loc[0]], '\n') + 1
-			if envName.MatchString(lit) && envRead.MatchString(code[lineStart:loc[0]]) {
-				s.env[lit] = true
-			}
-		}
-		return nil
+		return s.scanFile(kind, fsRoot, rel)
 	})
-	return s, err
+	if err != nil {
+		return s, err
+	}
+	// Since #693 the headers several runners share live once in
+	// runners/common, and a runner's image gets the ones its Dockerfile COPYs
+	// --from=common. What they print is the runner's, as it was when each
+	// runner carried its own copy.
+	shared, err := commonFiles(fsRoot)
+	if err != nil || len(shared) == 0 {
+		return s, err
+	}
+	commonRoot, err := os.OpenRoot(filepath.Join(root, "runners", commonDir))
+	if err != nil {
+		return s, err
+	}
+	defer func() { _ = commonRoot.Close() }()
+	for _, rel := range shared {
+		if err := s.scanFile(kind, commonRoot, rel); err != nil {
+			return s, err
+		}
+	}
+	return s, nil
+}
+
+// commonDir is runners/common, the shared C++ tree (#693): not a runner.
+const commonDir = "common"
+
+// commonFiles lists the files a runner's Dockerfile COPYs --from=common.
+func commonFiles(fsRoot *os.Root) ([]string, error) {
+	df, err := fsRoot.ReadFile("Dockerfile")
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(df), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 || !strings.EqualFold(f[0], "COPY") {
+			continue
+		}
+		var args []string
+		fromCommon := false
+		for _, a := range f[1:] {
+			switch {
+			case a == "--from="+commonDir:
+				fromCommon = true
+			case strings.HasPrefix(a, "--"):
+			default:
+				args = append(args, a)
+			}
+		}
+		if fromCommon && len(args) >= 2 {
+			out = append(out, args[:len(args)-1]...)
+		}
+	}
+	return out, nil
+}
+
+// scanFile adds what one source file, rel under fsRoot, prints and reads.
+func (s runnerScan) scanFile(kind string, fsRoot *os.Root, rel string) error {
+	name := filepath.Base(rel)
+	switch filepath.Ext(name) {
+	case ".go", ".cu", ".cuh", ".cc", ".h":
+	default:
+		return nil
+	}
+	if strings.Contains(name, "_test.") {
+		return nil
+	}
+	raw, err := fsRoot.ReadFile(rel)
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		lines = append(lines, lineComment.ReplaceAllString(l, ""))
+	}
+	code := blockComment.ReplaceAllString(strings.Join(lines, "\n"), "")
+	for _, se := range sharedEmitters {
+		if name != se.file && se.call.MatchString(code) {
+			for _, k := range se.keys() {
+				s.addMetrics(kind, k)
+			}
+		}
+	}
+	for _, loc := range quoted.FindAllStringIndex(code, -1) {
+		lit := code[loc[0]+1 : loc[1]-1]
+		s.addMetrics(kind, lit)
+		lineStart := strings.LastIndexByte(code[:loc[0]], '\n') + 1
+		if envName.MatchString(lit) && envRead.MatchString(code[lineStart:loc[0]]) {
+			s.env[lit] = true
+		}
+	}
+	return nil
 }
 
 func (s runnerScan) addMetrics(kind, lit string) {
@@ -207,7 +270,7 @@ func splitVariant(dir string) (contract.TestKind, string) {
 	return contract.TestKind(dir), ""
 }
 
-// runnerDirs lists runners/ from the filesystem.
+// runnerDirs lists runners/ from the filesystem, less runners/common.
 func runnerDirs(root string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, "runners"))
 	if err != nil {
@@ -215,7 +278,7 @@ func runnerDirs(root string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() && e.Name() != commonDir {
 			out = append(out, e.Name())
 		}
 	}
