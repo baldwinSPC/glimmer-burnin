@@ -58,6 +58,21 @@ type BurnInProfileSpec struct {
 	// +optional
 	FaultWatch *FaultWatchSpec `json:"faultWatch,omitempty"`
 
+	// NodeAgent reads every test's node-telemetry window from the node agent
+	// (`burnin agent`, docs/node-agent.md), so the node* metrics reach the
+	// verdict in a cluster the way they do under `burnin run`.
+	//
+	// Unset (the default) changes nothing, and a threshold on a node* metric
+	// fails closed because nothing reports one. When set, each runner pod gets
+	// a native sidecar from Image that opens a window on the agent's socket as
+	// the pod starts and closes it once the runner exits. An agent that is
+	// absent or unreachable merges NO node* metric (omitted, never zero), so
+	// such a gate still fails closed. The sidecar runs as uid 65532 with
+	// socketGroup as its group, mounts only SocketDir, read-only, and holds no
+	// privilege; the runner container is not given either.
+	// +optional
+	NodeAgent *NodeAgentSpec `json:"nodeAgent,omitempty"`
+
 	// Order is how a run walks this profile across its targets: TestMajor
 	// (the default: each test finishes everywhere before the next starts) or
 	// NodeMajor (each node runs the whole profile before its slot goes to the
@@ -112,6 +127,38 @@ type FaultWatchSpec struct {
 	// +kubebuilder:default=true
 	Required *bool `json:"required,omitempty"`
 }
+
+// NodeAgentSpec says how runner pods reach the node agent's socket.
+type NodeAgentSpec struct {
+	// Image runs the window sidecar (`burnin agent window`). It must carry
+	// /burnin: the operator's own image does, at the same tag the agent's
+	// DaemonSet runs.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Image string `json:"image"`
+	// SocketDir is the host directory holding the agent's socket, agent.sock
+	// (default /run/glimmer-burnin, where the shipped DaemonSet and systemd
+	// unit put it).
+	// +kubebuilder:default="/run/glimmer-burnin"
+	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:Pattern=`^/`
+	// +optional
+	SocketDir string `json:"socketDir,omitempty"`
+	// SocketGroup is the group the agent hands its socket to (its
+	// --socket-gid). The socket is mode 0660, so the sidecar runs with this
+	// as its group and with no other grant. The default is the group the
+	// shipped DaemonSet and the chart's nodeAgent.socketGroup use.
+	// +kubebuilder:default=2001
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
+	// +optional
+	SocketGroup int64 `json:"socketGroup,omitempty"`
+}
+
+// DefaultNodeAgentSocketGroup is NodeAgentSpec.SocketGroup's default, and the
+// --socket-gid the shipped DaemonSet and the chart start the agent with.
+// hack/chart holds the three to one value.
+const DefaultNodeAgentSocketGroup int64 = 2001
 
 // AcceleratorModePolicy lists, per mode dimension, the values a profile
 // accepts. An empty list keeps that dimension's whole-device default; "any"

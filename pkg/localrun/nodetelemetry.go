@@ -85,16 +85,7 @@ func mergeNodeTelemetry(parsed runner.Result, agg *nodetelemetry.Aggregates) run
 	if unmeasurable == nil {
 		unmeasurable = map[string]bool{}
 	}
-	for name, v := range agg.Metrics {
-		if _, ok := metrics[name]; ok || unmeasurable[name] {
-			continue
-		}
-		if v == nodetelemetry.NotAvailable {
-			unmeasurable[name] = true
-			continue
-		}
-		metrics[name] = v
-	}
+	nodetelemetry.MergeInto(metrics, unmeasurable, agg.Metrics)
 	parsed.Metrics, parsed.Unmeasurable = metrics, unmeasurable
 	return parsed
 }
