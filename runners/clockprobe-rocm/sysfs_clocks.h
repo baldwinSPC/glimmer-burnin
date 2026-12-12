@@ -266,18 +266,65 @@ inline std::optional<double> ReadPowerCapDefaultW(const Card &c) {
 	return *v / 1e6;
 }
 
-// ReadMclkTopMHz is the top state of pp_dpm_mclk, the memory clock ladder, in
-// the same grammar as pp_dpm_sclk. Nullopt where there is no memory ladder
-// (an APU shares system memory) or it does not parse.
-inline std::optional<double> ReadMclkTopMHz(const Card &c) {
+// MclkRating is the memory clock ladder's top (pp_dpm_mclk, the same grammar
+// as pp_dpm_sclk): memClockPct's denominator (#301), and the catalog check's.
+//
+// Three states, under the rule the SM ladder follows (#969). Known: the top
+// level, in MHz. NotApplicable: the driver exposes NO pp_dpm_mclk at all on a
+// card whose pp_dpm_sclk it does expose — the driver's own statement that this
+// part has no memory clock ladder to rate, so memClockPct is declared n/a.
+// Unreadable: the file is there and could not be read or parsed, or has no
+// positive level — missing evidence, which leaves the part unjudged (Error).
+struct MclkRating {
+	enum State { Known, NotApplicable, Unreadable };
+	State state = Unreadable;
+	double mhz = 0;
+	std::string why; // Unreadable only
+};
+
+inline MclkRating ReadMclkRating(const Card &c) {
+	MclkRating r;
+	const auto path = c.device / "pp_dpm_mclk";
+	std::error_code ec;
+	const bool present = std::filesystem::exists(path, ec);
+	if (ec) {
+		r.why = "pp_dpm_mclk could not be checked: " + ec.message();
+		return r;
+	}
+	if (!present) {
+		r.state = MclkRating::NotApplicable;
+		return r;
+	}
+	const auto text = ReadFileTrim(path);
+	if (!text) {
+		r.why = "pp_dpm_mclk is present but unreadable";
+		return r;
+	}
+	DpmTable t;
+	std::string err;
+	if (!ParseDpmSclk(*text, &t, &err)) {
+		r.why = "pp_dpm_mclk does not parse: " + err;
+		return r;
+	}
+	if (!(t.ratedMHz() > 0)) {
+		r.why = "pp_dpm_mclk ladder has no positive level";
+		return r;
+	}
+	r.state = MclkRating::Known;
+	r.mhz = t.ratedMHz();
+	return r;
+}
+
+// ReadMclkCurrentMHz is the memory clock level the driver marked active in
+// pp_dpm_mclk. Nullopt when it cannot be read, does not parse, or no level
+// carries the marker: one missed sample, never a zero.
+inline std::optional<double> ReadMclkCurrentMHz(const Card &c) {
 	const auto text = ReadFileTrim(c.device / "pp_dpm_mclk");
 	if (!text) return std::nullopt;
 	DpmTable t;
 	std::string err;
-	if (!ParseDpmSclk(*text, &t, &err)) return std::nullopt;
-	const double top = t.ratedMHz();
-	if (top <= 0) return std::nullopt;
-	return top;
+	if (!ParseDpmSclk(*text, &t, &err) || t.currentIndex < 0) return std::nullopt;
+	return t.currentMHz();
 }
 
 inline std::optional<double> ReadBusyPct(const Card &c) {
