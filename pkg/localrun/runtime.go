@@ -397,7 +397,25 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 		args = append(args, "--privileged")
 	}
 	if spec.User != nil {
-		args = append(args, "--user", strconv.FormatInt(*spec.User, 10))
+		u := strconv.FormatInt(*spec.User, 10)
+		if spec.Group != nil {
+			u += ":" + strconv.FormatInt(*spec.Group, 10)
+		}
+		args = append(args, "--user", u)
+	}
+	if spec.NoNewPrivileges {
+		args = append(args, "--security-opt", "no-new-privileges")
+	}
+	if spec.ReadOnlyRoot {
+		args = append(args, "--read-only")
+	}
+	for _, p := range spec.Tmpfs {
+		args = append(args, "--tmpfs", p)
+	}
+	// Drop first, then add: the runtime applies --cap-add over --cap-drop ALL,
+	// so the container holds exactly the named capabilities.
+	if spec.CapDropAll {
+		args = append(args, "--cap-drop", "ALL")
 	}
 	for _, c := range spec.CapAdd {
 		args = append(args, "--cap-add", c)

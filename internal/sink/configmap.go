@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -20,6 +21,14 @@ import (
 // an object at ~1MiB; staying under it with headroom keeps a long run's
 // accumulated deliveries from wedging the sink with an unwritable object.
 const maxConfigMapBytes = 900 * 1024
+
+// ConfigMapAttestationSuffix names an entry's attestation: the envelope under
+// data[K] is signed by the DSSE envelope under binaryData[K + suffix], where K
+// is the DeliveryID (or, for a checkpoint, the run's one checkpoint key) — the
+// same attestation a webhook delivery carries in AttestationHeader, as JSON
+// rather than base64 of it. It lives in binaryData so that data holds nothing
+// but envelopes, which every reader written before signing existed assumes.
+const ConfigMapAttestationSuffix = ".dsse.json"
 
 // checkpointKeyPrefix names the one key a run's checkpoints share.
 const checkpointKeyPrefix = "checkpoint-"
@@ -44,6 +53,10 @@ type ConfigMap struct {
 	Client    client.Client
 	Namespace string
 	Name      string
+	// Signer, when set, signs every stored envelope (see
+	// ConfigMapAttestationSuffix). Build takes the process-wide one
+	// (SetEnvelopeSigner), for the reason Webhook does.
+	Signer attest.Signer
 }
 
 // Describe names the destination.
@@ -58,12 +71,22 @@ func (c *ConfigMap) Deliver(ctx context.Context, env *contract.Envelope) error {
 	if err != nil {
 		return Permanent(fmt.Errorf("encode envelope: %w", err))
 	}
+	// Signed before anything is written, so a failure to sign (a KMS that is
+	// briefly unreachable) is retried and never leaves an unsigned verdict
+	// behind for a reader that requires signatures to trip over.
+	var att []byte
+	if c.Signer != nil {
+		if att, err = attestEntry(body, c.Signer); err != nil {
+			return fmt.Errorf("sign envelope for %s: %w", c.Describe(), err)
+		}
+	}
 
 	key := env.DeliveryID
 	checkpoint := env.Reason == contract.ReasonCheckpoint
 	if checkpoint {
 		key = checkpointDataKey(env.Run.UID)
 	}
+	attKey := key + ConfigMapAttestationSuffix
 
 	var cm corev1.ConfigMap
 	err = c.Client.Get(ctx, types.NamespacedName{Namespace: c.Namespace, Name: c.Name}, &cm)
@@ -75,6 +98,9 @@ func (c *ConfigMap) Deliver(ctx context.Context, env *contract.Envelope) error {
 		}
 		if total := dataSize(cm.Data); total > maxConfigMapBytes {
 			return c.tooLarge(total)
+		}
+		if att != nil {
+			cm.BinaryData = map[string][]byte{attKey: att}
 		}
 		if createErr := c.Client.Create(ctx, &cm); createErr != nil {
 			// A racing create is not a failure: another delivery got there
@@ -93,10 +119,13 @@ func (c *ConfigMap) Deliver(ctx context.Context, env *contract.Envelope) error {
 	if cm.Data == nil {
 		cm.Data = map[string]string{}
 	}
+	_, signed := cm.BinaryData[attKey]
 	if existing, ok := cm.Data[key]; ok {
-		if existing == string(body) {
+		if existing == string(body) && (att == nil || signed) {
 			// Already delivered, byte for byte. This is the redelivery case
-			// the DeliveryID exists for.
+			// the DeliveryID exists for. An existing attestation is kept
+			// rather than replaced: it signs these same bytes, and an ECDSA
+			// re-signature would differ only to cause a pointless write.
 			return nil
 		}
 		if checkpoint && newerCheckpoint(existing, env.CheckpointSequence) {
@@ -105,14 +134,33 @@ func (c *ConfigMap) Deliver(ctx context.Context, env *contract.Envelope) error {
 		}
 	}
 	cm.Data[key] = string(body)
+	if att != nil {
+		if cm.BinaryData == nil {
+			cm.BinaryData = map[string][]byte{}
+		}
+		cm.BinaryData[attKey] = att
+	} else {
+		// The body changed and nothing signs the new one, so an attestation
+		// left over from the old body would sign bytes that are no longer
+		// here; a verifier would report it as tampering. Remove it.
+		delete(cm.BinaryData, attKey)
+	}
 
-	if dataSize(cm.Data) > maxConfigMapBytes {
+	if dataSize(cm.Data)+binarySize(cm.BinaryData) > maxConfigMapBytes {
 		// Only checkpoints are evictable, and never the entry just written:
 		// for a checkpoint that spares its own evidence, for a verdict it
-		// removes every checkpoint, the run's own included.
+		// removes every checkpoint, the run's own included. An evicted
+		// checkpoint's attestation goes with it.
 		evictCheckpoints(cm.Data, key)
+		for k := range cm.BinaryData {
+			if base, ok := strings.CutSuffix(k, ConfigMapAttestationSuffix); ok && isCheckpointKey(base) {
+				if _, kept := cm.Data[base]; !kept {
+					delete(cm.BinaryData, k)
+				}
+			}
+		}
 	}
-	if total := dataSize(cm.Data); total > maxConfigMapBytes {
+	if total := dataSize(cm.Data) + binarySize(cm.BinaryData); total > maxConfigMapBytes {
 		// Failing loudly beats writing an object the API server will reject, or
 		// silently dropping a verdict to make room. Only checkpoints are ever
 		// evicted, so what is left is verdicts this object cannot hold.
@@ -169,4 +217,26 @@ func dataSize(data map[string]string) int {
 		n += len(k) + len(v)
 	}
 	return n
+}
+
+func binarySize(data map[string][]byte) int {
+	n := 0
+	for k, v := range data {
+		n += len(k) + len(v)
+	}
+	return n
+}
+
+// attestEntry is the DSSE attestation of one stored envelope: the same
+// statement AttestBody puts in a webhook header, as compact JSON.
+func attestEntry(body []byte, s attest.Signer) ([]byte, error) {
+	st, err := attest.EnvelopeStatement(attestedSubjectName, body)
+	if err != nil {
+		return nil, err
+	}
+	env, err := attest.SignWith(st, s)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(env)
 }

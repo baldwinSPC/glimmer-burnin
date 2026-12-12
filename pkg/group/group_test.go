@@ -209,3 +209,59 @@ func TestCombine_InvalidNamesAreDeduped(t *testing.T) {
 		t.Errorf("InvalidNames = %v, want the SET", c.InvalidNames)
 	}
 }
+
+// A Group-scope power-swing pulse run is a RACK test: each rank judges its own
+// devices (the runner fails on a fault it observed), and the fold is the
+// rack-level aggregate. Before the pulse metrics carried a Combination, every
+// per-node figure the ranks disagreed on — every power reading, and the fault
+// counter of the one node that faulted — was dropped as unmeasurable, so the
+// rack result kept the verdict but lost the evidence for it.
+func TestCombine_PulseRackAggregate(t *testing.T) {
+	node := func(v runner.Verdict, exit int, delta, lag, lost, wait string) *runner.Result {
+		return res(v, exit, map[string]string{
+			"pulseSync":                 "group-barrier",
+			"pulsePowerDeltaW":          delta,
+			"pulseStepLagMaxMs":         lag,
+			"pulseMinClockPct":          "90",
+			"pulseLostDevices":          lost,
+			"pulsePowerCapDrops":        "0",
+			"syncBarrierWaitMs":         wait,
+			"pulseSteps":                "600",
+			"pulseEdgesPerSecond":       "20",
+			"pulseXidUnattributed":      "0",
+			"pulsePowerDeltaMinDeviceW": "100",
+		})
+	}
+	root := node(runner.VerdictPass, 0, "4000", "0.2", "0", "1500")
+	root.Metrics["syncBarrierRanks"] = "3"
+	root.Metrics["syncBarrierSkewBoundMs"] = "0.4"
+	ranks := ranksOf(
+		root,
+		node(runner.VerdictFail, 1, "3900", "0.9", "1", "300"),
+		node(runner.VerdictPass, 0, "4100", "0.3", "0", "20"),
+	)
+	ranks[2].Result.Metrics["pulseMinClockPct"] = "85"
+
+	c := Combine(ranks)
+	if c.Verdict != runner.VerdictFail || c.ExitCode != 1 {
+		t.Errorf("verdict %v exit %d, want Fail/1: the node that lost a device decides the rack", c.Verdict, c.ExitCode)
+	}
+	want := map[string]string{
+		"pulsePowerDeltaW":       "12000", // the rack's step, as NVML saw it: the sum over nodes
+		"pulseStepLagMaxMs":      "0.9",   // the latest any node stepped
+		"pulseMinClockPct":       "85",    // the deepest clock dip anywhere
+		"pulseLostDevices":       "1",     // every node's faults
+		"syncBarrierWaitMs":      "1500",  // the longest any rank waited
+		"syncBarrierRanks":       "3",     // the root's own count
+		"syncBarrierSkewBoundMs": "0.4",
+		"pulseSync":              "group-barrier",
+	}
+	for k, v := range want {
+		if got, ok := c.Metrics[k]; !ok || got != v {
+			t.Errorf("%s = %q (present %v), want %q", k, got, ok, v)
+		}
+		if c.Unmeasurable[k] {
+			t.Errorf("%s was dropped as unmeasurable; the rack aggregate needs it", k)
+		}
+	}
+}

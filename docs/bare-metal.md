@@ -26,7 +26,74 @@ through a symlink, nothing present that the run did not write. A run
 interrupted before it finished filing has no `SHA256SUMS`, and `verify` says
 the directory is unsealed rather than trusting it. This proves the evidence is
 intact, not who produced it; anyone able to edit a file can rewrite the sums
-too, which is what signing (#175) is for.
+too.
+
+**A sealed result can be signed.** `burnin attest sign --key KEY.pem DIR`
+writes `DIR/ATTESTATION.dsse.json`: a [DSSE][dsse] envelope holding an
+[in-toto Statement v1][intoto] whose subject is the digest of `SHA256SUMS`
+(and so, transitively, of every file the run wrote) and whose predicate
+(`https://github.com/baldwinSPC/glimmer-burnin/attestation/burnin/v1`) carries
+the run, the reason and phase of its terminal envelope, the baseline flag, the
+nodes, the hardware fingerprint, the producer and the runner images that
+executed (`runnerImages`). `burnin attest verify --key
+PUB.pem DIR` checks the signature, re-runs `burnin verify`, compares the
+digest, and re-derives the predicate from the directory, refusing one that
+disagrees. A single envelope file is signed the same way, over its exact
+bytes, into `FILE.dsse.json`. Keys are Ed25519 or ECDSA P-256 PEM (`burnin
+attest keygen --out PREFIX`, `openssl genpkey`, or a public key exported from a
+KMS). The attestation is not listed in `SHA256SUMS`, which it signs; a
+directory resealed after signing fails `attest verify`, which is the point.
+
+**`burnin run --sign-key KEY.pem` signs as it files.** After sealing
+`--results-dir` it writes the attestation above, and every `--sink-url`
+delivery carries one over its exact body in the `Burnin-Attestation` header
+(see below). The key is read before anything runs, so a bad path fails in the
+first second, not after the soak. `burnin verify --key PUB.pem DIR` then checks
+integrity and origin together, and fails a directory with no attestation:
+unsigned never passes for signed.
+
+**Signed deliveries.** With `--sign-key` on the CLI, or `--envelope-signing-key`
+on the operator (Helm: `envelopeSigning.secretName`), every webhook POST
+carries `Burnin-Attestation: base64(DSSE JSON)`, an attestation whose subject
+is the sha256 of the request body. The body is unchanged, so a receiver that
+ignores the header sees no difference. To check one, save the body as
+`FILE`, `base64 -d` the header into `FILE.dsse.json`, and run `burnin attest
+verify --key PUB.pem FILE`. A signing failure (a KMS briefly unreachable) is
+retried; a delivery is never sent unsigned by a signer that is configured.
+A key held in a KMS or HSM plugs in through `pkg/attest`'s `Signer`
+interface, which adapts any `crypto.Signer`.
+
+**Runner images in the predicate.** `runnerImages` names the code that
+measured. From `burnin run` it is the image reference the CLI handed to the
+container runtime, which is a digest only where that reference was pinned by
+one (the default images are pinned by tag). In-cluster it is the kubelet's
+`imageID` for each runner container, which is the digest that ran. A result
+that ran no container names none.
+
+**Receivers that cannot verify DSSE.** `--sink-hmac-key-file FILE` (32 or more
+bytes, used byte for byte) adds `Burnin-Signature-256: sha256=<hex>`, the
+HMAC-SHA256 of the exact body. It proves the sender holds a key the receiver
+also holds, so it authenticates the channel, not the verdict's origin; the
+attestation is the origin proof.
+
+**Keyless (Sigstore) signing is not implemented.** The only Go client that
+builds on this toolchain, `sigstore-go`, pulls in `hashicorp/go-retryablehttp`
+and `go-cleanhttp`, which are MPL-2.0 and not on `hack/licenses-allowed.txt`.
+A standard-library client would also have to verify Fulcio certificate chains
+against a TUF-distributed trust root and Rekor inclusion proofs before a
+short-lived certificate means anything, which is a project of its own. Use a
+key, or a KMS key through `Signer`, in the meantime.
+
+[dsse]: https://github.com/secure-systems-lab/dsse
+[intoto]: https://github.com/in-toto/attestation
+
+**Each attempt's artifacts are filed under the seal.** Whatever a runner fenced
+on stdout — a soak's `devlog.ndjson` and `telemetry.jsonl`, dcgmi's own
+document — lands in `artifacts/<test>/attempt-<N>/`, byte for byte, beside an
+`index.json` giving each one's media type, size and digest, or why it was not
+kept. They are written as each attempt finishes, so an interrupted run keeps
+the evidence of every attempt that did. The operator keeps the same artifacts
+in the run's artifact ConfigMap.
 
 **A sealed result can be sanitised for sharing.** `burnin sanitize
 --results-dir IN --out OUT` writes a copy for an RMA desk, a vendor or another

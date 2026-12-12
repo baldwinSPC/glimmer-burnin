@@ -41,6 +41,24 @@ rbac:
   # role yourself — the operator cannot run without one, and a narrower role
   # fails at runtime as permission errors that read like bugs.
   create: true
+  # watchNamespaces scopes the operator to these namespaces. Empty (the
+  # default) is one ClusterRole over every namespace. Set, the chart renders a
+  # minimal ClusterRole (Nodes, the kube-system Namespace read, cluster-wide
+  # BurnInRun get/list for admission and the cordon reaper, and cluster-wide
+  # Pod list/watch so pre-flight sees every pod on a target node) plus a Role in each
+  # listed namespace and the release namespace, and starts the manager with
+  # --watch-namespaces. BurnInRuns outside the list are not reconciled.
+  watchNamespaces: []
+
+# Drain before load (spec.target.drain).
+drain:
+  # allowEviction grants the manager create on pods/eviction cluster-wide and
+  # starts it with --allow-eviction, which is what spec.target.drain.mode Evict
+  # needs. Off (the default), the operator cannot evict anybody's pods, and a
+  # run asking for an Evict drain is refused at start (Admitted=False, reason
+  # EvictionNotGranted) before it holds a node. Refuse and None drains need
+  # nothing extra.
+  allowEviction: false
 
 # Tolerations that matter, and why.
 #
@@ -147,3 +165,14 @@ networkPolicy:
 # the fleet in every delivered envelope, so a consumer aggregating several
 # clusters can tell them apart.
 extraArgs: []
+
+# Sign every Webhook delivery with a key the operator holds: a DSSE envelope
+# with an in-toto statement over the exact body, in the Burnin-Attestation
+# header. ConfigMap-sink entries are signed too, into binaryData
+# "<deliveryId>.dsse.json" ('burnin verify --configmap' checks them). The Secret (created by you, e.g. from 'burnin attest keygen') holds a
+# PKCS#8 PEM Ed25519 or ECDSA P-256 private key under `key`. Empty secretName:
+# deliveries are unsigned. A Secret that is missing or unreadable keeps the
+# operator from starting rather than letting it deliver unsigned.
+envelopeSigning:
+  secretName: ""
+  key: key.pem

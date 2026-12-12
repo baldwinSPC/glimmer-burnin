@@ -14,7 +14,7 @@
 # per-runner platform awareness before this is ever published (issue #319).
 #
 # Licensing:
-#   - our source        Apache-2.0   (gpu_burn_rocm.cc, soak_core_rocm.h)
+#   - our source        Apache-2.0   (gpu_burn_rocm.cc, soak_core_rocm.h, hwmon_labels.h)
 #   - third-party       none linked beyond the HIP runtime
 #   - shipped runtime   MIT          (ROCm HIP runtime and its ROCm deps)
 #
@@ -35,6 +35,8 @@ FROM ${ROCM_IMAGE} AS build
 #   gfx942   Instinct MI300X/MI325X
 ARG GPU_TARGETS="gfx1151 gfx1100 gfx942"
 
+COPY devlog.h /src/devlog.h
+
 RUN set -eu; \
     hipcc=/opt/rocm/bin/hipcc; \
     if [ ! -x "$hipcc" ]; then \
@@ -46,7 +48,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY gpu_burn_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h hwmon_temp.h /src/
+COPY gpu_burn_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h vram_budget.h /src/
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \

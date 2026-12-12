@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
@@ -112,9 +113,14 @@ func (r *BurnInRunReconciler) storeArtifacts(
 		return dropAll(artifacts, fmt.Sprintf("could not read %s: %v", cmName, err))
 	}
 
+	// #755: when this pod's evidence would not fit, make room by evicting the
+	// MIDDLE of the run's record before refusing anything. Applied to the refs
+	// only once the ConfigMap write has landed (see below).
+	evictions := r.planEvictions(ctx, run, cm, podName, incomingBytes(cm, testName, podName, artifacts))
+	wrote := len(evictions) > 0
+
 	used := configMapBytes(cm)
 	refs := make([]burninv1alpha1.ArtifactRef, 0, len(artifacts))
-	wrote := false
 
 	for _, a := range artifacts {
 		ref := burninv1alpha1.ArtifactRef{
@@ -146,7 +152,7 @@ func (r *BurnInRunReconciler) storeArtifacts(
 				len(a.Payload), maxArtifactBytes)
 			refs = append(refs, ref)
 			continue
-		case used+len(key)+len(a.Payload) > maxRunArtifactBytes:
+		case used-storedBytes(cm, key)+len(key)+len(a.Payload) > maxRunArtifactBytes:
 			ref.Dropped = fmt.Sprintf(
 				"the run's %d-byte artifact budget is exhausted (%d used); evidence not kept",
 				maxRunArtifactBytes, used)
@@ -154,6 +160,9 @@ func (r *BurnInRunReconciler) storeArtifacts(
 			continue
 		}
 
+		// A re-harvest of the same pod rewrites the same key; counting it twice
+		// would refuse, or evict for, evidence that is already stored.
+		used -= storedBytes(cm, key)
 		setArtifactData(cm, key, a.Payload)
 		used += len(key) + len(a.Payload)
 		wrote = true
@@ -179,7 +188,11 @@ func (r *BurnInRunReconciler) storeArtifacts(
 				refs[i].Dropped = fmt.Sprintf("could not write %s: %v", cmName, err)
 			}
 		}
+		// The evictions did not land either, so the refs they would have
+		// rewritten still point at payloads that are still there.
+		return refs
 	}
+	applyEvictions(run, evictions)
 	return refs
 }
 
@@ -388,4 +401,184 @@ func (r *BurnInRunReconciler) harvestArtifacts(
 		node = nodes[0]
 	}
 	recordArtifacts(resultFor(run, testName, node), r.storeArtifacts(ctx, run, testName, podName, artifacts))
+}
+
+// ─── The rolling budget (#755) ────────────────────────────────────────────────
+//
+// The budget used to be first come, first kept: a segmented soak filled the
+// run's ConfigMap in its first few segments, and every later segment's
+// evidence — including the segment that FAILED, the one an engineer actually
+// opens — was refused. That is exactly backwards for a soak, whose interesting
+// moments are its start, its end and the window around a failure.
+//
+// So, when a pod's artifacts would not fit, payloads are evicted to make room,
+// MIDDLE FIRST. Never evicted:
+//
+//   - the first pod of each result that stored anything (the baseline the rest
+//     of the run is compared against);
+//   - the latest pod of each result (its last segment so far), and the pod
+//     being harvested now;
+//   - every pod whose attempt did not pass, and the pod stored just before it
+//     (the lead-up to the failure). truncateAttempts never drops a non-passing
+//     attempt, so this is always decidable from the status.
+//
+// An evicted ref keeps its name, size and digest and says it was evicted, so
+// "this segment had a devlog and it was given up for space" is never confused
+// with "this segment produced none". When an ArtifactArchive is wired the
+// payload is offered to it first, and the note says where it went.
+//
+// Only payloads some ref points at are candidates: anything else in the
+// ConfigMap is not this file's to remove.
+
+// ArtifactArchive takes payloads the run's ConfigMap can no longer hold.
+//
+// It is the seam for object-storage shipping. Nothing implements it yet: the S3
+// sink that would is not on main, and until it is an evicted payload is simply
+// gone, with a ref that says so.
+type ArtifactArchive interface {
+	// Archive stores the payload and returns where, in a form a reader can
+	// follow (e.g. "s3://bucket/key"). An error leaves the eviction standing.
+	Archive(ctx context.Context, run *burninv1alpha1.BurnInRun, key string, payload []byte) (string, error)
+}
+
+// eviction is one ref to rewrite once the ConfigMap write has landed.
+type eviction struct {
+	result, ref int
+	note        string
+}
+
+// incomingBytes is what this pod's storable artifacts would add.
+func incomingBytes(cm *corev1.ConfigMap, testName, podName string, artifacts []runner.Artifact) int {
+	n := 0
+	for _, a := range artifacts {
+		if a.Dropped != "" || len(a.Payload) > maxArtifactBytes {
+			continue
+		}
+		if key, err := artifactKey(testName, podName, a.Name); err == nil {
+			n += len(key) + len(a.Payload) - storedBytes(cm, key)
+		}
+	}
+	return n
+}
+
+// podOfKey recovers the pod from a key artifactKey built, without guessing at
+// dots: both ends of the key are known.
+func podOfKey(res *burninv1alpha1.TestResult, ref burninv1alpha1.ArtifactRef) string {
+	rest := strings.TrimPrefix(ref.Key, res.Name+".")
+	if rest == ref.Key {
+		return ""
+	}
+	pod := strings.TrimSuffix(rest, "."+ref.Name)
+	if pod == rest {
+		return ""
+	}
+	return pod
+}
+
+// protectedPods is every pod of one result whose evidence must not be evicted.
+func protectedPods(res *burninv1alpha1.TestResult) map[string]bool {
+	keep := map[string]bool{}
+	var order []string
+	seen := map[string]bool{}
+	for _, ref := range res.Artifacts {
+		if ref.Key == "" || ref.Dropped != "" {
+			continue
+		}
+		if pod := podOfKey(res, ref); pod != "" && !seen[pod] {
+			seen[pod] = true
+			order = append(order, pod)
+		}
+	}
+	if len(order) == 0 {
+		return keep
+	}
+	keep[order[0]] = true
+	keep[order[len(order)-1]] = true
+	failed := map[string]bool{}
+	for _, a := range res.Attempts {
+		if a.PodName != "" && a.Phase != "" && a.Phase != burninv1alpha1.RunPassed {
+			failed[a.PodName] = true
+		}
+	}
+	for i, pod := range order {
+		if failed[pod] {
+			keep[pod] = true
+			if i > 0 {
+				keep[order[i-1]] = true
+			}
+		}
+	}
+	return keep
+}
+
+// planEvictions removes payloads from cm, middle first, until need more bytes
+// fit, and returns the ref rewrites to apply once cm is written. It returns
+// nothing when there is room already or nothing may be evicted.
+func (r *BurnInRunReconciler) planEvictions(
+	ctx context.Context, run *burninv1alpha1.BurnInRun, cm *corev1.ConfigMap, podName string, need int,
+) []eviction {
+	over := configMapBytes(cm) + need - maxRunArtifactBytes
+	if need <= 0 || over <= 0 {
+		return nil
+	}
+	var out []eviction
+	for i := range run.Status.Results {
+		res := &run.Status.Results[i]
+		keep := protectedPods(res)
+		for j, ref := range res.Artifacts {
+			if over <= 0 {
+				return out
+			}
+			if ref.Key == "" || ref.Dropped != "" {
+				continue
+			}
+			pod := podOfKey(res, ref)
+			if pod == "" || pod == podName || keep[pod] {
+				continue
+			}
+			payload, inData := cm.Data[ref.Key]
+			bin, inBinary := cm.BinaryData[ref.Key]
+			if !inData && !inBinary {
+				continue
+			}
+			if inBinary {
+				payload = string(bin)
+			}
+			note := fmt.Sprintf("evicted to keep the run's %d-byte artifact budget: the first and latest "+
+				"segments and any failure window are kept, middle segments are given up first", maxRunArtifactBytes)
+			if r.ArtifactArchive != nil {
+				if where, err := r.ArtifactArchive.Archive(ctx, run, ref.Key, []byte(payload)); err == nil {
+					note += "; archived at " + where
+				} else {
+					note += fmt.Sprintf("; archiving failed: %v", err)
+				}
+			}
+			delete(cm.Data, ref.Key)
+			delete(cm.BinaryData, ref.Key)
+			over -= len(ref.Key) + len(payload)
+			out = append(out, eviction{result: i, ref: j, note: note})
+		}
+	}
+	return out
+}
+
+// applyEvictions rewrites the evicted refs. Name, size and digest stay: what
+// was lost is still worth knowing.
+func applyEvictions(run *burninv1alpha1.BurnInRun, evictions []eviction) {
+	for _, e := range evictions {
+		ref := &run.Status.Results[e.result].Artifacts[e.ref]
+		ref.ConfigMap, ref.Key = "", ""
+		ref.Dropped = e.note
+	}
+}
+
+// storedBytes is what key already occupies in cm, as configMapBytes counts it.
+func storedBytes(cm *corev1.ConfigMap, key string) int {
+	if v, ok := cm.Data[key]; ok {
+		return len(key) + len(v)
+	}
+	if v, ok := cm.BinaryData[key]; ok {
+		return len(key) + len(v)
+	}
+	return 0
 }

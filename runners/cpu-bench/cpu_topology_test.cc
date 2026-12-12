@@ -4,6 +4,7 @@
 // Unit tests for cpu_topology.h, compiled and run by runners/cxxtests_test.go.
 #include "cpu_topology.h"
 
+#include <cmath>
 #include <cstdio>
 
 static int failures = 0;
@@ -47,6 +48,12 @@ int main() {
   CHECK(streamArrayBytes(-1) == kFallbackArrayBytes, "fallback");
   CHECK(streamArrayBytes(1000) % 64 == 0, "alignment");
 
+  // 8 CCX x 32 MiB of L3: 4x the largest is 128 MiB, but 2x the total is 512 MiB.
+  const long long mibL = 1024LL * 1024;
+  CHECK(streamArrayBytes(32 * mibL, 256 * mibL) == 512 * mibL, "EPYC arrays must outsize the summed L3");
+  CHECK(streamArrayBytes(16 * mibL, 24 * mibL) == 64 * mibL, "GB10 keeps 4x its largest L3 (total rule is smaller)");
+  CHECK(streamArrayBytes(16 * mibL, 0) == 64 * mibL && streamArrayBytes(-1, -1) == kFallbackArrayBytes, "unknown total");
+
   const long long gib = 1024LL * 1024 * 1024;
   CHECK(headroomOK(128 * gib, 64LL * 1024 * 1024), "GB10 has room");
   CHECK(!headroomOK(1 * gib, 300LL * 1024 * 1024), "900 MiB of 1 GiB allowed");
@@ -57,6 +64,29 @@ int main() {
   Windows w = splitWindows(100);
   CHECK(w.fmaSingle == 20 && w.fmaAll == 30 && w.stream == 50, "split");
   CHECK(splitWindows(1).stream == 5, "a tiny duration is clamped to 10 s");
+
+  // Per core: one throttled core among 63.
+  std::vector<double> cores(64, 40.0);
+  cores[17] = 28.0;
+  CoreStats cs = coreStats(cores);
+  CHECK(cs.min == 28.0 && cs.median == 40.0 && cs.minIndex == 17, "core stats %g %g %zu", cs.min, cs.median, cs.minIndex);
+  CHECK(cs.spreadPct > 29.99 && cs.spreadPct < 30.01, "spread %g, want 30", cs.spreadPct);
+  CHECK(coreStats({5.0}).spreadPct == 0.0 && coreStats({5.0}).minIndex == 0, "single core");
+  CHECK(coreStats({40.0, 40.0, 40.0}).spreadPct == 0.0, "identical cores");
+
+  CHECK(perCoreWindow(12.0, 4) == 1.0, "short sweep is capped at 1 s");
+  CHECK(perCoreWindow(12.0, 64) > 0.1874 && perCoreWindow(12.0, 64) < 0.1876, "even share");
+  CHECK(perCoreWindow(12.0, 512) == 0.05, "floor of 50 ms");
+  CHECK(perCoreWindow(12.0, 0) == 0.05, "no cores");
+
+  CHECK(outlierIndexes({1.5, 1.5, 1.5}).empty(), "identical results");
+  CHECK(outlierIndexes({}).empty(), "empty");
+  std::vector<size_t> bad = outlierIndexes({1.5, 1.5, 1.5000001, 1.5});
+  CHECK(bad.size() == 1 && bad[0] == 2, "one wrong core");
+  bad = outlierIndexes({2.0, 1.5, 1.5, 1.5});
+  CHECK(bad.size() == 1 && bad[0] == 0, "the first core can be the wrong one");
+  bad = outlierIndexes({1.5, std::nan(""), 1.5});
+  CHECK(bad.size() == 1 && bad[0] == 1, "NaN is an outlier");
 
   if (failures) {
     std::fprintf(stderr, "%d failure(s)\n", failures);

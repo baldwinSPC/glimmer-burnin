@@ -264,6 +264,12 @@ func (r *BurnInRunReconciler) startPair(
 	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
 	}
+	// #761: start jitter and the facility ceiling, for the whole unit. See
+	// loadshaping.go.
+	gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, nil)
+	if gateErr != nil || gate.wait > 0 {
+		return advancePending, gate.effect(), gateErr
+	}
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {
@@ -312,7 +318,7 @@ func (r *BurnInRunReconciler) startPair(
 	// Both nodes are spoken for from this moment, even though only one has a
 	// pod: the client's slot was admitted with the server's.
 	busy[serverNode], busy[clientNode] = true, true
-	return advanceRunning, advanceEffect{dirty: cordoned, rendezvous: true}, nil
+	return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty, rendezvous: true}, nil
 }
 
 // gateClientOnServer is the ready gate: the client pod is created only once the
@@ -432,6 +438,7 @@ func (r *BurnInRunReconciler) harvestPair(
 			// takes its peer down with it, because a pair is one unit. All the
 			// more reason the record must be durable first: losing it restarts
 			// the whole unit and destroys a server that was measuring fine.
+			noteRunnerImages(ensureResult(run, t, nodes), clientPod)
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, runner.Result{
 				Verdict: runner.VerdictError,
 				Message: fmt.Sprintf(
@@ -449,8 +456,11 @@ func (r *BurnInRunReconciler) harvestPair(
 	}
 
 	// The client has reported. Open the result if the server was never observed
-	// running — the execution plainly happened.
-	r.beginAttempt(run, t, nodes, attempt, serverPod)
+	// running — the execution plainly happened. completeAttempt notes the
+	// server's image; the client's is noted here, because the client is the
+	// end that measured.
+	res, _ := r.beginAttempt(run, t, nodes, attempt, serverPod)
+	noteRunnerImages(res, clientPod)
 
 	clientParsed, clientLogErr := r.harvestPod(ctx, t, clientPod)
 	client := pairSide{role: pairRoleClient, node: clientNode, pod: clientPod.Name, result: &clientParsed}

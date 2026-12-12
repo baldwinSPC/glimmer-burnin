@@ -72,12 +72,13 @@ func TestDimensionalMetricsKeepTheirUnits(t *testing.T) {
 	res := canonicalNames(t, stdout, exitPass)
 
 	want := map[string]contract.Unit{
-		"readBandwidthMBs":   contract.UnitMegabytesPerSecond,
-		"writeBandwidthMBs":  contract.UnitMegabytesPerSecond,
-		"elapsedS":           contract.UnitSeconds,
-		"satRunS":            contract.UnitSeconds,
-		"durationRequestedS": contract.UnitSeconds,
-		"memoryCoveredPct":   contract.UnitPercent,
+		"readBandwidthMBs":          contract.UnitMegabytesPerSecond,
+		"writeBandwidthMBs":         contract.UnitMegabytesPerSecond,
+		"elapsedS":                  contract.UnitSeconds,
+		"satRunS":                   contract.UnitSeconds,
+		"durationRequestedS":        contract.UnitSeconds,
+		"memoryCoveredPct":          contract.UnitPercent,
+		"memoryAvailableCoveredPct": contract.UnitPercent,
 	}
 	for name, unit := range want {
 		if _, ok := res.Metrics[name]; !ok {

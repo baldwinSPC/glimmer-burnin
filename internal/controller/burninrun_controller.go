@@ -108,6 +108,11 @@ type BurnInRunReconciler struct {
 	// wires this from a plain clientset; tests stub it.
 	PodLogs func(ctx context.Context, namespace, name string) (string, error)
 
+	// ArtifactArchive, when set, receives payloads the run's artifact
+	// ConfigMap evicts to stay within budget (artifacts.go). Nil means an
+	// evicted payload is gone and its ref says so.
+	ArtifactArchive ArtifactArchive
+
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
 
@@ -190,6 +195,12 @@ type BurnInRunReconciler struct {
 	// (--reap-rendezvous); off keeps every Service and pod until the run is
 	// collected. Issue #645.
 	ReapRendezvous bool
+	// AllowEviction says the operator was installed with create on
+	// pods/eviction (the chart's drain.allowEviction; --allow-eviction). The
+	// generated role never grants it. Without it a run whose drain mode is
+	// Evict is refused at start with Admitted=False, reason
+	// EvictionNotGranted, before it holds anything. The zero value refuses.
+	AllowEviction bool
 	// Racks are the operator-wide rack limits from the manager's flags. The
 	// zero value bounds nothing, which is the behaviour before rack limits
 	// existed. See racks.go.
@@ -255,31 +266,35 @@ const settledPollInterval = 5 * time.Minute
 // on, so it gets its own retry loop.
 const terminalDeliveryRetryInterval = 5 * time.Minute
 
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/status,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/finalizers,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninprofiles;burnintests;burninsinks;nodefingerprints,verbs=get;list;watch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=update
 // A run's per-execution detail lives in BurnInResult records it owns. See results.go.
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninresults,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninresults,verbs=get;list;create;update
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
-// spec.target.drain evicts through the Eviction API, never a delete, because
-// eviction is what honours a PodDisruptionBudget. See drain.go.
-// +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
-// Pair-scope tests rendezvous through a headless Service, which is the only
-// thing that lets the client name the server. See pair.go.
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;delete
+// spec.target.drain mode Evict needs create on pods/eviction (the Eviction API,
+// never a delete, because eviction is what honours a PodDisruptionBudget). It
+// is deliberately NOT a marker: the generated role omits it, and the chart
+// grants it only with drain.allowEviction, which also passes --allow-eviction.
+// Without it the operator refuses an Evict drain. See drain.go.
+// Pair- and Group-scope tests rendezvous through a headless Service, which is
+// the only thing that lets the members name each other. See pair.go. Created,
+// and deleted by --reap-rendezvous (gc.go); never read back.
+// +kubebuilder:rbac:groups="",resources=services,verbs=create;delete
 // Nodes are updated, not just read: a run holds its targets out of the
-// scheduler for its duration and restores them afterwards. See cordon.go.
+// scheduler for its duration and restores them afterwards. See cordon.go
+// (patchNode: a merge patch with a resourceVersion precondition).
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update;patch
 // The kube-system namespace UID is the closest thing Kubernetes has to a stable
 // cluster identity, and it rides in every envelope so a stored verdict is
 // portable evidence. Read once at manager start; an RBAC that does not grant it
 // is a legitimate deployment and the envelope simply carries less.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
@@ -354,6 +369,17 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		return r.finalizeError(ctx, run, profileSinks(profile), resolveErr)
 	}
 
+	// An Evict drain this operator has no permission to perform is refused
+	// now, while the run holds nothing, rather than as a Forbidden eviction on
+	// a node it has already cordoned.
+	if run.Spec.Target.Drain.EffectiveMode() == burninv1alpha1.DrainEvict && !r.AllowEviction {
+		msg := "EvictionNotGranted: spec.target.drain.mode is Evict, but this operator was installed without " +
+			"permission to evict pods (set the chart's drain.allowEviction=true, which grants create on " +
+			"pods/eviction and passes --allow-eviction); use drain mode Refuse or None, or reinstall; no verdict"
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonEvictionNotGranted, msg)
+		return r.refuse(ctx, run, profileSinks(profile), msg)
+	}
+
 	// ADMISSION, and it is here for a reason: after the targets are known and
 	// before the plan is pinned, which is the last moment at which the run still
 	// holds nothing — no finalizer, no cordon, no pod. A refusal from this point
@@ -365,6 +391,13 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	admitted, res, err := r.admit(ctx, run, targets, profileSinks(profile))
 	if err != nil || !admitted {
 		return res, err
+	}
+
+	// A rack-synchronised power step needs a declared budget; see rackpulse.go.
+	if refusal, transient := r.refuseUnbudgetedRackPulse(ctx, run, tests, targets); transient != nil {
+		return ctrl.Result{}, transient
+	} else if refusal != nil {
+		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
 	}
 
 	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
@@ -412,6 +445,15 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	}
 	run.Status.RackVerdicts = verdicts
 	run.Status.TopologyVerdicts = topology
+	// #686: a rack-synchronised power-swing request is validated and pinned
+	// beside the plan, in the same write. See powersync.go.
+	if err := pinPowerSync(run, p, maxConcurrentNodes(run)); err != nil {
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
+	// #761: a load ramp and start jitter, pinned the same way. See loadshaping.go.
+	if err := pinLoadShaping(run, p); err != nil {
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
@@ -721,6 +763,11 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// #686: the rack-level fold of a synchronised power-swing test's per-node
+	// alignment, as evidence. See powersync.go.
+	if r.applyPowerSyncAlignment(run, p) {
+		pass.dirty = true
+	}
 
 	switch {
 	case pass.running || pass.pending:
@@ -755,6 +802,9 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 
 // passResult is what one sweep of the plan achieved.
 type passResult struct {
+	// wake, when > 0, caps the next wake-up: the soonest a held launch wants
+	// to be asked again (#761).
+	wake time.Duration
 	// running means at least one execution has a live pod on a node.
 	running bool
 	// pending means work remains that this pass did not launch — blocked by
@@ -814,6 +864,9 @@ type passResult struct {
 
 // advanceEffect is the side effect one execution had on the run's status.
 type advanceEffect struct {
+	// wake, when > 0, is how soon a launch held back on purpose (start jitter,
+	// the facility ceiling — #761) wants to be asked again.
+	wake         time.Duration
 	dirty        bool
 	checkpointed bool
 	rendezvous   bool
@@ -913,6 +966,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 
 		var test passResult
 		apply := func(state advanceState, effect advanceEffect) {
+			test.wake = minWake(test.wake, effect.wake)
 			test.checkpointed = test.checkpointed || effect.checkpointed
 			test.dirty = test.dirty || effect.dirty
 			test.rendezvous = test.rendezvous || effect.rendezvous
@@ -965,6 +1019,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			}
 		}
 
+		out.wake = minWake(out.wake, test.wake)
 		out.running = out.running || test.running
 		out.pending = out.pending || test.pending
 		out.harvested = out.harvested || test.harvested
@@ -1046,6 +1101,7 @@ func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alph
 	if pass.rendezvous && wake > rendezvousPollInterval {
 		wake = rendezvousPollInterval
 	}
+	wake = minWake(wake, pass.wake)
 	return ctrl.Result{RequeueAfter: wake}, nil
 }
 
@@ -1186,6 +1242,17 @@ func (r *BurnInRunReconciler) advance(
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
 		}
+		// #686: the shared wall-clock schedule, for a synchronised power-swing
+		// test only. See powersync.go.
+		if syncErr := r.stampPowerSync(ctx, run, p, t, node, newPod); syncErr != nil {
+			return advancePending, none, syncErr
+		}
+		// #761: start jitter, the facility ceiling and the load ramp. See
+		// loadshaping.go.
+		gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, newPod)
+		if gateErr != nil || gate.wait > 0 {
+			return advancePending, gate.effect(), gateErr
+		}
 		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
 		// beside a burn-in that is about to saturate it.
 		cordoned, cordonErr := r.cordonNode(ctx, run, node, &t.Spec)
@@ -1206,7 +1273,7 @@ func (r *BurnInRunReconciler) advance(
 			return advancePending, advanceEffect{dirty: cordoned}, createErr
 		}
 		busy[node] = true
-		return advanceRunning, advanceEffect{dirty: cordoned}, nil
+		return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty}, nil
 	case err != nil:
 		return advancePending, none, err
 	}
@@ -1587,6 +1654,10 @@ func (r *BurnInRunReconciler) completeAttempt(
 	parsed runner.Result,
 ) {
 	res, _ := r.beginAttempt(run, t, nodes, attempt, pod)
+	// Before settle, which delivers: the completion envelope must already name
+	// the image that produced it. Pair and Group callers note their other
+	// pods' images before calling here.
+	noteRunnerImages(res, pod)
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
 
@@ -2443,8 +2514,10 @@ func (r *BurnInRunReconciler) deadlineExceeded(run *burninv1alpha1.BurnInRun) bo
 // reserved for an explicit request, so a consumer can tell an operator's
 // decision from a bound being hit.
 func (r *BurnInRunReconciler) expire(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// runDeadline, not spec.deadlineSeconds: a policy ceiling can be the
+	// deadline of a run whose spec sets none.
 	message := fmt.Sprintf("run deadline of %ds expired before this execution completed — the hardware was not judged",
-		*run.Spec.DeadlineSeconds)
+		int64(runDeadline(run)/time.Second))
 	r.settleRemaining(run, p, burninv1alpha1.RunError, message)
 	if _, err := r.harvestFaultWatch(ctx, run, p, false); err != nil {
 		return ctrl.Result{}, err

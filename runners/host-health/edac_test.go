@@ -17,20 +17,21 @@ import (
 // test can move its counters without touching the checked-in files.
 func withEDAC(t *testing.T, sysfsRoot, fixture string) {
 	t.Helper()
-	src := filepath.Join("testdata", fixture)
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	// Walked through an fs.FS rooted at the fixture, so every read stays
+	// inside it.
+	src := os.DirFS(filepath.Join("testdata", fixture))
+	err := fs.WalkDir(src, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
 		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(sysfsRoot, rel), 0o755)
+			return os.MkdirAll(filepath.Join(sysfsRoot, filepath.FromSlash(rel)), 0o755)
 		}
-		b, err := os.ReadFile(p)
+		b, err := fs.ReadFile(src, rel)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(sysfsRoot, rel), b, 0o644)
+		return os.WriteFile(filepath.Join(sysfsRoot, filepath.FromSlash(rel)), b, 0o644)
 	})
 	if err != nil {
 		t.Fatal(err)

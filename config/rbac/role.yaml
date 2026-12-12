@@ -12,7 +12,6 @@ rules:
   - create
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -44,7 +43,6 @@ rules:
   - ""
   resources:
   - pods
-  - services
   verbs:
   - create
   - delete
@@ -54,13 +52,28 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - pods/eviction
+  - services
   verbs:
   - create
+  - delete
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninfacilityceilings
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninpolicies
+  verbs:
+  - get
 - apiGroups:
   - burnin.glimmer.ai
   resources:
   - burninprofiles
+  - burninschedules
   - burninsinks
   - burnintests
   verbs:
@@ -71,43 +84,33 @@ rules:
   - burnin.glimmer.ai
   resources:
   - burninresults
+  verbs:
+  - create
+  - get
+  - list
+  - update
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
   - burninruns
   verbs:
   - create
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
   - burnin.glimmer.ai
   resources:
   - burninruns/finalizers
-  - burninschedules/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - burnin.glimmer.ai
-  resources:
   - burninruns/status
+  - burninschedules/finalizers
   - burninschedules/status
   - burninsinks/status
   - nodefingerprints/status
   verbs:
-  - get
-  - patch
   - update
-- apiGroups:
-  - burnin.glimmer.ai
-  resources:
-  - burninschedules
-  verbs:
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - burnin.glimmer.ai
   resources:
@@ -117,5 +120,4 @@ rules:
   - get
   - list
   - patch
-  - update
   - watch

@@ -10,8 +10,14 @@
 //   fmaSingleCoreGflops  8 independent double FMA chains on ONE core, the
 //                        highest cpu_capacity core this process may use
 //   fmaAllCoreGflops     the same kernel on every allowed core at once
+//   fmaCore*             the FMA kernel on each allowed core ALONE, so one slow
+//                        core shows as min vs median, and one that computes a
+//                        different answer is caught (exit 1)
 //   hostStream*GBs       McCalpin's STREAM copy/scale/add/triad, one thread
-//                        per allowed core, arrays 4x the largest single L3
+//                        per allowed core, arrays past 4x the largest single L3
+//                        and 2x the sum of all of them
+//   memoryChannels*      populated modules and channels (EDAC, else SMBIOS) and
+//                        the triad per populated channel; n/a where unreadable
 //
 // Every figure is the MEDIAN of its samples. The kernels and sizing rules are
 // ported from an independent GB10 acceptance toolkit; this runner uses plain
@@ -36,6 +42,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -43,6 +50,7 @@
 
 #include "cpu_topology.h"
 #include "host_sensors.h"
+#include "memory_population.h"
 
 #if defined(__x86_64__)
 #include <immintrin.h>
@@ -140,10 +148,13 @@ class Barrier {
   std::atomic<int> gen_{0};
 };
 
-std::vector<double> fmaSingle(const Kernel &k, int core, double seconds) {
+// check, when given, receives the kernel's result for a fixed input. The kernel
+// is deterministic, so every healthy core returns the same bits.
+std::vector<double> fmaSingle(const Kernel &k, int core, double seconds, double *check = nullptr) {
   std::vector<double> out;
   std::thread t([&] {
     pinTo(core);
+    if (check) *check = k.fn(1.0);
     const double warmEnd = now() + std::min(1.0, seconds / 5);
     while (now() < warmEnd) gSink = gSink + k.fn(1.0);
     const double end = now() + seconds;
@@ -343,7 +354,8 @@ int main() {
   }
   std::vector<int> cpus;
   std::vector<cpubench::CpuCap> caps;
-  long long largestL3 = -1;
+  long long largestL3 = -1, totalL3 = 0;
+  std::set<std::string> seenL3;  // one entry per distinct L3 instance (shared_cpu_list)
   for (int c = 0; c < CPU_SETSIZE; ++c) {
     if (!CPU_ISSET(c, &allowed)) continue;
     cpus.push_back(c);
@@ -353,7 +365,9 @@ int main() {
     for (int idx = 0; idx < 8; ++idx) {
       const std::string cb = base + "/cache/index" + std::to_string(idx);
       if (readFile(cb + "/level").rfind("3", 0) == 0) {
-        largestL3 = std::max(largestL3, cpubench::parseCacheSize(readFile(cb + "/size")));
+        const long long sz = cpubench::parseCacheSize(readFile(cb + "/size"));
+        largestL3 = std::max(largestL3, sz);
+        if (sz > 0 && seenL3.insert(readFile(cb + "/shared_cpu_list")).second) totalL3 += sz;
       }
     }
   }
@@ -449,7 +463,73 @@ int main() {
     std::printf("fmaNodeMinGflops=n/a\nfmaNodeMaxGflops=n/a\nfmaNodeSpreadPct=n/a\n");
   }
 
-  const long long arrayBytes = cpubench::streamArrayBytes(largestL3);
+  // Every allowed core alone, one after another. A throttled or faulty core is
+  // a small share of an all-core median; here it is the minimum. The kernel's
+  // result on a fixed input is compared across cores while we are on each one.
+  std::vector<double> coreGflops, coreChecks;
+  std::vector<int> coreIds;
+  const double coreWindow = cpubench::perCoreWindow(w.fmaSingle, cpus.size());
+  for (int c : cpus) {
+    double check = 0;
+    const std::vector<double> r = fmaSingle(k256, c, coreWindow, &check);
+    if (r.empty()) continue;
+    coreGflops.push_back(cpubench::median(r));
+    coreChecks.push_back(check);
+    coreIds.push_back(c);
+  }
+  size_t coreMismatches = 0;
+  if (!coreGflops.empty()) {
+    const cpubench::CoreStats cs = cpubench::coreStats(coreGflops);
+    std::printf("fmaCoreMinGflops=%.2f\n", cs.min);
+    std::printf("fmaCoreMedianGflops=%.2f\n", cs.median);
+    std::printf("fmaSlowestCore=%d\n", coreIds[cs.minIndex]);
+    if (coreGflops.size() >= 2) std::printf("fmaCoreSpreadPct=%.2f\n", cs.spreadPct);
+    else std::printf("fmaCoreSpreadPct=n/a\n");
+    const std::vector<size_t> bad = cpubench::outlierIndexes(coreChecks);
+    coreMismatches = bad.size();
+    std::printf("fmaCoreMismatches=%zu\n", coreMismatches);
+    for (size_t i : bad) std::fprintf(stderr, "cpu-bench: cpu%d returned a different FMA result than most cores\n", coreIds[i]);
+  }
+#if defined(__x86_64__)
+  if (avx512) {
+    const Kernel k512{fmaCall512, kFlopsPerCall512};
+    // Taken from the single-core window's tail would shorten a fixed phase;
+    // the AVX-512 pair gets a short fixed slice of its own instead.
+    const double s512 = std::max(1.0, w.fmaSingle / 4);
+    const std::vector<double> s1 = fmaSingle(k512, perfCore, s512);
+    if (!s1.empty()) std::printf("fmaAvx512SingleCoreGflops=%.2f\n", cpubench::median(s1));
+    const std::vector<double> sa = fmaAll(k512, cpus, s512);
+    if (!sa.empty()) std::printf("fmaAvx512AllCoreGflops=%.2f\n", cpubench::median(sa));
+  }
+#endif
+  if (perNode) {
+    std::vector<double> perNodeFma;
+    for (const auto &n : nodes) {
+      const std::vector<double> r = fmaAll(k256, n.cpus, fmaSlice);
+      if (r.empty()) continue;
+      const double g = cpubench::median(r);
+      perNodeFma.push_back(g);
+      std::printf("fmaNode%dGflops=%.2f\n", n.id, g);
+    }
+    if (perNodeFma.size() >= 2) {
+      std::printf("fmaNodeMinGflops=%.2f\n", *std::min_element(perNodeFma.begin(), perNodeFma.end()));
+      std::printf("fmaNodeMaxGflops=%.2f\n", *std::max_element(perNodeFma.begin(), perNodeFma.end()));
+      std::printf("fmaNodeSpreadPct=%.2f\n", cpubench::spreadPct(perNodeFma));
+    }
+  } else {
+    // One node has nothing to compare: declared, not omitted.
+    std::printf("fmaNodeMinGflops=n/a\nfmaNodeMaxGflops=n/a\nfmaNodeSpreadPct=n/a\n");
+  }
+
+  // Populated modules and channels. n/a means unreadable, never "none installed".
+  const cpubench::MemoryPopulation pop = cpubench::readMemoryPopulation("");
+  std::printf("memoryChannelSource=%s\n", pop.source);
+  if (pop.ok) std::printf("memoryDimmsPopulated=%d\n", pop.dimms);
+  else std::printf("memoryDimmsPopulated=n/a\n");
+  if (pop.ok && pop.channelsKnown) std::printf("memoryChannelsPopulated=%d\n", pop.channels);
+  else std::printf("memoryChannelsPopulated=n/a\n");
+
+  const long long arrayBytes = cpubench::streamArrayBytes(largestL3, totalL3);
   std::printf("streamArrayBytes=%lld\n", arrayBytes);
   if (largestL3 <= 0) std::printf("streamArrayBasis=fallback\n");
   const long long avail = availableMemory();
@@ -467,7 +547,15 @@ int main() {
     if (!r.copy.empty()) std::printf("hostStreamCopyGBs=%.2f\n", cpubench::median(r.copy));
     if (!r.scale.empty()) std::printf("hostStreamScaleGBs=%.2f\n", cpubench::median(r.scale));
     if (!r.add.empty()) std::printf("hostStreamAddGBs=%.2f\n", cpubench::median(r.add));
-    if (!r.triad.empty()) std::printf("hostStreamTriadGBs=%.2f\n", cpubench::median(r.triad));
+    if (!r.triad.empty()) {
+      const double triad = cpubench::median(r.triad);
+      std::printf("hostStreamTriadGBs=%.2f\n", triad);
+      // What each populated channel delivered. A missing channel lowers
+      // memoryChannelsPopulated instead (the per-channel rate would not move),
+      // so a profile gates both.
+      if (pop.ok && pop.channelsKnown && pop.channels > 0) std::printf("hostStreamPerChannelGBs=%.2f\n", triad / pop.channels);
+      else std::printf("hostStreamPerChannelGBs=n/a\n");
+    }
     bool verified = r.verified;
     std::string why = r.why;
     if (perNode) {
@@ -500,7 +588,10 @@ int main() {
     }
   }
   reportSensors();
-  if (st.empty() || mt.empty()) return finish(3, "CPU_BENCH_ERROR", "an FMA phase completed no sample");
+  if (coreMismatches > 0) {
+    return finish(1, "CPU_BENCH_FAIL", std::to_string(coreMismatches) + " core(s) returned a different FMA result than most cores for the same input; see stderr for which");
+  }
+  if (st.empty() || mt.empty() || coreGflops.empty()) return finish(3, "CPU_BENCH_ERROR", "an FMA phase completed no sample");
   std::fprintf(stderr, "cpu-bench: sink %g\n", gSink.load());  // keeps the FMA work observable
   return finish(0, "CPU_BENCH_PASS", "measured");
 }

@@ -216,3 +216,56 @@ func sortedNames(m map[string]map[string][]string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// TestMfmaTileLayoutIsCarriedAndShared holds compute-smoke-rocm's CDNA lane
+// layout to gemm-sweep-rocm's.
+//
+// The drift sweep above is derived, so it would keep passing if one of the two
+// copies were deleted (a file in one runner is "not shared; nothing to keep in
+// step") — and compute-smoke-rocm's MFMA kernels would then be indexing with a
+// layout nothing else checks. A wrong layout does not crash; it fails a healthy
+// part. So the pair is named here and must exist and be byte-identical.
+func TestMfmaTileLayoutIsCarriedAndShared(t *testing.T) {
+	const name = "tile_layout.h"
+	var want []byte
+	for _, dir := range []string{"gemm-sweep-rocm", "compute-smoke-rocm"} {
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s must carry %s (the shared MFMA lane layout): %v", dir, name, err)
+		}
+		if want == nil {
+			want = body
+			continue
+		}
+		if string(body) != string(want) {
+			t.Errorf("%s/%s differs from gemm-sweep-rocm/%s; they are one layout and must stay "+
+				"byte-identical (copy it, do not edit one side)", dir, name, name)
+		}
+	}
+}
+
+// TestVramPatternHeadersAreSharedWithTheROCmSibling holds the one promise
+// vram-pattern-rocm's whole design rests on (#649): its patterns, fault keys,
+// range accounting and coverage arithmetic ARE the NVIDIA runner's, byte for
+// byte, so the unit tests beside runners/vram-pattern cover both vendors.
+//
+// TestSharedRunnerSourcesDoNotDrift already refuses two copies that differ,
+// but it is derived from filenames: a rename or a deleted copy in one runner
+// would simply stop the file being shared, and that sweep would pass while
+// the two vendors quietly began answering "which word was wrong" differently.
+// This names the pair so the sharing itself cannot end without a failure.
+func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
+	for _, name := range []string{"vram_pattern.h", "vram_budget.h"} {
+		a, err := os.ReadFile(filepath.Join("vram-pattern", name))
+		if err != nil {
+			t.Fatalf("vram-pattern/%s: %v", name, err)
+		}
+		b, err := os.ReadFile(filepath.Join("vram-pattern-rocm", name))
+		if err != nil {
+			t.Fatalf("vram-pattern-rocm/%s: %v — the ROCm sibling must carry the shared header, not its own", name, err)
+		}
+		if string(a) != string(b) {
+			t.Errorf("%s differs between vram-pattern and vram-pattern-rocm; copy the NVIDIA runner's over the other", name)
+		}
+	}
+}

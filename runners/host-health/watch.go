@@ -492,12 +492,12 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 		fmt.Fprintln(w, faultWatchBlockMarker)
 		// through goes INSIDE the block too, so a block with no heartbeat
 		// after it still says how far it reaches.
-		io.WriteString(w, through)
-		io.WriteString(w, body.String())
+		fmt.Fprint(w, through)
+		fmt.Fprint(w, body.String())
 		wt.lastBlock = body.String()
 		wt.changed = false
 		return code
 	}
-	io.WriteString(w, through)
+	fmt.Fprint(w, through)
 	return code
 }

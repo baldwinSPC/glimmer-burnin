@@ -83,7 +83,7 @@ func TestExecuteEmitsTheContractedMetricKeys(t *testing.T) {
 	m := metrics(t, stdout)
 	for _, key := range []string{
 		"tool", "tool_version", "duration_requested_s", "threads",
-		"memory_covered_pct", "elapsed_s", "sat_run_s", "sdc_count",
+		"memory_covered_pct", "memory_available_covered_pct", "elapsed_s", "sat_run_s", "sdc_count",
 		"hardware_incidents", "miscompares",
 		"read_bandwidth_mbs", "write_bandwidth_mbs", "sat_status",
 	} {
@@ -134,6 +134,14 @@ func TestExecuteEmitsMetricsBeforeFailing(t *testing.T) {
 	}
 	if m["read_bandwidth_mbs"] == "" {
 		t.Error("a failing run reported no bandwidth; the evidence must survive the verdict")
+	}
+	// #755: the incident and the tool's verdict leave as UTC-timed events,
+	// inside the artifact fence where no line can be read as a metric.
+	for _, want := range []string{"-----BEGIN BURNIN ARTIFACT devlog.ndjson application/x-ndjson-----",
+		`"kind":"hardware_error"`, `"kind":"status"`, `"readMBs":[`} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("devlog.ndjson is missing %s:\n%s", want, stdout)
+		}
 	}
 }
 
@@ -237,9 +245,13 @@ func TestProductionRootDoesNotDependOnTheWorkingDirectory(t *testing.T) {
 	// machine is running the test.
 	var out, errOut bytes.Buffer
 	code, reason := execute(&out, &errOut, env(map[string]string{
-		"BURNIN_DURATION_SECONDS":  "60",
-		"BURNIN_MEMORY_MB":         "1",
-		"BURNIN_STRESSAPPTEST_BIN": fakeSat(t, cleanRun, 0),
+		"BURNIN_DURATION_SECONDS": "60",
+		"BURNIN_MEMORY_MB":        "1",
+		// 1 MiB is a sliver of whatever machine runs this test, which the
+		// coverage floor would rightly refuse; this test is about where the
+		// inputs are read from, not about coverage.
+		"BURNIN_MEMORY_MIN_COVERAGE_PCT": "0",
+		"BURNIN_STRESSAPPTEST_BIN":       fakeSat(t, cleanRun, 0),
 	}), productionRoot)
 
 	// On Linux the real /proc/meminfo is there and the run passes. On a host
@@ -268,5 +280,28 @@ func TestExecuteSkipsAnUnsizableNode(t *testing.T) {
 	}
 	if got := marker(code, reason); !strings.HasPrefix(got, "STRESSAPPTEST_SKIP: ") {
 		t.Errorf("marker = %q", got)
+	}
+}
+
+// End to end: a pod limited to 8 GiB on a 120 GiB-available node must come back
+// Error, with the coverage figure printed before the refusal and no test run.
+func TestExecuteRefusesALimitedPodAndStillReportsCoverage(t *testing.T) {
+	root := fakeRoot(t, map[string]string{
+		"proc/meminfo":             meminfo128G,
+		"sys/fs/cgroup/memory.max": strconv.FormatInt(8<<30, 10) + "\n",
+	})
+	code, reason, stdout, _ := runExecuteIn(t, root, cleanRun, 0, nil)
+	if code != exitError {
+		t.Fatalf("exit = %d (%s), want exitError\n%s", code, reason, stdout)
+	}
+	m := metrics(t, stdout)
+	if m["memory_available_covered_pct"] == "" {
+		t.Errorf("coverage was not reported before the refusal:\n%s", stdout)
+	}
+	if _, ran := m["hardware_incidents"]; ran {
+		t.Errorf("stressapptest ran on a refused plan:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "STRESSAPPTEST_ERROR") {
+		t.Errorf("marker is not the error marker:\n%s", stdout)
 	}
 }

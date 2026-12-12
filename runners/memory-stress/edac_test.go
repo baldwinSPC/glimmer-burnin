@@ -17,7 +17,14 @@ func copyFixture(t *testing.T, name string) string {
 	t.Helper()
 	src := filepath.Join("testdata", name)
 	dst := t.TempDir()
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	// Read through an os.Root on the fixture, so a symlink in testdata that
+	// points out of it fails the copy instead of importing a host file.
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -25,7 +32,7 @@ func copyFixture(t *testing.T, name string) string {
 		if d.IsDir() {
 			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
 		}
-		b, err := os.ReadFile(p)
+		b, err := root.ReadFile(rel)
 		if err != nil {
 			return err
 		}

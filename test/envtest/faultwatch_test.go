@@ -132,8 +132,15 @@ func TestFaultWatchOverARealApiserver(t *testing.T) {
 	if w := watcher(t, ns, "run"); w != nil {
 		t.Errorf("watcher %s still exists after the run ended", w.Name)
 	}
-	if got := getNode(t, node); got.Spec.Unschedulable {
-		t.Error("node still cordoned after the run")
+	// The watch's Xid failed the node, so under the default spec.onFailure
+	// (keep cordoned) the run's cordon becomes a failure hold: a node the
+	// watch condemned is not handed back to the scheduler, exactly as one a
+	// profile test failed is not.
+	if got := getNode(t, node); !got.Spec.Unschedulable ||
+		got.Annotations[burninv1alpha1.AnnotationFailureHold] == "" ||
+		got.Annotations[burninv1alpha1.AnnotationCordonOwner] != "" {
+		t.Errorf("node after a run the watch failed: unschedulable=%v annotations=%v, want a failure hold and no run cordon",
+			got.Spec.Unschedulable, got.Annotations)
 	}
 }
 

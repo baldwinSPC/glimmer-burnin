@@ -11,12 +11,14 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/selection"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -41,6 +43,15 @@ var (
 	setupLog = ctrl.Log.WithName("setup")
 )
 
+// envelopeSigningKey is an operator flag, never a BurnInSink field: a sink
+// author may not choose — or drop — the key that vouches for this operator's
+// verdicts. Mount it from a Secret.
+var envelopeSigningKey = flag.String("envelope-signing-key", "",
+	"PKCS#8 PEM private key (Ed25519 or ECDSA P-256), typically a mounted Secret. When set, every "+
+		"Webhook delivery carries a DSSE/in-toto attestation of its exact body in the "+
+		sink.AttestationHeader+" header, every ConfigMap-sink entry carries one in binaryData[<id>"+
+		sink.ConfigMapAttestationSuffix+"], and a key that cannot be read stops the operator from starting.")
+
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(burninv1alpha1.AddToScheme(scheme))
@@ -50,6 +61,50 @@ func init() {
 // not a display string: two managers that disagree about it are two managers
 // that both believe they are the leader.
 const leaderElectionID = "burnin.glimmer.ai"
+
+// scopeToNamespaces narrows the manager's cache to the namespaces named in
+// --watch-namespaces, so it can run under per-namespace Roles instead of a
+// ClusterRole over every namespace.
+//
+// What it does NOT narrow, deliberately:
+//
+//   - cluster-scoped objects (Nodes): controller-runtime caches those
+//     cluster-wide whatever DefaultNamespaces says, and a run must cordon its
+//     targets wherever they are;
+//   - the UNCACHED reads: admission lists every BurnInRun in the cluster,
+//     because two runs in different namespaces contend for the same hardware
+//     just as thoroughly as two in one, and the cordon reaper reads whichever
+//     run a node's stamp names. The chart keeps get+list on burninruns in its
+//     small ClusterRole for exactly those two.
+//
+// The manager's own namespace is always added: NodeFingerprints and their
+// Events live there, and a fingerprint controller that cannot see its own
+// objects would rewrite every one on every node event.
+func scopeToNamespaces(opts *ctrl.Options, flagValue, podNamespace string) error {
+	if strings.TrimSpace(flagValue) == "" {
+		return nil
+	}
+	namespaces := map[string]cache.Config{}
+	for _, ns := range strings.Split(flagValue, ",") {
+		ns = strings.TrimSpace(ns)
+		if ns == "" {
+			continue
+		}
+		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+			return fmt.Errorf("%q is not a namespace name: %s", ns, strings.Join(errs, "; "))
+		}
+		namespaces[ns] = cache.Config{}
+	}
+	if len(namespaces) == 0 {
+		return fmt.Errorf("%q names no namespace; omit the flag to watch every namespace", flagValue)
+	}
+	if podNamespace == "" {
+		return fmt.Errorf("--watch-namespaces needs POD_NAMESPACE, the namespace NodeFingerprints are written to")
+	}
+	namespaces[podNamespace] = cache.Config{}
+	opts.Cache.DefaultNamespaces = namespaces
+	return nil
+}
 
 // defaultScheduleRunTTL is how long a schedule-created run is kept after it
 // finishes when its template says nothing: a week, long enough to cover a
@@ -130,6 +185,8 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName string
 	var enableLeaderElection bool
+	var watchNamespaces string
+	var allowEviction bool
 	var maxConcurrentReconciles int
 	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
 	var scheduleRunTTL time.Duration
@@ -144,6 +201,15 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	flag.BoolVar(&allowEviction, "allow-eviction", false,
+		"The operator's role grants create on pods/eviction (the chart's drain.allowEviction). Off, a run "+
+			"with spec.target.drain.mode Evict is refused at start with reason EvictionNotGranted.")
+	flag.StringVar(&watchNamespaces, "watch-namespaces", "",
+		"Comma-separated namespaces whose BurnInRuns, BurnInSchedules and their objects this manager "+
+			"reconciles. Empty (the default) watches every namespace. When set, the manager's own "+
+			"namespace is always added, because NodeFingerprints live there; Nodes stay cluster-wide, "+
+			"and the cross-namespace admission check still sees every BurnInRun (see the chart's "+
+			"rbac.watchNamespaces).")
 	// Fleet scale (issue #636) and garbage collection (issue #645). Every one
 	// of these can be turned off; the defaults are the maintained behaviour.
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", 1,
@@ -220,8 +286,30 @@ func main() {
 	// leader election above, and the NodeFingerprint capture below.
 	podNamespace := os.Getenv("POD_NAMESPACE")
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(),
-		managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace, cacheOwnedOnly))
+	// Fail closed: an operator told to sign that cannot must not run and
+	// deliver unsigned verdicts that look exactly like an unconfigured one's.
+	if *envelopeSigningKey != "" {
+		keyID, err := sink.LoadEnvelopeSigner(*envelopeSigningKey)
+		if err != nil {
+			setupLog.Error(err, "unable to load the envelope signing key")
+			os.Exit(1)
+		}
+		setupLog.Info("signing webhook deliveries", "keyID", keyID)
+	}
+
+	mgrOpts := managerOptions(metricsAddr, probeAddr, enableLeaderElection, podNamespace, cacheOwnedOnly)
+	if err := scopeToNamespaces(&mgrOpts, watchNamespaces, podNamespace); err != nil {
+		setupLog.Error(err, "invalid --watch-namespaces")
+		os.Exit(1)
+	}
+	if watchNamespaces != "" && admissionIndex {
+		// The admission index is a cache index, and a scoped cache holds only
+		// the watched namespaces' runs. Admission must see every run that could
+		// hold a node, so a scoped manager lists them uncached instead.
+		setupLog.Info("--watch-namespaces set: admitting runs by an uncached cluster-wide list, not the cache index")
+		admissionIndex = false
+	}
+	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), mgrOpts)
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
@@ -278,8 +366,9 @@ func main() {
 		APIReader: mgr.GetAPIReader(),
 		// The StatusWriteFailing Event (the one way to say a run is stuck that
 		// does not itself need a status write) and the given-up delivery Event.
-		Recorder: mgr.GetEventRecorderFor("burninrun-controller"),
-		Evict:    controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
+		Recorder:      mgr.GetEventRecorderFor("burninrun-controller"),
+		Evict:         controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
+		AllowEviction: allowEviction,
 		// Issues #636 and #645; see the flags above.
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 		AdmissionIndex:          admissionIndex,

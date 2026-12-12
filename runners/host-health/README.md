@@ -150,6 +150,36 @@ the per-controller and per-slot `edacMc…` deltas, `gpuTempC`, `powerDrawW`, `g
 `observationWindowS`, `elapsedS`, `nodeReady`, and the probe statuses
 `nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `edacStatus`, `pcieReplaySource`.
 
+### NIC and DPU health from the host
+
+All read with the standard library only; anything unreadable is omitted, never
+zeroed.
+
+- `nicRxErrors`, `nicTxErrors`, `nicRxCrcErrors`, `nicRxMissedErrors`: window
+  deltas of the kernel's generic netdev counters
+  (`/sys/class/net/<if>/statistics/`), so mlx5, ionic and any other driver.
+- `nicTempC`: hottest `temp*_input` under `/sys/class/net/<if>/device/hwmon/`;
+  absent when the driver or firmware registers no hwmon device. `nicDrivers` is
+  a label.
+- `devlinkReportersUnhealthy`, `devlinkHealthErrors` (window delta),
+  `devlinkHealthRecoveries`, `devlinkReporters`, `devlinkUnhealthyReporters`,
+  `devlinkStatus`: devlink health reporters over generic netlink
+  (`DEVLINK_CMD_HEALTH_REPORTER_GET` dump). `devlinkStatus` is `ok`,
+  `unsupported` (refused, no devlink, or another network namespace: use
+  `hostNetwork`) or `error`; when it is not `ok` the rest are omitted.
+- RDMA `hw_counters`: the mlx5 error counters confirmed in
+  `drivers/infiniband/hw/mlx5/counters.c` (`req_cqe_error`, `resp_cqe_error`,
+  the remote-access, invalid-request, length, retry-exceeded and
+  `implied_nak_seq_err` ones) are gateable `roce_*` deltas. Every OTHER file in
+  any `hw_counters` directory, including ionic's whose names the device
+  firmware supplies, is reported as the evidence label `rdmaHwCounters`
+  (`name=delta` for those that moved), never gated.
+
+Not here: firmware inventory (#834), FEC counters and module DOM (#833), PCIe
+link width and port speed (#826). BlueField Arm-side OS, firmware and health
+are out of scope: they are visible only from the DPU's own cores or through
+vendor tooling, not from a host-side runner.
+
 Evidence metrics are real measurements and are all thresholdable — a stricter
 profile can and probably should gate on some of them (see below). They are not
 gated *by the image* because where that line falls is policy, and policy belongs

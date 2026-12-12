@@ -4,8 +4,10 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"sort"
+	"time"
 )
 
 // The accumulator, and what a fabric soak is actually for.
@@ -50,6 +52,11 @@ type soak struct {
 	// runner's own restart timing and about nothing else.
 	connectRetries  int
 	connectFailures int
+
+	// log is the per-window series and event log (#755, devlog.go): each
+	// window's bandwidth in a UTC-timed bucket, each failed or refused window
+	// as an event. Evidence only; nothing above reads it.
+	log devLog
 }
 
 // recordConnectRetry counts one refused attempt that a later attempt recovered.
@@ -64,10 +71,39 @@ func (s *soak) recordConnectRetries(n int) { s.connectRetries += n }
 // windows[] stays empty and runClient's existing "no window completed" path
 // reports Error — unjudged — which is the correct verdict for a link nobody
 // measured.
-func (s *soak) recordConnectFailure() { s.connectFailures++ }
+func (s *soak) recordConnectFailure() {
+	s.connectFailures++
+	s.log.event(0, time.Now(), "connect_refused", "a window never opened its control connection")
+}
 
 func (s *soak) record(gbps float64, ok bool) {
 	s.windows = append(s.windows, window{gbps: gbps, ok: ok})
+	if ok {
+		s.log.sample(0, time.Now(), map[string]float64{"gbps": gbps})
+	} else {
+		s.log.event(0, time.Now(), "window_failed", fmt.Sprintf("window %d failed or was unreadable", len(s.windows)))
+	}
+}
+
+// devlogArtifact is the fenced devlog.ndjson, with the port-counter deltas
+// the final reading found added as events. Rendered once, at the end.
+func (s *soak) devlogArtifact(c *counterReport) string {
+	if c != nil && c.read && c.clean {
+		names := make([]string, 0, len(c.delta))
+		for name := range c.delta {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if v := c.delta[name]; v != 0 {
+				s.log.event(0, time.Now(), "port_counter", fmt.Sprintf("%s rose by %d over the soak", name, v))
+			}
+		}
+	}
+	if s.log.empty() {
+		return ""
+	}
+	return s.log.render(devlogBudget)
 }
 
 // iterations is every window attempted, good or not.

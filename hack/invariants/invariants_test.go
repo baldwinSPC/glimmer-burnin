@@ -58,6 +58,7 @@ func TestThePublicPageCarriesEveryInvariant(t *testing.T) {
 		"a pod is never safely evictable":    "safe-to-evict",
 		"a Node verdict covers every device": "deviceCount",
 		"undeclared accelerator modes":       "BURNIN_ACCELERATOR_MODES",
+		"tenancy is the operator's policy":   "BurnInPolicy",
 	}
 
 	for subject, token := range subjects {

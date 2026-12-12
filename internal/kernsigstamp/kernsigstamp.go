@@ -33,9 +33,10 @@ var GoDirs = []string{"host-health", "memory-stress", "memory-retention", "disk-
 const HeaderName = "kernsig_table.h"
 
 // HeaderDirs are the kmsg/ directories (under runners/) that carry the header,
-// the same five that carry kmsg_watch.h.
+// the same six that carry kmsg_watch.h.
 var HeaderDirs = []string{
 	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
+	"power-swing-rocm/kmsg",
 }
 
 // matcherSrc is the Go matcher: the reader, the window, the one classifier and

@@ -278,6 +278,12 @@ func (r *BurnInRunReconciler) startGroup(
 	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
 	}
+	// #761: start jitter and the facility ceiling, for the whole unit. See
+	// loadshaping.go.
+	gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, nil)
+	if gateErr != nil || gate.wait > 0 {
+		return advancePending, gate.effect(), gateErr
+	}
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {
@@ -320,7 +326,7 @@ func (r *BurnInRunReconciler) startGroup(
 	for _, n := range nodes {
 		busy[n] = true
 	}
-	return advanceRunning, advanceEffect{dirty: cordoned, rendezvous: true}, nil
+	return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty, rendezvous: true}, nil
 }
 
 // gateWorkersOnRoot is the ready gate: ranks 1..N-1 are created only once rank 0
@@ -354,6 +360,7 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		// clean root exit with no workers is not a pass.
 		members := r.harvestMembers(ctx, t, nodes, pods)
 		logErr := members.logErr
+		noteRunnerImages(ensureResult(run, t, nodes), pods...)
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root,
 			combineGroup(members.members, logErr, &t.Spec))
 		// EVERY rank, deferred until the record is durable. A collective is one
@@ -453,6 +460,7 @@ func (r *BurnInRunReconciler) harvestGroup(
 		// every OTHER rank blocks waiting for the one that never arrived, so
 		// without this the report would name all of them equally.
 		if r.anyOverdue(pods, &t.Spec) {
+			noteRunnerImages(ensureResult(run, t, nodes), pods...)
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root, runner.Result{
 				Verdict: runner.VerdictError,
 				Message: fmt.Sprintf(
@@ -472,7 +480,10 @@ func (r *BurnInRunReconciler) harvestGroup(
 
 	// Every rank has reported. Open the result if the root was never observed
 	// running — the execution plainly happened.
-	r.beginAttempt(run, t, nodes, attempt, root)
+	res, _ := r.beginAttempt(run, t, nodes, attempt, root)
+	// Every rank's image, not only the root's: a collective's ranks are
+	// separate pods, and a verdict about all of them names what each ran.
+	noteRunnerImages(res, pods...)
 
 	harvested := r.harvestMembers(ctx, t, nodes, pods)
 	combined := combineGroup(harvested.members, harvested.logErr, &t.Spec)

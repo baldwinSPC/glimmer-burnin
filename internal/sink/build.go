@@ -38,7 +38,21 @@ func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, t
 		if err != nil {
 			return nil, err
 		}
-		return NewWebhook(wh.URL, token, wh.InsecureSkipVerify, timeout), nil
+		w := NewWebhook(wh.URL, token, wh.InsecureSkipVerify, timeout)
+		if ref := wh.HMACSecretRef; ref != nil {
+			key, err := resolveSecretKey(ctx, c, s.Namespace, ref, "HMAC key")
+			if err != nil {
+				return nil, err
+			}
+			if err := CheckHMACKey(key); err != nil {
+				// Permanent, and never "send it unauthenticated instead": a
+				// receiver that requires the header would reject every
+				// delivery, and one that does not could not tell.
+				return nil, Permanent(fmt.Errorf("sink %s/%s: secret %s key %q: %w", s.Namespace, s.Name, ref.Name, ref.Key, err))
+			}
+			w.HMACKey = key
+		}
+		return w, nil
 
 	case burninv1alpha1.SinkOTLP: // see otlp.go
 		return buildOTLP(ctx, c, s, timeout)
@@ -47,7 +61,7 @@ func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, t
 		if s.Spec.ConfigMap == nil {
 			return nil, Permanent(fmt.Errorf("sink %s/%s has type ConfigMap but no configMap config", s.Namespace, s.Name))
 		}
-		return &ConfigMap{Client: c, Namespace: s.Namespace, Name: s.Spec.ConfigMap.Name}, nil
+		return &ConfigMap{Client: c, Namespace: s.Namespace, Name: s.Spec.ConfigMap.Name, Signer: EnvelopeSigner()}, nil
 
 	case burninv1alpha1.SinkPrometheus:
 		// Prometheus is a scrape target, not a push destination, so this sink
@@ -76,16 +90,23 @@ func resolveToken(ctx context.Context, c client.Client, namespace string, ref *c
 	if ref == nil {
 		return "", nil
 	}
+	v, err := resolveSecretKey(ctx, c, namespace, ref, "token")
+	return string(v), err
+}
+
+// resolveSecretKey reads one non-empty key out of a Secret. what names the
+// value in errors; the value itself never appears in one.
+func resolveSecretKey(ctx context.Context, c client.Client, namespace string, ref *corev1.SecretKeySelector, what string) ([]byte, error) {
 	var secret corev1.Secret
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: ref.Name}, &secret); err != nil {
-		return "", Permanent(fmt.Errorf("read token secret %s/%s: %w", namespace, ref.Name, err))
+		return nil, Permanent(fmt.Errorf("read %s secret %s/%s: %w", what, namespace, ref.Name, err))
 	}
 	v, ok := secret.Data[ref.Key]
 	if !ok {
-		return "", Permanent(fmt.Errorf("secret %s/%s has no key %q", namespace, ref.Name, ref.Key))
+		return nil, Permanent(fmt.Errorf("secret %s/%s has no key %q", namespace, ref.Name, ref.Key))
 	}
 	if len(v) == 0 {
-		return "", Permanent(fmt.Errorf("secret %s/%s key %q is empty", namespace, ref.Name, ref.Key))
+		return nil, Permanent(fmt.Errorf("secret %s/%s key %q is empty", namespace, ref.Name, ref.Key))
 	}
-	return string(v), nil
+	return v, nil
 }

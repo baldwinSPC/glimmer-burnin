@@ -142,6 +142,12 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	if p.coveredPct > 0 {
 		em.float("memory_covered_pct", p.coveredPct)
 	}
+	// Emitted before the floor is applied, so a refused run still shows its
+	// coverage.
+	em.float("memory_available_covered_pct", p.availableCoveredPct)
+	if err := checkCoverage(cfg, sys, p); err != nil {
+		return exitError, err.Error()
+	}
 
 	sizing := "auto-sized"
 	if p.explicitSize {
@@ -169,7 +175,8 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
 
-	res, wall, runErr := runStressapptest(cfg, p, em, stderr)
+	res, wall, runErr, cover := runAll(cfg, p, sys, em, stderr)
+	emitNodeCoverage(em, sys, cover)
 
 	var drainErr error
 	if watch != nil {
@@ -198,6 +205,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.float("write_bandwidth_mbs", res.writeMBs())
 		em.text("sat_status", string(res.status))
 	}
+	fmt.Fprint(stdout, res.devlogArtifact()) // #755
 
 	return decide(res, runErr)
 }
