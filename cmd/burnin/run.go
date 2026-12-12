@@ -511,6 +511,8 @@ func runRunWith(args []string, res *resumeRun) error {
 		// interrupted run keeps the evidence of every attempt that finished
 		// (artifacts.go).
 		hooks.OnAttempt = artifactHook(f.resultsDir, hooks.OnAttempt)
+		// Each attempt's stdout and stderr, in raw/ (raw_output.go).
+		hooks.OnExecution = rawExecutionHook(f.resultsDir)
 	}
 	hooks.OnCheckpoint = checkpointHook(ctx, os.Stderr, id, resolved, sender, rz)
 
