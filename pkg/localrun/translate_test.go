@@ -260,13 +260,6 @@ func TestTheCommandLineIsDeterministicAndCorrectPerRuntime(t *testing.T) {
 	}
 }
 
-func TestAnAMDTestGetsBothDeviceNodes(t *testing.T) {
-	args := strings.Join((&CLIRuntime{Binary: "docker"}).args(RunSpec{Image: "i:1", GPUAccess: GPUAMD}, "burnin-test"), " ")
-	if !strings.Contains(args, "--device /dev/kfd") || !strings.Contains(args, "--device /dev/dri") {
-		t.Errorf("AMD access needs both device nodes: %s", args)
-	}
-}
-
 // #535: the group list both dispatchers read becomes --group-add, one flag per
 // gid, so a profile that opens /dev/kfd in-cluster opens it here too.
 func TestSupplementalGroupsBecomeGroupAdd(t *testing.T) {

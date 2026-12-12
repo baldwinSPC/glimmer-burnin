@@ -447,8 +447,15 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 			args = append(args, "--gpus", "all")
 		}
 	case GPUAMD:
-		// AMD is device nodes rather than a runtime integration.
-		args = append(args, "--device", "/dev/kfd", "--device", "/dev/dri")
+		// AMD is device nodes rather than a runtime integration: /dev/kfd and
+		// the render nodes of this host's AMD GPUs, plus their numeric gids.
+		devs, gids := amdAccess()
+		for _, d := range devs {
+			args = append(args, "--device", d)
+		}
+		for _, g := range gids {
+			args = append(args, "--group-add", strconv.FormatInt(g, 10))
+		}
 	}
 
 	for _, m := range spec.Mounts {
