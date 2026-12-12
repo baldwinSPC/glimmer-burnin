@@ -144,13 +144,21 @@ func denied(obj client.Object) (bool, string) {
 // which it does asynchronously after they are created.
 func waitEnforced(t *testing.T, probe client.Object) {
 	t.Helper()
+	waitDenied(t, probe, false)
+}
+
+// waitDenied waits until probe is denied. Unless missingParams is set, a
+// denial for want of the binding's params object does not count; see
+// waitEnforced.
+func waitDenied(t *testing.T, probe client.Object, missingParams bool) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		// A binding whose params object the policy's informer has not seen yet
 		// denies everything with "no params found". That is not enforcement of
 		// the limits, and a test that admits right after it would race the
 		// informer, so keep waiting until the denial is the policy's own.
-		if d, msg := denied(probe); d && !strings.Contains(msg, "no params found") {
+		if d, msg := denied(probe); d && (missingParams || !strings.Contains(msg, "no params found")) {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -372,7 +380,8 @@ func TestAdmissionLimitsCapDurationAndAllowListRegistriesHostPathsAndCapabilitie
 func TestAdmissionLimitsFailClosedWithoutTheConfigMap(t *testing.T) {
 	key, val := installManifests(t, nil, "limits.yaml") // no ConfigMap at all
 	ns := tenantNamespace(t, key, val, nil)
-	waitEnforced(t, customTest(ns, "probe", nil))
+	// Here the missing-params denial IS the behaviour under test.
+	waitDenied(t, customTest(ns, "probe", nil), true)
 	expectDeny(t, "no parameter ConfigMap", "", customTest(ns, "x", func(bt *burninv1alpha1.BurnInTest) {
 		bt.Spec.Runner.Image = "ghcr.io/baldwinspc/x:v1"
 	}))
