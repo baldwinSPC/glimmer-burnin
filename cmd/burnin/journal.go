@@ -457,14 +457,19 @@ func prepareResume(dir string, j *fileJournal) (*resumeNote, error) {
 	note := &resumeNote{}
 
 	// Writes that never reached their rename hold nothing durable.
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), partialPrefix) {
-			if os.Remove(p) == nil {
-				note.DiscardedPartial++
+	// Scoped to the results directory, so a symlink in it cannot point a
+	// removal outside.
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), partialPrefix) {
+				if root.Remove(p) == nil {
+					note.DiscardedPartial++
+				}
 			}
-		}
-		return nil
-	})
+			return nil
+		})
+		_ = root.Close()
+	}
 
 	n := len(j.st.Sessions)
 	if n == 0 {

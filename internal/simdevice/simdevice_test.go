@@ -340,7 +340,7 @@ func TestOnlyTestsImportTheSimulator(t *testing.T) {
 		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(path) //nolint:gosec // reads this repository's own checked-out sources
 		if err != nil {
 			return err
 		}
