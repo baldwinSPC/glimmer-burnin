@@ -261,7 +261,22 @@ func (r *BurnInRunReconciler) thermalHealth(
 			if cordoned, err = r.cordonNode(ctx, run, node, &t.Spec); err != nil {
 				return advancePending, none, err
 			}
-			store(fmt.Sprintf("baseline health check (%s) before cycle 1/%d", tc.HealthTest, cycles))
+			// spec.resumeFrom (resume.go) opens the result when a unit's first
+			// pod is admitted. For this loop that pod is the baseline, so
+			// advance's own call would only ever find the result open and
+			// import nothing. The earlier run's completed windows carry over;
+			// the baseline is always this run's own, because it is what every
+			// later check in THIS run is compared with.
+			r.resumeSoak(ctx, run, t, []string{node})
+			first := int32(1)
+			if rs := resultFor(run, t.Name, node); rs != nil && rs.SegmentsCompleted > 0 {
+				first = rs.SegmentsCompleted + 1
+				if carried := rs.ThermalCycle; carried != nil {
+					prog.Cycles = append([]burninv1alpha1.ThermalCycleRecord(nil), carried.Cycles...)
+					prog.CyclesCompleted, prog.SwingMinC = carried.CyclesCompleted, carried.SwingMinC
+				}
+			}
+			store(fmt.Sprintf("baseline health check (%s) before cycle %d/%d", tc.HealthTest, min(first, cycles), cycles))
 		}
 		newPod, err := podForTest(run, index, attempt, t.Name, &health.Spec, health.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
 		if err != nil {
@@ -310,8 +325,20 @@ func (r *BurnInRunReconciler) thermalHealth(
 	readings := healthReadings(parsed.Metrics)
 	if baseline {
 		prog.Baseline = readings
-		prog.Stage, prog.Cycle = burninv1alpha1.ThermalStageLoad, 1
-		store(fmt.Sprintf("baseline health captured; cycle 1/%d load window next", cycles))
+		// Windows a resumed soak already completed (spec.resumeFrom) are not
+		// loaded again: the loop picks up at the first window still owed.
+		done := int32(0)
+		if rs := resultFor(run, t.Name, node); rs != nil {
+			done = rs.SegmentsCompleted
+		}
+		if done >= cycles {
+			// Every window was loaded before the earlier run stopped; this
+			// baseline is the check its last cool-down never got.
+			prog.Cycle = cycles
+			return r.concludeThermalCycle(ctx, run, p, t, []string{node}, prog)
+		}
+		prog.Stage, prog.Cycle = burninv1alpha1.ThermalStageLoad, done+1
+		store(fmt.Sprintf("baseline health captured; cycle %d/%d load window next", prog.Cycle, cycles))
 		return advanceHarvested, advanceEffect{dirty: true, wake: thermalSettleWake}, nil
 	}
 

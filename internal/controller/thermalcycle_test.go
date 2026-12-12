@@ -308,3 +308,47 @@ func TestThermalCycle_AGateOnTheSwingIsJudgedAfterTheLastHealthCheck(t *testing.
 		})
 	}
 }
+
+// spec.resumeFrom carries a thermal cycling soak's completed windows exactly as
+// it does a plain soak's. The loop's first pod is its baseline, not a load
+// window, so the import has to happen there; the new run then takes its own
+// baseline and loads only the window still owed.
+func TestThermalCycle_ResumeFromContinuesAtTheFirstWindowOwed(t *testing.T) {
+	h := newHarness(t)
+	prior := priorRun(h.nowVal, burninv1alpha1.RunError, burninv1alpha1.RunError)
+	prior.Status.Results[0].ThermalCycle = &burninv1alpha1.ThermalCycleProgress{
+		Stage: burninv1alpha1.ThermalStageHealth, Cycle: 2, CyclesCompleted: 1, SwingMinC: "40.0",
+		Cycles: []burninv1alpha1.ThermalCycleRecord{{Cycle: 1, PeakC: "80.0", IdleC: "40", SwingC: "40.0"}, {Cycle: 2, PeakC: "81.0"}},
+	}
+	h = newHarness(t,
+		cycleNode("spark-a"),
+		thermalSoakTest(3, ""),
+		thermalHealthTest(),
+		profile("acceptance", nil, false, testRef("soak"), testRef("health")),
+		prior,
+		resumingRun(),
+	)
+	h.healthCheck("tc0-health", healthOut("1", "2", "35"))
+	got := h.thermalResult()
+	if got.ThermalCycle.Stage != burninv1alpha1.ThermalStageLoad || got.ThermalCycle.Cycle != 3 || got.SegmentsCompleted != 2 {
+		t.Fatalf("after the baseline: segments %d, progress %+v — want the two windows carried and cycle 3 next",
+			got.SegmentsCompleted, got.ThermalCycle)
+	}
+	if got.Continuity == nil || got.Continuity.ResumedFrom != "run0" {
+		t.Fatalf("continuity = %+v, want ResumedFrom run0", got.Continuity)
+	}
+	h.loadWindow("1", "79.0")
+	h.coolDown("3")
+	h.healthCheck("tc3-health", healthOut("1", "2", "37"))
+
+	res := h.thermalResult()
+	if res.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("phase %s: %s", res.Phase, res.Message)
+	}
+	if res.SegmentsCompleted != 3 || len(res.Attempts) != 1 {
+		t.Errorf("segmentsCompleted = %d over %d attempt(s), want 3 over 1 — two were carried", res.SegmentsCompleted, len(res.Attempts))
+	}
+	if res.Metrics["thermalCyclesCompleted"] != "2" || len(res.ThermalCycle.Cycles) != 3 {
+		t.Errorf("cycles completed %q over %d record(s), want the carried one plus this run's", res.Metrics["thermalCyclesCompleted"], len(res.ThermalCycle.Cycles))
+	}
+}
