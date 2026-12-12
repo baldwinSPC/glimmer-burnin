@@ -237,12 +237,17 @@ func TestTheCommandLineIsDeterministicAndCorrectPerRuntime(t *testing.T) {
 	joined := strings.Join(docker, " ")
 	for _, want := range []string{
 		"run --rm", "--network host", "--ulimit memlock=-1:-1",
-		"--gpus all", "--mount type=bind,source=/dev/kmsg,target=/dev/kmsg,readonly", "--device /dev/kmsg",
+		"--gpus all", "--device /dev/kmsg",
 		"-e A=1 -e B=2", // sorted, so the command is stable and readable
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("docker args missing %q\ngot: %s", want, joined)
 		}
+	}
+	// The grant creates the node, so the mount of it onto itself is not passed
+	// as well: youki fails the create on the second node (#986).
+	if strings.Contains(joined, "target=/dev/kmsg") {
+		t.Errorf("/dev/kmsg is both granted and mounted\ngot: %s", joined)
 	}
 
 	// podman and nerdctl want the CDI form for accelerators.
