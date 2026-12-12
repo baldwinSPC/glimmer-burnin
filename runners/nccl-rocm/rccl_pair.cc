@@ -75,6 +75,7 @@
 #include <vector>
 
 #include "collective_bw.h"
+#include "fabric_counters.h"
 
 // ── THE SECOND PATH: intra-node, ncclCommInitAll ─────────────────────────────
 //
@@ -765,6 +766,11 @@ int main() {
 	ncclComm_t comm;
 	RCCL_CHECK(ncclCommInitRank(&comm, nranks, id, rank));
 
+	// This node's RDMA port counters across the collective (#948), every
+	// ACTIVE port: RCCL may stripe over any of them. See fabric_counters.h.
+	const std::string fabricSysfs = fabriccounters::SysfsRoot();
+	const fabriccounters::Reading fabricBefore = fabriccounters::Read(fabricSysfs);
+
 	burnin::Sweep sweep;
 	std::vector<burnin::SweepPoint> points;
 	long long wrong = 0;
@@ -821,6 +827,10 @@ int main() {
 	    std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 	std::printf("elapsed_s=%.2f\n", elapsed);
 	emitTransport();
+	// A Pair's server reports serverFabricErrorDelta, which the merge keeps
+	// beside the client's own; Group ranks combine fabricErrorDelta by Sum.
+	const fabriccounters::Delta fabricDelta = fabriccounters::Diff(fabricBefore, fabriccounters::Read(fabricSysfs));
+	std::fputs(fabriccounters::MetricLines(fabricDelta, role == "server").c_str(), stdout);
 
 	if (!sweep.any) {
 		return errored("no message size produced a timed result; hardware unjudged");
@@ -835,6 +845,11 @@ int main() {
 	if (wrong > 0) {
 		return fail("the all-reduce returned incorrect data at " + std::to_string(wrong) +
 		            " message size(s): every element should equal the rank count");
+	}
+	// A counter that went backwards or vanished: no delta exists over the run.
+	// After a miscompare, which is a measurement and outranks it.
+	if (const std::string why = fabriccounters::BrokenReason(fabricDelta); !why.empty()) {
+		return errored(why);
 	}
 	return pass();
 }
