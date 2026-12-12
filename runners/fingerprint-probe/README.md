@@ -15,8 +15,9 @@ to describe it. That is what this runner reads.
 
 ## It reports; it does not judge
 
-There is no exit 1. The runner passes when it could look and skips when it could
-not, and a verdict — if a profile wants one — comes from a threshold.
+There is no exit 1, and no skip. The runner passes when it could look and errors
+when it could not — a missing mount is not evidence that the probe does not
+apply, since every node has a PCI bus — and a verdict — if a profile wants one — comes from a threshold.
 
 That distinction decides what may be gated:
 
@@ -33,8 +34,7 @@ That distinction decides what may be gated:
 
 ```
 exit 0                                     the hardware was read
-exit 2  FINGERPRINT_PROBE_SKIP: <reason>   the sysfs mount is not there
-exit 3  FINGERPRINT_PROBE_ERROR: <reason>  machinery
+exit 3  FINGERPRINT_PROBE_ERROR: <reason>  the sysfs mount, or the PCI bus under it, is unreadable
 ```
 
 **Burst-only.** It reads sysfs once; it ignores `BURNIN_DURATION_SECONDS`

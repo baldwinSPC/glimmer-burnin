@@ -824,7 +824,7 @@ func echo(out string) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fmt.Printf("| %s\n", line)
+		fmt.Printf("| %s\n", sanitize(line))
 	}
 }
 

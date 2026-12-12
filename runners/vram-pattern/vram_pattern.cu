@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "device_fold.h"
+#include "mem_health.h"
 #include "vram_budget.h"
 #include "vram_pattern.h"
 
@@ -56,6 +57,7 @@ namespace {
 namespace devices = burnin::devices;
 namespace vram = burnin::vram;
 namespace vp = burnin::vrampattern;
+namespace memhealth = burnin::memhealth;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -421,7 +423,24 @@ int main() {
   std::printf("retention_s=%ld\n", cfg.retentionSeconds);
   std::printf("vram_seed=%u\n", cfg.seed);
   std::printf("faults_injected=%ld\n", cfg.injectFaults);
-  if (!warnings.empty()) std::printf("config_warnings=%s\n", warnings.c_str());
+  if (!warnings.empty()) std::printf("config_warnings=%s\n", devices::sanitizeValue(warnings).c_str());
+
+  // ── memory health around the window (#952) ──────────────────────────────
+  // A pattern test sees an uncorrected error only when the runtime raises
+  // cudaErrorECCUncorrectable, and never sees one that was corrected or a row
+  // the part remapped to survive. NVML's counters and the kernel log see both,
+  // so they are read immediately before the first pattern and after the last.
+  std::vector<std::string> busIds(plan.count);
+  for (int i = 0; i < plan.count; ++i) {
+    char bus[32] = {0};
+    if (cudaDeviceGetPCIBusId(bus, sizeof(bus), i) == cudaSuccess) busIds[i] = bus;
+  }
+  memhealth::Nvml nvml;
+  if (nvml.get() == nullptr) {
+    std::fprintf(stderr, "# vram-pattern: NVML unavailable (%s); the ECC, row-remap and link keys are omitted\n",
+                 nvml.why().c_str());
+  }
+  memhealth::Window health(nvml.get(), busIds);
 
   // ── run ─────────────────────────────────────────────────────────────────
   std::vector<DeviceResult> results(plan.count);
@@ -433,13 +452,16 @@ int main() {
     for (int i = 0; i < plan.count; ++i) runDevice(i, cfg, windowS, &results[i]);
   }
 
+  health.end();
+  const memhealth::Summary memSummary = health.summarize();
+
   // ── report ──────────────────────────────────────────────────────────────
   for (const auto &r : results) {
     if (r.index != 0) continue;
     // Identity keeps device 0's meaning, as every multi-device runner does.
-    if (!r.name.empty()) std::printf("gpu_name=%s\n", r.name.c_str());
-    if (!r.computeCap.empty()) std::printf("compute_cap=%s\n", r.computeCap.c_str());
-    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", r.busId.c_str());
+    if (!r.name.empty()) std::printf("gpu_name=%s\n", devices::sanitizeValue(r.name).c_str());
+    if (!r.computeCap.empty()) std::printf("compute_cap=%s\n", devices::sanitizeValue(r.computeCap).c_str());
+    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", devices::sanitizeValue(r.busId).c_str());
   }
 
   std::vector<devices::DeviceReport> reports;
@@ -476,7 +498,7 @@ int main() {
     std::printf("vram_first_fault_device=%d\n", r.index);
     std::printf("vram_first_fault_offset=0x%llx\n", static_cast<unsigned long long>(r.summary.firstOffsetBytes));
     std::printf("vram_first_fault_bit=%d\n", vp::lowestBit(r.summary.firstMask));
-    std::printf("vram_first_fault_pattern=%s\n", vp::patternName(r.summary.firstPattern));
+    std::printf("vram_first_fault_pattern=%s\n", devices::sanitizeValue(vp::patternName(r.summary.firstPattern)).c_str());
     break;
   }
   for (const auto &r : results) {
@@ -493,10 +515,28 @@ int main() {
 
   devices::printFold(stdout, reports, visible, windowS, conc.mode, folded, /*spreads=*/{}, /*underMig=*/false);
   if (reports.size() > 1) std::fputs(devices::renderPerDeviceArtifact(reports).c_str(), stdout);
+  memhealth::print(stdout, memSummary);
 
   std::vector<int> codes;
   for (const auto &r : results) codes.push_back(r.exitCode);
-  const int combined = devices::combineExitCodes(codes);
+  // An uncorrected ECC error or a fatal Xid on a device under test during the
+  // window is a measured fact about the hardware (mem_health.h): it fails the
+  // node even when every pattern read back clean, and outranks an Error.
+  const std::string memFail = memhealth::failReason(memSummary);
+  if (!memFail.empty()) codes.push_back(kExitFail);
+  // An integrated device beside measured ones is set aside, not allowed to turn
+  // the board into a Skip: the measured devices are judged, and the set-aside
+  // ones are counted and named (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (const auto &r : results) {
+      if (r.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+      }
+    }
+  }
   if (combined == kExitPass) {
     std::printf("VRAM_PATTERN_PASS\n");
     return kExitPass;
@@ -507,6 +547,7 @@ int main() {
       reasons += (reasons.empty() ? "" : "; ") + ("device " + std::to_string(r.index) + ": " + r.reason);
     }
   }
+  if (combined == kExitFail && !memFail.empty()) reasons += (reasons.empty() ? "" : "; ") + memFail;
   if (reasons.empty()) reasons = "no device could be measured";
   const char *marker = combined == kExitFail   ? "VRAM_PATTERN_FAIL"
                        : combined == kExitSkip ? "VRAM_PATTERN_SKIP"

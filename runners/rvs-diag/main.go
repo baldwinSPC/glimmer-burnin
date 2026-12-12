@@ -66,7 +66,7 @@ func main() {
 // understands.
 func printModules(w io.Writer) {
 	for _, m := range moduleOrder {
-		fmt.Fprintf(w, "%s %s\n", m, strings.Join(moduleSpecs[m].readKeys, " "))
+		fmt.Fprintf(w, "%s %s\n", sanitize(m), sanitize(strings.Join(moduleSpecs[m].readKeys, " ")))
 	}
 }
 

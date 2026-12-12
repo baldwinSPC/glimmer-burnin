@@ -1,13 +1,15 @@
-// Package hardwaredocs holds the day-one hardware runbook (docs/hardware) to
-// the tree it describes.
+// Package hardwaredocs holds the day-one hardware runbook (docs/hardware) and
+// the task guides (docs/guides) to the tree they describe.
 //
-// Those pages are read on the day a rack or a rented node arrives, by someone
-// who will paste the commands as written. A subcommand that was renamed, a flag
+// Those pages are read on the day a rack or a rented node arrives, or a node
+// fails, by someone who will paste the commands as written. A subcommand that was renamed, a flag
 // that was dropped, a kind that never merged or an annotation the operator no
 // longer reads costs that day. So every `burnin` subcommand and flag, every
 // test kind, every burnin.glimmer.ai/ key, every BURNIN_* variable, every
 // sample file, every quoted image tag and every relative link in the pages is
-// checked against the source here.
+// checked against the source here. The guides are also held to the metric
+// registry, the API's field names, the repository's paths and test names, and
+// every YAML document in any page must decode strictly.
 //
 // Something that exists only in an open pull request may be named, but only
 // from the pending tables below, and only on a page that cites that pull
@@ -28,30 +30,34 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
-// pages is every page of the runbook. Adding a platform means adding its page,
-// a row in day-one.md's platform table, and an entry here.
-var pages = []string{
-	"day-one.md",
-	"rtx-pro-6000.md",
-	"b300.md",
-	"mi355x.md",
-	"gb300.md",
-	"helios.md",
+// runbook is every page of the runbook, under docs/. Adding a platform means
+// adding its page, a row in day-one.md's platform table, and an entry here.
+var runbook = []string{
+	"hardware/day-one.md",
+	"hardware/rtx-pro-6000.md",
+	"hardware/b300.md",
+	"hardware/mi355x.md",
+	"hardware/gb300.md",
+	"hardware/helios.md",
 }
+
+// guides are the task guides, under docs/. Each is linked from README.md's
+// documentation table.
+var guides = []string{
+	"guides/qualify-a-rack.md",
+	"guides/investigate-a-failed-node.md",
+	"guides/write-a-runner.md",
+}
+
+// pages is every page this package checks.
+var pages = append(append([]string{}, runbook...), guides...)
 
 // pendingCommands are burnin subcommands the pages name that are not on main
 // yet, each with the open pull request that adds it.
-var pendingCommands = map[string]int{
-	"profile": 815, // burnin profile generate, burnin profile platforms
-	"predict": 939, // from #862
-}
+var pendingCommands = map[string]int{}
 
 // pendingKinds are test kinds the pages name that are not on main yet.
-var pendingKinds = map[string]int{
-	"rvs-diag":  887,
-	"hpl-mxp":   939, // from #863 and #922
-	"fabric-bw": 939, // from #864
-}
+var pendingKinds = map[string]int{}
 
 // nestedCommands have a second word that is itself a subcommand.
 var nestedCommands = map[string]bool{
@@ -62,8 +68,11 @@ var nestedCommands = map[string]bool{
 // localYAML are file names the pages use for files the reader writes, not
 // samples in config/samples.
 var localYAML = map[string]bool{
-	"nccl-group.yaml": true,
-	"capture.yaml":    true,
+	"nccl-group.yaml":      true,
+	"capture.yaml":         true,
+	"tray-acceptance.yaml": true,
+	"rack-acceptance.yaml": true,
+	"site-link-probe.yaml": true,
 }
 
 const root = "../.."
@@ -78,18 +87,20 @@ func read(t *testing.T, rel string) string {
 }
 
 type page struct {
-	name string // e.g. "b300.md"
+	name string // under docs/, e.g. "hardware/b300.md"
 	text string
 }
 
-func loadPages(t *testing.T) []page {
+func load(t *testing.T, names []string) []page {
 	t.Helper()
 	var out []page
-	for _, p := range pages {
-		out = append(out, page{p, read(t, filepath.Join("docs", "hardware", p))})
+	for _, p := range names {
+		out = append(out, page{p, read(t, filepath.Join("docs", p))})
 	}
 	return out
 }
+
+func loadPages(t *testing.T) []page { return load(t, pages) }
 
 // sources concatenates every non-test file under dirs whose name passes keep.
 func sources(t *testing.T, keep func(string) bool, dirs ...string) string {
@@ -181,6 +192,11 @@ func TestBurninCommandsAndFlagsExist(t *testing.T) {
 	if !subs["run"] || !subs["calibrate"] {
 		t.Fatalf("could not read the subcommands from cmd/burnin/main.go: %v", subs)
 	}
+	for sub, pr := range pendingCommands {
+		if subs[sub] {
+			t.Errorf("`burnin %s` is on main now: delete its pendingCommands entry (#%d)", sub, pr)
+		}
+	}
 	cli := sources(t, goFiles, "cmd/burnin")
 
 	seen := 0
@@ -270,6 +286,12 @@ func TestKindsExist(t *testing.T) {
 		}
 		if !isKind(k) {
 			t.Errorf("%s: %q (%s) is not a test kind in pkg/contract", p.name, k, where)
+		}
+	}
+
+	for k, pr := range pendingKinds {
+		if isKind(k) {
+			t.Errorf("kind %q is on main now: delete its pendingKinds entry (#%d)", k, pr)
 		}
 	}
 
@@ -429,15 +451,15 @@ func anchors(doc string) map[string]bool {
 // heading in it.
 func TestLinksResolve(t *testing.T) {
 	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)
-	dir := filepath.Join(root, "docs", "hardware")
 	for _, p := range loadPages(t) {
+		dir := filepath.Join(root, "docs", filepath.Dir(p.name))
 		for _, m := range link.FindAllStringSubmatch(p.text, -1) {
 			target := m[1]
 			if strings.Contains(target, "://") {
 				continue
 			}
 			file, frag, _ := strings.Cut(target, "#")
-			full := filepath.Join(dir, p.name)
+			full := filepath.Join(dir, filepath.Base(p.name))
 			if file != "" {
 				full = filepath.Join(dir, file)
 			}
@@ -459,8 +481,8 @@ func TestLinksResolve(t *testing.T) {
 // README's documentation table and from the first-contact index.
 func TestTheRunbookIsReachable(t *testing.T) {
 	dayOne := read(t, "docs/hardware/day-one.md")
-	for _, p := range pages[1:] {
-		if !strings.Contains(dayOne, "]("+p+")") {
+	for _, p := range runbook[1:] {
+		if !strings.Contains(dayOne, "]("+filepath.Base(p)+")") {
 			t.Errorf("day-one.md does not link %s", p)
 		}
 	}

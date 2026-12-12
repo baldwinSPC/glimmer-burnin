@@ -86,7 +86,7 @@ const productionRoot = "/"
 
 func main() {
 	code, reason := execute(os.Stdout, os.Stderr, os.LookupEnv, productionRoot)
-	fmt.Fprintln(os.Stdout, marker(code, reason))
+	fmt.Fprintln(os.Stdout, sanitize(marker(code, reason)))
 	os.Exit(code)
 }
 
@@ -210,7 +210,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.float("write_bandwidth_mbs", res.writeMBs())
 		em.text("sat_status", string(res.status))
 	}
-	fmt.Fprint(stdout, res.devlogArtifact()) // #755
+	writeDevlog(stdout, res.devlogArtifact()) // #755
 
 	return decide(res, runErr, edac)
 }
@@ -370,7 +370,7 @@ type emitter struct {
 func (e *emitter) metric(name, value string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	fmt.Fprintf(e.w, "%s=%s\n", name, value)
+	fmt.Fprintf(e.w, "%s=%s\n", name, sanitize(value))
 }
 
 func (e *emitter) text(name, value string) { e.metric(name, value) }

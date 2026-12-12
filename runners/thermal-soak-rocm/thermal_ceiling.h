@@ -141,7 +141,7 @@ struct Peaks {
 	std::optional<double> edge, junction, mem;
 };
 
-enum class Outcome { Pass, Fail, NotApplicable };
+enum class Outcome { Pass, Fail, Unjudged };
 
 struct Judgement {
 	Outcome outcome = Outcome::Pass;
@@ -150,10 +150,15 @@ struct Judgement {
 
 // judge compares every readable sensor with its own class ceiling and Fails on
 // ANY over its ceiling. A sensor with no ceiling for the class (a Halo has no
-// junction row) is evidence only. A CDNA part with no readable sensor at all is
-// NotApplicable, never Pass: it has produced no thermal evidence, and on MI300
-// the edge sensor the runner used to rely on may simply not exist. A non-CDNA
-// part with nothing readable keeps the old behaviour (Pass), as before.
+// junction row) is evidence only. A part with no readable sensor at all is
+// Unjudged — exit 3 — never Pass and never Skip: it has produced no thermal
+// evidence, and "the runner could not read a temperature" is not evidence that
+// a thermal soak does not apply to it (on MI300 the edge sensor the runner
+// used to rely on may simply not exist; the junction and mem labels are read
+// for that reason). This used to be NotApplicable on a CDNA part, which the
+// runner turned into a Skip — but the runner's own unread-sensor Error always
+// fired first, so the Skip was unreachable, and it would have certified a part
+// nobody took a temperature of if it ever had been.
 inline Judgement judge(const Peaks &peaks, const Pick &pick) {
 	Judgement j;
 	auto over = [&](const char *name, const std::optional<double> &v, double ceil) {
@@ -168,9 +173,9 @@ inline Judgement judge(const Peaks &peaks, const Pick &pick) {
 	over("junction", peaks.junction, pick.junctionC);
 	over("memory", peaks.mem, pick.memoryC);
 	if (j.outcome == Outcome::Fail) return j;
-	if (pick.cdna && !peaks.edge && !peaks.junction && !peaks.mem) {
-		j.outcome = Outcome::NotApplicable;
-		j.reason = "no temperature sensor (edge, junction, mem) was readable on a CDNA part";
+	if (!peaks.edge && !peaks.junction && !peaks.mem) {
+		j.outcome = Outcome::Unjudged;
+		j.reason = "no temperature sensor (edge, junction, mem) was readable, so no ceiling was judged";
 	}
 	return j;
 }

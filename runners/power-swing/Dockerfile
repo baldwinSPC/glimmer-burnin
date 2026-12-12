@@ -72,6 +72,7 @@ RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLA
       > /src/built_targets.h && cat /src/built_targets.h
 COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
+COPY ecc_gate.h /src/ecc_gate.h
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY device_handles.h /src/device_handles.h

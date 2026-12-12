@@ -72,3 +72,33 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
+    # Liquid cooling and rack power health (#950). A BMC without the class
+    # reports n/a, so these are not evaluated on an air-cooled server or one
+    # with no power shelves; a class it has but could not read fails closed.
+    - metric: cduUnhealthy
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: powerShelfUnhealthy
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # FACILITY LIMITS, OPT-IN. These are measured and reported but no fleet
+    # here has produced a baseline for them, and the right number is the
+    # site's, not this project's (docs/thresholds.md, "Fault gates"). Set each
+    # value from your facility's design limits before uncommenting:
+    #
+    #   inletTempMaxC: documented default 35, the top of ASHRAE class A2's
+    #   allowable inlet range. Tighten to your room's class (A1 allows 32).
+    #   - {metric: inletTempMaxC, comparison: LessThanOrEqual, value: "35", applicability: RequiredIfMeasurable}
+    #
+    #   No default exists for these; the CDU or rack vendor's design figures
+    #   are the source. A flow floor below design, a supply temperature above
+    #   the loop's class, or a delta-T above design is a loop fault.
+    #   - {metric: coolantFlowMinLpm, comparison: GreaterThanOrEqual, value: "<design flow>", applicability: RequiredIfMeasurable}
+    #   - {metric: coolantSupplyTempMaxC, comparison: LessThanOrEqual, value: "<loop class limit>", applicability: RequiredIfMeasurable}
+    #   - {metric: coolantDeltaTMaxC, comparison: LessThanOrEqual, value: "<design delta-T>", applicability: RequiredIfMeasurable}
+    #
+    #   No default: supplies sharing load evenly is vendor-specific, and some
+    #   power subsystems deliberately park a supply.
+    #   - {metric: psuImbalancePct, comparison: LessThanOrEqual, value: "<site>", applicability: RequiredIfMeasurable}

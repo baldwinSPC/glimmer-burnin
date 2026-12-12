@@ -81,7 +81,11 @@ same sampling limit but not the quantisation.
 ## Verdicts
 
 Thresholdless on every swing figure, exactly as on NVIDIA: **Fail (1)** only for
-a bitwise miscompare or a non-finite value under load. Nobody has observed a
+a bitwise miscompare or a non-finite value under load, an uncorrectable or
+deferred RAS error (ue + de) during the window (`ecc_gate.h`, #950), or a
+kernel-log line the signature table (`kmsg/kernsig_table.h`) classes as
+**fatal** naming a device this run exercised (`xid_fatal_count`; the
+`xidEvents` count itself never changes the exit code). Nobody has observed a
 real transient on this project's hardware, so there is no calibrated floor to
 gate on. It is also a Fail when the node is known to carry more accelerators
 (`BURNIN_EXPECTED_ACCELERATORS`) than the runtime shows (`ExpectedHardwareAbsent`).

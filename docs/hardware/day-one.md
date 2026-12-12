@@ -9,8 +9,7 @@ validates.
 
 The [first-contact plans](../first-contact/README.md) say *what* to look at and
 which questions are open, with vendor sources. These pages say *how* and *in
-what order*, using only commands, kinds and annotations that exist on `main`
-or in a named open pull request. `hack/hardwaredocs` checks every `burnin`
+what order*, using only commands, kinds and annotations that exist on `main`. `hack/hardwaredocs` checks every `burnin`
 subcommand and flag, every kind, every `burnin.glimmer.ai/` key and every
 sample named here against the tree, so these pages fail CI rather than drift.
 
@@ -35,16 +34,15 @@ locally for the first runs, verified, and published afterwards.
 
 | Needed for | What | State |
 |---|---|---|
-| every platform | `fingerprint-probe`, `power-swing`, `fabric-soak`, `redfish-oob`, `node-cycle`, `vram-pattern`, `cpu-bench`, `memory-retention` | in tree, **not published**: build from `runners/<kind>` and set `spec.runner.image` |
-| RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only; build with `NCCL_GENCODE`. Open PR #878 adds an `nccl_gencode` publish input and a build-time coverage assertion |
-| B300, GB300 | `compute-smoke` on `sm_10x` | open PR #890 (`compute-smoke-sm10x`) |
+| every platform | `fingerprint-probe`, `power-swing`, `fabric-soak`, `fabric-bw`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern`, `cpu-bench`, `memory-retention` | in tree, **not published**: build from `runners/<kind>` and set `spec.runner.image` |
+| every platform | the runner changes on main since the pins: exit codes that match the contract, fault counters gated, NVIDIA ECC/row-remap/PCIe/Xid around `vram-pattern`, `memory-bw`, `clockprobe` and `gemm-sweep`, amdgpu RAS deltas in every `-rocm` runner, `cpu-bench` under load, `clockprobe` erroring on an unreadable rated clock | in tree; the pinned images predate them. Build from `runners/<kind>` to get them |
+| RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only. Build with `NCCL_GENCODE`, or publish with the workflow's `nccl_gencode` input; the build asserts the device code covers the targets asked for |
+| B300, GB300 | `compute-smoke` on `sm_10x` | in tree, **not published**: build from `runners/compute-smoke-sm10x` (default `sm_100f`) |
 | B300, GB300 | `gemm-sweep` on `sm_10x` | not built (#651) |
-| MI355X | every `-rocm` runner for `gfx950` | open PR #876 (needs maintainer sign-off: moves five runners to ROCm 7.14.0) |
-| MI355X | XGMI peer matrix, RCCL budget/soak/RDMA, RVS, rocHPL-MxP, bare-metal AMD devices | open PRs #886, #888, #887, and #939 (from #863 and #866) |
+| MI355X | every `-rocm` runner for `gfx950` | in tree, **not published**: every `-rocm` runner is on ROCm 7.14.0 with `gfx950` in `rocm_targets`; build from `runners/<kind>-rocm` |
+| MI355X | XGMI peer matrix, RCCL budget/soak/RDMA, RVS, rocHPL-MxP | in tree, **not published**: `memory-bw-rocm`, `nccl-rocm`, `rvs-diag`, `hpl-mxp-rocm` |
 | Helios | a `gfx` target, a catalog entry | not built (#685) |
-| every platform | baseline-free gates and `burnin profile generate` | open PR #815 |
-| every platform | `burnin predict` and `provenance: predicted` on thresholds | open PR #939 (from #862) |
-| every platform | a fault watch that spans the whole run | open PR #884, held out of #939 |
+| every platform | baseline-free gates, `burnin profile generate`, `burnin predict`, `provenance: predicted`, a fault watch that spans the whole run (`spec.faultWatch`) | done: on main |
 
 ## Shared prerequisites
 
@@ -116,7 +114,7 @@ spec:
   hostNetwork: true
   resources:
     limits:
-      nvidia.com/gpu: "1"     # one GPU per rank on NVIDIA until #677; amd.com/gpu with #888
+      nvidia.com/gpu: "1"     # one GPU per rank on NVIDIA until #677; nccl-rocm drives every amd.com/gpu it is given
   runner:
     image: registry.example.com/glimmer-burnin-nccl:site-sm100   # built with NCCL_GENCODE for the part
     privileged: true
@@ -146,7 +144,7 @@ first; the others add `--root <rank 0 address>`), then
 
 - **Raw vendor tool output**: `nvidia-smi -q -x` and `nvidia-smi nvlink -e`
   (NVML), `dcgmi diag -r <level> -j` (DCGM), `amd-smi ... --json` and
-  `rocminfo` (ROCm), RVS module output (#887), and the amdgpu sysfs files
+  `rocminfo` (ROCm), RVS module output (`rvs-diag`), and the amdgpu sysfs files
   (`ras/*_err_count`, `gpu_vram_bad_pages`, `gpu_metrics`, hwmon `*_label`,
   `power1_cap`, `pp_dpm_*`).
 - **Kernel log**: `dmesg` filtered for `NVRM: Xid` or `amdgpu`, at rest and
@@ -230,12 +228,11 @@ it gives to an open question on the platform's first-contact page.
    `config/samples/predicted-hgx-b300.yaml`, `predicted-gb300-nvl72-tray.yaml`
    and `predicted-mi355x-8.yaml` (#775 for the AMD family), each marked
    `burnin.glimmer.ai/provenance: predicted` with its `burnin.glimmer.ai/basis`.
-   Open PR #939 (from #862) adds `burnin predict --device VENDOR:DEVICE`, which
-   derives floors from `pkg/hwcatalog` and marks each threshold
-   `provenance: predicted`, so a pass against them reports as provisional.
-   Open PR #815 adds `burnin profile generate --platform NAME` (`rtx-pro-6000`,
-   `hgx-b300`, `gb300-nvl72`, `mi355x-8`; Helios is refused) and
-   `burnin profile platforms`.
+   `burnin predict --device VENDOR:DEVICE` derives floors from `pkg/hwcatalog`
+   and marks each threshold `provenance: predicted`, so a pass against them
+   reports as provisional. `burnin profile generate --platform NAME` (`rtx-pro-6000`,
+   `hgx-b300`, `gb300-nvl72`, `mi355x-8`; Helios is refused) gives the
+   baseline-free gates, and `burnin profile platforms` lists the names.
 2. **Run it thresholdless five times** and calibrate:
    `burnin calibrate -f PROFILE --repeat 5 --work-dir cal/ --node NODE --out OUT`,
    or `--results-dir` once per existing run. Each floor becomes the 5th
@@ -308,7 +305,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 
 | Ticket | Subject | Validated at | Status |
 |---|---|---|---|
-| #10 | compute-smoke SM10x image | B3.3, G3.5 (with #890) | validates on 10.3; B200 itself is not on the list |
+| #10 | compute-smoke SM10x image | B3.3, G3.5 (`compute-smoke-sm10x`) | validates on 10.3; B200 itself is not on the list |
 | #61 | thermal-soak on a power-wedged GB10 | none | **no step**: GB10 only |
 | #166 | power-path transients | R3.9, B3.8, M3.9, G3.10, G3.11 | validates |
 | #170 | nccl and memory-bw AMD images | M3.4, M3.7 | validates |
@@ -319,7 +316,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #283 | fabric-soak on a real link | B3.11, G3.7 | validates |
 | #320 | clockprobe-rocm on Strix Halo | none | **no step**: APU only |
 | #330 | dcgm-diag verdict changes | R3.7, B3.6 | validates the DCGM paths; filed for GB10 |
-| #345 | nccl-rocm RoCE multi-node | M3.12 (with #888) | validates with three MI355X nodes |
+| #345 | nccl-rocm RoCE multi-node | M3.12 | validates with three MI355X nodes |
 | #370 | dcgm-diag level budget | R3.7, B3.6 | validates |
 | #402 | multi-device verification pass | R3.3, B3.4, M3.4 | validates |
 | #406 | nccl Node scope on 8 GPUs | B3.5, M3.7 | validates |
@@ -334,23 +331,23 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #598 | Node-scope NCCL over PCIe/SHM | R3.5 | validates |
 | #648 | RTX PRO 6000 8-GPU qualification | R3, R4 | validates |
 | #651 | SM10x FP4 for compute-smoke and gemm-sweep | B3.3, G3.5 | compute-smoke half only; gemm-sweep SM10x not built |
-| #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture; the gate needs #815 |
+| #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture and the baseline-free `powerLimitRatioPct` gate |
 | #656 | dma-buf GPUDirect | B3.9 | **capture only**: detection not built |
 | #659 | dcgm-diag levels 3, 4, version matrix | R3.7, B3.6 | validates |
 | #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink counters not built |
-| #661 | ROCm runners on an MI300X-class node | M3 | validates (needs #876 for `gfx950`) |
+| #661 | ROCm runners on an MI300X-class node | M3 | validates |
 | #663 | amdgpu telemetry | M4 | validates the captures the reader is built from |
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
-| #672 | bare-metal AMD devices | M3.2 (with #939 or #609) | validates |
+| #672 | bare-metal AMD devices | M3.2 | validates |
 | #675 | DRA, ComputeDomain, IMEX | G4 | **capture only**: not built |
-| #677 | collectives with every GPU per rank | M3.12 (with #888) | AMD half only; NVIDIA not built |
+| #677 | collectives with every GPU per rank | M3.12 | AMD half only; NVIDIA not built |
 | #679 | NVLink and scale-up link health | B4, G4, H3 | **capture only**: no reader built |
 | #692 | hardware-in-the-loop CI | none | **no step**: needs self-hosted runners, not a day-one run |
 | #699 | per-model baseline library and outliers | G5 | validates (18 trays) |
 | #708 | message-size and precision sweeps | B3.10, R3.4, G3.6 | validates |
-| #717 | run-scoped fault watcher | R3.3, M3.4 (with #884) | validates once #884 merges |
+| #717 | run-scoped fault watcher | R3.3, M3.4 (`spec.faultWatch`, #884) | validates |
 | #721 | cpu-bench on a high-core-count part | none | **no step**: the runner change is not built |
-| #763 | cross-segment reference and drift | R3.8, B3.7, M3.8 (with #939) | validates |
+| #763 | cross-segment reference and drift | R3.8, B3.7, M3.8 | validates |
 | #772 | H100 and H200 on HGX | none | **no step**: no Hopper part on the list |
 | #773 | HGX B300 qualification | B3, B4, B5 | validates |
 | #775 | predicted MI300X, MI325X, MI355X profiles | M5 | MI355X only; MI300X and MI325X not on the list |
@@ -358,20 +355,20 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #942 | PCIe link soak | none | **no step**: runner not built |
 | #943 | thermal and power cycling soak | none | **no step**: runner not built |
 | #944 | GPUDirect Storage soak | none | **no step**: runner not built |
-| #948 | fabric error and congestion counters per window | B3.9, B3.11, G3.6, M3.11 | **capture only**: port counters before and after; the per-window reader is not built |
-| #949 | one node telemetry sampler for every soak | none | **no step**: not built |
-| #951 | host CPU under load, Grace sensors | none | **no step**: not built; G4 can record Grace hwmon at rest |
-| #952 | NVIDIA ECC and row remap around every runner, full-HBM soak | none | **no step**: not built |
-| #953 | ROCm RAS deltas per block around every runner | M4 | **capture only**: RAS at rest and after M3.8; the per-window reader is not built |
+| #948 | fabric error and congestion counters per window | B3.9, B3.11, G3.6, M3.11 | validates: `fabric-soak` files the per-window series; the pinned `ib-write-bw` predates the counters, so build it from source |
+| #949 | one node telemetry sampler for every soak | every `burnin run` step | validates on bare metal; the operator does not publish the `node*` metrics yet |
+| #951 | host CPU under load, Grace sensors | R3.6 | validates the x86 half; the Grace sensors need a `cpu-bench` run on a GB300 tray, which no step has yet |
+| #952 | NVIDIA ECC and row remap around every runner, full-HBM soak | R3.3, B3.4, G3.3 | validates with the runners built from source; `config/samples/nvidia-memory-coverage.yaml` gates it |
+| #953 | ROCm RAS deltas per block around every runner | M3, M4 | validates: every `-rocm` runner reports per-block RAS deltas and fails on a rising uncorrectable count |
 | #954 | rack out-of-band telemetry under load | G3.1, H2.1 | **capture only**: the shelf and CDU resources are recorded; the reads are not built |
 | #955 | inventory gaps and conformance after a node cycle | R4, B4, G4, M4 | **capture only**: kernel, driver and firmware inventory recorded; not yet in the fingerprint |
 | #664 | host-health AMD per-card RAS (not labelled) | M4 (with #881) | validates |
 
-Of the 57 labelled tickets, 35 have a validating step on these five
-platforms. Fifteen have **no step**: #61, #320, #456, #474, #534 and #772 need
-hardware not on the list; #692, #721, #941, #942, #943, #944, #949, #951 and
-#952 need code that is not built. Seven more, #656, #675, #679, #948, #953,
-#954 and #955, get **captures only**: the inputs land, but nothing can
+Of the 57 labelled tickets, 40 have a validating step on these five
+platforms. Twelve have **no step**: #61, #320, #456, #474, #534 and #772 need
+hardware not on the list; #692, #721, #941, #942, #943 and #944 need code that
+is not built. Five more, #656, #675, #679, #954 and #955, get **captures
+only**: the inputs land, but nothing can
 validate them until their code exists. New needs-hardware issues are added
 here as they are filed; the test in `hack/hardwaredocs` keeps these counts
 equal to the rows.

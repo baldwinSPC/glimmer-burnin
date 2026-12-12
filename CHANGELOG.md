@@ -63,6 +63,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   Passed, Error and Cancelled runs release as before.
 - CI pins the e2e kind node image to `kindest/node:v1.34.0` by digest, so the
   Kubernetes version it runs on is recorded in `ci.yml` (#688).
+- clockprobe: an unreadable rated memory clock is now a runner `Error`, not an
+  omitted metric. `NOT_SUPPORTED` from NVML reads as `n/a`. `memClockPct` is
+  gateable (Acceptance), is folded Min across devices, and is now also
+  reported by clockprobe-rocm from `pp_dpm_mclk`. No default threshold ships
+  (#301, #997). **Not yet confirmed on hardware:** GB10's NVML is expected
+  to answer `NOT_SUPPORTED` for the max memory clock. If it answers anything
+  else, every GB10 becomes an `Error`. Check on a Spark before the clockprobe
+  image is republished as verified.
 
 ## [0.10.6] - 2026-12-12
 

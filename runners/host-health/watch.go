@@ -188,7 +188,7 @@ func watch(cfg config, wc watchConfig, w io.Writer, stop func() bool) (code int)
 		// No block follows, so the operator reads the LAST block and a pod
 		// that has terminated; it records the watch as broken, not clean.
 		fmt.Fprintf(w, "HOST_HEALTH_ERROR: the fault watcher panicked (%s) — the rest of this run on this node is UNWATCHED\n",
-			panicSummary(v))
+			sanitize(panicSummary(v)))
 	}()
 
 	wt.klog = newKernelLogProbe(cfg)
@@ -487,19 +487,29 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 	body.WriteString("-----END BURNIN ARTIFACT-----\n")
 	body.WriteString(verdict + "\n")
 
-	through := fmt.Sprintf("%s=%d\n", keyWatchThrough, wt.cfg.now().Unix())
+	through := wt.cfg.now().Unix()
 	if first || wt.changed || body.String() != wt.lastBlock {
 		fmt.Fprintln(w, faultWatchBlockMarker)
 		// through goes INSIDE the block too, so a block with no heartbeat
 		// after it still says how far it reaches.
-		fmt.Fprint(w, through)
-		fmt.Fprint(w, body.String())
+		fmt.Fprintf(w, "%s=%d\n", keyWatchThrough, through)
+		writeBlockLines(w, body.String())
 		wt.lastBlock = body.String()
 		wt.changed = false
 		return code
 	}
-	fmt.Fprint(w, through)
+	fmt.Fprintf(w, "%s=%d\n", keyWatchThrough, through)
 	return code
+}
+
+// writeBlockLines prints a composed block one line at a time, each through
+// flatten. Every line is one line already (the emitter sanitises its values
+// and json.Marshal escapes control characters); flattening each line on the way
+// out keeps that true whatever a later edit appends to the block.
+func writeBlockLines(w io.Writer, block string) {
+	for _, line := range strings.Split(strings.TrimSuffix(block, "\n"), "\n") {
+		fmt.Fprintln(w, flatten(line))
+	}
 }
 
 // edacSlotsMoved names the slots whose counters grew, with their labels, for

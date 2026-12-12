@@ -85,7 +85,9 @@ point still parses into a complete, coherent snapshot.
 ### Skip (exit 2) / Error (exit 3)
 
 Identical causes to [`thermal-soak`'s own list](../thermal-soak/README.md#skip-exit-2--the-test-does-not-apply):
-no accelerator visible or MIG enabled (Skip); the CUDA driver unusable from
+no accelerator visible or MIG enabled on every device (Skip — a MIG device
+beside measured ones is counted in `devices_unjudged` instead, and the
+measured ones are judged); the CUDA driver unusable from
 the container, `libnvidia-ml.so.1` absent while an accelerator is visible,
 allocation or launch failures, no iterations completed, mean utilization
 under load below 50% (averaged over the load-on phases only, so the off time
@@ -102,6 +104,9 @@ Checked in this order:
 1. `miscompares > 0` — silent data corruption.
 2. `nonfiniteCount > 0` — a NaN or Inf in a result whose operands are all
    finite.
+3. `eccUncorrected > 0` — an uncorrected ECC error during the window, gpu-burn's
+   rule (`ecc_gate.h`, #950). Judged only when the counter was read; an unread
+   counter is omitted, so a profile's `eccUncorrected` gate fails closed.
 
 **That is the whole list.** Unlike `thermal-soak`, there is no throttle check
 and no clock-floor check here — see the next section.
@@ -203,7 +208,12 @@ from the shared engine — `sustainedClockPct`, `smClockMHz`, `gpuTempC`,
 `powerDrawW`, `throttleEvents`, `throttleReasons`, `eccErrors` (or `n/a` on a
 part with no ECC subsystem, e.g. GB10), `xidEvents`, `sustainedThroughputTflops`
 — is reported here too, from the identical GEMM+verify load. None of it gates
-this kind; correctness is the only acceptance decision it makes.
+this kind; correctness is the only acceptance decision it makes, with one
+exception from the shared engine: a kernel-log line the signature table
+(`kmsg/kernsig_table.h`) classes as **fatal**, naming a device this run
+exercised, is exit 1 (`POWER_SWING_FAIL`, counted as `xid_fatal_count`), as in
+[thermal-soak](../thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it).
+The `xidEvents` count itself never changes the exit code.
 
 ### Multi-device
 
@@ -457,8 +467,9 @@ baseline to fail a node. The default mode stays thresholdless.
 
 Error (exit 3): a CUDA error that nothing corroborates (no lost device, no
 attributed Xid), fewer than 10 completed steps, or a configuration problem.
-Skip (exit 2, `POWER_SWING_SKIP`): no accelerator visible, or a device in MIG
-mode.
+Skip (exit 2, `POWER_SWING_SKIP`): no accelerator visible, or every device in
+MIG mode. A MIG device beside measured ones is counted in `devices_unjudged`
+rather than skipping the whole run.
 
 ### Metrics
 

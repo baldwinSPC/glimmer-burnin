@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,7 @@
 #include <unistd.h>
 
 #include "device_fold.h"
+#include "mem_health.h"
 
 // Both are set by the Dockerfile so the image records exactly which nvbandwidth
 // it shipped. The defaults exist only so this file compiles on its own.
@@ -67,6 +69,7 @@
 namespace {
 
 namespace devices = burnin::devices;
+namespace memhealth = burnin::memhealth;
 
 using Clock = std::chrono::steady_clock;
 
@@ -253,6 +256,48 @@ Sample scanBandwidth(const std::string &text) {
   return sample;
 }
 
+// scanColumns reads one figure per COLUMN out of a host<->device matrix: the
+// device each column names, and the lowest figure any row measured for it. A
+// host-to-device or device-to-host testcase prints one row (the CPU, or one row
+// per NUMA node) and one column per GPU, so this is each device's own H2D or
+// D2H bandwidth, which memory-bw prints beside that device's PCIe link (#952).
+// The header row's integers are the column indices; a data row's cells are its
+// LAST that-many tokens, since a row label may be more than one token. An
+// unmeasured column is -1.
+std::vector<double> scanColumns(const std::string &text) {
+  std::vector<double> out;
+  const std::vector<std::string> lines = splitLines(text);
+  size_t i = 0;
+  while (i < lines.size() && lines[i].find("(GB/s)") == std::string::npos) ++i;
+  if (i == lines.size()) return out;
+  for (++i; i < lines.size() && splitTokens(lines[i]).empty(); ++i) {
+  }
+  if (i == lines.size()) return out;
+  const std::vector<std::string> header = splitTokens(lines[i]);
+  for (size_t c = 0; c < header.size(); ++c) {
+    for (char ch : header[c]) {
+      if (std::isdigit(static_cast<unsigned char>(ch)) == 0) return {};
+    }
+    if (std::strtol(header[c].c_str(), nullptr, 10) != static_cast<long>(c)) return {};
+  }
+  out.assign(header.size(), -1.0);
+  for (++i; i < lines.size(); ++i) {
+    const std::vector<std::string> tokens = splitTokens(lines[i]);
+    if (tokens.empty() || tokens[0] == "SUM" || tokens[0] == "COEFFICIENT_OF_VARIATION" ||
+        lines[i].find("(GB/s)") != std::string::npos) {
+      break;
+    }
+    if (tokens.size() <= out.size()) continue; // no label: not a data row
+    const size_t first = tokens.size() - out.size();
+    for (size_t c = 0; c < out.size(); ++c) {
+      double v = 0.0;
+      if (!decimalToken(tokens[first + c], v) || v <= 0.0) continue;
+      if (out[c] < 0.0 || v < out[c]) out[c] = v;
+    }
+  }
+  return out;
+}
+
 // ── running nvbandwidth ───────────────────────────────────────────────────────
 
 struct Child {
@@ -263,14 +308,16 @@ struct Child {
 };
 
 // readUntilEof drains fd, returning false if the deadline passed first.
-bool readUntilEof(int fd, bool hasDeadline, Clock::time_point deadline, std::string &out) {
+bool readUntilEof(int fd, bool hasDeadline, Clock::time_point deadline, std::string &out,
+                  const std::function<void()> &tick) {
   for (;;) {
-    int waitMs = -1;
+    if (tick) tick();
+    int waitMs = tick ? 250 : -1;
     if (hasDeadline) {
       const long long remaining =
           std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
       if (remaining <= 0) return false;
-      waitMs = static_cast<int>(std::min<long long>(remaining, 500));
+      waitMs = static_cast<int>(std::min<long long>(remaining, tick ? 250 : 500));
     }
     struct pollfd pfd;
     pfd.fd = fd;
@@ -293,8 +340,11 @@ bool readUntilEof(int fd, bool hasDeadline, Clock::time_point deadline, std::str
   }
 }
 
+// tick, when set, is called about every 250 ms while the child runs: memory-bw
+// reads the PCIe link through it, because a link read at rest may legitimately
+// have stepped down to save power.
 Child runNvbandwidth(const std::vector<std::string> &args, bool hasDeadline,
-                     Clock::time_point deadline) {
+                     Clock::time_point deadline, const std::function<void()> &tick = nullptr) {
   Child child;
   int fds[2];
   if (::pipe(fds) != 0) {
@@ -322,7 +372,7 @@ Child runNvbandwidth(const std::vector<std::string> &args, bool hasDeadline,
   }
 
   ::close(fds[1]);
-  const bool drained = readUntilEof(fds[0], hasDeadline, deadline, child.output);
+  const bool drained = readUntilEof(fds[0], hasDeadline, deadline, child.output, tick);
   ::close(fds[0]);
   if (!drained) {
     child.timedOut = true;
@@ -370,6 +420,10 @@ struct Device {
   int count = 0;
   int driverVersion = 0;
   std::string name;
+  // Each CUDA ordinal's PCI address, "" where the driver would not say. NVML
+  // is reached by address, never by index: the two enumerate in different
+  // orders unless CUDA_DEVICE_ORDER=PCI_BUS_ID.
+  std::vector<std::string> busIds;
 };
 
 enum class Probe { Ok, NoDevice, Error };
@@ -389,6 +443,8 @@ Probe probeCuda(Device &device, std::string &detail) {
   auto cuDeviceGet = reinterpret_cast<int (*)(int *, int)>(::dlsym(lib, "cuDeviceGet"));
   auto cuDeviceGetName = reinterpret_cast<int (*)(char *, int, int)>(::dlsym(lib, "cuDeviceGetName"));
   auto cuDriverGetVersion = reinterpret_cast<int (*)(int *)>(::dlsym(lib, "cuDriverGetVersion"));
+  // Optional: without it the memory-health reads are omitted, never guessed.
+  auto cuDeviceGetPCIBusId = reinterpret_cast<int (*)(char *, int, int)>(::dlsym(lib, "cuDeviceGetPCIBusId"));
   if (cuInit == nullptr || cuDeviceGetCount == nullptr || cuDeviceGet == nullptr ||
       cuDeviceGetName == nullptr || cuDriverGetVersion == nullptr) {
     detail = "libcuda.so.1 does not export the expected driver API symbols";
@@ -424,6 +480,16 @@ Probe probeCuda(Device &device, std::string &detail) {
       cuDeviceGetName(name, static_cast<int>(sizeof(name)), handle) == kCudaSuccess) {
     name[sizeof(name) - 1] = '\0';
     device.name = name;
+  }
+  device.busIds.assign(static_cast<size_t>(device.count), "");
+  for (int i = 0; i < device.count && cuDeviceGetPCIBusId != nullptr; ++i) {
+    char bus[32];
+    bus[0] = '\0';
+    if (cuDeviceGet(&handle, i) == kCudaSuccess &&
+        cuDeviceGetPCIBusId(bus, static_cast<int>(sizeof(bus)), handle) == kCudaSuccess) {
+      bus[sizeof(bus) - 1] = '\0';
+      device.busIds[static_cast<size_t>(i)] = bus;
+    }
   }
   return Probe::Ok;
 }
@@ -555,6 +621,21 @@ int main() {
   std::string errorReason;
   std::string skipReason;
 
+  // ── memory health around the window (#952) ──────────────────────────────
+  // ECC, the row remapper, the PCIe link and the kernel log's Xid lines, read
+  // before the first copy and after the last (mem_health.h). The link is also
+  // read while each host<->device copy runs, since a link at rest may have
+  // stepped down to save power; each device's best reading is what its
+  // deficit is taken against.
+  memhealth::Nvml nvml;
+  if (nvml.get() == nullptr) {
+    std::fprintf(stderr, "memory-bw: NVML unavailable (%s); the ECC, row-remap and link keys are omitted\n",
+                 nvml.why().c_str());
+  }
+  memhealth::Window health(nvml.get(), device.busIds);
+  const std::function<void()> readLink = [&health] { health.observeLink(); };
+  std::vector<double> h2dByDevice, d2hByDevice;
+
   for (const Case &c : kCases) {
     // A PEER CASE ON A SINGLE-GPU NODE IS UNMEASURABLE, AND SAYS SO.
     //
@@ -583,8 +664,11 @@ int main() {
     // One invocation per testcase. It costs a CUDA init each time and buys the
     // guarantee that every number in the capture belongs to the testcase we
     // asked for, with no cross-testcase attribution to get wrong.
-    const Child child = runNvbandwidth(args, hasDeadline, deadline);
+    const bool hostLink = !c.peer && std::strcmp(c.testcase, "device_local_copy") != 0;
+    const Child child = runNvbandwidth(args, hasDeadline, deadline, hostLink ? readLink : nullptr);
     echoChild(c.testcase, child.output);
+    if (std::strcmp(c.testcase, "host_to_device_memcpy_ce") == 0) h2dByDevice = scanColumns(child.output);
+    if (std::strcmp(c.testcase, "device_to_host_memcpy_ce") == 0) d2hByDevice = scanColumns(child.output);
 
     if (child.spawnFailed) {
       if (errorReason.empty())
@@ -680,6 +764,31 @@ int main() {
                    managed.exitCode, managed.timedOut ? ", timed out" : "");
     }
   }
+
+  health.end();
+  const memhealth::Summary memSummary = health.summarize();
+  memhealth::print(stdout, memSummary);
+  // Each device's own host<->device figures beside the link they crossed, so a
+  // slow device reads as "x8 of x16" rather than as a number to puzzle over.
+  for (int i = 0; i < device.count; ++i) {
+    const size_t u = static_cast<size_t>(i);
+    auto figure = [u](const std::vector<double> &v) {
+      if (u >= v.size() || v[u] < 0.0) return std::string("unmeasured");
+      char buf[32];
+      std::snprintf(buf, sizeof(buf), "%.2f GB/s", v[u]);
+      return std::string(buf);
+    };
+    const std::string &pci = u < device.busIds.size() ? device.busIds[u] : std::string();
+    std::printf("# memory-bw device %d (%s): h2d %s, d2h %s; %s\n", i,
+                pci.empty() ? "no PCI address" : pci.c_str(), figure(h2dByDevice).c_str(),
+                figure(d2hByDevice).c_str(),
+                u < health.devices().size() ? health.link(u).text().c_str() : "PCIe link unread");
+  }
+  // An uncorrected ECC error or a fatal Xid on a device under test during the
+  // copies is a measured fact about the hardware: a Fail, ranked with a
+  // data-verification failure (mem_health.h, ecc_gate.h).
+  const std::string memFail = memhealth::failReason(memSummary);
+  if (!memFail.empty()) failReason += (failReason.empty() ? "" : "; ") + memFail;
 
   const double elapsed =
       std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count() / 1000.0;

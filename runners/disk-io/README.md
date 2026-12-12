@@ -59,9 +59,15 @@ The page cache is bypassed, and there is **no fallback to buffered I/O**.
 
 A 1 GiB buffered write on a node with 128 GiB of RAM measures `memcpy`. The
 numbers come back enormous, they look like a very healthy NVMe, and a failing
-drive is certified. If `O_DIRECT` is unavailable — a filesystem that refuses it,
-or a non-Linux platform — the runner **skips**. That is a fact about the target,
-not a fault in it, and refusing to answer is the only honest response.
+drive is certified. Refusing to answer is the only honest response, and which
+refusal depends on why:
+
+- a **non-Linux platform** has no `O_DIRECT` at all, so the runner **skips**
+  (`DISK_IO_SKIP`) before touching anything;
+- a **filesystem that refuses `O_DIRECT`** (tmpfs, an overlay) is an **Error**
+  (exit 3): the declared directory is not on a block device, which is a
+  configuration fault, not evidence that this node's disks are outside
+  acceptance.
 
 ## Contract
 
@@ -176,7 +182,7 @@ meaningfully above `ioLatencyUs` (500us vs 167us).
 
 Not yet verified on real hardware: the free-space refusal against an
 actually-near-full volume, cleanup after a SIGKILL mid-write, a non-4KiB-
-multiple block size being refused, and a Skip on a filesystem that refuses
+multiple block size being refused, and the Error on a filesystem that refuses
 O_DIRECT outright (tmpfs/overlay) — this fleet's disks all take it. See #242.
 
 ## Random reads (#545)

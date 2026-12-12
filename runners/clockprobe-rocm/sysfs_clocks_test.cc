@@ -107,8 +107,10 @@ void testDiscoveryAndReaders() {
 		const auto capDef = ReadPowerCapDefaultW(*card);
 		check(cap.has_value() && *cap == 300.0, "power1_cap microwatt scaled to W");
 		check(capDef.has_value() && *capDef == 750.0, "power1_cap_default microwatt scaled to W");
-		const auto mclk = ReadMclkTopMHz(*card);
-		check(mclk.has_value() && *mclk == 1300.0, "pp_dpm_mclk top state read");
+		const auto mclk = ReadMclkRating(*card);
+		check(mclk.state == MclkRating::Known && mclk.mhz == 1300.0, "pp_dpm_mclk top state read");
+		const auto mclkNow = ReadMclkCurrentMHz(*card);
+		check(mclkNow.has_value() && *mclkNow == 1300.0, "pp_dpm_mclk active level read");
 		check(ReadPowerCapW(Card{card->device, fs::path(), ""}) == std::nullopt, "no hwmon, no power cap");
 		const auto busy = ReadBusyPct(*card);
 		check(busy.has_value() && *busy == 97.0, "gpu_busy_percent read");
@@ -124,6 +126,29 @@ void testDiscoveryAndReaders() {
 	// card3: a ladder but no hwmon at all — temperature is unknown, not zero.
 	write(root / "class/drm/card3/device/vendor", "0x1002\n");
 	write(root / "class/drm/card3/device/pp_dpm_sclk", "0: 400Mhz\n1: 2900Mhz *\n");
+	// #301: the memory ladder's three states. card3 has no pp_dpm_mclk at all:
+	// the driver says there is no memory ladder, so n/a. A present but
+	// malformed or empty ladder is missing evidence, never n/a.
+	{
+		const Card noMclk{root / "class/drm/card3/device", fs::path(), ""};
+		check(ReadMclkRating(noMclk).state == MclkRating::NotApplicable,
+		      "no pp_dpm_mclk is a declaration, not a failed read");
+		check(ReadMclkCurrentMHz(noMclk) == std::nullopt, "no pp_dpm_mclk, no active level");
+
+		write(root / "badmclk/device/pp_dpm_mclk", "0: fastMhz\n");
+		const Card bad{root / "badmclk/device", fs::path(), ""};
+		const auto r = ReadMclkRating(bad);
+		check(r.state == MclkRating::Unreadable && !r.why.empty(), "an unparseable pp_dpm_mclk is unreadable");
+
+		write(root / "zeromclk/device/pp_dpm_mclk", "0: 0Mhz *\n");
+		const Card zero{root / "zeromclk/device", fs::path(), ""};
+		check(ReadMclkRating(zero).state == MclkRating::Unreadable, "a ladder with no positive level is unreadable");
+
+		write(root / "nostarmclk/device/pp_dpm_mclk", "0: 400Mhz\n1: 1300Mhz\n");
+		const Card noStar{root / "nostarmclk/device", fs::path(), ""};
+		check(ReadMclkRating(noStar).state == MclkRating::Known, "the rating needs no active marker");
+		check(ReadMclkCurrentMHz(noStar) == std::nullopt, "no active marker is a missed sample, not a zero");
+	}
 	{
 		const auto all = AllAmdgpuCards(root);
 		check(all.size() == 3, "three AMD cards discovered");
