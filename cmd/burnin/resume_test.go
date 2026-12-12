@@ -39,7 +39,7 @@ spec:
   soak:
     segmentSeconds: 300
   runner:
-    image: example.invalid/soak:1
+    image: example.invalid/soak@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile
@@ -119,7 +119,7 @@ metadata:
 spec:
   kind: custom
   runner:
-    image: example.invalid/plain:1
+    image: example.invalid/plain@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

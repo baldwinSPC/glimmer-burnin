@@ -114,8 +114,14 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 	t.Cleanup(func() { amdPreflight = savedPreflight })
 
 	results := t.TempDir()
-	err := runRun([]string{"-f", writeSuite(t, simSuite(n.Part)), "--node", "sim-" + n.Part.Name,
-		"--runtime", "docker", "--results-dir", results})
+	args := []string{"-f", writeSuite(t, simSuite(n.Part)), "--node", "sim-" + n.Part.Name,
+		"--runtime", "docker", "--results-dir", results}
+	// The simulated images are tag references by construction; accept each
+	// exactly, as an operator would on a host with its own tags (#869).
+	for ref := range images {
+		args = append(args, "--allow-image", ref)
+	}
+	err := runRun(args)
 	var ee *exitErr
 	switch {
 	case err == nil:
