@@ -264,6 +264,8 @@ func runServer(ports []rdmaPort, cfg plan) int {
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)
 	}
 	logf("using %s; %s", port, why)
+	// This end's half of the link's error counters (#948).
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricPortsOf(port), FabricSystemEthtool())
 
 	budget := budgetFor(cfg.memlock)
 	if peer := ch.peerHello.Memlock; peer > 0 && budgetFor(peer) < budget {
@@ -313,6 +315,11 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	}
 
 	_ = ch.send(message{Kind: kindEnd})
+	// The server's counters ride under serverFabricErrorDelta, which the Pair
+	// merge keeps beside the client's own. A reset port is no delta at all.
+	if why := FabricReport(fw.Finish(), true, metric, logf); why != "" {
+		return fin(exitError, "%s (the %s end, over %s)", why, pairRoleServer, port.Device)
+	}
 	// NOT a pass on its own: the operator treats a server that exited cleanly
 	// with no client report as an Error, because no traffic crossed the link.
 	return fin(exitPass, "the %s endpoint served both phases from device memory over %s to %s; "+
@@ -402,6 +409,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	}
 	logf("using %s; %s", port, why)
 	dest := peerIP.String()
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricPortsOf(port), FabricSystemEthtool())
 
 	var bw bwResult
 	var lat latResult
@@ -464,6 +472,13 @@ phases:
 			}
 			_ = ch.send(message{Kind: kindDone, Phase: phaseLatency})
 		}
+	}
+
+	// The port's error counters over every phase (#948). Rose: the profile's
+	// fabricErrorDelta gate decides. Went backwards or vanished: no delta
+	// exists, so the link is unjudged.
+	if why := FabricReport(fw.Finish(), false, metric, logf); why != "" {
+		return fin(exitError, "%s (over %s to %s)", why, port.Device, dest)
 	}
 
 	// ── metrics, before the decision ──────────────────────────────────────────
@@ -568,4 +583,10 @@ func oneLine(s string) string {
 		return s[:400] + "…"
 	}
 	return s
+}
+
+// fabricPortsOf is the one port this run exercises, for the fabric counter
+// reader.
+func fabricPortsOf(p rdmaPort) []FabricPort {
+	return []FabricPort{{Device: p.Device, Port: p.Port, Netdev: p.NetDev}}
 }

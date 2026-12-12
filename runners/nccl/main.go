@@ -458,6 +458,9 @@ func runServer(ports []rdmaPort, cfg plan) int {
 
 	env := ncclEnv(ports, peers, peerIP)
 	args := harnessArgs(0, "", cfg)
+	// Every ACTIVE rail's error counters across the collective (#948): NCCL
+	// may stripe over any of them.
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricActivePorts(ports), FabricSystemEthtool())
 
 	logf("starting %s", strings.Join(args, " "))
 	cmd := exec.Command(args[0], args[1:]...)
@@ -492,6 +495,9 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if waitErr != nil {
 		logf("the rank-0 harness exited with %v", waitErr)
 	}
+	// Under serverFabricErrorDelta, which the Pair merge keeps beside the
+	// client's own.
+	fabricWhy := FabricReport(fw.Finish(), true, metric, logf)
 	if m, err := ch.recv(2 * time.Minute); err == nil && m.Kind == kindAbort {
 		return fin(exitError, "the %s endpoint aborted: %s", pairRoleClient, m.Reason)
 	}
@@ -501,6 +507,9 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	// node, so a verdict that ignored it would certify corrupt data.
 	if code, msg := serverVerdict(buf.String(), waitErr, peerIP); code != exitPass {
 		return fin(code, "%s", msg)
+	}
+	if fabricWhy != "" {
+		return fin(exitError, "%s (the %s end)", fabricWhy, pairRoleServer)
 	}
 
 	// NOT a pass on its own: the operator treats a server that exited cleanly
@@ -566,6 +575,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	env := ncclEnv(ports, peers, peerIP)
 	args := harnessArgs(1, peerIP.String(), cfg)
 
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricActivePorts(ports), FabricSystemEthtool())
 	out, runErr := runHarness(args, env, 20*time.Minute)
 	echo(out)
 	if runErr != nil && !strings.Contains(out, "RESULT ") {
@@ -591,6 +601,9 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	// the verdict), so the transport is read from its log. NET channels are
 	// logged by both ends, so this is the pair's path.
 	transportEvidence(out)
+	if why := fabricVerdict(fw, s); why != "" {
+		return fin(exitError, "%s", why)
+	}
 	return reportCollective(s, 2, peerIP.String(), defaultCollective)
 }
 
@@ -1079,6 +1092,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	}
 	args := groupHarnessArgs(rank, nranks, peer, cfg)
 	env := ncclEnv(ports, peers, rootIP)
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricActivePorts(ports), FabricSystemEthtool())
 
 	// The timeout matches the Pair path's. Every rank starts its own harness and
 	// blocks inside ncclCommInitRank until the whole cohort has joined, so a
@@ -1103,6 +1117,11 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	parsed, err := parseSweep(out)
 	if err != nil {
 		return fin(exitError, "reading the harness output: %v", err)
+	}
+	// Every rank reports its own node's rails; fabricErrorDelta combines by
+	// Sum across the group, so rank 0 winning a shared key does not apply.
+	if why := fabricVerdict(fw, parsed); why != "" {
+		return fin(exitError, "rank %d of %d: %s", rank, nranks, why)
 	}
 
 	// A NON-ROOT RANK STILL JUDGES ITS OWN CORRECTNESS, and only the BANDWIDTH
@@ -1210,4 +1229,31 @@ func resolveHost(host string) (net.IP, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s resolved to no IPv4 address", host)
+}
+
+// fabricActivePorts is every ACTIVE RDMA port on the node, for the fabric
+// counter reader: NCCL stripes a communicator over the rails it is given, and
+// a rail that flapped while another carried the traffic is still a node not
+// to accept.
+func fabricActivePorts(ports []rdmaPort) []FabricPort {
+	var out []FabricPort
+	for _, p := range ports {
+		if p.State != "" && !strings.Contains(strings.ToUpper(p.State), "ACTIVE") {
+			continue
+		}
+		out = append(out, FabricPort{Device: p.Device, Port: p.Port, Netdev: p.NetDev})
+	}
+	return out
+}
+
+// fabricVerdict emits this end's fabric counter delta (#948) and returns the
+// reason the run is unjudged, if a counter went backwards or vanished. A
+// miscompare outranks it: wrong data is a measurement of this hardware, and
+// the caller's verdict reports it as Fail.
+func fabricVerdict(fw *FabricWatch, s sweep) string {
+	why := FabricReport(fw.Finish(), false, metric, logf)
+	if s.WrongReported && s.Wrong > 0 {
+		return ""
+	}
+	return why
 }

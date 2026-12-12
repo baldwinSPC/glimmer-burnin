@@ -50,6 +50,30 @@ func TestTheNamedNVMLShapedMetricsHaveAliases(t *testing.T) {
 	}
 }
 
+// #685 asked for the InfiniBand-named link metrics too: every registered ib*
+// name has a neutral alias, and no alias spells "ib" again.
+func TestEveryInfiniBandNamedMetricHasAnAlias(t *testing.T) {
+	n := 0
+	for name := range registry {
+		if !strings.HasPrefix(name, "ib") || len(name) < 3 || name[2] < 'A' || name[2] > 'Z' {
+			continue
+		}
+		n++
+		aliases := AliasesOf(name)
+		if len(aliases) == 0 {
+			t.Errorf("%q has no vendor-neutral alias", name)
+		}
+		for _, a := range aliases {
+			if strings.HasPrefix(a, "ib") {
+				t.Errorf("alias %q of %q is still InfiniBand-named", a, name)
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("no ib* metric is registered; this guard checked nothing")
+	}
+}
+
 func TestRegistryLookupsTreatAnAliasAsItsCanonicalName(t *testing.T) {
 	for alias, canonical := range metricAliases {
 		m, ok := Lookup(alias)

@@ -62,6 +62,10 @@ canonical name.
 | `remapped_rows_pending` | `remappedRowsPending` | current state (a remap awaiting reset) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
+| `thermal_margin_c` | `thermalMarginC` | snapshot | degrees below the device's own slowdown threshold (nvidia-smi `temperature.gpu.tlimit`; amdgpu hwmon `tempN_crit`); smallest across devices; `n/a` where not exposed |
+| `pcie_link_width_deficit` | `pcieLinkWidthDeficit` | snapshot | lanes below the device's reported maximum width (nvidia-smi; sysfs `current_link_width`/`max_link_width`) |
+| `pcie_link_gen_deficit` | `pcieLinkGenDeficit` | snapshot | evidence only: an idle link retrains to a lower generation |
+| `power_limit_ratio_pct` | `powerLimitRatioPct` | snapshot | enforced power limit as a percentage of the default (NVIDIA only); `n/a` where the driver hides the limits |
 
 `ecc_errors` used to be published as `eccErrors`. That name now means only the
 soak family's per-window delta (corrected + uncorrected ECC errors during the

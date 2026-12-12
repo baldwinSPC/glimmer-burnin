@@ -292,7 +292,15 @@ func TestRepeatRunsThresholdlessThenCalibrates(t *testing.T) {
 	// Fixtures: every file listed, and each digest is the file's.
 	var m fixtureManifest
 	raw, err := os.ReadFile(filepath.Join(fixtures, "MANIFEST.json"))
-	if err != nil || json.Unmarshal(raw, &m) != nil || len(m.Files) != 5 || !strings.HasPrefix(m.InputsDigest, "sha256:") {
+	envelopes := 0
+	if err == nil && json.Unmarshal(raw, &m) == nil {
+		for _, f := range m.Files {
+			if strings.Contains(f.Path, "/envelopes/") {
+				envelopes++
+			}
+		}
+	}
+	if err != nil || envelopes != 5 || !strings.HasPrefix(m.InputsDigest, "sha256:") {
 		t.Fatalf("manifest = %s, %v", raw, err)
 	}
 	for _, f := range m.Files {
