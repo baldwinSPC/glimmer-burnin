@@ -301,6 +301,7 @@ func (r *BurnInRunReconciler) startGroup(
 
 	pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[groupRootRank], r.vendorFor(ctx, nodes[groupRootRank]), run.Spec.Target,
 		groupRendezvous(groupRootRank, nodes, svc.Name))
+	r.expectAccelerators(ctx, nodes[groupRootRank], pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
@@ -412,6 +413,7 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		}
 		pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[rank], r.vendorFor(ctx, nodes[rank]), run.Spec.Target,
 			groupRendezvous(rank, nodes, service))
+		r.expectAccelerators(ctx, nodes[rank], pod)
 		setRunNodeCount(pod, len(p.Targets))
 		if buildErr != nil {
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root,

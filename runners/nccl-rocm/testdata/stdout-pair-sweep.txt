@@ -1,0 +1,16 @@
+rank=0
+nranks=2
+gpu_name=AMD Radeon Graphics
+gfx_target=gfx1151
+device_count=1
+devices_visible=1
+rccl_version=2.30.4
+readiness_port=29499
+bootstrap_port=29500
+ranks=2
+elapsed_s=0.41
+wrong_count=0
+peak_size_bytes=67108864
+algbw=6.3812
+busbw=6.3812
+NCCL_PAIR_PASS

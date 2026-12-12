@@ -195,8 +195,8 @@ func TestCycle_RebootLoopPassesWhenEveryCycleKeepsItsInventory(t *testing.T) {
 		*c.SecurityContext.RunAsUser != 0 {
 		t.Errorf("reboot pod is not a privileged host-PID pod: hostPID=%v sc=%+v", act.Spec.HostPID, c.SecurityContext)
 	}
-	if envOf(act, "BURNIN_CYCLE_ACTION") != "reboot" || act.Spec.NodeSelector[corev1.LabelHostname] != "spark-a" && act.Spec.NodeName != "spark-a" {
-		t.Errorf("reboot pod env/placement wrong: action=%q selector=%v", envOf(act, "BURNIN_CYCLE_ACTION"), act.Spec.NodeSelector)
+	if envOf(act, "BURNIN_CYCLE_ACTION") != "reboot" || pinnedNodeName(act) != "spark-a" && act.Spec.NodeName != "spark-a" {
+		t.Errorf("reboot pod env/placement wrong: action=%q pinned to %q", envOf(act, "BURNIN_CYCLE_ACTION"), pinnedNodeName(act))
 	}
 	if act.Spec.HostNetwork {
 		t.Errorf("reboot pod asked for the host network it does not need")

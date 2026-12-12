@@ -1,0 +1,45 @@
+# Storage soak (#760): write, fsync and read back a file of its own, page cache
+# bypassed, pass after pass for the whole window, verifying every block. disk-io
+# measures throughput once; this finds the drive that slows down or returns the
+# wrong data once its controller is warm.
+#
+# READ runners/disk-soak/README.md BEFORE POINTING THIS ANYWHERE. Like disk-io it
+# WRITES, and where is decided here, in hostPaths, and nowhere else. It keeps
+# disk-io's rules: no declared path means a Skip, it only ever writes one file
+# it created (.burnin-disk-soak.tmp), and it refuses to leave under 2 GiB free.
+#
+# Not yet run on hardware: no image is published and no fleet baseline exists.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: disk-soak
+spec:
+  kind: disk-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    # No image is published yet; build runners/disk-soak and name it here.
+    image: ghcr.io/baldwinspc/glimmer-burnin-disk-soak:REPLACE-ME
+    hostPaths:
+      - path: /mnt/scratch
+        mountPath: /mnt/scratch
+        # readOnly defaults to true; a write test has to say otherwise.
+        readOnly: false
+        # Assert-only: the kubelet will not create the directory.
+        type: Directory
+    env:
+      - name: DISK_SOAK_PATH
+        value: /mnt/scratch
+      # One pass writes and reads this much. Small enough that many passes fit
+      # the window; large enough to outrun the drive's own cache.
+      - name: DISK_SOAK_SIZE_MB
+        value: "4096"
+  thresholds:
+    # A zero here is a measurement, so these gate a healthy drive in. No
+    # bandwidth floor until a measured fleet baseline exists.
+    - metric: ioErrors
+      comparison: Equal
+      value: "0"
+    - metric: diskSoakVerifyErrors
+      comparison: Equal
+      value: "0"

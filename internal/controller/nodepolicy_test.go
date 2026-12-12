@@ -164,10 +164,10 @@ func TestUnresolvableImages(t *testing.T) {
 	byVendor.Spec.Runner = &burninv1alpha1.RunnerSpec{ImagesByVendor: []burninv1alpha1.VendorImage{{Vendor: "nvidia", Image: "registry.invalid/n:v1"}}}
 	tests := []plannedTest{pinned, byVendor}
 
-	if got := unresolvableImages(tests, "nvidia"); len(got) != 0 {
+	if got := unresolvableImages(tests, []string{"nvidia"}); len(got) != 0 {
 		t.Errorf("nvidia node: %q, want every image to resolve", got)
 	}
-	got := unresolvableImages(tests, "amd")
+	got := unresolvableImages(tests, []string{"amd"})
 	if len(got) != 1 || !strings.HasPrefix(got[0], "test by-vendor: ") {
 		t.Errorf("amd node: %q, want only by-vendor named", got)
 	}

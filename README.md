@@ -128,10 +128,10 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Eleven more built-in kinds have a runner in the tree but **no published image**, so
+Thirteen more built-in kinds have a runner in the tree but **no published image**, so
 a test of that kind must name `spec.runner.image` explicitly:
 `fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
-`cpu-bench`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
 [roadmap](docs/roadmap.md#the-test-matrix).
 
@@ -229,6 +229,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
+| [`docs/tenancy.md`](docs/tenancy.md) | namespace-per-team tenancy and the opt-in admission policies |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
@@ -379,6 +380,10 @@ declares in `pkg/contract`. See [docs/soaks.md](./docs/soaks.md) and
 [config/samples/segmented-soak.yaml](./config/samples/segmented-soak.yaml).
 
 ### Qualified on hardware — and which tags that covers
+
+Five ROCm runners have published Linux amd64 images built from the revision
+qualified on AMD Strix Halo (gfx1151). The AMD guide lists the tested kinds,
+compiled targets, and device permissions. [AMD coverage](docs/vendors/amd.md)
 
 Two NVIDIA DGX Sparks (GB10, `sm_121`), Kubernetes v1.32.0, ConnectX-7 over
 200G RoCE. Node-scope: **10/10 passed** across both nodes. Pair-scope:

@@ -30,6 +30,7 @@ cover.out
 /clockprobe-rocm
 /compute-smoke
 /compute-smoke-rocm
+/compute-smoke-sm10x
 /dcgm-diag
 /disk-io
 /fabric-soak
@@ -51,6 +52,8 @@ cover.out
 /vram-pattern
 /vram-pattern-rocm
 /cpu-bench
+/cpu-soak
+/disk-soak
 /memory-stress
 /nccl
 /nccl-rocm

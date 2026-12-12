@@ -1,0 +1,6 @@
+ranks=2
+device_count=2
+devices_visible=2
+elapsed_s=0.02
+wrong_count=0
+NCCL_PAIR_ERROR: no message size produced a timed result; hardware unjudged

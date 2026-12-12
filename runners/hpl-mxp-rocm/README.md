@@ -22,10 +22,11 @@ and no calibrated floor exists yet.
 | exit | meaning here |
 |---|---|
 | 0 | every solve passed the residual check |
-| 1 | **a solve's residual check FAILED** — the collective computed a wrong answer. Whatever mpirun's own exit status was; the solve ran and was checked |
-| 3 | anything that stopped a solve from being judged: no render node, a budget the visible devices do not match, a part the image has no kernels for, a rank that never joined, mpirun failing before a residual was printed, or exiting non-zero after a PASSED one |
+| 1 | **a solve's residual check FAILED** — the collective computed a wrong answer. Whatever mpirun's own exit status was; the solve ran and was checked. Also, before anything launches, a node the operator knows carries more accelerators (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) than this pod can see: `ExpectedHardwareAbsent` |
+| 3 | anything that stopped a solve from being judged: no render node, a budget the visible devices do not match, a part the image has no kernels for, an RDNA part (see below), a rank that never joined, mpirun failing before a residual was printed, or exiting non-zero after a PASSED one |
 
-There is no skip path. A node with no accelerator is exit 3, not a skip.
+There is no skip path. A node with no accelerator is exit 3, not a skip, unless
+the node is known to carry accelerators, which makes it exit 1.
 
 ## Metrics
 
@@ -79,15 +80,22 @@ Every node must have the same number of accelerators; a mismatch is exit 3.
 
 ## Offload targets
 
-`gfx90a gfx942 gfx950` (MI200, MI300, MI350 class) — the Instinct members
-of upstream's hard-coded list that the shared AMD thermal-ceiling table
-(`thermal-soak-rocm/thermal_ceiling.h`) has a row for. Upstream also compiles
-gfx900 and gfx906, Vega-era parts, and gfx908 (MI100), which this image does
-not claim until the table carries MI100's limits; whether ROCm 7.2.3's rocBLAS
-still carries kernels for the Vega parts was not checked. RDNA and
-the Strix Halo APU are **not** supported: upstream does not build for them,
-and whether its kernels assume a 64-wide wavefront is untested. Any part in
-the box not on the list is exit 3 before launch.
+The shared `rocm_targets` list every -rocm image builds (`gfx1151 gfx1100
+gfx90a gfx942 gfx950`), on the same ROCm 7.14 devel image. Upstream's
+CMakeLists hard-codes its own list (gfx900 through gfx950); the build replaces
+it with the shared one, and `check_offload.sh` proves every target is in the
+binary. Every CDNA entry has a row in the shared AMD thermal-ceiling table
+(`thermal-soak-rocm/thermal_ceiling.h`). The ROCm runtime, rocBLAS's kernel
+library included, is collected from the devel image; AMD's apt repository
+stops at 7.2.4 and is not used.
+
+Only **gfx90a, gfx942 and gfx950** are judged. The RDNA entries (gfx1100, and
+the Strix Halo APU's gfx1151) are compiled because the list is shared, but
+upstream targets CDNA only and the solve has never been run on RDNA, so the
+wrapper refuses such a part with exit 3 (Error: hardware not judged) before
+launch; so too a site build for a newer Instinct part such as Helios's
+gfx1250 (see `docs/first-contact/helios.md`). Any part in the box the image
+carries no code for is exit 3 as well.
 
 ## Why there is no NVIDIA image
 

@@ -1,0 +1,71 @@
+{{- if and .Values.metrics.enabled .Values.metrics.prometheusRule.enabled }}
+{{/*
+Behind a flag for the same reason as the ServiceMonitor: it needs the Prometheus
+Operator's CRD, and enabling it without the CRD should fail the release rather
+than silently leave nobody alerted.
+
+The expressions use the operator's own burnin_operator_* series and
+controller-runtime's built-in reconcile series. Annotations avoid Prometheus
+templating on purpose, so this file never needs Helm/Prometheus brace escaping.
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "glimmer-burnin.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "glimmer-burnin.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}{{- toYaml . | nindent 4 }}{{- end }}
+spec:
+  groups:
+    - name: glimmer-burnin
+      rules:
+        - alert: GlimmerBurnInReconcileErrors
+          expr: sum(rate(controller_runtime_reconcile_errors_total{controller=~"burninrun|burninschedule|nodefingerprint"}[10m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: The burn-in operator has been failing reconciles for 15 minutes.
+            description: Check the operator logs; a run that cannot reconcile cannot release its cordons.
+        - alert: GlimmerBurnInSinkDeliveryFailing
+          expr: sum(increase(burnin_operator_sink_deliveries_total{result!="ok"}[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Burn-in verdicts are failing to reach a sink.
+            description: Verdicts are durable on the BurnInRun, but whatever consumes the sink is not seeing them. See status.lastError on the BurnInSink.
+        - alert: GlimmerBurnInRunStuck
+          expr: max(burnin_operator_oldest_running_run_age_seconds) > {{ .Values.metrics.prometheusRule.runningRunMaxSeconds }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: A BurnInRun has been Running longer than expected.
+            description: Soaks legitimately run for days; raise metrics.prometheusRule.runningRunMaxSeconds to match yours. Otherwise the run is probably wedged and holding hardware.
+        - alert: GlimmerBurnInCordonHeldByFinishedRun
+          expr: sum(burnin_operator_cordoned_nodes{phase=~"Passed|Failed|Error|Cancelled"}) > 0
+          for: 30m
+          labels:
+            severity: critical
+          annotations:
+            summary: A finished BurnInRun is still holding nodes cordoned.
+            description: Those nodes are out of the scheduler and nothing is testing them. Inspect the run's status.cordonedNodes and its Events.
+        - alert: GlimmerBurnInAttemptsErroring
+          expr: sum(increase(burnin_operator_attempts_total{outcome="Error"}[1h])) > 0
+          for: 5m
+          labels:
+            severity: info
+          annotations:
+            summary: Burn-in test attempts ended in Error in the last hour.
+            description: Error means no hardware verdict was reached (a runner or infrastructure problem), distinct from a hardware Failed.
+        - alert: GlimmerBurnInOperatorMetricsAbsent
+          expr: absent(burnin_operator_runs)
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: The burn-in operator is not exporting metrics.
+            description: The operator is down or is not being scraped.
+{{- end }}

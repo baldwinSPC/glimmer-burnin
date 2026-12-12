@@ -120,10 +120,14 @@ func run() int {
 
 	// Which accelerators are ours, and whether this image can run on them,
 	// is asked of the solver binary: it carries the CUDA runtime and
-	// device_fold.h's allocation rule, and this wrapper is CGO-free. A budget
-	// the runtime does not match, or a part with no code in the image, is
-	// exit 3 before anything launches.
+	// device_fold.h's allocation rule, and this wrapper is CGO-free. A node
+	// short of the accelerators the operator knows it carries is exit 1; a
+	// budget the runtime does not match, or a part with no code in the image,
+	// is exit 3 before anything launches.
 	p := probe(solverPath)
+	if p.failure != "" {
+		return fin(exitFail, "%s", p.failure)
+	}
 	if p.problem != "" {
 		return fin(exitError, "%s", p.problem)
 	}

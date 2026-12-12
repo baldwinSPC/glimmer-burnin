@@ -115,6 +115,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -541,6 +542,16 @@ struct DutyCycle {
 	long onSeconds = 10;
 	long offSeconds = 10;
 	long rampWindowSeconds = 3;  // how long after a ramp starts counts as "post-ramp"
+
+	// Group scope: power-swing's rack start barrier (rack_barrier.h). Empty at
+	// Node scope, and then nothing below changes. Set, run() calls it ONCE,
+	// after every device is set up and idle and before any load starts. It
+	// returns when this rank may start (every rank of the group starts at the
+	// same instant), or an error, which makes the run an Error: a rank that
+	// could not meet the others has stepped nothing. The phases are then kept
+	// on a grid counted from that instant rather than from each observed flip,
+	// so a late poll cannot walk this node's ramps out of step with the rack.
+	std::function<std::string()> startGate;
 };
 
 // ── what the engine hands back ──────────────────────────────────────────────
@@ -559,6 +570,9 @@ struct Measurement {
 	// classification the shared header now makes available, not a behaviour
 	// change anyone asked to keep.
 	bool skip = false;
+	// The node is known to carry accelerators the runtime cannot show; a
+	// measured fault, so the caller reports exit 1 and not an Error.
+	bool fail = false;
 	// fault: a device faulted AFTER it had been measured — a wrong answer, a
 	// non-finite one, or a device that stopped responding mid-soak. A hardware
 	// Fail (exit 1), never an Error, because an Error is retryable and a
@@ -1374,14 +1388,17 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			// whether or not a kernel is in flight. Guarded on duty != nullptr,
 			// so the other two kinds never touch dutyOn/dutyPhaseUntil.
 			if (duty != nullptr && nowSeconds() >= d->dutyPhaseUntil) {
+				// On a group's grid the next phase is counted from the scheduled
+				// edge; otherwise from the moment the flip was seen, as always.
+				const double edge = duty->startGate ? d->dutyPhaseUntil : nowSeconds();
 				d->dutyOn = !d->dutyOn;
 				if (d->dutyOn) {
 					// OFF -> ON: a ramp begins.
-					d->dutyPhaseUntil = nowSeconds() + duty->onSeconds;
+					d->dutyPhaseUntil = edge + duty->onSeconds;
 					d->dutyTransitions++;
-					d->dutyRampWindowUntil = nowSeconds() + duty->rampWindowSeconds;
+					d->dutyRampWindowUntil = edge + duty->rampWindowSeconds;
 				} else {
-					d->dutyPhaseUntil = nowSeconds() + duty->offSeconds;
+					d->dutyPhaseUntil = edge + duty->offSeconds;
 				}
 			}
 
@@ -1567,7 +1584,12 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	const devices::Budget budget =
 	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-	const devices::Plan plan = devices::planIteration(visible, budget);
+	const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Fail) {
+		m.fail = true;
+		m.error = plan.message;
+		return m;
+	}
 	if (plan.outcome == devices::Plan::Skip) {
 		m.skip = true;
 		m.error = plan.message;
@@ -1593,6 +1615,15 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		warn("BURNIN_DEVICE_CONCURRENCY=sequential duty-cycles each device on its own schedule, "
 		     "one at a time - no two devices ever ramp together, so this run cannot observe a "
 		     "board-wide power-delivery transient. Use the default (all) for that.");
+	}
+	// A group start barrier aligns ONE start per node. Sequential concurrency
+	// starts each device at its own time, so only the first would be in step
+	// with the rack and the result would claim a rack-wide step that never
+	// happened.
+	if (duty != nullptr && duty->startGate && conc.mode == devices::Concurrency::Sequential) {
+		m.error = "BURNIN_DEVICE_CONCURRENCY=sequential cannot step a Group-scope rack: each device would "
+		          "start on its own time, out of step with the other ranks; use the default (all)";
+		return m;
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	if (loadRamp.active() && loadRamp.seconds > static_cast<double>(windowS) / 2.0) {
@@ -1621,6 +1652,22 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	for (int i = 0; i < planCount; ++i) {
 		ctxs[i].index = i;
 		setupDevice(&ctxs[i], matrixNStart, memFrac.value, segmentSeed);
+	}
+
+	// The group start barrier: every device is set up and idle, nothing has
+	// been loaded. A node with no device left to load does not join, so the
+	// other ranks time out with an Error rather than report a rack step this
+	// node took no part in.
+	if (duty != nullptr && duty->startGate) {
+		bool anyActive = false;
+		for (const auto &d : ctxs) anyActive = anyActive || d.active;
+		if (anyActive) {
+			const std::string gateErr = duty->startGate();
+			if (!gateErr.empty()) {
+				m.error = gateErr;
+				return m;
+			}
+		}
 	}
 
 	const double runStart = nowSeconds();

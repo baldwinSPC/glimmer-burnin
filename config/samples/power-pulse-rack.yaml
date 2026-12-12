@@ -32,7 +32,8 @@ spec:
   runner:
     image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
     env:
-      # Required at Group scope: only pulse mode has the start barrier.
+      # Pulse mode: the millisecond step train (CUDA image only). The soak
+      # swing also meets at the start barrier at Group scope, on both images.
       - name: BURNIN_POWER_SWING_MODE
         value: pulse
       - name: BURNIN_POWER_PULSE_PERIOD_MS

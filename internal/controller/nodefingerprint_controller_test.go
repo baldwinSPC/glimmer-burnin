@@ -882,6 +882,23 @@ func TestNodeFingerprint_OrdinaryResourcesAreNotAccelerators(t *testing.T) {
 	}
 }
 
+func TestFingerprintTracksDevicePluginChangesOnHybridNode(t *testing.T) {
+	before := gb10Node("hybrid")
+	before.Labels["nvidia.com/gpu.product"] = "NVIDIA GB10"
+	after := before.DeepCopy()
+	after.Status.Allocatable = corev1.ResourceList{"amd.com/gpu": resource.MustParse("2"), "nvidia.com/gpu": resource.MustParse("1")}
+	if !nodeIdentityChanged().Update(nodeUpdate(before, after)) {
+		t.Fatal("device plugin registration did not wake the fingerprint controller")
+	}
+	if !nodeIdentityChanged().Update(nodeUpdate(after, before)) {
+		t.Fatal("device plugin removal did not wake the fingerprint controller")
+	}
+	gpus := gpusFrom(after)
+	if len(gpus) != 3 || gpus[0].Vendor != "nvidia" || gpus[1].Vendor != "amd" || gpus[2].Index != 2 {
+		t.Fatalf("hybrid inventory = %+v", gpus)
+	}
+}
+
 // Whoever writes a node label chooses its domain. A domain whose first label
 // merely LOOKS like a vendor must not claim that vendor, because the vendor
 // selects the runner image.
@@ -901,8 +918,8 @@ func TestNodeFingerprint_ALookalikeDomainDoesNotClaimAVendor(t *testing.T) {
 		"amd.io/gpu.count":       "8",
 	})
 	fp := &burninv1alpha1.NodeFingerprint{Status: burninv1alpha1.NodeFingerprintStatus{GPUs: gpus}}
-	if got := vendorOf(fp); got != "nvidia" {
-		t.Errorf("vendorOf = %q with a lookalike amd.io label present, want nvidia", got)
+	if got := vendorsOf(fp); len(got) != 1 || got[0] != "nvidia" {
+		t.Errorf("vendorsOf = %q with a lookalike amd.io label present, want [nvidia]", got)
 	}
 	for _, g := range gpus {
 		if g.Vendor == "amd" {

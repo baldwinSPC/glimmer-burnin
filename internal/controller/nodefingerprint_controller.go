@@ -674,7 +674,7 @@ func isNonVendorDomain(domain string) bool {
 // domain, and the vendor chooses the runner image: reading the vendor off any
 // domain's first label let `amd.io/gpu.count` claim an AMD accelerator. A
 // domain not on the list names the vendor "unknown" — its facts are still
-// recorded, and "unknown" resolves no vendor image (vendorOf).
+// recorded, and "unknown" resolves no vendor image (vendorsOf).
 //
 // Still branch-free, and still no vendor named in this file.
 func vendorFromDomain(domain string) string {
@@ -801,21 +801,37 @@ func (f *gpuFacts) fillFrom(other *gpuFacts) {
 // name, which is the same derivation applied to a second source rather than a
 // second derivation.
 //
-// Labels WIN. They carry the model, the architecture, the driver and the memory;
-// allocatable carries a count. A fallback that overrode the richer source would
-// throw away everything a working discovery stack publishes.
+// Labels win for each identified vendor. On a hybrid node, a device plugin
+// can advertise the other vendor solely through its allocatable resources.
 //
 // Either way, where the node publishes its PCI IDs the hardware catalog then
 // decides the model and architecture (see nodefingerprint_catalog.go): a part
 // identified by what the device reports outranks a publisher's spelling of it.
 func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
-	gpus := gpusFromLabels(node.Labels)
-	if len(gpus) == 0 {
-		gpus = gpusFromAllocatable(node.Status.Allocatable)
+	labelled := gpusFromLabels(node.Labels)
+	allocated := gpusFromAllocatable(node.Status.Allocatable)
+	if len(labelled) == 0 {
+		return applyCatalog(applyPCIVendors(allocated, node.Labels), node.Labels)
+	}
+	seen := map[string]bool{}
+	for _, gpu := range labelled {
+		if gpu.Vendor == "" || gpu.Vendor == "unknown" {
+			// Unattributed labels could describe the same physical devices.
+			return applyCatalog(applyPCIVendors(labelled, node.Labels), node.Labels)
+		}
+		seen[gpu.Vendor] = true
+	}
+	// A label publisher for one vendor need not describe the other vendor's
+	// boards. Keep the richer labelled inventory for each vendor that has it.
+	for _, gpu := range allocated {
+		if !seen[gpu.Vendor] {
+			gpu.Index = int32(len(labelled))
+			labelled = append(labelled, gpu)
+		}
 	}
 	// Vendor first: the catalog matches parts to GPUs by vendor name, so a
 	// vendor the devices do not report must not be the key a part is found by.
-	return applyCatalog(applyPCIVendors(gpus, node.Labels), node.Labels)
+	return applyCatalog(applyPCIVendors(labelled, node.Labels), node.Labels)
 }
 
 // acceleratorResourceNames is the NAME part of an extended resource that means
@@ -1227,6 +1243,7 @@ func nodeIdentityChanged() predicate.Predicate {
 			}
 			return !maps.Equal(oldNode.Labels, newNode.Labels) ||
 				oldNode.Status.NodeInfo != newNode.Status.NodeInfo ||
+				!maps.EqualFunc(oldNode.Status.Allocatable, newNode.Status.Allocatable, resource.Quantity.Equal) ||
 				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwner] !=
 					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner] ||
 				// A release request for a failure hold is acted on here.

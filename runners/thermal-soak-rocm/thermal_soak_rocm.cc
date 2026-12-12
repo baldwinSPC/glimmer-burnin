@@ -151,6 +151,7 @@ static int runMain() {
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
 	// #755: the bucketed series and event log, whatever the outcome below.
 	if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
+	if (m.fail) return soak::fail(kKeys, m.error);
 	if (m.skip) return soak::skip(kKeys, m.error);
 	// A device that faulted after it was measured is the runner's own Fail,
 	// never an Error: an Error is retried, and the retry can pass.

@@ -31,12 +31,16 @@
 #                              on its own, and it must be made before a publish.
 #   - hwloc, libevent          BSD-3-Clause (built into Open MPI)
 #   - rocBLAS                  MIT; rocSOLVER BSD-2-Clause; HIP runtime MIT
-#                              (from AMD's apt repository, unmodified)
+#                              (collected from the ROCm devel image the
+#                              benchmark was linked against, unmodified)
 #   - glibc, libstdc++         Ubuntu's, dynamically linked and unmodified
 
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.3-complete
+# One ROCm release for every -rocm image (runners/rocm_targets_test.go holds
+# them on one tag; nccl-rocm's Dockerfile says why it is 7.14).  AMD's apt
+# repository tops out at 7.2.4, so the runtime is collected from this same
+# devel image below rather than installed from apt.
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 ARG GO_IMAGE=golang:1.26-bookworm
-ARG ROCM_VERSION=7.2.3
 
 # The upstream versions are global so the wrapper stage can stamp them.
 #
@@ -47,16 +51,27 @@ ARG ROCHPLMXP_REPO=https://github.com/ROCm/rocHPL-MxP.git
 ARG ROCHPLMXP_REF=main
 ARG ROCHPLMXP_SHA=a22a9870941366c29a980fe73eadfa8b46fe86ea
 
-# The offload targets this image claims.  rocHPL-MxP's CMakeLists hard-codes
-# its own CDNA list (gfx900 through gfx950); these are its Instinct members
-# that thermal-soak-rocm/thermal_ceiling.h has a row for (the Vega-era
-# gfx900/gfx906, and gfx908 until the table carries MI100's limits, are compiled
-# but not claimed: runners/thermalceiling_test.go), and the build asserts each
-# is really in the binary.  RDNA and the Strix Halo APU are NOT here:
-# upstream does not build for them, and it is untested whether its kernels
-# assume a 64-wide wavefront.  The wrapper refuses (exit 3) on any part not
-# listed.
-ARG GPU_TARGETS="gfx90a gfx942 gfx950"
+# The offload targets this image carries device code for.  Empty means the
+# shared list in rocm_targets (byte-identical in every -rocm runner, held by
+# runners/sharedsource_test.go):
+#
+#   gfx1151  Strix Halo / Ryzen AI Max
+#   gfx1100  RDNA3 dGPU (7900 class)
+#   gfx90a   Instinct MI210/MI250X
+#   gfx942   Instinct MI300X/MI325X
+#   gfx950   Instinct MI350X/MI355X
+#
+# rocHPL-MxP's CMakeLists hard-codes its own CDNA list (gfx900 through
+# gfx950); the build below replaces it with this one, so the image carries
+# exactly the shared list and check_offload.sh proves it.  Every CDNA entry has
+# a row in thermal-soak-rocm/thermal_ceiling.h (runners/thermalceiling_test.go).
+#
+# The two RDNA parts are BUILT but not yet JUDGED: upstream targets CDNA only
+# and the solve has never run on RDNA, so the wrapper judges only gfx90a,
+# gfx942 and gfx950 (judgedTargets in devices.go) and refuses any other part
+# with exit 3 (Error, hardware unjudged) before launching, rather than let an
+# unverified port turn into a residual verdict about the part.
+ARG GPU_TARGETS=""
 
 # ── UCX + Open MPI: the transport and launcher, built with ROCm support ──────
 #
@@ -64,6 +79,10 @@ ARG GPU_TARGETS="gfx90a gfx942 gfx950"
 # v5.0.7), because the benchmark passes DEVICE pointers to MPI — including to
 # MPI_Allreduce — and only a ROCm-aware MPI accepts those.
 FROM ${ROCM_IMAGE} AS mpi-build
+# Build stages only: the devel image leaves /opt/rocm/lib off the linker's
+# path, and everything linked here (Open MPI, the benchmark) reaches HIP
+# through libopen-pal. The final image sets its own path.
+ENV LD_LIBRARY_PATH=/opt/rocm/lib
 
 ARG UCX_REPO=https://github.com/openucx/ucx.git
 ARG UCX_REF=v1.18.0
@@ -76,7 +95,17 @@ ARG OMPI_REF=v5.0.7
 # submodules, pinned by this superproject commit.
 ARG OMPI_SHA=29341e55efaabf7a6968444b4bb6f1f1fb40d664
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Only Ubuntu's own packages are installed in the build stages.  Any apt source
+# the devel image carries for AMD's repository is dropped first: that
+# repository stops at 7.2.4, so a list naming this release could fail
+# `apt-get update`, and a package from it would not match the 7.14 libraries
+# the benchmark links against.
+RUN set -eu; \
+    for f in $(grep -l -r 'radeon\.com' /etc/apt/sources.list.d/ /etc/apt/sources.list 2>/dev/null || true); do \
+      echo "dropping apt source $f (AMD's repository is not used here)"; rm -f "$f"; \
+    done; \
+    rm -f /etc/apt/preferences.d/rocm*; \
+    apt-get update && apt-get install -y --no-install-recommends \
       autoconf automake libtool flex make g++ git perl python3 pkg-config \
       ca-certificates libnuma-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -129,9 +158,13 @@ RUN grep -q "Redistribution and use in source and binary forms" /src/ompi/LICENS
 # the devel image happens to have installed cannot become a runtime
 # dependency the final image lacks.  Man pages are disabled because a git
 # checkout carries none prebuilt (upstream's install.sh does the same).
+# The 7.14 devel image does not register /opt/rocm/lib with the dynamic
+# linker, so Open MPI's own tools (ompi_info and the rest), linked against a
+# libopen-pal that needs libamdhip64, are told where it is at link time.
 RUN cd /src/ompi && ./autogen.pl \
     && mkdir build && cd build \
-    && ../configure --prefix=/opt/ompi --with-ucx=/opt/ompi --with-rocm=/opt/rocm \
+    && LDFLAGS="-L/opt/rocm/lib -Wl,-rpath-link,/opt/rocm/lib" \
+       ../configure --prefix=/opt/ompi --with-ucx=/opt/ompi --with-rocm=/opt/rocm \
          --with-hwloc=internal --with-libevent=internal --with-pmix=internal --with-prrte=internal \
          --without-verbs --disable-man-pages --enable-mca-no-build=btl-uct \
          --enable-mca-static=accelerator-rocm \
@@ -167,11 +200,17 @@ ARG GPU_TARGETS
 RUN apt-get update && apt-get install -y --no-install-recommends cmake \
     && rm -rf /var/lib/apt/lists/*
 
+# rocHPL-MxP's CMake finds HIP through the legacy FindHIP module
+# (hip_add_executable), so its presence is asserted here, by name, rather than
+# left to surface as a CMake error halfway through configure.
 RUN set -eu; \
     [ -x /opt/rocm/bin/hipcc ] || { echo "ERROR: /opt/rocm/bin/hipcc missing; not a ROCm devel image." >&2; exit 1; }; \
-    for h in /opt/rocm/include/rocblas/rocblas.h /opt/rocm/include/rocsolver/rocsolver.h; do \
+    for h in /opt/rocm/include/rocblas/rocblas.h /opt/rocm/include/rocsolver/rocsolver.h \
+             /opt/rocm/lib/cmake/hip/FindHIP.cmake; do \
       [ -f "$h" ] || { echo "ERROR: $h is absent from this base image." >&2; exit 1; }; \
     done
+
+COPY rocm_targets check_offload.sh /src/
 
 RUN git clone -b "${ROCHPLMXP_REF}" "${ROCHPLMXP_REPO}" /src/rochplmxp \
     && git -C /src/rochplmxp checkout --quiet --detach "${ROCHPLMXP_SHA}"
@@ -206,15 +245,26 @@ RUN cd /src/rochplmxp \
     && sed -i 's/-march=native/-march=x86-64-v2/g' CMakeLists.txt \
     && ! grep -q -- '-march=native' CMakeLists.txt
 
+# The offload list is the shared one.  Upstream's CMakeLists builds a TARGETS
+# list of its own (gfx900 through gfx950, by HIP version) and turns each entry
+# into --offload-arch; the patch replaces that list with BURNIN_GPU_TARGETS,
+# passed at configure time from rocm_targets (or GPU_TARGETS), so the image
+# carries exactly what every other -rocm image does.  Asserted before and
+# after, rather than trusting sed.
+RUN set -eu; cd /src/rochplmxp; \
+    [ "$(grep -c '^foreach(target ${TARGETS})$' CMakeLists.txt)" = 1 ]; \
+    sed -i 's|^foreach(target ${TARGETS})$|set(TARGETS "${BURNIN_GPU_TARGETS}")\nforeach(target ${TARGETS})|' CMakeLists.txt; \
+    grep -q '^set(TARGETS "${BURNIN_GPU_TARGETS}")$' CMakeLists.txt
+
 # ROCmCMakeBuildTools must come from ROCm itself, never from the network.
 # Upstream's Dependencies.cmake looks it up QUIET and then tests ROCM_FOUND,
 # which the renamed ROCmCMakeBuildTools package does not set, so it downloads
 # rocm-cmake's unpinned master branch even when the package is installed.
 # The patch makes the local lookup REQUIRED and tests the variable that the
 # lookup actually sets.  The download branch then cannot run, and the check
-# after configure still refuses an extern/ directory.  rocm-cmake is
-# installed from AMD's apt repository, already configured in the devel image,
-# only if the image lacks it.
+# after configure still refuses an extern/ directory.  The devel image must
+# carry rocm-cmake itself: AMD's apt repository has no 7.14 to install it
+# from.
 # The same file reads rocSOLVER's path from IMPORTED_LOCATION_RELEASE.  AMD's
 # package does not set that, so it printed
 # "rocsolver_LIBRARIES-NOTFOUND".  LOCATION resolves whichever imported
@@ -222,11 +272,7 @@ RUN cd /src/rochplmxp \
 # either way, and the ldd check below asserts librocsolver.
 RUN set -eu; \
     cfg="$(find /opt/rocm/ -name ROCmCMakeBuildToolsConfig.cmake 2>/dev/null | head -1)"; \
-    if [ -z "$cfg" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends rocm-cmake && rm -rf /var/lib/apt/lists/*; \
-      cfg="$(find /opt/rocm/ -name ROCmCMakeBuildToolsConfig.cmake 2>/dev/null | head -1)"; \
-    fi; \
-    [ -n "$cfg" ] || { echo "ERROR: no ROCmCMakeBuildToolsConfig.cmake under /opt/rocm" >&2; exit 1; }; \
+    [ -n "$cfg" ] || { echo "ERROR: no ROCmCMakeBuildToolsConfig.cmake under /opt/rocm; the devel image lacks rocm-cmake" >&2; exit 1; }; \
     echo "ROCmCMakeBuildTools: $cfg"; \
     f=/src/rochplmxp/cmake/Dependencies.cmake; \
     grep -q 'find_package(ROCmCMakeBuildTools QUIET CONFIG PATHS ${CMAKE_PREFIX_PATH})' "$f"; \
@@ -241,10 +287,14 @@ RUN set -eu; \
     grep -q 'if(NOT ROCmCMakeBuildTools_FOUND)' "$f"; \
     grep -q 'roc::rocsolver LOCATION)' "$f"
 
-RUN set -eu; cd /src/rochplmxp && mkdir build && cd build; \
+RUN set -eu; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' /src/rocm_targets | xargs)}"; \
+    [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
+    cd /src/rochplmxp && mkdir build && cd build; \
     cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/rochplmxp \
          -DHPLMXP_MPI_DIR=/opt/ompi -DROCM_PATH=/opt/rocm \
          -DROCBLAS_PATH=/opt/rocm -DROCSOLVER_PATH=/opt/rocm \
+         -DBURNIN_GPU_TARGETS="$(printf '%s' "$targets" | tr ' ' ';')" \
          -DHPLMXP_PROGRESS_REPORT=OFF -DHPLMXP_VERBOSE_PRINT=OFF -DHPLMXP_DETAILED_TIMING=OFF \
       > /tmp/cmake.log 2>&1 || { cat /tmp/cmake.log; exit 1; }; \
     cat /tmp/cmake.log; \
@@ -256,14 +306,50 @@ RUN set -eu; \
     [ -x "$bin" ] || bin="$(find /opt/rochplmxp -name rochplmxp -type f | head -1)"; \
     [ -n "$bin" ] && [ -x "$bin" ] || { echo "ERROR: rochplmxp was not installed" >&2; exit 1; }; \
     if [ "$bin" != /opt/rochplmxp/bin/rochplmxp ]; then mkdir -p /opt/rochplmxp/bin && cp "$bin" /opt/rochplmxp/bin/rochplmxp; fi; \
-    for t in ${GPU_TARGETS}; do \
-      if grep -aq "$t" /opt/rochplmxp/bin/rochplmxp; then echo "  rochplmxp carries code for $t: OK"; \
-      else echo "ERROR: rochplmxp carries no device code for $t" >&2; exit 1; fi; \
-    done; \
     LD_LIBRARY_PATH=/opt/ompi/lib:/opt/rocm/lib ldd /opt/rochplmxp/bin/rochplmxp | tee /tmp/ldd.txt; \
     grep -q librocblas /tmp/ldd.txt; grep -q librocsolver /tmp/ldd.txt; grep -q libmpi /tmp/ldd.txt; \
     ! grep -q 'not found' /tmp/ldd.txt; \
     mkdir -p /opt/rochplmxp/licenses && cp /src/rochplmxp/LICENSE /opt/rochplmxp/licenses/rochplmxp-LICENSE
+
+# The binary is asked what code it actually carries: check_offload.sh fails the
+# build when any listed target is missing from its code objects.
+RUN set -eu; cd /src; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
+    sh check_offload.sh /opt/rochplmxp/bin/rochplmxp ${targets}
+
+# ── collect the ROCm runtime, because APT CANNOT SUPPLY IT ───────────────────
+# AMD's apt repository tops out at 7.2.4, so a 7.14 build cannot be paired with
+# an apt runtime.  The libraries come from this devel image, as in every other
+# -rocm image: the closure ldd resolves under /opt/rocm for the benchmark AND
+# for Open MPI and UCX (built --with-rocm, so they load HIP and HSA too), the
+# HIP companions that are only dlopen'd, and rocBLAS's and hipBLASLt's kernel
+# libraries, which rocBLAS opens by path at run time and ldd cannot see.  The
+# runtime stage asserts that nothing is left unresolved.
+RUN set -eu; \
+    mkdir -p /rocm-runtime; \
+    { echo /opt/rochplmxp/bin/rochplmxp; echo /opt/ompi/bin/prted; echo /opt/ompi/bin/mpirun; \
+      find /opt/ompi -type f -name '*.so*'; } | while read -r f; do \
+      LD_LIBRARY_PATH=/opt/ompi/lib:/opt/rocm/lib ldd "$f" 2>/dev/null | awk '{print $3}' | grep -E '^/opt/rocm' || true; \
+    done | sort -u | while read -r lib; do \
+      cp -L "$lib" /rocm-runtime/; \
+    done; \
+    for extra in libhsakmt.so.1 libamd_comgr.so.3 librocprofiler-register.so.0 \
+                 libhsa-runtime64.so.1; do \
+      if [ -f "/opt/rocm/lib/$extra" ]; then cp -L "/opt/rocm/lib/$extra" /rocm-runtime/; fi; \
+    done; \
+    for lib in /opt/rocm/lib/libhipblaslt.so*; do \
+      if [ -f "$lib" ]; then cp -L "$lib" /rocm-runtime/; fi; \
+    done; \
+    [ -d /opt/rocm/lib/rocblas/library ] || { echo "ERROR: no rocBLAS kernel library under /opt/rocm/lib/rocblas/library" >&2; exit 1; }; \
+    mkdir -p /rocm-runtime/rocblas; cp -a /opt/rocm/lib/rocblas/library /rocm-runtime/rocblas/; \
+    if [ -d /opt/rocm/lib/hipblaslt/library ]; then \
+      mkdir -p /rocm-runtime/hipblaslt; cp -a /opt/rocm/lib/hipblaslt/library /rocm-runtime/hipblaslt/; \
+    fi; \
+    n=$(find /rocm-runtime -maxdepth 1 -name '*.so*' | wc -l); \
+    echo "collected $n ROCm libraries"; \
+    for want in libamdhip64 librocblas librocsolver; do \
+      ls /rocm-runtime/$want.so* >/dev/null 2>&1 || { echo "ERROR: $want was not collected" >&2; exit 1; }; \
+    done
 
 # ── the wrapper ──────────────────────────────────────────────────────────────
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS wrapper-build
@@ -275,51 +361,28 @@ ARG GPU_TARGETS
 # Standard library only, made a build-time fact by GOPROXY=off.
 ENV CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=mod
 WORKDIR /src
-COPY *.go ./
+COPY *.go rocm_targets ./
 # The test files import pkg/contract and pkg/runner, outside this build
 # context; they are stripped here and run by CI from the repository root.
 RUN rm -f ./*_test.go && go mod init glimmer-burnin-hpl-mxp-rocm
-RUN mkdir -p /out && GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
-      -ldflags="-s -w -X main.rochplmxpVersion=${ROCHPLMXP_SHA} -X 'main.builtTargets=${GPU_TARGETS}'" \
+# builtTargets is the same resolved list the benchmark was compiled and
+# checked for, so the wrapper's refusal and the code objects cannot disagree.
+RUN set -eu; mkdir -p /out; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
+      -ldflags="-s -w -X main.rochplmxpVersion=${ROCHPLMXP_SHA} -X 'main.builtTargets=${targets}'" \
       -o /out/hpl-mxp-rocm .
 
-# ── final: the binaries, Open MPI, and AMD's runtime libraries ───────────────
+# ── final: the binaries, Open MPI, and the collected ROCm runtime ────────────
 FROM docker.io/library/ubuntu:24.04
-ARG ROCM_VERSION
 
-# Fingerprint of AMD's repository signing key (AMD MLSE DevOps), checked below
-# against the key actually downloaded.  Changing it is a trust decision.
-ARG ROCM_KEY_FPR=CA8BB4727A47B4D09B4EE8969386B48A1A693C5C
-# The origin pin applies only to the ROCm package names (rocm-hip-runtime,
-# rocBLAS and rocSOLVER at the pinned ROCM_VERSION, plus the family prefixes).
-# A pin of `Package: *` at 1000 would let this repository replace ANY
-# base-system package of the same name, libnuma1 and zlib1g included.
-ARG ROCM_PIN_PACKAGES="rocm-* hip-* hsa-rocr* comgr rocminfo rocprofiler-* openmp-extras-* rocblas* rocsolver* hipblaslt*"
+# libnuma and zlib are dependencies that come from the DISTRO rather than from
+# ROCm.  No ROCm apt repository is configured: see the collection step above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates wget gnupg \
-  && wget -qO /tmp/rocm.gpg.key https://repo.radeon.com/rocm/rocm.gpg.key \
-  && gpg --dearmor < /tmp/rocm.gpg.key > /usr/share/keyrings/rocm.gpg \
-  && rm -f /tmp/rocm.gpg.key \
-  # Refuse a key that is not the one recorded here: TLS proves only that the
-  # download came from repo.radeon.com, not that the key is the one AMD signs
-  # with.  Exactly one primary key, and its fingerprint must match.
-  && keys="$(gpg --show-keys --with-colons /usr/share/keyrings/rocm.gpg)" \
-  && [ "$(printf '%s\n' "${keys}" | grep -c '^pub:')" = 1 ] \
-  && got="$(printf '%s\n' "${keys}" | awk -F: '/^fpr:/{print $10; exit}')" \
-  && { [ "${got}" = "${ROCM_KEY_FPR}" ] || { \
-         echo "refusing to build: repo.radeon.com key is ${got}, expected ${ROCM_KEY_FPR}" >&2; \
-         exit 1; }; } \
-  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
-      > /etc/apt/sources.list.d/rocm.list \
-  # The origin pin: the runtime the binary loads must be the one it was
-  # compiled against, not Ubuntu's own build of the same package names.
-  && printf 'Package: %s\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' "${ROCM_PIN_PACKAGES}" \
-      > /etc/apt/preferences.d/rocm \
-  && apt-get update && apt-get install -y --no-install-recommends \
-      rocm-hip-runtime rocblas rocsolver libnuma1 zlib1g \
-  && apt-get purge -y wget gnupg && apt-get autoremove -y \
+      libnuma1 zlib1g ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+COPY --from=bench-build /rocm-runtime/ /opt/rocm/lib/
 COPY --from=mpi-build /opt/ompi/ /opt/ompi/
 COPY --from=bench-build /opt/rochplmxp/ /opt/rochplmxp/
 COPY --from=wrapper-build /out/hpl-mxp-rocm /usr/local/bin/hpl-mxp-rocm
@@ -334,11 +397,18 @@ ENV PATH=/opt/ompi/bin:/usr/local/bin:/usr/bin:/bin \
     SHELL=/bin/bash \
     HOME=/tmp
 
-RUN if ldd /opt/rochplmxp/bin/rochplmxp | grep -q 'not found'; then \
-      echo "ERROR: unresolved libraries in the runtime stage:" >&2; \
-      ldd /opt/rochplmxp/bin/rochplmxp >&2; \
-      exit 1; \
-    fi; \
+# The benchmark, Open MPI's library (its ROCm accelerator component is linked
+# into it statically) and UCX's ROCm transport modules are the ROCm consumers;
+# each must resolve against the collected runtime.
+RUN for f in /opt/rochplmxp/bin/rochplmxp $(find /opt/ompi/lib -maxdepth 1 -type f -name 'libmpi.so*') \
+             $(find /opt/ompi/lib/ucx -type f -name '*rocm*.so*' 2>/dev/null); do \
+      if ldd "$f" | grep -q 'not found'; then \
+        echo "ERROR: $f has unresolved libraries in the runtime stage:" >&2; \
+        ldd "$f" >&2; \
+        exit 1; \
+      fi; \
+    done; \
+    [ -n "$(ls -A /opt/rocm/lib/rocblas/library 2>/dev/null)" ] || { echo "ERROR: rocBLAS kernel library missing from the runtime stage" >&2; exit 1; }; \
     if ldd /opt/ompi/bin/prted | grep -q 'not found'; then \
       echo "ERROR: prted has unresolved libraries in the runtime stage:" >&2; \
       ldd /opt/ompi/bin/prted >&2; \

@@ -24,23 +24,22 @@
 # Build from AMD's devel image rather than assembling ROCm from apt — the
 # convention every NVIDIA runner here follows with nvcr.io/nvidia/cuda:*-devel,
 # and the thing clockprobe-rocm's first two CI builds paid to learn.
-ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.2.3-complete
+ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
-# The offload targets this image carries device code for.  HIP has no JIT
-# fallback, so a part absent from this list has no code here at all, and the
-# runner refuses it (Error, never Skip) before launching.  gfx_precision.h
-# decides which precision cells each target runs; a target added here that the
+# The offload targets this image carries device code for: the shared
+# rocm_targets list unless GPU_TARGETS overrides it.  HIP has no JIT fallback,
+# so a part absent from the list has no code here at all, and the runner
+# refuses it (Error, never Skip) before launching.  gfx_precision.h decides
+# which precision cells each target runs; a target added to the list that the
 # table does not list is refused as unknown rather than guessed at.
 #
 #   gfx1151  Strix Halo / Ryzen AI Max   bf16 (WMMA), fp64
 #   gfx1100  RDNA3 dGPU (7900 class)     bf16 (WMMA), fp64
+#   gfx90a   Instinct MI210/MI250X       bf16 (MFMA), fp64
 #   gfx942   Instinct MI300X/MI325X      bf16, fp8, tf32 (MFMA), fp64
-#
-# gfx90a (MI200) and gfx950 (MI350/MI355) have rows in the table and kernels
-# guarded for them, but are not built by default, matching every other -rocm
-# runner on this ROCm line.
-ARG GPU_TARGETS="gfx1151 gfx1100 gfx942"
+#   gfx950   Instinct MI350X/MI355X      bf16, fp8 (MFMA), fp64
+ARG GPU_TARGETS=""
 
 RUN set -eu; \
     hipcc=/opt/rocm/bin/hipcc; \
@@ -53,12 +52,21 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY gemm_sweep_rocm.cc precision.h gfx_precision.h tile_layout.h load_envelope.h device_fold.h gfx_offload.h /src/
-RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
+COPY gemm_sweep_rocm.cc precision.h gfx_precision.h tile_layout.h load_envelope.h device_fold.h gfx_offload.h rocm_targets check_offload.sh /src/
+# The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
+# binary is then asked what code it actually carries: check_offload.sh fails the
+# build when any listed target is missing from the code objects.
+RUN set -eu; \
+    mkdir -p /out; cd /src; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
+    [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
+    /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
-      $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \
-      -DBURNIN_BUILT_TARGETS="\"${GPU_TARGETS}\"" \
-      -o /out/gemm-sweep-rocm gemm_sweep_rocm.cc
+      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
+      -o /out/gemm-sweep-rocm gemm_sweep_rocm.cc; \
+    sh check_offload.sh /out/gemm-sweep-rocm ${targets}; \
+    printf '%s\n' "${targets}" > /out/targets.txt
 
 # ── the matrix instructions are really in there ─────────────────────────────
 #
@@ -69,12 +77,13 @@ RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
 # Error; this step refuses to build it at all.  It recompiles the same source
 # with the same flags, keeps the device assembly, and asserts each target's
 # assembly carries the instruction its cells claim.  Nothing here is shipped.
-RUN set -eu; mkdir -p /tmp/asm && cd /tmp/asm && /opt/rocm/bin/hipcc \
+RUN set -eu; targets="$(cat /out/targets.txt)"; \
+    mkdir -p /tmp/asm && cd /tmp/asm && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
-      $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \
-      -DBURNIN_BUILT_TARGETS="\"${GPU_TARGETS}\"" \
+      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
       --save-temps -I /src -c -o /tmp/asm/gemm_sweep_rocm.o /src/gemm_sweep_rocm.cc; \
-    for t in ${GPU_TARGETS}; do \
+    for t in ${targets}; do \
       asm="$(ls /tmp/asm/*"${t}"*.s 2>/dev/null | head -n1)"; \
       if [ -z "${asm}" ]; then echo "no device assembly for ${t}:" >&2; ls /tmp/asm >&2; exit 1; fi; \
       case "${t}" in \
@@ -93,48 +102,43 @@ RUN set -eu; mkdir -p /tmp/asm && cd /tmp/asm && /opt/rocm/bin/hipcc \
     done; \
     rm -rf /tmp/asm
 
-RUN ldd /out/gemm-sweep-rocm | tee /out/ldd.txt \
+RUN LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/gemm-sweep-rocm | tee /out/ldd.txt \
     && grep -q libamdhip64 /out/ldd.txt \
     && ! grep -q 'not found' /out/ldd.txt
+
+# ── collect the ROCm runtime, because APT CANNOT SUPPLY IT ───────────────────
+# AMD's apt repository tops out at 7.2.4, so a 7.14 binary cannot be paired with
+# an apt runtime. The libraries come from the devel image that compiled the
+# binary (the closure ldd resolves under /opt/rocm plus the HIP companions that
+# are only dlopen'd), exactly as nccl-rocm does. The runtime stage asserts that
+# nothing is left unresolved.
+RUN set -eu; \
+    mkdir -p /rocm-runtime; \
+    LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/gemm-sweep-rocm | awk '{print $3}' | \
+      grep -E '^/opt/rocm' | while read -r lib; do \
+      cp -L "$lib" /rocm-runtime/; \
+    done; \
+    for extra in libhsakmt.so.1 libamd_comgr.so.3 librocprofiler-register.so.0 \
+                 libhsa-runtime64.so.1; do \
+      if [ -f "/opt/rocm/lib/$extra" ]; then cp -L "/opt/rocm/lib/$extra" /rocm-runtime/; fi; \
+    done; \
+    n=$(find /rocm-runtime -name '*.so*' | wc -l); \
+    echo "collected $n ROCm libraries"; \
+    if [ "$n" -lt 2 ]; then \
+      echo "ERROR: collected $n ROCm libraries, which cannot be right." >&2; \
+      exit 1; \
+    fi
 
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
 FROM docker.io/library/ubuntu:24.04
 
-ARG ROCM_VERSION=7.2.3
-# Fingerprint of AMD's repository signing key (AMD MLSE DevOps), checked below
-# against the key actually downloaded.  Changing it is a trust decision.
-ARG ROCM_KEY_FPR=CA8BB4727A47B4D09B4EE8969386B48A1A693C5C
-# The origin pin applies only to the ROCm package names (the closure of
-# rocm-hip-runtime at the pinned ROCM_VERSION, plus the family prefixes).  A
-# pin of `Package: *` at 1000 would let this repository replace ANY base-system
-# package of the same name.
-ARG ROCM_PIN_PACKAGES="rocm-* hip-* hsa-rocr* comgr rocminfo rocprofiler-* openmp-extras-*"
+# libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
+# No ROCm apt repository is configured: see the collection step above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates wget gnupg \
-  && wget -qO /tmp/rocm.gpg.key https://repo.radeon.com/rocm/rocm.gpg.key \
-  && gpg --dearmor < /tmp/rocm.gpg.key > /usr/share/keyrings/rocm.gpg \
-  && rm -f /tmp/rocm.gpg.key \
-  # Refuse a key that is not the one recorded here: TLS proves only that the
-  # download came from repo.radeon.com, not that the key is the one AMD signs
-  # with.  Exactly one primary key, and its fingerprint must match.
-  && keys="$(gpg --show-keys --with-colons /usr/share/keyrings/rocm.gpg)" \
-  && [ "$(printf '%s\n' "${keys}" | grep -c '^pub:')" = 1 ] \
-  && got="$(printf '%s\n' "${keys}" | awk -F: '/^fpr:/{print $10; exit}')" \
-  && { [ "${got}" = "${ROCM_KEY_FPR}" ] || { \
-         echo "refusing to build: repo.radeon.com key is ${got}, expected ${ROCM_KEY_FPR}" >&2; \
-         exit 1; }; } \
-  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
-      > /etc/apt/sources.list.d/rocm.list \
-  # The origin pin: Ubuntu ships its own builds of ROCm package names, and the
-  # runtime the binary loads must be the one it was compiled against.  See
-  # clockprobe-rocm's README for the build this rule was learned from.
-  && printf 'Package: %s\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' "${ROCM_PIN_PACKAGES}" \
-      > /etc/apt/preferences.d/rocm \
-  && apt-get update && apt-get install -y --no-install-recommends \
-      rocm-hip-runtime \
-  && apt-get purge -y wget gnupg && apt-get autoremove -y \
+      libnuma1 ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+COPY --from=build /rocm-runtime/ /opt/rocm/lib/
 ENV LD_LIBRARY_PATH=/opt/rocm/lib
 
 COPY --from=build /out/gemm-sweep-rocm /usr/local/bin/gemm-sweep-rocm

@@ -565,6 +565,18 @@ var registry = map[string]Metric{
 		Combination:  CombineCollective,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"minBusBandwidthGBs": {
+		Name: "minBusBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description: "the WORST batch of a collective soak (BURNIN_NCCL_MODE=soak): bus bandwidth at the largest " +
+			"message size, repeated until the duration is spent, by the same formula as busBandwidthGBs. The " +
+			"figure a soak is accepted on: busBandwidthGBs is the sweep's peak, taken in the first seconds, and a " +
+			"link that sags once it is warm passes a peak gate and fails this one — the reason fabric-soak gates " +
+			"minBandwidthGbps rather than its mean. Absent outside soak mode, so a gate on it fails closed on a " +
+			"run that never soaked",
+		Aggregation:  AggMin,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"ranks": {
 		Name: "ranks", Unit: UnitNone,
 		Description:  "how many ranks joined this collective. At Node scope this is the device count ncclCommInitAll actually used, printed so a fleet reading busBandwidthGBs from an intra-node run can tell an 8-GPU result from a 2-GPU one without cross-referencing the node's inventory. Evidence, not a gate: whether the count is what a profile expects is a plan-time or topology question, not this metric's job",
@@ -608,6 +620,26 @@ var registry = map[string]Metric{
 	"peerWriteBandwidthMaxGBs": {
 		Name: "peerWriteBandwidthMaxGBs", Unit: UnitGigabytesPerSecond,
 		Description:  "best cell of the write matrix. Evidence, for the same reason as the read direction",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"peerLatencyMaxUs": {
+		Name: "peerLatencyMaxUs", Unit: UnitMicroseconds,
+		Description:       "worst cell of the all-pairs small peer-copy latency matrix, each cell the median issue-to-completion time of a 64-byte hipMemcpyPeer. It is the runtime's copy latency as an application sees it (API, queue and link together), not a wire latency, so it is evidence: a cell an order of magnitude above its neighbours is a path that went the long way. Unmeasurable (n/a) under the same conditions as peerReadBandwidthGBs",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"peerLinkFloorGBs": {
+		Name: "peerLinkFloorGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "the per-direction floor the ROCm memory-bw runner held each direct XGMI link to: half of one direction of one link's datasheet rate. PREDICTED from a datasheet, never measured, and recorded so a reader can see which bar a link failed. Unmeasurable (n/a) when no link had a floor established (an uncatalogued part, a partitioned part, or no direct XGMI link)",
+		Aggregation:       AggLast,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"peerLinksBelowFloor": {
+		Name: "peerLinksBelowFloor", Unit: UnitNone,
+		Description:  "count of link directions in the peer matrix whose worst pass fell under peerLinkFloorGBs; any nonzero count is already a runner Fail. Evidence: the gate is the runner's own, and the count says how many links it covered",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -806,6 +838,19 @@ var registry = map[string]Metric{
 		Description:  "enforcedPowerLimitW as a percentage of defaultPowerLimitW: the SKU-portable form of 'is this board allowed its full power budget?', and well under 100 is the power-delivery wedge. NOTE it is omitted entirely on a part whose driver does not expose both limits (GB10 reports power.limit as [N/A], which the runner records in nvmlUnsupported), and an omitted metric fails its threshold closed — so a gate on this must be scoped to parts known to answer",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkWidthDeficit": {
+		Name: "pcieLinkWidthDeficit", Unit: UnitNone,
+		Description:  "lanes by which the host link is narrower than the maximum width the device itself reports, worst device on the node. Zero is a link trained to its maximum; a card that trained x8 in an x16 slot reads 8 while every compute test still passes. A count, so Equal 0 is exact. n/a where the platform exposes no link (gate it RequiredIfMeasurable); omitted where it could not be read",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkGenDeficit": {
+		Name: "pcieLinkGenDeficit", Unit: UnitNone,
+		Description:  "generations (or, for a sysfs reading, GT/s) by which the host link runs below the device's reported maximum, worst device. Evidence rather than acceptance: PCIe power management retrains an IDLE link to a lower generation, so a passive read on a healthy idle node is routinely non-zero, and a gate on it fails healthy hardware. Useful when read under load",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"sustainedClockPct": {
 		Name: "sustainedClockPct", Unit: UnitPercent,
@@ -1783,7 +1828,7 @@ var registry = map[string]Metric{
 	},
 	"serverLinkErrorEvents": {
 		Name: "serverLinkErrorEvents", Unit: UnitNone,
-		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the far end of every window. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, or one went backwards",
+		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the far end of every window. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, any counter of interest was missing or pegged on any of its rails at either end, or one went backwards",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1809,10 +1854,16 @@ var registry = map[string]Metric{
 	"linkErrorEvents": {
 		Name: "linkErrorEvents", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
+		Description:  "sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, when ANY counter of interest could not be read on any active rail at either end (missing file, or pegged at its width's ceiling, where a zero delta would mean \"saturated\" rather than \"clean\"), or when a counter went backwards because the port was reset mid-soak. See linkErrorCountersRead",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkErrorCountersRead": {
+		Name: "linkErrorCountersRead", Unit: UnitNone,
+		Description:  "how many of fabric-soak's port error counters were read, unsaturated, at both ends of the soak on every active rail of the client node. Evidence: when linkErrorEvents is n/a it says how much of the picture was missing, and a driver that exposes fewer counters shows up here instead of as a silently narrower sum",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"throttleEvents": {
 		Name: "throttleEvents", Unit: UnitNone,
@@ -3621,6 +3672,55 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// cpu-soak (#760). A sustained, CHECKED load rather than a benchmark: the
+	// floor is the worst window relative to the best, so a part that throttles
+	// once hot reads low however fast it started.
+	"cpuSoakThroughputFloorPct": {
+		Name: "cpuSoakThroughputFloorPct", Unit: UnitPercent,
+		Description:  "the worst measurement window's completed kernel iterations across every worker, as a percentage of the best window's: 100 is a CPU that held its throughput for the whole soak, and a part that throttles or loses a core once hot reads lower",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuSoakWorkers": {
+		Name: "cpuSoakWorkers", Unit: UnitNone,
+		Description:  "how many worker threads the soak ran: one per CPU in the pod's affinity mask",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuSoakWindows": {
+		Name: "cpuSoakWindows", Unit: UnitNone,
+		Description:  "how many complete measurement windows the soak timed; the throughput floor is taken over these",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// disk-soak (#760). Floors are the worst COMPLETE pass in each direction;
+	// a pass cut short by the deadline is not timed.
+	"diskSoakWriteFloorMBs": {
+		Name: "diskSoakWriteFloorMBs", Unit: UnitMegabytesPerSecond,
+		Description:  "the slowest complete sequential write pass of a disk soak, decimal MB/s with fsync inside the window and the page cache bypassed",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diskSoakReadFloorMBs": {
+		Name: "diskSoakReadFloorMBs", Unit: UnitMegabytesPerSecond,
+		Description:  "the slowest complete sequential read-back pass of a disk soak, decimal MB/s, page cache bypassed",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diskSoakVerifyErrors": {
+		Name: "diskSoakVerifyErrors", Unit: UnitNone,
+		Description:  "count of blocks a disk soak read back that did not hold what that pass wrote — silent corruption from a device that reported success. A zero here IS a measurement",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diskSoakPasses": {
+		Name: "diskSoakPasses", Unit: UnitNone,
+		Description:  "how many complete write-and-verify passes a disk soak finished",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+
 	// hpl-mxp (#684). Rank 0 alone reports the solve — it is one collective
 	// answer about the whole grid — so every solve metric is Collective across
 	// ranks. Across the windows of a segmented soak the throughput floor takes
@@ -4252,6 +4352,95 @@ var registry = map[string]Metric{
 	"nodeReady": {
 		Name: "nodeReady", Unit: UnitNone,
 		Description:  "the runner's own verdict echoed as true|false, so a stored result carries it next to the evidence. It is a restatement of the exit code, not an independent measurement, and gating on it would ask a threshold to re-derive a decision the operator already has — as a word, which compares as a float64 and fails closed on both of its values",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// host-health's AMD counters (#664). The window counters are the change
+	// over the runner's own window, so Sum across windows and ranks, and each
+	// is `n/a` on a part whose driver exposes no such interface (an APU with
+	// no ras/ block, a kernel that prints no `de` line) — on SOME hardware
+	// only, which is why none of them is MayBeUnmeasurable; see eccErrors.
+	"amdRasUncorrectedWindow": {
+		Name: "amdRasUncorrectedWindow", Unit: UnitNone,
+		Description:  "count of NEW uncorrectable amdgpu RAS errors during the window, summed over every block of every card (ras/<block>_err_count `ue`). The lifetime total is eccErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdRasDeferredWindow": {
+		Name: "amdRasDeferredWindow", Unit: UnitNone,
+		Description:  "count of NEW deferred amdgpu RAS errors during the window (ras/umc_err_count `de`): poisoned data not yet consumed, which becomes an uncorrectable error when it is",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdBadPagesWindow": {
+		Name: "amdBadPagesWindow", Unit: UnitNone,
+		Description:  "count of VRAM pages amdgpu added to ras/gpu_vram_bad_pages during the window, any flag (reserved, pending or unreservable)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+
+	"amdBadPagesOverThreshold": {
+		Name: "amdBadPagesOverThreshold", Unit: UnitNone,
+		Description:  "how many amdgpu cards have retired at least the bad-page (RMA) threshold's worth of VRAM pages. The threshold is BURNIN_AMD_BAD_PAGE_THRESHOLD, else the amdgpu.bad_page_threshold module parameter where sysfs can reproduce it (a positive value, or -2: 1 page per 100 MiB of VRAM); with neither it is n/a, never a pass",
+		Aggregation:  AggMax,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdBadPageThreshold": {
+		Name: "amdBadPageThreshold", Unit: UnitNone,
+		Description:  "the bad-page threshold amdBadPagesOverThreshold compared against, lowest across cards. Configuration, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdBadPageThresholdSource": {
+		Name: "amdBadPageThresholdSource", Unit: UnitNone,
+		Description:  "where the bad-page threshold came from: env, module-param, either with \"formula\", \"none\", or the invalid environment value that left the gate omitted. A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdPcieLinkBelowMax": {
+		Name: "amdPcieLinkBelowMax", Unit: UnitNone,
+		Description:  "the amdgpu cards whose link width or speed is below the device's own maximum, as \"<pci> x8<x16 16GT/s<32GT/s\", or \"none\". A LABEL; the gate is pcieLinkWidthDeficit",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasDeferred": {
+		Name: "amdRasDeferred", Unit: UnitNone,
+		Description:  "lifetime deferred amdgpu RAS errors across every card (`de`), as the driver reports it since load. History, not a window count, so evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdBadPagesTotal": {
+		Name: "amdBadPagesTotal", Unit: UnitNone,
+		Description:  "lifetime count of entries in every card's ras/gpu_vram_bad_pages. History, not a window count, so evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasNonzeroBlocks": {
+		Name: "amdRasNonzeroBlocks", Unit: UnitNone,
+		Description:  "every card and RAS block with a non-zero lifetime count, as \"<pci>/<block> ue:N ce:N de:N\", or \"none\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasWindowBlocks": {
+		Name: "amdRasWindowBlocks", Unit: UnitNone,
+		Description:  "every card and RAS block whose counts rose during the window, as \"<pci>/<block> ue+N ce+N de+N\", or \"none\". A LABEL naming where amdRasUncorrectedWindow and amdRasDeferredWindow came from",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	"amdVbiosVersion": {
+		Name: "amdVbiosVersion", Unit: UnitNone,
+		Description:  "the amdgpu vbios_version string, every distinct value across cards joined by \"|\". A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdFwVersions": {
+		Name: "amdFwVersions", Unit: UnitNone,
+		Description:  "the amdgpu fw_version/* table as \"<name>:<0xversion>\" pairs, with every distinct value across cards joined by \"|\". A LABEL",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

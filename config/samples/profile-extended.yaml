@@ -103,12 +103,32 @@ spec:
   hostNetwork: true
   runner:
     image: ghcr.io/baldwinspc/glimmer-burnin-fabric-soak:REPLACE-ME
+    # Required to OPEN the uverbs devices; see fabric-soak.yaml.
+    privileged: true
     hostPaths:
       - path: /dev/infiniband
         mountPath: /dev/infiniband
+        readOnly: false
         type: Directory
+      # The port error counters, read-only. Without this mount linkErrorEvents
+      # is declared n/a rather than reported as a zero nobody measured.
+      - path: /sys
+        mountPath: /sys
+        readOnly: true
+        type: Directory
+    env:
+      - name: FABRIC_SOAK_SYSFS
+        value: /sys
+    # Port 18510, the runner's own control listener; see fabric-soak.yaml for why
+    # it is not ib_write_bw's 18515.
+    readinessProbe:
+      tcpSocket:
+        port: 18510
+      periodSeconds: 2
   thresholds:
-    - metric: bandwidthGbps
+    # fabric-soak reports minBandwidthGbps (its worst window), never a bare
+    # bandwidthGbps, so a gate on the latter fails every pair as not reported.
+    - metric: minBandwidthGbps
       comparison: GreaterThanOrEqual
       value: "80" # PLACEHOLDER — see fabric-soak.yaml for the full derivation
 ---

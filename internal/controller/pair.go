@@ -325,6 +325,7 @@ func (r *BurnInRunReconciler) startPair(
 		peerRole: pairRoleClient,
 		peerNode: clientNode,
 	})
+	r.expectAccelerators(ctx, serverNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
@@ -434,6 +435,7 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 		peerRole: pairRoleServer,
 		peerNode: serverNode,
 	})
+	r.expectAccelerators(ctx, clientNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,

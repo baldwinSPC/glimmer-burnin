@@ -33,7 +33,8 @@ the kernel launch syntax and the device API differ.
   gfx-offload refusal.
 - **Unsupported parts.** If this image has no device code for a part, the
   runner refuses before launching anything and exits 3 (#564). The parts it
-  carries code for are listed in `GPU_TARGETS` in the Dockerfile.
+  carries code for are the shared `rocm_targets` list unless the build
+  overrides `GPU_TARGETS`.
 - **ECC.** `hipErrorECCNotCorrectable` during a pass is a Fail.
 - **Platform.** The image is linux/amd64 only.
 

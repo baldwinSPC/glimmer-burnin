@@ -317,6 +317,24 @@ const (
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
 
+	// KindCPUSoak is a Node-scope SUSTAINED load on the host CPU (#760): one
+	// worker per allowed CPU, each running a deterministic integer and FMA
+	// kernel whose answer is checked against a reference on every iteration,
+	// for the whole window. cpu-bench measures how fast the cores are; this
+	// asks whether they stay correct and keep their throughput while hot,
+	// which is what a mixed-load stage needs beside a GPU soak. It reports the
+	// miscompares and the worst window's throughput as a share of the best.
+	KindCPUSoak TestKind = "cpu-soak"
+
+	// KindDiskSoak is a Node-scope SUSTAINED storage load (#760): write, fsync
+	// and read back a file of its own under a declared path, with the page
+	// cache bypassed, pass after pass for the whole window, verifying every
+	// block it reads. disk-io measures throughput once; this finds the drive
+	// that slows or corrupts once its controller is warm. Same safety rules as
+	// disk-io: no declared path means no test, and it only writes a file it
+	// created.
+	KindDiskSoak TestKind = "disk-soak"
+
 	// KindHPLMxP is a rack-level sustained MIXED load (#684): an HPL-MxP
 	// class solve — a low-precision LU factorisation followed by FP64
 	// iterative refinement — distributed across every accelerator of every
@@ -412,6 +430,8 @@ var BuiltInKinds = []TestKind{
 	KindMemoryRetention,
 	KindVRAMPattern,
 	KindCPUBench,
+	KindCPUSoak,
+	KindDiskSoak,
 	KindHPLMxP,
 	KindRedfishOOB,
 	KindNodeCycle,
@@ -516,6 +536,10 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// the CPU package gets hot, which is what a node-local watchdog must read as
 	// this test working (#542).
 	KindCPUBench: true,
+
+	// Every allowed core under a checked integer/FMA kernel for the whole
+	// window: the CPU package is held hot on purpose.
+	KindCPUSoak: true,
 
 	// Levels 3 and 4 run DCGM's targeted_stress and sm_stress plugins for
 	// ~15 minutes, and the level is a runner env var. Whether THIS execution
@@ -971,6 +995,7 @@ var ReservedEnv = map[string]struct{}{
 	// that never exits, killed at its deadline and recorded as an Error.
 	"BURNIN_FAULT_WATCH":       {},
 	"BURNIN_FAULT_WATCH_SINCE": {},
+	EnvExpectedAccelerators:    {},
 
 	// The redfish-oob contract (#680). The operator renders these from
 	// spec.redfish, and the credentials only ever from a Secret that carries
@@ -994,6 +1019,13 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_CYCLE_LINK_TIMEOUT_SECONDS": {},
 	"BURNIN_RUN_NODE_COUNT":             {},
 }
+
+// EnvExpectedAccelerators is how many accelerators the operator knows the node
+// carries (from its NodeFingerprint). A device runner that sees none, or fewer,
+// reports a Fail with ExpectedHardwareAbsent rather than a Skip: a node whose
+// driver injection broke or whose GPUs left the bus is not "not applicable".
+// Absent means unknown, and the runner behaves as it always did.
+const EnvExpectedAccelerators = "BURNIN_EXPECTED_ACCELERATORS"
 
 // EnvRunNodeCount names the variable carrying how many nodes the run selected
 // for a test: the whole target list in a cluster (at every scope), this host

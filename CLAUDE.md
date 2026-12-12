@@ -257,7 +257,8 @@ internal/integrate/  adapters from a terminal envelope to NetBox, Nautobot, MAAS
                      Ironic, Kubernetes and Metal3 (`burnin integrate`): https
                      only, dry-run by default, fail-closed verdict (decide.go)
 internal/metrics/    Prometheus exposition of run state, registered on
-                     controller-runtime's registry
+                     controller-runtime's registry; operator.go holds the
+                     always-on burnin_operator_* series (docs/observability.md)
 internal/hwcatalogc/ renders the pkg/hwcatalog values a C++ runner needs as a
                      checked-in header, with a drift test
 internal/hwcatalogstamp/ renders pkg/hwcatalog's model and arch target as the
@@ -1158,12 +1159,32 @@ the invariants; the playbook is the procedure, and it does not restate them.
   (B200/B300/GB200), `sm_120`, `sm_121`, plus PTX. Note that PTX only JITs
   UPWARD — `compute_121` PTX cannot rescue a CC 10.x part, which is why
   `sm_100` has to be an explicit cubin.
+- **`compute-smoke` has a second image for SM10x, and it is a second SOURCE, not
+  a `CUDA_ARCH`.** `runners/compute-smoke-sm10x` compiles the CUTLASS
+  `arch::Sm100` (tcgen05 + TMEM) NVFP4 kernel for B200/GB200/B300/GB300
+  (default `sm_100f`, the family target: an `sm_100a` cubin loads on a CC 10.3
+  part and then fails in the kernel). `compute-smoke` is deliberately untouched
+  so its pin still matches its source; `arch_match.h` is a declared divergence
+  (`kKernelFamilyMajor` 12 vs 10). `imagesByVendor` cannot choose between two
+  NVIDIA images, so it is selected with `spec.runner.image`. It has no pin in
+  `images.go` until it has passed on a B200 and a B300/GB300.
 - **A runner may honestly require a gencode parameter, and saying so is better
   than guessing.** `nccl` builds ONE gencode on purpose (the prebuilt libnccl
   carrying them all is 411 MB, paid by every node on every readiness gate), so
   an x86 B200 fleet must rebuild with `--build-arg NCCL_GENCODE=…`. Make that
   parameter obvious in the Dockerfile, the README and the workflow input rather
   than papering over it with a default that silently measures nothing.
+- **Every CUDA runner image asserts its architecture coverage at build time.**
+  `assert-cuda-arch.sh` (byte-identical in each CUDA runner directory, enforced
+  by `runners/cudaarch_test.go`) runs `cuobjdump` on the finished binary and
+  fails the build when a catalog part (sm_89, 90, 100, 103, 120, 121; minor
+  version compatibility and PTX counted) has no device code. The list lives in
+  that script alone. `compute-smoke`, `gemm-sweep` and `nccl` pass the narrower
+  target they were built for instead, and the log names what they do not cover.
+  At runtime `clockprobe`, the soak family and `nccl` compare the device's
+  compute capability with the same built list (`cuda_arch_gate.h`, host-only,
+  unit-tested) and exit 3 naming the device and the list before launching
+  anything; `compute-smoke` and `gemm-sweep` already do so from `CUDA_ARCH`.
 - **A wrong arch does not reliably announce itself, so do not wait for the
   launch to tell you.** `cudaErrorNoKernelImageForDevice` fires only when the
   loader refuses outright — an `sm_121a` cubin on a CC 12.0 part. The other
