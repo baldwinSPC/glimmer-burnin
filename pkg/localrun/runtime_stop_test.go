@@ -255,3 +255,27 @@ func TestEveryContainerIsNamedAndLabelledWithItsRun(t *testing.T) {
 		t.Errorf("containerName gave %q and %q, want two distinct burnin- names", a, b)
 	}
 }
+
+// ListRun against the stub finds a container by the label `run` gave it.
+func TestListRunFindsContainersByTheirRunLabel(t *testing.T) {
+	s := newStubRuntime(t, 0, false)
+	s.rt.RunID = "run-1"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.rt.Run(ctx, RunSpec{Name: "burnin-labelled", Image: "example.invalid/x"})
+	}()
+	s.waitStarted(t)
+	s.startForeign(t, "unlabelled")
+
+	names, err := s.rt.ListRun("run-1")
+	if err != nil || len(names) != 1 || names[0] != "burnin-labelled" {
+		t.Errorf("ListRun = %v, %v; want only the labelled container", names, err)
+	}
+	if names, err := s.rt.ListRun("run-2"); err != nil || len(names) != 0 {
+		t.Errorf("ListRun(run-2) = %v, %v; want nothing", names, err)
+	}
+	cancel()
+	<-done
+}

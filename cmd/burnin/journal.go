@@ -297,6 +297,9 @@ type resumeNote struct {
 	// StoppedContainer is what was done about a container the previous session
 	// may have left running.
 	StoppedContainer string `json:"stoppedContainer,omitempty"`
+	// RunContainers is what was done about containers labelled with the run,
+	// including any a killed session's client created after the first look.
+	RunContainers *localrun.RunSweep `json:"runContainers,omitempty"`
 }
 
 // startSession opens a new session directory, chained to the previous one.
