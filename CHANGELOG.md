@@ -50,6 +50,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   back from a lock-up. When the record cannot cover the whole run (no boot
   id, or an agent or state file newer than the run) the metric is omitted and
   the gate fails closed.
+- host-health reads the kernel log through the node agent (#647): with the
+  agent's socket mounted (`BURNIN_NODE_AGENT_SOCKET`, default
+  `/run/glimmer-burnin/agent.sock`), it asks the agent's new `GET /v1/kmsg`
+  for its two reads instead of opening `/dev/kmsg`, so its pod needs no
+  `privileged: true` or `runAsUser: 0` for Xid, MCE, EDAC and AER records.
+  `xidSource` is `agent`. An agent that is unreachable or answers with an
+  error, an overrun or a gap leaves the node unjudged (Error), with no
+  fallback to another source. With no socket, nothing changes.
 
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,

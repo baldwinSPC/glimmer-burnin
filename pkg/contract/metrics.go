@@ -3400,7 +3400,7 @@ var registry = map[string]Metric{
 	},
 	"xidSource": {
 		Name: "xidSource", Unit: UnitNone,
-		Description:  "where the Xid scan read from: kmsg|kernlog|none. A label naming the PROVENANCE of xidEvents, and the value that matters most is the one a gate cannot express — \"none\" means the scan did not run, and the counters it would have produced are omitted rather than zeroed, so xidEvents already fails closed on its own",
+		Description:  "where the Xid scan read from: agent|kmsg|kernlog|none (agent: the node agent's socket). A label naming the PROVENANCE of xidEvents, and the value that matters most is the one a gate cannot express — \"none\" means the scan did not run, and the counters it would have produced are omitted rather than zeroed, so xidEvents already fails closed on its own",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

@@ -17,7 +17,8 @@ import (
 // shutdowns (62). None of it reaches userspace through NVML; it only ever
 // appears in the kernel log, which is why this probe exists at all.
 //
-// Two sources are tried, in order:
+// When the node agent's socket is mounted, the agent is the only source
+// (agentlog.go). Otherwise two sources are tried, in order:
 //
 //   - /dev/kmsg, the kernel's structured log. Preferred: it is the primary,
 //     it needs no logging daemon, and it can be differenced exactly, because
@@ -71,7 +72,7 @@ type kernelLog interface {
 
 type kernelLogProbe struct {
 	src    kernelLog
-	source string // kmsg | kernlog | none
+	source string // agent | kmsg | kernlog | none
 
 	pre, win messageCounter
 	// baselineOK and windowOK say whether each SAMPLE was actually taken. They
@@ -118,6 +119,12 @@ type kernelLogProbe struct {
 func newKernelLogProbe(cfg config) *kernelLogProbe {
 	p := &kernelLogProbe{source: "none"}
 
+	// The node agent first, and only it when its socket is there: see
+	// agentlog.go for why an agent that answers badly is not a reason to try
+	// the sources below.
+	if agentSocketPresent(cfg.agentSocket) {
+		return &kernelLogProbe{src: newAgentSource(cfg.agentSocket), source: "agent", available: true}
+	}
 	if cfg.kmsgPath != "" {
 		src, err := openKmsg(cfg.kmsgPath)
 		if err == nil {
@@ -257,6 +264,13 @@ func (k *kernelLogProbe) emit(out *emitter) {
 		// The whole point of #134: a probe that did not run says what to change.
 		out.set("xid_source_detail", k.why())
 		return
+	}
+	if a, ok := k.src.(*agentSource); ok && a.err != nil {
+		// Present but unusable: the node is unjudged, whatever else was read.
+		// The counters below are omitted by the same rule as any failed scan.
+		out.set("xid_source_detail", a.err.Error())
+		out.unjudge("the node agent's socket is mounted at " + a.socket + " but its kernel log could not be used (" +
+			a.err.Error() + "); host-health does not fall back to a narrower kernel-log source")
 	}
 	if k.baselineOK && k.windowOK {
 		// The window's counters, classified signatures and per-class counters
