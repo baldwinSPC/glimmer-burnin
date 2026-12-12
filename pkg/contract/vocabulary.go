@@ -696,18 +696,31 @@ func (in *Threshold) DeepCopy() *Threshold {
 //     implementation forced by the image build (issue #250), which is why it
 //     is checked from a _test.go file rather than importing this package
 //     directly: a runner's non-test sources are standard-library-only.
-//   - NodeFingerprint's own vendor is NOT checked against this list, and
-//     deliberately so: internal/controller.vendorFromDomain derives a vendor
-//     name from whichever DNS domain published a device fact, with no
-//     lookup table and no branch on the value — `habana.ai/gaudi` becomes
-//     "habana" the same way `nvidia.com/gpu` becomes "nvidia", before this
-//     list ever existed and without needing to change when it does. A vendor
-//     this project has never named still gets fingerprinted correctly; it
-//     just cannot be the `vendor:` of an imagesByVendor entry, because the
-//     CRD enum — which DOES appear in this list — refuses it.
+//   - AcceleratorVendorDomains below, which is how NodeFingerprint names a
+//     vendor from a label or resource domain (pkg/contract/vocabulary_test.go).
 //
 // Sorted, so a diff against any of the four sources is stable.
 var AcceleratorVendors = []string{"amd", "habana", "intel", "nvidia", "tenstorrent"}
+
+// AcceleratorVendorDomains maps the REGISTRABLE domain a device plugin
+// publishes node labels and extended resources under to the vendor it names.
+// internal/controller.vendorFromDomain reads the vendor through this table and
+// nowhere else.
+//
+// It is an allowlist because the domain is chosen by whoever writes the label.
+// Deriving the vendor from any domain's first label made `amd.io/gpu.count` an
+// AMD accelerator and `nvidia.example/gpu.product` an NVIDIA one, and the
+// vendor selects the runner image: a label writer could steer which image runs
+// on a node. A domain not listed here still has its facts recorded, with the
+// vendor "unknown", which resolves no vendor image. Adding a vendor is adding
+// its domain here and its name above; a test holds the two to each other.
+var AcceleratorVendorDomains = map[string]string{
+	"amd.com":         "amd",
+	"habana.ai":       "habana",
+	"intel.com":       "intel",
+	"nvidia.com":      "nvidia",
+	"tenstorrent.com": "tenstorrent",
+}
 
 // ReservedEnv are the environment variables the contract itself owns. A
 // BurnInTest's spec.runner.env (and a variant's own env, which replaces it)

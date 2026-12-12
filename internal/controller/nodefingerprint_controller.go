@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // NodeFingerprintReconciler captures each Node's hardware identity as a
@@ -653,17 +654,18 @@ func isNonVendorDomain(domain string) bool {
 }
 
 // vendorFromDomain reads the vendor off the domain that published the fact:
-// `nvidia.com/gpu.product` was published by nvidia. That is where the vendor
-// name comes from — not from a table in this file.
-// A PUBLISHER'S DOMAIN MAY BE SUBDOMAINED, so it is the REGISTRABLE domain — the
-// last two labels — whose first label names the organisation. Taking the first
-// label of the whole domain read `gpu.intel.com` as a vendor called "gpu".
+// `nvidia.com/gpu.product` was published by nvidia.
 //
-// That was invisible while labels were the only source: Intel's own facts arrive
-// through NFD under a `kubernetes.io` domain and are filtered out before they
-// reach here. It becomes load-bearing the moment allocatable resources are read,
-// because `gpu.intel.com/i915` is exactly how an Intel node advertises its
-// accelerators — and a vendor of "gpu" resolves against nothing.
+// A PUBLISHER'S DOMAIN MAY BE SUBDOMAINED, so it is the REGISTRABLE domain — the
+// last two labels — that is looked up: `gpu.intel.com` is Intel's. Taking the
+// first label of the whole domain once read it as a vendor called "gpu".
+//
+// The registrable domain is looked up in contract.AcceleratorVendorDomains, an
+// ALLOWLIST, rather than read as a name. Whoever writes a node label chooses its
+// domain, and the vendor chooses the runner image: reading the vendor off any
+// domain's first label let `amd.io/gpu.count` claim an AMD accelerator. A
+// domain not on the list names the vendor "unknown" — its facts are still
+// recorded, and "unknown" resolves no vendor image (vendorOf).
 //
 // Still branch-free, and still no vendor named in this file.
 func vendorFromDomain(domain string) string {
@@ -671,7 +673,10 @@ func vendorFromDomain(domain string) string {
 	if len(labels) > 2 {
 		labels = labels[len(labels)-2:]
 	}
-	return labels[0]
+	if v, ok := contract.AcceleratorVendorDomains[strings.Join(labels, ".")]; ok {
+		return v
+	}
+	return unknownVendor
 }
 
 // gpuFacts is what one publishing domain said about the node's accelerators.

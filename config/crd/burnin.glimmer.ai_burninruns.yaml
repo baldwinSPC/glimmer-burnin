@@ -643,6 +643,24 @@ spec:
             type: object
           status:
             properties:
+              admittedCeilings:
+                description: |-
+                  AdmittedCeilings are the BurnInPolicy ceilings this run was admitted
+                  under, held for its whole life. Absent when no policy was in force.
+                properties:
+                  deadlineSeconds:
+                    description: |-
+                      DeadlineSeconds caps spec.deadlineSeconds, and is the run's deadline
+                      when the spec sets none.
+                    format: int32
+                    type: integer
+                  maxConcurrentNodes:
+                    description: |-
+                      MaxConcurrentNodes caps spec.maxConcurrentNodes for the run's whole
+                      life. Lowering the spec still takes effect; raising it past this does not.
+                    format: int32
+                    type: integer
+                type: object
               conditions:
                 description: |-
                   Conditions are keyed by type, which the controller already guarantees
@@ -2334,6 +2352,24 @@ spec:
             type: object
           status:
             properties:
+              admittedCeilings:
+                description: |-
+                  AdmittedCeilings are the BurnInPolicy ceilings this run was admitted
+                  under, held for its whole life. Absent when no policy was in force.
+                properties:
+                  deadlineSeconds:
+                    description: |-
+                      DeadlineSeconds caps spec.deadlineSeconds, and is the run's deadline
+                      when the spec sets none.
+                    format: int32
+                    type: integer
+                  maxConcurrentNodes:
+                    description: |-
+                      MaxConcurrentNodes caps spec.maxConcurrentNodes for the run's whole
+                      life. Lowering the spec still takes effect; raising it past this does not.
+                    format: int32
+                    type: integer
+                type: object
               conditions:
                 description: |-
                   Conditions are keyed by type, which the controller already guarantees

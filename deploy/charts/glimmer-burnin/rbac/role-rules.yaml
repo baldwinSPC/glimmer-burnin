@@ -54,6 +54,18 @@
   - burnin.glimmer.ai
   resources:
   - burninfacilityceilings
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninpolicies
+  verbs:
+  - get
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
   - burninprofiles
   - burninschedules
   - burninsinks
