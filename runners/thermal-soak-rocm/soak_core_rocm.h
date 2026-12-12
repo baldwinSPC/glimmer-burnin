@@ -853,7 +853,8 @@ inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction, unsign
 	// and every device's identity already rides in the per-device.json
 	// artifact.
 	if (d->index == 0) {
-		std::printf("gpu_name=%s\ngfx_target=%s\n", d->props.name, d->props.gcnArchName);
+		std::printf("gpu_name=%s\ngfx_target=%s\n", devices::sanitizeValue(d->props.name).c_str(),
+		            devices::sanitizeValue(d->props.gcnArchName).c_str());
 	}
 
 	d->card = findCardForDevice(d->props.pciDomainID, d->props.pciBusID, d->props.pciDeviceID);
@@ -1098,8 +1099,8 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
 // ── reporting ───────────────────────────────────────────────────────────────
 
 inline int emitMarker(const Keys &k, const char *suffix, const std::string &reason, int code) {
-	if (!unsupportedReads.empty()) std::printf("nvml_unsupported=%s\n", unsupportedReads.c_str());
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!unsupportedReads.empty()) std::printf("nvml_unsupported=%s\n", devices::sanitizeValue(unsupportedReads).c_str());
+	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", devices::sanitizeValue(configWarnings).c_str());
 	if (reason.empty()) {
 		std::printf("%s%s\n", k.markerPrefix, suffix);
 	} else {
@@ -1325,7 +1326,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	} else if (m.xidAvailable) {
 		std::printf("xid_log_dropped=1\n");
 	} else if (!m.xidUnavailableReason.empty()) {
-		std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+		std::printf("xid_source_detail=%s\n", devices::sanitizeValue(m.xidUnavailableReason).c_str());
 	}
 	{
 		const std::vector<std::string> under = pciAddressesOf(reportable);
@@ -1335,7 +1336,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 			std::printf("xid_fatal_count=%ld\n", onTest);
 			std::printf("xid_fatal_other_devices=%ld\n", elsewhere);
 			const std::string label = xidTally.FatalLabel();
-			if (!label.empty()) std::printf("kernel_fatal_devices=%s\n", label.c_str());
+			if (!label.empty()) std::printf("kernel_fatal_devices=%s\n", devices::sanitizeValue(label).c_str());
 		}
 	}
 

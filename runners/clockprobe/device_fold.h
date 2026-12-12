@@ -601,6 +601,20 @@ inline Spread spreadOf(const std::vector<DeviceReport> &devs, const char *key, b
 
 // ── Output ─────────────────────────────────────────────────────────────────
 
+// sanitizeValue keeps a printed value on its line: every control character (a
+// newline, a CR, a tab) becomes a space. A device name or bus id comes from a
+// driver, not from this code, and a newline in it would split its key=value
+// line, making the tail the run's Message or a key nobody emitted. A runner
+// prints every string value it did not write itself through this.
+inline std::string sanitizeValue(const char *s) {
+  std::string out = s != nullptr ? s : "";
+  for (char &ch : out) {
+    if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+  }
+  return out;
+}
+inline std::string sanitizeValue(const std::string &s) { return sanitizeValue(s.c_str()); }
+
 // SpreadSpec names one spread key and the raw key it is a spread of.
 struct SpreadSpec {
   const char *spreadKey;  // "sustained_clock_spread_pct"
@@ -620,9 +634,9 @@ inline void printFold(std::FILE *out, const std::vector<DeviceReport> &devs, int
   std::fprintf(out, "device_count=%zu\n", devs.size());
   std::fprintf(out, "devices_visible=%d\n", visible);
   std::fprintf(out, "device_window_s=%ld\n", windowS);
-  std::fprintf(out, "device_concurrency=%s\n", concurrencyName(c));
+  std::fprintf(out, "device_concurrency=%s\n", sanitizeValue(concurrencyName(c)).c_str());
   std::fprintf(out, "worst_device_index=%d\n", f.worstIndex);
-  if (!f.worstBusId.empty()) std::fprintf(out, "worst_device_pci_bus_id=%s\n", f.worstBusId.c_str());
+  if (!f.worstBusId.empty()) std::fprintf(out, "worst_device_pci_bus_id=%s\n", sanitizeValue(f.worstBusId).c_str());
   if (f.homogeneityKnown) std::fprintf(out, "device_homogeneous=%s\n", f.homogeneous ? "true" : "false");
   // Only when partitioned: device_count then counts partitions, and this is
   // how many physical parts they are slices of.

@@ -71,6 +71,17 @@
 
 namespace {
 
+// sanitizeValue keeps a printed value on its line: every control character (a
+// newline, a CR, a tab) becomes a space, so no value can split its key=value
+// line. Every string value this runner prints goes through it.
+std::string sanitizeValue(const char *s) {
+  std::string out = s != nullptr ? s : "";
+  for (char &ch : out) {
+    if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+  }
+  return out;
+}
+
 using Clock = std::chrono::steady_clock;
 double now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 
@@ -431,7 +442,7 @@ int main() {
 #else
   const char *isa = "baseline";
 #endif
-  std::printf("cpuBenchIsa=%s\n", isa);
+  std::printf("cpuBenchIsa=%s\n", sanitizeValue(isa).c_str());
 
   // Package energy, the hottest CPU sensor, thermal-throttle counters, the
   // loaded cores' clock and the kernel log span the whole measurement.
@@ -495,10 +506,10 @@ int main() {
     }
     if (powerW >= 0) std::printf("cpuPackagePowerW=%.2f\n", powerW);
     else std::printf("cpuPackagePowerW=n/a\n");
-    std::printf("cpuPackagePowerSource=%s\n", powerSource);
+    std::printf("cpuPackagePowerSource=%s\n", sanitizeValue(powerSource).c_str());
     if (peakTemp.load() >= 0) std::printf("cpuPackageTempPeakC=%.1f\n", peakTemp.load());
     else std::printf("cpuPackageTempPeakC=n/a\n");
-    std::printf("cpuTempSource=%s\n", peakTemp.load() >= 0 ? tempSource : "none");
+    std::printf("cpuTempSource=%s\n", sanitizeValue(peakTemp.load() >= 0 ? tempSource : "none").c_str());
 
     // Thermal throttle: events between the first read and this one.
     unsigned long long coreEv = 0, pkgEv = 0;
@@ -643,7 +654,7 @@ int main() {
 
   // Populated modules and channels. n/a means unreadable, never "none installed".
   const cpubench::MemoryPopulation pop = cpubench::readMemoryPopulation("");
-  std::printf("memoryChannelSource=%s\n", pop.source);
+  std::printf("memoryChannelSource=%s\n", sanitizeValue(pop.source).c_str());
   if (pop.ok) std::printf("memoryDimmsPopulated=%d\n", pop.dimms);
   else std::printf("memoryDimmsPopulated=n/a\n");
   if (pop.ok && pop.channelsKnown) std::printf("memoryChannelsPopulated=%d\n", pop.channels);

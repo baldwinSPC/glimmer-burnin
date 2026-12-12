@@ -55,7 +55,6 @@ var knownUnsanitisedCxx = map[string]bool{
 	"compute-smoke-rocm": true,
 	"gemm-sweep":         true,
 	"gpu-burn":           true,
-	"gpu-burn-rocm":      true,
 	"memory-bw":          true,
 	"memory-bw-rocm":     true,
 	"nccl-rocm":          true,

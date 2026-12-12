@@ -739,7 +739,7 @@ int runMain() {
 		std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
 		return kExitError;
 	}
-	std::printf("gemm_precision=%s\n", burnin::precisionName(p));
+	std::printf("gemm_precision=%s\n", devices::sanitizeValue(burnin::precisionName(p)).c_str());
 
 	const long windowSecondsTotal = readWindowSeconds();
 	std::printf("window_seconds=%ld\n", windowSecondsTotal);
@@ -769,7 +769,7 @@ int runMain() {
 	const long windowS =
 	    windowSecondsTotal <= 0 ? 0 : devices::deviceWindowSeconds(windowSecondsTotal, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	// The reference is the same for every device, so it is computed once,
 	// before any device is touched, and shared read-only.
@@ -789,9 +789,9 @@ int runMain() {
 
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
-		std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+		std::printf("gpu_name=%s\n", devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", devices::sanitizeValue(d0.gfxTarget).c_str());
+		std::printf("pci_bus_id=%s\n", devices::sanitizeValue(d0.busId).c_str());
 	}
 
 	std::vector<devices::DeviceReport> reports;

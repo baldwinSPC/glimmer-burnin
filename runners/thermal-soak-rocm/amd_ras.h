@@ -134,6 +134,17 @@ inline bool KeyBlock(const std::string &b) {
 	return true;
 }
 
+// SanitizeValue keeps a printed value on its line: every control character (a
+// newline, a CR, a tab) becomes a space. A card id is a sysfs name, not this
+// file's to trust, and a newline in it would split the line and mint a key.
+inline std::string SanitizeValue(const std::string &s) {
+	std::string out = s;
+	for (char &ch : out) {
+		if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+	}
+	return out;
+}
+
 }  // namespace detail
 
 // ReadCard reads every <block>_err_count under device/ras. `device` is the
@@ -276,7 +287,7 @@ inline void Emit(std::FILE *out, const NodeDelta &n) {
 		std::fprintf(out, "%s=%llu\n", Key(kv.first, "ce").c_str(), b.sum.ce);
 		if (b.sum.hasDe) std::fprintf(out, "%s=%llu\n", Key(kv.first, "de").c_str(), b.sum.de);
 	}
-	if (!worst.empty()) std::fprintf(out, "amd_ras_worst_card=%s\n", worst.c_str());
+	if (!worst.empty()) std::fprintf(out, "amd_ras_worst_card=%s\n", detail::SanitizeValue(worst).c_str());
 }
 
 // Judge returns true, with the reason, when any block's ue or de rose.

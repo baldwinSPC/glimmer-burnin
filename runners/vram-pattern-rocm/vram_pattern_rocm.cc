@@ -394,7 +394,7 @@ int main() {
 	std::printf("retention_s=%ld\n", cfg.retentionSeconds);
 	std::printf("vram_seed=%u\n", cfg.seed);
 	std::printf("faults_injected=%ld\n", cfg.injectFaults);
-	if (!warnings.empty()) std::printf("config_warnings=%s\n", warnings.c_str());
+	if (!warnings.empty()) std::printf("config_warnings=%s\n", devices::sanitizeValue(warnings).c_str());
 
 	std::vector<DeviceResult> results(plan.count);
 	if (conc.mode == devices::Concurrency::All) {
@@ -407,8 +407,8 @@ int main() {
 
 	for (const auto &r : results) {
 		if (r.index != 0) continue;
-		if (!r.name.empty()) std::printf("gpu_name=%s\n", r.name.c_str());
-		if (!r.gfxTarget.empty()) std::printf("gfx_target=%s\n", r.gfxTarget.c_str());
+		if (!r.name.empty()) std::printf("gpu_name=%s\n", devices::sanitizeValue(r.name).c_str());
+		if (!r.gfxTarget.empty()) std::printf("gfx_target=%s\n", devices::sanitizeValue(r.gfxTarget).c_str());
 	}
 
 	std::vector<devices::DeviceReport> reports;
@@ -439,7 +439,7 @@ int main() {
 		std::printf("vram_first_fault_device=%d\n", r.index);
 		std::printf("vram_first_fault_offset=0x%llx\n", static_cast<unsigned long long>(r.summary.firstOffsetBytes));
 		std::printf("vram_first_fault_bit=%d\n", vp::lowestBit(r.summary.firstMask));
-		std::printf("vram_first_fault_pattern=%s\n", vp::patternName(r.summary.firstPattern));
+		std::printf("vram_first_fault_pattern=%s\n", devices::sanitizeValue(vp::patternName(r.summary.firstPattern)).c_str());
 		break;
 	}
 	for (const auto &r : results) {
