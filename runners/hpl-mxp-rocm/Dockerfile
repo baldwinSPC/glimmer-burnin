@@ -285,15 +285,33 @@ RUN mkdir -p /out && GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
 FROM docker.io/library/ubuntu:24.04
 ARG ROCM_VERSION
 
+# Fingerprint of AMD's repository signing key (AMD MLSE DevOps), checked below
+# against the key actually downloaded.  Changing it is a trust decision.
+ARG ROCM_KEY_FPR=CA8BB4727A47B4D09B4EE8969386B48A1A693C5C
+# The origin pin applies only to the ROCm package names (rocm-hip-runtime,
+# rocBLAS and rocSOLVER at the pinned ROCM_VERSION, plus the family prefixes).
+# A pin of `Package: *` at 1000 would let this repository replace ANY
+# base-system package of the same name, libnuma1 and zlib1g included.
+ARG ROCM_PIN_PACKAGES="rocm-* hip-* hsa-rocr* comgr rocminfo rocprofiler-* openmp-extras-* rocblas* rocsolver* hipblaslt*"
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates wget gnupg \
-  && wget -qO- https://repo.radeon.com/rocm/rocm.gpg.key \
-      | gpg --dearmor > /usr/share/keyrings/rocm.gpg \
+  && wget -qO /tmp/rocm.gpg.key https://repo.radeon.com/rocm/rocm.gpg.key \
+  && gpg --dearmor < /tmp/rocm.gpg.key > /usr/share/keyrings/rocm.gpg \
+  && rm -f /tmp/rocm.gpg.key \
+  # Refuse a key that is not the one recorded here: TLS proves only that the
+  # download came from repo.radeon.com, not that the key is the one AMD signs
+  # with.  Exactly one primary key, and its fingerprint must match.
+  && keys="$(gpg --show-keys --with-colons /usr/share/keyrings/rocm.gpg)" \
+  && [ "$(printf '%s\n' "${keys}" | grep -c '^pub:')" = 1 ] \
+  && got="$(printf '%s\n' "${keys}" | awk -F: '/^fpr:/{print $10; exit}')" \
+  && { [ "${got}" = "${ROCM_KEY_FPR}" ] || { \
+         echo "refusing to build: repo.radeon.com key is ${got}, expected ${ROCM_KEY_FPR}" >&2; \
+         exit 1; }; } \
   && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/${ROCM_VERSION} noble main" \
       > /etc/apt/sources.list.d/rocm.list \
   # The origin pin: the runtime the binary loads must be the one it was
   # compiled against, not Ubuntu's own build of the same package names.
-  && printf 'Package: *\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' \
+  && printf 'Package: %s\nPin: origin repo.radeon.com\nPin-Priority: 1000\n' "${ROCM_PIN_PACKAGES}" \
       > /etc/apt/preferences.d/rocm \
   && apt-get update && apt-get install -y --no-install-recommends \
       rocm-hip-runtime rocblas rocsolver libnuma1 zlib1g \

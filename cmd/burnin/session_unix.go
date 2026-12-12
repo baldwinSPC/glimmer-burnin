@@ -21,7 +21,7 @@ func lockDir(dir string) (unlock func(), err error) {
 		return nil, err
 	}
 	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		d.Close()
+		_ = d.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, fmt.Errorf("another burnin session is running %s; two sessions must not burn the same soak", dir)
 		}
@@ -30,7 +30,7 @@ func lockDir(dir string) (unlock func(), err error) {
 	// The descriptor stays reachable through the closure: the lock lasts as
 	// long as it is open, and a collected *os.File would close it.
 	var once sync.Once
-	return func() { once.Do(func() { d.Close() }) }, nil
+	return func() { once.Do(func() { _ = d.Close() }) }, nil
 }
 
 // newSession detaches a child from this terminal and its process group.

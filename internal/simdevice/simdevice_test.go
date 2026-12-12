@@ -157,19 +157,19 @@ var captures = map[contract.TestKind]string{
 // that does becomes a fixture.
 var notInCapture = map[string]string{
 	"enforcedPowerLimitW":   "gemm_sweep.cu prints it only when NVML reports an enforced power limit; GB10's did not",
-	"eccCorrected":          "the soak engines' ECC halves postdate the GB10 capture, and GB10 has no ECC subsystem NVML reports",
-	"eccUncorrected":        "the soak engines' ECC halves postdate the GB10 capture, and GB10 has no ECC subsystem NVML reports",
-	"kernelDutyPct":         "gemm-sweep's wall-clock accounting (#858) postdates the GB10 capture",
-	"wallTflops":            "gemm-sweep's wall-clock accounting (#858) postdates the GB10 capture",
-	"samplesTaken":          "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
-	"throttledSamples":      "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
-	"throttleEvents":        "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
-	"powerCapSamples":       "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
-	"powerLimitCatalogPct":  "clockprobe's catalog comparison postdates the GB10 capture",
-	"smClockCatalogPct":     "clockprobe's catalog comparison postdates the GB10 capture",
-	"memClockCatalogPct":    "clockprobe's catalog comparison postdates the GB10 capture",
-	"smAppClockDefaultPct":  "clockprobe's application-clock reading postdates the GB10 capture",
-	"memAppClockDefaultPct": "clockprobe's application-clock reading postdates the GB10 capture",
+	"wallTflops":            "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"kernelDutyPct":         "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"samplesTaken":          "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"throttledSamples":      "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"throttleEvents":        "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"powerCapSamples":       "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"powerLimitCatalogPct":  "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"smClockCatalogPct":     "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"memClockCatalogPct":    "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"smAppClockDefaultPct":  "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"memAppClockDefaultPct": "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"eccCorrected":          "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
+	"eccUncorrected":        "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
 }
 
 // identityKeys are printed for a human and gate nothing.
@@ -287,9 +287,15 @@ func TestEveryDeviceRunnerIsSimulated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// notYetSimulated are device-folding runners whose verdict this package's
+	// one-process model cannot produce yet; each is named with why.
+	notYetSimulated := map[string]string{
+		"hpl-mxp": "a Group-scope MPI solve: device_fold.h folds only the watch's telemetry, and the " +
+			"verdict (residual, GFLOPS, markers) comes from the Go wrapper around mpirun",
+	}
 	for _, m := range matches {
 		dir := filepath.Base(filepath.Dir(m))
-		if !have[dir] {
+		if !have[dir] && notYetSimulated[dir] == "" {
 			t.Errorf("runners/%s folds devices and has no simulated output here", dir)
 		}
 	}

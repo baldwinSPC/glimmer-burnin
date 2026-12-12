@@ -149,7 +149,7 @@ func runRoot(nranks, perNode int, mem uint64, duration int, precision string) in
 		// The listener stays open for the whole run, accepting and dropping:
 		// a readiness probe on it must keep answering, or rank 0 would turn
 		// NotReady the moment its workers arrived.
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		go drainProbes(ln)
 		if err != nil {
 			return fin(exitError, "%v", err)
@@ -361,7 +361,7 @@ func runWorker(rank int, rootHost string, devices int, mem uint64, duration int)
 	if err != nil {
 		return fin(exitError, "%v", err)
 	}
-	defer ch.conn.Close()
+	defer func() { _ = ch.conn.Close() }()
 	if err := ch.send(message{Kind: kindHello, Rank: rank, Devices: devices, VRAMBytes: mem}); err != nil {
 		return fin(exitError, "could not say hello to rank 0: %v", err)
 	}

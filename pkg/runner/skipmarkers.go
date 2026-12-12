@@ -34,6 +34,8 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindComputeSmoke:     {"FP4_GEMM_SKIP", "WMMA_GEMM_SKIP"},
 	contract.KindDCGMDiag:         {"DCGM_DIAG_SKIP"},
 	contract.KindXPUDiag:          {},
+	contract.KindHPLMxP:           {}, // no skip: a node with no accelerator is exit 3
+	contract.KindFabricBW:         {"FABRIC_BW_SKIP"},
 	contract.KindThermalSoak:      {"THERMAL_SOAK_SKIP"},
 	contract.KindNCCL:             {"NCCL_SKIP", "NCCL_PAIR_SKIP"},
 	contract.KindIBWriteBW:        {"IB_WRITE_BW_SKIP"},

@@ -252,7 +252,7 @@ func serveAgents(ctx context.Context, ln net.Listener, r *root) {
 			return
 		}
 		go func(c net.Conn) {
-			defer c.Close()
+			defer func() { _ = c.Close() }()
 			ch := newChannel(c)
 			m, err := ch.recv(30 * time.Second)
 			if err != nil || m.Kind != kindAgent {
@@ -281,7 +281,7 @@ func runAgent(args []string) int {
 		fmt.Fprintf(os.Stderr, "%s: rank 0's relay is not listening: %v\n", agentName, err)
 		return 255
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	ch := newChannel(conn)
 	if err := ch.send(message{Kind: kindAgent, Host: args[0], Argv: args[1:]}); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", agentName, err)

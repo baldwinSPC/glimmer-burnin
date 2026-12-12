@@ -60,12 +60,12 @@ func TestHostHealthOnEverySimulatedPart(t *testing.T) {
 				wantECC := "0"
 				if !p.ECC {
 					wantECC = "" // declared unmeasurable instead
-					if !res.Unmeasurable["eccErrors"] {
-						t.Errorf("a part with no ECC must declare eccErrors unmeasurable:\n%s", out)
+					if !res.Unmeasurable["eccUncorrectedLifetime"] {
+						t.Errorf("a part with no ECC must declare eccUncorrectedLifetime unmeasurable:\n%s", out)
 					}
 				}
-				if got := res.Metrics["eccErrors"]; got != wantECC {
-					t.Errorf("eccErrors = %q, want %q", got, wantECC)
+				if got := res.Metrics["eccUncorrectedLifetime"]; got != wantECC {
+					t.Errorf("eccUncorrectedLifetime = %q, want %q", got, wantECC)
 				}
 				if got := res.Metrics["nicLinkDownEvents"]; got != "0" {
 					t.Errorf("nicLinkDownEvents = %q, want a measured 0", got)
@@ -95,14 +95,14 @@ func TestHostHealthOnEverySimulatedPart(t *testing.T) {
 				res, out := runOnSimulatedNode(t, n)
 				if !p.ECC {
 					// Nowhere to put the error: the part has no ECC NVML can see.
-					if res.ExitCode != exitPass || !res.Unmeasurable["eccErrors"] {
-						t.Errorf("exit %d, unmeasurable %v; want a pass with eccErrors declared n/a:\n%s",
+					if res.ExitCode != exitPass || !res.Unmeasurable["eccUncorrectedLifetime"] {
+						t.Errorf("exit %d, unmeasurable %v; want a pass with eccUncorrectedLifetime declared n/a:\n%s",
 							res.ExitCode, res.Unmeasurable, out)
 					}
 					return
 				}
-				if res.ExitCode != exitFail || res.Metrics["eccErrors"] != "2" {
-					t.Errorf("exit %d, eccErrors %q; want 1 and 2:\n%s", res.ExitCode, res.Metrics["eccErrors"], out)
+				if res.ExitCode != exitFail || res.Metrics["eccUncorrectedLifetime"] != "2" {
+					t.Errorf("exit %d, eccUncorrectedLifetime %q; want 1 and 2:\n%s", res.ExitCode, res.Metrics["eccUncorrectedLifetime"], out)
 				}
 			})
 
@@ -134,10 +134,10 @@ func TestHostHealthOnEverySimulatedPart(t *testing.T) {
 				} else if got := res.Metrics["amdGpus"]; got != fmt.Sprint(p.GPUs) {
 					t.Errorf("amdGpus = %q, want %d: the card is still on the bus", got, p.GPUs)
 				}
-				if v, ok := res.Metrics["eccErrors"]; ok || res.Unmeasurable["eccErrors"] {
-					t.Errorf("eccErrors = %q with a GPU unreachable; it must be omitted:\n%s", v, out)
+				if v, ok := res.Metrics["eccUncorrectedLifetime"]; ok || res.Unmeasurable["eccUncorrectedLifetime"] {
+					t.Errorf("eccUncorrectedLifetime = %q with a GPU unreachable; it must be omitted:\n%s", v, out)
 				}
-				gate := contract.Threshold{Metric: "eccErrors", Comparison: contract.EQ, Value: "0",
+				gate := contract.Threshold{Metric: "eccUncorrectedLifetime", Comparison: contract.EQ, Value: "0",
 					Applicability: contract.RequiredIfMeasurable}
 				if o := verdict.Evaluate(res.Metrics, res.Unmeasurable, []contract.Threshold{gate}); o.Passed {
 					t.Errorf("a node with a lost device passed %s %s %s:\n%s", gate.Metric, gate.Comparison, gate.Value, out)

@@ -232,12 +232,12 @@ func startDetached(args []string, resultsDir, logPath string) error {
 	if err != nil {
 		return exitWith(exitError, fmt.Errorf("opening the log: %w", err))
 	}
-	defer logf.Close()
+	defer func() { _ = logf.Close() }()
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
-	defer devnull.Close()
+	defer func() { _ = devnull.Close() }()
 
 	cmd, err := detachCommand(args)
 	if err != nil {

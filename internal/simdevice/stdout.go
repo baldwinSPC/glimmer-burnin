@@ -64,10 +64,11 @@ var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindClockProbe,
 		NVIDIA: &Runner{Dir: "clockprobe", Source: "clockprobe.cu", Marker: "CLOCKPROBE", FailsOnThrottle: true,
 			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "throttled_samples", "throttle_events",
-				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "sm_app_clock_default_pct", "mem_app_clock_default_pct"}},
+				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "sm_app_clock_default_pct",
+				"mem_app_clock_default_pct"}},
 		AMD: &Runner{Dir: "clockprobe-rocm", Source: "clockprobe_rocm.cc", Marker: "CLOCKPROBE", FailsOnThrottle: true,
-			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c",
-				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "power_limit_ratio_pct"}},
+			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "power_limit_catalog_pct",
+				"sm_clock_catalog_pct", "mem_clock_catalog_pct", "power_limit_ratio_pct"}},
 	},
 	{Kind: contract.KindComputeSmoke,
 		NVIDIA: &Runner{Dir: "compute-smoke", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
@@ -78,8 +79,9 @@ var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindGemmSweep,
 		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP",
 			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
-				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples", "throttle_events",
-				"power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}},
+				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples",
+				"throttle_events", "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
+				"enforced_power_limit_w"}},
 	},
 	{Kind: contract.KindMemoryBW,
 		// nvbandwidth iterates the devices itself, so the CUDA image has no
@@ -158,19 +160,20 @@ func (n *Node) Stdout(kind string) (string, int, error) {
 		peer[key] = true
 	}
 	eccHit := false
+	eccKeys := map[string]bool{"ecc_errors": true, "ecc_corrected": true, "ecc_uncorrected": true}
 	for _, key := range r.Fold {
 		v := n.valueFor(kind, key)
 		switch {
 		case peer[key] && visible < 2:
 			v = "n/a" // no peer path with one device
-		case isECCKey(key) && !n.Part.ECC:
+		case eccKeys[key] && !n.Part.ECC:
 			v = "n/a" // no ECC subsystem NVML can see
 		case key == "ecc_errors" && n.Has(ECCUncorrected):
 			v, eccHit = "2", true
 		case key == "ecc_uncorrected" && n.Has(ECCUncorrected):
 			v = "2"
-		case key == "ecc_corrected" || key == "ecc_uncorrected":
-			v = "0"
+		case key == "ecc_corrected" && n.Has(ECCUncorrected):
+			v = "0" // the 2 errors above are both uncorrected
 		}
 		kv(key, v)
 	}
@@ -249,9 +252,4 @@ func CanonicalName(kind, key string) string {
 		return k
 	}
 	return ""
-}
-
-// isECCKey names the soak engines' ECC keys, all n/a on a part with no ECC.
-func isECCKey(key string) bool {
-	return key == "ecc_errors" || key == "ecc_corrected" || key == "ecc_uncorrected"
 }
