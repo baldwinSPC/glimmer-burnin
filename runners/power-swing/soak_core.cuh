@@ -134,6 +134,7 @@
 
 #include "devlog.h"
 #include "device_fold.h"
+#include "device_handles.h"
 #include "soak_series.h"
 #include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
@@ -940,6 +941,25 @@ inline bool readEccCounts(const nvmlrt::Library &nvml, nvmlrt::Device dev,
   return true;
 }
 
+// The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
+// this is device code and the first build is the runner-image build in CI.
+struct CudaApi {
+  using Error = cudaError_t;
+  using Stream = cudaStream_t;
+  using Event = cudaEvent_t;
+  static constexpr Error kSuccess = cudaSuccess;
+  static Error allocate(void **p, size_t n) { return cudaMalloc(p, n); }
+  static Error allocateManaged(void **p, size_t n) { return cudaMallocManaged(p, n); }
+  static Error release(void *p) { return cudaFree(p); }
+  static Error streamCreate(Stream *s) { return cudaStreamCreate(s); }
+  static Error streamDestroy(Stream s) { return cudaStreamDestroy(s); }
+  static Error eventCreate(Event *e) { return cudaEventCreate(e); }
+  static Error eventDestroy(Event e) { return cudaEventDestroy(e); }
+};
+template <class T> using DeviceBuffer = burnin::handles::Buffer<CudaApi, T>;
+using DeviceStream = burnin::handles::Stream<CudaApi>;
+using DeviceEvent = burnin::handles::Event<CudaApi>;
+
 // DeviceCtx is everything ONE device's run needs, from setup through teardown.
 // One is constructed per index the plan says to iterate; a device that fails
 // setup stays `active = false` for the rest of the run but keeps whatever it
@@ -979,14 +999,15 @@ struct DeviceCtx {
   size_t bytes = 0;
   double flopsPerGemm = 0.0;
 
-  float *dA = nullptr, *dB = nullptr, *dC = nullptr, *dRef = nullptr;
-  // sets[0] is {dA, dB, dRef}; any further sets are the memory-fraction fill.
+  DeviceBuffer<float> dA, dB, dC, dRef;
+  // sets[0] is {dA, dB, dRef} (borrowed from the handles above); any further
+  // sets are the memory-fraction fill, owned raw and freed in releaseDevice.
   // The load loop rotates through them, one per iteration.
   std::vector<OperandSet> sets;
   size_t nextSet = 0;
-  unsigned long long *dCounters = nullptr;
-  cudaStream_t stream = nullptr;
-  cudaEvent_t evStart = nullptr, evStop = nullptr;
+  DeviceBuffer<unsigned long long> dCounters;
+  DeviceStream stream;
+  DeviceEvent evStart, evStop;
 
   Samples s;
   SamplerState samplerOk;
@@ -1050,28 +1071,22 @@ inline bool loadAllowed(const DeviceCtx *d, double now) {
 // same buffers twice.
 inline void releaseDevice(DeviceCtx *d) {
   cudaSetDevice(d->index);
-  cudaFree(d->dA);
-  d->dA = nullptr;
-  cudaFree(d->dB);
-  d->dB = nullptr;
-  cudaFree(d->dC);
-  d->dC = nullptr;
-  cudaFree(d->dRef);
-  d->dRef = nullptr;
-  for (size_t i = 1; i < d->sets.size(); ++i) { // sets[0] aliases dA/dB/dRef, freed above
+  // Events and stream first, then buffers, as before. reset() is a no-op on a
+  // handle setup never reached.
+  d->evStart.reset();
+  d->evStop.reset();
+  d->stream.reset();
+  for (size_t i = 1; i < d->sets.size(); ++i) { // sets[0] borrows dA/dB/dRef, reset below
     cudaFree(d->sets[i].a);
     cudaFree(d->sets[i].b);
     cudaFree(d->sets[i].ref);
   }
   d->sets.clear();
-  cudaFree(d->dCounters);
-  d->dCounters = nullptr;
-  if (d->evStart != nullptr) cudaEventDestroy(d->evStart);
-  d->evStart = nullptr;
-  if (d->evStop != nullptr) cudaEventDestroy(d->evStop);
-  d->evStop = nullptr;
-  if (d->stream != nullptr) cudaStreamDestroy(d->stream);
-  d->stream = nullptr;
+  d->dA.reset();
+  d->dB.reset();
+  d->dC.reset();
+  d->dRef.reset();
+  d->dCounters.reset();
 }
 
 // setupDevice resolves the device's identity, its NVML handle, its ECC start
@@ -1212,28 +1227,28 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
     releaseDevice(d);
   };
 
-  if (cudaMalloc(&d->dA, d->bytes) != cudaSuccess || cudaMalloc(&d->dB, d->bytes) != cudaSuccess ||
-      cudaMalloc(&d->dC, d->bytes) != cudaSuccess || cudaMalloc(&d->dRef, d->bytes) != cudaSuccess ||
-      cudaMalloc(&d->dCounters, kCounterSlots * sizeof(unsigned long long)) != cudaSuccess) {
+  if (d->dA.alloc(d->elems) != cudaSuccess || d->dB.alloc(d->elems) != cudaSuccess ||
+      d->dC.alloc(d->elems) != cudaSuccess || d->dRef.alloc(d->elems) != cudaSuccess ||
+      d->dCounters.alloc(kCounterSlots) != cudaSuccess) {
     fail("could not allocate device memory for the soak buffers");
     return;
   }
-  if (cudaMemcpy(d->dCounters, d->hostCounters, sizeof(d->hostCounters), cudaMemcpyHostToDevice) !=
+  if (cudaMemcpy(d->dCounters.get(), d->hostCounters, sizeof(d->hostCounters), cudaMemcpyHostToDevice) !=
       cudaSuccess) {
     fail("could not initialise the device counter block");
     return;
   }
-  if (cudaStreamCreate(&d->stream) != cudaSuccess || cudaEventCreate(&d->evStart) != cudaSuccess ||
-      cudaEventCreate(&d->evStop) != cudaSuccess) {
+  if (d->stream.create() != cudaSuccess || d->evStart.create() != cudaSuccess ||
+      d->evStop.create() != cudaSuccess) {
     fail("could not create CUDA stream/events");
     return;
   }
 
   const int fillBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dA, d->elems, 0x9E3779B9u);
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dB, d->elems, 0x85EBCA6Bu);
+  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dA.get(), d->elems, 0x9E3779B9u);
+  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dB.get(), d->elems, 0x85EBCA6Bu);
   cudaError_t e = cudaGetLastError();
-  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
     fail((std::string("operand fill failed: ") + cudaGetErrorString(e)).c_str());
     return;
@@ -1246,9 +1261,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
 
   // The reference. This first launch also pays for CUDA context creation and
   // module load, so it is deliberately outside the timed window.
-  sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream>>>(d->dA, d->dB, d->dRef, d->n);
+  sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream.get()>>>(d->dA.get(), d->dB.get(), d->dRef.get(), d->n);
   e = cudaGetLastError();
-  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
     fail((std::string("reference GEMM failed: ") + cudaGetErrorString(e)).c_str());
     return;
@@ -1256,9 +1271,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   // The reference is checked against itself: miscompares must be zero by
   // construction, but a non-finite value in it is a real result about the
   // hardware and is counted like any other.
-  verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(d->dRef, d->dRef, d->elems, d->dCounters);
+  verifyKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(d->dRef.get(), d->dRef.get(), d->elems, d->dCounters.get());
   e = cudaGetLastError();
-  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
     fail((std::string("reference verify failed: ") + cudaGetErrorString(e)).c_str());
     return;
@@ -1272,15 +1287,15 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   long inject = injectMiscompares;
   if (inject > static_cast<long>(d->elems)) inject = static_cast<long>(d->elems);
   if (inject > 0) {
-    injectKernel<<<256, 256, 0, d->stream>>>(d->dRef, d->elems, inject);
+    injectKernel<<<256, 256, 0, d->stream.get()>>>(d->dRef.get(), d->elems, inject);
     e = cudaGetLastError();
-    if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+    if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
     if (e != cudaSuccess) {
       fail((std::string("fault injection failed: ") + cudaGetErrorString(e)).c_str());
       return;
     }
   }
-  d->sets.push_back({d->dA, d->dB, d->dRef});
+  d->sets.push_back({d->dA.get(), d->dB.get(), d->dRef.get()});
 
   // The memory-fraction fill (#649; see "OPERAND SETS" in the file header):
   // further independent sets, sized from what was free at start by the budget
@@ -1304,13 +1319,13 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       }
       d->sets.push_back(os); // owned from here, so fail() below frees it
       const unsigned int salt = static_cast<unsigned int>(s) * 0x632BE5ABu;
-      fillKernel<<<fillBlocks, 256, 0, d->stream>>>(os.a, d->elems, 0x9E3779B9u + salt);
-      fillKernel<<<fillBlocks, 256, 0, d->stream>>>(os.b, d->elems, 0x85EBCA6Bu + salt);
-      sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream>>>(os.a, os.b, os.ref, d->n);
-      verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(os.ref, os.ref, d->elems, d->dCounters);
-      if (inject > 0) injectKernel<<<256, 256, 0, d->stream>>>(os.ref, d->elems, inject);
+      fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(os.a, d->elems, 0x9E3779B9u + salt);
+      fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(os.b, d->elems, 0x85EBCA6Bu + salt);
+      sgemmKernel<<<gemmGrid, gemmBlock, 0, d->stream.get()>>>(os.a, os.b, os.ref, d->n);
+      verifyKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(os.ref, os.ref, d->elems, d->dCounters.get());
+      if (inject > 0) injectKernel<<<256, 256, 0, d->stream.get()>>>(os.ref, d->elems, inject);
       e = cudaGetLastError();
-      if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+      if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
       if (e != cudaSuccess) {
         fail(("operand set " + std::to_string(s) + " setup failed: " + cudaGetErrorString(e)).c_str());
         return;
@@ -1622,12 +1637,12 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
     // the fill off there is one set and this is the historical dA/dB/dRef.
     const OperandSet &set = d->sets[d->nextSet];
     d->nextSet = (d->nextSet + 1) % d->sets.size();
-    cudaEventRecord(d->evStart, d->stream);
-    sgemmKernel<<<dim3(d->n / kTileN, d->n / kTileM), dim3(kBlockDim, kBlockDim), 0, d->stream>>>(
-        set.a, set.b, d->dC, d->n);
-    cudaEventRecord(d->evStop, d->stream);
+    cudaEventRecord(d->evStart.get(), d->stream.get());
+    sgemmKernel<<<dim3(d->n / kTileN, d->n / kTileM), dim3(kBlockDim, kBlockDim), 0, d->stream.get()>>>(
+        set.a, set.b, d->dC.get(), d->n);
+    cudaEventRecord(d->evStop.get(), d->stream.get());
     const int verifyBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-    verifyKernel<<<verifyBlocks, 256, 0, d->stream>>>(d->dC, set.ref, d->elems, d->dCounters);
+    verifyKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(d->dC.get(), set.ref, d->elems, d->dCounters.get());
     // A launch-configuration error is reported synchronously by
     // cudaGetLastError, not by the later synchronise/query. Checking only the
     // query would let a kernel that never ran look like a completed iteration.
@@ -1715,19 +1730,19 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       }
 
       if (d->launched) {
-        const cudaError_t q = cudaStreamQuery(d->stream);
+        const cudaError_t q = cudaStreamQuery(d->stream.get());
         if (q == cudaSuccess) {
           d->launched = false;
           d->iterations++;
           if (d->measuringThisLaunch) {
             float ms = 0.0f;
-            if (cudaEventElapsedTime(&ms, d->evStart, d->evStop) == cudaSuccess && ms > 0.0f) {
+            if (cudaEventElapsedTime(&ms, d->evStart.get(), d->evStop.get()) == cudaSuccess && ms > 0.0f) {
               d->totalFlops += d->flopsPerGemm;
               d->totalGemmSeconds += ms / 1000.0;
               devlog::process().throughput(d->index, devlog::wallNow(), d->flopsPerGemm / (ms / 1000.0) / 1e12);
             }
           }
-          const cudaError_t readErr = cudaMemcpy(d->hostCounters, d->dCounters, sizeof(d->hostCounters),
+          const cudaError_t readErr = cudaMemcpy(d->hostCounters, d->dCounters.get(), sizeof(d->hostCounters),
                                                  cudaMemcpyDeviceToHost);
           if (readErr != cudaSuccess) {
             // iterations already counts THIS one, so > 1 means an earlier

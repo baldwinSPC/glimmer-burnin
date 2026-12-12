@@ -906,6 +906,196 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              pairMatrix:
+                description: |-
+                  PairMatrix is the per-node fold over each PairSchedule test's settled
+                  pairs: which ENDPOINT the failing links point at. It is ATTRIBUTION, not
+                  a verdict — the run's phase is decided by the pair results, exactly as
+                  for any other Pair test, and nothing here changes it. See
+                  docs/pair-matrix.md.
+                items:
+                  description: |-
+                    PairMatrixSummary folds one PairSchedule test's settled pair results into
+                    per-node attribution.
+
+                    A failing pair is a fact about a LINK and stays recorded as one — every pair
+                    keeps its own TestResult, named "<test>-pair-<k>", naming both nodes. What a
+                    matrix adds is the ability to compare a node's links with each other: a node
+                    whose links fail with two or more DISTINCT partners is the common factor and
+                    is a suspect; a node that fails with exactly one partner is not condemned on
+                    that alone. The full rule is in docs/pair-matrix.md.
+                  properties:
+                    artifact:
+                      description: |-
+                        Artifact is the full node-by-node matrix, written to the run's artifact
+                        ConfigMap once every pair has settled.
+                      properties:
+                        configMap:
+                          description: |-
+                            ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                            entry within it. Both empty when Dropped is set.
+                          type: string
+                        digest:
+                          description: |-
+                            Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                            fetches it separately can verify it got what this verdict was about.
+                          type: string
+                        dropped:
+                          description: |-
+                            Dropped says why the evidence was not kept, and is empty when it was.
+                            An artifact is evidence ABOUT a verdict and never part of one, so a
+                            failure to store one is recorded here and changes no phase.
+                          type: string
+                        key:
+                          type: string
+                        mediaType:
+                          description: MediaType is what the payload IS, so a renderer
+                            need not sniff it.
+                          type: string
+                        name:
+                          description: Name is what the runner called it, e.g. "dcgmi.json",
+                            after sanitising.
+                          type: string
+                        sizeBytes:
+                          description: |-
+                            SizeBytes is the payload's TRUE size — including for a ref that was
+                            dropped for exceeding a cap, which is the case where it matters most,
+                            because "how much evidence did we lose" is the next question asked.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    bestValue:
+                      type: string
+                    links:
+                      description: Links are the settled pairs and the metric each
+                        reported.
+                      items:
+                        description: PairMatrixLink is one settled pair of a matrix.
+                        properties:
+                          client:
+                            type: string
+                          phase:
+                            description: |-
+                              RunPhase is the lifecycle of a BurnInRun, and doubles as the phase of an
+                              individual TestResult.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          server:
+                            type: string
+                          value:
+                            description: Value is the pair's Metric, absent when the
+                              pair did not report it.
+                            type: string
+                        required:
+                        - client
+                        - phase
+                        - server
+                        type: object
+                      type: array
+                    metric:
+                      description: |-
+                        Metric is the measurement the matrix compares links on: the test's
+                        first threshold with an ordering comparison (>= or <=), whose direction
+                        decides which link is worst. Empty when the test has no such gate, and
+                        then the fields below are empty too — the matrix will not guess which
+                        way is better.
+                      type: string
+                    nodes:
+                      description: Nodes is the per-node evidence the fold was computed
+                        from.
+                      items:
+                        description: |-
+                          PairMatrixNode is one node's links within a pair matrix. Partners whose pair
+                          errored or skipped appear in neither list: those links were not measured.
+                        properties:
+                          failedWith:
+                            items:
+                              type: string
+                            type: array
+                          node:
+                            type: string
+                          passedWith:
+                            items:
+                              type: string
+                            type: array
+                          suspect:
+                            type: boolean
+                        required:
+                        - node
+                        type: object
+                      type: array
+                    pairs:
+                      description: |-
+                        Pairs is how many pairs the schedule planned; Waves how many node-disjoint
+                        waves they were grouped into; Settled how many pairs have a terminal
+                        result so far. Settled < Pairs means the fold is partial.
+                      format: int32
+                      type: integer
+                    pattern:
+                      description: Pattern is the schedule that produced the pairs.
+                      enum:
+                      - AllPairs
+                      - Ring
+                      - Bipartite
+                      - RailByRail
+                      type: string
+                    rail:
+                      description: |-
+                        Rail is the rail this summary covers, for a RailByRail schedule; each
+                        rail is folded on its own, because a node bad on one rail is not bad on
+                        the others.
+                      type: string
+                    settled:
+                      format: int32
+                      type: integer
+                    spreadPercent:
+                      type: string
+                    suspectLinks:
+                      description: |-
+                        SuspectLinks are failing pairs ("server<->client") that neither endpoint's
+                        other links explain — the cable, port or transceiver between them, or a
+                        fault the matrix cannot yet localise.
+                      items:
+                        type: string
+                      type: array
+                    suspectNodes:
+                      description: SuspectNodes are the endpoints the failing links
+                        point at.
+                      items:
+                        type: string
+                      type: array
+                    test:
+                      description: Test is the PairSchedule test's name (the prefix
+                        of its pairs' names).
+                      type: string
+                    waves:
+                      format: int32
+                      type: integer
+                    worstLink:
+                      description: |-
+                        WorstLink and WorstValue are the measured link furthest in the wrong
+                        direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+                        percentage. Strings, as every measured value in this API is.
+                      type: string
+                    worstValue:
+                      type: string
+                  required:
+                  - pairs
+                  - settled
+                  - test
+                  - waves
+                  type: object
+                type: array
               passed:
                 format: int32
                 type: integer
@@ -1277,6 +1467,70 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    cycle:
+                      description: |-
+                        Cycle is a node-cycle test's progress through its loop. The loop spans
+                        reboots of the node and so many reconciles; this is where it survives
+                        them. Nil for every other kind.
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the current cycle's action
+                            pod was seen running.
+                          format: date-time
+                          type: string
+                        attempt:
+                          description: |-
+                            Attempt is the attempt this progress belongs to. A retry after an Error
+                            starts the loop again from the baseline.
+                          format: int32
+                          type: integer
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the inventory the probe reported
+                            before the first cycle.
+                          type: object
+                        bootID:
+                          description: |-
+                            BootID is the node's boot ID when the current cycle's action was taken;
+                            the cycle has happened only once the node reports a different one.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycleFailures:
+                          description: CycleFailures counts completed cycles after
+                            which inventory was missing.
+                          format: int32
+                          type: integer
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose node returned
+                            and was re-probed.
+                          format: int32
+                          type: integer
+                        findings:
+                          description: Findings records what each failed cycle lost,
+                            newest last, bounded.
+                          items:
+                            type: string
+                          type: array
+                        readyMaxSeconds:
+                          description: ReadyMaxSeconds is the longest any cycle took
+                            to return Ready.
+                          format: int32
+                          type: integer
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                      required:
+                      - attempt
+                      - cycle
+                      - cycleFailures
+                      - cyclesCompleted
+                      - stage
+                      type: object
                     errorRetries:
                       description: |-
                         ErrorRetries is how many attempts were spent recovering from Error. It
@@ -2624,6 +2878,196 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              pairMatrix:
+                description: |-
+                  PairMatrix is the per-node fold over each PairSchedule test's settled
+                  pairs: which ENDPOINT the failing links point at. It is ATTRIBUTION, not
+                  a verdict — the run's phase is decided by the pair results, exactly as
+                  for any other Pair test, and nothing here changes it. See
+                  docs/pair-matrix.md.
+                items:
+                  description: |-
+                    PairMatrixSummary folds one PairSchedule test's settled pair results into
+                    per-node attribution.
+
+                    A failing pair is a fact about a LINK and stays recorded as one — every pair
+                    keeps its own TestResult, named "<test>-pair-<k>", naming both nodes. What a
+                    matrix adds is the ability to compare a node's links with each other: a node
+                    whose links fail with two or more DISTINCT partners is the common factor and
+                    is a suspect; a node that fails with exactly one partner is not condemned on
+                    that alone. The full rule is in docs/pair-matrix.md.
+                  properties:
+                    artifact:
+                      description: |-
+                        Artifact is the full node-by-node matrix, written to the run's artifact
+                        ConfigMap once every pair has settled.
+                      properties:
+                        configMap:
+                          description: |-
+                            ConfigMap is the run-owned ConfigMap holding the payload, and Key is the
+                            entry within it. Both empty when Dropped is set.
+                          type: string
+                        digest:
+                          description: |-
+                            Digest is "sha256:<hex>" over the stored payload, so a consumer that
+                            fetches it separately can verify it got what this verdict was about.
+                          type: string
+                        dropped:
+                          description: |-
+                            Dropped says why the evidence was not kept, and is empty when it was.
+                            An artifact is evidence ABOUT a verdict and never part of one, so a
+                            failure to store one is recorded here and changes no phase.
+                          type: string
+                        key:
+                          type: string
+                        mediaType:
+                          description: MediaType is what the payload IS, so a renderer
+                            need not sniff it.
+                          type: string
+                        name:
+                          description: Name is what the runner called it, e.g. "dcgmi.json",
+                            after sanitising.
+                          type: string
+                        sizeBytes:
+                          description: |-
+                            SizeBytes is the payload's TRUE size — including for a ref that was
+                            dropped for exceeding a cap, which is the case where it matters most,
+                            because "how much evidence did we lose" is the next question asked.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    bestValue:
+                      type: string
+                    links:
+                      description: Links are the settled pairs and the metric each
+                        reported.
+                      items:
+                        description: PairMatrixLink is one settled pair of a matrix.
+                        properties:
+                          client:
+                            type: string
+                          phase:
+                            description: |-
+                              RunPhase is the lifecycle of a BurnInRun, and doubles as the phase of an
+                              individual TestResult.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          server:
+                            type: string
+                          value:
+                            description: Value is the pair's Metric, absent when the
+                              pair did not report it.
+                            type: string
+                        required:
+                        - client
+                        - phase
+                        - server
+                        type: object
+                      type: array
+                    metric:
+                      description: |-
+                        Metric is the measurement the matrix compares links on: the test's
+                        first threshold with an ordering comparison (>= or <=), whose direction
+                        decides which link is worst. Empty when the test has no such gate, and
+                        then the fields below are empty too — the matrix will not guess which
+                        way is better.
+                      type: string
+                    nodes:
+                      description: Nodes is the per-node evidence the fold was computed
+                        from.
+                      items:
+                        description: |-
+                          PairMatrixNode is one node's links within a pair matrix. Partners whose pair
+                          errored or skipped appear in neither list: those links were not measured.
+                        properties:
+                          failedWith:
+                            items:
+                              type: string
+                            type: array
+                          node:
+                            type: string
+                          passedWith:
+                            items:
+                              type: string
+                            type: array
+                          suspect:
+                            type: boolean
+                        required:
+                        - node
+                        type: object
+                      type: array
+                    pairs:
+                      description: |-
+                        Pairs is how many pairs the schedule planned; Waves how many node-disjoint
+                        waves they were grouped into; Settled how many pairs have a terminal
+                        result so far. Settled < Pairs means the fold is partial.
+                      format: int32
+                      type: integer
+                    pattern:
+                      description: Pattern is the schedule that produced the pairs.
+                      enum:
+                      - AllPairs
+                      - Ring
+                      - Bipartite
+                      - RailByRail
+                      type: string
+                    rail:
+                      description: |-
+                        Rail is the rail this summary covers, for a RailByRail schedule; each
+                        rail is folded on its own, because a node bad on one rail is not bad on
+                        the others.
+                      type: string
+                    settled:
+                      format: int32
+                      type: integer
+                    spreadPercent:
+                      type: string
+                    suspectLinks:
+                      description: |-
+                        SuspectLinks are failing pairs ("server<->client") that neither endpoint's
+                        other links explain — the cable, port or transceiver between them, or a
+                        fault the matrix cannot yet localise.
+                      items:
+                        type: string
+                      type: array
+                    suspectNodes:
+                      description: SuspectNodes are the endpoints the failing links
+                        point at.
+                      items:
+                        type: string
+                      type: array
+                    test:
+                      description: Test is the PairSchedule test's name (the prefix
+                        of its pairs' names).
+                      type: string
+                    waves:
+                      format: int32
+                      type: integer
+                    worstLink:
+                      description: |-
+                        WorstLink and WorstValue are the measured link furthest in the wrong
+                        direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+                        percentage. Strings, as every measured value in this API is.
+                      type: string
+                    worstValue:
+                      type: string
+                  required:
+                  - pairs
+                  - settled
+                  - test
+                  - waves
+                  type: object
+                type: array
               passed:
                 format: int32
                 type: integer
@@ -2995,6 +3439,70 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    cycle:
+                      description: |-
+                        Cycle is a node-cycle test's progress through its loop. The loop spans
+                        reboots of the node and so many reconciles; this is where it survives
+                        them. Nil for every other kind.
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the current cycle's action
+                            pod was seen running.
+                          format: date-time
+                          type: string
+                        attempt:
+                          description: |-
+                            Attempt is the attempt this progress belongs to. A retry after an Error
+                            starts the loop again from the baseline.
+                          format: int32
+                          type: integer
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the inventory the probe reported
+                            before the first cycle.
+                          type: object
+                        bootID:
+                          description: |-
+                            BootID is the node's boot ID when the current cycle's action was taken;
+                            the cycle has happened only once the node reports a different one.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycleFailures:
+                          description: CycleFailures counts completed cycles after
+                            which inventory was missing.
+                          format: int32
+                          type: integer
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose node returned
+                            and was re-probed.
+                          format: int32
+                          type: integer
+                        findings:
+                          description: Findings records what each failed cycle lost,
+                            newest last, bounded.
+                          items:
+                            type: string
+                          type: array
+                        readyMaxSeconds:
+                          description: ReadyMaxSeconds is the longest any cycle took
+                            to return Ready.
+                          format: int32
+                          type: integer
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                      required:
+                      - attempt
+                      - cycle
+                      - cycleFailures
+                      - cyclesCompleted
+                      - stage
+                      type: object
                     errorRetries:
                       description: |-
                         ErrorRetries is how many attempts were spent recovering from Error. It

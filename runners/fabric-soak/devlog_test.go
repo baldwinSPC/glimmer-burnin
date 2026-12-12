@@ -104,9 +104,9 @@ func TestSoakRendersItsDevlog(t *testing.T) {
 	s.record(97.5, true)
 	s.record(0, false)
 	s.recordConnectFailure()
-	a := s.devlogArtifact(&counterReport{read: true, clean: true, delta: portCounters{"symbol_error": 3, "link_downed": 0}})
+	a := s.devlogArtifact(&counterReport{read: true, clean: true, rails: railCounters{"mlx5_0/1": portCounters{"symbol_error": 3, "link_downed": 0}}})
 	for _, want := range []string{`"gbps":[97.500,97.500,97.500]`, `"kind":"window_failed"`,
-		`"kind":"connect_refused"`, `"detail":"symbol_error rose by 3 over the soak"`} {
+		`"kind":"connect_refused"`, `"detail":"symbol_error on mlx5_0/1 rose by 3 over the soak"`} {
 		if !strings.Contains(a, want) {
 			t.Errorf("missing %s in\n%s", want, a)
 		}

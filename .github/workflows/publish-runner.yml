@@ -37,6 +37,8 @@ on:
           - fabric-soak
           - fingerprint-probe
           - gemm-sweep
+          - redfish-oob
+          - node-cycle
           # amd64-only (ROCm toolchain and every AMD accelerator host are
           # amd64). The prepare job's "Determine which platforms this runner
           # builds" step reads this same fact from a hardcoded list that

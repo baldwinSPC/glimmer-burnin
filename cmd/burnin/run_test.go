@@ -654,6 +654,89 @@ spec:
 	}
 }
 
+// #680: redfish-oob is cluster-only for now — its credential comes from a
+// labelled Secret bare metal does not have — and spec.redfish on any other
+// kind is refused here as the operator refuses it.
+func TestRedfishIsRefusedOnBareMetal(t *testing.T) {
+	for name, test := range map[string]string{
+		"the kind": `
+  kind: redfish-oob
+  runner:
+    image: example.invalid/oob:test
+  redfish:
+    endpoint: https://bmc.example.invalid
+    credentialsSecret: bmc
+`,
+		"spec.redfish on another kind": `
+  kind: host-health
+  runner:
+    image: example.invalid/hh:test
+  redfish:
+    endpoint: https://bmc.example.invalid
+    credentialsSecret: bmc
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: p
+spec:
+  tests:
+    - testRef: oob
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: oob
+spec:` + test
+			s, err := loadSuite([]string{writeSuite(t, body)})
+			if err != nil {
+				t.Fatalf("loadSuite: %v", err)
+			}
+			_, _, err = s.buildPlan("", "n1", 0, nil)
+			if err == nil || !strings.Contains(err.Error(), `"oob"`) {
+				t.Fatalf("buildPlan accepted it: %v", err)
+			}
+		})
+	}
+}
+
+// #764: node-cycle reboots the machine it would run on, so the CLI refuses it.
+func TestNodeCycleIsRefusedOnBareMetal(t *testing.T) {
+	body := `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: p
+spec:
+  tests:
+    - testRef: flap
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: flap
+spec:
+  kind: node-cycle
+  runner:
+    image: example.invalid/node-cycle:test
+  cycle:
+    method: LinkFlap
+    cycles: 3
+    interface: enp1s0f1
+`
+	s, err := loadSuite([]string{writeSuite(t, body)})
+	if err != nil {
+		t.Fatalf("loadSuite: %v", err)
+	}
+	_, _, err = s.buildPlan("", "n1", 0, nil)
+	if err == nil || !strings.Contains(err.Error(), "node-cycle") {
+		t.Fatalf("buildPlan accepted it: %v", err)
+	}
+}
+
 func TestPlanEstimatePrintsTheWorkedArithmetic(t *testing.T) {
 	p := writeSuite(t, `
 apiVersion: burnin.glimmer.ai/v1alpha1

@@ -579,7 +579,8 @@ func typeString(t types.Type) string {
 // the audit must not guess.
 // irregularPlurals are the kinds whose resource is not lower(kind)+"s".
 var irregularPlurals = map[string]string{
-	"BurnInPolicy": "burninpolicies",
+	"BurnInPolicy":  "burninpolicies",
+	"NetworkPolicy": "networkpolicies",
 }
 
 func resourceFor(t types.Type) (string, string, error) {

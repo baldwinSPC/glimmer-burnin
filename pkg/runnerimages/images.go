@@ -516,6 +516,12 @@ func WithoutDefault() []contract.TestKind {
 		// #542: source and a hardware-verified build (spark-043a), no published
 		// tag yet. It joins defaults the moment one is published.
 		contract.KindCPUBench,
+		// #680: source and fixture tests against DMTF mockups only; no BMC has
+		// been read by it and no tag exists.
+		contract.KindRedfishOOB,
+		// #764: source and fixture tests against DMTF mockups only; no node
+		// has been cycled by it and no tag exists.
+		contract.KindNodeCycle,
 		// #649: source only. Neither the image nor the kernel has been built or
 		// run on real hardware yet, so no tag exists to default to.
 		contract.KindVRAMPattern,

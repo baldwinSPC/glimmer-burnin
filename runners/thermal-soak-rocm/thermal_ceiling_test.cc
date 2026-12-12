@@ -40,8 +40,9 @@ int main() {
 	}
 	for (std::size_t i = 0; i < kClassCount; i++) {
 		check(!kClasses[i].measured, "no row claims a measurement yet");
-		check(kClasses[i].basis != nullptr && *kClasses[i].basis != '\0', "every row says its basis");
-		check(std::string(kClasses[i].basis).rfind("predicted", 0) == 0, "unmeasured rows are marked predicted");
+		const char *basis = kClasses[i].basis;
+		check(basis != nullptr && *basis != '\0', "every row says its basis");
+		check(basis != nullptr && std::string(basis).rfind("predicted", 0) == 0, "unmeasured rows are marked predicted");
 	}
 	check(find("gfx1151")->edgeC == 100.0, "Halo keeps its calibrated ceiling");
 

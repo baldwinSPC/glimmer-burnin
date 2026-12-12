@@ -111,6 +111,48 @@ spec:
                 required:
                 - endpoint
                 type: object
+              s3:
+                description: S3 config (Type=S3).
+                properties:
+                  bucket:
+                    type: string
+                  credentialsSecretRef:
+                    description: |-
+                      CredentialsSecretRef names a Secret in the sink's namespace holding
+                      accessKeyId and secretAccessKey, and optionally sessionToken. The Secret must carry the label
+                      burnin.glimmer.ai/sink-credential: "true"; an unlabelled one is refused.
+                    properties:
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  endpoint:
+                    description: |-
+                      Endpoint is the https URL of the S3 API, e.g. https://s3.eu-west-1.amazonaws.com
+                      or a MinIO/Ceph/R2 endpoint. Plain http is refused. Addressing is path-style.
+                    pattern: ^https://
+                    type: string
+                  prefix:
+                    description: Prefix is prepended to every key. Include a trailing
+                      slash.
+                    type: string
+                  region:
+                    default: us-east-1
+                    description: Region is the signing region; most S3-compatible
+                      stores accept us-east-1.
+                    type: string
+                required:
+                - bucket
+                - credentialsSecretRef
+                - endpoint
+                type: object
               type:
                 description: |-
                   SinkType is where a BurnInRun's verdict is exported.
@@ -124,6 +166,7 @@ spec:
                 - Webhook
                 - Prometheus
                 - ConfigMap
+                - S3
                 - OTLP
                 type: string
               webhook:
@@ -391,6 +434,48 @@ spec:
                 required:
                 - endpoint
                 type: object
+              s3:
+                description: S3 config (Type=S3).
+                properties:
+                  bucket:
+                    type: string
+                  credentialsSecretRef:
+                    description: |-
+                      CredentialsSecretRef names a Secret in the sink's namespace holding
+                      accessKeyId and secretAccessKey, and optionally sessionToken. The Secret must carry the label
+                      burnin.glimmer.ai/sink-credential: "true"; an unlabelled one is refused.
+                    properties:
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  endpoint:
+                    description: |-
+                      Endpoint is the https URL of the S3 API, e.g. https://s3.eu-west-1.amazonaws.com
+                      or a MinIO/Ceph/R2 endpoint. Plain http is refused. Addressing is path-style.
+                    pattern: ^https://
+                    type: string
+                  prefix:
+                    description: Prefix is prepended to every key. Include a trailing
+                      slash.
+                    type: string
+                  region:
+                    default: us-east-1
+                    description: Region is the signing region; most S3-compatible
+                      stores accept us-east-1.
+                    type: string
+                required:
+                - bucket
+                - credentialsSecretRef
+                - endpoint
+                type: object
               type:
                 description: |-
                   SinkType is where a BurnInRun's verdict is exported.
@@ -404,6 +489,7 @@ spec:
                 - Webhook
                 - Prometheus
                 - ConfigMap
+                - S3
                 - OTLP
                 type: string
               webhook:

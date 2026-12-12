@@ -60,6 +60,19 @@ func TestMirroredStructsAgree(t *testing.T) {
 			reflect.TypeOf(contract.ArtifactRef{}))
 	})
 
+	// The pair-matrix fold exists twice for the same reason ArtifactRef does.
+	t.Run("PairMatrix", func(t *testing.T) {
+		assertSameJSONShape(t,
+			reflect.TypeOf(burninv1alpha1.PairMatrixSummary{}),
+			reflect.TypeOf(contract.PairMatrixSummary{}))
+		assertSameJSONShape(t,
+			reflect.TypeOf(burninv1alpha1.PairMatrixNode{}),
+			reflect.TypeOf(contract.PairMatrixNode{}))
+		assertSameJSONShape(t,
+			reflect.TypeOf(burninv1alpha1.PairMatrixLink{}),
+			reflect.TypeOf(contract.PairMatrixLink{}))
+	})
+
 	t.Run("NotEvaluated", func(t *testing.T) {
 		assertSameJSONShape(t,
 			reflect.TypeOf(burninv1alpha1.NotEvaluated{}),

@@ -183,7 +183,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 }
 
 func main() {
-	var metricsAddr, probeAddr, clusterName string
+	var metricsAddr, probeAddr, clusterName, allowNodeCycling string
 	var enableLeaderElection bool
 	var watchNamespaces string
 	var allowEviction bool
@@ -201,6 +201,10 @@ func main() {
 			"a verdict attributed to the wrong fleet is worse than one attributed to none.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. Ensures only one active manager.")
+	flag.StringVar(&allowNodeCycling, "allow-node-cycling", "",
+		"Comma-separated node-cycle methods this operator may carry out: power-cycle, reboot, "+
+			"link-flap. Empty (the default) allows none, and a profile with a node-cycle test is "+
+			"refused at run start: rebooting a fleet is enabled here, never by a profile alone.")
 	flag.BoolVar(&allowEviction, "allow-eviction", false,
 		"The operator's role grants create on pods/eviction (the chart's drain.allowEviction). Off, a run "+
 			"with spec.target.drain.mode Evict is refused at start with reason EvictionNotGranted.")
@@ -280,6 +284,12 @@ func main() {
 	}
 	racks.RampNodes = int32(rampNodes)
 
+	allowedCycles, err := controller.ParseAllowedCycleMethods(allowNodeCycling)
+	if err != nil {
+		setupLog.Error(err, "invalid flag")
+		os.Exit(1)
+	}
+
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
 	// Projected by config/manager through the downward API. Two things need it:
@@ -343,6 +353,8 @@ func main() {
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		// #764: off unless whoever runs the operator turned it on.
+		AllowedCycleMethods: allowedCycles,
 		// Sink delivery runs on the outbox's own workers, never inside a
 		// reconcile: a slow webhook must not delay a pod kill or a cordon
 		// release on any run. SetupWithManager starts it with the manager.

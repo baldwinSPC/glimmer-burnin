@@ -619,6 +619,11 @@ func podForTest(
 		container.Env = append(container.Env, rv.env(run.Namespace)...)
 	}
 
+	// redfish-oob (#680): the endpoint for THIS node and the credential as
+	// secretKeyRef references — see redfish.go. Contract-owned names, so
+	// spec.runner.env cannot override them (refuseReservedEnvOverride).
+	container.Env = append(container.Env, redfishEnv(spec.Redfish, node)...)
+
 	var volumes []corev1.Volume
 	var initContainers []corev1.Container
 	if spec.Runner != nil {
@@ -735,6 +740,13 @@ func podForTest(
 			// test names any.
 			SecurityContext: podSecurityContext(spec.Runner),
 		},
+	}
+
+	if spec.Redfish != nil {
+		// The one runner holding a credential has no use for a
+		// ServiceAccount token as well; it talks to a BMC, not the apiserver.
+		automount := false
+		pod.Spec.AutomountServiceAccountToken = &automount
 	}
 
 	if rv != nil {

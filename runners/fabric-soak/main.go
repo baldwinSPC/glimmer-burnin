@@ -29,11 +29,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -250,7 +252,16 @@ func run() int {
 	if perr != nil {
 		return fin(exitError, "choosing an RDMA port: %v", perr)
 	}
-	logf("fabric-soak: using %s (%s)", port, why)
+	logf("fabric-soak: route to the peer: %s (%s)", port, why)
+
+	// EVERY ACTIVE rail, not only the routed one (#726): the soak rotates its
+	// windows across all of them, in both directions — see rotation.go.
+	for i := range ports {
+		if ports[i].active() && railKey(ports[i]) != railKey(port) {
+			resolveGID(&ports[i], nil)
+		}
+	}
+	rails, railErr := exercisableRails(ports, port, subnetOf)
 
 	// Size the transfer to the memlock budget rather than letting perftest
 	// discover the limit the hard way, one window at a time.
@@ -272,15 +283,59 @@ func run() int {
 	defer watchKernelLog(metric)()
 
 	if role == pairRoleServer {
+		// The server is the far end of every window, so its own port counters
+		// are half of the evidence about the link. The baseline is taken
+		// before the listener starts answering, so the client's end-of-soak
+		// request always has one to difference against.
+		sysfs := sysfsRoot()
+		before := readRailCounters(sysfs, ports)
+		railReason := ""
+		if railErr != nil {
+			railReason = railErr.Error()
+		}
+		cs := newControlServer(func() (railCounters, railCounters) {
+			return before, readRailCounters(sysfs, ports)
+		}, rails, railReason, peerIP.String())
 		// The one real handshake is done; keep the listener answering the
-		// kubelet's readinessProbe for the rest of this pod's life without
-		// blocking the soak loop below.
-		go tolerateProbes(probeListener)
-		result := runServer(deadline, port, messageBytes, qps)
+		// kubelet's readinessProbe and the client's requests — its rails, each
+		// window, these counters — for the rest of this pod's life.
+		go serveControl(probeListener, cs)
+		if railErr != nil {
+			// Said to the client too, which decides and names the rail in its
+			// Error; waiting until it has asked is what gets it there.
+			select {
+			case <-cs.servedCh:
+			case <-time.After(time.Until(deadline)):
+			}
+			return fin(exitError, "a rail on this node cannot be exercised: %v", railErr)
+		}
+		result := runServer(deadline, cs, ports, before)
 		debugNeverExit(result)
 		return result
 	}
-	return runClient(port, peerHost, peerNode, duration, windowSeconds, messageBytes, qps, soft)
+
+	if railErr != nil {
+		return fin(exitError, "a rail on this node cannot be exercised, and the soak runs every rail: %v", railErr)
+	}
+	serverRails, err := fetchServerRails(peers, peerHost, healthPort, 60*time.Second)
+	if err != nil {
+		return fin(exitError, "%v — the link was never exercised", err)
+	}
+	pairs, err := pairRails(rails, serverRails)
+	if err != nil {
+		return fin(exitError, "pairing the two nodes' rails: %v", err)
+	}
+	rot := newRotation(pairs)
+	for _, p := range pairs {
+		logf("fabric-soak: rail pair %s (%s)", p, p.why)
+	}
+	if err := checkCoverage(duration, windowSeconds, rot); err != nil {
+		return fin(exitError, "%v", err)
+	}
+	logf("fabric-soak: rotating %d windows of %ds across %d rail pair(s) in both directions",
+		duration/windowSeconds, windowSeconds, len(pairs))
+	wr := newWindowRunner(peers, peerHost, healthPort, windowSeconds, messageBytes, qps)
+	return runClient(rot, wr, ports, peerHost, peerNode, healthPort, duration, soft)
 }
 
 // debugNeverExit is a TEST-ONLY knob, never meant to reach a real fleet's
@@ -336,97 +391,60 @@ func serverDeadline(start time.Time, durationSeconds, windowSeconds int) time.Ti
 // own comment on why it is not recomputed here.
 //
 // The server never decides — the client is the deciding side at Pair scope, as
-// everywhere in this project. It restarts ib_write_bw for each window because
-// perftest's server exits when its client disconnects, and a soak is many
-// connections rather than one long one.
-func runServer(deadline time.Time, port rdmaPort, messageBytes, qps int) int {
-	restarts := 0
+// everywhere in this project. It takes its part in each window when the client
+// asks over the control channel (controlServer.window): a listener for a
+// forward window, the sender for a reverse one.
+func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before railCounters) int {
+	time.Sleep(time.Until(deadline))
+	cs.stopRunning()
+	launches := cs.launches.Load()
 
-	for time.Now().Before(deadline) {
-		cmd := exec.Command("ib_write_bw", serverArgs(port, messageBytes, qps)...)
-		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-		if err := cmd.Start(); err != nil {
-			return fin(exitError, "starting the ib_write_bw server: %v", err)
-		}
-		_ = cmd.Wait() // a client disconnect ends it; that is the normal case
-		restarts++
-	}
-
-	metric("soakServerRestarts", strconv.Itoa(restarts))
-	// "restart(s)", never "window(s)": restarts is how many times THIS LOOP
-	// re-invoked ib_write_bw, not how many windows actually completed — the
-	// server has no client-side view of that and never decides the verdict
-	// (see above). Printed as a completed-work count, this line read as a
-	// productive soak on a run where every single window failed and the
-	// server was in a sub-second crash loop the whole time (#480) — the exact
-	// "declare only what was positively established" mistake this project
-	// exists to catch elsewhere, reached here because nobody wrote a test
-	// against the WORDING of a message this metric already named honestly.
-	logf("fabric-soak: server finished after %d restart(s)", restarts)
+	metric("soakServerRestarts", strconv.FormatInt(launches, 10))
+	// Logged here as evidence over the server's whole life. The METRIC is
+	// serverLinkErrorEvents on the client's result, from the snapshot the
+	// client fetched after its last window (serveControl): the client decides
+	// the pair, so that is where a threshold on it is evaluated.
+	logServerCounters(before, readRailCounters(sysfsRoot(), ports))
+	// "launch(es)", never "window(s)": this counts how many times THIS END
+	// started perftest, not how many windows completed — the server has no
+	// view of that and never decides the verdict (see above). Printed as a
+	// completed-work count, this line once read as a productive soak on a run
+	// where every window failed (#480).
+	logf("fabric-soak: server finished after %d perftest launch(es)", launches)
 	fmt.Println("\nThis is the SERVER end. The client's result is the link's verdict.")
 	return exitPass
 }
 
 // runClient iterates the measurement and decides.
-func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds, messageBytes, qps int, memlockSoft uint64) int {
+func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerNode string, healthPort, duration int, memlockSoft uint64) int {
 	deadline := time.Now().Add(time.Duration(duration) * time.Second)
 
 	// The counter baseline is taken HERE, immediately before the first window,
 	// not at process start: everything between is setup, and a delta that
 	// included it would attribute the setup's errors to the soak.
-	sysfs := strings.TrimSpace(os.Getenv("FABRIC_SOAK_SYSFS"))
-	if sysfs == "" {
-		sysfs = "/sys"
-	}
-	before := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
+	sysfs := sysfsRoot()
+	before := readRailCounters(sysfs, ports)
 
 	var s soak
-	lastEmit := time.Now()
-
-	for time.Now().Before(deadline) {
-		out, retries, err := runWindow(port, peerHost, windowSeconds, messageBytes, qps)
-		s.recordConnectRetries(retries)
-		if err != nil && looksLikeMemlockExhaustion(out) {
-			// Named rather than counted. Every window would fail the same
-			// way, and "the link is dead" is the wrong sentence for a
-			// limit this process could see from the start.
-			s.record(0, false)
-			return fin(exitError, "window %d failed at ibv_create_cq, which is RLIMIT_MEMLOCK "+
-				"exhaustion and not a fabric fault: %s", s.iterations(), memlockAdvice(memlockSoft, uint64(messageBytes)))
-		} else if err != nil && connectRefused(out) {
-			// Same reasoning as memlock, one layer out: the client never
-			// reached the server's control port, so no traffic was attempted
-			// and there is nothing here to say about the fabric. Counted in
-			// its own bucket rather than as a failed window (see
-			// soak.recordConnectFailure).
-			s.recordConnectFailure()
-			logf("fabric-soak: window %d never opened its control connection to %s after %d attempts — "+
-				"counted as a control-connection refusal, not as a link failure",
-				s.iterations()+s.connectFailures, peerHost, windowConnectAttempts)
-		} else if err != nil {
-			s.record(0, false)
-			logf("fabric-soak: window %d failed: %v", s.iterations(), err)
-		} else if bw, perr := parseBandwidth(out); perr != nil {
-			// perftest completed and this runner could not read it. That is a
-			// statement about the parser, not the fabric, so it counts as a
-			// failed WINDOW rather than a Fail — the decision below only fails
-			// on failures, and an unreadable window is one.
-			s.record(0, false)
-			logf("fabric-soak: window %d unreadable: %v", s.iterations(), perr)
-		} else {
-			s.record(bw.AverageGbps, true)
-		}
-
-		if time.Since(lastEmit) >= emitEverySeconds*time.Second {
-			emit(&s, nil, true)
-			lastEmit = time.Now()
-		}
+	if msg := soakWindows(&s, rot, wr, deadline, memlockSoft); msg != "" {
+		return fin(exitError, "%s", msg)
 	}
 
-	after := readPortCounters(sysfs, port.Device, strconv.Itoa(port.Port))
-	d, clean := delta(before, after)
+	after := readRailCounters(sysfs, ports)
+	rails, clean, read := railDelta(before, after)
 
-	emit(&s, &counterReport{delta: d, clean: clean, read: len(before) > 0}, false)
+	// The server end's counters, over the same soak, from the server itself.
+	// Unreachable is an unread end (n/a), never a zero and never a fault in the
+	// link: the control port is this runner's own machinery.
+	server := counterReport{}
+	if sb, sa, ferr := fetchPeerCounters(wr.peers, peerHost, healthPort, 10*time.Second); ferr != nil {
+		logf("fabric-soak: %v; serverLinkErrorEvents is n/a", ferr)
+	} else {
+		server.rails, server.clean, server.read = railDelta(sb, sa)
+	}
+
+	emit(&s, rot, &counterReport{rails: rails, clean: clean, read: read}, false)
+	emitServerCounters(server)
 
 	st, ok := s.stats()
 	if !ok {
@@ -436,6 +454,29 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	if f := s.failures(); f > 0 {
 		return fin(exitFail, "%d of %d windows failed against %s (node %s); the link carried traffic "+
 			"and stopped carrying it", f, s.iterations(), peerHost, peerNode)
+	}
+	if missing := rot.unexercised(&s); len(missing) > 0 {
+		// The soak covers every rail in both directions or it says it did not.
+		// A slot no window ever ran on was never measured, and a pass over the
+		// slots that were would certify a rail nobody tested.
+		return fin(exitError, "no window ran on %s against %s (node %s): the soak could not set them up, "+
+			"so those rails and directions are unjudged", strings.Join(missing, "; "), peerHost, peerNode)
+	}
+	if read && !clean {
+		// A counter that went backwards means a port was reset or vanished
+		// during the soak. linkErrorEvents is n/a, which a threshold fails
+		// closed on, but a profile without one would pass a node whose link
+		// bounced mid-run, so the run itself says it could not be judged.
+		return fin(exitError, "a port error counter went backwards or disappeared during the soak against %s "+
+			"(node %s), so the port was reset mid-run and the error delta over the window does not exist; "+
+			"the link is unjudged", peerHost, peerNode)
+	}
+	if server.read && !server.clean {
+		// The same, at the far end: a reset at either end of a link is a
+		// reset of the link.
+		return fin(exitError, "a port error counter went backwards or disappeared on the %s end (node %s) "+
+			"during the soak, so its port was reset mid-run and the error delta over the window does not exist; "+
+			"the link is unjudged", pairRoleServer, peerNode)
 	}
 
 	logf("fabric-soak: %d windows, min %.2f / mean %.2f / max %.2f Gb/s, sd %.2f",
@@ -453,9 +494,127 @@ func runClient(port rdmaPort, peerHost, peerNode string, duration, windowSeconds
 	return exitPass
 }
 
+// soakWindows runs windows until deadline, each on the rotation's next slot,
+// and accumulates them into s. It returns a non-empty message only for the one
+// fault that ends the soak early as an Error: memlock exhaustion, which every
+// later window would repeat.
+func soakWindows(s *soak, rot *rotation, wr windowRunner, deadline time.Time, memlockSoft uint64) string {
+	lastEmit := time.Now()
+	for n := 0; time.Now().Before(deadline); n++ {
+		sl := rot.at(n)
+		pair, dir := rot.pairs[rot.slots[sl].pair], rot.slots[sl].dir
+		out, retries, err := wr.run(pair, dir)
+		s.recordConnectRetries(retries)
+		switch {
+		case errors.Is(err, errWindowSetup):
+			// The window never reached the fabric: one end could not set it up.
+			// Counted with the refusals below, not as a failed window, and
+			// named at the end if its slot never ran at all.
+			s.recordConnectFailure()
+			logf("fabric-soak: window on %s was not set up: %v", rot.name(sl), err)
+			time.Sleep(time.Second)
+		case err != nil && looksLikeMemlockExhaustion(out):
+			// Named rather than counted. Every window would fail the same
+			// way, and "the link is dead" is the wrong sentence for a
+			// limit this process could see from the start.
+			s.recordAt(sl, 0, false)
+			return fmt.Sprintf("window %d (%s) failed at ibv_create_cq, which is RLIMIT_MEMLOCK "+
+				"exhaustion on the sending node and not a fabric fault: %s", s.iterations(), rot.name(sl),
+				memlockAdvice(memlockSoft, uint64(wr.messageBytes)))
+		case err != nil && connectRefused(out):
+			// Same reasoning as memlock, one layer out: the sender never
+			// reached the listener's control port, so no traffic was attempted
+			// and there is nothing here to say about the fabric. Counted in
+			// its own bucket rather than as a failed window (see
+			// soak.recordConnectFailure).
+			s.recordConnectFailure()
+			logf("fabric-soak: window on %s never opened its control connection after %d attempts — "+
+				"counted as a control-connection refusal, not as a link failure",
+				rot.name(sl), windowConnectAttempts)
+		case err != nil:
+			s.recordAt(sl, 0, false)
+			logf("fabric-soak: window %d on %s failed: %v", s.iterations(), rot.name(sl), err)
+		default:
+			if bw, perr := parseBandwidth(out); perr != nil {
+				// perftest completed and this runner could not read it. That is
+				// a statement about the parser, not the fabric, so it counts as
+				// a failed WINDOW rather than a Fail — the decision below only
+				// fails on failures, and an unreadable window is one.
+				s.recordAt(sl, 0, false)
+				logf("fabric-soak: window %d on %s unreadable: %v", s.iterations(), rot.name(sl), perr)
+			} else {
+				s.recordAt(sl, bw.AverageGbps, true)
+			}
+		}
+
+		if time.Since(lastEmit) >= emitEverySeconds*time.Second {
+			emit(s, rot, nil, true)
+			lastEmit = time.Now()
+		}
+	}
+	return ""
+}
+
+// sysfsRoot is where port counters are read from; FABRIC_SOAK_SYSFS exists so a
+// test can point it at a fixture tree.
+func sysfsRoot() string {
+	if v := strings.TrimSpace(os.Getenv("FABRIC_SOAK_SYSFS")); v != "" {
+		return v
+	}
+	return "/sys"
+}
+
+// emitServerCounters reports, on the CLIENT's result, the server end's
+// port-counter delta from its baseline to the client's last window. n/a, never
+// zero, when the server could not be asked, read nothing, or a counter went
+// backwards.
+func emitServerCounters(c counterReport) {
+	if !c.read || !c.clean {
+		metric("serverLinkErrorEvents", "n/a")
+		return
+	}
+	metric("serverLinkErrorEvents", strconv.FormatInt(c.rails.total(), 10))
+	metric("serverFabricRailsRead", strconv.Itoa(len(c.rails)))
+	for _, rail := range sortedRails(c.rails) {
+		for name, v := range c.rails[rail] {
+			logf("fabric-soak: server %s %s delta %d", rail, name, v)
+		}
+	}
+}
+
+// logServerCounters is the server's own log of its delta over its whole life:
+// evidence in its pod log, not a metric (see runServer).
+func logServerCounters(before, after railCounters) {
+	rails, clean, read := railDelta(before, after)
+	switch {
+	case !read:
+		logf("fabric-soak: server read no port counters")
+	case !clean:
+		logf("fabric-soak: a server port counter went backwards or disappeared — the port was reset mid-soak")
+	default:
+		logf("fabric-soak: server port error counters moved %d over its life", rails.total())
+		for _, rail := range sortedRails(rails) {
+			for name, v := range rails[rail] {
+				logf("fabric-soak: server %s %s delta %d", rail, name, v)
+			}
+		}
+	}
+}
+
+func sortedRails(r railCounters) []string {
+	out := make([]string, 0, len(r))
+	for k := range r {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // counterReport is the port-counter delta, and whether it is trustworthy.
 type counterReport struct {
-	delta portCounters
+	// rails is the delta of every rail that was ACTIVE and readable at the
+	// baseline, not only the rail carrying the soak.
+	rails railCounters
 	// clean is false when a counter went BACKWARDS, which means the port was
 	// reset mid-soak.
 	clean bool
@@ -469,7 +628,7 @@ type counterReport struct {
 // complete rather than incremental, because the parser is last-occurrence-wins:
 // a partial log then still yields a coherent set rather than a mixture of two
 // windows.
-func emit(s *soak, c *counterReport, partial bool) {
+func emit(s *soak, rot *rotation, c *counterReport, partial bool) {
 	metric("soakIterations", strconv.Itoa(s.iterations()))
 	metric("soakFailedIterations", strconv.Itoa(s.failures()))
 	metric("soakConnectRetries", strconv.Itoa(s.connectRetries))
@@ -485,6 +644,7 @@ func emit(s *soak, c *counterReport, partial bool) {
 			metric("bandwidthSteadyStateDeltaPct", trim(st.driftPct))
 		}
 	}
+	emitRotation(s, rot)
 
 	if c == nil {
 		// A periodic emission takes no counter reading: differencing against a
@@ -505,11 +665,15 @@ func emit(s *soak, c *counterReport, partial bool) {
 		logf("fabric-soak: a port counter decreased — the port was reset mid-soak, so the " +
 			"error delta over this window cannot be computed")
 	default:
-		metric("linkErrorEvents", strconv.FormatInt(c.delta.total(), 10))
-		for name, v := range c.delta {
-			// Evidence, so the single number above can be explained. Keys are
-			// the kernel's own counter names, echoed rather than renamed.
-			logf("fabric-soak: %s delta %d", name, v)
+		metric("linkErrorEvents", strconv.FormatInt(c.rails.total(), 10))
+		metric("fabricRailsRead", strconv.Itoa(len(c.rails)))
+		for _, rail := range sortedRails(c.rails) {
+			// Evidence, so the single number above can be explained and a
+			// repair can be sent to the right port. Counter names are the
+			// kernel's own, echoed rather than renamed.
+			for name, v := range c.rails[rail] {
+				logf("fabric-soak: %s %s delta %d", rail, name, v)
+			}
 		}
 	}
 	_ = partial
@@ -571,8 +735,7 @@ func connectRefused(out string) bool {
 }
 
 func runWindowOnce(p rdmaPort, peerHost string, seconds, messageBytes, qps int) (string, error) {
-	args := clientArgs(p, peerHost, seconds, messageBytes, qps)
-	cmd := exec.Command(args[0], args[1:]...)
+	cmd := exec.Command(perftestBin, clientArgs(p, peerHost, seconds, messageBytes, qps)...)
 	var sb strings.Builder
 	// stderr is CAPTURED AS WELL AS FORWARDED. perftest reports a refused
 	// control connection on stderr, and this runner has to read it to tell that
@@ -612,7 +775,7 @@ func serverArgs(p rdmaPort, messageBytes, qps int) []string {
 }
 
 func clientArgs(p rdmaPort, peerHost string, seconds, messageBytes, qps int) []string {
-	a := []string{"ib_write_bw",
+	a := []string{
 		"-d", p.Device,
 		"-i", strconv.Itoa(p.Port),
 		"--report_gbits",

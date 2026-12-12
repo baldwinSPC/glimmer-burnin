@@ -42,6 +42,7 @@
 - apiGroups:
   - burnin.glimmer.ai
   resources:
+  - burninbaselines
   - burninprofiles
   - burninschedules
   - burninsinks
@@ -91,3 +92,9 @@
   - list
   - patch
   - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - create

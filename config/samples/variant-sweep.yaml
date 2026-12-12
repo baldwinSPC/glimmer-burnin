@@ -242,3 +242,111 @@ spec:
             - metric: latencyUs
               comparison: LessThanOrEqual
               value: "10"
+
+---
+# The collective this sweep measures, declared here so the sample applies on
+# its own. Deliberately NOT nccl-allreduce-pair from pair-network-acceptance.yaml:
+# that test pins BURNIN_NCCL_SIZES because its floor was derived from that exact
+# sweep, and the runner refuses a cell that names its sizes twice (the axis and
+# BURNIN_NCCL_SIZES), because the label and the measurement could then disagree.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: nccl-allreduce-link
+spec:
+  kind: nccl
+  scope: Pair
+  durationSeconds: 120
+  hostNetwork: true
+  resources:
+    limits:
+      nvidia.com/gpu: "1"
+  runner:
+    privileged: true
+    hostPaths:
+      - path: /dev/infiniband
+        mountPath: /dev/infiniband
+        readOnly: false
+        type: Directory
+  # No thresholds; see the profile below.
+
+---
+# Message size as an axis (#352): where a marginal link hides.
+#
+# A link's bandwidth-versus-message-size curve is where a marginal fabric shows
+# itself. Large messages amortise per-transfer overhead and approach line rate
+# on almost any electrically sound link; small messages expose per-operation
+# cost — queue-pair setup, completion handling, PCIe round trips. A fabric with a
+# healthy 8 MiB number and a poor 8 KiB number degrades every collective on the
+# fleet while passing a single-size bandwidth gate.
+#
+# Both fabric runners READ the axis: `messageBytes` becomes
+# BURNIN_VARIANT_MESSAGEBYTES, one byte count or a comma-separated list (at most
+# eight, each a power of two from 1 B to 4 GiB — anything else is refused as an
+# Error rather than measured under a label it cannot honour). Each swept size is
+# reported under a name that carries the size, registered in pkg/contract as a
+# bounded family:
+#
+#   ib-write-bw  bandwidthAt<size>Gbps   latencyAt<size>Us
+#   nccl         busBandwidthAt<size>GBs latencyAt<size>Us
+#
+# where <size> is 4KiB, 64KiB, 1MiB, ... — so a gate is written against the size,
+# not against whatever the image happens to sweep. With three or more sizes in
+# one cell the runner also reports the curve's SHAPE:
+#
+#   bandwidthPlateauGbps / busBandwidthPlateauGBs   mean of the points within
+#                                                   10% of the best
+#   bandwidthKneeBytes   / busBandwidthKneeBytes    smallest size reaching half
+#                                                   the plateau
+#
+# The knee is the shape gate: a link whose small messages degrade moves its knee
+# right while its plateau, and its bandwidthGbps, stay healthy.
+#
+# ─── THRESHOLDLESS, AND WHY ─────────────────────────────────────────────────
+#
+# No size below 1 MiB has a measured baseline on any fabric in this fleet. Small
+# sizes are legitimately far below line rate, so a floor cannot be borrowed from
+# the 1 MiB number, and this repository has been bitten by a threshold taken from
+# a label rather than from hardware. Run this profile with spec.baseline on the
+# BurnInRun to gather the distribution (#353), then pin per cell. Once measured,
+# a cell's gates look like this — every value below is a placeholder:
+#
+#   thresholds:
+#     - {metric: bandwidthAt4KiBGbps, comparison: GreaterThanOrEqual, value: "<measured>"}
+#     - {metric: bandwidthKneeBytes,  comparison: LessThanOrEqual,    value: "<measured>"}
+#     - {metric: latencyAt4KiBUs,     comparison: LessThanOrEqual,    value: "<measured>"}
+#
+# A gate on a size a cell did not sweep names a metric that cell never emits,
+# and fails closed — so a sweep and its gates are one decision, as they are for
+# busBandwidthGBs in pair-network-acceptance.yaml.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: fabric-message-size-sweep
+spec:
+  failFast: false
+  tests:
+    - testRef: ib-write-bw-link
+      variants:
+        # One cell per size: each point is its own result, so each can carry
+        # its own gate and its own verdict. Every cell measures bandwidth AND
+        # latency at its size (no measurand axis means both).
+        - name: msg-4k
+          axes: {messageBytes: "4096"}
+        - name: msg-64k
+          axes: {messageBytes: "65536"}
+        - name: msg-1m
+          axes: {messageBytes: "1048576"}
+        # The whole curve in one execution, for the shape metrics. The 60s
+        # window is shared across the points (at least 5s each), so it is
+        # given longer.
+        - name: curve
+          axes: {messageBytes: "4096,65536,1048576,8388608"}
+          durationSeconds: 120
+
+    # nccl sweeps in one execution anyway, so one cell carries the whole curve
+    # and every point of it is gateable by name.
+    - testRef: nccl-allreduce-link
+      variants:
+        - name: curve
+          axes: {messageBytes: "65536,1048576,8388608,67108864,268435456"}
