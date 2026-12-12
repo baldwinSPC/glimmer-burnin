@@ -1202,8 +1202,9 @@ the invariants; the playbook is the procedure, and it does not restate them.
   runner is its own Docker build context and `COPY` cannot reach outside one, so
   shared code is physically duplicated. Two contract tests make drift impossible
   to land silently: `runners/thermal-soak/soak_contract_test.go` for the soak
-  pair (`soak_core.cuh`, `nvml_dynamic.h`, and clockprobe's subset of that
-  header), and `runners/ib-write-bw/fabric_contract_test.go` for the fabric trio.
+  pair (`soak_core.cuh`, and `nvml_dynamic.h`, which every CUDA runner carries
+  byte-identically since #952), and `runners/ib-write-bw/fabric_contract_test.go`
+  for the fabric trio.
   The fabric table is TOTAL — every filename present in two or more of
   ib-write-bw/nccl/gpudirect-rdma must be declared either shared (byte-identical)
   or forked (with the reason), and a new duplicate fails until it is. nccl's

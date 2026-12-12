@@ -1165,6 +1165,53 @@ var registry = map[string]Metric{
 		// NOT MayBeUnmeasurable, for eccErrors' reason just above: n/a only on
 		// a part with no ECC subsystem, not on every single-device node.
 	},
+	// The window counts split by where on the die the error was (#952): the
+	// DRAM array (HBM or GDDR) and on-die SRAM. nvmlDeviceGetMemoryErrorCounter
+	// reports them on parts that split them, and a part that does not declares
+	// them n/a. Subsets of eccCorrected/eccUncorrected, which are the gates;
+	// these say which memory to look at.
+	"eccCorrectedDram": {
+		Name: "eccCorrectedDram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of CORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test's own load window — the difference of NVML's volatile DRAM counter, summed over every device measured. A subset of eccCorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrectedDram": {
+		Name: "eccUncorrectedDram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of UNCORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test's own load window — the difference of NVML's volatile DRAM counter, summed over every device measured. A subset of eccUncorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccCorrectedSram": {
+		Name: "eccCorrectedSram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of CORRECTED ECC errors in the device's on-die SRAM during the test's own load window — the difference of NVML's volatile SRAM counter, summed over every device measured. A subset of eccCorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrectedSram": {
+		Name: "eccUncorrectedSram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of UNCORRECTED ECC errors in the device's on-die SRAM during the test's own load window — the difference of NVML's volatile SRAM counter, summed over every device measured. A subset of eccUncorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The corrected half of eccUncorrectedLifetime, and like it a LIFETIME
+	// total (NVML's aggregate counter): Last across windows, never summed.
+	"eccCorrectedLifetime": {
+		Name: "eccCorrectedLifetime", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of CORRECTED ECC errors the device has accumulated since its counter was last reset (NVML's aggregate counter), summed over every GPU measured — the part's history, not this test's window. A LIFETIME total: a segmented run keeps the last reading. The count during a load window is eccCorrected",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"memoryErrors": {
 		Name: "memoryErrors", Unit: UnitNone,
 		FaultCounter: true,
@@ -1348,6 +1395,17 @@ var registry = map[string]Metric{
 	"vramCoveragePct": {
 		Name: "vramCoveragePct", Unit: UnitPercent,
 		Description:  "share of the device's TOTAL memory the pattern test wrote and read back, on the least-covered device; the working set is a fraction of what was free at start less a fixed reserve, so a healthy discrete part reads about 85-90% at the default fraction",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The soak's own coverage self-report (#952), the soak-family twin of
+	// vramCoveragePct: how much of each device the GEMM load's operand sets
+	// occupy. About 1% of a large part with BURNIN_SOAK_MEMORY_FRACTION off;
+	// what the fill reached with it on.
+	"soakMemoryCoveragePct": {
+		Name: "soakMemoryCoveragePct", Unit: UnitPercent,
+		Description:  "share of the device's TOTAL memory the soak's GEMM operand sets (and its shared result buffer) occupy, on the least-covered device. About 1% of a large part by default; with BURNIN_SOAK_MEMORY_FRACTION set, the fraction asked for less the fixed 512 MiB reserve and any set the allocator refused. A floor on it is what makes a soak a full-memory soak",
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,

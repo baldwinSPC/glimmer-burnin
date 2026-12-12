@@ -30,8 +30,10 @@
 // Corrected errors never fail here: they are ECC doing its job, and a profile
 // that wants a ceiling on them gates eccCorrected against its own fleet.
 //
-// Byte-identical in thermal-soak, power-swing, thermal-soak-rocm and
-// power-swing-rocm; runners/sharedsource_test.go fails if a copy drifts.
+// Byte-identical in thermal-soak, power-swing, thermal-soak-rocm,
+// power-swing-rocm, and (through mem_health.h, #952) vram-pattern, memory-bw,
+// clockprobe and gemm-sweep; runners/sharedsource_test.go fails if a copy
+// drifts.
 
 #ifndef BURNIN_ECC_GATE_H
 #define BURNIN_ECC_GATE_H

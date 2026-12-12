@@ -274,6 +274,11 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"totalKernelMs":              {UnitMilliseconds, ThresholdUseEvidence},
 		"eccErrors":                  {UnitNone, ThresholdUseAcceptance},
 		"eccUncorrectedLifetime":     {UnitNone, ThresholdUseAcceptance},
+		"eccCorrectedLifetime":       {UnitNone, ThresholdUseAcceptance},
+		"eccCorrectedDram":           {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrectedDram":         {UnitNone, ThresholdUseAcceptance},
+		"eccCorrectedSram":           {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrectedSram":         {UnitNone, ThresholdUseAcceptance},
 		"eccCorrected":               {UnitNone, ThresholdUseAcceptance},
 		"eccUncorrected":             {UnitNone, ThresholdUseAcceptance},
 		"eccDbeTotal":                {UnitNone, ThresholdUseAcceptance},
@@ -308,6 +313,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"vramMiscompares":            {UnitNone, ThresholdUseAcceptance},
 		"vramBitFlips":               {UnitNone, ThresholdUseAcceptance},
 		"vramCoveragePct":            {UnitPercent, ThresholdUseAcceptance},
+		"soakMemoryCoveragePct":      {UnitPercent, ThresholdUseAcceptance},
 		"vramTestedGB":               {UnitGigabytes, ThresholdUseEvidence},
 		"vramPatternRounds":          {UnitNone, ThresholdUseEvidence},
 		"vramFaultyRanges":           {UnitNone, ThresholdUseEvidence},
@@ -1020,6 +1026,7 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		// for damage it does not have. runners/host-health/README.md is the
 		// source: "Damage is lifetime, events are windowed."
 		"eccUncorrectedLifetime": {AggLast, "NVML reports the aggregate since reset, not the window"},
+		"eccCorrectedLifetime":   {AggLast, "NVML reports the aggregate since reset, not the window"},
 		"remappedRows":           {AggLast, "likewise a lifetime total"},
 
 		// The soak family's eccErrors is the OTHER measurand: the difference of

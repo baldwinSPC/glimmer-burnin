@@ -131,6 +131,7 @@
 
 #include "cuda_arch_gate.h"
 #include "device_fold.h"
+#include "mem_health.h"
 #include "nvml_dynamic.h"
 #include "soak_series.h"
 #include "spec_check.h"
@@ -1098,6 +1099,18 @@ int main() {
     }
   }
 
+  // ── memory health around the window (#952) ──────────────────────────────
+  // ECC, the row remapper, the PCIe link and the kernel log's Xid lines, read
+  // immediately before the load and after it (mem_health.h). A part that
+  // holds its clock while correcting a flood of ECC errors, or logs a fatal
+  // Xid, is not a clean pass on clock alone.
+  std::vector<std::string> busIds(planCount);
+  for (int i = 0; i < planCount; ++i) {
+    char bus[32] = {0};
+    if (cudaDeviceGetPCIBusId(bus, sizeof(bus), i) == cudaSuccess) busIds[i] = bus;
+  }
+  burnin::memhealth::Window health(&nvml, busIds);
+
   // ── run every device ─────────────────────────────────────────────────────
   std::vector<DeviceResult> results(planCount);
   if (conc.mode == devices::Concurrency::All) {
@@ -1114,6 +1127,8 @@ int main() {
                   nvml, &results[i]);
     }
   }
+  health.end();
+  const burnin::memhealth::Summary memSummary = health.summarize();
   nvml.close();
 
   // Merge every device's own warnings/unsupported-reads into the process
@@ -1279,11 +1294,17 @@ int main() {
     }
   }
 
+  burnin::memhealth::print(stdout, memSummary);
   emitCommon();
 
   // ── combine per-device outcomes into the machinery/verdict exit code ─────
   std::vector<int> codes;
   for (auto &r : results) codes.push_back(r.exitCode);
+  // An uncorrected ECC error or a fatal Xid on a device under test during the
+  // window is a measured fact about the hardware: it fails the node whatever
+  // the clock did, and outranks an Error (mem_health.h, ecc_gate.h).
+  const std::string memFail = burnin::memhealth::failReason(memSummary);
+  if (!memFail.empty()) codes.push_back(kExitFail);
   // A device that declared the test inapplicable to ITSELF is set aside, not
   // allowed to turn a board whose other devices were measured into a Skip: the
   // measured devices are judged, and the set-aside ones are counted and named
@@ -1311,6 +1332,7 @@ int main() {
       reasons += r.reason;
     }
   }
+  if (combined == kExitFail && !memFail.empty()) reasons += (reasons.empty() ? "" : "; ") + memFail;
   if (reasons.empty()) reasons = "no device could be measured";
   if (combined == kExitFail) return fail(reasons);
   if (combined == kExitSkip) return skip(reasons);

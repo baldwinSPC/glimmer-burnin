@@ -20,10 +20,12 @@ every pattern of every completed round, on every device the pod was allocated â€
 and the working set covered `vramCoveragePct` of the least-covered device's
 total memory.
 
-It does **not** claim anything about errors ECC corrected silently: with ECC
-on, a single-bit error is fixed before the runner reads it. The soak kinds
-report `eccErrors` for that. An **uncorrectable** ECC error surfaces as a CUDA
-error and is a Fail, because it was measured.
+The patterns alone cannot see errors ECC corrected silently: with ECC on, a
+single-bit error is fixed before the runner reads it. That is what the memory
+health block below is for: NVML's counters are read around the window, so a
+part that corrected its way through the patterns reports `eccCorrected`, and a
+profile bounds it. An **uncorrectable** ECC error is a Fail, whether it
+surfaced as a CUDA error or only in the counters.
 
 ## Working set
 
@@ -39,7 +41,9 @@ as 1 GiB ranges. If the allocator refuses a range the claim stops there, and
 the shortfall shows up in `vramCoveragePct` for the gate to judge.
 
 `vram_budget.h` is byte-identical in this runner and in all five soak runners.
-The soak's `BURNIN_SOAK_MEMORY_FRACTION` fill uses the same budget.
+The soak's `BURNIN_SOAK_MEMORY_FRACTION` fill uses the same budget. It
+refuses to run when it cannot size itself, and reports what it covered as
+`soakMemoryCoveragePct` (#952).
 
 ### Why the coverage floor is 80
 
@@ -94,12 +98,41 @@ Every faulty 1 GiB range gets its own `# vram-pattern device N range [...]`
 line, up to 32 per device. Those lines contain no `=`, so the parser cannot
 store them as metrics.
 
+## Memory health (#952)
+
+`mem_health.h`, shared byte-for-byte with `memory-bw`, `clockprobe` and
+`gemm-sweep`, reads every device immediately before the first pattern and
+after the last, and watches the kernel log in between:
+
+| Runner key | Canonical | What |
+|---|---|---|
+| `ecc_corrected`, `ecc_uncorrected`, `ecc_errors` | `eccCorrected`, `eccUncorrected`, `eccErrors` | NVML volatile counters, window delta, summed over devices |
+| `ecc_corrected_dram`, `ecc_uncorrected_dram`, `ecc_corrected_sram`, `ecc_uncorrected_sram` | `eccCorrectedDram`, ... | the same split by location (`nvmlDeviceGetMemoryErrorCounter`); `n/a` on a part that does not split |
+| `ecc_corrected_lifetime`, `ecc_uncorrected_lifetime` | `eccCorrectedLifetime`, `eccUncorrectedLifetime` | NVML aggregate counters at the end: history, not the window |
+| `remapped_rows`, `remapped_rows_pending`, `remapped_rows_failure` | `remappedRows`, `remappedRowsPending`, `remappedRowsFailure` | `nvmlDeviceGetRemappedRows` at the end; pending and failure count devices |
+| `pcie_link_gen_deficit`, `pcie_link_width_deficit` | `pcieLinkGenDeficit`, `pcieLinkWidthDeficit` | max âˆ’ best observed current, worst device |
+| `xid_count`, `xid_fatal_count`, `xid_source`, `xid_windows_watched`, ... | `xidEvents`, `xidFatalEvents`, ... | the soak family's `kmsg/kmsg_watch.h`, over this window |
+
+The soak family's rules carry over. Only a part with no ECC subsystem prints
+`n/a`; ECC switched off, an unreadable counter or one that reset during the
+window omits the key, so a gate on it fails closed. The link deficit is taken
+against the best reading seen, because an idle link steps down to save power.
+The runner fails (exit 1) on an uncorrected error during the window
+(`ecc_gate.h`) and on a fatal Xid attributed to a device under test; the
+remapper states and the corrected count are gated by the profile
+(`config/samples/nvidia-memory-coverage.yaml`). The Xid watch needs `/dev/kmsg`
+mounted with `privileged: true` and `runAsUser: 0`; without it
+`xid_source=none` and the Xid counts are omitted. NVML needs the `utility`
+driver capability, which the image sets; if it still cannot be opened, every
+NVML key is omitted and the reason is on stderr. One
+`# memory-health device N (...)` line per device says what was read.
+
 ## Exit codes
 
 | exit | meaning here |
 |---|---|
 | 0 | every device clean (`VRAM_PATTERN_PASS`) |
-| 1 | a miscompare or an uncorrectable ECC error on any device (`VRAM_PATTERN_FAIL`) |
+| 1 | a miscompare or an uncorrectable ECC error on any device, or a fatal Xid on one during the window (`VRAM_PATTERN_FAIL`) |
 | 2 | nothing to measure: no device, or **every** device an **integrated** part whose memory is host RAM (`VRAM_PATTERN_SKIP`) |
 
 An integrated device beside discrete devices that were measured does not make
@@ -110,7 +143,8 @@ whenever the run is not a Skip, `0` included).
 
 ## Tests
 
-`vram_budget_test.cc` and `vram_pattern_test.cc` are plain C++. They cover
+`vram_budget_test.cc`, `vram_pattern_test.cc` and `mem_health_test.cc` (the
+memory-health block against a fake NVML and a fake kernel log) are plain C++. They cover
 sizing, every pattern's bit coverage, fault-key packing, range bookkeeping and
 the report lines. `runners/cxxtests_test.go` runs them under `make test`. The
 kernels are three grid-stride loops around functions from those headers.
