@@ -666,7 +666,7 @@ func isNonVendorDomain(domain string) bool {
 // domain, and the vendor chooses the runner image: reading the vendor off any
 // domain's first label let `amd.io/gpu.count` claim an AMD accelerator. A
 // domain not on the list names the vendor "unknown" — its facts are still
-// recorded, and "unknown" resolves no vendor image (vendorOf).
+// recorded, and "unknown" resolves no vendor image (vendorsOf).
 //
 // Still branch-free, and still no vendor named in this file.
 func vendorFromDomain(domain string) string {

@@ -209,5 +209,5 @@ func applyPCIVendors(gpus []burninv1alpha1.GPUInfo, labels map[string]string) []
 }
 
 // unknownVendor is the vendor of an accelerator no device-reported fact
-// attributes. vendorOf treats it as no vendor at all.
+// attributes. vendorsOf leaves it out of the node's vendors.
 const unknownVendor = "unknown"
