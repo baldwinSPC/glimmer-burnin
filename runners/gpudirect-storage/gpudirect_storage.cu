@@ -468,7 +468,7 @@ devices::DeviceReport toReport(const DeviceResult &r) {
 // marker is always one of the four literals, so the skip marker is greppable
 // (runners/pins_test.go reads it) and never composed.
 int wholeRun(const char *marker, int code, const std::string &why) {
-  std::printf("%s: %s\n", marker, why.c_str());
+  std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(why).c_str());
   return code;
 }
 
@@ -562,7 +562,7 @@ int main() {
   std::printf("faults_injected=%ld\n", cfg.injectFaults);
   if (!conc.recognised) {
     std::printf("config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"; using sequential\n",
-                concEnv);
+                burnin::devices::sanitizeValue(concEnv).c_str());
   }
   if (cfg.injectFaults > 0) {
     std::printf("# GDS_INJECT_FAULTS=%ld corrupted the file on purpose; this run is a self-test of the detector "

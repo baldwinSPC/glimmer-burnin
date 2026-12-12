@@ -353,7 +353,7 @@ devices::DeviceReport toReport(const DeviceResult &r) {
 }
 
 int wholeRun(const char *marker, int code, const std::string &why) {
-  std::printf("%s: %s\n", marker, why.c_str());
+  std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(why).c_str());
   return code;
 }
 
@@ -509,7 +509,7 @@ int main() {
         std::printf("# vram-pattern device %d: further faulty ranges not listed\n", r.index);
         break;
       }
-      std::printf("%s\n", vp::rangeLine(r.index, t).c_str());
+      std::printf("%s\n", burnin::devices::sanitizeValue(vp::rangeLine(r.index, t)).c_str());
     }
   }
 

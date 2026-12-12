@@ -476,7 +476,7 @@ int emitMarker(const char *marker, const std::string &reason, int code) {
   if (reason.empty()) {
     std::printf("%s\n", marker);
   } else {
-    std::printf("%s: %s\n", marker, reason.c_str());
+    std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reason).c_str());
   }
   std::fflush(stdout);
   return code;

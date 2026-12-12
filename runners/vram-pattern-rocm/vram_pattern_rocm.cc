@@ -390,7 +390,7 @@ int wholeRun(const char *marker, int code, const std::string &why) {
 	// The RAS deltas as evidence on every path; a no-op once the pass path
 	// has already printed and judged them.
 	amdras::process().Close(stdout, nullptr);
-	std::printf("%s: %s\n", marker, why.c_str());
+	std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(why).c_str());
 	return code;
 }
 
@@ -516,7 +516,7 @@ int main() {
 				std::printf("# vram-pattern device %d: further faulty ranges not listed\n", r.index);
 				break;
 			}
-			std::printf("%s\n", vp::rangeLine(r.index, t).c_str());
+			std::printf("%s\n", burnin::devices::sanitizeValue(vp::rangeLine(r.index, t)).c_str());
 		}
 	}
 

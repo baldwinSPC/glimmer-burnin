@@ -124,7 +124,7 @@ int emitMarker(const char *marker, const std::string &why, int code) {
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
-		std::printf("%s: %s\n", marker, why.c_str());
+		std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(why).c_str());
 	}
 	return code;
 }
@@ -803,7 +803,7 @@ static int runMain() {
 		runPeerMatrix(planCount, bufferMiB, peerPasses, peerFloorsOff, &peer);
 		for (const std::string &line : peer.topology) std::printf("%s\n", line.c_str());
 		for (const peermatrix::Cell &c : peer.cells) {
-			std::printf("%s\n", peermatrix::cellLine(c).c_str());
+			std::printf("%s\n", burnin::devices::sanitizeValue(peermatrix::cellLine(c)).c_str());
 		}
 	}
 	const peermatrix::Summary ps = peermatrix::summarize(peer.cells);
