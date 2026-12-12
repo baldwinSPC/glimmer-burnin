@@ -191,7 +191,7 @@ var wantPermissions = map[string]map[string]map[string]string{
 	},
 	"publish-runner.yml": {
 		"guard":   {},
-		"prepare": {"packages": "read"},
+		"prepare": {"contents": "read", "packages": "read"},
 		"build":   {"contents": "read", "packages": "write"},
 		"scan":    {"packages": "read"},
 		"merge":   {"packages": "write", "id-token": "write", "attestations": "write"},
