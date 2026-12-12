@@ -599,7 +599,9 @@ func runTest(
 					return res, fmt.Errorf("journal: %w", err)
 				}
 			}
+			closeWindow := o.NodeTelemetry.window(t.Name, attempt)
 			exec, err := runOnce(ctx, rt, spec, t, attempt, started, runStarted, p, h, now)
+			nodeAgg := closeWindow()
 			if o.Journal != nil && ctx.Err() != nil {
 				// STOPPED, not finished: the journal still holds this attempt
 				// as in flight, and a resume charges it as the interruption it
@@ -622,6 +624,7 @@ func runTest(
 			// no handling here: the colliding name is withheld, so its gate fails
 			// closed and names the metric.
 			parsed, _ = plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode))
+			parsed = mergeNodeTelemetry(parsed, nodeAgg)
 			h.attempt(t.Name, attempt, parsed)
 
 			phase, message, ev = outcome(t, parsed, segmented)
