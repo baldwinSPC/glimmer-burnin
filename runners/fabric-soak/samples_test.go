@@ -14,8 +14,9 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
-// emittedNames runs emit() and emitServerCounters() on a completed soak with every optional metric
-// present and returns the metric names it printed.
+// emittedNames runs emit(), emitServerCounters() and both ends' FabricReport()
+// on a completed soak with every optional metric present and returns the
+// metric names it printed.
 func emittedNames(t *testing.T) map[string]bool {
 	t.Helper()
 	var s soak
@@ -32,6 +33,20 @@ func emittedNames(t *testing.T) map[string]bool {
 		complete: true, readCount: len(countersOfInterest)}
 	emit(&s, nil, &full, false)
 	emitServerCounters(full)
+	// The shared fabric reader (#948) prints its own names: one exercised port
+	// whose error counter was read at both ends, as each end of the Pair.
+	port := func(v uint64) *FabricPortReading {
+		return &FabricPortReading{Key: "mlx5_0/1", Counters: map[string]uint64{"counters/symbol_error": v},
+			Sources: map[string]bool{fabricSrcCounters: true}}
+	}
+	d := DiffFabric(FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": port(0)}},
+		FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": port(0)}})
+	quiet := func(string, ...any) {}
+	for _, serverEnd := range []bool{false, true} {
+		if why := FabricReport(d, serverEnd, metric, quiet); why != "" {
+			t.Fatalf("fixture delta is broken: %s", why)
+		}
+	}
 	os.Stdout = stdout
 	w.Close()
 	out, err := io.ReadAll(r)
