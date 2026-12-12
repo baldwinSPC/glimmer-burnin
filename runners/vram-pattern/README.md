@@ -100,8 +100,8 @@ store them as metrics.
 
 ## Memory health (#952)
 
-`mem_health.h`, shared byte-for-byte with `memory-bw`, `clockprobe` and
-`gemm-sweep`, reads every device immediately before the first pattern and
+`mem_health.h`, shared byte-for-byte with `memory-bw`, `clockprobe`,
+`gemm-sweep` and both `compute-smoke` images, reads every device immediately before the first pattern and
 after the last, and watches the kernel log in between:
 
 | Runner key | Canonical | What |

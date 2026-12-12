@@ -202,7 +202,8 @@ the *runner's* property: `host-health` clamps its window to 30 seconds and
 `compute-smoke` is declared burst-only, so segmenting either would run the same
 short measurement over and over and report it as a week. Only kinds that fill the
 window they are given may be segmented (`thermal-soak`, `gpu-burn`, `power-swing`,
-`clockprobe`, `fabric-soak`, `memory-stress`, `cpu-bench`, and `custom`); any other
+`clockprobe`, `fabric-soak`, `memory-stress`, `cpu-bench`, `p2p-link-soak`,
+`pcie-link-soak`, and `custom`); any other
 kind is refused at plan time, in the operator and in `burnin run`. Every soak also
 carries an implicit `elapsedS >= 0.95 x` (segments x segmentSeconds) gate, so a
 runner that exits 0 early fails the soak instead of counting full segments.
@@ -553,6 +554,26 @@ are kept). A manager restart, or the node's own reboot, resumes the loop from
 there. The health test and the node-cycle test also run on their own, in profile
 order, like a node-cycle test's `probeTest`. `burnin run` refuses
 `thermalCycle`: the loop needs the operator to drive it.
+
+---
+
+## Link and storage soaks
+
+Three Node-scope kinds hold one path of the node under load for the whole
+window, instead of one short measurement. None of them is hardware-verified or
+published, so a test names an image you built from `runners/<kind>` (and its
+`-rocm` sibling) in `spec.runner.image` or `imagesByVendor`.
+
+| Kind | Holds | What fails it | Sample |
+|---|---|---|---|
+| `pcie-link-soak` | host-to-device and device-to-host copies on every allocated device, reading each link's speed, width and AER at both ends while a copy is in flight | a downgrade that persists, uncorrectable AER, a corrupted copy, a fatal kernel-log line | [`pcie-link-soak.yaml`](../config/samples/pcie-link-soak.yaml) |
+| `p2p-link-soak` | GPU-to-GPU copies over every directed peer link (NVLink, XGMI or PCIe P2P), every word verified | a corrupted word, a fatal kernel event; a pair with no peer path is an Error | none |
+| `gpudirect-storage` | NVMe-to-GPU writes and reads through the host's cuFile (NVIDIA only), every word verified | a miscompare or an I/O error; no direct path is an Error | [`gpudirect-storage.yaml`](../config/samples/gpudirect-storage.yaml) |
+
+Bandwidth is reported, not judged by the runner: calibrate the floor on the
+platform, then gate it. Each runner's README says what a pass claims and what it
+needs mounted. The gates the samples ship are in
+[thresholds](thresholds.md#fault-gates-what-fails-a-node-and-where).
 
 ---
 

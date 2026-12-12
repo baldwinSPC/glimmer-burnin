@@ -283,6 +283,10 @@ func OutputRequired(kind contract.TestKind, requireOutput bool) bool {
 var aliases = map[string]map[string]string{
 	"compute-smoke": {
 		"tflops": "throughputTflops",
+		// #952, as for vram-pattern: both compute-smoke images wrap the burst
+		// in mem_health.h and print the soak family's raw Xid keys.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	// Measured against a real GB10 capture (runners/gemm-sweep/testdata,

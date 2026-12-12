@@ -709,15 +709,15 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 }
 
 int wholeRunError(const std::string &why) {
-	std::printf("GEMM_SWEEP_ERROR: %s\n", why.c_str());
+	std::printf("GEMM_SWEEP_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitError;
 }
 int wholeRunFail(const std::string &why) {
-	std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+	std::printf("GEMM_SWEEP_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitFail;
 }
 int wholeRunSkip(const std::string &why) {
-	std::printf("GEMM_SWEEP_SKIP: %s\n", why.c_str());
+	std::printf("GEMM_SWEEP_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitSkip;
 }
 
@@ -736,7 +736,7 @@ int runMain() {
 	}
 	const Precision p = burnin::parsePrecision(raw);
 	if (p == Precision::Unknown) {
-		std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
+		std::printf("%s\n", burnin::devices::sanitizeValue(burnin::refuseMessage(p, raw, 0)).c_str());
 		return kExitError;
 	}
 	std::printf("gemm_precision=%s\n", devices::sanitizeValue(burnin::precisionName(p)).c_str());
@@ -762,7 +762,7 @@ int runMain() {
 	const devices::ConcurrencyChoice conc = devices::resolveConcurrency(concEnv, devices::Concurrency::Sequential);
 	if (concEnv != nullptr && *concEnv != '\0' && !conc.recognised) {
 		std::printf("config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"\n",
-		            concEnv);
+		            burnin::devices::sanitizeValue(concEnv).c_str());
 	}
 	// Zero keeps its single-device meaning, one untimed correctness pass, on
 	// every device — see gemm_sweep.cu's identical comment.
@@ -856,7 +856,7 @@ int runMain() {
 	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
 		if (std::string why; amdras::process().Close(stdout, &why)) {
-			std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+			std::printf("GEMM_SWEEP_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
 			return kExitFail;
 		}
 		std::printf("GEMM_SWEEP_PASS\n");
@@ -873,7 +873,7 @@ int runMain() {
 	const char *marker = combined == kExitFail   ? "GEMM_SWEEP_FAIL"
 	                     : combined == kExitSkip ? "GEMM_SWEEP_SKIP"
 	                                             : "GEMM_SWEEP_ERROR";
-	std::printf("%s: %s\n", marker, reasons.c_str());
+	std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reasons).c_str());
 	return combined;
 }
 

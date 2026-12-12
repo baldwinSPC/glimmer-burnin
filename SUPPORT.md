@@ -1,8 +1,8 @@
 # Getting help
 
-- **A question about how to use it** — open a
-  [Discussion](https://github.com/baldwinSPC/glimmer-burnin/discussions), or an
-  issue if Discussions are not enabled.
+- **A question about how to use it** — open an
+  [issue](https://github.com/baldwinSPC/glimmer-burnin/issues/new/choose) with the
+  Question template.
 - **A bug** — open an [issue](https://github.com/baldwinSPC/glimmer-burnin/issues/new/choose).
   The bug template asks for the operator version, the runner image tag, and the
   `BurnInRun` status, because a verdict cannot be diagnosed without knowing

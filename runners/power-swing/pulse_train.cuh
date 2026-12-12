@@ -187,16 +187,16 @@ inline bool envLong(const char *name, long dflt, long *out, std::string *err) {
 
 inline int marker(const char *suffix, const std::string &reason, int code) {
   if (reason.empty()) {
-    std::printf("POWER_SWING_%s\n", suffix);
+    std::printf("POWER_SWING_%s\n", burnin::devices::sanitizeValue(suffix).c_str());
   } else {
-    std::printf("POWER_SWING_%s: %s\n", suffix, reason.c_str());
+    std::printf("POWER_SWING_%s: %s\n", suffix, burnin::devices::sanitizeValue(reason).c_str());
   }
   std::fflush(stdout);
   return code;
 }
 inline int errored(const std::string &r) { return marker("ERROR", r, kExitError); }
 inline int skipped(const std::string &r) {
-  std::printf("POWER_SWING_SKIP: %s\n", r.c_str());
+  std::printf("POWER_SWING_SKIP: %s\n", burnin::devices::sanitizeValue(r).c_str());
   std::fflush(stdout);
   return 2;
 }

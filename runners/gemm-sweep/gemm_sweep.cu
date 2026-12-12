@@ -1354,15 +1354,15 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // gCurrent, which is null at this point in main(), so these print the marker
 // directly instead.
 int wholeRunError(const std::string &why) {
-  std::printf("GEMM_SWEEP_ERROR: %s\n", why.c_str());
+  std::printf("GEMM_SWEEP_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitError;
 }
 int wholeRunFail(const std::string &why) {
-  std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+  std::printf("GEMM_SWEEP_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitFail;
 }
 int wholeRunSkip(const std::string &why) {
-  std::printf("GEMM_SWEEP_SKIP: %s\n", why.c_str());
+  std::printf("GEMM_SWEEP_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitSkip;
 }
 
@@ -1393,7 +1393,7 @@ int main() {
     // refuseMessage already carries its own "GEMM_SWEEP_ERROR: " marker — this
     // IS the whole-run marker, printed as-is rather than through wholeRunError
     // (which would add a second one).
-    std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
+    std::printf("%s\n", burnin::devices::sanitizeValue(burnin::refuseMessage(p, raw, 0)).c_str());
     return kExitError;
   }
   std::printf("gemm_precision=%s\n", burnin::devices::sanitizeValue(burnin::precisionName(p)).c_str());
@@ -1426,7 +1426,7 @@ int main() {
   if (concEnv != nullptr && *concEnv != '\0' && !conc.recognised) {
     std::printf(
         "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"\n",
-        concEnv);
+        burnin::devices::sanitizeValue(concEnv).c_str());
   }
   // windowSecondsTotal <= 0 keeps its single-device meaning — "run once,
   // untimed" — on EVERY device, rather than being divided/floored to a bogus
@@ -1621,6 +1621,6 @@ int main() {
   const char *marker = combined == kExitFail   ? "GEMM_SWEEP_FAIL"
                       : combined == kExitSkip ? "GEMM_SWEEP_SKIP"
                                               : "GEMM_SWEEP_ERROR";
-  std::printf("%s: %s\n", marker, reasons.c_str());
+  std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reasons).c_str());
   return combined;
 }

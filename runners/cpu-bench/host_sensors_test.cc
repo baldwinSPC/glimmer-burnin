@@ -40,7 +40,9 @@ int main() {
   e = readPackageEnergy("testdata/amd-energy");
   CHECK(e.ok && e.uj == 7000000ULL, "amd_energy socket only, got %llu", e.uj);
   CHECK(!readPackageEnergy("testdata/rapl-unreadable").ok, "unreadable must be absent, not 0");
-  CHECK(!readPackageEnergy("testdata/xeon").ok, "no energy source");
+  CHECK(readPackageEnergy("testdata/rapl-unreadable").present, "an unreadable counter is still present: omitted, not n/a");
+  CHECK(!readPackageEnergy("testdata/xeon").ok && !readPackageEnergy("testdata/xeon").present, "no energy source");
+  CHECK(e.present, "a readable counter is present");
 
   unsigned long long d = 0;
   EnergyReading a{true, 100, 1000}, b{true, 400, 1000};
@@ -54,6 +56,10 @@ int main() {
   CHECK(hottestCpuTempC("testdata/epyc2s", &c) && c > 72.49 && c < 72.51, "k10temp peak %g", c);
   CHECK(hottestCpuTempC("testdata/xeon", &c) && c > 54.99 && c < 55.01, "coretemp");
   CHECK(!hottestCpuTempC("testdata/amd-energy", &c), "no cpu temp device");
+  bool bad = false;
+  CHECK(hottestCpuTempC("testdata/load-coretemp-unreadable", &c, &bad) && bad, "readable input, but one unreadable");
+  bad = false;
+  CHECK(hottestCpuTempC("testdata/xeon", &c, &bad) && !bad, "all inputs readable");
 
   CHECK(std::string(selectIsa(true, true)) == "avx512", "isa avx512");
   CHECK(std::string(selectIsa(false, true)) == "avx2", "isa avx2");

@@ -6,6 +6,5 @@ contact_links:
       Private vulnerability reporting. Do NOT open a public issue for a security
       problem — this operator can cordon nodes and runs semi-trusted images on
       production hardware.
-  - name: Ask a question
-    url: https://github.com/baldwinSPC/glimmer-burnin/discussions
-    about: How do I use this, will it work on my fleet, what does this verdict mean.
+# Questions use the Question template rather than a contact link: Discussions are
+# not enabled on this repository, so a link to them is a 404.

@@ -41,8 +41,10 @@
 // rule exists for the same reason: one sample landing on a power-state
 // transition is not a retrained link, and exit 1 is never retried.
 //
-// AER COUNTERS are read from BOTH ends of the link at start and at each
-// sample, and the windowed delta is what is reported. A counter that goes
+// AER COUNTERS are read from BOTH ends of the link at start (before the
+// warm-up, so the link training up from idle at the start of every segment of
+// a segmented soak is inside the window) and at each sample, and the windowed
+// delta is what is reported. A counter that goes
 // DOWN between two readings was reset (a function-level reset, a driver
 // reload): the new reading is then all that accrued since, and it is added,
 // never subtracted. Absent files mean AER is not readable here, and every AER
@@ -491,6 +493,41 @@ inline Judgement judge(const LinkTally &link, const AerTally &dev, const AerTall
     }
   }
   return j;
+}
+
+// ── segments (spec.soak) ───────────────────────────────────────────────────
+//
+// A segmented soak runs this runner once per segment, each pod sized to the
+// segment, and folds the windows by each metric's registered Aggregation. Every
+// count above is already a delta over THIS process's window, so each segment
+// reports its own AER, link-state and bandwidth figures and the operator sums,
+// mins or maxes them. Two things are the runner's to supply.
+
+// soakElapsedS is elapsed_s: the load window this run can claim, from the
+// per-device loaded times (warm-up included: it is load) of the devices that
+// were MEASURED. Concurrent devices share one window, so the claim is the
+// shortest of them; sequential devices take turns, so it is their sum. A device
+// that was set aside or errored contributes nothing, which can only shorten the
+// claim — and a segment below 95% of its window is interrupted, not passed. No
+// measured device means no claim at all: false, and the key is not printed.
+inline bool soakElapsedS(const std::vector<double> &loadedS, bool concurrent, double *out) {
+  if (loadedS.empty()) return false;
+  double v = concurrent ? loadedS[0] : 0;
+  for (double s : loadedS) {
+    if (!(s >= 0) || !std::isfinite(s)) return false;
+    v = concurrent ? std::fmin(v, s) : v + s;
+  }
+  *out = v;
+  return true;
+}
+
+// patternSeed is the copy pattern's seed for one device. The operator gives
+// every segment a BURNIN_SOAK_SEGMENT_SEED that alternates between segments,
+// so consecutive segments move different bytes and a corruption that depends
+// on the data is not hidden by a soak that sends the same buffer for a week.
+// Seed 0 (an unsegmented run) is the pattern every earlier image used.
+inline std::uint64_t patternSeed(int index, unsigned int segmentSeed) {
+  return (static_cast<std::uint64_t>(segmentSeed) << 32) + static_cast<std::uint64_t>(index) + 1;
 }
 
 }  // namespace pcielink

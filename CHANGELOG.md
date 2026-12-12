@@ -38,6 +38,10 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   merges the window's `node*` metrics before the verdict, so `node*` gates work
   in a cluster. With no agent, or one that is unreachable, no `node*` metric is
   merged and such a gate still fails closed.
+- A verified `publish-runner.yml` run now opens (or updates) one pull request
+  that pins the default runner images it published to their new digests,
+  through `hack/runnerpins` (fixture-tested, with `-dry-run`). Unverified
+  publishes never touch the defaults (#1014).
 - host-health reads the kernel log through the node agent (#647): with the
   agent's socket mounted (`BURNIN_NODE_AGENT_SOCKET`, default
   `/run/glimmer-burnin/agent.sock`), it asks the agent's new `GET /v1/kmsg`

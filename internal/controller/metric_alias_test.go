@@ -33,3 +33,21 @@ func TestMonotoneBreachResolvesAliases(t *testing.T) {
 		t.Error("a Sum still at the gate was called a breach")
 	}
 }
+
+// #685: a gate on a deprecated ib* link name and one on its fabricLink*
+// replacement are satisfied by the same results on the Pair path, whichever of
+// the two names the runner reported.
+func TestMissingThresholdMetricResolvesDeprecatedNamesBothWays(t *testing.T) {
+	for _, metrics := range []map[string]string{
+		{"ibSymbolErrorsDelta": "0", "fabricLinkSymbolErrorsDelta": "0"},
+		{"fabricLinkSymbolErrorsDelta": "0"},
+		{"ibSymbolErrorsDelta": "0"},
+	} {
+		for _, name := range []string{"ibSymbolErrorsDelta", "fabricLinkSymbolErrorsDelta"} {
+			ths := []burninv1alpha1.Threshold{{Metric: name, Comparison: burninv1alpha1.EQ, Value: "0"}}
+			if missingThresholdMetric(runner.Result{Metrics: metrics}, ths) {
+				t.Errorf("%s on %v was called missing", name, metrics)
+			}
+		}
+	}
+}

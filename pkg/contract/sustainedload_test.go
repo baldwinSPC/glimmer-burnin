@@ -121,6 +121,7 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindPowerSwing: true, contract.KindClockProbe: true,
 		contract.KindFabricSoak: true, contract.KindMemoryStress: true,
 		contract.KindCPUBench: true, contract.KindP2PLinkSoak: true,
+		contract.KindPCIeLinkSoak: true,
 		// Held load, but the length is a diagnostic level, not the duration.
 		contract.KindDCGMDiag: false, contract.KindXPUDiag: false,
 		contract.KindComputeSmoke: false, contract.KindFingerprintProbe: false,
@@ -140,10 +141,6 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		// Holds load for its window, but its rounds are a pattern sweep with no
 		// elapsed-window report yet; segmenting it is a later decision.
 		contract.KindVRAMPattern: false,
-		// Fills its window, but reports no elapsed-window figure yet, so the
-		// planner's implicit elapsedS floor could not hold a segment to it;
-		// segmenting it is a later decision, as for vram-pattern.
-		contract.KindPCIeLinkSoak: false,
 		// Not a held load (see TestDrivesSustainedLoad), and its passes have no
 		// elapsed-window report yet; segmenting it is a later decision.
 		contract.KindGPUDirectStorage: false,

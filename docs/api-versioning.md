@@ -11,8 +11,8 @@ versions convert, which one is stored, and how a version is retired.
 | `v1beta1` | yes | no | supported; the version new manifests should use |
 
 Every kind is served at both versions: `BurnInTest`, `BurnInProfile`,
-`BurnInRun`, `BurnInSchedule`, `BurnInSink`, `NodeFingerprint` and
-`BurnInResult`.
+`BurnInRun`, `BurnInSchedule`, `BurnInSink`, `NodeFingerprint`,
+`BurnInResult`, `BurnInBaseline`, `BurnInFacilityCeiling` and `BurnInPolicy`.
 
 **`v1beta1` has exactly the schema of `v1alpha1`.** A manifest moves between
 them by changing its `apiVersion` line and nothing else. The operator, the

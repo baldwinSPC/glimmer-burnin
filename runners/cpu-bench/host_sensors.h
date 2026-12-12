@@ -99,7 +99,18 @@ struct EnergyReading {
   bool ok = false;
   unsigned long long uj = 0;
   unsigned long long wrapUj = 0;  // counter range for wrap handling; 0 if unknown
+  // present is true when a package energy counter EXISTS, readable or not.
+  // ok=false with present=true is a counter this pod could not read (the usual
+  // unprivileged case): the caller omits power, it does not print n/a.
+  bool present = false;
 };
+
+// unreadableEnergy is a counter that exists and could not be read.
+inline EnergyReading unreadableEnergy() {
+  EnergyReading r;
+  r.present = true;
+  return r;
+}
 
 // readPackageEnergy sums the CPU-package energy counters it can read:
 //   powercap  /sys/class/powercap/intel-rapl:<N>/energy_uj, name "package-*"
@@ -107,9 +118,9 @@ struct EnergyReading {
 //   hwmon     /sys/class/hwmon/hwmon*/energy*_input where name is
 //             "amd_energy" and the label is "Esocket*" (not per-core Ecore*)
 // Since the 2020 PLATYPUS mitigation energy_uj is root-only on most kernels;
-// a pod that cannot read it gets ok=false, not zero. If ANY expected counter is
-// unreadable the whole reading is dropped: a partial sum would under-report
-// package power and look healthy.
+// a pod that cannot read it gets ok=false (and present=true), not zero. If ANY
+// expected counter is unreadable the whole reading is dropped: a partial sum
+// would under-report package power and look healthy.
 inline EnergyReading readPackageEnergy(const std::string &root) {
   EnergyReading r;
   bool any = false;
@@ -119,7 +130,7 @@ inline EnergyReading readPackageEnergy(const std::string &root) {
     if (name.find(':', 11) != std::string::npos) continue;  // sub-zones (core, dram) are inside the package
     if (readSmall(pc + "/" + name + "/name").rfind("package", 0) != 0) continue;
     unsigned long long uj = 0, range = 0;
-    if (!parseUnsigned(readSmall(pc + "/" + name + "/energy_uj"), &uj)) return EnergyReading{};
+    if (!parseUnsigned(readSmall(pc + "/" + name + "/energy_uj"), &uj)) return unreadableEnergy();
     parseUnsigned(readSmall(pc + "/" + name + "/max_energy_range_uj"), &range);
     r.uj += uj;
     r.wrapUj += range;
@@ -134,13 +145,14 @@ inline EnergyReading readPackageEnergy(const std::string &root) {
         const std::string label = readSmall(hw + "/" + h + "/" + f.substr(0, f.size() - 6) + "_label");
         if (label.rfind("Esocket", 0) != 0) continue;
         unsigned long long uj = 0;
-        if (!parseUnsigned(readSmall(hw + "/" + h + "/" + f), &uj)) return EnergyReading{};
+        if (!parseUnsigned(readSmall(hw + "/" + h + "/" + f), &uj)) return unreadableEnergy();
         r.uj += uj;  // amd_energy reports microjoules
         any = true;
       }
     }
   }
   r.ok = any;
+  r.present = any;
   return r;
 }
 
@@ -162,8 +174,11 @@ inline bool energyDeltaUj(const EnergyReading &before, const EnergyReading &afte
 // hottestCpuTempC is the highest temp*_input, in degrees C, across hwmon
 // devices NAMED k10temp (AMD) or coretemp (Intel). Matched by name, not by
 // hwmon index, because the index changes with probe order. Returns false when
-// no such device or no readable input exists.
-inline bool hottestCpuTempC(const std::string &root, double *out) {
+// no such device or no readable input exists. *unreadable, when given, is set
+// true when such a device exists but one of its inputs (or all of them, or the
+// device has none) could not be read: a peak over the readable rest could be
+// lower than the truth, so the caller omits rather than reports it.
+inline bool hottestCpuTempC(const std::string &root, double *out, bool *unreadable = nullptr) {
   const std::string hw = root + "/sys/class/hwmon";
   bool any = false;
   double best = 0;
@@ -171,14 +186,20 @@ inline bool hottestCpuTempC(const std::string &root, double *out) {
     if (h.rfind("hwmon", 0) != 0) continue;
     const std::string name = readSmall(hw + "/" + h + "/name");
     if (name != "k10temp" && name != "coretemp") continue;
+    bool inputs = false;
     for (const std::string &f : listDir(hw + "/" + h)) {
       if (f.rfind("temp", 0) != 0 || f.size() < 7 || f.compare(f.size() - 6, 6, "_input") != 0) continue;
+      inputs = true;
       unsigned long long milli = 0;
-      if (!parseUnsigned(readSmall(hw + "/" + h + "/" + f), &milli)) continue;  // negatives are not a reading
+      if (!parseUnsigned(readSmall(hw + "/" + h + "/" + f), &milli)) {  // negatives are not a reading
+        if (unreadable != nullptr) *unreadable = true;
+        continue;
+      }
       const double c = static_cast<double>(milli) / 1000.0;
       if (!any || c > best) best = c;
       any = true;
     }
+    if (!inputs && unreadable != nullptr) *unreadable = true;
   }
   if (any) *out = best;
   return any;

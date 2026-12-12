@@ -240,6 +240,11 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/tenancy.md`](docs/tenancy.md) | namespace-per-team tenancy and the opt-in admission policies |
 | [`docs/qualification-coverage.md`](docs/qualification-coverage.md) | every component class: what stresses it, what telemetry is read and when, what gates a verdict, and the open gaps |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
+| [`docs/preos-live-image.md`](docs/preos-live-image.md) | a bootable live image that runs `burnin run` before any OS is installed, and delivers the sealed results |
+| [`docs/node-agent.md`](docs/node-agent.md) | `burnin agent`: the optional per-host process for kernel-log capture, inventory and continuous telemetry |
+| [`docs/node-telemetry.md`](docs/node-telemetry.md) | the node sampler that runs under every test: what it reads, its record format, and where it is wired |
+| [`docs/observability.md`](docs/observability.md) | the operator's Events, metrics, dashboard and alerts |
+| [`docs/hardware-catalog.md`](docs/hardware-catalog.md) | what each supported accelerator part is, keyed by the PCI vendor and device ID it reports |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
 | [`docs/hardware/day-one.md`](docs/hardware/day-one.md) | the day-one runbook per platform (RTX PRO 6000, HGX B300, MI355X, GB300 NVL72, Helios): prerequisites, images, profile order, captures, measured thresholds, rack power guards, and the needs-hardware ticket each step validates |

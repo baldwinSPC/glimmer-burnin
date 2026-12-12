@@ -27,8 +27,10 @@
 // would launder a hardware fault into an acceptance, so a Fail settles the test
 // where it happened. That makes exit 1 the most expensive code in this file to
 // get wrong — it permanently indicts a node. It is therefore reserved for the
-// three things this test actually measures about the silicon: NaN/Inf in the
-// device output, an all-zero device output, and a result outside tolerance.
+// things this test actually measures about the silicon: NaN/Inf in the device
+// output, an all-zero device output, a result outside tolerance, and an
+// uncorrected ECC error or a fatal Xid on a device under test during the run
+// (mem_health.h, read before and after the GEMMs; #952).
 //
 // Everything that stopped us from taking that measurement — no CUDA device
 // visible, an image with no cubin for the part it landed on, a CUDA runtime or
@@ -71,6 +73,7 @@
 #define BURNIN_CUDA_ARCH "unknown"
 #endif
 
+#include <cstddef>
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
@@ -85,6 +88,9 @@
 // why that decision cannot be left to the CUDA runtime's error code.
 #include "arch_match.h"
 #include "device_fold.h"
+// ECC, the row remapper, the PCIe link and the kernel log's Xid lines around
+// the run (#952). Host-only; NVML is dlopened, never linked.
+#include "mem_health.h"
 
 #include "cutlass/cutlass.h"
 #include "cute/tensor.hpp"
@@ -618,15 +624,15 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // record into gCurrent, which is null at this point in main(), so these two
 // print the marker directly instead.
 int wholeRunError(const char *why) {
-  std::printf("FP4_GEMM_ERROR: %s\n", why);
+  std::printf("FP4_GEMM_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitError;
 }
 int wholeRunFail(const char *why) {
-  std::printf("FP4_GEMM_FAIL: %s\n", why);
+  std::printf("FP4_GEMM_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitFail;
 }
 int wholeRunSkip(const char *why) {
-  std::printf("FP4_GEMM_SKIP: %s\n", why);
+  std::printf("FP4_GEMM_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitSkip;
 }
 
@@ -668,18 +674,39 @@ int main() {
     std::printf(
         "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"; "
         "compute-smoke is a burst and iterates sequentially regardless\n",
-        concEnv);
+        burnin::devices::sanitizeValue(concEnv).c_str());
   }
   // device_window_s and device_concurrency are printed once, below, by
   // printFold — printing them here too would emit each key twice, and
   // pkg/runner.Parse is last-occurrence-wins, so the duplicate would just be
   // silently discarded, but there is no reason to emit it at all.
 
+  // ── memory health around the run (#952) ─────────────────────────────────
+  // A burst is milliseconds of tensor-core traffic, so this window is short
+  // and mostly says what state the memory was in when the part was certified:
+  // an uncorrected ECC error or a fatal Xid on a device under test during it
+  // fails the node, and the remapper's pending/failure state is reported for a
+  // profile to gate. NVML or the kernel log being unavailable omits its keys;
+  // it never stops the GEMM.
+  std::vector<std::string> busIds(static_cast<std::size_t>(planCount));
+  for (int i = 0; i < planCount; ++i) {
+    char bus[32] = {0};
+    if (cudaDeviceGetPCIBusId(bus, sizeof(bus), i) == cudaSuccess) busIds[static_cast<std::size_t>(i)] = bus;
+  }
+  burnin::memhealth::Nvml nvml;
+  if (nvml.get() == nullptr) {
+    std::fprintf(stderr, "# compute-smoke: NVML unavailable (%s); the ECC, row-remap and link keys are omitted\n",
+                 nvml.why().c_str());
+  }
+  burnin::memhealth::Window health(nvml.get(), busIds);
+
   std::vector<DeviceResult> results(planCount);
   for (int i = 0; i < planCount; ++i) {
     processDevice(i, &results[i]);
   }
   gCurrent = nullptr;
+  health.end();
+  const burnin::memhealth::Summary memSummary = health.summarize();
 
   std::vector<devices::DeviceReport> reports;
   for (auto &r : results) {
@@ -724,9 +751,15 @@ int main() {
   if (reports.size() > 1) {
     std::fputs(devices::renderPerDeviceArtifact(reports).c_str(), stdout);
   }
+  burnin::memhealth::print(stdout, memSummary);
 
   std::vector<int> codes;
   for (auto &r : results) codes.push_back(r.exitCode);
+  // An uncorrected ECC error or a fatal Xid on a device under test during the
+  // run is a measured fact about the hardware: it fails the node whatever the
+  // GEMM returned, and outranks an Error (mem_health.h, ecc_gate.h).
+  const std::string memFail = burnin::memhealth::failReason(memSummary);
+  if (!memFail.empty()) codes.push_back(kExitFail);
   // A device that declared the test inapplicable to ITSELF is set aside, not
   // allowed to turn a board whose other devices were measured into a Skip: the
   // measured devices are judged, and the set-aside ones are counted and named
@@ -753,10 +786,11 @@ int main() {
       reasons += "device " + std::to_string(r.index) + ": " + r.reason;
     }
   }
+  if (combined == kExitFail && !memFail.empty()) reasons += (reasons.empty() ? "" : "; ") + memFail;
   if (reasons.empty()) reasons = "no device could be measured";
   const char *marker = combined == kExitFail   ? "FP4_GEMM_FAIL"
                        : combined == kExitSkip ? "FP4_GEMM_SKIP"
                                                : "FP4_GEMM_ERROR";
-  std::printf("%s: %s\n", marker, reasons.c_str());
+  std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reasons).c_str());
   return combined;
 }
