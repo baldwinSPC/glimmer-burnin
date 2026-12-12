@@ -341,9 +341,13 @@ var conformanceMatrix = map[string]conformance{
 		exec: []execCase{
 			{
 				id: caseNoDevice, name: "no declared path to measure",
-				env:    map[string]string{"BURNIN_DURATION_SECONDS": "5"},
-				want:   runner.VerdictSkip,
-				marker: `^DISK_IO_SKIP: `,
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "5"},
+				// With no DISK_IO_PATH, disk-io discovers NVMe-backed mounts
+				// from /proc/self/mountinfo and /sys/block, with no override.
+				// A CI host whose own /boot sits on NVMe has one to measure.
+				requireAbsent: []string{"/sys/block/nvme*"},
+				want:          runner.VerdictSkip,
+				marker:        `^DISK_IO_SKIP: `,
 			},
 		},
 		delegated: map[caseID][]string{
