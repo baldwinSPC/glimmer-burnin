@@ -24,6 +24,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Added
 
+- Node-telemetry windows from the node agent (#647): `burnin agent` now runs
+  the `pkg/nodetelemetry` sampler and serves per-test windows of it (series
+  and `node*` aggregates) on its socket. A profile's new `spec.nodeAgent` adds
+  a `burnin agent window` native sidecar to every runner pod, and the operator
+  merges the window's `node*` metrics before the verdict, so `node*` gates work
+  in a cluster. With no agent, or one that is unreachable, no `node*` metric is
+  merged and such a gate still fails closed.
+
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,
   frequency and RAPL power, EDAC ce/ue, NVMe composite temperature and alarm,

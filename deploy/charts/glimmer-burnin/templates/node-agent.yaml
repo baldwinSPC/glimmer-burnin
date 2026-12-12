@@ -1,0 +1,79 @@
+{{- if .Values.nodeAgent.enabled }}
+# The node agent: the chart's copy of config/agent/daemonset.yaml, which
+# documents every grant. hack/chart holds the two to the same grants and the
+# socket group to the CRD's default.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "glimmer-burnin.fullname" . }}-node-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "glimmer-burnin.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node-agent
+spec:
+  selector:
+    matchLabels:
+      # Not the manager's selector labels: its Service and NetworkPolicy
+      # select those, and must not pick up agent pods.
+      app.kubernetes.io/name: {{ include "glimmer-burnin.name" . }}-node-agent
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: node-agent
+  template:
+    metadata:
+      labels:
+        # Not the manager's selector labels: its Service and NetworkPolicy
+        # select those, and must not pick up agent pods.
+        app.kubernetes.io/name: {{ include "glimmer-burnin.name" . }}-node-agent
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: node-agent
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      tolerations:
+        - operator: Exists
+      {{- with .Values.nodeAgent.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: agent
+          image: {{ include "glimmer-burnin.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/burnin", "agent"]
+          args:
+            - --socket=/run/glimmer-burnin/agent.sock
+            - --state-dir=/var/lib/glimmer-burnin/agent
+            - --socket-gid={{ .Values.nodeAgent.socketGroup }}
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            runAsGroup: 0
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: kmsg
+              mountPath: /dev/kmsg
+              readOnly: true
+            - name: run
+              mountPath: /run/glimmer-burnin
+            - name: state
+              mountPath: /var/lib/glimmer-burnin
+      volumes:
+        - name: kmsg
+          hostPath:
+            path: /dev/kmsg
+            type: CharDevice
+        - name: run
+          hostPath:
+            path: /run/glimmer-burnin
+            type: DirectoryOrCreate
+        - name: state
+          hostPath:
+            path: /var/lib/glimmer-burnin
+            type: DirectoryOrCreate
+{{- end }}

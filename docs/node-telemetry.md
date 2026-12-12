@@ -15,8 +15,8 @@ under every test, including the Go soaks (`memory-stress`, `memory-retention`,
 | Dispatcher | Status |
 |---|---|
 | `burnin run` | One sampler per run, every `--node-telemetry-interval` (default `1s`; `0` disables it). Each attempt's window is appended to `raw/<test>/node-telemetry.jsonl`. |
-| Node agent (#906) | Not wired yet. The agent will embed the same `pkg/nodetelemetry` sampler. |
-| Operator (fault-watch pod, #884) | Not wired yet. The operator does not publish the `node*` metrics, so a profile that gates one fails closed in a cluster until it is. |
+| Node agent (#647) | `burnin agent` runs the same sampler every `--node-telemetry-interval` (default `1s`) and serves per-test windows of it on its socket. See [node-agent.md](node-agent.md#test-windows-node-metrics-in-a-cluster). |
+| Operator | With the profile's `spec.nodeAgent` set, each runner pod's window sidecar reads its window from the node agent, and the `node*` metrics join the attempt's metrics before the verdict. Without it, or with the agent absent or unreachable, no `node*` metric is published and a gate on one fails closed. |
 
 ## Record format, version 1
 

@@ -18,6 +18,8 @@
 #     files that are not namespaced, and serves on a unix socket in a hostPath,
 #     so it needs neither.
 #   - /run/glimmer-burnin: the socket, where runners on the host can reach it.
+#     It is handed to gid 2001 (--socket-gid), the group a profile's
+#     spec.nodeAgent window sidecar runs as by default.
 #   - /var/lib/glimmer-burnin: the persisted last sample, which is what lets
 #     the next boot report what a node that locked up last saw.
 apiVersion: apps/v1
@@ -55,6 +57,10 @@ spec:
           args:
             - --socket=/run/glimmer-burnin/agent.sock
             - --state-dir=/var/lib/glimmer-burnin/agent
+            # The socket's group (mode 0660). A profile's spec.nodeAgent
+            # socketGroup defaults to the same gid, and so does the chart's
+            # nodeAgent.socketGroup; hack/chart holds the three together.
+            - --socket-gid=2001
           securityContext:
             privileged: true
             runAsUser: 0
