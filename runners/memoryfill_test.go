@@ -16,11 +16,11 @@ import (
 // memory passed without covering it. Both engines refuse, by name.
 func TestMemoryFillThatCannotBeSizedIsRefused(t *testing.T) {
 	engines := map[string][]string{
-		"thermal-soak/soak_core.cuh": {
+		"common/soak_core.cuh": {
 			"cudaMemGetInfo failed, so the fill cannot be sized",
 			"MiB safety reserve; refusing rather than filling past it",
 		},
-		"thermal-soak-rocm/soak_core_rocm.h": {
+		"common/soak_core_rocm.h": {
 			"hipMemGetInfo failed, so the fill cannot be sized",
 			"MiB safety reserve; refusing rather than filling past it",
 		},
