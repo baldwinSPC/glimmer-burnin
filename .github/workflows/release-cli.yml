@@ -9,7 +9,9 @@ name: release-cli
 # is the right trigger — nothing degrades a fleet because a tag was cut.
 on:
   push:
-    tags: ["v*"]
+    # Release tags only: v, a digit, then anything. No branch filter is needed
+    # because there is no `branches:`; a push to a branch never starts this.
+    tags: ["v[0-9]*"]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,35 +22,64 @@ on:
 permissions:
   contents: read
 
+# One release per ref at a time, queued and never cancelled: stopping a run
+# between "create the release" and "upload the archives" leaves a release with
+# half its assets.
+concurrency:
+  group: release-cli-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
+  # Only main and release tags may run this, whatever started it. A manual
+  # dispatch offers every branch; refused here, before any job holds a token and
+  # before the release environment asks a reviewer to approve it. The ref is
+  # matched from an env: value, never interpolated into the script.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Only main and release tags may publish
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "${REF}" in
+            refs/heads/main | refs/tags/v[0-9]*) echo "running from ${REF}" ;;
+            *)
+              echo "::error::refusing to publish from '${REF}'. Dispatch this workflow on main or on a release tag (v*)."
+              exit 1
+              ;;
+          esac
+
+  # Read-only. Everything here runs code from the tagged commit — the test
+  # binaries and the vulnerability scanner's module graph — so it gets a token
+  # that can only read the repository, and no OIDC token to mint a signing
+  # certificate with.
+  test:
+    needs: guard
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      # KEYLESS SIGNING. cosign exchanges this token with Sigstore for a
-      # short-lived certificate bound to this workflow's identity, so what a
-      # verifier checks is "this repository's release workflow built it" rather
-      # than "somebody held a key". Same identity model as the image workflows.
-      id-token: write
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # goreleaser derives the changelog from history; a shallow clone
           # produces a changelog that silently omits everything before the
           # fetch depth.
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: sigstore/cosign-installer@v3
-
-      # The tests run here too. A release is the one build nobody re-checks by
-      # hand afterwards, and a signed artifact carries more implied trust than
-      # an unsigned one — signing something untested would put a Sigstore
-      # certificate on a binary nothing verified.
+      # A release is the one build nobody re-checks by hand afterwards, and a
+      # signed artifact carries more implied trust than an unsigned one —
+      # signing something untested would put a Sigstore certificate on a
+      # binary nothing verified. The release job needs this one, and this job
+      # holds no token that can write anything, so a test that executes
+      # hostile code from the tagged commit has nothing to steal.
       - name: Test
         run: go test ./... -count=1
 
@@ -74,24 +105,90 @@ jobs:
       # signed — which for a same-day tag is merely redundant, and for any other
       # tag is the only time it gets asked.
       #
-      # Deliberately BEFORE the Release step: after it, the archives are already
-      # published and signed, and a scan whose failure cannot stop the release
+      # Deliberately in the job the release job needs: after the release, the
+      # archives are already published and signed, and a scan whose failure cannot stop the release
       # is a report, not a gate. It fails the release closed — including when
       # the advisory database is simply unreachable, since "we could not check"
       # must not sign like "we checked and it was clean".
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
-      - name: Release
-        uses: goreleaser/goreleaser-action@v7
+  # Builds, signs and publishes. Needs the tests, and holds the only write
+  # token and the only OIDC token in this workflow, so nothing that merely
+  # verifies the commit can reach them.
+  release:
+    needs: [guard, test]
+    runs-on: ubuntu-latest
+    # A tag push publishes a non-draft release, so the job waits for whoever
+    # the `release` environment names as a required reviewer. The environment
+    # and its required reviewers are repository settings, not part of this
+    # file; until they are configured this is a label, not a gate.
+    environment: release
+    permissions:
+      # Create the release and upload assets. Nothing else is used.
+      contents: write
+      # KEYLESS SIGNING. cosign exchanges this token with Sigstore for a
+      # short-lived certificate bound to this workflow's identity, so what a
+      # verifier checks is "this repository's release workflow built it" rather
+      # than "somebody held a key". Same identity model as the image workflows.
+      # Scoped to this job: the test job runs the commit's own code and must
+      # not be able to obtain a certificate with this workflow's name on it.
+      id-token: write
+      # Store the SLSA build provenance attestation for each archive.
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: "~> v2"
+          # goreleaser derives the changelog from history; a shallow clone
+          # produces a changelog that silently omits everything before the
+          # fetch depth.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.6
+
+      # goreleaser shells out to syft to write one SPDX SBOM per archive. The
+      # tarball is verified against a sha256 taken from the project's published
+      # syft_1.57.2_checksums.txt and pinned here, so a changed or tampered
+      # download fails the job; bumping syft means bumping both values in one
+      # reviewed diff.
+      - name: Install syft
+        env:
+          SYFT_VERSION: "1.57.2"
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/syft.tar.gz \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/syft"
+          tar -xzf /tmp/syft.tar.gz -C "${RUNNER_TEMP}/syft" syft
+          echo "${RUNNER_TEMP}/syft" >> "$GITHUB_PATH"
+
+      - name: Release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
           args: >-
             ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run)
                 && 'build --snapshot --clean'
                 || 'release --clean' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # SLSA build provenance per archive, verifiable with `gh attestation
+      # verify`. Skipped on a dry run, which builds no archives.
+      - name: Attest build provenance
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
 
       - name: Summary
         if: always()
@@ -102,5 +199,6 @@ jobs:
             echo "- ref: \`${GITHUB_REF}\`"
             echo "- linux and darwin, amd64 and arm64"
             echo "- \`burnin\` and \`kubectl-burnin\` in each archive"
-            echo "- checksums signed with cosign keyless"
+            echo "- checksums and each archive signed with cosign keyless"
+            echo "- SPDX SBOM and SLSA provenance attestation per archive"
           } >> "$GITHUB_STEP_SUMMARY"

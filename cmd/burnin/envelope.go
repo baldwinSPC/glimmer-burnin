@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -80,6 +81,22 @@ func NewRunIdentityFor(node string, fp map[string]string) (*RunIdentity, error) 
 	}, nil
 }
 
+// NewCollectiveIdentity is NewRunIdentityFor with the run UID DERIVED from the
+// collective's id instead of minted.
+//
+// Minting a fresh UID per merge meant merging the same ranks twice produced two
+// "runs", defeating the receiver's dedupe on delivery id. The same collective
+// now always yields the same run, so a re-merge is a replay, not a new run.
+func NewCollectiveIdentity(node string, fp map[string]string, collectiveID string) (*RunIdentity, error) {
+	id, err := NewRunIdentityFor(node, fp)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte("collective:" + collectiveID))
+	id.run.UID = hex.EncodeToString(sum[:16])
+	return id, nil
+}
+
 // Checkpoint is the envelope for one in-progress sample.
 //
 // A CHECKPOINT IS EVIDENCE, NEVER A VERDICT, and the envelope says so in the
@@ -89,7 +106,8 @@ func NewRunIdentityFor(node string, fp map[string]string) (*RunIdentity, error) 
 func (i *RunIdentity) Checkpoint(c localrun.Checkpoint, kind string, scope api.TestScope, nodes []string) (contract.Envelope, error) {
 	at := c.At.UTC()
 	env := contract.Envelope{
-		Version: contract.Version,
+		Version:            contract.Version,
+		SchemaVersionMajor: contract.SchemaMajor,
 		// The sequence is what makes this stable across a retry — see
 		// localrun.checkpointSequence. A key that moved per attempt would mint
 		// a new identity each time and defeat the receiver's dedupe.
@@ -121,13 +139,14 @@ func (i *RunIdentity) Checkpoint(c localrun.Checkpoint, kind string, scope api.T
 func (i *RunIdentity) Final(rep localrun.Report) (contract.Envelope, error) {
 	uid := i.run.UID
 	env := contract.Envelope{
-		Version:    contract.Version,
-		DeliveryID: contract.NewDeliveryID(uid, contract.ReasonPhaseChanged, string(rep.Phase)),
-		Reason:     contract.ReasonPhaseChanged,
-		SentAt:     time.Now().UTC(),
-		Run:        i.run,
-		Producer:   cliProducer(),
-		Phase:      string(rep.Phase),
+		Version:            contract.Version,
+		SchemaVersionMajor: contract.SchemaMajor,
+		DeliveryID:         contract.NewDeliveryID(uid, contract.ReasonPhaseChanged, string(rep.Phase)),
+		Reason:             contract.ReasonPhaseChanged,
+		SentAt:             time.Now().UTC(),
+		Run:                i.run,
+		Producer:           cliProducer(),
+		Phase:              string(rep.Phase),
 		Summary: contract.Summary{
 			Passed:  rep.Summary.Passed,
 			Failed:  rep.Summary.Failed,
@@ -157,6 +176,7 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 		Message:      r.Message,
 		Unmeasurable: r.Unmeasurable,
 		VariantAxes:  r.VariantAxes,
+		RunnerImages: r.RunnerImages,
 	}
 	if !r.StartedAt.IsZero() {
 		t := r.StartedAt.UTC()

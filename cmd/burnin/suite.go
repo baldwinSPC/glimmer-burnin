@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -32,6 +33,9 @@ import (
 type suite struct {
 	Profiles map[string]*api.BurnInProfile
 	Tests    map[string]*api.BurnInTest
+	// ConfigMaps are kept only so a profile's spec.manifestRef resolves from
+	// the same file it does in a cluster.
+	ConfigMaps map[string]*corev1.ConfigMap
 	// Order records the order profiles appeared, so "the only profile" and "the
 	// first profile" are answerable without a map iteration.
 	Order []string
@@ -46,8 +50,9 @@ type typeMeta struct {
 // loadSuite reads one or more YAML files.
 func loadSuite(paths []string) (*suite, error) {
 	s := &suite{
-		Profiles: map[string]*api.BurnInProfile{},
-		Tests:    map[string]*api.BurnInTest{},
+		Profiles:   map[string]*api.BurnInProfile{},
+		Tests:      map[string]*api.BurnInTest{},
+		ConfigMaps: map[string]*corev1.ConfigMap{},
 	}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -55,7 +60,7 @@ func loadSuite(paths []string) (*suite, error) {
 			return nil, fmt.Errorf("opening %s: %w", p, err)
 		}
 		err = s.readAll(f, p)
-		f.Close()
+		_ = f.Close() // read side
 		if err != nil {
 			return nil, err
 		}
@@ -110,6 +115,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 			}
 			s.Tests[t.Name] = &t
 
+		case "ConfigMap":
+			var cm corev1.ConfigMap
+			if err := yaml.Unmarshal(raw, &cm); err != nil {
+				return fmt.Errorf("%s: ConfigMap: %w", name, err)
+			}
+			s.ConfigMaps[cm.Name] = &cm
+
 		case "":
 			return fmt.Errorf("%s: document %d has no kind — is it a Kubernetes object?", name, i+1)
 
@@ -139,6 +151,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		Vendor:            vendorOf(h),
 		HostIP:            h.PrimaryIP,
 		FailFast:          profile.Spec.FailFast,
+		MinimumEvidence:   minimumEvidence(profile.Spec.MinimumEvidence),
 		RetryOnErrorLimit: retries,
 		Rendezvous:        rz,
 	}
@@ -279,6 +292,15 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
+	case api.ScopeRack:
+		out = append(out, fmt.Sprintf(
+			"%s is Rack-scope: here it runs on this machine as one tray, and no rack verdict is formed — "+
+				"that needs the operator, which places every tray in its rack", name))
+	}
+	if spec.ScaleUpDomain == api.ScaleUpDomainSame && (spec.Scope == api.ScopePair || spec.Scope == api.ScopeGroup) {
+		out = append(out, fmt.Sprintf(
+			"%s sets scaleUpDomain: Same, which nothing here checks — make sure the machines you pair or "+
+				"group share one scale-up domain", name))
 	}
 
 	if spec.Runner != nil && spec.Runner.ReadinessProbe != nil && spec.Scope != api.ScopePair {
@@ -332,4 +354,13 @@ func vendorOf(h hostinfo.Host) string {
 		}
 	}
 	return ""
+}
+
+// minimumEvidence resolves spec.minimumEvidence; unset is zero, which
+// localrun.MissingEvidence reads as the default of one.
+func minimumEvidence(v *int32) int32 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }

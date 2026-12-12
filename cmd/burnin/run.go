@@ -15,6 +15,7 @@ import (
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
@@ -56,9 +57,23 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --manifest        expected-inventory manifest (JSON: {"components": [{"metric":
+                    "biosVersion", "allowed": ["2.3.4"]}]}). Every result is compared
+                    with it, deriving <metric>Conformant and manifestNonConformant for
+                    thresholds. Without it, a profile's spec.manifestRef is read from
+                    a ConfigMap in the suite, exactly as in a cluster
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
+  --sink-hmac-key-file
+                    file holding a shared key of 32+ bytes, used byte for byte:
+                    each --sink-url delivery then carries Burnin-Signature-256:
+                    sha256=<hex HMAC-SHA256 of the body>, for a receiver that
+                    cannot verify the DSSE attestation
+  --sign-key        PKCS#8 PEM private key (Ed25519 or ECDSA P-256). Signs the
+                    sealed --results-dir into ATTESTATION.dsse.json and every
+                    --sink-url delivery into its Burnin-Attestation header
+                    (check with "burnin verify --key PUB.pem DIR")
 
 VARIANTS
 
@@ -121,6 +136,9 @@ N MACHINES (Group-scope tests)
   --rank i          this machine's 0-based rank
   --nranks n        how many ranks the collective has
   --root <ip|host>  rank 0's address; required on every rank but 0
+  --collective-id   a label shared by every rank of this collective (recommended).
+                    burnin merge refuses records whose ids differ, and derives
+                    the merged run's identity from it
 
   START RANK 0 FIRST, wait for its listener, then start the rest. There is no
   scheduler here to gate on readiness, so the ordering is yours.
@@ -144,9 +162,11 @@ type runFlags struct {
 	runtime    string
 	retries    int
 	dryRun     bool
+	manifest   string
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
+	signKey    string
 }
 
 type multiFlag []string
@@ -168,16 +188,20 @@ func runRun(args []string) error {
 	fs.StringVar(&f.runtime, "runtime", "auto", "auto|docker|podman|nerdctl")
 	fs.IntVar(&f.retries, "retry-on-error", 0, "retries per test, Error only")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the resolved plan and stop")
+	fs.StringVar(&f.manifest, "manifest", "", "expected-inventory manifest JSON (overrides the profile's manifestRef)")
 	fs.StringVar(&f.pair.role, "role", "", "server|client, for a link test across two machines")
 	fs.StringVar(&f.pair.peer, "peer", "", "the server's address (client only)")
 	fs.StringVar(&f.pair.peerNode, "peer-node", "", "the peer's name, for messages only")
 	fs.IntVar(&f.group.rank, "rank", 0, "this machine's 0-based rank, for a Group-scope collective")
 	fs.IntVar(&f.group.nranks, "nranks", 0, "how many ranks the collective has")
+	fs.StringVar(&f.group.collective, "collective-id", "", "an id every rank of one collective shares; `burnin merge` refuses records with different ids")
 	fs.StringVar(&f.group.root, "root", "", "rank 0's address, which every other rank dials")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the envelope here when the run finishes")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
+	fs.StringVar(&f.sink.hmacKeyFile, "sink-hmac-key-file", "", "file holding a shared key (32+ bytes) for the Burnin-Signature-256 header")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
+	fs.StringVar(&f.signKey, "sign-key", "", "private key that signs the results and deliveries")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -217,6 +241,22 @@ func runRun(args []string) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
+	// The signing key too: an unreadable key found after the soak would leave
+	// results that cannot be signed by anyone but whoever holds it now.
+	var signer attest.Signer
+	if f.signKey != "" {
+		if f.resultsDir == "" && sender == nil {
+			return exitWith(exitError, fmt.Errorf("--sign-key signs --results-dir and --sink-url deliveries; neither was given"))
+		}
+		if signer, err = attest.LoadSigner(f.signKey); err != nil {
+			return exitWith(exitError, err)
+		}
+		if sender != nil {
+			if wh, ok := sender.Deliverer.(*sink.Webhook); ok {
+				wh.Signer = signer
+			}
+		}
+	}
 
 	s, err := loadSuite(f.files)
 	if err != nil {
@@ -224,6 +264,9 @@ func runRun(args []string) error {
 	}
 	resolved, warnings, err := s.buildPlan(f.profile, node, int32(f.retries), rz)
 	if err != nil {
+		return exitWith(exitError, err)
+	}
+	if err := s.pinManifest(&resolved, f.profile, f.manifest); err != nil {
 		return exitWith(exitError, err)
 	}
 
@@ -300,15 +343,7 @@ func runRun(args []string) error {
 	}
 
 	if f.resultsDir != "" {
-		if err := writeResults(f.resultsDir, report, rz, resolved); err != nil {
-			// The run happened and its verdict stands; failing to file it is
-			// worth saying loudly and is not a reason to discard the verdict.
-			warn("results were not written: %v", err)
-		} else if err := sealDir(f.resultsDir); err != nil {
-			// Unsealed is visible: `burnin verify` says so. Nothing is lost
-			// but the proof, so this is a warning and not a changed verdict.
-			warn("results were written but not sealed: %v", err)
-		}
+		fileResults(f.resultsDir, report, rz, resolved, signer)
 	}
 
 	if sender != nil {
@@ -344,7 +379,7 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		required[t.Name] = t.Required
 	}
 
-	var sawFail, sawError, sawPass bool
+	var sawFail, sawError bool
 	for _, r := range rep.Results {
 		if !required[r.Name] {
 			// An optional test is recorded and does not decide the run.
@@ -355,8 +390,6 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 			sawFail = true
 		case api.RunError:
 			sawError = true
-		case api.RunPassed:
-			sawPass = true
 		}
 	}
 	switch {
@@ -364,10 +397,13 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		return exitFail
 	case sawError:
 		return exitError
-	case sawPass:
-		return exitPass
-	default:
+	case localrun.MissingEvidence(p, rep.Results):
+		// Fewer required passes than spec.minimumEvidence — every required
+		// test skipped, in the default case. The operator's rule, by the
+		// same function.
 		return exitNothingJudged
+	default:
+		return exitPass
 	}
 }
 
@@ -600,6 +636,41 @@ func requiredNames(p localrun.Plan) map[string]bool {
 	return out
 }
 
+// fileResults writes, seals and (with a signer) signs a run's results. Each
+// step's failure is a warning, never a changed verdict: the run happened, and
+// what is missing — unsealed, unsigned — is visible to 'burnin verify'.
+func fileResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan, signer attest.Signer) {
+	if err := writeResults(dir, rep, rz, p); err != nil {
+		warn("results were not written: %v", err)
+		return
+	}
+	if err := sealDir(dir); err != nil {
+		warn("results were written but not sealed: %v", err)
+		return
+	}
+	if signer == nil {
+		return
+	}
+	// Signed only after the seal, and only a directory verifyDir accepts:
+	// the signature is over SHA256SUMS, so it covers every file the run wrote.
+	dst, _, err := signTarget(dir, "", signer)
+	if err != nil {
+		warn("results were sealed but not signed: %v", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "burnin: signed %s with key %s\n", dst, signer.KeyID())
+}
+
+func thresholdsByName(p localrun.Plan) map[string][]api.Threshold {
+	out := map[string][]api.Threshold{}
+	for _, t := range p.Tests {
+		if len(t.Spec.Thresholds) > 0 {
+			out[t.Name] = t.Spec.Thresholds
+		}
+	}
+	return out
+}
+
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
@@ -626,15 +697,18 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 	// partial turnout for Pass and for Skip alike.
 	if rz != nil && rz.Rank != nil {
 		rec := rankRecord{
-			Rank:        int(*rz.Rank),
-			NRanks:      int(rz.NRanks),
-			Node:        rep.Node,
-			Phase:       string(rep.Phase),
-			StartedAt:   rep.StartedAt.UTC(),
-			FinishedAt:  rep.FinishedAt.UTC(),
-			Results:     rep.Results,
-			Required:    requiredNames(p),
-			Fingerprint: fingerprint(rep.Node),
+			Rank:            int(*rz.Rank),
+			CollectiveID:    rz.CollectiveID,
+			NRanks:          int(rz.NRanks),
+			Node:            rep.Node,
+			Phase:           string(rep.Phase),
+			StartedAt:       rep.StartedAt.UTC(),
+			FinishedAt:      rep.FinishedAt.UTC(),
+			Results:         rep.Results,
+			Required:        requiredNames(p),
+			Thresholds:      thresholdsByName(p),
+			MinimumEvidence: p.MinimumEvidence,
+			Fingerprint:     fingerprint(rep.Node),
 			Note: "One rank of a collective. NOT a verdict: a group verdict is about the " +
 				"COLLECTIVE, and no single rank knows whether every other rank took part. " +
 				"Run `burnin merge` over the directory holding every rank's record.",

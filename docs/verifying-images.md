@@ -14,37 +14,64 @@ access to a registry".
 
 ## Verify
 
+The publish workflows refuse to run from any ref except `main` and release tags
+(`v*`), so a certificate for any other ref is not one this project produced. The
+identity below says so: it is pinned to the workflow file **and** to those two
+refs.
+
 ```sh
 cosign verify \
-  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-.*\.yml@refs/' \
+  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-operator\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   ghcr.io/baldwinspc/glimmer-burnin:v0.10.4
 ```
 
-The same command works for a runner image:
+For a runner image, the same with the runner workflow:
 
 ```sh
 cosign verify \
-  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-.*\.yml@refs/' \
+  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-runner\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.7.0
+```
+
+The Helm chart is signed the same way by `publish-chart.yml`, by digest, once a
+release has published it (the first release after this was added):
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-chart\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/baldwinspc/charts/glimmer-burnin@sha256:<digest from the release notes>
 ```
 
 Success prints the certificate subject and the claims. Failure exits non-zero —
 which is what you gate on.
 
-### Pin the identity harder if you want to
+To accept only release tags and never `main`, replace the ref group with
+`tags/v[0-9][^/]*`. Loosening the pattern — a `.*` after `@`, dropping
+`--certificate-oidc-issuer`, or matching any repository or any workflow —
+gives up most of what the signature is for.
 
-The regexp above accepts either publish workflow and any ref. To accept only the
-operator workflow, and only from a tag:
+### Verify the provenance attestation
+
+Each image also carries a GitHub-signed SLSA provenance attestation, bound to
+the manifest list digest (runners) or the image digest (operator):
 
 ```sh
---certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-operator\.yml@refs/tags/'
+gh attestation verify oci://ghcr.io/baldwinspc/glimmer-burnin:v0.10.4 \
+  --repo baldwinSPC/glimmer-burnin \
+  --signer-workflow baldwinSPC/glimmer-burnin/.github/workflows/publish-operator.yml
 ```
 
-Tightening it is safe and is encouraged. Loosening it — dropping
-`--certificate-oidc-issuer`, or matching any repository — gives up most of what
-the signature is for.
+### What the signature does not prove
+
+The certificate records the workflow and the ref, not who approved the run.
+Publishing is gated by the `publish` GitHub Environment, whose required
+reviewers are a repository setting. A signature from `main` therefore means
+"the publish workflow, at a commit on `main`, ran and was approved under
+whatever the environment's rules were at the time" — it is only as strong as
+those rules.
 
 ## What is signed
 

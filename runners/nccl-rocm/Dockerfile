@@ -19,7 +19,7 @@
 #
 # 7.14 is the current release and carries the fix; the build asserts the floor
 # below rather than trusting this comment to stay true through a bump.
-ARG ROCM_IMAGE=rocm/dev-ubuntu-24.04:7.14.0-full
+ARG ROCM_IMAGE=rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
 #   gfx1151  Strix Halo / Ryzen AI Max (the hardware this exists for)
@@ -137,7 +137,7 @@ RUN found=0; \
     if [ "$found" = 0 ]; then echo "WARNING: could not locate RCCL's licence file to assert BSD"; fi
 
 # ── final: the binary plus exactly the ROCm libraries it resolves ────────────
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm,
 # so it is the one thing still installed here.  No ROCm apt repository is

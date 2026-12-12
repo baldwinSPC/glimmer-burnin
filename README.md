@@ -100,11 +100,16 @@ full-power soaks on one machine, and each believes it is compliant.
 So a run whose targets overlap an already-active run is **refused at start**: a
 terminal `Error` (no hardware was judged — never a `Failed`), an `Admitted=False`
 condition with reason `TargetsBusy`, and a message naming the run that holds the
-node. Nothing is queued — a burn-in is scheduled maintenance, and silently
-waiting behind another run makes its duration unpredictable. Re-create the run
-when the first finishes, or set **`spec.force: true`** to accept the contention
-deliberately; a forced run records `Admitted=True` with reason `AdmittedByForce`,
-so a verdict measured under contention stays identifiable as one.
+node. By default nothing is queued — a burn-in is scheduled maintenance, and
+silently waiting behind another run makes its duration unpredictable. Re-create
+the run when the first finishes, set **`spec.admission: Queue`** to wait
+visibly (`Admitted=False`, reason `Queued`, `status.queuePosition`, bounded by
+`spec.startingDeadlineSeconds`; scheduled runs queue by default), or set
+**`spec.force: true`** to accept the contention deliberately; a forced run
+records `Admitted=True` with reason `AdmittedByForce`, so a verdict measured
+under contention stays identifiable as one. Per-rack node and power limits,
+counted across every run, are described in
+[concepts](docs/concepts.md#per-rack-limits).
 
 A cordon stamp naming a `BurnInRun` that no longer exists is **reaped** from the
 node side, restoring the schedulability the stamp records. The check is an
@@ -113,12 +118,19 @@ different run — so a live run's node is never released out from under it.
 
 ## Test kinds
 
-**All eleven kinds ship a runner image, and every one is published and public**
-under `ghcr.io/baldwinspc/glimmer-burnin-<kind>:<version>`; the tags the operator
+**Fourteen kinds have a published, public default runner image** under
+`ghcr.io/baldwinspc/glimmer-burnin-<kind>:<version>`; the tags the operator
 defaults to live in `pkg/runnerimages/images.go`, which is the source of truth
 and states what each release was and was not verified against. A test that names no
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
+
+Six more built-in kinds have a runner in the tree but **no published image**, so
+a test of that kind must name `spec.runner.image` explicitly:
+`fingerprint-probe`, `fabric-soak`, `power-swing`, `memory-retention`,
+`cpu-bench` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
+[roadmap](docs/roadmap.md#the-test-matrix).
 
 **Some runner images are also published unverified**, as
 `<runner>:<version>-unverified`, annotated
@@ -141,6 +153,9 @@ lists which runners are verified, which are not, and how to opt in.
 | `ib-write-bw` | **Pair** | RDMA write bandwidth and latency across the link | linux-rdma/perftest (**BSD-2 option**) |
 | `nccl` | **Pair, Group** | Collective bus bandwidth and miscompares | NCCL (BSD-3) |
 | `gpudirect-rdma` | **Pair** | NIC-to-GPU peer-memory path | linux-rdma/perftest (**BSD-2 option**) |
+| `gemm-sweep` | Node | GEMM across precisions, one execution per precision | ours |
+| `tcp-baseline` | **Pair** | Plain TCP throughput and retransmits | ours (vendor-free) |
+| `disk-io` | Node | Storage throughput and latency, direct I/O | ours (vendor-free) |
 
 `custom` is any image honouring the runner contract, with no built-in parsing.
 
@@ -171,6 +186,10 @@ A new accelerator or NIC ships a **runner image**, not a controller change — t
 `runner` field on a test overrides the built-in image/command. The controller stays
 vendor-neutral; vendor specifics live in images, kept behind a single seam rather
 than scattered through the reconciler.
+
+**Intel is parked.** No Intel GPU runner is supported: the `xpu-diag` source stays
+in tree but is unverified, unpublished and has no default image. Intel nodes get
+the vendor-neutral kinds only. See [docs/vendors/intel.md](docs/vendors/intel.md).
 
 ### Host architecture is not GPU architecture
 
@@ -206,7 +225,9 @@ The GPU axis is per runner and is documented in each runner's README:
 
 | | |
 |---|---|
-| [`docs/concepts.md`](docs/concepts.md) | the CRDs, the three scopes, and how a run actually proceeds |
+| [`docs/quickstart.md`](docs/quickstart.md) | first run: a no-GPU `kind` walkthrough, then one GPU node |
+| [`docs/design/`](docs/design/README.md) | the design in one read: CRDs, plan pinning, the verdict model, the runner contract, sinks, soaks |
+| [`docs/concepts.md`](docs/concepts.md) | the CRDs, the scopes, and how a run actually proceeds |
 | [`docs/runner-contract.md`](docs/runner-contract.md) | **the extension point** — exit codes, metrics, the `BURNIN_*` environment, host access |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
 | [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
@@ -214,7 +235,13 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
+| [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
 | [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled, and which images are published unverified |
+| [`docs/api-versioning.md`](docs/api-versioning.md) | the API versions, what each promises, conversion, the storage version, and how a version is retired |
+| [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |
+| [`CHANGELOG.md`](CHANGELOG.md) | what changed in every release, newest first |
+| [`docs/compatibility.md`](docs/compatibility.md) | operator version against Kubernetes tested in CI, CRD version and runner image tags |
+| [`docs/upgrading.md`](docs/upgrading.md) | upgrading the operator and its CRDs without losing a stored verdict |
 | [`docs/dev/invariants.md`](docs/dev/invariants.md) | **the design rationale** — the rules and the failures each prevents |
 | [`docs/dev/new-testkind-playbook.md`](docs/dev/new-testkind-playbook.md) | adding a TestKind, step by step, with the guard for each |
 
@@ -237,12 +264,13 @@ this at hardware are in
 
 ## Quick start
 
-```sh
-make install          # install CRDs into the current cluster
-make run              # run the manager locally against it
-kubectl apply -f config/samples/
-kubectl get burninruns -w
-```
+[`docs/quickstart.md`](docs/quickstart.md) walks it end to end: first on a local
+`kind` cluster with no GPU and a sample that cannot cordon a real node, then on a
+single GPU node.
+
+**Do not `kubectl apply -f config/samples/` on a real cluster.** The directory
+holds real acceptance runs and a schedule that cordon the nodes they target.
+Apply one sample at a time, after reading its `target`.
 
 ## Cluster prerequisite for the fabric tests
 
@@ -344,7 +372,7 @@ Working end to end for **Node-, Pair- and Group-scope** tests: CRDs, manager, ru
 reconciler (pinned plan, wave cordoning, concurrency interlock, repeats,
 error-retry, checkpointing, two-pod Pair rendezvous, segmented soaks), schedule
 and fingerprint reconcilers, threshold evaluation, and sink delivery over
-webhook / ConfigMap / Prometheus. All eleven runner images are published and
+webhook / ConfigMap / Prometheus. The fourteen default runner images are published and
 public.
 
 A long soak should set **`spec.soak.segmentSeconds`**, which runs it as a
@@ -383,9 +411,9 @@ the SIGKILL pattern #280 investigated. **This is still a single-device
 qualification** — the fleet has one GPU per node, so the N-device fold itself
 (N > 1) remains unverified on real hardware, tracked by #402 the same as before.
 First run and verified from locally-built images matching this exact source
-tree; `clockprobe`, `compute-smoke` and `gemm-sweep` are published at `v0.7.0`
-and `thermal-soak`/`gpu-burn` at `v0.7.1` from that same source lineage, all
-pinned in `pkg/runnerimages/images.go`.
+tree; `clockprobe`, `compute-smoke` and `gemm-sweep` were published at `v0.7.0`
+and `thermal-soak`/`gpu-burn` at `v0.7.1` from that same source lineage (some
+have since moved; the current pins are in `pkg/runnerimages/images.go`).
 
 Deploying the real published `v0.7.0` operator against the real published
 `v0.7.0` runner tags surfaced two more issues that only showed up this way —
@@ -440,8 +468,8 @@ gate is made of.
   two-rail node reported roughly half its real bus bandwidth — not a degraded
   measurement, a measurement of a different, single-rail topology
   ([#501](https://github.com/baldwinSPC/glimmer-burnin/issues/501)). The
-  default pin moved to `v0.9.0` for exactly this reason: `v0.7.0` predates the
-  fix, so `config/samples/pair-network-acceptance.yaml`'s floor — derived from
+  default pin moved to `v0.9.0` (now `v0.9.1`) for exactly this reason: `v0.7.0`
+  predates the fix, so `config/samples/pair-network-acceptance.yaml`'s floor — derived from
   the *multi*-rail measurement — could not pass against it
   ([#507](https://github.com/baldwinSPC/glimmer-burnin/issues/507)). The same
   rule as above applies: an explicit `spec.runner.image` naming a pre-`v0.9.0`

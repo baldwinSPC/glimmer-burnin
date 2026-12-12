@@ -40,6 +40,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,6 +82,10 @@ type Plan struct {
 	Tests []PlannedTest
 	// FailFast stops the run at the first required test that does not pass.
 	FailFast bool
+	// MinimumEvidence is the profile's spec.minimumEvidence: how many required
+	// tests must settle Passed on this machine before the run may be Passed.
+	// Zero means verdict.DefaultMinimumEvidence. See MissingEvidence.
+	MinimumEvidence int32
 	// RetryOnErrorLimit is how many times an Error may be retried, per test.
 	// Zero means no retries, which is the operator's default too.
 	RetryOnErrorLimit int32
@@ -119,6 +124,9 @@ type Rendezvous struct {
 	NRanks   int32
 	RootHost string
 	RootNode string
+	// CollectiveID names the collective this rank belongs to. It is recorded in
+	// the rank's record for `burnin merge` and never reaches a runner.
+	CollectiveID string
 }
 
 // Roles.
@@ -293,6 +301,13 @@ type TestResult struct {
 	Applied      []api.AppliedGate
 	Unmeasurable []string
 
+	// RunnerImages are the image references this dispatcher handed to the
+	// container runtime, one per distinct image across the attempts, sorted.
+	// The operator records the kubelet's imageID for the same field; here the
+	// resolved reference is what is known, and it is a digest only where the
+	// reference was pinned by one. See contract.TestResult.RunnerImages.
+	RunnerImages []string
+
 	RepeatsRequired  int32
 	RepeatsCompleted int32
 	ErrorRetries     int32
@@ -335,10 +350,21 @@ func Run(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks) (Report, err
 func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Clock) (Report, error) {
 	rep := Report{Node: p.Node, StartedAt: now()}
 
-	for _, t := range p.Tests {
+	// Refused before anything runs, as the operator refuses at plan time: one
+	// brain, two dispatchers.
+	tests := make([]PlannedTest, len(p.Tests))
+	for i, t := range p.Tests {
+		ft, err := soakChecked(t)
+		if err != nil {
+			return rep, err
+		}
+		tests[i] = ft
+	}
+
+	for _, t := range tests {
 		if err := ctx.Err(); err != nil {
 			rep.FinishedAt = now()
-			rep.Phase = finalPhase(rep.Results)
+			rep.Phase = runPhase(p, rep.Results)
 			return rep, err
 		}
 
@@ -361,8 +387,35 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 
 	rep.FinishedAt = now()
 	rep.Summary = tally(rep.Results)
-	rep.Phase = finalPhase(rep.Results)
+	rep.Phase = runPhase(p, rep.Results)
 	return rep, nil
+}
+
+// soakChecked applies the operator's soak rules to a test that sets spec.soak.
+//
+// This path never segments — one container runs the whole duration, see
+// durationSeconds — but it must still refuse what the operator refuses and
+// judge what the operator judges. A kind that does not sustain load is refused,
+// and every soak carries the implicit elapsedS floor (95% of the duration, the
+// same share the operator holds each segment to), so a runner that exits early
+// cannot pass a soak here that it would fail there. The Thresholds slice is
+// copied; the caller's plan is not modified.
+func soakChecked(t PlannedTest) (PlannedTest, error) {
+	if t.Spec.Soak == nil {
+		return t, nil
+	}
+	if !t.Spec.Kind.CanSoak() {
+		return t, fmt.Errorf("test %q sets spec.soak but kind %q does not sustain load for a window; "+
+			"segmenting it would count a short run as a full segment — pair it with a soak kind instead",
+			t.Name, t.Spec.Kind)
+	}
+	floor := int64(durationSeconds(t.Spec)) * 95 / 100
+	th := make([]api.Threshold, 0, len(t.Spec.Thresholds)+1)
+	th = append(th, t.Spec.Thresholds...)
+	t.Spec.Thresholds = append(th, api.Threshold{
+		Metric: "elapsedS", Comparison: api.GTE, Value: strconv.FormatInt(floor, 10),
+	})
+	return t, nil
 }
 
 // runTest executes one test to a verdict, applying the repeat and retry rules.
@@ -416,9 +469,17 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 			// retry budget applies, rather than aborting the whole run: a
 			// transient docker hiccup is exactly what retries are for.
 			exec = Execution{ExitCode: -1, Stderr: err.Error()}
+		} else {
+			// The runtime ran the container, whatever its verdict. A runtime
+			// that could not run it at all ran no image, so names none.
+			res.RunnerImages = addSorted(res.RunnerImages, spec.Image)
 		}
 
-		parsed := runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode)
+		// Compared with the pinned manifest before anything reads the result,
+		// exactly as the operator does in harvestPod. A collision error needs
+		// no handling here: the colliding name is withheld, so its gate fails
+		// closed and names the metric.
+		parsed, _ := plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode))
 		h.attempt(t.Name, attempt, parsed)
 
 		phase, message, ev := outcome(t, parsed)
@@ -479,6 +540,19 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 			return settle(api.RunSkipped), nil
 
 		default:
+			// completeAttempt's rule: faults the runner counted before the
+			// attempt errored break a gate no retry could retract, so the
+			// test is Failed with the retry budget unspent.
+			if proven := verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds); len(proven) > 0 {
+				out := verdict.Outcome{Violations: proven}
+				message = fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
+					"no retry could retract: %s", attempt, message, proven[0].Reason)
+				if more := out.ViolationSummary(); more != "" {
+					message = strings.TrimSpace(message + " [" + more + "]")
+				}
+				ev = evidence{violations: ViolationsFor(out), unmeasurable: ev.unmeasurable}
+				return settle(api.RunFailed), nil
+			}
 			if res.ErrorRetries < p.RetryOnErrorLimit {
 				res.ErrorRetries++
 				// An errored attempt measured nothing, so it does not consume a
@@ -642,6 +716,15 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 			if parsed.Message != "" {
 				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
 			}
+		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
+			// The same absence with no threshold at all, mirroring
+			// attemptOutcome: nothing printed and no pass marker is not a pass
+			// for a kind that owes output, gate or no gate.
+			phase = api.RunError
+			message = runner.SilentPassMessage
+			if parsed.Message != "" {
+				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
+			}
 		default:
 			out := verdict.Evaluate(parsed.Metrics, parsed.Unmeasurable, t.Spec.Thresholds)
 			if out.Passed {
@@ -653,7 +736,7 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 				if prior := strings.TrimSpace(parsed.Message); prior != "" {
 					message = strings.TrimSpace(message + " [" + prior + "]")
 				}
-				ev.violations = violationsFor(out)
+				ev.violations = ViolationsFor(out)
 				if more := out.ViolationSummary(); more != "" {
 					message = strings.TrimSpace(message + " [" + more + "]")
 				}
@@ -666,7 +749,7 @@ func outcome(t PlannedTest, parsed runner.Result) (api.RunPhase, string, evidenc
 			}
 			// Unconditional like NotEvaluated above and unlike violations: a
 			// Failed attempt still cleared some OTHER gates (#262).
-			ev.applied = appliedFor(out)
+			ev.applied = AppliedFor(out)
 		}
 
 	case runner.VerdictFail:
@@ -749,7 +832,9 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-func violationsFor(out verdict.Outcome) []api.Violation {
+// ViolationsFor converts an Outcome's violations to the stored shape. Exported so
+// `burnin merge` records a merged collective's gates exactly as a run does.
+func ViolationsFor(out verdict.Outcome) []api.Violation {
 	if len(out.Violations) == 0 {
 		return nil
 	}
@@ -766,7 +851,8 @@ func violationsFor(out verdict.Outcome) []api.Violation {
 	return vs
 }
 
-func appliedFor(out verdict.Outcome) []api.AppliedGate {
+// AppliedFor is ViolationsFor's counterpart for the satisfied gates.
+func AppliedFor(out verdict.Outcome) []api.AppliedGate {
 	if len(out.Applied) == 0 {
 		return nil
 	}
@@ -848,6 +934,43 @@ func finalPhase(results []TestResult) api.RunPhase {
 	}
 }
 
+// runPhase is finalPhase with the evidence rule applied on top: a run that
+// would be Passed but has fewer than p.MinimumEvidence required passes on this
+// machine judged nothing that the profile requires, and is Skipped — this
+// dispatcher's "nothing judged", which `burnin run` exits 2 for. The operator
+// settles the same case Error with reason NoEvidence, because a BurnInRun never
+// takes Skipped; the rule deciding it is the same function.
+func runPhase(p Plan, results []TestResult) api.RunPhase {
+	phase := finalPhase(results)
+	if phase == api.RunPassed && MissingEvidence(p, results) {
+		return api.RunSkipped
+	}
+	return phase
+}
+
+// MissingEvidence reports whether fewer than p.MinimumEvidence REQUIRED tests
+// settled Passed on this machine — verdict.NodesWithoutEvidence, the operator's
+// rule, applied to the one node this dispatcher runs on. Every result here is
+// this host's view, so each is attributed to p.Node whatever its scope.
+//
+// Exported so cmd/burnin's exit code reads the same rule rather than
+// re-deriving it.
+func MissingEvidence(p Plan, results []TestResult) bool {
+	required := make(map[string]bool, len(p.Tests))
+	for _, t := range p.Tests {
+		required[t.Name] = t.Required
+	}
+	ev := make([]verdict.Evidence, 0, len(results))
+	for _, r := range results {
+		ev = append(ev, verdict.Evidence{
+			Required: required[r.Name],
+			Passed:   r.Phase == api.RunPassed,
+			Nodes:    []string{p.Node},
+		})
+	}
+	return len(verdict.NodesWithoutEvidence([]string{p.Node}, ev, int(p.MinimumEvidence))) > 0
+}
+
 // NodesFor attributes a result to the machines it is about.
 //
 // Exported because a dispatcher building a result outside this package must
@@ -868,4 +991,19 @@ func NodesFor(p Plan, t PlannedTest) []string {
 		return p.Rendezvous.groupNodes(p.Node)
 	}
 	return []string{p.Node}
+}
+
+// addSorted inserts v into the sorted list once, ignoring an empty v.
+func addSorted(list []string, v string) []string {
+	if v == "" {
+		return list
+	}
+	i := sort.SearchStrings(list, v)
+	if i < len(list) && list[i] == v {
+		return list
+	}
+	list = append(list, "")
+	copy(list[i+1:], list[i:])
+	list[i] = v
+	return list
 }

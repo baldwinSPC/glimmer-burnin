@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Burn-in report — acceptance</title>
+<style>
+ 
+:root{
+  --ink:#16181d; --soft:#5b6170; --rule:#d8dbe3; --panel:#f7f8fa; --bg:#fff;
+   
+  --pass:#1a7150; --fail:#b3261e; --error:#a25a00; --skip:#5b6170;
+  --authoring:#5b4bb8; --cancel:#5b6170;
+}
+@media (prefers-color-scheme:dark){
+  :root{--ink:#e6e8ee;--soft:#9aa2b2;--rule:#2a2f3a;--panel:#171a21;--bg:#0f1116;
+        --pass:#4bb98d;--fail:#f2685c;--error:#e0973c;--skip:#9aa2b2;--authoring:#a394f0;--cancel:#9aa2b2;}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1100px;margin:0 auto;padding:40px 28px 72px}
+h1{font-size:26px;line-height:1.2;margin:0 0 4px;letter-spacing:-.02em}
+h2{font-size:17px;margin:0;letter-spacing:-.01em}
+h3{font-size:14px;margin:0 0 6px}
+p{margin:0 0 12px}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.9em}
+.sub{color:var(--soft);font-size:13px}
+section{margin-top:34px}
+.head{display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--rule);padding-top:12px;margin-bottom:14px}
+.head .sub{margin-left:auto}
+
+ 
+.banner{border:1px solid var(--rule);border-left-width:6px;background:var(--panel);padding:16px 18px;border-radius:3px}
+.banner.pass{border-left-color:var(--pass)} .banner.fail{border-left-color:var(--fail)}
+.banner.error{border-left-color:var(--error)} .banner.skip{border-left-color:var(--skip)}
+.banner.cancelled{border-left-color:var(--cancel)} .banner.running{border-left-color:var(--soft)}
+.verdict{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.verdict.pass{color:var(--pass)} .verdict.fail{color:var(--fail)}
+.verdict.error{color:var(--error)} .verdict.skip{color:var(--skip)}
+.verdict.cancelled{color:var(--cancel)} .verdict.running{color:var(--soft)}
+.facts{display:flex;flex-wrap:wrap;gap:4px 22px;margin-top:10px;font-size:13px;color:var(--soft)}
+.facts b{color:var(--ink);font-weight:600}
+
+ 
+.note{border:1px solid var(--rule);border-left:4px solid var(--error);background:var(--panel);
+  padding:11px 14px;border-radius:3px;margin-top:10px;font-size:13.5px}
+.note.baseline{border-left-color:var(--authoring)}
+
+ 
+.counts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.count{border:1px solid var(--rule);border-radius:3px;padding:8px 14px;min-width:96px;background:var(--panel)}
+.count .n{font-size:21px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.2}
+.count .l{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+.count.pass .n{color:var(--pass)} .count.fail .n{color:var(--fail)}
+.count.error .n{color:var(--error)} .count.skip .n{color:var(--skip)}
+
+ 
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--soft);font-weight:600;white-space:nowrap}
+td.node{font-family:ui-monospace,Menlo,monospace;white-space:nowrap}
+
+ 
+.pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;
+  padding:2px 7px;border-radius:3px;border:1px solid currentColor;white-space:nowrap}
+.pill.pass{color:var(--pass)} .pill.fail{color:var(--fail)} .pill.error{color:var(--error)}
+.pill.skip{color:var(--skip)} .pill.cancelled{color:var(--cancel)} .pill.running{color:var(--soft)}
+.pill.absent{color:var(--rule);border-style:dashed}
+
+ 
+.card{border:1px solid var(--rule);border-radius:3px;margin-top:12px;overflow:hidden}
+.card>.t{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--panel);
+  border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.card>.b{padding:12px 14px}
+.kv{display:flex;flex-wrap:wrap;gap:3px 18px;font-size:13px;font-family:ui-monospace,Menlo,monospace}
+.kv span{white-space:nowrap}
+.kv b{font-weight:600}
+.viol{border-left:3px solid var(--fail);padding:7px 0 7px 11px;margin-top:9px}
+.viol.error{border-left-color:var(--error)} .viol.authoring{border-left-color:var(--authoring)}
+.viol .m{font-family:ui-monospace,Menlo,monospace;font-weight:600;font-size:13px}
+.viol .why{font-size:12.5px;color:var(--soft);margin-top:2px}
+.notes{margin:9px 0 0;padding-left:18px;font-size:12.5px;color:var(--soft)}
+.notes li{margin:2px 0}
+.endpoints{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--soft)}
+footer{margin-top:44px;border-top:1px solid var(--rule);padding-top:14px;font-size:12px;color:var(--soft)}
+
+ 
+:root{--s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600;--s4:#ee7fac;--s5:#008a17;--s6:#6a4ce2;--s7:#ec4647}
+@media (prefers-color-scheme:dark){
+  :root{--s0:#338ced;--s1:#e76624;--s2:#00a888;--s3:#d28e05;--s4:#e24d8b;--s5:#0aac23;--s6:#9887ef;--s7:#eb6263}
+}
+svg.chart{width:100%;height:auto;max-width:640px;display:block}
+svg.chart .grid{stroke:var(--rule);stroke-width:1}
+svg.chart .axis{stroke:var(--soft);stroke-width:1}
+svg.chart .tick{fill:var(--soft);font-size:11px}
+.line{fill:none;stroke-width:2}
+.pt{stroke:var(--bg);stroke-width:1.5}
+.pt.x{fill:none;stroke-width:2.5}
+.s0{stroke:var(--s0);fill:var(--s0)}.s1{stroke:var(--s1);fill:var(--s1)}.s2{stroke:var(--s2);fill:var(--s2)}
+.s3{stroke:var(--s3);fill:var(--s3)}.s4{stroke:var(--s4);fill:var(--s4)}.s5{stroke:var(--s5);fill:var(--s5)}
+.s6{stroke:var(--s6);fill:var(--s6)}.s7{stroke:var(--s7);fill:var(--s7)}
+.line.s0,.line.s1,.line.s2,.line.s3,.line.s4,.line.s5,.line.s6,.line.s7{fill:none}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;margin:6px 0 0;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px}
+details.data{margin-top:6px;font-size:12.5px}
+details.data summary{cursor:pointer;color:var(--soft)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.worst td{font-weight:650}
+
+ 
+@media print{
+  :root{--ink:#000;--soft:#444;--rule:#bbb;--panel:#fff;--bg:#fff;
+        --pass:#065f41;--fail:#8f1d16;--error:#7a4400;--skip:#444;--authoring:#3d3191;--cancel:#444}
+  body{font-size:11pt}
+  .wrap{max-width:none;padding:0}
+  .card,.banner,tr{break-inside:avoid}
+  section{break-before:auto}
+  a[href]:after{content:""}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+
+<header>
+  <h1>Burn-in report</h1>
+  <div class="sub mono">burnin/acceptance · profile node-acceptance</div>
+
+  <div class="banner pass" style="margin-top:14px">
+    <div class="verdict pass">PASS</div>
+    
+    <div class="facts">
+      
+      
+      
+      <span>Run <b class="mono">uid-1</b></span>
+    </div>
+  </div>
+
+  
+  
+
+  <div class="counts">
+    <div class="count pass"><div class="n">0</div><div class="l">Passed</div></div><div class="count fail"><div class="n">0</div><div class="l">Failed</div></div><div class="count error"><div class="n">0</div><div class="l">Errored</div></div><div class="count skip"><div class="n">0</div><div class="l">Skipped</div></div>
+  </div>
+  <p class="sub" style="margin-top:8px">Counted in executions — one test on one node is one execution.</p>
+</header>
+
+
+
+
+<section>
+  <div class="head"><h2>Nodes and tests</h2><span class="sub">Link results are below — they belong to no single node</span></div>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Node</th><th>gpu-burn</th></tr></thead>
+      <tbody>
+        
+        <tr><td class="node">n1</td>
+        <td><span class="pill pass" title="gpu-burn: Passed">PASS</span></td>
+        </tr>
+        
+      </tbody>
+    </table>
+  </div>
+</section>
+
+
+
+
+
+<section>
+  <div class="head"><h2>Per node</h2></div>
+  
+  <div class="card">
+    <div class="t"><h3 class="mono" style="margin:0">n1</h3></div>
+    <div class="b">
+      
+      <div style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+          <span class="pill pass">PASS</span>
+          <b>gpu-burn</b>
+          
+        </div>
+        
+        <div class="kv" style="margin-top:6px"><span><b>deviceCount</b> 2</span><span><b>gemmThroughputSpreadPct</b> 3.2</span><span><b>gpuTempC</b> 75</span><span><b>worstDeviceIndex</b> 1</span></div>
+        
+        <ul class="notes"><li>Evidence attached: per-device.json</li></ul>
+      </div>
+      
+    </div>
+  </div>
+  
+</section>
+
+
+
+<section>
+  <div class="head"><h2>Checkpoint history</h2><span class="sub">Progress as delivered, in sequence order</span></div>
+  <div class="scroll">
+    <table>
+      <caption class="sub" style="text-align:left;padding-bottom:6px">Each row is one delivery the run made; the counts are cumulative.</caption>
+      <thead><tr><th>Checkpoint</th><th>Sent</th><th>Phase</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Errored</th><th class="num">Skipped</th><th>Progress</th></tr></thead>
+      <tbody>
+        
+        <tr><td>1</td><td class="mono">2026-08-06 12:00:00 UTC</td><td><span class="pill running">RUNNING</span></td>
+        <td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>0 of 4 · running on n1</td></tr>
+        
+        <tr><td>2</td><td class="mono">2026-08-06 12:10:00 UTC</td><td><span class="pill running">RUNNING</span></td>
+        <td class="num">1</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>1 of 4 · running on n1</td></tr>
+        
+        <tr><td>3</td><td class="mono">2026-08-06 12:20:00 UTC</td><td><span class="pill running">RUNNING</span></td>
+        <td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>2 of 4 · running on n1</td></tr>
+        
+        <tr><td>final</td><td class="mono">2026-08-06 12:30:00 UTC</td><td><span class="pill pass">PASS</span></td>
+        <td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+        
+      </tbody>
+    </table>
+  </div>
+</section>
+
+
+
+<section>
+  <div class="head"><h2>Fault timeline</h2><span class="sub">First checkpoint in which each fault counter rose</span></div>
+  <div class="scroll">
+    <table>
+      <caption class="sub" style="text-align:left;padding-bottom:6px">The checkpoint bounds when the fault happened; it does not time it.</caption>
+      <thead><tr><th>Node</th><th>Test</th><th>Counter</th><th>Checkpoint</th><th>Sent</th><th class="num">From</th><th class="num">To</th><th>Note</th></tr></thead>
+      <tbody><tr><td class="node">n1</td><td>gpu-burn</td><td class="mono">eccErrors</td><td>3</td><td class="mono">2026-08-06 12:20:00 UTC</td><td class="num">0</td><td class="num">2</td><td></td></tr><tr><td class="node">n2</td><td>gpu-burn</td><td class="mono">eccErrors</td><td>1</td><td class="mono">2026-08-06 12:00:00 UTC</td><td class="num">—</td><td class="num">3</td><td>already non-zero at the first checkpoint; it rose earlier</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+
+
+<section>
+  <div class="head"><h2>Metrics over time</h2><span class="sub">Folded value at each checkpoint, not raw samples</span></div>
+  
+  <div class="card">
+    <div class="t"><h3 style="margin:0">Temperature: gpuTempC (gpu-burn)</h3></div>
+    <div class="b">
+      <svg class="chart" viewBox="0 0 640 260" role="img" aria-labelledby="chart0-t chart0-d" xmlns="http://www.w3.org/2000/svg"><title id="chart0-t">Temperature: gpuTempC (gpu-burn)</title><desc id="chart0-d">gpuTempC per checkpoint, from 2026-08-06 12:00 to 2026-08-06 12:20, for 2 series. Each value is the metric folded over everything measured up to that checkpoint, not a raw sample. n1: 3 points, first 60, last 74, range 60 to 74. n2: 3 points, first 58, last 63, range 58 to 63.</desc><line class="grid" x1="62.0" y1="220.0" x2="622.0" y2="220.0"/><text class="tick" x="56.0" y="224.0" text-anchor="end">56.72</text><line class="grid" x1="62.0" y1="117.0" x2="622.0" y2="117.0"/><text class="tick" x="56.0" y="121.0" text-anchor="end">66</text><line class="grid" x1="62.0" y1="14.0" x2="622.0" y2="14.0"/><text class="tick" x="56.0" y="18.0" text-anchor="end">75.28</text><line class="axis" x1="62.0" y1="220.0" x2="622.0" y2="220.0"/><text class="tick" x="62.0" y="238.0" text-anchor="start">2026-08-06 12:00</text><text class="tick" x="622.0" y="238.0" text-anchor="end">2026-08-06 12:20</text><text class="tick" x="342.0" y="254.0" text-anchor="middle">gpuTempC (C) over time (UTC)</text><polyline class="line s0" points="62.0,183.6 342.0,94.8 622.0,28.2"/><circle class="pt s0" cx="62.0" cy="183.6" r="4.5"/><circle class="pt s0" cx="342.0" cy="94.8" r="4.5"/><circle class="pt s0" cx="622.0" cy="28.2" r="4.5"/><polyline class="line s1" points="62.0,205.8 342.0,172.5 622.0,150.3"/><rect class="pt s1" x="57.5" y="201.3" width="9.0" height="9.0"/><rect class="pt s1" x="337.5" y="168.0" width="9.0" height="9.0"/><rect class="pt s1" x="617.5" y="145.8" width="9.0" height="9.0"/></svg>
+      <ul class="legend"><li><svg class="sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line class="line s0" x1="0" y1="6" x2="22" y2="6"/><circle class="pt s0" cx="11.0" cy="6.0" r="4.5"/></svg><span class="mono">n1</span></li><li><svg class="sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line class="line s1" x1="0" y1="6" x2="22" y2="6"/><rect class="pt s1" x="6.5" y="1.5" width="9.0" height="9.0"/></svg><span class="mono">n2</span></li></ul>
+      <details class="data"><summary>Data table</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Checkpoint</th><th class="num">n1</th><th class="num">n2</th></tr></thead>
+          <tbody><tr><td class="mono">#1 · 2026-08-06 12:00</td><td class="num">60</td><td class="num">58</td></tr><tr><td class="mono">#2 · 2026-08-06 12:10</td><td class="num">68</td><td class="num">61</td></tr><tr><td class="mono">#3 · 2026-08-06 12:20</td><td class="num">74</td><td class="num">63</td></tr></tbody>
+        </table></div>
+      </details>
+    </div>
+  </div>
+  
+  <div class="card">
+    <div class="t"><h3 style="margin:0">Power: powerDrawW (gpu-burn)</h3></div>
+    <div class="b">
+      <svg class="chart" viewBox="0 0 640 260" role="img" aria-labelledby="chart1-t chart1-d" xmlns="http://www.w3.org/2000/svg"><title id="chart1-t">Power: powerDrawW (gpu-burn)</title><desc id="chart1-d">powerDrawW per checkpoint, from 2026-08-06 12:00 to 2026-08-06 12:20, for 2 series. Each value is the metric folded over everything measured up to that checkpoint, not a raw sample. n1: 3 points, first 300, last 300, range 300 to 300. n2: 3 points, first 310, last 310, range 310 to 310.</desc><line class="grid" x1="62.0" y1="220.0" x2="622.0" y2="220.0"/><text class="tick" x="56.0" y="224.0" text-anchor="end">299.2</text><line class="grid" x1="62.0" y1="117.0" x2="622.0" y2="117.0"/><text class="tick" x="56.0" y="121.0" text-anchor="end">305</text><line class="grid" x1="62.0" y1="14.0" x2="622.0" y2="14.0"/><text class="tick" x="56.0" y="18.0" text-anchor="end">310.8</text><line class="axis" x1="62.0" y1="220.0" x2="622.0" y2="220.0"/><text class="tick" x="62.0" y="238.0" text-anchor="start">2026-08-06 12:00</text><text class="tick" x="622.0" y="238.0" text-anchor="end">2026-08-06 12:20</text><text class="tick" x="342.0" y="254.0" text-anchor="middle">powerDrawW (W) over time (UTC)</text><polyline class="line s0" points="62.0,205.8 342.0,205.8 622.0,205.8"/><circle class="pt s0" cx="62.0" cy="205.8" r="4.5"/><circle class="pt s0" cx="342.0" cy="205.8" r="4.5"/><circle class="pt s0" cx="622.0" cy="205.8" r="4.5"/><polyline class="line s1" points="62.0,28.2 342.0,28.2 622.0,28.2"/><rect class="pt s1" x="57.5" y="23.7" width="9.0" height="9.0"/><rect class="pt s1" x="337.5" y="23.7" width="9.0" height="9.0"/><rect class="pt s1" x="617.5" y="23.7" width="9.0" height="9.0"/></svg>
+      <ul class="legend"><li><svg class="sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line class="line s0" x1="0" y1="6" x2="22" y2="6"/><circle class="pt s0" cx="11.0" cy="6.0" r="4.5"/></svg><span class="mono">n1</span></li><li><svg class="sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line class="line s1" x1="0" y1="6" x2="22" y2="6"/><rect class="pt s1" x="6.5" y="1.5" width="9.0" height="9.0"/></svg><span class="mono">n2</span></li></ul>
+      <details class="data"><summary>Data table</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Checkpoint</th><th class="num">n1</th><th class="num">n2</th></tr></thead>
+          <tbody><tr><td class="mono">#1 · 2026-08-06 12:00</td><td class="num">300</td><td class="num">310</td></tr><tr><td class="mono">#2 · 2026-08-06 12:10</td><td class="num">300</td><td class="num">310</td></tr><tr><td class="mono">#3 · 2026-08-06 12:20</td><td class="num">300</td><td class="num">310</td></tr></tbody>
+        </table></div>
+      </details>
+    </div>
+  </div>
+  
+  <div class="card">
+    <div class="t"><h3 style="margin:0">Clock: sustainedClockPct (gpu-burn)</h3></div>
+    <div class="b">
+      <svg class="chart" viewBox="0 0 640 260" role="img" aria-labelledby="chart2-t chart2-d" xmlns="http://www.w3.org/2000/svg"><title id="chart2-t">Clock: sustainedClockPct (gpu-burn)</title><desc id="chart2-d">sustainedClockPct per checkpoint, from 2026-08-06 12:00 to 2026-08-06 12:20, for 1 series. Each value is the metric folded over everything measured up to that checkpoint, not a raw sample. n1: 3 points, first 97.5, last 97.5, range 97.5 to 97.5.</desc><line class="grid" x1="62.0" y1="220.0" x2="622.0" y2="220.0"/><text class="tick" x="56.0" y="224.0" text-anchor="end">96.34</text><line class="grid" x1="62.0" y1="117.0" x2="622.0" y2="117.0"/><text class="tick" x="56.0" y="121.0" text-anchor="end">97.5</text><line class="grid" x1="62.0" y1="14.0" x2="622.0" y2="14.0"/><text class="tick" x="56.0" y="18.0" text-anchor="end">98.66</text><line class="axis" x1="62.0" y1="220.0" x2="622.0" y2="220.0"/><text class="tick" x="62.0" y="238.0" text-anchor="start">2026-08-06 12:00</text><text class="tick" x="622.0" y="238.0" text-anchor="end">2026-08-06 12:20</text><text class="tick" x="342.0" y="254.0" text-anchor="middle">sustainedClockPct (Pct) over time (UTC)</text><polyline class="line s0" points="62.0,117.0 342.0,117.0 622.0,117.0"/><circle class="pt s0" cx="62.0" cy="117.0" r="4.5"/><circle class="pt s0" cx="342.0" cy="117.0" r="4.5"/><circle class="pt s0" cx="622.0" cy="117.0" r="4.5"/></svg>
+      <ul class="legend"><li><svg class="sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line class="line s0" x1="0" y1="6" x2="22" y2="6"/><circle class="pt s0" cx="11.0" cy="6.0" r="4.5"/></svg><span class="mono">n1</span></li></ul>
+      <details class="data"><summary>Data table</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Checkpoint</th><th class="num">n1</th></tr></thead>
+          <tbody><tr><td class="mono">#1 · 2026-08-06 12:00</td><td class="num">97.5</td></tr><tr><td class="mono">#2 · 2026-08-06 12:10</td><td class="num">97.5</td></tr><tr><td class="mono">#3 · 2026-08-06 12:20</td><td class="num">97.5</td></tr></tbody>
+        </table></div>
+      </details>
+    </div>
+  </div>
+  
+</section>
+
+
+
+<section>
+  <div class="head"><h2>Per-GPU breakdown</h2><span class="sub">A node verdict is gated on its worst device</span></div>
+  
+  <div class="card">
+    <div class="t"><h3 class="mono" style="margin:0">n1</h3><span class="sub">gpu-burn</span></div>
+    <div class="b">
+      <div class="kv"><span><b>deviceCount</b> 2</span><span><b>worstDeviceIndex</b> 1</span><span><b>gemmThroughputSpreadPct</b> 3.2</span></div>
+      
+      
+      <div class="scroll" style="margin-top:10px"><table>
+        <caption class="sub" style="text-align:left;padding-bottom:4px">Per-device readings</caption>
+        <thead><tr><th>GPU</th><th>Bus</th><th>Model</th><th class="num">gpuTempC</th><th class="num">powerDrawW</th></tr></thead>
+        <tbody><tr><td>0</td><td class="mono">0000:17:00.0</td><td>GPU A</td><td class="num">71</td><td class="num">402.5</td></tr><tr class="worst"><td>1 (worst)</td><td class="mono">0000:65:00.0</td><td>GPU A</td><td class="num">no reading</td><td class="num">390</td></tr></tbody>
+      </table></div>
+      
+    </div>
+  </div>
+  
+</section>
+
+
+
+<section>
+  <div class="head"><h2>Hardware</h2><span class="sub">As captured when the run started</span></div>
+  
+  <div class="card">
+    <div class="t"><h3 class="mono" style="margin:0">n1</h3>
+      <span class="sub">no inventory was collected</span></div>
+    
+  </div>
+  
+</section>
+
+
+<footer>
+  Generated by glimmer-burnin v0.5.0 at 2026-08-06 12:30:00 UTC.
+  <br>Thresholds in this report are authored by the site that ran it. A pass is a statement about the gates that were applied, not a warranty.
+</footer>
+
+</div>
+</body>
+</html>

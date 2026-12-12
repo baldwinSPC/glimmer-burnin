@@ -109,7 +109,7 @@ func announceServerReady(ctx context.Context, w io.Writer, plan localrun.Plan) {
 		for ctx.Err() == nil {
 			conn, err := net.DialTimeout("tcp", addr, time.Second)
 			if err == nil {
-				conn.Close()
+				_ = conn.Close()
 				fmt.Fprintf(w, "burnin: server is listening on :%d — start the client now\n", port)
 				return
 			}

@@ -195,7 +195,7 @@ var defaults = map[contract.TestKind]image{
 	// v0.1.0 keeps the old behaviour, which is why those are new tags and not
 	// repushed ones. Moved again to v0.7.0 with the rest of the multi-device
 	// batch — see the header comment above.
-	contract.KindComputeSmoke: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.7.0", Vendor: VendorNVIDIA},
+	contract.KindComputeSmoke: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.7.0@sha256:59d711cf4dcc04d4fbd3daddf43eae8e0ff7c1daa28bbe787dffb7cb4e97f1a0", Vendor: VendorNVIDIA},
 
 	// This table is deliberately MIXED, and the reasons are different.
 	//
@@ -286,7 +286,7 @@ var defaults = map[contract.TestKind]image{
 	// refuses NVML_CLOCK_MEM entirely (nvml_unsupported names both
 	// ratedMemClock and memClock), so this SKU can never populate them, and
 	// the runner says so instead of guessing.
-	contract.KindClockProbe: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-clockprobe:v0.7.1", Vendor: VendorNVIDIA},
+	contract.KindClockProbe: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-clockprobe:v0.7.1@sha256:529123d96817668db11b91fa403affb3d59909e4fce17e4dc6720058de9aa03b", Vendor: VendorNVIDIA},
 	// dcgm-diag moves to v0.7.3 (#479, #370), closing its row. A patch: the
 	// only .go source change since v0.7.2 is a new pre-flight refusal in
 	// loadConfig — enabling a plugin past DCGM's default per-SKU allowlist
@@ -305,7 +305,7 @@ var defaults = map[contract.TestKind]image{
 	// path proceeds past this check exactly as before, unaffected — it
 	// fails later for the expected, unrelated reason (spark-043a carries no
 	// DCGM installation at all; DCGM on this fleet is 85a9-only).
-	contract.KindDCGMDiag: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-dcgm-diag:v0.7.3", Vendor: VendorNVIDIA},
+	contract.KindDCGMDiag: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-dcgm-diag:v0.7.3@sha256:485f48db91ab5f89ba442ef2f001236f23e6be8835b5e592510835a8543ddd22", Vendor: VendorNVIDIA},
 	// host-health moves to v0.7.2 (#479), closing its row — and it is worth
 	// recording that this one is a NO-OP republish. hack/checkpins flags the
 	// runner's directory as changed, and it is: #488 widened a unit test's
@@ -320,7 +320,7 @@ var defaults = map[contract.TestKind]image{
 	// xid_source=none detail text matches #134/#302's documented recipe
 	// exactly for the (deliberately unprivileged) way this smoke test was
 	// invoked — not a regression, the same behavior v0.7.1 already had.
-	contract.KindHostHealth: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.7.2", Vendor: VendorNVIDIA},
+	contract.KindHostHealth: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.7.2@sha256:af520609105f1200bb3a80996d8029c19d0eac748f753e52b2fef2b4bc2d3df6", Vendor: VendorNVIDIA},
 	// memory-bw moves to v0.8.0 (#479, #431), closing its row. A minor bump,
 	// not a patch: device_fold.h (553 new lines) adds real multi-device
 	// folding — a board with more than one GPU is now measured and gated on
@@ -340,8 +340,8 @@ var defaults = map[contract.TestKind]image{
 	// fold over a partial board would certify devices nobody measured" —
 	// the new safety behavior #431 exists for, confirmed firing on the
 	// actual image being pinned.
-	contract.KindMemoryBW:     {Ref: "ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.8.0", Vendor: VendorNVIDIA},
-	contract.KindMemoryStress: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-memory-stress:v0.6.2", Vendor: VendorAny},
+	contract.KindMemoryBW:     {Ref: "ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.8.0@sha256:50a61ace77dbb2f8db7837e284a5a29016c77e6bae4edf063cd411667a468e01", Vendor: VendorNVIDIA},
+	contract.KindMemoryStress: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-memory-stress:v0.6.2@sha256:0a48bb88900802fb65a041b77b8eaf8122368de67d0d2fe9565f252c778fd38f", Vendor: VendorAny},
 	// thermal-soak and gpu-burn move to v0.7.2 together (#479, #166), closing
 	// both rows — they share soak_core.cuh, so #166's power-swing addition
 	// (a new TestKind, DutyCycle bookkeeping and its swing_* evidence keys)
@@ -360,8 +360,8 @@ var defaults = map[contract.TestKind]image{
 	// the direct test of the additive claim — zero swing_* keys anywhere in
 	// either runner's output, confirming DutyCycle's absence really does
 	// keep power-swing's bookkeeping out of both reports.
-	contract.KindThermalSoak: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.7.2", Vendor: VendorNVIDIA},
-	contract.KindGPUBurn:     {Ref: "ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:v0.7.2", Vendor: VendorNVIDIA},
+	contract.KindThermalSoak: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.7.2@sha256:bf850702ed991468024461ccdfc555497419b68293e82d50095c141af51a80e2", Vendor: VendorNVIDIA},
+	contract.KindGPUBurn:     {Ref: "ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:v0.7.2@sha256:7dbd8cf7e03d682f11ea325ec63b28578bc9a66857c1c382063d9a9e40c49691", Vendor: VendorNVIDIA},
 	// ib-write-bw moves to v0.6.5, a no-op republish surfaced by `checkpins`
 	// rather than by #479: fabric_contract_test.go — the drift guard for
 	// scaffolding shared across the fabric runners — picked up documentation
@@ -378,7 +378,7 @@ var defaults = map[contract.TestKind]image{
 	// as before, RLIMIT_MEMLOCK handling was unchanged, and the readinessProbe
 	// port (:18510) bound and waited for a peer — the same known-good v0.6.4
 	// behavior, on the actual bits being pinned.
-	contract.KindIBWriteBW: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-ib-write-bw:v0.6.5", Vendor: VendorAny},
+	contract.KindIBWriteBW: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-ib-write-bw:v0.6.5@sha256:adb0844a5508bcff5b5aabb8a3a277b4c35f7f1e9904e04d6852dda1b07b5910", Vendor: VendorAny},
 	// nccl moves to v0.9.1 (#517, #518). A patch, not a minor bump: unlike
 	// v0.7.0 -> v0.9.0, this does not change what a healthy collective
 	// measures — every run tonight landed in the same ~19.5-19.7 GB/s band
@@ -399,8 +399,8 @@ var defaults = map[contract.TestKind]image{
 	// either, leaving no deadline left to run the collective. The corrected
 	// fix (skip the resolve attempt when there is nothing to resolve) passed
 	// 2/2, fast, on both Sparks.
-	contract.KindNCCL:      {Ref: "ghcr.io/baldwinspc/glimmer-burnin-nccl:v0.9.1", Vendor: VendorNVIDIA},
-	contract.KindGPUDirect: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-gpudirect-rdma:v0.6.4", Vendor: VendorNVIDIA},
+	contract.KindNCCL:      {Ref: "ghcr.io/baldwinspc/glimmer-burnin-nccl:v0.9.1@sha256:80bd16bdd31c4122db18107d993d5270681e0f712fcb622a70a53c3d6a14c178", Vendor: VendorNVIDIA},
+	contract.KindGPUDirect: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-gpudirect-rdma:v0.6.4@sha256:f21b7bb48c7c10f21a37bd25177f24fbe9264931b4af0e7f48ec0b536ae28a50", Vendor: VendorNVIDIA},
 
 	// tcp-baseline moves to v0.1.2 (#482): the original design required the
 	// SERVER to set TCP_BASELINE_INTERFACE, which is structurally impossible
@@ -426,7 +426,7 @@ var defaults = map[contract.TestKind]image{
 	// spark-043a: the server bound its guard port and waited patiently for a
 	// peer rather than refusing or crashing. Needs no accelerator, so
 	// VendorAny like ib-write-bw.
-	contract.KindTCPBaseline: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-tcp-baseline:v0.1.2", Vendor: VendorAny},
+	contract.KindTCPBaseline: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-tcp-baseline:v0.1.2@sha256:a4252a9d79b9a0159453000fd2b2721d35f47eda6ecfa1f6249602be4fcea32a", Vendor: VendorAny},
 
 	// disk-io joined the table at v0.1.0 (#242), verified on a real Samsung
 	// MZALC4T0HBL1 NVMe over ext4. The check that matters — does O_DIRECT
@@ -436,14 +436,14 @@ var defaults = map[contract.TestKind]image{
 	// O_DIRECT never touched it) measured only 1.1 GB/s before a second
 	// buffered read jumped to 7.1 GB/s once the cache warmed — the textbook
 	// cache-bypass signature. Needs no accelerator, so VendorAny.
-	contract.KindDiskIO: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-disk-io:v0.1.2", Vendor: VendorAny},
+	contract.KindDiskIO: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-disk-io:v0.1.2@sha256:6722d20568c77e4b035733d913421553500b87780a9075a11358c3fb065b3501", Vendor: VendorAny},
 
 	// gemm-sweep joined the table at v0.6.4 because its gate was met twice over:
 	// the five captures #265 took, and a run through the OPERATOR on 2026-08-17
 	// where all five precisions passed on both nodes as variant cells. Moved to
 	// v0.7.0 with the rest of the multi-device batch — see the header comment
 	// above.
-	contract.KindGemmSweep: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep:v0.7.0", Vendor: VendorNVIDIA},
+	contract.KindGemmSweep: {Ref: "ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep:v0.7.0@sha256:2fc0c19782d7c7da99848da5ea6bea434fe63a52276d259a231c01c17066d151", Vendor: VendorNVIDIA},
 
 	// KindCustom has no default by definition: it exists so a user can point
 	// any image at the contract, and inventing a default would defeat it.
@@ -577,6 +577,12 @@ func Resolve(kind contract.TestKind, runner *api.RunnerSpec, vendor string) (str
 	// Unresolvable. An ERROR — machinery, hardware unjudged, retryable — and
 	// never a Fail, and never a skip: a node silently not being tested is how a
 	// fleet gets certified without being measured.
+	if kind == contract.KindXPUDiag {
+		return "", fmt.Errorf(
+			"kind %q is parked: the Intel path is unsupported until Intel hardware is available to "+
+				"verify it (#695, #474), so it has no default image. Set spec.runner.image to run your own build",
+			kind)
+	}
 	if runner != nil && len(runner.ImagesByVendor) > 0 {
 		// The author has already shown they know about the field: they listed
 		// some vendors and not this one, which on a mixed fleet is far more

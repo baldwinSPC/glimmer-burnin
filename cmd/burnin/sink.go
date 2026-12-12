@@ -28,8 +28,11 @@ import (
 type sinkFlags struct {
 	url       string
 	tokenFile string
-	insecure  bool
-	timeout   time.Duration
+	// hmacKeyFile holds the shared key for the Burnin-Signature-256 header,
+	// used byte for byte. A file for the same reason the token is.
+	hmacKeyFile string
+	insecure    bool
+	timeout     time.Duration
 }
 
 // deliverer builds the Sender, or nil when no sink was asked for.
@@ -38,10 +41,19 @@ func (f sinkFlags) deliverer() (*sink.Sender, error) {
 		if f.tokenFile != "" {
 			return nil, fmt.Errorf("--sink-token-file needs --sink-url")
 		}
+		if f.hmacKeyFile != "" {
+			return nil, fmt.Errorf("--sink-hmac-key-file needs --sink-url")
+		}
 		return nil, nil
 	}
-	if !strings.HasPrefix(f.url, "http://") && !strings.HasPrefix(f.url, "https://") {
-		return nil, fmt.Errorf("--sink-url must be http:// or https://, got %q", f.url)
+	// The operator's own rules, with the CLI's flags standing in for the
+	// operator's: whoever runs the CLI is also the one who installed it. An
+	// http:// URL is still a deliberate choice typed on the command line, so it
+	// is allowed — but never with a token, which would travel in clear text.
+	// The URL is never echoed back whole: it can carry a credential of its own.
+	if err := sink.CheckWebhookTarget(f.url, f.tokenFile != "", f.insecure,
+		sink.TransportPolicy{AllowPlainHTTP: true, AllowInsecureSkipVerify: true}); err != nil {
+		return nil, fmt.Errorf("--sink-url: %w", err)
 	}
 
 	token, err := readToken(f.tokenFile)
@@ -52,9 +64,20 @@ func (f sinkFlags) deliverer() (*sink.Sender, error) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
+	w := sink.NewWebhook(f.url, token, f.insecure, timeout)
+	if f.hmacKeyFile != "" {
+		key, err := os.ReadFile(f.hmacKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("reading the sink HMAC key from %s: %w", f.hmacKeyFile, err)
+		}
+		if err := sink.CheckHMACKey(key); err != nil {
+			return nil, fmt.Errorf("%s: %w", f.hmacKeyFile, err)
+		}
+		w.HMACKey = key
+	}
 	// NewSender, not a struct literal: the constructor is what applies the
 	// retry defaults and installs the clock.
-	return sink.NewSender(sink.NewWebhook(f.url, token, f.insecure, timeout), sink.RetryPolicy{}), nil
+	return sink.NewSender(w, sink.RetryPolicy{}), nil
 }
 
 // readToken reads a bearer token from a file.

@@ -85,3 +85,122 @@ func TestSplitHalf(t *testing.T) {
 		t.Error("three samples judged")
 	}
 }
+
+// Welch on [1,2,3] against [4,5,6]: both variances are 1, so se = sqrt(2/3),
+// df = 4, t = -3.674 and the 95% half-width is 2.7764 * 0.8165 = 2.2672. The
+// two-sided p for t = 3.674 on 4 df is 0.0213 (published t tables).
+func TestWelchDiffKnownAnswer(t *testing.T) {
+	lo, hi, p, err := WelchDiff([]float64{1, 2, 3}, []float64{4, 5, 6}, 0.95)
+	if err != nil || !near(lo, -5.2672, 2e-3) || !near(hi, -0.7328, 2e-3) || !near(p, 0.0213, 5e-4) {
+		t.Errorf("WelchDiff = [%v, %v] p=%v, %v", lo, hi, p, err)
+	}
+	if _, _, _, err := WelchDiff([]float64{1}, []float64{4, 5}, 0.95); err == nil {
+		t.Error("one sample on a side was accepted")
+	}
+	// No spread anywhere: the point difference, decided exactly.
+	lo, hi, p, _ = WelchDiff([]float64{5, 5}, []float64{4, 4}, 0.95)
+	if lo != 1 || hi != 1 || p != 0 {
+		t.Errorf("constant samples: [%v, %v] p=%v", lo, hi, p)
+	}
+	if _, _, p, _ = WelchDiff([]float64{5, 5}, []float64{5, 5}, 0.95); p != 1 {
+		t.Errorf("identical constants p=%v", p)
+	}
+}
+
+// At n = 3 per side the t interval must be wider than the bootstrap's: that is
+// the anticonservatism the fallback exists to remove.
+func TestWelchIsWiderThanTheBootstrapAtSmallN(t *testing.T) {
+	x, y := []float64{10, 11, 12}, []float64{10.5, 11.5, 12.5}
+	wl, wh, _, _ := WelchDiff(x, y, 0.95)
+	bl, bh, _, err := BootstrapDiffTest(x, y, 10000, 0.95, 3)
+	if err != nil || wh-wl <= bh-bl {
+		t.Errorf("welch width %v, bootstrap width %v, %v", wh-wl, bh-bl, err)
+	}
+}
+
+func TestBootstrapPValueAgreesWithTheInterval(t *testing.T) {
+	a := []float64{10, 10.1, 9.9, 10.05, 9.95, 10.02}
+	b := []float64{12, 12.1, 11.9, 12.05, 11.95, 12.02}
+	lo, hi, p, err := BootstrapDiffTest(a, b, 4000, 0.95, 11)
+	if err != nil || !(hi < 0) || p > 0.01 {
+		t.Errorf("a clear shift: [%v, %v] p=%v %v", lo, hi, p, err)
+	}
+	lo2, hi2, p2, _ := BootstrapDiffTest(a, b, 4000, 0.95, 11)
+	if lo != lo2 || hi != hi2 || p != p2 {
+		t.Error("the bootstrap p-value is not reproducible from the seed")
+	}
+	if _, _, p, _ = BootstrapDiffTest(a, a, 4000, 0.95, 11); p < 0.5 {
+		t.Errorf("one sample against itself: p=%v", p)
+	}
+}
+
+// Prediction interval and p-value are one statistic: a point exactly on the
+// interval's edge has p == alpha.
+func TestPredictionPValueInvertsThePredictionInterval(t *testing.T) {
+	lo, hi, _ := PredictionInterval(100, 5, 6, 0.05)
+	for _, x := range []float64{lo, hi} {
+		p, err := PredictionPValue(x, 100, 5, 6)
+		if err != nil || !near(p, 0.05, 1e-6) {
+			t.Errorf("p at %v = %v, %v", x, p, err)
+		}
+	}
+	if p, _ := PredictionPValue(100, 100, 5, 6); !near(p, 1, 1e-12) {
+		t.Errorf("p at the mean = %v", p)
+	}
+	if p, _ := PredictionPValue(101, 100, 0, 6); p != 0 {
+		t.Errorf("no spread, off the mean: p = %v", p)
+	}
+	if _, err := PredictionPValue(1, 1, 1, 1); err == nil {
+		t.Error("n = 1 accepted")
+	}
+}
+
+// Worked by hand: sorted p = .005 .01 .03 .04 with m = 4 gives
+// 4*.005 = .02, 3*.01 = .03, 2*.03 = .06, max(.06, 1*.04) = .06.
+func TestHolmAdjust(t *testing.T) {
+	got := HolmAdjust([]float64{0.01, 0.04, 0.03, 0.005})
+	want := []float64{0.03, 0.06, 0.06, 0.02}
+	for i := range want {
+		if !near(got[i], want[i], 1e-12) {
+			t.Fatalf("HolmAdjust = %v, want %v", got, want)
+		}
+	}
+	if got := HolmAdjust([]float64{0.6, 0.9}); got[0] != 1 || got[1] != 1 {
+		t.Errorf("capped values = %v", got)
+	}
+	if got := HolmAdjust(nil); len(got) != 0 {
+		t.Errorf("empty family = %v", got)
+	}
+}
+
+func TestTheilSenKnownAnswers(t *testing.T) {
+	// A perfect line: every pairwise slope is 1, so the interval collapses.
+	s, lo, hi, p, ok := TheilSen([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 0.95)
+	if !ok || s != 1 || lo != 1 || hi != 1 || p > 0.001 {
+		t.Errorf("line: %v [%v, %v] p=%v ok=%v", s, lo, hi, p, ok)
+	}
+	// One wild window moves a least-squares slope; the median of 28 pairwise
+	// slopes stays at 1 (computed independently).
+	s, lo, hi, _, ok = TheilSen([]float64{0, 1, 2, 3, 100, 5, 6, 7}, 0.95)
+	if !ok || s != 1 || lo > 1 || hi < 1 {
+		t.Errorf("outlier: %v [%v, %v]", s, lo, hi)
+	}
+	// Alternating up/down noise on a unit trend.
+	s, _, _, p, _ = TheilSen([]float64{1, 3, 2, 5, 4, 7, 6, 9}, 0.95)
+	if s != 1 || p > 0.05 {
+		t.Errorf("noisy trend: slope %v p %v", s, p)
+	}
+	// Flat: slope 0, no evidence of a trend.
+	s, lo, hi, p, ok = TheilSen([]float64{10, 10, 10, 10, 10}, 0.95)
+	if !ok || s != 0 || lo != 0 || hi != 0 || p != 1 {
+		t.Errorf("flat: %v [%v, %v] p=%v", s, lo, hi, p)
+	}
+	// A falling series has a negative slope whose interval stays below zero.
+	s, _, hi, _, _ = TheilSen([]float64{9, 8, 7, 6, 5, 4, 3, 2, 1, 0}, 0.95)
+	if s != -1 || hi >= 0 {
+		t.Errorf("falling: %v hi=%v", s, hi)
+	}
+	if _, _, _, _, ok = TheilSen([]float64{1, 2, 3}, 0.95); ok {
+		t.Error("three points accepted")
+	}
+}

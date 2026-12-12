@@ -46,12 +46,28 @@ already decided what a verdict was. Reconstructing a verdict from CRD status wou
 be a second opinion, and two opinions about one run is the failure this package
 exists to prevent.
 
-So a run with no ConfigMap sink cannot be rendered from the cluster, and the
-command says so explicitly rather than producing a thinner document. A missing
-`NodeFingerprint` is best-effort — the report then says less about the hardware,
+A run that has delivered nothing to a ConfigMap sink is the one exception: instead
+of refusing, the command renders the run's current status as ONE delivery, built
+by the operator's own envelope builder (so it is not a second mapping), and says
+so on stderr. It has no checkpoint history, so no history, charts or fault
+timeline. A missing `NodeFingerprint` is best-effort — the report then says less about the hardware,
 which is honest — but a ConfigMap key that will not decode is a hard error, because
 a report describing three of a run's four deliveries with nothing saying so is the
 one failure mode this package must not have.
+
+### Time-aware sections
+
+When a run delivered checkpoints, the HTML and markdown reports add a checkpoint
+history, a fault timeline (the first checkpoint in which each fault counter rose,
+per node; it bounds the fault and does not time it), and series charts of
+temperature, power, clock and throughput metrics (HTML: inline SVG with colour and
+marker shape; markdown: a min/max/last table). A value is the metric folded over
+everything measured up to that checkpoint, not a raw sample; raw telemetry series
+are tracked in #755. The per-GPU breakdown shows the folded device facts, plus the
+per-device table when its `per-device.json` payload was supplied: `--run` reads it
+from the ConfigMap the result's artifact reference names, and `--results-dir`
+reads `<dir>/<node>/<test>/per-device.json`. Both check the recorded digest; a
+payload that does not match is refused, never rendered.
 
 ### Assembling a pile of envelopes
 
@@ -64,7 +80,7 @@ order, some superseded. `report.Assemble` turns that into a coherent input.
 | Checkpoints sort by `checkpointSequence` | A long soak's progress is only readable in order; see [soaks](./soaks.md) |
 | Deliveries are deduplicated by `deliveryId` | Delivery is at-least-once, so a results directory legitimately holds the same delivery twice, and counting a retry as a second checkpoint shows a soak progressing twice as fast as it did |
 | Two different `run.uid` values are refused | Rendering two runs into one document produces a verdict about hardware that was never tested together |
-| Envelope JSON is decoded with unknown fields **refused** | A consumer rendering a document from a newer operator must be told it does not understand the whole record. A `baseline` flag it never learned about would turn a measurement sweep into a certification, silently |
+| Envelope JSON is decoded tolerantly: unknown fields are **ignored**, but an envelope whose `schemaVersionMajor` is newer than the CLI understands is **refused** | The envelope only grows within a major version, so a new field is not a reason to refuse a record. A change in what a field *means* is, and that bumps the major. The reader stays fail-closed where it matters: a document it cannot be sure of is rejected on the version, never half-read, which is what keeps a `baseline` flag it never learned about from turning a measurement sweep into a certification. An absent `schemaVersionMajor` is major 1 (operators before it existed). `burnin report` and `burnin compare` both apply the rule |
 | A non-JSON file in a results directory is skipped; a JSON file that is not an envelope is an **error** | A results directory legitimately holds artifacts, logs and a README. It does not legitimately hold an envelope nobody can read |
 
 An unfinished run still renders — that is what a checkpoint is for — but whether
@@ -117,7 +133,7 @@ Two more facts must appear on every format because they change what a phase
 
 ---
 
-## The four formats
+## The formats
 
 | Format | `-o` | Files | Content type | Reader |
 |---|---|---|---|---|
@@ -125,8 +141,12 @@ Two more facts must appear on every format because they change what a phase
 | HTML | `html` (default) | `burn-in-report.html` | `text/html; charset=utf-8` | A person accepting a delivery, or assembling a warranty claim |
 | Markdown | `markdown` | `burnin-report.md` | `text/markdown; charset=utf-8` | An issue comment, a CI post, a terminal over SSH |
 | NVVS-schema JSON | `nvvs-json` | `diag-<node>.json` per node, plus `diag-unassigned.json` when needed | `application/json` | Vendor-shaped ingest, and an engineer who already reads `dcgmi diag -j` |
+| OCP diag JSONL | `ocp` | `ocp-diag.jsonl` | `application/x-ndjson` | Hardware-vendor and DCIM ingest of the Open Compute Project Test and Validation output spec (v2.0) |
+| OTLP/JSON metrics | `otlp-json` | `otlp-metrics.json` | `application/json` | An OpenTelemetry collector (`POST /v1/metrics` body) |
 
-All four are pure functions of the assembled input and none of them performs I/O.
+`--format` is accepted as a long spelling of `-o`.
+
+All of them are pure functions of the assembled input and none of them performs I/O.
 A renderer that could read a file or call an API would produce documents that
 depend on when they were rendered, and a burn-in report's whole value is that it
 describes one moment that has already passed. A renderer also must not mutate its
@@ -534,6 +554,47 @@ list misses, which would otherwise make those runs render as unfinished forever 
 a terminal `Failed` run reported as "still running".
 
 ---
+
+## OCP diag and OTLP
+
+Both are converters from the same assembled input as every other format, with
+no new dependency (the OTLP JSON shape is emitted directly).
+
+### `ocp` — OCP Test and Validation output spec v2.0
+
+One JSON object per line: `schemaVersion`, `testRunStart`, then per result a
+test step, then `testRunEnd`.
+
+| Burn-in | ocp-diag |
+|---|---|
+| run | `testRunStart` / `testRunEnd`; `dutInfo` from supplied node inventory only |
+| result | test step named `<test> @ <nodes>` |
+| `Passed` | step `COMPLETE`, diagnosis `PASS` |
+| `Failed` | step `COMPLETE`, one diagnosis `FAIL` per violation (`verdict` = `violation-<metric>`) |
+| `Error`, unrecognised phase | step `ERROR` with an `error` artifact and **no diagnosis** |
+| `Skipped` | step `SKIP` |
+| metrics | `measurement`; satisfied gates become `validators` |
+| artifacts | `file` (`configmap://<name>/<key>`) |
+| `notEvaluated` | step `log` at `WARNING` |
+
+Run-level result: `COMPLETE`+`PASS` only when the run is final, not a baseline,
+and nothing failed or errored. Any failure is `COMPLETE`+`FAIL`. A non-final run,
+or one with an errored test and no failure, is `ERROR`+`NOT_APPLICABLE`. A
+baseline sweep that would pass is `SKIP`+`NOT_APPLICABLE` with a warning, since
+it gated nothing. Error is never reported as a failure, and nothing unjudged is
+reported as a pass. Timestamps come from the record (test start/finish, else the
+delivery time), never from the clock, so output is reproducible. Fields that were
+not captured (serials, units) are omitted.
+
+### `otlp-json` — OpenTelemetry metrics
+
+An `ExportMetricsServiceRequest` in OTLP/JSON, gauges only:
+`burnin.test.result` (1 per result, phase in `burnin.test.phase`),
+`burnin.test.duration` (s), `burnin.test.metric` (numeric runner metrics, name in
+`burnin.metric.name`) and `burnin.run.tests` (summary counts). Run identity,
+`final` and `baseline` are resource attributes. Non-numeric or uncaptured metrics
+produce no point (absence is not zero); `Error` and `Failed` stay distinct values.
+Events/logs are not exported.
 
 ## What a report does not claim
 

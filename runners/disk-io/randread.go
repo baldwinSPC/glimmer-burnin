@@ -21,23 +21,22 @@ import (
 // without fio, which is GPL and cannot ship here: goroutines each issuing one
 // pread at a time stand in for the queue depth.
 //
-// The tail comes from a per-worker histogram at one-microsecond resolution, so
-// memory stays bounded at half a million reads a second. Reads during an
+// The tail comes from a per-worker histogram (lathist.go) at one-microsecond
+// resolution up to 20 ms and 100 µs to two seconds, so memory stays bounded at
+// half a million reads a second. Reads during an
 // initial ramp are issued but not counted, the way fio's ramp_time discards
 // them: the first moments measure the queue filling, not the device.
 const (
 	randBlock        = 4096
-	randHistMaxUs    = 20000 // reads slower than 20 ms land in one overflow bucket
 	defaultRandDepth = 32
 )
 
 type randResult struct {
-	ops      uint64        // reads completed after the ramp
-	elapsed  time.Duration // from the end of the ramp to the last completion
-	hist     []uint64      // hist[us] = reads that took us microseconds
-	overflow uint64
-	errors   int
-	reached  bool // at least one read returned data: the device was reached
+	ops     uint64        // reads completed after the ramp
+	elapsed time.Duration // from the end of the ramp to the last completion
+	hist    latHist
+	errors  int
+	reached bool // at least one read returned data: the device was reached
 }
 
 func (r randResult) iops() float64 {
@@ -47,30 +46,11 @@ func (r randResult) iops() float64 {
 	return float64(r.ops) / r.elapsed.Seconds()
 }
 
-// p99Us is the 99th-percentile latency from the histogram, at 1 µs
-// resolution. ok is false when nothing was counted, or when the 99th
-// percentile lies in the overflow bucket — a tail past 20 ms is reported as
-// unmeasured rather than as 20 ms.
+// p99Us is the 99th-percentile latency from the histogram. ok is false only
+// when nothing was counted. See lathist.go for its resolution, and for what a
+// tail beyond the histogram's range is reported as.
 func (r randResult) p99Us() (float64, bool) {
-	total := r.overflow
-	for _, c := range r.hist {
-		total += c
-	}
-	if total == 0 {
-		return 0, false
-	}
-	want := uint64(float64(total)*0.99 + 0.5)
-	if want == 0 {
-		want = 1
-	}
-	var cum uint64
-	for us, c := range r.hist {
-		cum += c
-		if cum >= want {
-			return float64(us), true
-		}
-	}
-	return 0, false
+	return r.hist.quantile(0.99)
 }
 
 // splitReadWindow gives the sequential read at most half of what the write
@@ -100,11 +80,11 @@ func randReadPass(path string, fileBytes uint64, depth int, deadline time.Time) 
 	measureFrom := start.Add(ramp)
 
 	type workerOut struct {
-		ops, overflow uint64
-		hist          []uint64
-		last          time.Time
-		reached       bool
-		err           error
+		ops     uint64
+		hist    latHist
+		last    time.Time
+		reached bool
+		err     error
 	}
 	outs := make([]workerOut, depth)
 	var wg sync.WaitGroup
@@ -113,13 +93,13 @@ func randReadPass(path string, fileBytes uint64, depth int, deadline time.Time) 
 		go func(w int) {
 			defer wg.Done()
 			o := &outs[w]
-			o.hist = make([]uint64, randHistMaxUs+1)
+			o.hist = newLatHist()
 			f, err := openFile(path, os.O_RDONLY, 0)
 			if err != nil {
 				o.err = err
 				return
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			buf := alignedBuffer(randBlock)
 			rng := rand.New(rand.NewPCG(uint64(w)+1, uint64(start.UnixNano())))
 			for {
@@ -143,27 +123,19 @@ func randReadPass(path string, fileBytes uint64, depth int, deadline time.Time) 
 				}
 				o.ops++
 				o.last = t1
-				us := t1.Sub(t0).Microseconds()
-				if us > randHistMaxUs {
-					o.overflow++
-				} else {
-					o.hist[us]++
-				}
+				o.hist.record(t1.Sub(t0).Microseconds())
 			}
 		}(w)
 	}
 	wg.Wait()
 
-	res := randResult{hist: make([]uint64, randHistMaxUs+1)}
+	res := randResult{hist: newLatHist()}
 	var last time.Time
 	var firstErr error
 	for _, o := range outs {
 		res.ops += o.ops
-		res.overflow += o.overflow
 		res.reached = res.reached || o.reached
-		for i, c := range o.hist {
-			res.hist[i] += c
-		}
+		res.hist.merge(o.hist)
 		if o.last.After(last) {
 			last = o.last
 		}

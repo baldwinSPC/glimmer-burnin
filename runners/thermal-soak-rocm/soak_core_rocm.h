@@ -110,6 +110,7 @@
 
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "hwmon_temp.h"
 #include "kmsg/kmsg_watch.h"
 
 namespace soak {
@@ -328,10 +329,8 @@ inline Card findCardForDevice(int domain, int bus, int device) {
 }
 
 inline std::optional<double> readTempC(const Card &c) {
-	if (c.hwmon.empty()) return std::nullopt;
-	const auto v = readNumber(c.hwmon / "temp1_input");
-	if (!v) return std::nullopt;
-	return *v / 1000.0;  // millidegrees
+	// By hwmon label (junction, edge, mem), temp1_input last: see hwmon_temp.h.
+	return hwmontemp::ReadTempC(c.hwmon);
 }
 
 inline std::optional<double> readPowerW(const Card &c) {
@@ -475,6 +474,12 @@ struct Measurement {
 	// classification the shared header now makes available, not a behaviour
 	// change anyone asked to keep.
 	bool skip = false;
+	// fault: a device faulted AFTER it had been measured — a wrong answer, a
+	// non-finite one, or a device that stopped responding mid-soak. A hardware
+	// Fail (exit 1), never an Error, because an Error is retryable and a
+	// retry can pass a part that has already been seen to fault. `error` says
+	// which device and why. See latchFault in runActiveDevices.
+	bool fault = false;
 	std::string error;
 
 	double elapsedSeconds = 0;
@@ -497,6 +502,14 @@ struct Measurement {
 	double minSclkPct = 100.0;  // device 0's; evidence, not folded
 	double sustainedClockPct = 0;
 
+	// Devices that ran and produced iterations but delivered no temperature /
+	// no clock sample ("0,2"), empty when every such device read one. The fold
+	// above drops a device with no value, so tempKnown/clockKnown alone cannot
+	// tell "all devices read" from "one device read and one did not"; a kind
+	// that gates on the value must refuse when this is non-empty.
+	std::string tempUnread;
+	std::string clockUnread;
+
 	// xidAvailable mirrors the NVIDIA engine's own field of the same name: true
 	// only when /dev/kmsg could be opened and positioned at this run's start.
 	// One watch for the whole pod, not per device — see kmsg/kmsg_watch.h.
@@ -504,41 +517,25 @@ struct Measurement {
 	bool xidDropped = false;
 	long xidCount = 0;
 	std::string xidUnavailableReason;
+	// Signature-table findings: a fatal line on a device this run exercised is a
+	// runner-level Fail (see the mains); one on another device is recorded only.
+	long xidFatalOnTest = 0;
+	long xidFatalElsewhere = 0;
+	std::string xidFatalLabel;
 };
 
-// amdFaultPatterns is what THIS engine counts as a driver-logged GPU fault on
-// AMD hardware, via kmsg::MatchesAll — every substring in one inner list must
-// appear in a kernel-log line, case-insensitively, for it to count.
+// What THIS engine counts as a driver-logged GPU fault on AMD hardware is the
+// FATAL rows of kmsg/kernsig_table.h, the same table runners/host-health uses
+// (generated from pkg/kernsig): ring timeout, GPU reset, RAS poison creation or
+// consumption, uncorrectable RAS error, bad-page threshold, SMU failure,
+// critical temperature, KFD eviction failure. It replaces a two-pattern
+// substring list ("amdgpu"+"reset", "amdgpu"+"uncorrectable"), which counted a
+// SUCCESSFUL reset as a fault and had no word for a ring timeout or a poisoned
+// page. A line the table does not class fatal is not counted, so xid_count is
+// narrower for informational lines and wider for the fault classes.
 //
-// Deliberately NARROWER than runners/host-health's own amdgpu heuristic
-// (`(?i)amdgpu.*(gpu reset|ras)`), and that difference is a decision, not an
-// oversight. host-health's match feeds kernelHwErrors, which is registered
-// Evidence-only and never gates a node — so a false positive there costs
-// nothing but a human's attention. This match feeds xidEvents, which IS
-// registered Acceptance and is exactly the metric a profile is expected to
-// write `xidEvents Equal 0` against. host-health's bare "ras" substring would
-// match plenty of ordinary, non-fault amdgpu log lines that merely mention RAS
-// being present or configured, and turning that into a hardware verdict would
-// be the false-Fail this project's whole verdict philosophy exists to prevent
-// ("Fail is never retried"). "reset" and "uncorrectable" are what actually
-// distinguish a fault line from an informational one in AMD's own driver
-// vocabulary — a GPU reset is unambiguously a recovery event, and an
-// uncorrectable RAS error is unambiguously damage, whereas "RAS" alone can
-// appear in a line that is merely reporting the feature is enabled.
-//
-// NOT VERIFIED AGAINST REAL AMD HARDWARE. This project's ROCm fleet
-// (gfx1151/Strix Halo) has never produced a GPU reset or an uncorrectable RAS
-// event to capture the real message shape from; these patterns are built from
-// the AMDGPU kernel driver's own published log-message vocabulary rather than
-// a capture. See issue references in the ROCm README's "Not yet verified"
-// section.
-inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
-	static const std::vector<std::vector<std::string>> patterns = {
-	    {"amdgpu", "reset"},
-	    {"amdgpu", "uncorrectable"},
-	};
-	return patterns;
-}
+// NOT VERIFIED AGAINST REAL AMD HARDWARE: the rows are upstream kernel format
+// strings, not captures. See pkg/kernsig.
 
 // ── per-device state ────────────────────────────────────────────────────────
 
@@ -548,8 +545,9 @@ inline const std::vector<std::vector<std::string>> &amdFaultPatterns() {
 struct DeviceCtx {
 	int index = 0;
 	bool active = false;
-	int exitCode = kExitPass;
+	int exitCode = kExitPass;  // 0 ran cleanly, 1 fault, 2 skip, 3 error
 	std::string detail;
+	bool lost = false;  // stopped responding after completing an iteration (device_lost=)
 
 	hipDeviceProp_t props{};
 	std::string gcnArchName;
@@ -585,15 +583,26 @@ struct DeviceCtx {
 
 inline void releaseDevice(DeviceCtx *d) {
 	hipSetDevice(d->index);
-	if (d->dA) hipFree(d->dA);
-	if (d->dB) hipFree(d->dB);
-	if (d->dC) hipFree(d->dC);
-	if (d->dRef) hipFree(d->dRef);
-	if (d->dDiffs) hipFree(d->dDiffs);
-	if (d->dNonfinite) hipFree(d->dNonfinite);
+	// Each handle is cleared as it is released, so a second call is a no-op.
+	// setupDevice's failure path releases, and run() releases every context
+	// again at the end; without this a setup failure freed the same buffers
+	// twice, and a crash there landed before the runner printed its marker.
+	auto freeBuf = [](auto *&p) {
+		if (p) hipFree(p);
+		p = nullptr;
+	};
+	freeBuf(d->dA);
+	freeBuf(d->dB);
+	freeBuf(d->dC);
+	freeBuf(d->dRef);
+	freeBuf(d->dDiffs);
+	freeBuf(d->dNonfinite);
 	if (d->evStart) hipEventDestroy(d->evStart);
+	d->evStart = nullptr;
 	if (d->evStop) hipEventDestroy(d->evStop);
+	d->evStop = nullptr;
 	if (d->stream) hipStreamDestroy(d->stream);
+	d->stream = nullptr;
 }
 
 // setupDevice resolves the device's identity, its sysfs card (by PCI address —
@@ -780,6 +789,21 @@ inline int errored(const Keys &k, const std::string &w) {
 	return emitMarker(k, "_ERROR", w, kExitError);
 }
 
+// pciAddressesOf lists the PCI addresses of the devices this run exercised. An
+// EMPTY list means some address is unknown, which Tally reads as "count
+// everything": the fail-closed direction.
+inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &devs) {
+	std::vector<std::string> out;
+	for (const DeviceCtx *d : devs) {
+		if (!d->identityRead) return {};
+		char buf[24];
+		std::snprintf(buf, sizeof(buf), "%04x:%02x:%02x.0", static_cast<unsigned>(d->props.pciDomainID),
+		              static_cast<unsigned>(d->props.pciBusID), static_cast<unsigned>(d->props.pciDeviceID));
+		out.push_back(buf);
+	}
+	return out;
+}
+
 // report prints every metric the fold actually measured, plus the
 // multi-device bookkeeping and (when more than one device reported) the
 // per-device.json artifact — the same shape as the NVIDIA engine's
@@ -842,6 +866,8 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// gfx1151's LPDDR5X has no ECC. The hardware positively declares the
 	// absence, which is exactly what RequiredIfMeasurable is for.
 	std::printf("ecc_errors=n/a\n");
+	std::printf("ecc_corrected=n/a\n");
+	std::printf("ecc_uncorrected=n/a\n");
 
 	// xid_source is printed unconditionally, mirroring the NVIDIA engine
 	// (soak_core.cuh) and host-health: it is the label a reader checks FIRST
@@ -851,7 +877,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	// xidTally at all, so xid_source/xid_count/xid_windows_watched were never
 	// printed here — the fields existed and were fully populated on run()'s
 	// own Measurement, but nothing read them into what report() actually
-	// prints. No last_xid_code here: Tally::ObserveGeneric never extracts one
+	// prints. No last_xid_code here: Tally::ObserveAmdgpu never extracts one
 	// for AMD (see kmsg/kmsg_watch.h) — amdgpu's kernel messages carry no
 	// single canonical numeric field the way NVIDIA's "Xid: NN" does.
 	m.xidAvailable = xidWatch.Available();
@@ -867,6 +893,17 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 		std::printf("xid_log_dropped=1\n");
 	} else if (!m.xidUnavailableReason.empty()) {
 		std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+	}
+	{
+		const std::vector<std::string> under = pciAddressesOf(reportable);
+		const long onTest = xidTally.FatalOn(under);
+		const long elsewhere = xidTally.FatalElsewhere(under);
+		if (xidClean || onTest > 0 || elsewhere > 0) {
+			std::printf("xid_fatal_count=%ld\n", onTest);
+			std::printf("xid_fatal_other_devices=%ld\n", elsewhere);
+			const std::string label = xidTally.FatalLabel();
+			if (!label.empty()) std::printf("kernel_fatal_devices=%s\n", label.c_str());
+		}
 	}
 
 	const std::vector<devices::SpreadSpec> spreads = {
@@ -890,6 +927,31 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleIntervalMs) {
 	const double sampleIntervalS = static_cast<double>(sampleIntervalMs) / 1000.0;
 
+	// latchFault ends the soak at the FIRST hardware fault, exactly as the
+	// NVIDIA engine's does — see soak_core.cuh for the reasoning. It matters
+	// more here: this engine reports once, at the end, so a fault it does not
+	// turn into an exit code at once is lost entirely if the pod is ended
+	// before the window closes.
+	// A LOST device is also counted in device_lost=, here at once and again
+	// after the final report.
+	auto latchFault = [&](DeviceCtx *d, const std::string &what, bool lost) {
+		d->exitCode = kExitFail;
+		d->detail = what;
+		d->active = false;
+		d->lost = lost;
+		std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+		if (lost) {
+			int n = 0;
+			for (DeviceCtx *o : active) n += o->lost ? 1 : 0;
+			std::printf("device_lost=%d\n", n);
+		}
+		std::fflush(stdout);
+		const double now = nowSeconds();
+		for (DeviceCtx *o : active) {
+			if (o->deadline > now) o->deadline = now;
+		}
+	};
+
 	auto launchOne = [&](DeviceCtx *d) {
 		hipSetDevice(d->index);
 		hipEventRecord(d->evStart, d->stream);
@@ -901,6 +963,12 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 		                   d->dDiffs, d->dNonfinite);
 		const hipError_t launchErr = hipGetLastError();
 		if (launchErr != hipSuccess) {
+			if (d->iterations > 0) {
+				latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+				                  " iteration(s): " + hipGetErrorString(launchErr),
+				           /*lost=*/true);
+				return;
+			}
 			d->exitCode = kExitError;
 			d->detail = std::string("gemm launch failed: ") + hipGetErrorString(launchErr);
 			d->active = false;
@@ -930,6 +998,14 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					if (hipMemcpy(&diffs, d->dDiffs, sizeof(diffs), hipMemcpyDeviceToHost) != hipSuccess ||
 					    hipMemcpy(&nonfinite, d->dNonfinite, sizeof(nonfinite), hipMemcpyDeviceToHost) !=
 					        hipSuccess) {
+						// iterations already counts THIS one, so > 1 means an
+						// earlier iteration's counters were read the same way.
+						if (d->iterations > 1) {
+							latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations - 1) +
+							                  " iteration(s): could not read the device counter block",
+							           /*lost=*/true);
+							continue;
+						}
 						d->exitCode = kExitError;
 						d->detail = "could not read the device counter block";
 						d->active = false;
@@ -937,15 +1013,29 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 					}
 					d->hostDiffs = diffs;
 					d->hostNonfinite = nonfinite;
+					if (diffs > 0 || nonfinite > 0) {
+						latchFault(d, std::to_string(diffs) + " wrong and " + std::to_string(nonfinite) +
+						                  " non-finite element(s) in iteration " + std::to_string(d->iterations) +
+						                  " — the part returned a different answer to identical arithmetic",
+						           /*lost=*/false);
+						continue;
+					}
 					if (nowSeconds() < d->deadline) {
 						launchOne(d);
 					} else {
 						d->active = false;
 					}
 				} else if (q != hipErrorNotReady) {
-					d->exitCode = kExitError;
-					d->detail = std::string("gemm kernel failed: ") + hipGetErrorString(q);
-					d->active = false;
+					if (d->iterations > 0) {
+						// Completed before and died now: a fact about the part.
+						latchFault(d, "device lost mid-soak after " + std::to_string(d->iterations) +
+						                  " iteration(s): " + hipGetErrorString(q),
+						           /*lost=*/true);
+					} else {
+						d->exitCode = kExitError;
+						d->detail = std::string("gemm kernel failed: ") + hipGetErrorString(q);
+						d->active = false;
+					}
 				}
 			}
 			const double now = nowSeconds();
@@ -1030,30 +1120,56 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		}
 		if (!active.empty()) runActiveDevices(active, sampleIntervalMs);
 	} else {
+		const DeviceCtx *faulted = nullptr;
 		for (auto &d : ctxs) {
 			if (!d.active) continue;
+			if (faulted != nullptr) {
+				// Stopped at the first fault: never started, so not measured.
+				d.active = false;
+				d.exitCode = kExitError;
+				d.detail = "not run: the soak stopped at a fault on device " + std::to_string(faulted->index);
+				continue;
+			}
 			std::vector<DeviceCtx *> one = {&d};
 			d.started = nowSeconds();
 			d.deadline = d.started + windowS;
 			runActiveDevices(one, sampleIntervalMs);
+			if (d.exitCode == kExitFail) faulted = &d;
 		}
 	}
 
 	const double finished = nowSeconds();
-	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveGeneric(line, amdFaultPatterns()); });
+	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveAmdgpu(line); });
 	m.xidAvailable = xidWatch.Available();
 	m.xidDropped = xidWatch.Dropped();
 	m.xidUnavailableReason = xidWatch.Why();
 	m.xidCount = xidTally.xidCount;
+	{
+		std::vector<DeviceCtx *> scope;
+		for (auto &d : ctxs) scope.push_back(&d);
+		const std::vector<std::string> under = pciAddressesOf(scope);
+		m.xidFatalOnTest = xidTally.FatalOn(under);
+		m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
+		m.xidFatalLabel = xidTally.FatalLabel();
+	}
 
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);
 	report(k, allPtrs, foldRules, finished - runStart, visible, conc.mode, xidWatch, xidTally);
+	// Always printed: 0 is a positive fact, every device was polled to the
+	// end of its window or to the fault that ended the soak.
+	{
+		int lost = 0;
+		for (auto &d : ctxs) lost += d.lost ? 1 : 0;
+		std::printf("device_lost=%d\n", lost);
+	}
 
 	std::vector<devices::DeviceReport> finalReports;
 	for (auto &d : ctxs) {
 		if (d.iterations == 0 && d.exitCode != kExitPass) continue;
 		finalReports.push_back(buildDeviceReport(d, k));
+		if (d.tempN == 0) m.tempUnread += (m.tempUnread.empty() ? "" : ",") + std::to_string(d.index);
+		if (d.sclkN == 0) m.clockUnread += (m.clockUnread.empty() ? "" : ",") + std::to_string(d.index);
 	}
 	const devices::Folded finalFold =
 	    devices::fold(finalReports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);
@@ -1067,6 +1183,18 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	for (auto &d : ctxs) releaseDevice(&d);
 
+	if (combined == kExitFail) {
+		std::string reasons;
+		for (auto &d : ctxs) {
+			if (d.exitCode == kExitFail && !d.detail.empty()) {
+				if (!reasons.empty()) reasons += "; ";
+				reasons += "device " + std::to_string(d.index) + ": " + d.detail;
+			}
+		}
+		m.fault = true;
+		m.error = reasons.empty() ? "a device faulted during the soak" : reasons;
+		return m;
+	}
 	if (combined == kExitError) {
 		std::string reasons;
 		for (auto &d : ctxs) {

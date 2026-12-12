@@ -424,3 +424,82 @@ func TestVisibleNICsStillReportTheirCount(t *testing.T) {
 		t.Error("nic_absent_reason must not appear when the NICs were visible")
 	}
 }
+
+func nicHealthFixture(t *testing.T, rxErr, crc string) string {
+	t.Helper()
+	root := t.TempDir()
+	pci := filepath.Join(root, "devices", "0000:5e:00.0")
+	mustWrite(t, filepath.Join(pci, "hwmon", "hwmon3", "temp1_input"), "46000\n")
+	if err := os.MkdirAll(filepath.Join(root, "bus", "pci", "drivers", "mlx5_core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ifdir := filepath.Join(root, "class", "net", "eth0")
+	if err := os.MkdirAll(ifdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pci, filepath.Join(ifdir, "device")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "bus", "pci", "drivers", "mlx5_core"), filepath.Join(pci, "driver")); err != nil {
+		t.Fatal(err)
+	}
+	st := filepath.Join(ifdir, "statistics")
+	mustWrite(t, filepath.Join(st, "rx_errors"), rxErr+"\n")
+	mustWrite(t, filepath.Join(st, "tx_errors"), "0\n")
+	mustWrite(t, filepath.Join(st, "rx_crc_errors"), crc+"\n")
+	// rx_missed_errors deliberately absent: its aggregate must be omitted.
+	hw := filepath.Join(root, "class", "infiniband", "mlx5_0", "ports", "1", "hw_counters")
+	mustWrite(t, filepath.Join(hw, "lifespan"), "10\n")
+	mustWrite(t, filepath.Join(hw, "out_of_buffer"), "7\n") // allow-listed: not evidence
+	mustWrite(t, filepath.Join(hw, "np_cnp_sent"), rxErr+"0\n")
+	mustWrite(t, filepath.Join(hw, "idle_counter"), "5\n")
+	return root
+}
+
+func TestNICHealth(t *testing.T) {
+	before := probeNICHealth(nicHealthFixture(t, "1", "0"))
+	after := probeNICHealth(nicHealthFixture(t, "4", "2"))
+	out := newEmitter()
+	emitNICHealth(out, before, after)
+
+	want := map[string]string{
+		"nic_rx_errors": "3", "nic_rx_errors_total": "4",
+		"nic_rx_crc_errors": "2", "nic_tx_errors": "0",
+		"nic_temp_c": "46.0", "nic_drivers": "mlx5_core",
+		"rdma_hw_counters": "np_cnp_sent=30",
+	}
+	for k, v := range want {
+		if got, ok := out.get(k); !ok || got != v {
+			t.Errorf("%s = %q (present %v), want %q", k, got, ok, v)
+		}
+	}
+	for _, k := range []string{"nic_rx_missed_errors", "nic_rx_missed_errors_total"} {
+		if _, ok := out.get(k); ok {
+			t.Errorf("%s emitted although the counter is unreadable; it must be omitted, not zeroed", k)
+		}
+	}
+}
+
+func TestNICHealthNoHwmonOmitsTemperature(t *testing.T) {
+	root := nicHealthFixture(t, "0", "0")
+	if err := os.RemoveAll(filepath.Join(root, "devices", "0000:5e:00.0", "hwmon")); err != nil {
+		t.Fatal(err)
+	}
+	s := probeNICHealth(root)
+	out := newEmitter()
+	emitNICHealth(out, s, s)
+	if v, ok := out.get("nic_temp_c"); ok {
+		t.Errorf("nic_temp_c = %q with no hwmon device, want omitted", v)
+	}
+}
+
+func TestNICHealthVirtualOnly(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "class", "net", "veth0", "operstate"), "up\n")
+	s := probeNICHealth(root)
+	out := newEmitter()
+	emitNICHealth(out, s, s)
+	if len(out.order) != 0 {
+		t.Errorf("emitted %v for a namespace with no physical NIC", out.order)
+	}
+}

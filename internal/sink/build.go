@@ -15,26 +15,53 @@ import (
 
 // Build turns a BurnInSink CR into a Deliverer.
 //
+// A webhook sink is checked against the operator's TransportPolicy before it
+// is built: plain HTTP, a credential over plain HTTP, and certificate skipping
+// are refused unless the policy allows them (see CheckWebhookTarget).
+//
 // Configuration errors are Permanent: a sink pointing at a Secret that does not
 // exist will not start working because we asked six times, and reporting it
 // immediately is what lets an operator fix it before a run finishes.
-func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, timeout time.Duration) (Deliverer, error) {
+func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, timeout time.Duration, policy TransportPolicy) (Deliverer, error) {
 	switch s.Spec.Type {
 	case burninv1alpha1.SinkWebhook:
 		if s.Spec.Webhook == nil {
 			return nil, Permanent(fmt.Errorf("sink %s/%s has type Webhook but no webhook config", s.Namespace, s.Name))
 		}
-		token, err := resolveToken(ctx, c, s.Namespace, s.Spec.Webhook.TokenSecretRef)
+		wh := s.Spec.Webhook
+		// Checked BEFORE the Secret is read: a sink that would send its token
+		// in clear text must not cause the token to be fetched at all.
+		if err := CheckWebhookTarget(wh.URL, wh.TokenSecretRef != nil, wh.InsecureSkipVerify, policy); err != nil {
+			return nil, fmt.Errorf("sink %s/%s: %w", s.Namespace, s.Name, err)
+		}
+		token, err := resolveToken(ctx, c, s.Namespace, wh.TokenSecretRef)
 		if err != nil {
 			return nil, err
 		}
-		return NewWebhook(s.Spec.Webhook.URL, token, s.Spec.Webhook.InsecureSkipVerify, timeout), nil
+		w := NewWebhook(wh.URL, token, wh.InsecureSkipVerify, timeout)
+		if ref := wh.HMACSecretRef; ref != nil {
+			key, err := resolveSecretKey(ctx, c, s.Namespace, ref, "HMAC key")
+			if err != nil {
+				return nil, err
+			}
+			if err := CheckHMACKey(key); err != nil {
+				// Permanent, and never "send it unauthenticated instead": a
+				// receiver that requires the header would reject every
+				// delivery, and one that does not could not tell.
+				return nil, Permanent(fmt.Errorf("sink %s/%s: secret %s key %q: %w", s.Namespace, s.Name, ref.Name, ref.Key, err))
+			}
+			w.HMACKey = key
+		}
+		return w, nil
+
+	case burninv1alpha1.SinkOTLP: // see otlp.go
+		return buildOTLP(ctx, c, s, timeout)
 
 	case burninv1alpha1.SinkConfigMap:
 		if s.Spec.ConfigMap == nil {
 			return nil, Permanent(fmt.Errorf("sink %s/%s has type ConfigMap but no configMap config", s.Namespace, s.Name))
 		}
-		return &ConfigMap{Client: c, Namespace: s.Namespace, Name: s.Spec.ConfigMap.Name}, nil
+		return &ConfigMap{Client: c, Namespace: s.Namespace, Name: s.Spec.ConfigMap.Name, Signer: EnvelopeSigner()}, nil
 
 	case burninv1alpha1.SinkPrometheus:
 		// Prometheus is a scrape target, not a push destination, so this sink
@@ -63,16 +90,23 @@ func resolveToken(ctx context.Context, c client.Client, namespace string, ref *c
 	if ref == nil {
 		return "", nil
 	}
+	v, err := resolveSecretKey(ctx, c, namespace, ref, "token")
+	return string(v), err
+}
+
+// resolveSecretKey reads one non-empty key out of a Secret. what names the
+// value in errors; the value itself never appears in one.
+func resolveSecretKey(ctx context.Context, c client.Client, namespace string, ref *corev1.SecretKeySelector, what string) ([]byte, error) {
 	var secret corev1.Secret
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: ref.Name}, &secret); err != nil {
-		return "", Permanent(fmt.Errorf("read token secret %s/%s: %w", namespace, ref.Name, err))
+		return nil, Permanent(fmt.Errorf("read %s secret %s/%s: %w", what, namespace, ref.Name, err))
 	}
 	v, ok := secret.Data[ref.Key]
 	if !ok {
-		return "", Permanent(fmt.Errorf("secret %s/%s has no key %q", namespace, ref.Name, ref.Key))
+		return nil, Permanent(fmt.Errorf("secret %s/%s has no key %q", namespace, ref.Name, ref.Key))
 	}
 	if len(v) == 0 {
-		return "", Permanent(fmt.Errorf("secret %s/%s key %q is empty", namespace, ref.Name, ref.Key))
+		return nil, Permanent(fmt.Errorf("secret %s/%s key %q is empty", namespace, ref.Name, ref.Key))
 	}
-	return string(v), nil
+	return v, nil
 }

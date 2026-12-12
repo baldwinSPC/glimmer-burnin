@@ -3,6 +3,7 @@ package runnerimages
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -65,6 +66,19 @@ func TestNoDefaultIsAnUnverifiedTag(t *testing.T) {
 		if strings.Contains(img, "unverified") {
 			t.Errorf("%s: default %q is an unverified-on-hardware tag. Defaults are pinned only to "+
 				"hardware-verified images; publish a verified tag and pin that instead.", kind, img)
+		}
+	}
+}
+
+// TestEveryDefaultIsPinnedByDigest — a tag is a pointer its registry can move,
+// and a default image decides node acceptance. The digest is what makes
+// "these pins are what you get" true. Tag and digest are the same version, so
+// this is not a repin.
+func TestEveryDefaultIsPinnedByDigest(t *testing.T) {
+	digest := regexp.MustCompile(`:v[0-9][^:@]*@sha256:[0-9a-f]{64}$`)
+	for kind, img := range All() {
+		if !digest.MatchString(img) {
+			t.Errorf("%s: %q must be image:tag@sha256:<digest>", kind, img)
 		}
 	}
 }
@@ -190,6 +204,17 @@ func TestResolve(t *testing.T) {
 		// cluster before imagesByVendor existed and must not start failing.
 		{name: "an unknown vendor falls through as before", kind: contract.KindMemoryBW,
 			vendor: "", want: nvidiaDefault},
+
+		// Intel is PARKED (#695): an Intel node is an unjudged Error, never a
+		// Fail or a Skip, and xpu-diag says outright that it is parked.
+		{name: "an NVIDIA-only default on an Intel node", kind: contract.KindMemoryBW,
+			vendor: "intel", wantErr: "intel"},
+		{name: "the parked Intel kind", kind: contract.KindXPUDiag, vendor: "intel",
+			wantErr: "parked"},
+		{name: "the parked Intel kind with a vendor map that omits Intel", kind: contract.KindXPUDiag,
+			runner: byVendor(rocm), vendor: "intel", wantErr: "parked"},
+		{name: "the parked Intel kind runs when an image is named", kind: contract.KindXPUDiag,
+			runner: img("example.invalid/xpu:v1"), vendor: "intel", want: "example.invalid/xpu:v1"},
 
 		{name: "no default at all", kind: contract.KindCustom, vendor: "nvidia",
 			wantErr: "spec.runner.image"},

@@ -97,8 +97,18 @@ var vendorResources = map[corev1.ResourceName]GPUAccess{
 // there — the runner's own allow-set (device_fold.h, nvidiaResources) counts
 // these as instances, and runners/devicefold_test.go holds the two tables to
 // each other — so they are recognised by prefix rather than listed.
+//
+// AMD's device plugin names partitioned parts by partition style under
+// -resource_naming_strategy=mixed (amd.com/cpx_nps4) and by product under
+// =product (amd.com/gpu-mi300x-cpx-nps4); each is a count of devices.
 var vendorResourcePrefixes = map[string]GPUAccess{
 	"nvidia.com/mig-": GPUNvidia,
+	"amd.com/gpu-":    GPUAMD,
+	"amd.com/spx_":    GPUAMD,
+	"amd.com/dpx_":    GPUAMD,
+	"amd.com/tpx_":    GPUAMD,
+	"amd.com/qpx_":    GPUAMD,
+	"amd.com/cpx_":    GPUAMD,
 }
 
 // accessFor maps one resource name to the accelerator access it implies, or
@@ -239,6 +249,13 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 			spec.Env[e.Name] = v
 		}
 	}
+
+	// How many nodes this test spans, from what this host knows: itself alone,
+	// unless a Pair or Group rendezvous says otherwise. The operator sends the
+	// run's whole target list; a bare-metal host cannot know more than its own
+	// rendezvous tells it, and a Group rank that was never told its size is
+	// reported as one rather than guessed.
+	spec.Env[contract.EnvRunNodeCount] = fmt.Sprint(runNodeCount(p, t))
 
 	// Rendezvous, for a test whose scope actually has one.
 	//
@@ -515,4 +532,23 @@ func VendorResourcePrefixes() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// runNodeCount is BURNIN_RUN_NODE_COUNT for this host: one, except at Pair scope
+// with a peer (two) and at Group scope with a declared size.
+func runNodeCount(p Plan, t PlannedTest) int {
+	if p.Rendezvous == nil {
+		return 1
+	}
+	switch t.Spec.Scope {
+	case api.ScopePair:
+		if p.Rendezvous.PeerNode != "" || p.Rendezvous.PeerHost != "" {
+			return 2
+		}
+	case api.ScopeGroup:
+		if p.Rendezvous.NRanks > 0 {
+			return int(p.Rendezvous.NRanks)
+		}
+	}
+	return 1
 }
