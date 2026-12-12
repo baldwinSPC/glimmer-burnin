@@ -40,6 +40,24 @@ those are the operator's evidence. To let a team *run* approved profiles but not
 author tests, bind it `burnin-view` plus a Role granting only `create` on
 `burninruns`.
 
+### Scoping the operator to some namespaces
+
+By default the operator has one ClusterRole and reconciles every namespace.
+To confine it, list the namespaces in the chart's `rbac.watchNamespaces`:
+
+```sh
+helm upgrade ... --set 'rbac.watchNamespaces={team-a,team-b}'
+```
+
+The chart then renders a Role in each listed namespace and in the release
+namespace, and a minimal ClusterRole for what has to stay cluster-wide: Nodes,
+reading the `kube-system` Namespace, `get`/`list` on BurnInRuns everywhere (for
+admission and the cordon reaper) and Pod `list`/`watch` everywhere (so
+pre-flight sees every pod on a target node). It starts the manager with
+`--watch-namespaces`, which always adds the manager's own namespace, because
+NodeFingerprints live there. BurnInRuns and BurnInSchedules outside the list
+are not reconciled.
+
 ## The policies
 
 They live in [`config/admission/policies.yaml`](../config/admission/policies.yaml)

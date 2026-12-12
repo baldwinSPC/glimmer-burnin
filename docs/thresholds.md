@@ -614,6 +614,9 @@ not evaluated, never satisfied.
 | `redfish-oob` | `coolantFlowMinLpm`, `coolantSupplyTempMaxC`, `coolantDeltaTMaxC`, `psuImbalancePct` | **opt-in**, no default | `redfish-oob` (commented) | The facility's or rack vendor's design figure; this project has no measurement to offer |
 | `fingerprint-probe` | `pcieLinksDegraded`, `dimmsBelowRatedSpeed`, `gpuVbiosMixed`, `nicFirmwareMixed`, `nvmeFirmwareMixed`, `fecUncorrectableBlocksDelta`, `opticAlarms` | `Equal 0`, `RequiredIfMeasurable` | `fingerprint-probe` | Each `n/a` where the probe cannot read it |
 | `fingerprint-probe` | `manifestNonConformant` and the `*Conformant` figures | **opt-in** | `fingerprint-probe` (commented) | Derived only with `spec.manifestRef` |
+| `pcie-link-soak` (both vendors) | `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares` | runner exit 1; `Equal 0` | `pcie-link-soak` | A downgrade must persist for `BURNIN_PCIE_DOWNGRADE_SAMPLES` samples taken while a copy is in flight. The bandwidth floor and the correctable-AER rate are calibrated per platform, commented in the sample |
+| `gpudirect-storage` | `gdsMiscompares`, `gdsHostMiscompares`, `gdsIoErrors` | runner exit 1; `Equal 0` | `gpudirect-storage` | No direct path, or no host `libcufile`, is an Error, never a pass over POSIX I/O |
+| `p2p-link-soak` (AMD) | `p2pLinkUncorrectedErrors` | **opt-in**, `Equal 0` | (no sample) | XGMI RAS ue + de delta over the soak. Always `n/a` on NVIDIA, where an uncorrectable NVLink fault is Xid 74 and fails the runner. A corrupted word fails the runner on both vendors |
 
 The opt-in rows are opt-in for one of two reasons, and the comment beside each
 says which: the runner cannot read the counter under the operator today, so the

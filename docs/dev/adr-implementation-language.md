@@ -1,7 +1,7 @@
 # Decision record: implementation language for new host-level components
 
 **Status:** Proposed — accepted when this PR merges.
-**Issue:** #698. **Evidence:** #697 (PR #900), #696 and #734 (PR #901).
+**Issue:** #698. **Evidence:** #697 (spike #900), #696 and #734 (spike #901).
 
 Where this lives: design records and spike write-ups for this project sit in
 `docs/dev/` next to `multi-device.md` and `spike-intel-xpu-manager.md`. #694
@@ -43,7 +43,7 @@ and the two runs cited are committed beside it as `results-macos-arm64-run*.txt`
 The machine was shared with other builds while they ran, so sizes, RSS and code
 counts are exact, and timings carry noise.
 
-### Operator on kube-rs (#697, PR #900)
+### Operator on kube-rs (#697, spike #900)
 
 The NodeFingerprint reconciler was ported to kube-rs 5.3 and run against a real
 kube-apiserver and etcd (the envtest binaries) with the shipped CRD. Digests,
@@ -76,7 +76,7 @@ counterpart for CRDs and RBAC, and about 120 lines of apimachinery helpers
 hand-ported. The port found no correctness advantage for this controller beyond
 a UTF-8 slicing bug in the Go message clamp (cosmetic) and the uncached-by-default client.
 
-### Runner host harness in Rust (#696, PR #901)
+### Runner host harness in Rust (#696, spike #901)
 
 `gpu-burn`'s device fold, kmsg watch, NVML loader, a reduced soak engine and the
 verdict were ported. The kernel stays behind a 7-function C ABI. Only a CPU stub
@@ -121,7 +121,7 @@ double-release class unwritable but does nothing for vacuous gates; every NVML
 call stays `unsafe`. Costs: a second toolchain in every soak image, `build.rs`
 glue for `cudart_static`, a crate licence gate and Rust review capacity.
 
-### Node sampler in Go and Rust (#734, PR #901)
+### Node sampler in Go and Rust (#734, spike #901)
 
 The same sampler (NVML via `dlopen`, amdgpu sysfs, `/dev/kmsg` follow, a unix
 socket) was written twice with byte-identical output, both passing the same
