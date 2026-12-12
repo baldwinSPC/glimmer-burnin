@@ -63,7 +63,8 @@ func (p RunPhase) IsTerminal() bool {
 const (
 	// ConditionRunAdmitted says whether this run was allowed to take its
 	// targets. False with reason TargetsBusy means another run already holds
-	// one of them; the message names it.
+	// one of them; the message names it, or says only that it is in another
+	// namespace when it is.
 	ConditionRunAdmitted = "Admitted"
 
 	// ReasonRunAdmitted: the targets were free (or the run was forced).
@@ -79,6 +80,12 @@ const (
 	// partition) the profile's spec.acceleratorModes does not accept. The
 	// message names every such node and mode.
 	ReasonAcceleratorModeUndeclared = "AcceleratorModeUndeclared"
+	// ReasonEvictionNotGranted: refused, because spec.target.drain.mode is
+	// Evict and this operator was installed without the permission to evict
+	// (the chart's drain.allowEviction, which also sets --allow-eviction).
+	// Refused before anything is held, rather than discovered as a Forbidden
+	// on a node the run has already cordoned.
+	ReasonEvictionNotGranted = "EvictionNotGranted"
 
 	// ConditionAcceleratorModesVerified says whether every target's accelerator
 	// mode was known when the run was admitted. False with reason
@@ -91,6 +98,13 @@ const (
 	ReasonModesAccepted = "ModesAccepted"
 	// ReasonModesNotRecorded: at least one target recorded no mode.
 	ReasonModesNotRecorded = "ModesNotRecorded"
+	// ReasonNotPermitted: refused, because the BurnInPolicy does not let this
+	// run's namespace do what the run asks — target one of its nodes, exceed a
+	// namespace ceiling, or set spec.force.
+	ReasonNotPermitted = "NotPermittedByPolicy"
+	// ReasonFacilityCeiling: refused, because admitting the run would take all
+	// admitted runs together past a BurnInPolicy facility ceiling.
+	ReasonFacilityCeiling = "FacilityCeilingReached"
 )
 
 const (
@@ -110,6 +124,21 @@ const (
 	ConditionRunStalled = "Stalled"
 	ReasonNoProgress    = "NoProgress"
 )
+
+// AdmittedCeilings are the policy ceilings a run was admitted under. They are
+// status, not spec, because they are the operator's decision rather than the
+// run author's: whoever can edit the run's spec must not be able to widen
+// them after admission.
+type AdmittedCeilings struct {
+	// MaxConcurrentNodes caps spec.maxConcurrentNodes for the run's whole
+	// life. Lowering the spec still takes effect; raising it past this does not.
+	// +optional
+	MaxConcurrentNodes *int32 `json:"maxConcurrentNodes,omitempty"`
+	// DeadlineSeconds caps spec.deadlineSeconds, and is the run's deadline
+	// when the spec sets none.
+	// +optional
+	DeadlineSeconds *int32 `json:"deadlineSeconds,omitempty"`
+}
 
 // CancelPolicy decides what happens to work already in flight when a run is
 // cancelled.
@@ -214,7 +243,11 @@ type BurnInRunSpec struct {
 	// finds — a forced overlap must not be able to launder another run's cordon
 	// into permanent prior state.
 	//
+	// Immutable: admission is decided once, and a force added afterwards would
+	// claim a deliberate overlap nobody decided on at the time.
+	//
 	// +kubebuilder:default=false
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="force is immutable; create a new BurnInRun to change it"
 	Force *bool `json:"force,omitempty"`
 
 	// Admission is what this run does when another active run already holds
@@ -265,8 +298,12 @@ type BurnInRunSpec struct {
 	// a node that only passes after three retries is visible as such, not
 	// indistinguishable from one that passed first time.
 	//
+	// Immutable: a retry budget raised mid-run would let a run keep re-rolling
+	// a node until the arithmetic came out differently.
+	//
 	// +kubebuilder:default=0
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="retryOnErrorLimit is immutable; create a new BurnInRun to change it"
 	RetryOnErrorLimit *int32 `json:"retryOnErrorLimit,omitempty"`
 
 	// DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
@@ -382,7 +419,11 @@ type BurnInRunSpec struct {
 	// before the cancel keep their real results; tests that had not run are
 	// left unjudged rather than being marked failed.
 	//
+	// The apiserver enforces the one-way rule: once true, cancel cannot be set
+	// back to false.
+	//
 	// +kubebuilder:default=false
+	// +kubebuilder:validation:XValidation:rule="self || !oldSelf",message="cancel is one-way; a cancelled run cannot be resumed — create a new BurnInRun"
 	Cancel *bool `json:"cancel,omitempty"`
 
 	// CancelPolicy decides the fate of in-flight executions when Cancel is
@@ -1170,6 +1211,11 @@ type BurnInRunStatus struct {
 	// Absent when no target names any of them.
 	// +optional
 	TopologyVerdicts []TopologyVerdict `json:"topologyVerdicts,omitempty"`
+
+	// AdmittedCeilings are the BurnInPolicy ceilings this run was admitted
+	// under, held for its whole life. Absent when no policy was in force.
+	// +optional
+	AdmittedCeilings *AdmittedCeilings `json:"admittedCeilings,omitempty"`
 
 	// SinkStatus records the last export attempt per sink.
 	SinkStatus         map[string]string `json:"sinkStatus,omitempty"`

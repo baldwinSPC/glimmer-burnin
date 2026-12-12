@@ -306,12 +306,91 @@ func TestRunAsUserAndCapabilitiesReachTheRuntime(t *testing.T) {
 		t.Errorf("runAsUser/capabilities did not reach the runtime: %s", args)
 	}
 
+	if strings.Contains(args, "--user 65532") {
+		t.Errorf("the non-root default overrode an explicit runAsUser: %s", args)
+	}
+
+	// Unset: no root and no capability. A built-in kind gets the image's own
+	// non-root uid stated explicitly, the bare-metal form of runAsNonRoot.
 	spec.Runner.RunAsUser, spec.Runner.Capabilities = nil, nil
 	got, _ = Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: spec})
 	args = strings.Join((&CLIRuntime{Binary: "podman"}).args(got, "burnin-test"), " ")
-	if strings.Contains(args, "--user") || strings.Contains(args, "--cap-add") {
+	if strings.Contains(args, "--user 0") || strings.Contains(args, "--cap-add") {
 		t.Errorf("a test asking for no privilege got some: %s", args)
 	}
+	if !strings.Contains(args, "--user 65532:65532") {
+		t.Errorf("a built-in kind did not get the non-root uid:gid: %s", args)
+	}
+}
+
+// The operator's default pod hardening, on bare metal: the same per-kind table,
+// as container-runtime flags.
+func TestBurninRunConfinesLikeTheOperator(t *testing.T) {
+	argsFor := func(t *testing.T, spec api.BurnInTestSpec) string {
+		t.Helper()
+		got, err := Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: spec})
+		if err != nil {
+			t.Fatalf("Translate: %v", err)
+		}
+		return strings.Join((&CLIRuntime{Binary: "docker"}).args(got, "burnin-test"), " ")
+	}
+	for kind, posture := range runnerimages.Postures() {
+		t.Run(string(kind), func(t *testing.T) {
+			args := argsFor(t, api.BurnInTestSpec{Kind: kind, Runner: &api.RunnerSpec{Image: "x:1"}})
+			for _, want := range []string{"--security-opt no-new-privileges", "--cap-drop ALL"} {
+				if !strings.Contains(args, want) {
+					t.Errorf("missing %q: %s", want, args)
+				}
+			}
+			if got := strings.Contains(args, "--read-only"); got != posture.ReadOnlyRoot {
+				t.Errorf("--read-only present = %v, table says %v: %s", got, posture.ReadOnlyRoot, args)
+			}
+			if got := strings.Contains(args, "--tmpfs /tmp"); got != posture.ReadOnlyRoot {
+				t.Errorf("--tmpfs /tmp present = %v, want %v: %s", got, posture.ReadOnlyRoot, args)
+			}
+			if got := strings.Contains(args, "--user 65532:65532"); got != posture.NonRoot {
+				t.Errorf("non-root --user present = %v, table says %v: %s", got, posture.NonRoot, args)
+			}
+			if strings.Contains(args, "unconfined") {
+				t.Errorf("seccomp or apparmor disabled: %s", args)
+			}
+		})
+	}
+
+	t.Run("custom kind: no image assumption", func(t *testing.T) {
+		args := argsFor(t, api.BurnInTestSpec{Kind: api.KindCustom, Runner: &api.RunnerSpec{Image: "busybox"}})
+		if strings.Contains(args, "--user") || strings.Contains(args, "--read-only") {
+			t.Errorf("a custom runner got an image assumption: %s", args)
+		}
+		if !strings.Contains(args, "--cap-drop ALL") || !strings.Contains(args, "no-new-privileges") {
+			t.Errorf("a custom runner lost the image-independent confinement: %s", args)
+		}
+	})
+
+	t.Run("privileged keeps escalation, as the apiserver requires", func(t *testing.T) {
+		args := argsFor(t, api.BurnInTestSpec{Kind: api.KindHostHealth,
+			Runner: &api.RunnerSpec{Image: "x:1", Privileged: true}})
+		if strings.Contains(args, "no-new-privileges") {
+			t.Errorf("privileged with no-new-privileges: %s", args)
+		}
+	})
+
+	t.Run("cap-drop ALL precedes cap-add", func(t *testing.T) {
+		uid := int64(0)
+		args := argsFor(t, api.BurnInTestSpec{Kind: api.KindHostHealth, Runner: &api.RunnerSpec{
+			Image: "x:1", RunAsUser: &uid, Capabilities: []api.Capability{api.CapabilitySYSLOG}}})
+		if d, a := strings.Index(args, "--cap-drop ALL"), strings.Index(args, "--cap-add SYSLOG"); d < 0 || a < d {
+			t.Errorf("want --cap-drop ALL then --cap-add SYSLOG: %s", args)
+		}
+	})
+
+	t.Run("a declared /tmp mount replaces the tmpfs", func(t *testing.T) {
+		args := argsFor(t, api.BurnInTestSpec{Kind: api.KindDiskIO, Runner: &api.RunnerSpec{
+			Image: "x:1", HostPaths: []api.HostPathMount{{Path: "/var/lib/burnin", MountPath: "/tmp"}}}})
+		if strings.Contains(args, "--tmpfs") {
+			t.Errorf("tmpfs added over a declared /tmp mount: %s", args)
+		}
+	})
 }
 
 // Every character device inside a mounted DIRECTORY is granted, not just a
@@ -434,5 +513,48 @@ func TestVendorResourcesReachTheRuntime(t *testing.T) {
 	test.Spec.Runner = &api.RunnerSpec{Image: "site/both:v1"}
 	if _, err := Translate(Plan{Vendors: []string{"nvidia", "amd"}}, PlannedTest{Spec: test.Spec}); err == nil {
 		t.Fatal("bare-metal runtime chose one of two requested vendors")
+	}
+}
+
+// --user comes from the per-kind table, never a blanket default, and a kind
+// that needs root keeps it: an explicit runAsUser outranks the table on EVERY
+// kind, including the three whose documented recipes run as root (dcgm-diag,
+// host-health's kmsg recipe, the RDMA runners). One case per kind.
+func TestUserFlagFollowsThePostureTablePerKind(t *testing.T) {
+	kinds := runnerimages.Postures()
+	kinds[api.KindCustom] = runnerimages.Posture{} // and the kind with no row
+	for kind, posture := range kinds {
+		t.Run(string(kind), func(t *testing.T) {
+			args := func(runner *api.RunnerSpec) string {
+				got, err := Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: kind, Runner: runner}})
+				if err != nil {
+					t.Fatalf("Translate: %v", err)
+				}
+				return strings.Join((&CLIRuntime{Binary: "docker"}).args(got, "c"), " ")
+			}
+
+			def := args(&api.RunnerSpec{Image: "x:1"})
+			if got := strings.Contains(def, "--user 65532:65532"); got != posture.NonRoot {
+				t.Errorf("unset runAsUser: non-root --user present = %v, table says NonRoot=%v: %s", got, posture.NonRoot, def)
+			}
+			if !posture.NonRoot && strings.Contains(def, "--user") {
+				t.Errorf("a kind the table does not mark NonRoot got a --user: %s", def)
+			}
+
+			root := int64(0)
+			r := args(&api.RunnerSpec{Image: "x:1", RunAsUser: &root,
+				Capabilities: []api.Capability{api.CapabilitySYSLOG}})
+			if !strings.Contains(r, "--user 0 ") || strings.Contains(r, "65532") {
+				t.Errorf("runAsUser: 0 must reach the runtime as root, untouched by the table: %s", r)
+			}
+			if !strings.Contains(r, "--cap-add SYSLOG") {
+				t.Errorf("the named capability was lost: %s", r)
+			}
+
+			p := args(&api.RunnerSpec{Image: "x:1", Privileged: true, RunAsUser: &root})
+			if !strings.Contains(p, "--privileged") || !strings.Contains(p, "--user 0 ") || strings.Contains(p, "no-new-privileges") {
+				t.Errorf("the privileged-root recipe changed: %s", p)
+			}
+		})
 	}
 }

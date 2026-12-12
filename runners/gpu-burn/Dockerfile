@@ -101,10 +101,13 @@ COPY cuda_arch_gate.h /src/cuda_arch_gate.h
 RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLAGS}" \
       | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
       > /src/built_targets.h && cat /src/built_targets.h
+COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
+COPY vram_budget.h /src/vram_budget.h
 COPY soak_series.h /src/soak_series.h
+COPY load_ramp.h /src/load_ramp.h
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent

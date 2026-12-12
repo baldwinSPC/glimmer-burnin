@@ -152,7 +152,9 @@ type BurnInScheduleSpec struct {
 	//
 	// Pick a window when the fleet can afford to lose the targeted nodes:
 	// every tick cordons them and drives them to their power and thermal
-	// limits for the duration of the profile.
+	// limits for the duration of the profile. Ticks must be at least an hour
+	// apart; a schedule that fires more often is reported ScheduleValid=False
+	// and creates nothing.
 	//
 	// The apiserver checks the SHAPE — five fields of cron characters, a
 	// descriptor such as @daily, or "@every <duration>" — and refuses a
@@ -221,7 +223,9 @@ type BurnInScheduleSpec struct {
 	SuccessfulRunsHistoryLimit *int32 `json:"successfulRunsHistoryLimit,omitempty"`
 
 	// FailedRunsHistoryLimit is how many non-passing runs — Failed, Error and
-	// Cancelled — to keep. nil means the default; 0 keeps none.
+	// Cancelled — to keep. nil means the default. At least 1: the operator
+	// deletes these runs under its own identity, and a limit of 0 would let a
+	// schedule's author have it erase every failure as it happened.
 	//
 	// It defaults HIGHER than the successful limit, which is the opposite of
 	// CronJob's bias, and deliberately: the successful runs are the boring
@@ -231,7 +235,7 @@ type BurnInScheduleSpec struct {
 	// off a cliff on Tuesday? — and that comparison is impossible if the
 	// evidence was garbage-collected down to the latest failure.
 	// +kubebuilder:default=10
-	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Minimum=1
 	FailedRunsHistoryLimit *int32 `json:"failedRunsHistoryLimit,omitempty"`
 
 	// RunTemplate carries the run-shaped settings stamped onto each created run.

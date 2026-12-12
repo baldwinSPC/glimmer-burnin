@@ -63,6 +63,8 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"compute-smoke-rocm":  true,
 		"compute-smoke-sm10x": true,
 		"gemm-sweep":          true,
+		"power-swing-rocm":    true,
+		"gemm-sweep-rocm":     true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
@@ -73,7 +75,9 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		// rank drives every device it was allocated, one communicator each,
 		// and budget != visible is exit 3. Like memory-bw it folds nothing —
 		// the collective spans the devices itself — see noFoldTable below.
-		"nccl-rocm": true,
+		"nccl-rocm":         true,
+		"vram-pattern":      true,
+		"vram-pattern-rocm": true,
 	}
 
 	exempt := map[string]string{

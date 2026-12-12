@@ -6,9 +6,11 @@
 // Copyright the Glimmer authors.
 //
 // This file is original work licensed under Apache-2.0. It links only the ROCm
-// HIP runtime (MIT) and uses the compiler's own gfx11 WMMA builtins; see
-// wmma_tile.h for why rocWMMA is NOT used (it refuses to compile for gfx1151,
-// the hardware this runner exists for).
+// HIP runtime (MIT) and uses the compiler's own matrix builtins: gfx11 WMMA
+// (wave32) on RDNA3/3.5 and MFMA (wave64) on CDNA2+, selected per device by
+// matrixPathFor. See wmma_tile.h for why rocWMMA is NOT used (it refuses to
+// compile for gfx1151, the hardware this runner exists for). The MFMA lane
+// layout is tile_layout.h, copied byte-for-byte from gemm-sweep-rocm.
 //
 // WHAT THIS PROVES, AND WHAT IT DELIBERATELY DOES NOT
 // ---------------------------------------------------
@@ -93,6 +95,7 @@
 
 #include "device_fold.h"
 #include "gfx_gate.h"
+#include "tile_layout.h"
 #include "wmma_tile.h"
 
 using burnin::kExitError;
@@ -173,12 +176,39 @@ typedef _Float16 v16h __attribute__((ext_vector_type(16)));
 typedef short v16s __attribute__((ext_vector_type(16)));
 typedef float v8f __attribute__((ext_vector_type(8)));
 
+// The CDNA MFMA builtins, wave64 form: v_mfma_f32_16x16x16{f16,bf16_1k}. Each
+// lane holds 4 A and 4 B elements and 4 D elements; the layout is
+// tile_layout.h's (shared byte-for-byte with gemm-sweep-rocm, whose multi-tile
+// replay test exercises the same functions).
+//
+//   f16 : v4f32 (v4f16 a, v4f16 b, v4f32 c, int cbsz, int abid, int blgp)
+//   bf16: v4f32 (v4i16 a, v4i16 b, v4f32 c, int cbsz, int abid, int blgp)
+typedef _Float16 v4h __attribute__((ext_vector_type(4)));
+typedef short v4s __attribute__((ext_vector_type(4)));
+typedef float v4f __attribute__((ext_vector_type(4)));
+
+// Each kernel's body exists only for the targets whose instruction it issues
+// (an MFMA builtin does not compile for gfx11, nor a WMMA builtin for gfx9) and
+// is empty for every other offload target. matrixPathFor never selects a kernel
+// for a part it cannot run on, and the Dockerfile refuses to build an image
+// whose device assembly lacks the instruction each target's kernel claims, so
+// a guard that stopped matching cannot ship as an all-unwritten tile.
+#if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1153__)
+#define BURNIN_HAVE_WMMA_GFX11 1
+#endif
+#if defined(__gfx90a__) || defined(__gfx940__) || defined(__gfx941__) || defined(__gfx942__) || \
+    defined(__gfx950__)
+#define BURNIN_HAVE_MFMA_16X16X16 1
+#endif
+
 // gemmTileF16 computes one 16x16 output tile with one wavefront.
 //
 // Every index comes from wmma_tile.h, whose mapping is unit-tested by
 // simulating the whole wave in plain C++ — the layout is the part that fails
 // quietly, so it is the part that is checked without hardware.
 __global__ void gemmTileF16(const float *a, const float *b, float *d) {
+#if defined(BURNIN_HAVE_WMMA_GFX11)
 	const int lane = static_cast<int>(threadIdx.x);
 	v16h aFrag, bFrag;
 	for (int e = 0; e < burnin::kFragElems; e++) {
@@ -190,6 +220,9 @@ __global__ void gemmTileF16(const float *a, const float *b, float *d) {
 	for (int e = 0; e < burnin::kAccElems; e++) {
 		d[burnin::dIndex(lane, e)] = acc[e];
 	}
+#else
+	(void)a, (void)b, (void)d;
+#endif
 }
 
 // gemmTileBf16 is the same tile through the bf16 path.
@@ -197,6 +230,7 @@ __global__ void gemmTileF16(const float *a, const float *b, float *d) {
 // The conversion is a truncation of the top 16 bits, which is EXACT for this
 // runner's inputs and only for them — see burnin::bf16Bits.
 __global__ void gemmTileBf16(const float *a, const float *b, float *d) {
+#if defined(BURNIN_HAVE_WMMA_GFX11)
 	const int lane = static_cast<int>(threadIdx.x);
 	v16s aFrag, bFrag;
 	for (int e = 0; e < burnin::kFragElems; e++) {
@@ -208,6 +242,51 @@ __global__ void gemmTileBf16(const float *a, const float *b, float *d) {
 	for (int e = 0; e < burnin::kAccElems; e++) {
 		d[burnin::dIndex(lane, e)] = acc[e];
 	}
+#else
+	(void)a, (void)b, (void)d;
+#endif
+}
+
+// The CDNA kernels: one wave64 computes the same 16x16x16 tile with one
+// instruction. Storage is the same as the WMMA kernels' (A row-major MxK, B
+// stored NxK, D row-major), so the same host inputs and reference serve both.
+// Indices are tile_layout.h's mfmaA/mfmaB/mfmaD for tile (0,0), k0 = 0.
+__global__ void gemmTileF16Mfma(const float *a, const float *b, float *d) {
+#if defined(BURNIN_HAVE_MFMA_16X16X16)
+	namespace tl = burnin::tile;
+	constexpr int E = tl::kMfmaBf16PerLane;  // 4 elements per lane for K=16 (f16 too)
+	const int lane = static_cast<int>(threadIdx.x);
+	v4h aFrag, bFrag;
+	for (int e = 0; e < E; e++) {
+		aFrag[e] = static_cast<_Float16>(a[tl::mfmaA(0, 0, lane, e, E, kK)]);
+		bFrag[e] = static_cast<_Float16>(b[tl::mfmaB(0, 0, lane, e, E, kK)]);
+	}
+	v4f acc = {0, 0, 0, 0};
+	acc = __builtin_amdgcn_mfma_f32_16x16x16f16(aFrag, bFrag, acc, 0, 0, 0);
+	for (int i = 0; i < tl::kMfmaAccElems; i++) d[tl::mfmaD(0, 0, lane, i, kN)] = acc[i];
+#else
+	(void)a, (void)b, (void)d;
+#endif
+}
+
+// gemmTileBf16Mfma is the bf16 path (the _1k form, gfx90a and later), with the
+// same exact truncation as the WMMA kernel.
+__global__ void gemmTileBf16Mfma(const float *a, const float *b, float *d) {
+#if defined(BURNIN_HAVE_MFMA_16X16X16)
+	namespace tl = burnin::tile;
+	constexpr int E = tl::kMfmaBf16PerLane;
+	const int lane = static_cast<int>(threadIdx.x);
+	v4s aFrag, bFrag;
+	for (int e = 0; e < E; e++) {
+		aFrag[e] = static_cast<short>(tl::bf16Bits(a[tl::mfmaA(0, 0, lane, e, E, kK)]));
+		bFrag[e] = static_cast<short>(tl::bf16Bits(b[tl::mfmaB(0, 0, lane, e, E, kK)]));
+	}
+	v4f acc = {0, 0, 0, 0};
+	acc = __builtin_amdgcn_mfma_f32_16x16x16bf16_1k(aFrag, bFrag, acc, 0, 0, 0);
+	for (int i = 0; i < tl::kMfmaAccElems; i++) d[tl::mfmaD(0, 0, lane, i, kN)] = acc[i];
+#else
+	(void)a, (void)b, (void)d;
+#endif
 }
 
 // runPrecision executes one precision end to end and checks it. UNCHANGED from
@@ -218,7 +297,7 @@ __global__ void gemmTileBf16(const float *a, const float *b, float *d) {
 // a per-precision helper that emitted its own verdict would let the first
 // precision settle the device.
 bool runPrecision(const char *label, void (*kernel)(const float *, const float *, float *),
-                  const float *hostA, const float *hostB, const float *hostRef,
+                  int waveSize, const float *hostA, const float *hostB, const float *hostRef,
                   double tolerance, burnin::GemmCheck *out, std::string *why) {
 	const int elems = kM * kK;
 	const int outElems = kM * kN;
@@ -254,8 +333,8 @@ bool runPrecision(const char *label, void (*kernel)(const float *, const float *
 	    hipSuccess)
 		return hipFail("hipMemcpy sentinel", e);
 
-	// One wavefront computes one tile.
-	hipLaunchKernelGGL(kernel, dim3(1), dim3(burnin::kWave32), 0, nullptr, dA, dB, dOut);
+	// One wavefront computes one tile: 32 lanes for WMMA, 64 for MFMA.
+	hipLaunchKernelGGL(kernel, dim3(1), dim3(waveSize), 0, nullptr, dA, dB, dOut);
 	if ((e = hipGetLastError()) != hipSuccess) return hipFail("gemm launch", e);
 	if ((e = hipDeviceSynchronize()) != hipSuccess) return hipFail("gemm", e);
 
@@ -374,16 +453,29 @@ void processDevice(int index, DeviceResult *out) {
 		return;
 	}
 
-	// The kernels are the WAVE32 form of the WMMA instruction and their
-	// fragment layout is wave32's. gfx11 runs compute at wave32, so this should
-	// never fire — which is exactly why it is checked rather than assumed: if it
-	// ever does, every index in wmma_tile.h is wrong and the tile would be
-	// silently mis-assembled rather than refused.
-	if (props.warpSize != burnin::kWave32) {
-		errored(std::string("this image's WMMA kernels are the wave32 form, and this part "
-		                     "reports a wavefront of ") +
-		        std::to_string(props.warpSize) + "; the fragment layout would not match. "
-		        "Hardware unjudged");
+	// Which kernel pair this part runs is a property of the PART: WMMA (wave32)
+	// on gfx11, MFMA (wave64) on gfx90a/gfx94x/gfx950. A part in scope for
+	// matrix cores that neither covers (gfx908, gfx12) is an Error — this source
+	// has no kernel for it — never a Skip and never a launch of a kernel that
+	// was compiled out.
+	const burnin::MatrixPath path = burnin::matrixPathFor(dev);
+	if (path == burnin::MatrixPath::None) {
+		errored(std::string("this source has no matrix kernel for ") + props.gcnArchName +
+		        " (WMMA covers gfx11, MFMA covers gfx90a/gfx94x/gfx950); hardware unjudged");
+		return;
+	}
+	const int waveSize = burnin::waveSizeOf(path);
+
+	// The fragment layouts are the wave32 form for WMMA and the wave64 form for
+	// MFMA. gfx11 and CDNA run compute at those widths, so this should never
+	// fire — which is exactly why it is checked rather than assumed: if it ever
+	// does, every index in wmma_tile.h / tile_layout.h is wrong and the tile
+	// would be silently mis-assembled rather than refused.
+	if (props.warpSize != waveSize) {
+		errored(std::string("this part runs the ") +
+		        (path == burnin::MatrixPath::Wmma32 ? "WMMA (wave32)" : "MFMA (wave64)") +
+		        " kernels, and it reports a wavefront of " + std::to_string(props.warpSize) +
+		        "; the fragment layout would not match. Hardware unjudged");
 		return;
 	}
 
@@ -402,14 +494,15 @@ void processDevice(int index, DeviceResult *out) {
 
 	const auto started = std::chrono::steady_clock::now();
 
+	const bool mfma = path == burnin::MatrixPath::Mfma64;
 	burnin::GemmCheck bf16{}, fp16{};
 	std::string why;
-	if (!runPrecision("bf16", gemmTileBf16, a.data(), b.data(), ref.data(), tolerance, &bf16,
+	if (!runPrecision("bf16", mfma ? gemmTileBf16Mfma : gemmTileBf16, waveSize, a.data(), b.data(), ref.data(), tolerance, &bf16,
 	                  &why)) {
 		errored(why + " — hardware unjudged");
 		return;
 	}
-	if (!runPrecision("fp16", gemmTileF16, a.data(), b.data(), ref.data(), tolerance, &fp16,
+	if (!runPrecision("fp16", mfma ? gemmTileF16Mfma : gemmTileF16, waveSize, a.data(), b.data(), ref.data(), tolerance, &fp16,
 	                  &why)) {
 		errored(why + " — hardware unjudged");
 		return;

@@ -4,8 +4,8 @@
 # its own Docker build context); runners/sharedsource_test.go fails on drift and
 # check_offload.sh fails the image build when a code object lacks an entry.
 #
-# compute-smoke-rocm builds only the gfx11 entries: its matrix kernels use gfx11
-# WMMA builtins and cannot compile for CDNA.
+# compute-smoke-rocm builds every entry too: its kernels choose gfx11 WMMA or
+# CDNA MFMA builtins per target.
 gfx1151
 gfx1100
 gfx90a

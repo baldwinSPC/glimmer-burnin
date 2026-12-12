@@ -47,6 +47,29 @@ type RunSpec struct {
 	// kmsg recipe run as root in-cluster and as 65532 here, with no warning.
 	User   *int64
 	CapAdd []string
+	// Group pairs with User as `--user uid:gid`; nil means uid alone. It is set
+	// only by the non-root default below, which must not hand the container
+	// gid 0 — `--user 65532` on an image with no passwd entry for that uid
+	// runs in the ROOT group.
+	Group *int64
+
+	// The default confinement, mirroring the operator's pod SecurityContext
+	// (internal/controller/podsecurity.go). Every grant the test does not name
+	// is withheld:
+	//
+	//   - CapDropAll: `--cap-drop ALL` before the test's own --cap-add;
+	//   - NoNewPrivileges: `--security-opt no-new-privileges`, except for a
+	//     privileged container, the same exception the apiserver forces;
+	//   - ReadOnlyRoot + Tmpfs: `--read-only` and a tmpfs at the scratch path,
+	//     for the kinds runnerimages.PostureFor marks read-only.
+	//
+	// Seccomp needs no flag: docker, podman and nerdctl all apply their
+	// default profile unless told `seccomp=unconfined`, which nothing here
+	// ever says — the bare-metal form of the pod's RuntimeDefault.
+	CapDropAll      bool
+	NoNewPrivileges bool
+	ReadOnlyRoot    bool
+	Tmpfs           []string
 	// GPUAccess says which accelerator the container needs, if any.
 	GPUAccess GPUAccess
 	// UnlimitedMemlock raises RLIMIT_MEMLOCK. RDMA registration needs it, and
@@ -257,9 +280,40 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		spec.GPUAccess = GPUAccess(selection.GPUVendors[0])
 	}
 
+	confine(&spec, t.Spec)
+
 	sort.Slice(spec.Mounts, func(i, j int) bool { return spec.Mounts[i].Target < spec.Mounts[j].Target })
 	sort.Strings(spec.Devices)
 	return spec, nil
+}
+
+// confine applies the default confinement, from the same per-kind table the
+// operator reads. A runner that breaks under it must break on both
+// dispatchers, or the two are measuring different things.
+func confine(spec *RunSpec, test api.BurnInTestSpec) {
+	posture := runnerimages.PostureFor(test.Kind)
+	spec.CapDropAll = true
+	spec.NoNewPrivileges = !spec.Privileged
+	for _, c := range spec.CapAdd {
+		if c == "SYS_ADMIN" || c == "CAP_SYS_ADMIN" {
+			spec.NoNewPrivileges = false
+		}
+	}
+	// An explicit runAsUser outranks the table, as it does in-cluster.
+	if spec.User == nil && posture.NonRoot {
+		uid, gid := runnerimages.NonRootUID, runnerimages.NonRootUID
+		spec.User, spec.Group = &uid, &gid
+	}
+	if posture.ReadOnlyRoot {
+		spec.ReadOnlyRoot = true
+		for _, m := range spec.Mounts {
+			if m.Target == runnerimages.ScratchPath {
+				// The test's own mount at the scratch path is the one asked for.
+				return
+			}
+		}
+		spec.Tmpfs = []string{runnerimages.ScratchPath}
+	}
 }
 
 // Downward-API field paths this dispatcher can answer for itself.

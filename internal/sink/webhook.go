@@ -75,6 +75,7 @@ func (w *Webhook) Deliver(ctx context.Context, env *contract.Envelope) error {
 	}
 
 	dest := RedactURL(w.URL)
+	//nolint:gosec // the destination is the operator-configured BurnInSink URL; that is the feature
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
 	if err != nil {
 		// Not wrapped: url.Parse's error quotes the whole URL.

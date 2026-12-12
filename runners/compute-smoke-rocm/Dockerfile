@@ -15,10 +15,11 @@
 # runners do not: the ROCm/HIP userspace is MIT, so carrying it is compatible
 # with this repository's permissive-only rule.
 #   - our source        Apache-2.0   (compute_smoke_rocm.cc, gfx_gate.h,
-#                                    wmma_tile.h)
+#                                    wmma_tile.h, tile_layout.h)
 #   - third-party       none.  The matrix instructions come from the compiler's
-#                       own gfx11 WMMA builtins, not from a library — see
-#                       wmma_tile.h for why rocWMMA could not be used.
+#                       own gfx11 WMMA and CDNA MFMA builtins, not from a
+#                       library — see wmma_tile.h for why rocWMMA could not be
+#                       used.
 #   - shipped runtime   MIT          (ROCm HIP runtime and its ROCm deps)
 #
 # Build from AMD's devel image rather than assembling ROCm from apt.  That is
@@ -35,18 +36,23 @@ FROM ${ROCM_IMAGE} AS build
 # image can measure — a target absent from it has no code here at all, which the
 # runner reports as an Error (hardware unjudged), never a Skip and never a Fail.
 #
-#   gfx1151  Strix Halo / Ryzen AI Max — the hardware this runner exists for
-#   gfx1100  RDNA3 dGPU (7900 class)   — the nearest common desktop part
+#   gfx1151  Strix Halo / Ryzen AI Max — WMMA, wave32 — the hardware this
+#            runner was written for
+#   gfx1100  RDNA3 dGPU (7900 class)   — WMMA, wave32
+#   gfx90a   Instinct MI200            — MFMA, wave64
+#   gfx942   Instinct MI300X/MI325X    — MFMA, wave64
+#   gfx950   Instinct MI350X/MI355X    — MFMA, wave64
 #
-# BOTH ARE gfx11, and that is a limitation rather than a choice. The kernels use
-# the compiler's wave32 WMMA builtins directly because rocWMMA — which would
-# have covered CDNA's MFMA from the same source — refuses to compile for
-# gfx1151 at all (see wmma_tile.h). CDNA parts are therefore NOT covered by this
-# image, and gfx_gate.h's kernelCovers reports one as an Error (hardware
-# unjudged) rather than pretending otherwise.
+# The kernel for each part is chosen at run time from the part's own arch
+# (gfx_gate.h's matrixPathFor): the gfx11 WMMA builtins on RDNA3+, and the CDNA
+# MFMA builtins (lane layout in tile_layout.h, shared with gemm-sweep-rocm) on
+# gfx90a and later. rocWMMA would have covered both from one source but refuses
+# gfx1151 (see wmma_tile.h), so both paths are written against the compiler's
+# builtins. With both paths in the source, this image builds the whole shared
+# rocm_targets list like every other -rocm runner; GPU_TARGETS overrides it.
 ARG GPU_TARGETS=""
 
-COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h device_fold.h rocm_targets check_offload.sh /src/
+COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h tile_layout.h device_fold.h rocm_targets check_offload.sh /src/
 
 # BURNIN_BUILT_TARGETS bakes the offload list into the binary so it can answer
 # "what was I built for" at runtime.  That is not a convenience: archMatch
@@ -57,14 +63,47 @@ COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h device_fold.h rocm_targets che
 # build when any listed target is missing from the code objects.
 RUN set -eu; \
     mkdir -p /out; cd /src; \
-    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | grep '^gfx11' | xargs)}"; \
+    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
     [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
     /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
       -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
       -o /out/compute-smoke-rocm compute_smoke_rocm.cc; \
-    sh check_offload.sh /out/compute-smoke-rocm ${targets}
+    sh check_offload.sh /out/compute-smoke-rocm ${targets}; \
+    printf '%s\n' "${targets}" > /out/targets.txt
+
+# ── the matrix instructions are really in there ─────────────────────────────
+#
+# Each kernel's body is guarded per target (an MFMA builtin does not compile for
+# gfx11, nor a WMMA builtin for gfx9), so a guard that stopped matching — a
+# renamed target macro, a typo — would compile that body OUT and ship a binary
+# whose tile is never written.  This step recompiles the same source with the
+# same flags, keeps the device assembly, and refuses to build unless each
+# target's assembly carries the instruction its kernels claim.  Nothing here is
+# shipped.
+RUN set -eu; targets="$(cat /out/targets.txt)"; \
+    mkdir -p /tmp/asm && cd /tmp/asm && /opt/rocm/bin/hipcc \
+      -std=c++17 -O3 \
+      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
+      -DBURNIN_BUILT_TARGETS="\"${targets}\"" \
+      --save-temps -I /src -c -o /tmp/asm/compute_smoke_rocm.o /src/compute_smoke_rocm.cc; \
+    for t in ${targets}; do \
+      asm="$(ls /tmp/asm/*"${t}"*.s 2>/dev/null | head -n1)"; \
+      if [ -z "${asm}" ]; then echo "no device assembly for ${t}:" >&2; ls /tmp/asm >&2; exit 1; fi; \
+      case "${t}" in \
+        gfx11*) wants='v_wmma_f32_16x16x16_bf16 v_wmma_f32_16x16x16_f16' ;; \
+        gfx90a|gfx940|gfx941|gfx942|gfx950) wants='v_mfma_f32_16x16x16_?bf16 v_mfma_f32_16x16x16_?f16' ;; \
+        *) wants='' ;; \
+      esac; \
+      for w in ${wants}; do \
+        if ! grep -Eq "${w}" "${asm}"; then \
+          echo "refusing to build: ${t}'s device code has no ${w}, so its kernel would never run" >&2; exit 1; \
+        fi; \
+        echo "${t}: ${w} present"; \
+      done; \
+    done; \
+    rm -rf /tmp/asm
 
 RUN LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/compute-smoke-rocm | tee /out/ldd.txt \
     && grep -q libamdhip64 /out/ldd.txt \

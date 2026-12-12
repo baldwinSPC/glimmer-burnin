@@ -17,8 +17,10 @@
 #include <cstdlib>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "soak_core_rocm.h"
+#include "thermal_ceiling.h"
 
 namespace {
 
@@ -31,6 +33,8 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"sustained_clock_pct", devices::Fold::Min},
     {"sustained_throughput_tflops", devices::Fold::Min},
     {"peak_temp_c", devices::Fold::Max},
+    {"temp_junction_max_c", devices::Fold::Max},
+    {"temp_mem_max_c", devices::Fold::Max},
     {"peak_power_w", devices::Fold::Max},
     {"miscompares", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
@@ -51,21 +55,26 @@ const soak::Keys kKeys = {
     /*tflops=*/"sustained_throughput_tflops=",
 };
 
-// THE TEMPERATURE CEILING IS APU-CALIBRATED AND IT IS NOT THE NVIDIA NUMBER.
+// THE TEMPERATURE CEILING IS PER DEVICE CLASS, AND THE HALO NUMBER IS NOT THE
+// INSTINCT NUMBER.
 //
 // Strix Halo runs hot BY DESIGN. Community measurement puts ordinary sustained
 // inference at 87-91 C edge, and a Framework board has been observed holding
 // 98.8 C for hours without throttling. The NVIDIA runner's ceiling would
 // therefore fail every healthy Halo in a fleet, continuously, and every failure
-// would arrive in the shape of a hardware verdict.
+// would arrive in the shape of a hardware verdict. The reverse is as wrong: 100 C
+// is above where an Instinct part is already throttling, so judging a CDNA run
+// against it would pass a part that had been slowing itself down.
 //
-// 100 C is chosen as a ceiling the part is not expected to reach in normal
-// operation while still being under the junction limit where the driver itself
-// intervenes. It is a STARTING POINT from published behaviour, not a measured
-// threshold, and the hardware pass (issue #320) is where it gets replaced by a
-// number this fleet actually observed. Do not tighten it on intuition: the
-// intuitive value is the discrete-GPU one, and it is wrong here.
-constexpr double kDefaultMaxTempC = 100.0;
+// thermal_ceiling.h therefore holds one row per class (gfx90a, gfx942, gfx950,
+// gfx1151) and the runner judges against the row for the devices it runs on.
+// kDefaultMaxTempC is only what an arch with NO row is judged against, and is
+// the ceiling this runner used for every part before classes existed. Every row
+// is a STARTING POINT from published behaviour, not a measured threshold, and
+// the hardware pass (issue #320 and the Instinct campaign) is where each is
+// replaced by a number this fleet actually observed. THERMAL_SOAK_MAX_TEMP_C
+// still overrides all of it.
+constexpr double kDefaultMaxTempC = thermalceil::kFallbackEdgeC;
 
 // The sustained-clock floor, as a percentage of the ladder's top level.
 //
@@ -77,6 +86,20 @@ constexpr double kDefaultMaxTempC = 100.0;
 constexpr double kDefaultMinClockPct = 40.0;
 
 }  // namespace
+
+// visibleArchs lists the gcnArchName of each device HIP exposes, so the class
+// ceiling is known BEFORE the soak and can be echoed with the other config (a
+// run killed at its pod deadline still says what it was judged against).
+static std::vector<std::string> visibleArchs() {
+	std::vector<std::string> out;
+	int n = 0;
+	if (hipGetDeviceCount(&n) != hipSuccess) return out;
+	for (int i = 0; i < n; i++) {
+		hipDeviceProp_t props;
+		if (hipGetDeviceProperties(&props, i) == hipSuccess) out.push_back(props.gcnArchName);
+	}
+	return out;
+}
 
 static int runMain() {
 	std::string cfgErr;
@@ -105,9 +128,29 @@ static int runMain() {
 	// still printed there (device 0 only); duration_requested_s is this
 	// process's config, printed here.
 	std::printf("duration_requested_s=%ld\n", durationSeconds);
+	// THERMAL_SOAK_MAX_TEMP_C, when set, replaces the EDGE ceiling only; the
+	// junction and memory ceilings are always the class's.
+	const char *tempOverride = std::getenv("THERMAL_SOAK_MAX_TEMP_C");
+	const bool tempOverridden = tempOverride != nullptr && *tempOverride != '\0';
+	const std::vector<std::string> archs = visibleArchs();
+	thermalceil::Pick pick = thermalceil::forDevices(archs.data(), archs.size());
+	if (tempOverridden) {
+		pick.edgeC = maxTempC;
+		std::printf("temp_ceiling_source=env\n");
+	} else {
+		maxTempC = pick.edgeC;
+		std::printf("temp_ceiling_class=%s\ntemp_ceiling_source=%s\n",
+		            pick.classes.empty() ? "none" : pick.classes.c_str(),
+		            pick.known ? "class" : "fallback");
+	}
 	std::printf("clock_floor_pct=%.2f\ntemp_ceiling_c=%.2f\n", minClockPct, maxTempC);
+	if (pick.junctionC != thermalceil::kNone)
+		std::printf("temp_junction_ceiling_c=%.2f\n", pick.junctionC);
+	if (pick.memoryC != thermalceil::kNone) std::printf("temp_mem_ceiling_c=%.2f\n", pick.memoryC);
 
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
+	// #755: the bucketed series and event log, whatever the outcome below.
+	if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 	if (m.fail) return soak::fail(kKeys, m.error);
 	if (m.skip) return soak::skip(kKeys, m.error);
 	// A device that faulted after it was measured is the runner's own Fail,
@@ -161,19 +204,23 @@ static int runMain() {
 		               std::to_string(static_cast<int>(minClockPct)) +
 		               "% clock floor was not judged; hardware unjudged");
 	}
-	if (m.peakTempC > maxTempC) {
-		char reason[192];
-		std::snprintf(reason, sizeof(reason), "peak temperature %.0fC exceeded the %.0fC ceiling",
-		              m.peakTempC, maxTempC);
-		return soak::fail(kKeys, reason);
-	}
-	if (m.sustainedClockPct < minClockPct) {
+	// Every readable sensor is judged against its own class ceiling; any one over
+	// fails the run. A CDNA part that produced no readable sensor is n/a below,
+	// never a pass.
+	thermalceil::Peaks peaks;
+	if (m.tempKnown) peaks.edge = m.peakTempC;
+	if (m.junctionKnown) peaks.junction = m.peakJunctionC;
+	if (m.memTempKnown) peaks.mem = m.peakMemTempC;
+	const thermalceil::Judgement thermal = thermalceil::judge(peaks, pick);
+	if (thermal.outcome == thermalceil::Outcome::Fail) return soak::fail(kKeys, thermal.reason);
+	if (m.clockKnown && m.sustainedClockPct < minClockPct) {
 		char reason[192];
 		std::snprintf(reason, sizeof(reason),
 		              "sustained clock %.1f%% of the ladder top fell below the %.1f%% floor",
 		              m.sustainedClockPct, minClockPct);
 		return soak::fail(kKeys, reason);
 	}
+	if (thermal.outcome == thermalceil::Outcome::NotApplicable) return soak::skip(kKeys, thermal.reason);
 	return soak::pass(kKeys);
 }
 

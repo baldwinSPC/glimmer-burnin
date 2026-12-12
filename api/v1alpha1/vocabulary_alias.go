@@ -51,6 +51,7 @@ const (
 	KindCPUBench         = contract.KindCPUBench
 	KindCPUSoak          = contract.KindCPUSoak
 	KindDiskSoak         = contract.KindDiskSoak
+	KindVRAMPattern      = contract.KindVRAMPattern
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
 )

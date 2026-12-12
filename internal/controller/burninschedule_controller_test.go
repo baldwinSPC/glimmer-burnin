@@ -345,8 +345,8 @@ func TestSchedule_StartingDeadlineCanDropEveryTick(t *testing.T) {
 }
 
 func TestSchedule_HugeBacklogResynchronisesInsteadOfScanning(t *testing.T) {
-	// A minutely schedule with a cursor a year stale is far past the scan cap.
-	s := newSchedule("minutely", "@every 1m", withLastScheduleTime(schedBase.Add(-365*24*time.Hour)))
+	// An hourly schedule with a cursor a year stale is far past the scan cap.
+	s := newSchedule("minutely", "@every 1h", withLastScheduleTime(schedBase.Add(-365*24*time.Hour)))
 	h := newSchedHarness(t, s)
 
 	h.at(schedBase).reconcile("minutely")
@@ -363,7 +363,7 @@ func TestSchedule_HugeBacklogResynchronisesInsteadOfScanning(t *testing.T) {
 	}
 
 	// And the next tick fires normally.
-	h.at(schedBase.Add(time.Minute)).reconcile("minutely")
+	h.at(schedBase.Add(time.Hour)).reconcile("minutely")
 	if n := len(h.runs("minutely")); n != 1 {
 		t.Fatalf("after resync expected 1 run at the next tick, got %d", n)
 	}
@@ -925,6 +925,12 @@ func TestSchedule_InvalidScheduleIsSurfacedAndCreatesNothing(t *testing.T) {
 		{name: "garbage", spec: "not a cron spec"},
 		{name: "empty", spec: "   "},
 		{name: "bad timezone", spec: "0 3 * * 0", opts: []schedOpt{withTimeZone("Mars/Olympus_Mons")}},
+		// Faster than scheduleMinInterval: every tick is a full-power run.
+		{name: "every second", spec: "@every 1s"},
+		{name: "every minute", spec: "* * * * *"},
+		{name: "every half hour", spec: "*/30 * * * *"},
+		{name: "five-minutely within a weekly window", spec: "*/5 3 * * 0"},
+		{name: "twice an hour only on leap days", spec: "0,30 * 29 2 *"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSchedule("broken", tc.spec, tc.opts...)
@@ -1127,7 +1133,40 @@ func TestAddMissed_SaturatesInsteadOfWrapping(t *testing.T) {
 // cronFor is a test shim so helper tests do not need a whole schedule object.
 func cronFor(spec string) (cron.Schedule, error) {
 	s := &burninv1alpha1.BurnInSchedule{Spec: burninv1alpha1.BurnInScheduleSpec{Schedule: spec}}
-	return parseSchedule(s)
+	return parseCron(s)
+}
+
+// The interval floor refuses what ticks too often and nothing else.
+func TestParseSchedule_AcceptsSchedulesAtOrAboveTheMinimumInterval(t *testing.T) {
+	for _, spec := range []string{"0 * * * *", "@every 1h", "0 3 * * 0", "@hourly", "0 3 1 * *", "0 0,12 * * *"} {
+		s := &burninv1alpha1.BurnInSchedule{Spec: burninv1alpha1.BurnInScheduleSpec{Schedule: spec}}
+		if _, err := parseSchedule(s); err != nil {
+			t.Errorf("parseSchedule(%q) = %v, want it accepted", spec, err)
+		}
+	}
+}
+
+// A zero failed-run history would let a schedule author have the operator, under
+// its own identity, delete every failing run as it finished. The newest failure
+// is always kept.
+func TestSchedule_FailedHistoryIsNeverCollectedBelowOne(t *testing.T) {
+	s := newSchedule("weekly", "0 3 * * 0", withHistoryLimits(0, 0))
+	objs := []client.Object{
+		s,
+		ownedRun(s, "a-failed", schedBase, burninv1alpha1.RunFailed),
+		ownedRun(s, "b-error", schedBase.Add(time.Minute), burninv1alpha1.RunError),
+	}
+	h := newSchedHarness(t, objs...)
+	h.at(schedBase.Add(time.Hour)).reconcile("weekly")
+
+	runs := h.runs("weekly")
+	if len(runs) != 1 || runs[0].Name != "b-error" {
+		var names []string
+		for _, r := range runs {
+			names = append(names, r.Name)
+		}
+		t.Errorf("survivors = %v, want exactly the newest failure [b-error]", names)
+	}
 }
 
 // --schedule-run-ttl (issue #645): a run the template gives no TTL gets the

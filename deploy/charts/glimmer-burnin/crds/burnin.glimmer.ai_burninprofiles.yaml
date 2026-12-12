@@ -642,6 +642,9 @@ spec:
                                   See RunnerSpec.HostPaths for what this costs and why a burn-in runner needs
                                   it anyway. The short version: this is host access, it is granted only where
                                   named, and it is granted read-only unless the entry says otherwise.
+
+                                  The deny-lists are pkg/plan.DeniedHostPaths and ReadOnlyOnlyHostPaths,
+                                  refused here at admission and again at plan time; see pkg/plan/hostaccess.go.
                                 properties:
                                   mountPath:
                                     description: |-
@@ -654,10 +657,13 @@ spec:
                                     pattern: ^/
                                     type: string
                                   path:
-                                    description: Path is the absolute path ON THE
-                                      HOST, e.g. "/dev/infiniband".
+                                    description: |-
+                                      Path is the absolute path ON THE HOST, e.g. "/dev/infiniband".
+                                      One spelling only — absolute, no empty, . or .. segment, no trailing
+                                      slash — so the deny-lists' prefix rules cannot be walked around.
+                                    maxLength: 256
                                     minLength: 1
-                                    pattern: ^/
+                                    pattern: ^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$
                                     type: string
                                   readOnly:
                                     default: true
@@ -708,6 +714,27 @@ spec:
                                 - mountPath
                                 - path
                                 type: object
+                                x-kubernetes-validations:
+                                - message: 'spec.runner.hostPaths[].path must not
+                                    be the root directory: that hands the runner the
+                                    whole node'
+                                  rule: self.path != '/'
+                                - message: spec.runner.hostPaths[].path is under a
+                                    host directory no burn-in runner may reach (node
+                                    configuration, /proc, the kubelet's or container
+                                    runtime's state or socket)
+                                  rule: '![''/etc'', ''/proc'', ''/root'', ''/boot'',
+                                    ''/var/lib/kubelet'', ''/var/lib/docker'', ''/var/lib/containerd'',
+                                    ''/var/lib/containers'', ''/run/containerd'',
+                                    ''/var/run/containerd'', ''/run/crio'', ''/var/run/crio'',
+                                    ''/run/docker.sock'', ''/var/run/docker.sock'',
+                                    ''/run/podman'', ''/var/run/podman''].exists(d,
+                                    self.path == d || self.path.startsWith(d + ''/''))'
+                                - message: spec.runner.hostPaths[].path under /sys
+                                    may only be mounted readOnly
+                                  rule: '![''/sys''].exists(d, self.path == d || self.path.startsWith(d
+                                    + ''/'')) || !has(self.readOnly) || self.readOnly'
+                              maxItems: 16
                               type: array
                               x-kubernetes-list-map-keys:
                               - mountPath
@@ -897,6 +924,9 @@ spec:
                                   PrepareStep copies ONE path out of an image into the runner container,
                                   before the runner starts. See RunnerSpec.Prepare for what this is for and
                                   why it is not a general initContainer.
+
+                                  The deny-lists are pkg/plan.DeniedPrepareMountPaths(Exact), refused here at
+                                  admission and again at plan time; see pkg/plan/hostaccess.go.
                                 properties:
                                   copyFrom:
                                     description: |-
@@ -917,14 +947,33 @@ spec:
                                       MountPath is where the copied contents appear INSIDE THE RUNNER
                                       container, read-only. This list's identity: two entries may not share
                                       a MountPath, the same rule and the same reason as HostPathMount's.
+                                      One spelling only — absolute, no empty, . or .. segment, no trailing
+                                      slash — so the deny-lists' prefix rules cannot be walked around.
+                                    maxLength: 256
                                     minLength: 1
-                                    pattern: ^/
+                                    pattern: ^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$
                                     type: string
                                 required:
                                 - copyFrom
                                 - image
                                 - mountPath
                                 type: object
+                                x-kubernetes-validations:
+                                - message: spec.runner.prepare[].mountPath would replace
+                                    a system directory of the runner
+                                  rule: '!([''/'', ''/usr'', ''/var'', ''/run''].exists(d,
+                                    self.mountPath == d))'
+                                - message: spec.runner.prepare[].mountPath is under
+                                    a system directory of the runner (binaries, libraries,
+                                    /etc, /proc, /sys, /dev or the service-account
+                                    secrets)
+                                  rule: '![''/bin'', ''/sbin'', ''/lib'', ''/lib32'',
+                                    ''/lib64'', ''/libx32'', ''/etc'', ''/proc'',
+                                    ''/sys'', ''/dev'', ''/boot'', ''/usr/bin'', ''/usr/sbin'',
+                                    ''/usr/lib'', ''/usr/lib32'', ''/usr/lib64'',
+                                    ''/var/run/secrets'', ''/run/secrets''].exists(d,
+                                    self.mountPath == d || self.mountPath.startsWith(d
+                                    + ''/''))'
                               maxItems: 4
                               type: array
                               x-kubernetes-list-map-keys:
@@ -1182,6 +1231,13 @@ spec:
                               type: array
                               x-kubernetes-list-type: set
                           type: object
+                          x-kubernetes-validations:
+                          - message: 'spec.runner.capabilities requires spec.runner.runAsUser:
+                              0 — a capability added for a non-root uid does nothing,
+                              and a probe that silently reads nothing looks like broken
+                              hardware'
+                            rule: '!has(self.capabilities) || size(self.capabilities)
+                              == 0 || (has(self.runAsUser) && self.runAsUser == 0)'
                         scaleUpDomain:
                           description: |-
                             ScaleUpDomain constrains a Pair- or Group-scope test to the nodes of ONE
@@ -1365,6 +1421,17 @@ spec:
                       required:
                       - kind
                       type: object
+                      x-kubernetes-validations:
+                      - message: 'spec.soak requires spec.durationSeconds: a soak
+                          that does not say how long it soaks cannot be divided into
+                          segments'
+                        rule: '!has(self.soak) || (has(self.durationSeconds) && self.durationSeconds
+                          > 0)'
+                      - message: 'spec.soak.segmentSeconds must not exceed spec.durationSeconds:
+                          a segment longer than the soak burns the fleet longer than
+                          it was asked to'
+                        rule: '!has(self.soak) || !has(self.durationSeconds) || self.soak.segmentSeconds
+                          <= self.durationSeconds'
                     required:
                       default: true
                       description: |-
@@ -2378,6 +2445,9 @@ spec:
                                   See RunnerSpec.HostPaths for what this costs and why a burn-in runner needs
                                   it anyway. The short version: this is host access, it is granted only where
                                   named, and it is granted read-only unless the entry says otherwise.
+
+                                  The deny-lists are pkg/plan.DeniedHostPaths and ReadOnlyOnlyHostPaths,
+                                  refused here at admission and again at plan time; see pkg/plan/hostaccess.go.
                                 properties:
                                   mountPath:
                                     description: |-
@@ -2390,10 +2460,13 @@ spec:
                                     pattern: ^/
                                     type: string
                                   path:
-                                    description: Path is the absolute path ON THE
-                                      HOST, e.g. "/dev/infiniband".
+                                    description: |-
+                                      Path is the absolute path ON THE HOST, e.g. "/dev/infiniband".
+                                      One spelling only — absolute, no empty, . or .. segment, no trailing
+                                      slash — so the deny-lists' prefix rules cannot be walked around.
+                                    maxLength: 256
                                     minLength: 1
-                                    pattern: ^/
+                                    pattern: ^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$
                                     type: string
                                   readOnly:
                                     default: true
@@ -2444,6 +2517,27 @@ spec:
                                 - mountPath
                                 - path
                                 type: object
+                                x-kubernetes-validations:
+                                - message: 'spec.runner.hostPaths[].path must not
+                                    be the root directory: that hands the runner the
+                                    whole node'
+                                  rule: self.path != '/'
+                                - message: spec.runner.hostPaths[].path is under a
+                                    host directory no burn-in runner may reach (node
+                                    configuration, /proc, the kubelet's or container
+                                    runtime's state or socket)
+                                  rule: '![''/etc'', ''/proc'', ''/root'', ''/boot'',
+                                    ''/var/lib/kubelet'', ''/var/lib/docker'', ''/var/lib/containerd'',
+                                    ''/var/lib/containers'', ''/run/containerd'',
+                                    ''/var/run/containerd'', ''/run/crio'', ''/var/run/crio'',
+                                    ''/run/docker.sock'', ''/var/run/docker.sock'',
+                                    ''/run/podman'', ''/var/run/podman''].exists(d,
+                                    self.path == d || self.path.startsWith(d + ''/''))'
+                                - message: spec.runner.hostPaths[].path under /sys
+                                    may only be mounted readOnly
+                                  rule: '![''/sys''].exists(d, self.path == d || self.path.startsWith(d
+                                    + ''/'')) || !has(self.readOnly) || self.readOnly'
+                              maxItems: 16
                               type: array
                               x-kubernetes-list-map-keys:
                               - mountPath
@@ -2633,6 +2727,9 @@ spec:
                                   PrepareStep copies ONE path out of an image into the runner container,
                                   before the runner starts. See RunnerSpec.Prepare for what this is for and
                                   why it is not a general initContainer.
+
+                                  The deny-lists are pkg/plan.DeniedPrepareMountPaths(Exact), refused here at
+                                  admission and again at plan time; see pkg/plan/hostaccess.go.
                                 properties:
                                   copyFrom:
                                     description: |-
@@ -2653,14 +2750,33 @@ spec:
                                       MountPath is where the copied contents appear INSIDE THE RUNNER
                                       container, read-only. This list's identity: two entries may not share
                                       a MountPath, the same rule and the same reason as HostPathMount's.
+                                      One spelling only — absolute, no empty, . or .. segment, no trailing
+                                      slash — so the deny-lists' prefix rules cannot be walked around.
+                                    maxLength: 256
                                     minLength: 1
-                                    pattern: ^/
+                                    pattern: ^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$
                                     type: string
                                 required:
                                 - copyFrom
                                 - image
                                 - mountPath
                                 type: object
+                                x-kubernetes-validations:
+                                - message: spec.runner.prepare[].mountPath would replace
+                                    a system directory of the runner
+                                  rule: '!([''/'', ''/usr'', ''/var'', ''/run''].exists(d,
+                                    self.mountPath == d))'
+                                - message: spec.runner.prepare[].mountPath is under
+                                    a system directory of the runner (binaries, libraries,
+                                    /etc, /proc, /sys, /dev or the service-account
+                                    secrets)
+                                  rule: '![''/bin'', ''/sbin'', ''/lib'', ''/lib32'',
+                                    ''/lib64'', ''/libx32'', ''/etc'', ''/proc'',
+                                    ''/sys'', ''/dev'', ''/boot'', ''/usr/bin'', ''/usr/sbin'',
+                                    ''/usr/lib'', ''/usr/lib32'', ''/usr/lib64'',
+                                    ''/var/run/secrets'', ''/run/secrets''].exists(d,
+                                    self.mountPath == d || self.mountPath.startsWith(d
+                                    + ''/''))'
                               maxItems: 4
                               type: array
                               x-kubernetes-list-map-keys:
@@ -2918,6 +3034,13 @@ spec:
                               type: array
                               x-kubernetes-list-type: set
                           type: object
+                          x-kubernetes-validations:
+                          - message: 'spec.runner.capabilities requires spec.runner.runAsUser:
+                              0 — a capability added for a non-root uid does nothing,
+                              and a probe that silently reads nothing looks like broken
+                              hardware'
+                            rule: '!has(self.capabilities) || size(self.capabilities)
+                              == 0 || (has(self.runAsUser) && self.runAsUser == 0)'
                         scaleUpDomain:
                           description: |-
                             ScaleUpDomain constrains a Pair- or Group-scope test to the nodes of ONE
@@ -3101,6 +3224,17 @@ spec:
                       required:
                       - kind
                       type: object
+                      x-kubernetes-validations:
+                      - message: 'spec.soak requires spec.durationSeconds: a soak
+                          that does not say how long it soaks cannot be divided into
+                          segments'
+                        rule: '!has(self.soak) || (has(self.durationSeconds) && self.durationSeconds
+                          > 0)'
+                      - message: 'spec.soak.segmentSeconds must not exceed spec.durationSeconds:
+                          a segment longer than the soak burns the fleet longer than
+                          it was asked to'
+                        rule: '!has(self.soak) || !has(self.durationSeconds) || self.soak.segmentSeconds
+                          <= self.durationSeconds'
                     required:
                       default: true
                       description: |-

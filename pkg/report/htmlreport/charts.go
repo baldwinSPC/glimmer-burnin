@@ -275,12 +275,16 @@ func drawChart(n int, k seriesKey, bySeries map[string][]point) chartBlock {
 		}
 		b.Legend = append(b.Legend, legendItem{
 			Label: l,
+			// Built only from a fixed class name and the marker's numbers.
+			//nolint:gosec // G203: no caller-supplied text reaches this markup
 			Swatch: template.HTML(fmt.Sprintf(`<svg class="sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line class="line %s" x1="0" y1="6" x2="22" y2="6"/>%s</svg>`,
 				cls, marker(markerNames[i%len(markerNames)], cls, 11, 6, 4.5))),
 		})
 	}
 	s.WriteString(`</svg>`)
-	b.SVG = template.HTML(s.String())
+	// Every text node above went through EscapeString or is a number or a
+	// formatted time; the rest is fixed markup.
+	b.SVG = template.HTML(s.String()) //nolint:gosec // G203: escaped above
 
 	// The same data as a table, ordered by checkpoint sequence.
 	var order []int

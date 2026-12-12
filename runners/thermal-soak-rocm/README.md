@@ -6,12 +6,15 @@ duration budget and asks: **did the part stay at clock, and cool enough not to
 trip a protective throttle?**
 
 Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`gpu-burn-rocm` (`runners/sharedsource_test.go` fails if the copies drift).
+`gpu-burn-rocm` and `power-swing-rocm` (`runners/sharedsource_test.go` fails
+if the copies drift). power-swing-rocm's duty cycle is an optional trailing
+parameter this runner never passes, so none of its branches or `swing_*` keys
+apply here.
 Two kinds, two assertion sets, one implementation — so both kinds'
 `sustainedThroughputTflops` is the same quantity, on both vendors, and a fleet
 charts them as one series.
 
-## The temperature ceiling is APU-calibrated, and it is not the NVIDIA number
+## The temperature ceiling is per device class, and Halo is not Instinct
 
 **Strix Halo runs hot by design.** Community measurement puts ordinary sustained
 inference at **87–91 °C** edge, and a Framework board has been observed holding
@@ -28,6 +31,34 @@ Do not tighten it on intuition: the intuitive value is the discrete-GPU one, and
 it is wrong here. This is the same calibration question GEP-0753 raises for the
 thermal watchdog itself.
 
+**The 100 °C is the Halo (gfx1151) row, not a global.** It is far too lenient for
+an Instinct part, which is already throttling by then, so `thermal_ceiling.h`
+carries a row per class and the runner judges edge, junction and memory against the row
+for the devices it runs on (`temp_ceiling_class` and `temp_ceiling_source` are
+echoed with `temp_ceiling_c`):
+
+| arch | part | edge | junction | memory |
+|---|---|---|---|---|
+| gfx90a | MI200 | 90 | 100 | 95 |
+| gfx942 | MI300X/MI325X | 90 | 100 | 95 |
+| gfx950 | MI350X/MI355X | 90 | 100 | 95 |
+| gfx1151 | Strix Halo | 100 | n/a | n/a |
+
+Every figure is **predicted, not measured**: the CDNA rows follow the MI300X
+sample slowdown limits (hotspot 100, memory 95; edge is reported N/A there), and
+the datasheets publish no per-sensor limit. The card's own value is
+`amd-smi static --limit` or the hwmon `tempN_crit` files, and the Instinct
+campaign's measured junction baselines replace these rows. A mixed pod is judged
+against its strictest class; an arch with no row (gfx1100) keeps the old 100 °C
+and says `temp_ceiling_source=fallback`. `THERMAL_SOAK_MAX_TEMP_C` overrides all
+of it. Sensors are read **by hwmon label**
+(`hwmon_labels.h`: `edge`, `junction`, `mem`), because an MI300-class part may
+expose no edge sensor at all. The run reports `temp_junction_max_c` and
+`temp_mem_max_c` (`tempJunctionMaxC`, `tempMemMaxC`) beside `peak_temp_c`, and
+fails if ANY readable sensor is over its ceiling. A CDNA part with no readable
+sensor is SKIP (n/a), never a pass; a Halo with nothing readable behaves as
+before.
+
 ## The clock floor is looser than clockprobe's, deliberately
 
 40% of the DPM ladder's top, against clockprobe-rocm's 60%. A soak is long
@@ -38,11 +69,21 @@ before heat is a factor.
 
 ## What AMD cannot measure here
 
-`throttleEvents` is emitted as **`n/a`**, not zero. NVML publishes a
-throttle-reason mask; amdgpu's sysfs has no equivalent, so throttling can be
-inferred from clocks but not enumerated. A fabricated `throttle_count=0` would
-satisfy a `throttleEvents == 0` gate on a node whose throttle state was never
-read. `eccErrors` is `n/a` for the same discipline — see gpu-burn-rocm's README.
+Throttle status is read from `device/gpu_metrics` (`throttle_status`, and
+`indep_throttle_status` where the revision has it) on every sample.
+`throttleEvents` counts transitions into a throttled state, `throttled_samples`
+the samples spent throttled, `throttle_reasons_mask` the union of reason bits.
+Every upstream `gpu_metrics` revision is parsed, with offsets recomputed in the
+host test from a verbatim copy of the kernel structs (`gpu_metrics_upstream.h`):
+mask revisions (v1_0-v1_3, v2_0-v2_4) read `throttle_status` /
+`indep_throttle_status`; residency revisions (MI300-class v1_6-v1_8 and the v1_9
+attribute stream, APU v3_0) count a sample as throttled when any firmware
+throttler-residency counter advanced since the previous one. v1_4/v1_5 are
+**omitted**: the MI300 driver writes a constant 0 into their throttle field.
+Any unknown revision or size mismatch is also **omitted**, never reported as
+zero. A card with no `gpu_metrics` file at all is `n/a`. `eccErrors` follows the same
+discipline, reading amdgpu's RAS counters — see gpu-burn-rocm's README. Both
+need every device on the node to answer; see `amd_health.h`.
 
 ## The kernel-log fault watch (`xidEvents`)
 
@@ -125,3 +166,14 @@ confirm.
 
 The per-device sysfs correlation above is unverified for the same reason: no
 second AMD device to test it against.
+
+## Load ramp (#761)
+
+`BURNIN_LOAD_RAMP_SECONDS` and `BURNIN_LOAD_RAMP_STEPS` (default 4) bring each
+device up to full load in equal steps instead of at once, with the same
+stepping as the NVIDIA soak engine (`load_ramp.h`, shared byte for byte). The
+operator stamps them from a run's `burnin.glimmer.ai/load-shaping` annotation.
+The ramp is inside the window, shortened to half of it if longer; nothing is
+sampled and no kernel is timed during it, so every reported figure is about
+full load. Echoed as `load_ramp_s` and `load_ramp_steps`. A malformed value is
+an Error.

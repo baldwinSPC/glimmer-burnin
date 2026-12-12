@@ -52,7 +52,11 @@ fabric. The CUDA variant is a separate kind, `gpudirect-rdma`.
 node the test lands on. The vendor comes from the node's `NodeFingerprint`,
 derived from the DNS domain of the labels a device plugin wrote — or, on a node
 with no labels at all, from the domain of its `status.allocatable` extended
-resources.
+resources. Only domains in `pkg/contract.AcceleratorVendorDomains` name a
+vendor (`nvidia.com`, `amd.com`, `intel.com`, `habana.ai`, `tenstorrent.com`,
+and their subdomains): whoever writes a node label picks its domain, so a
+lookalike such as `amd.io/gpu.count` must not be able to choose the image. Any
+other domain's accelerators are recorded with the vendor `unknown`.
 
 ```yaml
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -156,16 +160,18 @@ example: it needed
 2. Its PCI vendor ID (`0x1da3`) added to both of those tables, so the name
    can actually be detected from hardware rather than only accepted by the
    apiserver.
-3. `make generate manifests`, and the chart's CRD mirror kept in sync
+3. Its device plugin's registrable domain (`habana.ai`) added to
+   `pkg/contract.AcceleratorVendorDomains`, which a test holds to
+   `AcceleratorVendors`.
+4. `make generate manifests`, and the chart's CRD mirror kept in sync
    (`hack/chart` guards that).
 
 Nothing in `internal/controller` needed to change, and that is the point:
-`vendorFromDomain` derives a node's vendor from whichever DNS domain
-published a device fact (`habana.ai/gaudi` → "habana"), with no lookup table
-and no branch on the value, so a vendor this project has never named still
-gets **fingerprinted** correctly — it just cannot be the `vendor:` of an
-`imagesByVendor` entry until the CRD enum accepts it, which is exactly the
-three-step change above.
+`vendorFromDomain` looks the publishing domain up in that table
+(`accel.habana.ai/gaudi` → "habana") with no branch on the value. A vendor
+this project has never named is still **fingerprinted** — its accelerators
+are recorded with the vendor `unknown` — it just cannot be the `vendor:` of an
+`imagesByVendor` entry until the steps above are done.
 
 What adding the name does NOT do: it does not make a `spec.runner.image`
 appear for that vendor. That is a separate, larger piece of work — a runner

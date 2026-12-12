@@ -36,6 +36,7 @@ cover.out
 /fabric-soak
 /fingerprint-probe
 /gemm-sweep
+/gemm-sweep-rocm
 /gpu-burn
 /gpu-burn-rocm
 /gpudirect-rdma
@@ -44,6 +45,8 @@ cover.out
 /memory-bw
 /memory-bw-rocm
 /memory-retention
+/vram-pattern
+/vram-pattern-rocm
 /cpu-bench
 /cpu-soak
 /disk-soak
@@ -51,6 +54,7 @@ cover.out
 /nccl
 /nccl-rocm
 /power-swing
+/power-swing-rocm
 /tcp-baseline
 /thermal-soak
 /thermal-soak-rocm

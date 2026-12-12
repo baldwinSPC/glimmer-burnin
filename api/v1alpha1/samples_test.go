@@ -13,6 +13,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
@@ -638,5 +639,67 @@ func TestNoSampleGatesACollectiveOnASweepItDoesNotDeclare(t *testing.T) {
 		t.Fatalf("no sample gates %s on an %s test — this guard matched nothing and would "+
 			"pass whatever the samples said. Point it at the right kind or delete it",
 			busBandwidthMetric, burninv1alpha1.KindNCCL)
+	}
+}
+
+// The bounds the CRD puts on host access (16 hostPaths, 256-character paths)
+// sit well above anything a shipped sample uses, and no sample asks for host
+// access the deny-lists refuse. docs/concepts.md states the same numbers; a
+// sample that outgrows them is a sample the apiserver would refuse.
+func TestSamplesFitTheHostAccessBoundsAndDenyLists(t *testing.T) {
+	forEachSampleTest(t, func(t *testing.T, file string, doc int, spec burninv1alpha1.BurnInTestSpec) {
+		if spec.Runner == nil {
+			return
+		}
+		if n := len(spec.Runner.HostPaths); n > 16 {
+			t.Errorf("%s doc %d: %d hostPaths, above the CRD's 16", file, doc, n)
+		}
+		for _, m := range spec.Runner.HostPaths {
+			if len(m.Path) > 256 {
+				t.Errorf("%s doc %d: host path %q above the CRD's 256 characters", file, doc, m.Path)
+			}
+			if p := burninplan.HostPathProblem(m); p != "" {
+				t.Errorf("%s doc %d: %s", file, doc, p)
+			}
+		}
+		for _, s := range spec.Runner.Prepare {
+			if len(s.MountPath) > 256 {
+				t.Errorf("%s doc %d: prepare mountPath %q above 256 characters", file, doc, s.MountPath)
+			}
+			if p := burninplan.PrepareMountProblem(s); p != "" {
+				t.Errorf("%s doc %d: %s", file, doc, p)
+			}
+		}
+	})
+}
+
+// No shipped profile comes near the CRD's 64-test bound.
+func TestSampleProfilesFitTheTestBound(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join("..", "..", "config", "samples", "*.yaml"))
+	seen := 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, doc := range splitYAMLDocuments(string(raw)) {
+			if !strings.Contains(doc, "kind: BurnInProfile") {
+				continue
+			}
+			seen++
+			n := 0
+			for _, line := range strings.Split(doc, "\n") {
+				l := strings.TrimSpace(line)
+				if strings.HasPrefix(l, "- testRef:") || strings.HasPrefix(l, "- inline:") {
+					n++
+				}
+			}
+			if n > 64 {
+				t.Errorf("%s doc %d: %d tests, above the CRD's 64", file, i+1, n)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no BurnInProfile documents found; this guard is checking nothing")
 	}
 }

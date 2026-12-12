@@ -15,10 +15,13 @@
 //
 // WHAT THIS KIND LOSES ON AN APU, AND WHY IT IS STILL WORTH RUNNING
 // -----------------------------------------------------------------
-// The NVIDIA gpu-burn watches ECC counters alongside the arithmetic. gfx1151's
-// LPDDR5X has NO ECC, so that half is unmeasurable here and is declared `n/a`
-// rather than reported as zero — a fabricated 0 would satisfy an
-// `eccErrors == 0` gate on a part that has no such counter to read.
+// The NVIDIA gpu-burn watches ECC counters alongside the arithmetic, and so
+// does this one where the part has any: amdgpu's RAS counters are read over the
+// window and a positive uncorrectable delta fails the run. gfx1151's LPDDR5X
+// has NO ECC (no `ras/` directory), so on that part the half is unmeasurable
+// and declared `n/a` rather than reported as zero — a fabricated 0 would
+// satisfy an `eccErrors == 0` gate on a part that has no such counter to read.
+// A counter that could not be read is omitted, which a gate fails closed.
 //
 // The arithmetic half is untouched, and on this hardware it carries MORE of the
 // weight than it does on a part with ECC: with no ECC to catch a flipped bit in
@@ -88,6 +91,8 @@ static int runMain() {
 	std::printf("duration_requested_s=%ld\n", durationSeconds);
 
 	const soak::Measurement m = soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN));
+	// #755: the bucketed series and event log, whatever the outcome below.
+	if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 	if (m.fail) return soak::fail(kKeys, m.error);
 	if (m.skip) return soak::skip(kKeys, m.error);
 	// A device that faulted after it was measured is the runner's own Fail,
@@ -123,6 +128,10 @@ static int runMain() {
 	if (m.nonfinite > 0) {
 		return soak::fail(kKeys, std::to_string(m.nonfinite) +
 		                             " non-finite value(s) appeared in the result under load");
+	}
+	if (m.eccKnown && m.eccErrors > 0) {
+		return soak::fail(kKeys, std::to_string(m.eccErrors) +
+		                             " uncorrectable ECC error(s) reported by the driver during the run");
 	}
 	return soak::pass(kKeys);
 }

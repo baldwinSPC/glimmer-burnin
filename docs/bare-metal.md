@@ -87,6 +87,14 @@ key, or a KMS key through `Signer`, in the meantime.
 [dsse]: https://github.com/secure-systems-lab/dsse
 [intoto]: https://github.com/in-toto/attestation
 
+**Each attempt's artifacts are filed under the seal.** Whatever a runner fenced
+on stdout — a soak's `devlog.ndjson` and `telemetry.jsonl`, dcgmi's own
+document — lands in `artifacts/<test>/attempt-<N>/`, byte for byte, beside an
+`index.json` giving each one's media type, size and digest, or why it was not
+kept. They are written as each attempt finishes, so an interrupted run keeps
+the evidence of every attempt that did. The operator keeps the same artifacts
+in the run's artifact ConfigMap.
+
 **A sealed result can be sanitised for sharing.** `burnin sanitize
 --results-dir IN --out OUT` writes a copy for an RMA desk, a vendor or another
 site. Node names, UUIDs, MACs, RDMA GUIDs, serials and hostnames become

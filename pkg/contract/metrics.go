@@ -318,6 +318,7 @@ var attributionSubjects = map[TestKind]string{
 	KindGemmSweep:    "maxRelativeError",
 	KindMemoryBW:     "memoryBandwidthGBs",
 	KindComputeSmoke: "nonfiniteCount",
+	KindVRAMPattern:  "vramCoveragePct",
 }
 
 // AttributionSubject returns the metric a kind's Attribution-aggregated names
@@ -638,6 +639,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"loadRampS": {
+		Name: "loadRampS", Unit: UnitSeconds,
+		Description:  "seconds a soak runner spent bringing each device up to full load in steps (BURNIN_LOAD_RAMP_SECONDS, after any shortening to half the device window), #761. The ramp is inside the window and counted as warm-up: nothing is sampled during it. Omitted when there was no ramp",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"loadRampSteps": {
+		Name: "loadRampSteps", Unit: UnitNone,
+		Description:  "how many equal steps the load ramp took (BURNIN_LOAD_RAMP_STEPS); see loadRampS. Omitted when there was no ramp",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"sampleWindowS": {
 		Name: "sampleWindowS", Unit: UnitSeconds,
 		Description:  "seconds of the run during which measurements were taken (elapsedS minus warmupS); it bounds how much evidence the other metrics rest on rather than saying anything about the hardware",
@@ -656,6 +669,20 @@ var registry = map[string]Metric{
 	"meanTempUnderLoadC": {
 		Name: "meanTempUnderLoadC", Unit: UnitCelsius,
 		Description:  "GPU temperature averaged across the load window; distinct from gpuTempC, which is the peak — a part that runs hot throughout and one that spikes once are different findings and must not share a name",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tempJunctionMaxC": {
+		Name: "tempJunctionMaxC", Unit: UnitCelsius,
+		Description:  "peak junction (hotspot) temperature observed, from the amdgpu hwmon sensor labelled junction; the sensor to watch on Instinct parts, where the edge sensor is often absent. Distinct from gpuTempC, which is the edge reading",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tempMemMaxC": {
+		Name: "tempMemMaxC", Unit: UnitCelsius,
+		Description:  "peak memory (HBM) temperature observed, from the amdgpu hwmon sensor labelled mem",
 		Aggregation:  AggMax,
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1164,6 +1191,86 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// --- vram-pattern (#649) --------------------------------------------------
+	//
+	// The runner wrote every word of the working set itself and read it back
+	// on the device, so a word reading back wrong IS device memory corruption
+	// — Acceptance with no calibration, on the same footing as miscompares
+	// and retentionBitFlips. The recommended gates are vramMiscompares Equal
+	// 0 and vramCoveragePct GreaterThanOrEqual 80 (runners/vram-pattern/README.md
+	// says why 80): the coverage floor is what stops a run that quietly tested
+	// a sliver of the part from passing as a full-memory test.
+	"vramMiscompares": {
+		Name: "vramMiscompares", Unit: UnitNone,
+		Description:  "count of 32-bit device-memory words that read back different from what was written, over every pattern, round and device — a word with two wrong bits counts once",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"vramBitFlips": {
+		Name: "vramBitFlips", Unit: UnitNone,
+		Description:  "count of device-memory BITS that read back wrong — the finer companion to vramMiscompares, as retentionBitFlips is to retentionBytesFlipped",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"vramCoveragePct": {
+		Name: "vramCoveragePct", Unit: UnitPercent,
+		Description:  "share of the device's TOTAL memory the pattern test wrote and read back, on the least-covered device; the working set is a fraction of what was free at start less a fixed reserve, so a healthy discrete part reads about 85-90% at the default fraction",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// Last, not a direction: per device it is a capacity, and across devices
+	// the runner SUMS it — two dimensions that disagree, the shape eccErrors
+	// has (see TestDeviceFoldTablesAgreeWithTheRegistry).
+	"vramTestedGB": {
+		Name: "vramTestedGB", Unit: UnitGigabytes,
+		Description:  "device memory the pattern test covered, summed over devices, in decimal gigabytes",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramPatternRounds": {
+		Name: "vramPatternRounds", Unit: UnitNone,
+		Description:  "complete rounds of the pattern set on the device that finished fewest — context for the miscompare count; the first round always completes",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFaultyRanges": {
+		Name: "vramFaultyRanges", Unit: UnitNone,
+		Description:  "count of 1 GiB working-set ranges, over all devices, holding at least one miscompare — one range is a cell or a row, many is a part; each range is listed on stdout",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// LABELS: a device index, a hex offset, a bit position and a word. A gate
+	// on any of them compares a position as a magnitude and fails closed on
+	// every node whose fault happened to land elsewhere.
+	"vramFirstFaultDevice": {
+		Name: "vramFirstFaultDevice", Unit: UnitNone,
+		Description:  "index of the lowest-numbered device that read back a wrong word — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFirstFaultOffset": {
+		Name: "vramFirstFaultOffset", Unit: UnitNone,
+		Description:  "byte offset (hex) of the first wrong word within that device's working set — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFirstFaultBit": {
+		Name: "vramFirstFaultBit", Unit: UnitNone,
+		Description:  "lowest bit position (0-31) that was wrong in the first wrong word — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"vramFirstFaultPattern": {
+		Name: "vramFirstFaultPattern", Unit: UnitNone,
+		Description:  "the pattern (walking-ones, walking-zeros, checkerboard, address-in-address, random, retention) being verified when the first wrong word was found — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
 	// TWO SOURCES, BOTH READING /dev/kmsg, DIFFERENT WINDOWS — a deliberate
 	// decision, not the drift #311 fixed. runners/host-health counts Xid lines
 	// (and, on any vendor, the amdgpu reset/RAS lines its own broader
@@ -1866,6 +1973,199 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseEvidence,
 	},
 
+	// --- Pulse mode (power-swing, BURNIN_POWER_SWING_MODE=pulse) -------------
+	//
+	// Millisecond load steps on every device of a node at once, on a shared
+	// grid. The fault counters are ACCEPTANCE: each counts an event the step
+	// provoked (a device lost, an Xid naming a device under test, an
+	// uncorrectable ECC error, the platform lowering the power cap, a hardware
+	// slowdown or power brake asserting), the runner itself fails on any of
+	// them, and Equal 0 needs no fleet baseline. Everything else is EVIDENCE:
+	// the step timing describes the test, and NVML's averaged power cannot
+	// resolve a millisecond edge, so no power figure here is a gate. See
+	// runners/power-swing/pulse_train.cuh.
+	"powerSwingMode": {
+		Name: "powerSwingMode", Unit: UnitNone,
+		Description:  "which power-swing mode ran, soak|pulse; emitted by pulse mode only (the soak mode predates it and prints nothing). A label recording the run's configuration",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pulseSync": {
+		Name: "pulseSync", Unit: UnitNone,
+		Description:  "where pulse mode's step grid was anchored: node (CLOCK_MONOTONIC, this node alone) shared-clock (BURNIN_SYNC_START_UNIX_NS on CLOCK_REALTIME, in phase with every node given the same start), or group-barrier (a Group-scope rank released by the group's start barrier, see syncBarrierSkewBoundMs). A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pulsePeriodMs": {
+		Name: "pulsePeriodMs", Unit: UnitMilliseconds,
+		Description:  "the configured pulse period, one idle->full->idle step, echoed before the run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pulseDutyPct": {
+		Name: "pulseDutyPct", Unit: UnitPercent,
+		Description:  "the configured share of each pulse period spent at full load, echoed before the run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pulseSteps": {
+		Name: "pulseSteps", Unit: UnitNone,
+		Description:  "load steps completed by EVERY device (the minimum over devices; all devices step on one grid). A windowed count, summed across segments",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
+	},
+	"pulseMissedSteps": {
+		Name: "pulseMissedSteps", Unit: UnitNone,
+		Description:  "grid steps skipped because the host reached the edge more than half an on-phase late, summed over devices; nonzero means the achieved edge rate is below the configured one",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"pulseEdgesPerSecond": {
+		Name: "pulseEdgesPerSecond", Unit: UnitNone,
+		Description:  "achieved load edges per second (two per completed step) from the first grid edge to the end of the last completed step — the configured rate less missed steps",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
+	},
+	"pulseStepLagMaxMs": {
+		Name: "pulseStepLagMaxMs", Unit: UnitMilliseconds,
+		Description:  "the latest any device launched a step after its grid edge, host-side. Every device targets the same edges, so this also bounds the skew between devices. Includes the step after each NVML sample, whose reads can delay the next edge at short periods",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+	"pulseStepLagMeanMs": {
+		Name: "pulseStepLagMeanMs", Unit: UnitMilliseconds,
+		Description:  "mean host-side launch lateness against the grid edge, over every device's completed steps",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+	"pulsePowerOnW": {
+		Name: "pulsePowerOnW", Unit: UnitWatts,
+		Description:  "node board power late in the on-phase, summed over devices, as NVML reports it. NVML averages over a window longer than a millisecond phase on most parts, so this understates the on-phase draw at short periods",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"pulsePowerOffW": {
+		Name: "pulsePowerOffW", Unit: UnitWatts,
+		Description:  "node board power late in the off-phase, summed over devices, as NVML reports it; the same averaging caveat as pulsePowerOnW",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"pulsePowerDeltaW": {
+		Name: "pulsePowerDeltaW", Unit: UnitWatts,
+		Description:  "pulsePowerOnW minus pulsePowerOffW: the node's power step as NVML sees it. A LOWER BOUND on the real step, shrinking toward zero as the period falls below the driver's averaging window; the real edge needs a PSU or BMC power log. n/a where the part reports no power",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"pulsePowerDeltaMinDeviceW": {
+		Name: "pulsePowerDeltaMinDeviceW", Unit: UnitWatts,
+		Description:  "the smallest single-device on-minus-off power. Near zero on one device while others swing means that device is not taking the step",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
+	},
+	"pulseMinClockPct": {
+		Name: "pulseMinClockPct", Unit: UnitPercent,
+		Description:  "the lowest SM clock sampled during an on-phase on any device, as a percentage of rated boost",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
+	},
+	"pulseLostDevices": {
+		Name: "pulseLostDevices", Unit: UnitNone,
+		Description:  "devices that NVML reported lost or needing a reset during the load steps. The runner fails on any; Equal 0",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
+	},
+	"pulseCudaErrors": {
+		Name: "pulseCudaErrors", Unit: UnitNone,
+		Description:  "CUDA errors that stopped a device's steps with nothing corroborating a hardware fault (no lost device, no attributed Xid). The runner reports these as Error, never Fail: a driver or runtime fault looks the same from inside the process",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"pulseXidEvents": {
+		Name: "pulseXidEvents", Unit: UnitNone,
+		Description:  "kernel-log Xid events whose PCI address names a device under test, from process start to the end of the steps. Omitted when /dev/kmsg is not readable. The runner fails on any; Equal 0",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
+	},
+	"pulseXidUnattributed": {
+		Name: "pulseXidUnattributed", Unit: UnitNone,
+		Description:  "kernel-log Xid events in the same window that name no device under test, or no device at all; another tenant's fault is not this node's verdict",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"pulseEccUncorrected": {
+		Name: "pulseEccUncorrected", Unit: UnitNone,
+		Description:  "uncorrectable volatile ECC errors counted during the load steps, summed over devices. n/a on a part with no ECC subsystem (GB10); omitted where ECC is switched off or unreadable. The runner fails on any; Equal 0",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
+	},
+	"pulsePowerCapDrops": {
+		Name: "pulsePowerCapDrops", Unit: UnitNone,
+		Description:  "times a device's enforced power limit fell below its idle value during the steps: the platform (BMC, PSU policy) capping the board in response. n/a where the part reports no power limit (GB10). The runner fails on any; Equal 0",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
+	},
+	"pulseHwSlowdownEvents": {
+		Name: "pulseHwSlowdownEvents", Unit: UnitNone,
+		Description:  "times a hardware-slowdown or hardware-power-brake throttle bit asserted during the steps that was not asserted at idle before them, counted on each rising edge. Software power capping is not counted: a healthy part sits at its cap. n/a where throttle reasons are unsupported. The runner fails on any; Equal 0",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineSum,
+	},
+
+	// --- Group start barrier (power-swing pulse mode at Group scope) --------
+	//
+	// Every rank of a Group-scope pulse run meets at a start barrier once its
+	// devices are idle, the root measures each rank's clock against its own,
+	// and releases them all at one instant on each rank's own clock. These
+	// say how well that worked. EVIDENCE: the bound depends on the network
+	// between the nodes, not on the hardware under test. The group-wide
+	// figures come from the root alone (Collective); the wait is every rank's
+	// (Max). See runners/power-swing/rack_barrier.h.
+	"syncBarrierRanks": {
+		Name: "syncBarrierRanks", Unit: UnitNone,
+		Description:  "ranks that met at the Group start barrier, the root included; reported by the root, which released none until all had arrived",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"syncBarrierSkewBoundMs": {
+		Name: "syncBarrierSkewBoundMs", Unit: UnitMilliseconds,
+		Description:  "upper bound on the start skew between ANY two ranks of the group: the two largest per-rank clock-offset bounds (half the best ping round trip each) added together. Measured, not assumed from the time daemon. Host-side step lateness (pulseStepLagMaxMs) comes on top",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"syncBarrierClockOffsetMaxMs": {
+		Name: "syncBarrierClockOffsetMaxMs", Unit: UnitMilliseconds,
+		Description:  "the largest wall-clock offset the root measured between itself and any rank: the misalignment a stamped epoch would have had, which the barrier corrected",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"syncBarrierWaitMs": {
+		Name: "syncBarrierWaitMs", Unit: UnitMilliseconds,
+		Description:  "time a rank spent at the start barrier waiting for the rest of the group (scheduling, image pulls, device setup on the slowest rank)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+
 	// --- Duty cycle (power-swing) -------------------------------------------
 	//
 	// power-swing shares thermal-soak's and gpu-burn's engine but alternates
@@ -1912,6 +2212,43 @@ var registry = map[string]Metric{
 		Name: "swingNewThrottleReasons", Unit: UnitNone,
 		Description:  "comma-separated names of the throttle reasons that appeared during a ramp and were not already latched beforehand (\"none\" when none did) — the human-readable form of what swingNewThrottleEvents counts. A list of labels; gate on swingNewThrottleEvents for \"did a new reason appear at all\", not that this project recommends gating on either — see the section header",
 		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// --- Rack synchronisation (power-swing, #686) ---------------------------
+	//
+	// When the operator stamps a shared wall-clock schedule into every pod of a
+	// power-swing test, each node steps its load on that grid and reports how
+	// well it did. EVIDENCE for the same reason as the block above: nobody has
+	// yet run a synchronised rack, so there is no calibrated bound to gate on.
+	"syncSteps": {
+		Name: "syncSteps", Unit: UnitNone,
+		Description:  "count of OFF->ON steps this node took against the shared schedule — the denominator for syncStepLagMaxMs and syncStepLagMeanMs. A WINDOWED count, like swingTransitions",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncStepLagMaxMs": {
+		Name: "syncStepLagMaxMs", Unit: UnitMilliseconds,
+		Description:  "the LATEST any step landed after its scheduled edge, measured on this node's own clock by the runner's poll loop — host-side lateness only. Cross-node alignment is this PLUS the clock error in syncClockMaxErrorMs; a node cannot measure its offset from its peers without talking to them, and the design deliberately does not. Omitted when no step was taken",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncStepLagMeanMs": {
+		Name: "syncStepLagMeanMs", Unit: UnitMilliseconds,
+		Description:  "the mean lateness of this node's steps against their scheduled edges (see syncStepLagMaxMs). Across devices and across segments it takes the WORST, since a mean of means would need counts this name does not carry",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncClockEstErrorMs": {
+		Name: "syncClockEstErrorMs", Unit: UnitMilliseconds,
+		Description:  "the wall-clock error the host's time daemon ESTIMATES, as published to the kernel (adjtimex esterror) — the daemon's claim, not a measurement; linuxptp's phc2sys publishes zero while synchronised. n/a when the kernel reports the clock unsynchronised, omitted when it could not be read",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncClockMaxErrorMs": {
+		Name: "syncClockMaxErrorMs", Unit: UnitMilliseconds,
+		Description:  "the upper bound on the wall-clock error the host's time daemon publishes to the kernel (adjtimex maxerror); same provenance and same n/a rule as syncClockEstErrorMs",
+		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 

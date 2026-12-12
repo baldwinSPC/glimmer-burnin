@@ -541,6 +541,9 @@ func WithoutDefault() []contract.TestKind {
 		contract.KindCPUBench,
 		// #760: source in tree, no published tag and no hardware run yet.
 		contract.KindCPUSoak, contract.KindDiskSoak,
+		// #649: source only. Neither the image nor the kernel has been built or
+		// run on real hardware yet, so no tag exists to default to.
+		contract.KindVRAMPattern,
 	}
 }
 
