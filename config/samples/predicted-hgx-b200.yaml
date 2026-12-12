@@ -1,0 +1,111 @@
+# PREDICTED — NOT MEASURED. An acceptance profile for an 8-GPU HGX B200 node,
+# written before this project has run on one.
+#
+# Every gate below is derived from a vendor specification figure with a wide
+# margin, never from a measurement. The provenance annotation on each object
+# says so in a form a tool can read; replace it with measured thresholds after
+# first contact, and delete the annotation when you do.
+#
+# Rules every predicted profile follows (config/samples/predicted-*.yaml):
+#   - A floor is at most 50% of the vendor's peak figure, per direction.
+#   - A count is the vendor's stated count, gated Equal.
+#   - A figure no primary source confirms, or one the runner cannot yet
+#     measure on this part, has NO threshold. The comment says why.
+#   - Counters that read zero on any healthy part (miscompares) are gated.
+#
+# Sources (checked 2026-12-10, and the same values as pkg/hwcatalog):
+#   NVIDIA HGX page, HGX B200 column: 8x Blackwell SXM, NVLink 1.8 TB/s
+#     GPU-to-GPU.
+#   NVIDIA DGX B200 page: 8 GPUs, 1,440 GB and 64 TB/s HBM3e in total.
+#   Not found in any primary source: the B200 host PCIe link, and a per-GPU
+#     power figure.
+#
+# Runner images: the NVIDIA defaults. Their sm_100 coverage is asserted by
+# #774; this profile does not re-check it.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hgx-b200-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA HGX page, HGX B200: 8 GPUs, NVLink 1.8 TB/s GPU-to-GPU"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  thresholds:
+    # NO THRESHOLD on hostToDeviceBandwidthGBs or deviceToHostBandwidthGBs:
+    # no primary source consulted states the B200 host PCIe generation, so no
+    # floor can be derived (pkg/hwcatalog leaves it unknown for the same
+    # reason).
+    # NVLink 1.8 TB/s bidirectional per GPU is 900 GB/s per direction, all of
+    # it reachable by one peer through the NVLink switches; 50% is 450. The
+    # worst cell of the all-pairs matrix is what is gated, so one degraded
+    # link fails the node. RequiredIfMeasurable because the registry marks the
+    # peer matrix n/a on a single-device node; gpu-burn's deviceCount gate
+    # below is what proves all eight devices were there.
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "450"
+      applicability: RequiredIfMeasurable
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "450"
+      applicability: RequiredIfMeasurable
+    # NO THRESHOLD on deviceToDeviceBandwidthGBs: whether nvbandwidth counts a
+    # device-local copy's bytes once or twice against the 8 TB/s per GPU
+    # (64 TB/s over 8) figure is not established here, so no floor can be
+    # derived from the spec. The NVIDIA runner does not emit
+    # memoryBandwidthGBs or claim deviceCount.
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hgx-b200-gpu-burn
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA HGX page, HGX B200: 8 GPUs; miscompares and eccErrors are zero on any healthy part"
+spec:
+  kind: gpu-burn
+  scope: Node
+  durationSeconds: 600
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: eccErrors
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # 8 GPUs per HGX B200 board (NVIDIA HGX page).
+    - metric: deviceCount
+      comparison: Equal
+      value: "8"
+    # NO THRESHOLD on throttleEvents or sustainedClockPct: no primary source
+    # gives a per-GPU B200 power figure, so a power-capped sustained clock is
+    # not a fault this spec can tell from a healthy part.
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: hgx-b200
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA HGX page and DGX B200 page; margins in config/samples/predicted-hgx-b200.yaml"
+spec:
+  failFast: false
+  tests:
+    - testRef: hgx-b200-memory-bw
+    - testRef: hgx-b200-gpu-burn
+    # NOT INCLUDED: an intra-node NCCL all-reduce and DCGM level 3 or 4. Bus
+    # bandwidth depends on the algorithm and message size as much as on the
+    # link, so no spec figure gives a floor; both belong in the profile once
+    # #660 and #659 have measured them. B200 also needs
+    # the FP4 path (#651) before compute-smoke can say anything about it.
+  sinks: []

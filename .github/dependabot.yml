@@ -49,3 +49,16 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
+
+  # Only literal FROM lines are visible (see the note at the top); ARG-driven
+  # base images stay a hand-bump.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /runners/*
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"

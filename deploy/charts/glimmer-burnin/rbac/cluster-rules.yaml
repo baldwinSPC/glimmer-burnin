@@ -3,9 +3,13 @@
 # namespaced-rules.yaml grant exactly what role-rules.yaml grants.
 #
 # Nodes and Namespaces are cluster-scoped. BurnInRun get+list stay
-# cluster-wide for the two UNCACHED reads that must see every run: admission
-# (two runs in different namespaces contend for the same node) and the cordon
-# reaper (a node's stamp may name a run anywhere).
+# cluster-wide for the UNCACHED reads that must see every run: admission (two
+# runs in different namespaces contend for the same node; a scoped manager
+# turns the cache-backed admission index off for this reason) and the cordon
+# reaper (a node's stamp may name a run anywhere). Pod list+watch stay
+# cluster-wide so the pre-flight occupancy check and the drain see EVERY pod on
+# a target node, whatever its namespace; no other pod verb is cluster-wide.
+# pods/eviction is in eviction-rules.yaml, added only with drain.allowEviction.
 - apiGroups:
   - ""
   resources:
@@ -19,7 +23,15 @@
   verbs:
   - get
   - list
+  - patch
   - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - list
   - watch
 - apiGroups:
   - burnin.glimmer.ai

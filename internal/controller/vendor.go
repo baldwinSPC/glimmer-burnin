@@ -50,22 +50,26 @@ func (r *BurnInRunReconciler) vendorFor(ctx context.Context, node string) string
 
 // vendorOf reads the vendor out of a fingerprint.
 //
-// GPUs[0], because a node's accelerators are the same part in every fleet this
-// operator is built for, and a machine with two vendors of accelerator in it is
-// not a case the image-per-vendor model can express anyway — one pod gets one
-// image. Split out from vendorFor so the reading is testable without a client,
-// and so the day a mixed-accelerator node turns up there is one place to change.
+// The first ATTRIBUTED GPU's vendor, because a node's accelerators are the same
+// part in every fleet this operator is built for, and a machine with two
+// vendors of accelerator in it is not a case the image-per-vendor model can
+// express anyway — one pod gets one image. Split out from vendorFor so the
+// reading is testable without a client, and so the day a mixed-accelerator
+// node turns up there is one place to change.
+//
+// "unknown" is what the fingerprint records for a device it could not
+// attribute — including a label group the node's PCI IDs contradict — and it is
+// skipped rather than returned: a BurnInTest cannot declare an image for it
+// (the CRD's vendor enum rejects "unknown"), and a contradicted label sorting
+// first must not hide the vendor the devices actually report.
 func vendorOf(fp *burninv1alpha1.NodeFingerprint) string {
-	if fp == nil || len(fp.Status.GPUs) == 0 {
+	if fp == nil {
 		return ""
 	}
-	// "unknown" is what the fingerprint records when it saw a device it could
-	// not attribute. Normalised to empty here because a BurnInTest cannot
-	// declare an image for it — the CRD's vendor enum rejects "unknown" — so
-	// carrying it forward would produce a lookup that can never hit, and an
-	// error message blaming a vendor nobody wrote.
-	if v := fp.Status.GPUs[0].Vendor; v != "unknown" {
-		return v
+	for _, g := range fp.Status.GPUs {
+		if g.Vendor != "" && g.Vendor != unknownVendor {
+			return g.Vendor
+		}
 	}
 	return ""
 }

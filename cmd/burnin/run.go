@@ -56,6 +56,11 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --manifest        expected-inventory manifest (JSON: {"components": [{"metric":
+                    "biosVersion", "allowed": ["2.3.4"]}]}). Every result is compared
+                    with it, deriving <metric>Conformant and manifestNonConformant for
+                    thresholds. Without it, a profile's spec.manifestRef is read from
+                    a ConfigMap in the suite, exactly as in a cluster
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
@@ -121,6 +126,9 @@ N MACHINES (Group-scope tests)
   --rank i          this machine's 0-based rank
   --nranks n        how many ranks the collective has
   --root <ip|host>  rank 0's address; required on every rank but 0
+  --collective-id   a label shared by every rank of this collective (recommended).
+                    burnin merge refuses records whose ids differ, and derives
+                    the merged run's identity from it
 
   START RANK 0 FIRST, wait for its listener, then start the rest. There is no
   scheduler here to gate on readiness, so the ordering is yours.
@@ -144,6 +152,7 @@ type runFlags struct {
 	runtime    string
 	retries    int
 	dryRun     bool
+	manifest   string
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
@@ -168,11 +177,13 @@ func runRun(args []string) error {
 	fs.StringVar(&f.runtime, "runtime", "auto", "auto|docker|podman|nerdctl")
 	fs.IntVar(&f.retries, "retry-on-error", 0, "retries per test, Error only")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the resolved plan and stop")
+	fs.StringVar(&f.manifest, "manifest", "", "expected-inventory manifest JSON (overrides the profile's manifestRef)")
 	fs.StringVar(&f.pair.role, "role", "", "server|client, for a link test across two machines")
 	fs.StringVar(&f.pair.peer, "peer", "", "the server's address (client only)")
 	fs.StringVar(&f.pair.peerNode, "peer-node", "", "the peer's name, for messages only")
 	fs.IntVar(&f.group.rank, "rank", 0, "this machine's 0-based rank, for a Group-scope collective")
 	fs.IntVar(&f.group.nranks, "nranks", 0, "how many ranks the collective has")
+	fs.StringVar(&f.group.collective, "collective-id", "", "an id every rank of one collective shares; `burnin merge` refuses records with different ids")
 	fs.StringVar(&f.group.root, "root", "", "rank 0's address, which every other rank dials")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the envelope here when the run finishes")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
@@ -224,6 +235,9 @@ func runRun(args []string) error {
 	}
 	resolved, warnings, err := s.buildPlan(f.profile, node, int32(f.retries), rz)
 	if err != nil {
+		return exitWith(exitError, err)
+	}
+	if err := s.pinManifest(&resolved, f.profile, f.manifest); err != nil {
 		return exitWith(exitError, err)
 	}
 
@@ -344,7 +358,7 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		required[t.Name] = t.Required
 	}
 
-	var sawFail, sawError, sawPass bool
+	var sawFail, sawError bool
 	for _, r := range rep.Results {
 		if !required[r.Name] {
 			// An optional test is recorded and does not decide the run.
@@ -355,8 +369,6 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 			sawFail = true
 		case api.RunError:
 			sawError = true
-		case api.RunPassed:
-			sawPass = true
 		}
 	}
 	switch {
@@ -364,10 +376,13 @@ func codeFor(rep localrun.Report, p localrun.Plan) int {
 		return exitFail
 	case sawError:
 		return exitError
-	case sawPass:
-		return exitPass
-	default:
+	case localrun.MissingEvidence(p, rep.Results):
+		// Fewer required passes than spec.minimumEvidence — every required
+		// test skipped, in the default case. The operator's rule, by the
+		// same function.
 		return exitNothingJudged
+	default:
+		return exitPass
 	}
 }
 
@@ -600,6 +615,16 @@ func requiredNames(p localrun.Plan) map[string]bool {
 	return out
 }
 
+func thresholdsByName(p localrun.Plan) map[string][]api.Threshold {
+	out := map[string][]api.Threshold{}
+	for _, t := range p.Tests {
+		if len(t.Spec.Thresholds) > 0 {
+			out[t.Name] = t.Spec.Thresholds
+		}
+	}
+	return out
+}
+
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
@@ -626,15 +651,18 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 	// partial turnout for Pass and for Skip alike.
 	if rz != nil && rz.Rank != nil {
 		rec := rankRecord{
-			Rank:        int(*rz.Rank),
-			NRanks:      int(rz.NRanks),
-			Node:        rep.Node,
-			Phase:       string(rep.Phase),
-			StartedAt:   rep.StartedAt.UTC(),
-			FinishedAt:  rep.FinishedAt.UTC(),
-			Results:     rep.Results,
-			Required:    requiredNames(p),
-			Fingerprint: fingerprint(rep.Node),
+			Rank:            int(*rz.Rank),
+			CollectiveID:    rz.CollectiveID,
+			NRanks:          int(rz.NRanks),
+			Node:            rep.Node,
+			Phase:           string(rep.Phase),
+			StartedAt:       rep.StartedAt.UTC(),
+			FinishedAt:      rep.FinishedAt.UTC(),
+			Results:         rep.Results,
+			Required:        requiredNames(p),
+			Thresholds:      thresholdsByName(p),
+			MinimumEvidence: p.MinimumEvidence,
+			Fingerprint:     fingerprint(rep.Node),
 			Note: "One rank of a collective. NOT a verdict: a group verdict is about the " +
 				"COLLECTIVE, and no single rank knows whether every other rank took part. " +
 				"Run `burnin merge` over the directory holding every rank's record.",

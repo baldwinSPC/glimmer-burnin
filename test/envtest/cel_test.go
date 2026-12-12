@@ -140,7 +140,6 @@ func TestCELRunSpecImmutability(t *testing.T) {
 		field string
 		value any
 	}{
-		{"maxConcurrentNodes", int64(4)},
 		{"force", true},
 		{"retryOnErrorLimit", int64(3)},
 	}
@@ -189,6 +188,9 @@ func TestCELRunSpecImmutability(t *testing.T) {
 			func(s map[string]any) { s["suspend"] = false },
 			func(s map[string]any) { s["deadlineSeconds"] = int64(7200) },
 			func(s map[string]any) { s["ttlSecondsAfterFinished"] = int64(600) },
+			// Raising or lowering the node cap mid-run is how an operator
+			// speeds a run up or eases it off; the controller re-reads it.
+			func(s map[string]any) { s["maxConcurrentNodes"] = int64(4) },
 		} {
 			if err := update("steer", step); err != nil {
 				t.Errorf("a steering field was refused: %v", err)

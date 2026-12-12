@@ -3,15 +3,27 @@ package controller
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
@@ -34,6 +46,14 @@ const planAnnotation = "burnin.glimmer.ai/plan"
 // loop; the annotation is cleared once every sink has taken it.
 const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 
+// pendingCheckpointAnnotation holds the sequence number of the run's latest
+// checkpoint that has not yet settled at every sink. It is what makes a
+// checkpoint survive a manager restart: the outbox's queue is in memory, and
+// the run's first pass under a new manager re-Submits what this names. One
+// integer, overwritten by each newer checkpoint and cleared once it settles or
+// the run reaches a verdict.
+const pendingCheckpointAnnotation = "burnin.glimmer.ai/pending-checkpoint-delivery"
+
 // cancellingAnnotation records that the controller has OBSERVED spec.cancel and
 // has begun stopping the run. Its value is the reason the cancel carried.
 //
@@ -45,6 +65,23 @@ const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 // cordons have been released, which would put test load back onto nodes the
 // scheduler has already been given back.
 const cancellingAnnotation = "burnin.glimmer.ai/cancelling"
+
+// terminatingAnnotation records that the run has DECIDED its terminal phase and
+// is releasing what it holds — issue #631. Its value is that phase.
+//
+// It is the small metadata write terminate makes BEFORE it kills pods and
+// releases cordons, which is what lets those two happen before the terminal
+// status write rather than after it. The order used to be status first, and a
+// status write that kept failing — an object grown past what the apiserver
+// will store, a webhook refusing it — returned before either, so the run held
+// its nodes until somebody deleted it, on the deadline path as much as any.
+//
+// Writing it first keeps issue #84's rule intact. #84 is a run whose terminal
+// write was lost going back to Running and harvesting the pod it had just
+// killed as a hardware Error. With this mark durable, a pass that finds it never
+// executes again: step goes straight back to the terminal decision, which reads
+// only durable results, so a killed pod is never read as evidence.
+const terminatingAnnotation = "burnin.glimmer.ai/terminating"
 
 // maxPlanBytes bounds the serialized plan. Annotations share a 256KiB budget
 // per object; refusing an oversized plan at start beats an unwritable run.
@@ -61,6 +98,10 @@ type plan struct {
 	Sinks []string `json:"sinks,omitempty"`
 	// FailFast is the profile's policy at start.
 	FailFast bool `json:"failFast,omitempty"`
+	// MinimumEvidence is the profile's per-node floor of required passes at
+	// start. Zero — every plan pinned before the field existed — means
+	// verdict.DefaultMinimumEvidence, which is what those runs are judged by.
+	MinimumEvidence int `json:"minimumEvidence,omitempty"`
 	// Baseline records that this run MEASURES rather than certifies. Pinned like
 	// everything else the verdict is read against, so a consumer reading a stored
 	// run months later cannot be misled by a spec that has since been edited.
@@ -71,6 +112,16 @@ type plan struct {
 	ProfileEntries int `json:"profileEntries,omitempty"`
 	// Tests are the materialised test specs, in execution order.
 	Tests []plannedTest `json:"tests"`
+}
+
+// minimumEvidence resolves spec.minimumEvidence. Unset is zero, which
+// verdict.NodesWithoutEvidence reads as its default; a value below one cannot
+// pass the CRD's own validation, and would be read the same way if it did.
+func minimumEvidence(v *int32) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
 }
 
 // variantSummary is what the profile ASKED FOR versus what the plan holds.
@@ -137,6 +188,10 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 	if err := refuseReservedEnvOverride(tests); err != nil {
 		return nil, err
 	}
+	tests, err := renderModePolicy(profile, tests)
+	if err != nil {
+		return nil, err
+	}
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}
@@ -161,6 +216,9 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 		Sinks:    profile.Spec.Sinks,
 		FailFast: profile.Spec.FailFast,
 		Baseline: baseline,
+		// Pinned so a profile edited mid-run cannot move the bar this run's
+		// verdict is read against.
+		MinimumEvidence: minimumEvidence(profile.Spec.MinimumEvidence),
 		// Pinned like everything else here: the advisory it feeds describes the
 		// plan this run is executing, not whatever the profile says later.
 		ProfileEntries: len(profile.Spec.Tests),
@@ -183,13 +241,17 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			return nil, err
 		}
 		p.Tests = append(p.Tests, plannedTest{
-			Name: t.Name, Required: t.Required, Spec: t.Spec,
+			Name: t.Name, Required: t.Required, Spec: withSoakElapsedFloor(t.Spec),
 			// COPIED, not shared. The plan is pinned precisely so that editing
 			// the profile mid-run changes nothing in flight, and a map handed
 			// over by reference would leave a live pointer back into the thing
 			// the pinning exists to isolate it from.
 			Axes:   copyAxes(t.Axes),
 			Parent: t.Parent,
+			// The manifest read from spec.manifestRef at start; pinned here
+			// for the same reason. See manifest.go.
+			Manifest:         t.Manifest,
+			ManifestsByModel: t.ManifestsByModel,
 		})
 	}
 	return p, nil
@@ -590,7 +652,54 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[planAnnotation] = stored
+	// Pinned in the same write as the plan, before any pod exists, so every
+	// pod this run ever creates is named under one scheme. See
+	// podNameSchemeAnnotation.
+	run.Annotations[podNameSchemeAnnotation] = podNameSchemeWide
+	run.Status.Estimate = estimateFor(run, p)
 	return nil
+}
+
+// nodePowerAnnotation optionally gives an average per-node draw in watts, which
+// adds an energy figure to status.estimate.
+const nodePowerAnnotation = "burnin.glimmer.ai/node-power-watts"
+
+// maxEstimateTests bounds status.estimate.tests; a plan with more cells is
+// summarised by its totals alone.
+const maxEstimateTests = 16
+
+// estimateFor computes status.estimate from the plan being pinned. It returns
+// nil rather than failing the run when the arithmetic cannot be done: an
+// estimate is advice, and must never be a reason a run does not start.
+func estimateFor(run *burninv1alpha1.BurnInRun, p *plan) *burninv1alpha1.RunEstimate {
+	watts, _ := strconv.ParseFloat(run.Annotations[nodePowerAnnotation], 64)
+	if watts < 0 {
+		watts = 0
+	}
+	e, err := burninplan.EstimateRun(burninplan.EstimateInput{
+		Tests: p.Tests, Targets: len(p.Targets), TargetNames: p.Targets,
+		MaxConcurrentNodes: maxConcurrentNodes(run), RetryOnErrorLimit: int(retryOnErrorLimit(run)),
+		NodePowerWatts: watts,
+	})
+	if err != nil {
+		return nil
+	}
+	out := &burninv1alpha1.RunEstimate{
+		TotalSeconds:     int64(e.Wall.Seconds()),
+		WorstCaseSeconds: int64(e.WorstWall.Seconds()),
+		NodeHours:        strconv.FormatFloat(e.NodeHours, 'f', 1, 64),
+	}
+	if watts > 0 {
+		out.EnergyKWh = strconv.FormatFloat(e.KWh, 'f', 1, 64)
+	}
+	if len(e.Tests) <= maxEstimateTests {
+		for _, t := range e.Tests {
+			out.Tests = append(out.Tests, burninv1alpha1.TestEstimate{
+				Name: t.Name, Waves: int32(t.Waves), Seconds: int64(t.Wall.Seconds()),
+			})
+		}
+	}
+	return out
 }
 
 // loadPlan reads the pinned plan. Absent means the run has not started.
@@ -627,6 +736,47 @@ func loadPlan(run *burninv1alpha1.BurnInRun) (*plan, bool, error) {
 		return nil, true, fmt.Errorf("pinned plan has unknown version %d", p.Version)
 	}
 	return &p, true, nil
+}
+
+// pinnedPlanKey carries the plan a reconcile has already decoded, so the
+// readers further down the same pass — envelope building, chiefly — do not
+// decompress and parse it again (issue #636). See contextWithPlan.
+type pinnedPlanKey struct{}
+
+type pinnedPlanMemo struct {
+	raw string
+	p   *plan
+}
+
+// contextWithPlan records p as the decoding of run's pinned plan annotation.
+//
+// It is keyed by the annotation's TEXT, not by the run: a plan is pinned once
+// and never rewritten, but a reader handed some other run, or this run after
+// a re-read that somehow changed it, gets a fresh decode rather than this one.
+func contextWithPlan(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) context.Context {
+	raw, ok := run.Annotations[planAnnotation]
+	if !ok || p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pinnedPlanKey{}, pinnedPlanMemo{raw: raw, p: p})
+}
+
+// pinnedPlanFor is the run's pinned plan, or nil when it has none that
+// decodes. Callers that only READ the plan use it; it never returns a plan
+// whose decoding failed.
+func pinnedPlanFor(ctx context.Context, run *burninv1alpha1.BurnInRun) *plan {
+	raw, ok := run.Annotations[planAnnotation]
+	if !ok {
+		return nil
+	}
+	if m, ok := ctx.Value(pinnedPlanKey{}).(pinnedPlanMemo); ok && m.raw == raw {
+		return m.p
+	}
+	p, pinned, err := loadPlan(run)
+	if err != nil || !pinned {
+		return nil
+	}
+	return p
 }
 
 // isRawJSONPlan is the format sniff: legacy plans are a JSON object, and the
@@ -838,3 +988,231 @@ func refuseGatedBaseline(tests []plannedTest, baseline bool) error {
 // configuration while the run reported it under a distinct label (#296) — a
 // confident wrong answer dressed as evidence.
 func refuseUnreachableAxes(tests []plannedTest) error { return burninplan.RefuseUnreachableAxes(tests) }
+
+// ─── Accelerator modes ────────────────────────────────────────────────────────
+
+// profileModePolicy is the profile's spec.acceleratorModes as a policy. Unset
+// is the whole-device default.
+func profileModePolicy(profile *burninv1alpha1.BurnInProfile) (contract.AcceleratorModePolicy, error) {
+	p := contract.DefaultAcceleratorModePolicy()
+	if profile == nil || profile.Spec.AcceleratorModes == nil {
+		return p, nil
+	}
+	m := profile.Spec.AcceleratorModes
+	var err error
+	for _, dim := range []struct {
+		name string
+		vals []string
+	}{
+		{contract.ModeDimensionMIG, m.MIG},
+		{contract.ModeDimensionCC, m.CC},
+		{contract.ModeDimensionVirtualization, m.Virtualization},
+		{contract.ModeDimensionComputePartition, m.ComputePartition},
+		{contract.ModeDimensionMemoryPartition, m.MemoryPartition},
+	} {
+		if p, err = p.WithDimension(dim.name, dim.vals); err != nil {
+			return nil, fmt.Errorf("profile %q spec.acceleratorModes: %w", profile.Name, err)
+		}
+	}
+	return p, nil
+}
+
+// renderModePolicy puts the profile's policy into every host-health test as
+// BURNIN_ACCELERATOR_MODES, so the runner judges against the SAME declaration
+// the run checked at start.
+//
+// A test that sets the variable itself must say exactly what the profile says.
+// Two declarations that disagree would let the plan-time check and the runner
+// certify a node under different rules, and which one a reader trusts would be
+// a matter of which they looked at first.
+func renderModePolicy(profile *burninv1alpha1.BurnInProfile, tests []plannedTest) ([]plannedTest, error) {
+	policy, err := profileModePolicy(profile)
+	if err != nil {
+		return nil, err
+	}
+	want := policy.Render()
+	out := make([]plannedTest, 0, len(tests))
+	for _, t := range tests {
+		if t.Spec.Kind != burninv1alpha1.KindHostHealth {
+			out = append(out, t)
+			continue
+		}
+		set, found := "", false
+		if t.Spec.Runner != nil {
+			for _, e := range t.Spec.Runner.Env {
+				if e.Name == contract.EnvAcceleratorModes {
+					set, found = e.Value, true
+				}
+			}
+		}
+		if found {
+			theirs, perr := contract.ParseAcceleratorModePolicy(set)
+			if perr != nil || theirs.Render() != want {
+				return nil, fmt.Errorf("test %q sets %s=%q, which is not what this profile's spec.acceleratorModes "+
+					"declares (%q); declare accelerator modes once, in spec.acceleratorModes, which the operator "+
+					"passes to the runner", t.Name, contract.EnvAcceleratorModes, set, want)
+			}
+			out = append(out, t)
+			continue
+		}
+		if want != "" {
+			// A deep copy: Runner is a pointer into the BurnInTest the cache
+			// handed us, and appending to it would edit that object in place.
+			spec := t.Spec.DeepCopy()
+			if spec.Runner == nil {
+				spec.Runner = &burninv1alpha1.RunnerSpec{}
+			}
+			spec.Runner.Env = append(spec.Runner.Env, corev1.EnvVar{Name: contract.EnvAcceleratorModes, Value: want})
+			t.Spec = *spec
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// touchesAccelerators says whether a planned test is one whose measurement an
+// accelerator mode changes: it requests a vendor accelerator resource, or it
+// is host-health, which judges the mode itself. A TCP or disk test on a MIG
+// node measures the same thing it would otherwise, and is not refused for it.
+func touchesAccelerators(t plannedTest) bool {
+	if t.Spec.Kind == burninv1alpha1.KindHostHealth {
+		return true
+	}
+	exact := localrun.VendorResourceNames()
+	prefixes := localrun.VendorResourcePrefixes()
+	for _, rl := range []corev1.ResourceList{t.Spec.Resources.Limits, t.Spec.Resources.Requests} {
+		for name := range rl {
+			n := string(name)
+			if slices.Contains(exact, n) {
+				return true
+			}
+			for _, p := range prefixes {
+				if strings.HasPrefix(n, p) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// modeCheck is what the plan-time accelerator-mode check found.
+type modeCheck struct {
+	// refused is "<node> <dimension>:<value>..." for every target recorded in
+	// a mode the profile does not accept.
+	refused []string
+	// unrecorded names the targets whose fingerprint records no mode at all.
+	unrecorded []string
+}
+
+// checkAcceleratorModes reads each target's NodeFingerprint and judges its
+// recorded accelerator modes against the profile.
+//
+// A target with no fingerprint, or one recording no mode, is NOT refused: the
+// mode is unknown, and absence is not a declaration in either direction. It is
+// reported, so a run that was admitted without the check having said anything
+// about a node says so.
+//
+// The profile is resolved again rather than handed over, because admission
+// runs before the plan is built and is given only the run. It is the same
+// cached object the plan is about to be built from.
+func (r *BurnInRunReconciler) checkAcceleratorModes(ctx context.Context, run *burninv1alpha1.BurnInRun, targets []string) (modeCheck, bool, error) {
+	var check modeCheck
+	applies := false
+	profile, tests, err := r.resolveProfile(ctx, run)
+	if err != nil {
+		return check, false, err
+	}
+	for _, t := range tests {
+		if touchesAccelerators(t) {
+			applies = true
+			break
+		}
+	}
+	if !applies {
+		return check, false, nil
+	}
+	policy, err := profileModePolicy(profile)
+	if err != nil {
+		return check, true, err
+	}
+	for _, node := range targets {
+		var modes *burninv1alpha1.ObservedAcceleratorModes
+		if r.FingerprintNamespace != "" {
+			var fp burninv1alpha1.NodeFingerprint
+			key := types.NamespacedName{Namespace: r.FingerprintNamespace, Name: fingerprintName(node)}
+			if err := r.Get(ctx, key, &fp); err != nil && !apierrors.IsNotFound(err) {
+				return check, true, err
+			} else if err == nil {
+				modes = fp.Status.AcceleratorModes
+			}
+		}
+		recorded := recordedModes(modes)
+		if len(recorded) == 0 {
+			check.unrecorded = append(check.unrecorded, node)
+			continue
+		}
+		if bad := policy.Undeclared(recorded); len(bad) > 0 {
+			check.refused = append(check.refused, node+" "+strings.Join(bad, ","))
+		}
+	}
+	return check, true, nil
+}
+
+// admitAcceleratorModes is the plan-time refusal: a target recorded in an
+// accelerator mode the profile does not accept refuses the whole run, as an
+// Error naming every such node and mode, before anything is cordoned.
+//
+// Error, not Fail: a mode is configuration, not a fault in the part, and Fail
+// is never retried. Never Skip: a skip does not stop a run from passing.
+func (r *BurnInRunReconciler) admitAcceleratorModes(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	targets []string,
+	sinks []string,
+) (bool, ctrl.Result, error) {
+	check, applies, err := r.checkAcceleratorModes(ctx, run, targets)
+	if err != nil {
+		if isConfigError(err) && !apierrors.IsNotFound(err) {
+			message := "refused: " + err.Error()
+			r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonAcceleratorModeUndeclared, message)
+			res, rerr := r.refuse(ctx, run, sinks, message)
+			return false, res, rerr
+		}
+		// A profile or test not found here is the start path's to classify
+		// (it waits out the apply race); anything else is transient.
+		return false, ctrl.Result{}, err
+	}
+	if !applies {
+		return true, ctrl.Result{}, nil
+	}
+	if len(check.refused) > 0 {
+		message := fmt.Sprintf("refused: accelerator mode not declared by profile %q on %d target(s): %s. In these "+
+			"modes a runner does not see the whole device, so a verdict would certify the mode rather than the part. "+
+			"No hardware was tested. Declare the mode in the profile's spec.acceleratorModes if it is meant for it, "+
+			"or return the node(s) to their whole-device mode",
+			run.Spec.ProfileRef, len(check.refused), strings.Join(check.refused, "; "))
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonAcceleratorModeUndeclared, message)
+		res, err := r.refuse(ctx, run, sinks, message)
+		return false, res, err
+	}
+	cond := metav1.Condition{
+		Type:               burninv1alpha1.ConditionAcceleratorModesVerified,
+		Status:             metav1.ConditionTrue,
+		Reason:             burninv1alpha1.ReasonModesAccepted,
+		Message:            "every target records accelerator modes the profile accepts",
+		ObservedGeneration: run.Generation,
+		LastTransitionTime: metav1.NewTime(r.now()),
+	}
+	if len(check.unrecorded) > 0 {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = burninv1alpha1.ReasonModesNotRecorded
+		cond.Message = clampConditionMessage(fmt.Sprintf("%d target(s) record no accelerator mode, so the plan-time "+
+			"check could not judge them and did not refuse them: %s. Run host-health or fingerprint-probe on them "+
+			"to record one", len(check.unrecorded), strings.Join(check.unrecorded, ", ")))
+		log.FromContext(ctx).Info("targets with no recorded accelerator mode were admitted unchecked",
+			"run", run.Name, "nodes", check.unrecorded)
+	}
+	apimeta.SetStatusCondition(&run.Status.Conditions, cond)
+	return true, ctrl.Result{}, nil
+}

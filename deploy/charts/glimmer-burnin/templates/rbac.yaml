@@ -16,6 +16,9 @@ rules:
 {{- else }}
 {{ .Files.Get "rbac/role-rules.yaml" | indent 0 }}
 {{- end }}
+{{- if .Values.drain.allowEviction }}
+{{ .Files.Get "rbac/eviction-rules.yaml" | indent 0 }}
+{{- end }}
 ---
 {{- if .Values.rbac.watchNamespaces }}
 {{/*

@@ -71,6 +71,31 @@ func TestTheClusterRoleGrantsExactlyWhatTheCodeCalls(t *testing.T) {
 
 	granted := grantedByRole(t, filepath.Join(repoRoot(t), "config", "rbac", "role.yaml"))
 
+	// Permissions the code uses only behind an install-time opt-in. The
+	// generated role must NOT grant them; the chart file named grants them
+	// when the opt-in is set, and the operator refuses the feature without it.
+	optional := map[string]string{
+		perm("", "pods/eviction", "create"): "deploy/charts/glimmer-burnin/rbac/eviction-rules.yaml",
+	}
+	for p, file := range optional {
+		if _, used := derived[p]; !used {
+			t.Errorf("%s is listed as an opt-in permission, but no operator code issues it; remove it and %s", p, file)
+		}
+		if granted[p] {
+			t.Errorf("config/rbac/role.yaml grants %s, which is opt-in (granted by %s only); remove its kubebuilder marker", p, file)
+		}
+		inFile := grantedByRules(t, filepath.Join(repoRoot(t), file))
+		if !inFile[p] {
+			t.Errorf("%s does not grant %s", file, p)
+		}
+		for q := range inFile {
+			if _, isOptional := optional[q]; !isOptional {
+				t.Errorf("%s grants %s, which is not an opt-in permission", file, q)
+			}
+		}
+		delete(derived, p)
+	}
+
 	var unused, missing []string
 	for p := range granted {
 		if _, ok := derived[p]; !ok {
@@ -112,8 +137,28 @@ func grantedByRole(t *testing.T, path string) map[string]bool {
 	if err := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096).Decode(&role); err != nil {
 		t.Fatalf("decode %s: %v", path, err)
 	}
+	return permsOf(t, role.Rules)
+}
+
+// grantedByRules reads a bare list of rules, the form the chart's rbac/*.yaml
+// files take.
+func grantedByRules(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []rbacv1.PolicyRule
+	if err := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096).Decode(&rules); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return permsOf(t, rules)
+}
+
+func permsOf(t *testing.T, rules []rbacv1.PolicyRule) map[string]bool {
+	t.Helper()
 	out := map[string]bool{}
-	for _, r := range role.Rules {
+	for _, r := range rules {
 		if len(r.ResourceNames) > 0 || len(r.NonResourceURLs) > 0 {
 			t.Fatalf("rule %+v uses resourceNames or nonResourceURLs, which this audit does not model", r)
 		}
@@ -260,7 +305,15 @@ func derive(t *testing.T) (map[string][]string, []string) {
 					if id, ok := kv.Key.(*ast.Ident); !ok || id.Name != "DisableFor" {
 						continue
 					}
-					if list, ok := kv.Value.(*ast.CompositeLit); ok {
+					list, ok := kv.Value.(*ast.CompositeLit)
+					if id, isIdent := kv.Value.(*ast.Ident); isIdent {
+						// DisableFor: uncached, where `uncached := []client.Object{...}`.
+						// Only the declaring literal counts: an append is
+						// conditional (--cache-owned-only), and a type that is
+						// SOMETIMES cached needs list+watch.
+						list, ok = declaringLiteral(f, s.info, id), declaringLiteral(f, s.info, id) != nil
+					}
+					if ok {
 						for _, o := range list.Elts {
 							uncachedTypes[typeString(deref(s.info.TypeOf(o)))] = true
 						}
@@ -304,6 +357,9 @@ func derive(t *testing.T) (map[string][]string, []string) {
 					}
 					g, r, err := resourceFor(deref(s.info.TypeOf(call.Args[arg])))
 					if err != nil {
+						if mg, mr, found := metadataResource(f, s.info, call.Args[arg]); found {
+							return mg, mr, true
+						}
 						problems = append(problems, fmt.Sprintf("%s: %s: %v", pos, fn.FullName(), err))
 						return "", "", false
 					}
@@ -349,6 +405,12 @@ func derive(t *testing.T) (map[string][]string, []string) {
 					}
 					add(pos, g, r, verb)
 				case fn.Pkg().Path() == clientPkg && recvName == clientPkg+".SubResourceWriter":
+					if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "SubResourceWriter" {
+						// A decorator passing a write through to the writer it
+						// embeds (summary.go). The write is attributed where the
+						// decorator is called, as r.Status().<Verb>.
+						return true
+					}
 					sub := subresourceOf(sel.X)
 					if sub == "" {
 						problems = append(problems, fmt.Sprintf("%s: cannot tell which subresource %s writes", pos, fn.Name()))
@@ -401,7 +463,95 @@ func subresourceOf(x ast.Expr) string {
 	if sel.Sel.Name == "Status" {
 		return "status"
 	}
+	if sel.Sel.Name == "SubResource" && len(call.Args) == 1 {
+		if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			return strings.Trim(lit.Value, "`\"")
+		}
+	}
 	return ""
+}
+
+// declaringLiteral finds the composite literal that declares id in file f
+// (`id := []T{...}` or `var id = []T{...}`), or nil.
+func declaringLiteral(f *ast.File, info *types.Info, id *ast.Ident) *ast.CompositeLit {
+	target := info.Uses[id]
+	var found *ast.CompositeLit
+	ast.Inspect(f, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || as.Tok != token.DEFINE || len(as.Lhs) != len(as.Rhs) {
+			return found == nil
+		}
+		for i, l := range as.Lhs {
+			lid, ok := l.(*ast.Ident)
+			if !ok || lid.Name != id.Name || (target != nil && info.Defs[lid] != nil && info.Defs[lid] != target) {
+				continue
+			}
+			if lit, ok := as.Rhs[i].(*ast.CompositeLit); ok {
+				found = lit
+			}
+		}
+		return found == nil
+	})
+	return found
+}
+
+// metadataResource resolves a metav1.PartialObjectMetadata(List) argument to
+// the resource its SetGroupVersionKind names in the same file:
+// `x.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("NodeList"))`.
+func metadataResource(f *ast.File, info *types.Info, arg ast.Expr) (string, string, bool) {
+	if u, ok := arg.(*ast.UnaryExpr); ok {
+		arg = u.X
+	}
+	id, ok := arg.(*ast.Ident)
+	if !ok || !strings.HasPrefix(typeString(deref(info.TypeOf(id))), metav1Pkg+".PartialObjectMetadata") {
+		return "", "", false
+	}
+	var g, r string
+	var found bool
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "SetGroupVersionKind" || len(call.Args) != 1 {
+			return true
+		}
+		if x, ok := sel.X.(*ast.Ident); !ok || x.Name != id.Name {
+			return true
+		}
+		withKind, ok := call.Args[0].(*ast.CallExpr)
+		if !ok || len(withKind.Args) != 1 {
+			return true
+		}
+		kindLit, ok := withKind.Args[0].(*ast.BasicLit)
+		wsel, ok2 := withKind.Fun.(*ast.SelectorExpr)
+		if !ok || !ok2 {
+			return true
+		}
+		gvSel, ok := wsel.X.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkgID, ok := gvSel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		pkgName, ok := info.Uses[pkgID].(*types.PkgName)
+		if !ok {
+			return true
+		}
+		kind := strings.TrimSuffix(strings.Trim(kindLit.Value, "\""), "List")
+		obj := pkgName.Imported().Scope().Lookup(kind)
+		if obj == nil {
+			return true
+		}
+		var err error
+		g, r, err = resourceFor(obj.Type())
+		found = err == nil
+		return !found
+	})
+	return g, r, found
 }
 
 func deref(t types.Type) types.Type {

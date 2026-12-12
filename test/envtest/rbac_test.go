@@ -210,10 +210,17 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"burnin.glimmer.ai", "nodefingerprints", "", "create", "default", "NodeFingerprint capture"},
 		{"burnin.glimmer.ai", "nodefingerprints", "status", "update", "default", "NodeFingerprint capture"},
 		{"burnin.glimmer.ai", "burninsinks", "status", "update", "default", "delivery health is recorded on the sink"},
+		// Settled detail is written to a run's BurnInResult records before the
+		// status that settles it, and read back before a verdict (issue #630).
+		{"burnin.glimmer.ai", "burninresults", "", "create", "default", "per-execution detail records"},
+		{"burnin.glimmer.ai", "burninresults", "", "update", "default", "per-execution detail records"},
+		{"burnin.glimmer.ai", "burninresults", "", "list", "default", "verdict-time record check"},
 		// Cordoning is a destructive edit to an object the operator does not own.
 		{"", "nodes", "", "update", "", "cordon and release"},
+		{"", "nodes", "", "patch", "", "cordon and release (patchNode), scale-up domain label"},
 		{"", "nodes", "", "watch", "", "target resolution by selector"},
 		{"", "services", "", "create", "default", "Pair rendezvous"},
+		{"", "services", "", "delete", "default", "rendezvous reaping (--reap-rendezvous)"},
 	}
 	forbidden := []check{
 		// One secret is read by name to resolve a sink token. Listing every
@@ -229,11 +236,11 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"apps", "deployments", "", "get", "default", "the operator has no business with workloads"},
 		{"rbac.authorization.k8s.io", "clusterroles", "", "create", "", "no privilege-escalation path"},
 		// Verbs the role used to grant and no code issued (hack/rbac derives
-		// the set from the source). Rendezvous Services are created and then
-		// garbage-collected through their owner reference; nothing is patched.
-		{"", "services", "", "delete", "default", "rendezvous Services are garbage-collected, never deleted"},
-		{"", "services", "", "list", "default", "a rendezvous Service is never read back"},
-		{"", "nodes", "", "patch", "", "cordoning is an Update with a resourceVersion, never a patch"},
+		// the set from the source).
+		// Evict drain is opt-in at install (the chart's drain.allowEviction);
+		// the generated role never grants it, and without it the operator
+		// refuses spec.target.drain.mode Evict rather than failing mid-drain.
+		{"", "pods", "eviction", "create", "default", "eviction is granted only by drain.allowEviction"},
 		{"", "configmaps", "", "patch", "default", "the ConfigMap sink and artifacts use Update"},
 		{"burnin.glimmer.ai", "burninschedules", "", "update", "default", "a schedule is only read and status-updated"},
 		{"burnin.glimmer.ai", "nodefingerprints", "", "update", "default", "fingerprints are created and status-updated"},

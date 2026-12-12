@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
@@ -132,7 +133,31 @@ func podNameForRole(run *burninv1alpha1.BurnInRun, testIndex int, node string, a
 		readable = "-" + role
 	}
 	h := sha256.Sum256([]byte(seed))
-	return fmt.Sprintf("%s-t%d-a%d%s-%s", truncate(run.Name, 36), testIndex, attempt, readable, hex.EncodeToString(h[:4]))
+	return fmt.Sprintf("%s-t%d-a%d%s-%s", truncate(run.Name, 36), testIndex, attempt, readable, hex.EncodeToString(h[:podNameHashBytes(run)]))
+}
+
+// podNameSchemeAnnotation records that a run's pod names carry a 64-bit hash
+// rather than a 32-bit one — issue #627.
+//
+// Every execution of a run with the same test index and attempt differs ONLY in
+// the hash, so 32 bits was the whole of the uniqueness between nodes, and a
+// collision handed one node's pod to another node's execution. The width is
+// chosen when the plan is pinned and read from the run thereafter, because a
+// run in flight across an operator upgrade must keep finding the pods it
+// already created: changing the width under it would look exactly like every
+// pod vanishing at once.
+const podNameSchemeAnnotation = "burnin.glimmer.ai/pod-name-scheme"
+
+// podNameSchemeWide is the only value podNameSchemeAnnotation takes.
+const podNameSchemeWide = "hash64"
+
+// podNameHashBytes is how many bytes of the identity hash a pod name carries:
+// eight for a run pinned by this version, four for one pinned before.
+func podNameHashBytes(run *burninv1alpha1.BurnInRun) int {
+	if run.Annotations[podNameSchemeAnnotation] == podNameSchemeWide {
+		return 8
+	}
+	return 4
 }
 
 // rendezvousServiceName is the headless Service one multi-pod attempt
@@ -460,6 +485,19 @@ func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, er
 	// same hardware, which is precisely the drift pkg/runnerimages exists to
 	// prevent and which its own package comment already records once.
 	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
+}
+
+// setRunNodeCount tells the runner how many nodes the run selected, from the
+// PINNED plan's target list. Applied by every caller that holds the plan rather
+// than threaded through podForTest, whose signature a dozen tests share. It
+// interprets nothing: the count is a fact about the run, and what a runner makes
+// of it (an explained skip, today) is the runner's business.
+func setRunNodeCount(pod *corev1.Pod, nodes int) {
+	if pod == nil || len(pod.Spec.Containers) == 0 {
+		return
+	}
+	c := &pod.Spec.Containers[0]
+	c.Env = append(c.Env, corev1.EnvVar{Name: contract.EnvRunNodeCount, Value: strconv.Itoa(nodes)})
 }
 
 // podForTest builds the pod that executes one attempt of one test on one node.
@@ -851,6 +889,81 @@ func pendingDetail(pod *corev1.Pod) string {
 		}
 	}
 	return ""
+}
+
+// interruptedByDeletion reports whether something deleted this pod before its
+// runner finished — issue #617.
+//
+// A pod carrying a deletion timestamp is on its way out: a drain, a taint
+// eviction, the pod garbage collector or a person with kubectl. While it is
+// still running, whatever it reports next is a runner being SIGTERMed, not a
+// measurement. Once it has terminated it may still have finished FIRST (a pod
+// deleted after it exited, which is harmless), and that is told apart from one
+// killed mid-run by when deletion was requested: the deletion timestamp is the
+// END of the grace period, so the request was that minus the grace seconds. A
+// runner that cannot be shown to have exited before then is treated as
+// interrupted — fail closed, since the alternative reads a SIGTERM-trapping
+// exit 0 as a pass.
+//
+// This operator never deletes the pod of an attempt that is still open: killPods
+// runs only after the attempt's Error is durable, and deleteLivePods only after
+// the run is terminal. So a deletion seen here came from outside.
+func interruptedByDeletion(pod *corev1.Pod) bool {
+	if pod.DeletionTimestamp == nil {
+		return false
+	}
+	if _, terminated, _, _ := podOutcome(pod); !terminated {
+		return true
+	}
+	requested := pod.DeletionTimestamp.Time
+	if g := pod.DeletionGracePeriodSeconds; g != nil {
+		requested = requested.Add(-time.Duration(*g) * time.Second)
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != "runner" {
+			continue
+		}
+		if term := cs.State.Terminated; term != nil && !term.FinishedAt.IsZero() {
+			return !term.FinishedAt.Time.Before(requested)
+		}
+	}
+	return true
+}
+
+// interruptionDetail is what the pod says about why it is being deleted, for
+// the Error message: the DisruptionTarget condition the eviction API, the
+// taint manager and the pod GC set, else the pod-level reason. Empty when the
+// deleter said nothing, which a bare kubectl delete does.
+func interruptionDetail(pod *corev1.Pod) string {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
+			d := c.Reason
+			if m := strings.TrimSpace(c.Message); m != "" {
+				d += ": " + m
+			}
+			return clampPodDetail(d)
+		}
+	}
+	if pod.Status.Reason != "" {
+		d := pod.Status.Reason
+		if m := strings.TrimSpace(pod.Status.Message); m != "" {
+			d += ": " + m
+		}
+		return clampPodDetail(d)
+	}
+	return ""
+}
+
+// podOnNode reports whether a fetched pod is really the one this execution
+// created on node — issue #627.
+//
+// A pod NAME is only a hash of the execution's coordinates, and AlreadyExists is
+// tolerated on create (a retried create after a lost response is ordinary), so
+// a name collision would otherwise hand one node's pod to another node's
+// execution and record its result as theirs. The node label and the hostname
+// selector are what podForTest wrote; both must name the node we expect.
+func podOnNode(pod *corev1.Pod, node string) bool {
+	return pod.Labels[labelNode] == node && pod.Spec.NodeSelector[corev1.LabelHostname] == node
 }
 
 // podLive reports whether a pod is still occupying its node.

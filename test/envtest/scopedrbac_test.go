@@ -110,9 +110,52 @@ func TestNamespacedRBACVariantIsEnoughForARun(t *testing.T) {
 		t.Fatalf("pair run under the namespaced variant: phase %q: %s", run.Status.Phase, summarise(run))
 	}
 
-	// And the point of the variant: nothing namespaced outside the list.
-	var pods corev1.PodList
-	if err := c.List(ctx, &pods, client.InNamespace(elsewhere)); err == nil {
-		t.Error("the namespaced variant can list pods in a namespace it does not watch")
+	// Pre-flight occupancy sees a tenant in a namespace the variant does not
+	// watch: pod list stays cluster-wide for exactly this. A tenant it could
+	// not see would have a burn-in run beside it.
+	occupied := nodeName(t, "scoped-occupied")
+	newNode(t, occupied)
+	tenantPod(t, elsewhere, "tenant", occupied)
+	create(t, runFor(ns, "occupied-run", "node-suite", []string{occupied}, nil))
+	run := d.run("occupied-run", 20)
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("a run onto a node with a tenant in an unwatched namespace: phase %q, want Error: %s",
+			run.Status.Phase, summarise(run))
+	}
+	if !strings.Contains(summarise(run), "NodeOccupied") {
+		t.Errorf("the run was not refused for the tenant in %s: %s", elsewhere, summarise(run))
+	}
+	if pods := d.pods("occupied-run"); len(pods) != 0 {
+		t.Error("a runner pod was created beside a tenant the scoped variant should have seen")
+	}
+
+	// And the point of the variant: outside the list, pods can be listed and
+	// watched (to see occupancy) and nothing else; nothing else namespaced is
+	// reachable; and eviction is not granted anywhere by default.
+	user := impersonated.Impersonate.UserName
+	for _, v := range []string{"list", "watch"} {
+		if !can(t, user, "", "pods", "", v, elsewhere) {
+			t.Errorf("the namespaced variant cannot %s pods in %s; pre-flight would miss tenants there", v, elsewhere)
+		}
+	}
+	for _, c := range []struct{ group, resource, sub, verb string }{
+		{"", "pods", "", "get"},
+		{"", "pods", "", "create"},
+		{"", "pods", "", "delete"},
+		{"", "pods", "", "update"},
+		{"", "pods", "", "patch"},
+		{"", "pods", "log", "get"},
+		{"", "pods", "eviction", "create"},
+		{"", "configmaps", "", "list"},
+		{"", "services", "", "create"},
+		{"burnin.glimmer.ai", "burnintests", "", "list"},
+	} {
+		if can(t, user, c.group, c.resource, c.sub, c.verb, elsewhere) {
+			t.Errorf("the namespaced variant can %s in %s, a namespace it does not watch",
+				describePath(c.group, c.resource, c.sub, c.verb), elsewhere)
+		}
+	}
+	if can(t, user, "", "pods", "eviction", "create", ns) {
+		t.Error("the namespaced variant grants pods/eviction by default; it is opt-in through drain.allowEviction")
 	}
 }

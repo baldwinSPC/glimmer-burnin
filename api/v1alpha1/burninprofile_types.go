@@ -12,23 +12,129 @@ type BurnInProfileSpec struct {
 	// Tests are executed in order. Each references a BurnInTest by name (same
 	// namespace) or inlines a spec.
 	//
-	// Bounded so the apiserver can afford the per-test CEL rules on an inline
-	// test's host access; a suite of more than 64 entries is several suites.
+	// The ceiling is generous (an acceptance suite is a dozen entries) and
+	// exists so the apiserver can bound the cost of the per-entry rules below.
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:MaxItems=256
 	Tests []ProfileTest `json:"tests"`
 
 	// FailFast stops the run at the first failing test (default false — a full
 	// acceptance sweep usually wants every result even after one failure).
 	FailFast bool `json:"failFast,omitempty"`
 
+	// MinimumEvidence is how many REQUIRED test executions must settle Passed
+	// on EACH target node before the run may be Passed (default 1).
+	//
+	// A skipped test is neither a failure nor a pass, so without a floor a run
+	// whose every required test skipped on a node — or a profile with no
+	// required tests at all — would settle Passed having measured nothing
+	// there. A run that has no required failure or error but falls short of
+	// this floor on any node settles Error, with condition EvidenceSufficient
+	// False, reason NoEvidence, and the short nodes named. Optional tests never
+	// count towards it. Raise it to demand more than one required pass per
+	// node; it cannot be lowered below one.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MinimumEvidence *int32 `json:"minimumEvidence,omitempty"`
+
 	// Sinks names BurnInSinks (same namespace) that results are exported to.
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=253
 	Sinks []string `json:"sinks,omitempty"`
+
+	// ManifestRef names a ConfigMap (same namespace) holding the expected
+	// inventory: per inventory metric (biosVersion, gpuVbiosVersions,
+	// nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
+	// pkg/verdict.Manifest shape. It is read once, when the run starts, and
+	// pinned with the plan; every result is then compared with it at verdict
+	// time, deriving <metric>Conformant and manifestNonConformant for the
+	// profile's thresholds to gate. A missing ConfigMap or key, or a manifest
+	// that does not parse, refuses the run as a config Error.
+	// +optional
+	ManifestRef *ManifestRef `json:"manifestRef,omitempty"`
+
+	// AcceleratorModes declares the accelerator modes this profile certifies
+	// in. MIG, vGPU, confidential computing and AMD compute/memory partitions
+	// change what every runner measures without changing the part, so a node
+	// recorded in a mode not accepted here is REFUSED at start — the run is an
+	// Error naming the node and mode, never a pass and never a skip.
+	//
+	// Unset, or an unset field, accepts only the whole-device mode: MIG
+	// disabled, CC off, no virtualisation or pass-through, SPX, NPS1. The
+	// policy also reaches every host-health test as BURNIN_ACCELERATOR_MODES,
+	// so the runner judges against the same declaration.
+	// +optional
+	AcceleratorModes *AcceleratorModePolicy `json:"acceleratorModes,omitempty"`
 }
 
+// AcceleratorModePolicy lists, per mode dimension, the values a profile
+// accepts. An empty list keeps that dimension's whole-device default; "any"
+// accepts every value. The vocabulary is pkg/contract's
+// AcceleratorModeDimensions.
+type AcceleratorModePolicy struct {
+	// MIG: enabled, disabled. A part with no MIG is judged as disabled.
+	// +optional
+	// +kubebuilder:validation:items:Enum=enabled;disabled;any
+	MIG []string `json:"mig,omitempty"`
+	// CC is NVIDIA confidential computing: on, off, devtools.
+	// +optional
+	// +kubebuilder:validation:items:Enum=on;off;devtools;any
+	CC []string `json:"cc,omitempty"`
+	// Virtualization: none, passthrough, vgpu, hostvgpu, hostvsga.
+	// +optional
+	// +kubebuilder:validation:items:Enum=none;passthrough;vgpu;hostvgpu;hostvsga;any
+	Virtualization []string `json:"virtualization,omitempty"`
+	// ComputePartition is the AMD compute partition: spx, dpx, tpx, qpx, cpx.
+	// +optional
+	// +kubebuilder:validation:items:Enum=spx;dpx;tpx;qpx;cpx;any
+	ComputePartition []string `json:"computePartition,omitempty"`
+	// MemoryPartition is the AMD memory partition (NPS): nps1, nps2, nps3,
+	// nps4, nps6, nps8.
+	// +optional
+	// +kubebuilder:validation:items:Enum=nps1;nps2;nps3;nps4;nps6;nps8;any
+	MemoryPartition []string `json:"memoryPartition,omitempty"`
+}
+
+// ManifestRef locates a manifest in a ConfigMap.
+type ManifestRef struct {
+	// Name is the ConfigMap's name, in the profile's namespace.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// Key is the data key holding the manifest JSON. Ignored when PerModel is
+	// set.
+	// +kubebuilder:default=manifest.json
+	// +optional
+	Key string `json:"key,omitempty"`
+	// PerModel makes every key of the ConfigMap one model's manifest. A result
+	// is compared with the manifest of the node's accelerator model as the
+	// hardware catalog names it (fingerprint-probe's acceleratorModels), the
+	// key being that name with every character outside [-._a-zA-Z0-9]
+	// replaced by '-' ("NVIDIA H100 SXM5 80GB" -> "NVIDIA-H100-SXM5-80GB").
+	// The key "default" serves a model with no key of its own and a node with
+	// no catalogued accelerator. A node holding two models, or a model with
+	// neither its own key nor a default, derives no conformance at all, so
+	// its conformance gates fail closed and manifestDetail says why.
+	// +optional
+	PerModel bool `json:"perModel,omitempty"`
+}
+
+// ManifestDefaultModelKey is the per-model manifest key used when the node's
+// model has none of its own.
+const ManifestDefaultModelKey = "default"
+
+// ManifestKeyDefault is the data key read when ManifestRef.Key is empty.
+const ManifestKeyDefault = "manifest.json"
+
 // ProfileTest references a BurnInTest or inlines one.
+//
+// Exactly one of the two is refused by the apiserver as well as by the
+// reconciler: before the rule existed, a profile naming both (or neither) was
+// accepted and every run of it ended as a terminal configuration Error, which
+// told the author nothing until a run had already been created against it.
+// +kubebuilder:validation:XValidation:rule="(has(self.testRef) && size(self.testRef) > 0) != has(self.inline)",message="exactly one of testRef or inline must be set"
 type ProfileTest struct {
 	// TestRef names an existing BurnInTest.
+	// +kubebuilder:validation:MaxLength=253
 	TestRef string `json:"testRef,omitempty"`
 	// Inline defines the test directly (mutually exclusive with TestRef).
 	Inline *BurnInTestSpec `json:"inline,omitempty"`
@@ -51,6 +157,7 @@ type ProfileTest struct {
 	// Empty means one execution, exactly as before. A profile with no variants
 	// plans identically to one written before variants existed.
 	// +optional
+	// +kubebuilder:validation:MaxItems=64
 	Variants []TestVariant `json:"variants,omitempty"`
 }
 
@@ -123,11 +230,19 @@ type BurnInProfileStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bip,categories=burnin
-// +kubebuilder:printcolumn:name="Tests",type=integer,JSONPath=`.spec.tests[*]`
+// +kubebuilder:printcolumn:name="FailFast",type=boolean,JSONPath=`.spec.failFast`
+// +kubebuilder:printcolumn:name="MinEvidence",type=integer,JSONPath=`.spec.minimumEvidence`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // BurnInProfile is an ordered acceptance suite of BurnInTests.
+//
+// There is no Tests column. One used to point an integer column at the tests
+// LIST, which the apiserver cannot count and so rendered blank on every row; a
+// count would need a status field, and nothing reconciles a profile to write
+// one.
 type BurnInProfile struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -153,10 +268,29 @@ type TargetSelector struct {
 	// a Pair test against one node, or three, is a terminal configuration Error
 	// naming the count it got, never a run that quietly measures something
 	// else.
+	//
+	// Bounded by Kubernetes' documented per-cluster node limit; the bound is
+	// what lets the apiserver price the run's immutability rule.
+	// +kubebuilder:validation:MaxItems=5000
+	// +kubebuilder:validation:items:MaxLength=253
 	NodeNames []string `json:"nodeNames,omitempty"`
 	// NodeSelector selects nodes by label (e.g. glimmer.ai/interconnect=roce-200g).
 	// The same exactly-two rule applies to what it resolves to.
+	// +kubebuilder:validation:MaxProperties=64
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// Rack selects every node whose rack label (the run's racks.topologyKey,
+	// else the operator's --rack-topology-key, else
+	// topology.kubernetes.io/zone) has this value. It is ANDed with
+	// NodeSelector, so "the GPU nodes in rack r12" is both together. Ignored
+	// when NodeNames is set.
+	// +optional
+	Rack string `json:"rack,omitempty"`
 	// Tolerations applied to every test pod so it can land on tainted GPU nodes.
+	// +kubebuilder:validation:MaxItems=64
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+	// Drain decides what the run does about pods already on a node before it
+	// puts load there: refuse the node (default), evict them through the
+	// Eviction API honouring PodDisruptionBudgets, or nothing. See DrainSpec.
+	// +optional
+	Drain *DrainSpec `json:"drain,omitempty"`
 }

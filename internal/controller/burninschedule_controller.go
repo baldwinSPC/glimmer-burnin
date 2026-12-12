@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -93,6 +94,29 @@ type BurnInScheduleReconciler struct {
 
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
+
+	// DefaultRunTTL is the ttlSecondsAfterFinished given to a run whose
+	// schedule's template sets none. The manager defaults it to a week
+	// (--schedule-run-ttl); zero leaves it unset, so the run is kept until
+	// history GC removes it. A template's own value, including an explicit 0, always
+	// wins: that is a decision somebody wrote down. Issue #645.
+	DefaultRunTTL time.Duration
+}
+
+// runTTL is the TTL a created run carries: the template's, else the default.
+func (r *BurnInScheduleReconciler) runTTL(tpl *burninv1alpha1.BurnInRunTemplate) *int32 {
+	if tpl.TTLSecondsAfterFinished != nil {
+		return copyInt32(tpl.TTLSecondsAfterFinished)
+	}
+	secs := int64(r.DefaultRunTTL / time.Second)
+	if secs <= 0 {
+		return nil
+	}
+	if secs > math.MaxInt32 {
+		secs = math.MaxInt32
+	}
+	v := int32(secs)
+	return &v
 }
 
 func (r *BurnInScheduleReconciler) now() time.Time {
@@ -297,12 +321,29 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			MaxConcurrentNodes:      &maxConcurrent,
 			RetryOnErrorLimit:       &retryOnError,
 			DeadlineSeconds:         copyInt32(tpl.DeadlineSeconds),
-			TTLSecondsAfterFinished: copyInt32(tpl.TTLSecondsAfterFinished),
+			TTLSecondsAfterFinished: r.runTTL(&tpl),
 			// Written explicitly for the same reason the two above are: whether
 			// a run measured or certified is exactly the thing an audit reads
 			// off the object months later, and inheriting it silently from a
 			// template that has since been edited would leave that unanswerable.
 			Baseline: copyBool(tpl.Baseline),
+			// The node policy rides along deep-copied, so an unattended schedule
+			// checks its targets and holds a failed node exactly as a hand-made
+			// run with the same template would. The drain needs no line here:
+			// it lives in Target, copied whole above.
+			Preflight: tpl.Preflight.DeepCopy(),
+			OnFailure: tpl.OnFailure.DeepCopy(),
+			// A scheduled run QUEUES behind a run holding one of its nodes
+			// unless the template says otherwise: nobody is at the keyboard at
+			// 03:00 to re-create a refused tick, and a refusal there is a tick
+			// silently lost. The wait is bounded by the schedule's own starting
+			// deadline — a run that cannot start within it is a missed tick,
+			// which is what that field already means for a tick the controller
+			// was down for. Written explicitly, like the fields above, so the
+			// run object says how it was admitted.
+			Admission:               scheduledAdmission(tpl.Admission),
+			StartingDeadlineSeconds: positiveInt32(sched.Spec.StartingDeadlineSeconds),
+			Racks:                   tpl.Racks.DeepCopy(),
 		},
 	}
 	// The owner reference is what makes the Owns() watch, history GC and
@@ -623,6 +664,25 @@ func boolOrDefault(p *bool, def bool) bool {
 		return def
 	}
 	return *p
+}
+
+// scheduledAdmission is the admission policy a scheduled run gets: the
+// template's, else Queue.
+func scheduledAdmission(p burninv1alpha1.AdmissionPolicy) burninv1alpha1.AdmissionPolicy {
+	if p == "" {
+		return burninv1alpha1.AdmissionQueue
+	}
+	return p
+}
+
+// positiveInt32 copies p when it is set and above zero. A schedule's starting
+// deadline may be 0, which a run's may not: a queued run with no time at all to
+// start is a refused run, and Admission Refuse already says that.
+func positiveInt32(p *int32) *int32 {
+	if p == nil || *p <= 0 {
+		return nil
+	}
+	return copyInt32(p)
 }
 
 func copyInt32(p *int32) *int32 {

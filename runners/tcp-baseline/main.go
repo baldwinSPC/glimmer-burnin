@@ -387,7 +387,7 @@ func waitForListener(host string, port int, within time.Duration) error {
 	for attempt := 1; ; attempt++ {
 		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			if attempt > 1 {
 				logf("tcp-baseline: listener on %s appeared after %d attempt(s)", addr, attempt)
 			}

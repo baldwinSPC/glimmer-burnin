@@ -42,7 +42,7 @@ rule that came out of it is to ship thresholdless, measure the fleet, then pin.
 
 ## Where it is today
 
-Node, Pair and Group scopes all execute. Eleven runner images and the operator
+Node, Pair and Group scopes all execute. Fourteen runner images (see `pkg/runnerimages/images.go`) and the operator
 publish for `linux/amd64` and `linux/arm64`. Verdicts carry every violated
 threshold classified by cause, so a reader can tell a hardware shortfall from an
 unusable report from a broken gate. Thresholds are linted at three surfaces:
@@ -104,14 +104,15 @@ scarce resource, which is time on silicon.
 | `gpu-burn` | Sustained compute, SDC detection | Node | shipped | later | — | shipped |
 | `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | later | — | shipped |
 | `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
-| `power-swing` | Load transients, VRM/PSU behaviour | Node | planned | — | — | [#166] |
+| `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | — | — | in tree, not hardware-verified · [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | planned | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
 | `rvs-diag` | AMD vendor diagnostic suite | Node | — | planned | — | [#169] |
-| `xpum-diag` | Intel vendor diagnostic suite | Node | — | — | spike | [#172] |
+| `xpu-diag` | Intel vendor diagnostic suite | Node | — | — | parked (unverified, unpublished) | [#172] · [#474] · [#695] |
+| `memory-retention` | DRAM retention: hold a pattern untouched, then verify | Node | in tree | in tree | in tree | in tree (vendor-free) |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
 | `nccl` | Collective bandwidth | Pair, Group | shipped | planned | later | shipped · [#118] · [#170] |
@@ -393,5 +394,7 @@ version, never a re-push.
 [#546]: https://github.com/baldwinSPC/glimmer-burnin/issues/546
 [#547]: https://github.com/baldwinSPC/glimmer-burnin/issues/547
 [#548]: https://github.com/baldwinSPC/glimmer-burnin/issues/548
+[#474]: https://github.com/baldwinSPC/glimmer-burnin/issues/474
+[#695]: https://github.com/baldwinSPC/glimmer-burnin/issues/695
 [#302]: https://github.com/baldwinSPC/glimmer-burnin/issues/302
 [docs/dev/new-testkind-playbook.md]: dev/new-testkind-playbook.md

@@ -1,0 +1,15 @@
+# Added to the manager's ClusterRole only when drain.allowEviction is true,
+# which also starts the manager with --allow-eviction. It is what
+# spec.target.drain mode Evict needs: the Eviction API, never a pod delete,
+# because eviction is what honours a PodDisruptionBudget. Cluster-wide in both
+# RBAC variants, because the pods on a target node can be in any namespace.
+#
+# Never in the generated role (config/rbac/role.yaml); hack/rbac holds both
+# halves of that. Without it the operator refuses an Evict drain at run start
+# with reason EvictionNotGranted.
+- apiGroups:
+  - ""
+  resources:
+  - pods/eviction
+  verbs:
+  - create

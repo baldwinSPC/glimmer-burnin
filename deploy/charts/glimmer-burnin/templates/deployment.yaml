@@ -44,6 +44,14 @@ spec:
             {{- end }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             - --health-probe-bind-address=:{{ .Values.health.port }}
+            - --max-concurrent-reconciles={{ .Values.scale.maxConcurrentReconciles }}
+            - --cache-owned-only={{ .Values.scale.cacheOwnedOnly }}
+            - --admission-index={{ .Values.scale.admissionIndex }}
+            - --reap-rendezvous={{ .Values.gc.reapRendezvous }}
+            {{- with .Values.gc.scheduleRunTTL }}
+            - --schedule-run-ttl={{ . }}
+            {{- end }}
+            - --allow-eviction={{ .Values.drain.allowEviction }}
             {{- with .Values.rbac.watchNamespaces }}
             - --watch-namespaces={{ join "," . }}
             {{- end }}

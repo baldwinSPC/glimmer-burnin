@@ -302,6 +302,13 @@ func (k *kernelLogProbe) emit(out *emitter) {
 		out.setInt(keyXidCount, k.win.xid)
 		out.setInt("kernel_hw_errors", k.win.hw)
 		out.setInt("kernel_fatal_errors", k.win.fatal)
+		// Classified signatures (kernsig.go). The counts always print, zero
+		// included, because they come from the same completed scan as xid_count.
+		out.setInt(keyXidFatalCount, k.win.sig.xidFatal)
+		out.setInt(keyAMDGPUFatalCount, k.win.sig.amdFatal)
+		setLabel(out, "xid_codes", k.win.sig.xidCodesLabel())
+		setLabel(out, "amdgpu_signatures", k.win.sig.amdClassesLabel())
+		setLabel(out, "kernel_fatal_devices", k.win.sig.fatalDevicesLabel())
 	}
 	if k.baselineOK {
 		out.setInt("xid_preexisting", k.pre.xid)
@@ -323,9 +330,13 @@ func (k *kernelLogProbe) emit(out *emitter) {
 //
 // The tallies are independent, not a partition: a fatal GHES line also carries
 // the "[Hardware Error]" prefix and is counted by both hw and fatal.
-type messageCounter struct{ xid, hw, fatal int64 }
+type messageCounter struct {
+	xid, hw, fatal int64
+	sig            sigTally
+}
 
 func (c *messageCounter) visit(m string) {
+	c.sig.classify(m)
 	if xidPattern.MatchString(m) {
 		c.xid++
 	}
@@ -532,3 +543,11 @@ func (f *fileSource) scan(visit func(string)) error {
 }
 
 func (f *fileSource) close() {}
+
+// setLabel records a label only when it has content: an empty label is not a
+// measurement and an absent one is how a clean window reads.
+func setLabel(out *emitter, key, v string) {
+	if v != "" {
+		out.set(key, v)
+	}
+}
