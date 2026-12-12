@@ -63,6 +63,40 @@ spec:
               NodeFingerprintStatus is the captured identity — the baseline a burn-in
               verdict is bound to, and the drift detector between runs.
             properties:
+              acceleratorModes:
+                description: |-
+                  AcceleratorModes is the node's accelerator mode as the runners last
+                  MEASURED it: MIG, CC and virtualisation from host-health, AMD partitions
+                  from host-health or fingerprint-probe. A run reads it at start and
+                  refuses a node in a mode its profile did not declare.
+
+                  NOT part of Digest. A mode change is a change in what a verdict
+                  describes and arguably belongs in it, but folding a new field in changes
+                  the digest scheme, which is a decision taken once, deliberately, and not
+                  as a side effect of recording a field.
+                properties:
+                  cc:
+                    type: string
+                  computePartition:
+                    type: string
+                  memoryPartition:
+                    type: string
+                  mig:
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the newest of those results finished.
+                    format: date-time
+                    type: string
+                  sources:
+                    description: |-
+                      Sources names the results the modes were read from, as
+                      "<namespace>/<run>/<test>".
+                    items:
+                      type: string
+                    type: array
+                  virtualization:
+                    type: string
+                type: object
               capturedAt:
                 description: |-
                   CapturedAt is when this identity was last OBSERVED TO CHANGE, not when it
@@ -160,6 +194,53 @@ spec:
                   - index
                   type: object
                 type: array
+              hardwareDigest:
+                description: |-
+                  HardwareDigest and SoftwareDigest are Digest split in two (#732).
+                  HardwareDigest covers the labels, GPUs and NICs; SoftwareDigest covers the
+                  OS image and kernel. A change in the hardware one means the node is a
+                  different machine and its verdict is stale (ConditionNodeFingerprintVerdictStale);
+                  a change in the software one alone is routine patching and sets
+                  ConditionNodeFingerprintSoftwareDrifted until a later run passes. Digest
+                  itself is unchanged, so the split moves no scheme version. Empty on a
+                  fingerprint captured before the split: the first pass fills them without
+                  any claim about change.
+                type: string
+              inventory:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Inventory is what the node's own hardware reported about itself in the
+                  latest finished fingerprint-probe result for it: BIOS, BMC, GPU VBIOS
+                  and InfoROM, NIC and NVMe firmware, the BIOS settings the OS can read,
+                  driver and CUDA versions, and identities as digests only (GPU UUIDs and
+                  serials, system and board serials). Keyed by the metric name the runner
+                  emitted; "n/a" where the runner declared it could not read one.
+
+                  It is NOT part of Digest. A component that changes between two
+                  fingerprint-probe results, with both values known, sets Drifted with
+                  reason InventoryChanged; a component that becomes unreadable, or is seen
+                  for the first time, is not drift. Keeping it out of the digest means the
+                  first ingestion on every node is not reported as a fleet-wide change and
+                  the digest scheme need not move.
+                type: object
+              inventorySource:
+                description: InventorySource names the result Inventory was read from.
+                properties:
+                  finishedAt:
+                    description: FinishedAt is when that result finished.
+                    format: date-time
+                    type: string
+                  run:
+                    description: Run is the BurnInRun, as namespace/name.
+                    type: string
+                  test:
+                    description: Test is the result's test name within the run.
+                    type: string
+                required:
+                - run
+                - test
+                type: object
               kernel:
                 type: string
               labels:
@@ -205,6 +286,8 @@ spec:
                 format: int64
                 type: integer
               osImage:
+                type: string
+              softwareDigest:
                 type: string
             type: object
         type: object
@@ -257,6 +340,40 @@ spec:
               NodeFingerprintStatus is the captured identity — the baseline a burn-in
               verdict is bound to, and the drift detector between runs.
             properties:
+              acceleratorModes:
+                description: |-
+                  AcceleratorModes is the node's accelerator mode as the runners last
+                  MEASURED it: MIG, CC and virtualisation from host-health, AMD partitions
+                  from host-health or fingerprint-probe. A run reads it at start and
+                  refuses a node in a mode its profile did not declare.
+
+                  NOT part of Digest. A mode change is a change in what a verdict
+                  describes and arguably belongs in it, but folding a new field in changes
+                  the digest scheme, which is a decision taken once, deliberately, and not
+                  as a side effect of recording a field.
+                properties:
+                  cc:
+                    type: string
+                  computePartition:
+                    type: string
+                  memoryPartition:
+                    type: string
+                  mig:
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the newest of those results finished.
+                    format: date-time
+                    type: string
+                  sources:
+                    description: |-
+                      Sources names the results the modes were read from, as
+                      "<namespace>/<run>/<test>".
+                    items:
+                      type: string
+                    type: array
+                  virtualization:
+                    type: string
+                type: object
               capturedAt:
                 description: |-
                   CapturedAt is when this identity was last OBSERVED TO CHANGE, not when it
@@ -354,6 +471,53 @@ spec:
                   - index
                   type: object
                 type: array
+              hardwareDigest:
+                description: |-
+                  HardwareDigest and SoftwareDigest are Digest split in two (#732).
+                  HardwareDigest covers the labels, GPUs and NICs; SoftwareDigest covers the
+                  OS image and kernel. A change in the hardware one means the node is a
+                  different machine and its verdict is stale (ConditionNodeFingerprintVerdictStale);
+                  a change in the software one alone is routine patching and sets
+                  ConditionNodeFingerprintSoftwareDrifted until a later run passes. Digest
+                  itself is unchanged, so the split moves no scheme version. Empty on a
+                  fingerprint captured before the split: the first pass fills them without
+                  any claim about change.
+                type: string
+              inventory:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Inventory is what the node's own hardware reported about itself in the
+                  latest finished fingerprint-probe result for it: BIOS, BMC, GPU VBIOS
+                  and InfoROM, NIC and NVMe firmware, the BIOS settings the OS can read,
+                  driver and CUDA versions, and identities as digests only (GPU UUIDs and
+                  serials, system and board serials). Keyed by the metric name the runner
+                  emitted; "n/a" where the runner declared it could not read one.
+
+                  It is NOT part of Digest. A component that changes between two
+                  fingerprint-probe results, with both values known, sets Drifted with
+                  reason InventoryChanged; a component that becomes unreadable, or is seen
+                  for the first time, is not drift. Keeping it out of the digest means the
+                  first ingestion on every node is not reported as a fleet-wide change and
+                  the digest scheme need not move.
+                type: object
+              inventorySource:
+                description: InventorySource names the result Inventory was read from.
+                properties:
+                  finishedAt:
+                    description: FinishedAt is when that result finished.
+                    format: date-time
+                    type: string
+                  run:
+                    description: Run is the BurnInRun, as namespace/name.
+                    type: string
+                  test:
+                    description: Test is the result's test name within the run.
+                    type: string
+                required:
+                - run
+                - test
+                type: object
               kernel:
                 type: string
               labels:
@@ -399,6 +563,8 @@ spec:
                 format: int64
                 type: integer
               osImage:
+                type: string
+              softwareDigest:
                 type: string
             type: object
         type: object

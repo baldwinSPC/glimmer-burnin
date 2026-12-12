@@ -281,6 +281,7 @@ func (r *BurnInRunReconciler) startPair(
 		peerNode: clientNode,
 	})
 	r.expectAccelerators(ctx, serverNode, pod)
+	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
 		// and it is machinery, not hardware.
@@ -390,6 +391,7 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 		peerNode: serverNode,
 	})
 	r.expectAccelerators(ctx, clientNode, pod)
+	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,
 			runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})

@@ -339,8 +339,8 @@ Two consequences a runner author should know:
   emitting one is outside that machinery; document it, and do not gate on it.
 
 Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`)
-saying how the number combines when a test runs in segments. Nothing consumes it
-yet. The distinction that bites is lifetime versus windowed: `xidEvents` is
+saying how the number combines when a test runs in segments. The segmented-soak
+path (`internal/controller/soak.go`) folds each window through it. The distinction that bites is lifetime versus windowed: `xidEvents` is
 differenced over the window and sums, while `eccUncorrectedLifetime` and
 `remappedRows` are NVML aggregates since reset and take `Last` — summing those would report a node
 with four remapped rows as having twelve after a three-segment soak.
@@ -355,6 +355,7 @@ with four remapped rows as having twelve after a three-segment soak.
 |---|---|
 | `BURNIN_DURATION_SECONDS` | how long the test should run |
 | `BURNIN_ATTEMPT` | which attempt this is (1-based). A runner may use it for seeding or logging; nothing in the contract depends on it |
+| `BURNIN_RUN_NODE_COUNT` | how many nodes the run selected for this test: the whole target list in a cluster, at every scope. On bare metal, this host alone (1), two at Pair scope with a peer, `BURNIN_NRANKS` at Group scope. Explanatory only: a runner may use it to say *why* it skipped ("only one node in scope for a collective; nothing to pair with"), no verdict may depend on it, and its absence means "unknown", never "one". Reserved: a profile cannot set it |
 | `BURNIN_VARIANT_<AXIS>` | one per variant axis, axis name upper-cased, value passed through uninterpreted |
 | `BURNIN_RESOURCE_LIMITS` | the pod's own `spec.resources.limits`, verbatim: `name=quantity,…` in sorted key order (`memory=2Gi,nvidia.com/gpu=8,rdma/hca=1`). Absent when the test declares no limits. A multi-device runner reads its own vendor's count-shaped names out of it to learn how many accelerators it was ALLOCATED, as distinct from how many it can see — the operator interprets nothing. See [docs/dev/multi-device.md](dev/multi-device.md) |
 | `BURNIN_EXPECTED_ACCELERATORS` | how many accelerators the operator knows the node carries, from its NodeFingerprint; set only when positive and when the node's accelerators are all one vendor, absent otherwise (absent means unknown). A device runner that sees none, or fewer than the smaller of this and its own allocation, exits 1 with a message starting `ExpectedHardwareAbsent` and naming `devicesMissing=N`, instead of reporting Skip. The Go runners that skip on no device (nccl, dcgm-diag) and host-health, which never skips, do the same through the stamped `acceleratorShortfall` helper. See [docs/dev/multi-device.md](dev/multi-device.md) |

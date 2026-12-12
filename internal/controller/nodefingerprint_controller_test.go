@@ -466,8 +466,10 @@ func TestNodeFingerprint_DriftIsStickyOnceRaised(t *testing.T) {
 }
 
 // A kernel or OS change moves the whole driver stack under a verdict measured
-// on the old one. That is drift, deliberately.
-func TestNodeFingerprint_KernelUpgradeIsDrift(t *testing.T) {
+// on the old one, but it is routine patching, not a different machine: since
+// the hardware/software split (#732) it is recorded as SoftwareDrifted and
+// does not raise Drifted or make the verdict stale.
+func TestNodeFingerprint_KernelUpgradeIsSoftwareDrift(t *testing.T) {
 	h := newNFPHarness(t, nfpNode("spark-a", sparkLabels()))
 	h.reconcile("spark-a")
 
@@ -481,9 +483,13 @@ func TestNodeFingerprint_KernelUpgradeIsDrift(t *testing.T) {
 	}
 	h.reconcile("spark-a")
 
-	cond := drifted(h.fingerprint("spark-a"))
+	fp := h.fingerprint("spark-a")
+	if cond := drifted(fp); cond == nil || cond.Status != metav1.ConditionFalse {
+		t.Fatalf("kernel change raised hardware drift: %+v", cond)
+	}
+	cond := softCond(fp)
 	if cond == nil || cond.Status != metav1.ConditionTrue {
-		t.Fatalf("kernel change gave %+v, want Drifted=True", cond)
+		t.Fatalf("kernel change gave %+v, want SoftwareDrifted=True", cond)
 	}
 	if !strings.Contains(cond.Message, "kernel") {
 		t.Errorf("message does not name the kernel change: %q", cond.Message)

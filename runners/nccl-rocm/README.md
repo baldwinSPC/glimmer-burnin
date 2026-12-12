@@ -219,7 +219,7 @@ requested transport that is not available, or an unrecognised
 `BURNIN_NCCL_MODE`/`BURNIN_NCCL_TRANSPORT`. Hardware unjudged, retry available.
 
 **Skip (2)** — a Node-scope invocation with fewer than two devices — every
-Strix Halo box, one iGPU each.
+Strix Halo box, one iGPU each. When the operator reports `BURNIN_RUN_NODE_COUNT=1` the reason leads with "only one node in scope for a collective; nothing to pair with". That count only changes the wording; the decision is still the device count. A Pair or Group test over one node is refused at plan time as an `Error` (a misconfigured run), not skipped.
 
 ## Status — read before pinning
 

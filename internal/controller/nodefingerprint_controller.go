@@ -114,7 +114,11 @@ func (r *NodeFingerprintReconciler) uncached() client.Reader {
 // hash input and the stored value, so a change to what counts as salient
 // re-baselines every node instead of announcing a fleet-wide hardware change.
 // Bump it whenever the set of digested facts changes.
-const digestSchemeVersion = "v1"
+//
+// v2: GPU model and architecture come from pkg/hwcatalog where the node
+// publishes PCI IDs (#766), so those values change spelling on such nodes
+// with no hardware change.
+const digestSchemeVersion = "v2"
 
 // maxGPUsPerFingerprint bounds how many GPUInfo entries one label may
 // materialise. A malformed or hostile `gpu.count` must not be able to inflate
@@ -129,6 +133,7 @@ const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccou
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch
 // The reaper reads the run a cordon stamp names, and edits the node to give it
 // back, so this controller needs more than the read access fingerprinting alone
 // would call for. See cordonreaper.go.
@@ -202,6 +207,11 @@ func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.
 
 	before := fp.Status.DeepCopy()
 	desired.Conditions = slices.Clone(before.Conditions)
+	// Accelerator modes come from runs' results, not from the node; see
+	// acceleratormodes.go. Deliberately outside the digest.
+	if desired.AcceleratorModes, err = r.nodeModesFromRuns(ctx, before.AcceleratorModes, node.Name); err != nil {
+		return res, err
+	}
 
 	// CapturedAt marks the last CHANGE, not the last look: nodes emit status
 	// heartbeats constantly, and a timestamp that moved with them would rewrite
@@ -219,6 +229,18 @@ func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.
 		change = describeDrift(before, &desired)
 	}
 	applyDriftCondition(&desired, drift, change, fp.Generation)
+	drift = r.splitDrift(before, &desired, drift, fp.Generation)                                   // nodefingerprint_stale.go
+	invChange, cosmetic, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if err := r.settleVerdict(ctx, node.Name, &desired, invChange, fp.Generation); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.syncRequalifyLabel(ctx, fp, &desired); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	if reflect.DeepEqual(*before, desired) {
 		return res, nil
@@ -228,6 +250,13 @@ func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
+	r.recordCosmeticEvidence(fp, node.Name, cosmetic) // nodefingerprint_driftclass.go
+	if invChange != "" {
+		logger.Info("node firmware inventory drifted", "node", node.Name, "fingerprint", fp.Name, "change", invChange)
+		r.event(fp, corev1.EventTypeWarning, burninv1alpha1.EventReasonHardwareDrift,
+			fmt.Sprintf("firmware inventory of node %s changed: %s — verdicts recorded before it describe other firmware",
+				node.Name, invChange))
+	}
 	if drift == driftChanged {
 		logger.Info("node hardware identity drifted",
 			"node", node.Name, "fingerprint", fp.Name, "change", change)
@@ -759,17 +788,21 @@ func (f *gpuFacts) fillFrom(other *gpuFacts) {
 //
 // Labels win for each identified vendor. On a hybrid node, a device plugin
 // can advertise the other vendor solely through its allocatable resources.
+//
+// Either way, where the node publishes its PCI IDs the hardware catalog then
+// decides the model and architecture (see nodefingerprint_catalog.go): a part
+// identified by what the device reports outranks a publisher's spelling of it.
 func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
 	labelled := gpusFromLabels(node.Labels)
 	allocated := gpusFromAllocatable(node.Status.Allocatable)
 	if len(labelled) == 0 {
-		return allocated
+		return applyCatalog(applyPCIVendors(allocated, node.Labels), node.Labels)
 	}
 	seen := map[string]bool{}
 	for _, gpu := range labelled {
 		if gpu.Vendor == "" || gpu.Vendor == "unknown" {
 			// Unattributed labels could describe the same physical devices.
-			return labelled
+			return applyCatalog(applyPCIVendors(labelled, node.Labels), node.Labels)
 		}
 		seen[gpu.Vendor] = true
 	}
@@ -781,7 +814,9 @@ func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
 			labelled = append(labelled, gpu)
 		}
 	}
-	return labelled
+	// Vendor first: the catalog matches parts to GPUs by vendor name, so a
+	// vendor the devices do not report must not be the key a part is found by.
+	return applyCatalog(applyPCIVendors(labelled, node.Labels), node.Labels)
 }
 
 // acceleratorResourceNames is the NAME part of an extended resource that means
@@ -1161,6 +1196,8 @@ func (r *NodeFingerprintReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Node{}, builder.WithPredicates(nodeIdentityChanged())).
 		Watches(&burninv1alpha1.NodeFingerprint{}, handler.EnqueueRequestsFromMapFunc(r.nodeForFingerprint)).
+		Watches(&burninv1alpha1.BurnInRun{}, handler.EnqueueRequestsFromMapFunc(r.nodesForInventoryRun)).
+		Watches(&burninv1alpha1.BurnInRun{}, handler.EnqueueRequestsFromMapFunc(r.nodesForRunModes)).
 		Named("nodefingerprint").
 		Complete(r)
 }

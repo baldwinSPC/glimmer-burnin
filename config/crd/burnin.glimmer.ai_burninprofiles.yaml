@@ -63,11 +63,122 @@ spec:
               and the overall verdict policy. A profile is what an operator "runs" against
               hardware ("acceptance", "quick-smoke", "pair-network").
             properties:
+              acceleratorModes:
+                description: |-
+                  AcceleratorModes declares the accelerator modes this profile certifies
+                  in. MIG, vGPU, confidential computing and AMD compute/memory partitions
+                  change what every runner measures without changing the part, so a node
+                  recorded in a mode not accepted here is REFUSED at start — the run is an
+                  Error naming the node and mode, never a pass and never a skip.
+
+                  Unset, or an unset field, accepts only the whole-device mode: MIG
+                  disabled, CC off, no virtualisation or pass-through, SPX, NPS1. The
+                  policy also reaches every host-health test as BURNIN_ACCELERATOR_MODES,
+                  so the runner judges against the same declaration.
+                properties:
+                  cc:
+                    description: 'CC is NVIDIA confidential computing: on, off, devtools.'
+                    items:
+                      enum:
+                      - "on"
+                      - "off"
+                      - devtools
+                      - any
+                      type: string
+                    type: array
+                  computePartition:
+                    description: 'ComputePartition is the AMD compute partition: spx,
+                      dpx, tpx, qpx, cpx.'
+                    items:
+                      enum:
+                      - spx
+                      - dpx
+                      - tpx
+                      - qpx
+                      - cpx
+                      - any
+                      type: string
+                    type: array
+                  memoryPartition:
+                    description: |-
+                      MemoryPartition is the AMD memory partition (NPS): nps1, nps2, nps3,
+                      nps4, nps6, nps8.
+                    items:
+                      enum:
+                      - nps1
+                      - nps2
+                      - nps3
+                      - nps4
+                      - nps6
+                      - nps8
+                      - any
+                      type: string
+                    type: array
+                  mig:
+                    description: 'MIG: enabled, disabled. A part with no MIG is judged
+                      as disabled.'
+                    items:
+                      enum:
+                      - enabled
+                      - disabled
+                      - any
+                      type: string
+                    type: array
+                  virtualization:
+                    description: 'Virtualization: none, passthrough, vgpu, hostvgpu,
+                      hostvsga.'
+                    items:
+                      enum:
+                      - none
+                      - passthrough
+                      - vgpu
+                      - hostvgpu
+                      - hostvsga
+                      - any
+                      type: string
+                    type: array
+                type: object
               failFast:
                 description: |-
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              manifestRef:
+                description: |-
+                  ManifestRef names a ConfigMap (same namespace) holding the expected
+                  inventory: per inventory metric (biosVersion, gpuVbiosVersions,
+                  nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
+                  pkg/verdict.Manifest shape. It is read once, when the run starts, and
+                  pinned with the plan; every result is then compared with it at verdict
+                  time, deriving <metric>Conformant and manifestNonConformant for the
+                  profile's thresholds to gate. A missing ConfigMap or key, or a manifest
+                  that does not parse, refuses the run as a config Error.
+                properties:
+                  key:
+                    default: manifest.json
+                    description: |-
+                      Key is the data key holding the manifest JSON. Ignored when PerModel is
+                      set.
+                    type: string
+                  name:
+                    description: Name is the ConfigMap's name, in the profile's namespace.
+                    minLength: 1
+                    type: string
+                  perModel:
+                    description: |-
+                      PerModel makes every key of the ConfigMap one model's manifest. A result
+                      is compared with the manifest of the node's accelerator model as the
+                      hardware catalog names it (fingerprint-probe's acceleratorModels), the
+                      key being that name with every character outside [-._a-zA-Z0-9]
+                      replaced by '-' ("NVIDIA H100 SXM5 80GB" -> "NVIDIA-H100-SXM5-80GB").
+                      The key "default" serves a model with no key of its own and a node with
+                      no catalogued accelerator. A node holding two models, or a model with
+                      neither its own key nor a default, derives no conformance at all, so
+                      its conformance gates fail closed and manifestDetail says why.
+                    type: boolean
+                required:
+                - name
+                type: object
               minimumEvidence:
                 description: |-
                   MinimumEvidence is how many REQUIRED test executions must settle Passed
@@ -1688,11 +1799,122 @@ spec:
               and the overall verdict policy. A profile is what an operator "runs" against
               hardware ("acceptance", "quick-smoke", "pair-network").
             properties:
+              acceleratorModes:
+                description: |-
+                  AcceleratorModes declares the accelerator modes this profile certifies
+                  in. MIG, vGPU, confidential computing and AMD compute/memory partitions
+                  change what every runner measures without changing the part, so a node
+                  recorded in a mode not accepted here is REFUSED at start — the run is an
+                  Error naming the node and mode, never a pass and never a skip.
+
+                  Unset, or an unset field, accepts only the whole-device mode: MIG
+                  disabled, CC off, no virtualisation or pass-through, SPX, NPS1. The
+                  policy also reaches every host-health test as BURNIN_ACCELERATOR_MODES,
+                  so the runner judges against the same declaration.
+                properties:
+                  cc:
+                    description: 'CC is NVIDIA confidential computing: on, off, devtools.'
+                    items:
+                      enum:
+                      - "on"
+                      - "off"
+                      - devtools
+                      - any
+                      type: string
+                    type: array
+                  computePartition:
+                    description: 'ComputePartition is the AMD compute partition: spx,
+                      dpx, tpx, qpx, cpx.'
+                    items:
+                      enum:
+                      - spx
+                      - dpx
+                      - tpx
+                      - qpx
+                      - cpx
+                      - any
+                      type: string
+                    type: array
+                  memoryPartition:
+                    description: |-
+                      MemoryPartition is the AMD memory partition (NPS): nps1, nps2, nps3,
+                      nps4, nps6, nps8.
+                    items:
+                      enum:
+                      - nps1
+                      - nps2
+                      - nps3
+                      - nps4
+                      - nps6
+                      - nps8
+                      - any
+                      type: string
+                    type: array
+                  mig:
+                    description: 'MIG: enabled, disabled. A part with no MIG is judged
+                      as disabled.'
+                    items:
+                      enum:
+                      - enabled
+                      - disabled
+                      - any
+                      type: string
+                    type: array
+                  virtualization:
+                    description: 'Virtualization: none, passthrough, vgpu, hostvgpu,
+                      hostvsga.'
+                    items:
+                      enum:
+                      - none
+                      - passthrough
+                      - vgpu
+                      - hostvgpu
+                      - hostvsga
+                      - any
+                      type: string
+                    type: array
+                type: object
               failFast:
                 description: |-
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              manifestRef:
+                description: |-
+                  ManifestRef names a ConfigMap (same namespace) holding the expected
+                  inventory: per inventory metric (biosVersion, gpuVbiosVersions,
+                  nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
+                  pkg/verdict.Manifest shape. It is read once, when the run starts, and
+                  pinned with the plan; every result is then compared with it at verdict
+                  time, deriving <metric>Conformant and manifestNonConformant for the
+                  profile's thresholds to gate. A missing ConfigMap or key, or a manifest
+                  that does not parse, refuses the run as a config Error.
+                properties:
+                  key:
+                    default: manifest.json
+                    description: |-
+                      Key is the data key holding the manifest JSON. Ignored when PerModel is
+                      set.
+                    type: string
+                  name:
+                    description: Name is the ConfigMap's name, in the profile's namespace.
+                    minLength: 1
+                    type: string
+                  perModel:
+                    description: |-
+                      PerModel makes every key of the ConfigMap one model's manifest. A result
+                      is compared with the manifest of the node's accelerator model as the
+                      hardware catalog names it (fingerprint-probe's acceleratorModels), the
+                      key being that name with every character outside [-._a-zA-Z0-9]
+                      replaced by '-' ("NVIDIA H100 SXM5 80GB" -> "NVIDIA-H100-SXM5-80GB").
+                      The key "default" serves a model with no key of its own and a node with
+                      no catalogued accelerator. A node holding two models, or a model with
+                      neither its own key nor a default, derives no conformance at all, so
+                      its conformance gates fail closed and manifestDetail says why.
+                    type: boolean
+                required:
+                - name
+                type: object
               minimumEvidence:
                 description: |-
                   MinimumEvidence is how many REQUIRED test executions must settle Passed

@@ -48,7 +48,89 @@ type BurnInProfileSpec struct {
 	// next target). A BurnInRun may override it with its own spec.order.
 	// +optional
 	Order ExecutionOrder `json:"order,omitempty"`
+
+	// ManifestRef names a ConfigMap (same namespace) holding the expected
+	// inventory: per inventory metric (biosVersion, gpuVbiosVersions,
+	// nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
+	// pkg/verdict.Manifest shape. It is read once, when the run starts, and
+	// pinned with the plan; every result is then compared with it at verdict
+	// time, deriving <metric>Conformant and manifestNonConformant for the
+	// profile's thresholds to gate. A missing ConfigMap or key, or a manifest
+	// that does not parse, refuses the run as a config Error.
+	// +optional
+	ManifestRef *ManifestRef `json:"manifestRef,omitempty"`
+
+	// AcceleratorModes declares the accelerator modes this profile certifies
+	// in. MIG, vGPU, confidential computing and AMD compute/memory partitions
+	// change what every runner measures without changing the part, so a node
+	// recorded in a mode not accepted here is REFUSED at start — the run is an
+	// Error naming the node and mode, never a pass and never a skip.
+	//
+	// Unset, or an unset field, accepts only the whole-device mode: MIG
+	// disabled, CC off, no virtualisation or pass-through, SPX, NPS1. The
+	// policy also reaches every host-health test as BURNIN_ACCELERATOR_MODES,
+	// so the runner judges against the same declaration.
+	// +optional
+	AcceleratorModes *AcceleratorModePolicy `json:"acceleratorModes,omitempty"`
 }
+
+// AcceleratorModePolicy lists, per mode dimension, the values a profile
+// accepts. An empty list keeps that dimension's whole-device default; "any"
+// accepts every value. The vocabulary is pkg/contract's
+// AcceleratorModeDimensions.
+type AcceleratorModePolicy struct {
+	// MIG: enabled, disabled. A part with no MIG is judged as disabled.
+	// +optional
+	// +kubebuilder:validation:items:Enum=enabled;disabled;any
+	MIG []string `json:"mig,omitempty"`
+	// CC is NVIDIA confidential computing: on, off, devtools.
+	// +optional
+	// +kubebuilder:validation:items:Enum=on;off;devtools;any
+	CC []string `json:"cc,omitempty"`
+	// Virtualization: none, passthrough, vgpu, hostvgpu, hostvsga.
+	// +optional
+	// +kubebuilder:validation:items:Enum=none;passthrough;vgpu;hostvgpu;hostvsga;any
+	Virtualization []string `json:"virtualization,omitempty"`
+	// ComputePartition is the AMD compute partition: spx, dpx, tpx, qpx, cpx.
+	// +optional
+	// +kubebuilder:validation:items:Enum=spx;dpx;tpx;qpx;cpx;any
+	ComputePartition []string `json:"computePartition,omitempty"`
+	// MemoryPartition is the AMD memory partition (NPS): nps1, nps2, nps3,
+	// nps4, nps6, nps8.
+	// +optional
+	// +kubebuilder:validation:items:Enum=nps1;nps2;nps3;nps4;nps6;nps8;any
+	MemoryPartition []string `json:"memoryPartition,omitempty"`
+}
+
+// ManifestRef locates a manifest in a ConfigMap.
+type ManifestRef struct {
+	// Name is the ConfigMap's name, in the profile's namespace.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// Key is the data key holding the manifest JSON. Ignored when PerModel is
+	// set.
+	// +kubebuilder:default=manifest.json
+	// +optional
+	Key string `json:"key,omitempty"`
+	// PerModel makes every key of the ConfigMap one model's manifest. A result
+	// is compared with the manifest of the node's accelerator model as the
+	// hardware catalog names it (fingerprint-probe's acceleratorModels), the
+	// key being that name with every character outside [-._a-zA-Z0-9]
+	// replaced by '-' ("NVIDIA H100 SXM5 80GB" -> "NVIDIA-H100-SXM5-80GB").
+	// The key "default" serves a model with no key of its own and a node with
+	// no catalogued accelerator. A node holding two models, or a model with
+	// neither its own key nor a default, derives no conformance at all, so
+	// its conformance gates fail closed and manifestDetail says why.
+	// +optional
+	PerModel bool `json:"perModel,omitempty"`
+}
+
+// ManifestDefaultModelKey is the per-model manifest key used when the node's
+// model has none of its own.
+const ManifestDefaultModelKey = "default"
+
+// ManifestKeyDefault is the data key read when ManifestRef.Key is empty.
+const ManifestKeyDefault = "manifest.json"
 
 // ProfileTest references a BurnInTest or inlines one.
 //

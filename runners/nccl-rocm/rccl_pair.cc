@@ -868,7 +868,9 @@ int main() {
 				if (plan.outcome == burnin::devices::Plan::Error) return errored(plan.message);
 				devices = plan.count;
 			}
-			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devices);
+			int runNodes = 0;  // wording only; see DecideNodeScope
+			if (!envInt("BURNIN_RUN_NODE_COUNT", 0, &runNodes)) runNodes = 0;
+			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devices, runNodes);
 			if (decision.Skip) return skip(decision.Reason);
 
 			burnin::Collective collective;

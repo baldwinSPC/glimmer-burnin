@@ -16,7 +16,19 @@ import (
 
 // These count-shaped resources have matching allocation checks in device_fold.h.
 var resourceNames = map[string]string{"nvidia.com/gpu": VendorNVIDIA, "amd.com/gpu": "amd"}
-var resourcePrefixes = map[string]string{"nvidia.com/mig-": VendorNVIDIA}
+
+// AMD's device plugin names partitioned parts by partition style under
+// -resource_naming_strategy=mixed (amd.com/cpx_nps4) and by product under
+// =product (amd.com/gpu-mi300x-cpx-nps4); each is a count of devices.
+var resourcePrefixes = map[string]string{
+	"nvidia.com/mig-": VendorNVIDIA,
+	"amd.com/gpu-":    "amd",
+	"amd.com/spx_":    "amd",
+	"amd.com/dpx_":    "amd",
+	"amd.com/tpx_":    "amd",
+	"amd.com/qpx_":    "amd",
+	"amd.com/cpx_":    "amd",
+}
 
 // ResourceNames and ResourcePrefixes describe the resources the dispatchers
 // recognize as accelerator counts.

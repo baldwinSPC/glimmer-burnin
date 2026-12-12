@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
 #include <map>
 #include <string>
@@ -145,7 +146,16 @@ struct VendorResources {
 // (the bare-metal CLI reads the same profile), and runners/devicefold_test.go
 // refuses drift between the two.
 inline VendorResources nvidiaResources() { return {"nvidia.com/", {"nvidia.com/gpu"}, {"nvidia.com/mig-"}}; }
-inline VendorResources amdResources() { return {"amd.com/", {"amd.com/gpu"}, {}}; }
+//
+// AMD's device plugin names a partitioned part by its partition style when it
+// runs with -resource_naming_strategy=mixed ("amd.com/cpx_nps4": 64 for eight
+// MI300X in CPX/NPS4) and by product with =product
+// ("amd.com/gpu-mi300x-cpx-nps4"). Every one of those names is a count of
+// devices the pod sees — partitions, under CPX — so each is summed into the
+// budget exactly like amd.com/gpu. The default (=single) reports everything,
+// partitioned or not, as amd.com/gpu.
+// One line, because runners/devicefold_test.go reads it to hold it to pkg/localrun.
+inline VendorResources amdResources() { return {"amd.com/", {"amd.com/gpu"}, {"amd.com/gpu-", "amd.com/spx_", "amd.com/dpx_", "amd.com/tpx_", "amd.com/qpx_", "amd.com/cpx_"}}; }
 
 namespace detail {
 inline bool startsWith(const std::string &s, const std::string &p) {
@@ -363,6 +373,49 @@ struct DeviceReport {
   std::map<std::string, double> values;
 };
 
+// ── Partitions ─────────────────────────────────────────────────────────────
+
+// PartitionMap says which devices the runtime enumerated are slices of the SAME
+// physical part. Under AMD CPX (and DPX/TPX/QPX) one MI300-class part
+// enumerates as several HIP devices: the first partition is the PCI device
+// itself and the others are amdgpu_xcp_<n> platform devices, so every one of
+// them reports the parent's PCI bus id. NVIDIA MIG instances do the same.
+// Devices sharing a bus id therefore share one power, thermal and clock domain,
+// and a spread across them measures one part several times.
+//
+// A device whose bus id was not read is its own part: an unread identity is
+// not evidence that two devices are one.
+struct PartitionMap {
+  int parts = 0;                 // distinct physical parts
+  std::vector<int> partOf;       // per position in devs: the part's ordinal
+  std::vector<int> partitionOf;  // per position in devs: ordinal within its part
+  bool partitioned = false;      // at least one part backs more than one device
+};
+
+inline PartitionMap mapPartitions(const std::vector<DeviceReport> &devs) {
+  PartitionMap m;
+  std::map<std::string, int> partByBus;
+  std::vector<int> slicesOfPart;
+  for (const auto &d : devs) {
+    std::string key = d.busId;
+    std::transform(key.begin(), key.end(), key.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    int part;
+    auto it = key.empty() ? partByBus.end() : partByBus.find(key);
+    if (it == partByBus.end()) {
+      part = m.parts++;
+      slicesOfPart.push_back(0);
+      if (!key.empty()) partByBus[key] = part;
+    } else {
+      part = it->second;
+      m.partitioned = true;
+    }
+    m.partOf.push_back(part);
+    m.partitionOf.push_back(slicesOfPart[part]++);
+  }
+  return m;
+}
+
 // Verdict precedence ACROSS DEVICES: Fail > Error > Skip > Pass. This inverts
 // Pair's Error > Fail deliberately. A device is a PART: a measured miscompare
 // on device 3 is a fact about device 3, and device 6 failing to enumerate does
@@ -504,6 +557,7 @@ inline Spread spreadOf(const std::vector<DeviceReport> &devs, const char *key, b
   // reported" on an eight-device board is not "one device".
   if (n < devs.size() || devs.empty()) return {Spread::Omitted, 0, "at least one device did not report the base metric; a probe failed, and that is an omission, not a claim"};
   if (underMig) return {Spread::NotApplicable, 0, "MIG instances share one clock, power and thermal domain"};
+  if (mapPartitions(devs).partitioned) return {Spread::NotApplicable, 0, "partitions of one part (devices sharing a PCI bus id) share one clock, power and thermal domain"};
   if (absoluteFigure && !f.homogeneityKnown) return {Spread::Omitted, 0, "device identities were not all read, so homogeneity is unknown and an absolute spread cannot be declared either way"};
   if (absoluteFigure && !f.homogeneous) return {Spread::NotApplicable, 0, "heterogeneous board; an absolute spread across unlike parts is not a measurement"};
   if (n == 1) return {Spread::NotApplicable, 0, "one device; nothing to spread across"};
@@ -536,6 +590,10 @@ inline void printFold(std::FILE *out, const std::vector<DeviceReport> &devs, int
   std::fprintf(out, "worst_device_index=%d\n", f.worstIndex);
   if (!f.worstBusId.empty()) std::fprintf(out, "worst_device_pci_bus_id=%s\n", f.worstBusId.c_str());
   if (f.homogeneityKnown) std::fprintf(out, "device_homogeneous=%s\n", f.homogeneous ? "true" : "false");
+  // Only when partitioned: device_count then counts partitions, and this is
+  // how many physical parts they are slices of.
+  const PartitionMap pm = mapPartitions(devs);
+  if (pm.partitioned) std::fprintf(out, "device_parts=%d\n", pm.parts);
   for (const auto &s : spreads) {
     const Spread sp = spreadOf(devs, s.ofKey, s.absoluteFigure, f, underMig);
     switch (sp.state) {

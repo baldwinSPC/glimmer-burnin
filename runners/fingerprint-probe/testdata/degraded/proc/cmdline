@@ -1,0 +1,1 @@
+BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro mitigations=off

@@ -1319,6 +1319,22 @@ spec:
                     finishedAt:
                       format: date-time
                       type: string
+                    interruptedFaults:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        InterruptedFaults sums the windowed counts (miscompares, xidEvents,
+                        kernelFatalErrors and the like; see pkg/verdict.IsWindowedCount) that
+                        segments reported before they ended in Error.
+
+                        An errored segment contributes nothing to AggregatedMetrics and does not
+                        advance SegmentsCompleted, because it did not measure a whole window. A
+                        fault it counted before it was cut short still happened, though, and a
+                        retry must not erase it. It is kept here, apart from the aggregate, so it
+                        can only ever count AGAINST the part: it is added to the aggregate only
+                        for a gate a count can break beyond retraction (LessThanOrEqual, or Equal
+                        once passed), and never for a floor that more counted work could clear.
+                      type: object
                     kind:
                       description: |
                         Kind is the executed test's kind. It is empty on a SYNTHETIC result — one
@@ -3122,6 +3138,22 @@ spec:
                     finishedAt:
                       format: date-time
                       type: string
+                    interruptedFaults:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        InterruptedFaults sums the windowed counts (miscompares, xidEvents,
+                        kernelFatalErrors and the like; see pkg/verdict.IsWindowedCount) that
+                        segments reported before they ended in Error.
+
+                        An errored segment contributes nothing to AggregatedMetrics and does not
+                        advance SegmentsCompleted, because it did not measure a whole window. A
+                        fault it counted before it was cut short still happened, though, and a
+                        retry must not erase it. It is kept here, apart from the aggregate, so it
+                        can only ever count AGAINST the part: it is added to the aggregate only
+                        for a gate a count can break beyond retraction (LessThanOrEqual, or Equal
+                        once passed), and never for a floor that more counted work could clear.
+                      type: object
                     kind:
                       description: |
                         Kind is the executed test's kind. It is empty on a SYNTHETIC result — one

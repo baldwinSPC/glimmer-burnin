@@ -70,7 +70,9 @@ PASS on a pod handed one card, which is the case that gate exists to fail. So:
   `variantEnv` copies an axis; the reconciler interprets nothing.
 - Each runner — which knows its own vendor's resource names because it is
   that vendor's image — sums a declared ALLOW-SET of count-shaped names under
-  its vendor's domain (`nvidia.com/gpu` and `nvidia.com/mig-*`; `amd.com/gpu`;
+  its vendor's domain (`nvidia.com/gpu` and `nvidia.com/mig-*`; `amd.com/gpu`
+  and the device plugin's partition names `amd.com/cpx_nps4`-style and
+  `amd.com/gpu-<product>-…` — see `accelerator-modes.md`;
   an Intel image adds its own the day one exists) into a **budget**. (Refused: summing everything under
   the vendor prefix — HAMi/vGPU stacks expose `nvidia.com/gpumem` and
   `nvidia.com/gpucores` beside `nvidia.com/gpu`, and the sum would be 8192.)

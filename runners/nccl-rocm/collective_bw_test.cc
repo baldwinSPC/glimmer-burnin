@@ -175,7 +175,14 @@ void testDecideNodeScope() {
 	for (int devs : {2, 3, 8}) {
 		NodeScopeDecision d = DecideNodeScope(devs);
 		check(!d.Skip, "two or more devices: does not skip");
+		check(!DecideNodeScope(devs, 1).Skip, "a node count never turns a capable node into a skip");
 	}
+	check(DecideNodeScope(1, 1).Reason.find("only one node in scope for a collective; nothing to pair with") != std::string::npos,
+	      "one node in scope: the reason says so");
+	check(DecideNodeScope(1, 0).Reason.find("only one node in scope") == std::string::npos,
+	      "unknown node count: the reason claims nothing about nodes");
+	check(DecideNodeScope(1, 4).Reason.find("only one node in scope") == std::string::npos,
+	      "four nodes in scope: the reason does not claim one");
 }
 
 // simulateAllToAll and testSeedPlanMustMatchUsePlan mirror
@@ -247,7 +254,7 @@ void testPlanRankDevices() {
 	check(!r.ok && r.why.find("no usable HIP device") != std::string::npos,
 	      "zero visible devices is an ERROR on a rank, never a skip that strands its peers");
 
-	r = PlanRankDevices(8, parseBudget("amd.com/gpu-partition=8", amdResources()));
+	r = PlanRankDevices(8, parseBudget("amd.com/gpumem=8", amdResources()));
 	check(!r.ok, "an unrecognised amd.com resource leaves the allocation unestablished");
 
 	r = PlanRankDevices(1, parseBudget("", amdResources()));
