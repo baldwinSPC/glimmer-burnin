@@ -82,6 +82,7 @@ type (
 	AcceleratorModePolicy     = v1alpha1.AcceleratorModePolicy
 	ManifestRef               = v1alpha1.ManifestRef
 	InventorySource           = v1alpha1.InventorySource
+	SoakContinuity            = v1alpha1.SoakContinuity
 )
 
 const (
@@ -216,4 +217,6 @@ const (
 	SinkOTLP                                = v1alpha1.SinkOTLP
 	ManifestDefaultModelKey                 = v1alpha1.ManifestDefaultModelKey
 	ConditionNodeFingerprintVerdictStale    = v1alpha1.ConditionNodeFingerprintVerdictStale
+	KindFabricBW                            = v1alpha1.KindFabricBW
+	KindHPLMxP                              = v1alpha1.KindHPLMxP
 )

@@ -395,7 +395,6 @@
   },
   "required": [
     "version",
-    "provisionalThresholds",
     "deliveryId",
     "reason",
     "sentAt",

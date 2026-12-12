@@ -107,6 +107,11 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 		return hostinfo.Probe(hostinfo.Options{SysfsRoot: n.SysfsRoot(), ProcRoot: n.ProcRoot(), EtcRoot: n.EtcRoot()})
 	}
 	t.Cleanup(func() { probeHost = saved })
+	// The simulated machine's AMD devices are its fake runtime's, not this
+	// host's /dev: the preflight would refuse every AMD part on a CI runner.
+	savedPreflight := amdPreflight
+	amdPreflight = func() error { return nil }
+	t.Cleanup(func() { amdPreflight = savedPreflight })
 
 	results := t.TempDir()
 	err := runRun([]string{"-f", writeSuite(t, simSuite(n.Part)), "--node", "sim-" + n.Part.Name,
@@ -141,7 +146,10 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 	for _, p := range simdevice.Parts {
 		t.Run(p.Name, func(t *testing.T) {
-			gpuFlag := "--device /dev/kfd --device /dev/dri"
+			// AMD access is /dev/kfd and this host's own render nodes (#866);
+			// the simulated machine's render nodes are not this host's, so only
+			// the kfd node is certain to be named.
+			gpuFlag := "--device /dev/kfd"
 			if p.VendorID == simdevice.VendorNVIDIA {
 				gpuFlag = "--gpus all"
 			}

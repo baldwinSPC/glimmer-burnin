@@ -156,7 +156,20 @@ var captures = map[contract.TestKind]string{
 // them, which GB10 did not; each leaves this list when a capture from a part
 // that does becomes a fixture.
 var notInCapture = map[string]string{
-	"enforcedPowerLimitW": "gemm_sweep.cu prints it only when NVML reports an enforced power limit; GB10's did not",
+	"enforcedPowerLimitW":   "gemm_sweep.cu prints it only when NVML reports an enforced power limit; GB10's did not",
+	"eccCorrected":          "the soak engines' ECC halves postdate the GB10 capture, and GB10 has no ECC subsystem NVML reports",
+	"eccUncorrected":        "the soak engines' ECC halves postdate the GB10 capture, and GB10 has no ECC subsystem NVML reports",
+	"kernelDutyPct":         "gemm-sweep's wall-clock accounting (#858) postdates the GB10 capture",
+	"wallTflops":            "gemm-sweep's wall-clock accounting (#858) postdates the GB10 capture",
+	"samplesTaken":          "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
+	"throttledSamples":      "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
+	"throttleEvents":        "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
+	"powerCapSamples":       "gemm-sweep's throttle accounting (#858) postdates the GB10 capture",
+	"powerLimitCatalogPct":  "clockprobe's catalog comparison postdates the GB10 capture",
+	"smClockCatalogPct":     "clockprobe's catalog comparison postdates the GB10 capture",
+	"memClockCatalogPct":    "clockprobe's catalog comparison postdates the GB10 capture",
+	"smAppClockDefaultPct":  "clockprobe's application-clock reading postdates the GB10 capture",
+	"memAppClockDefaultPct": "clockprobe's application-clock reading postdates the GB10 capture",
 }
 
 // identityKeys are printed for a human and gate nothing.

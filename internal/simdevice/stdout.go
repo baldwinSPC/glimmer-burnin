@@ -40,7 +40,7 @@ var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindThermalSoak,
 		NVIDIA: &Runner{Dir: "thermal-soak", Source: "thermal_soak.cu", Marker: "THERMAL_SOAK", FailsOnThrottle: true,
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
-				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors"}},
+				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected"}},
 		AMD: &Runner{Dir: "thermal-soak-rocm", Source: "thermal_soak_rocm.cc", Marker: "THERMAL_SOAK", FailsOnThrottle: true,
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
 				"miscompares", "nonfinite_count"},
@@ -50,21 +50,24 @@ var DeviceKinds = []DeviceKind{
 		// Correctness only: temperature and clock are thermal-soak's verdict.
 		NVIDIA: &Runner{Dir: "gpu-burn", Source: "gpu_burn.cu", Marker: "GPU_BURN", FailsOnECC: true,
 			Fold: []string{"sustained_clock_pct", "tflops", "gpu_temp_c", "power_draw_w", "throttle_events",
-				"errors", "nonfinite_count", "ecc_errors"}},
+				"errors", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected"}},
 		AMD: &Runner{Dir: "gpu-burn-rocm", Source: "gpu_burn_rocm.cc", Marker: "GPU_BURN",
 			Fold: []string{"sustained_clock_pct", "tflops", "gpu_temp_c", "power_draw_w", "errors", "nonfinite_count"}},
 	},
 	{Kind: contract.KindPowerSwing,
 		NVIDIA: &Runner{Dir: "power-swing", Source: "power_swing.cu", Marker: "POWER_SWING", FailsOnThrottle: true,
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
-				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "swing_transitions",
-				"swing_worst_post_ramp_clock_pct", "swing_peak_ramp_power_w", "swing_new_throttle_events"}},
+				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected", "swing_transitions",
+				"swing_worst_post_ramp_clock_pct", "swing_peak_ramp_power_w", "swing_new_throttle_events",
+				"sync_steps", "sync_step_lag_max_ms", "sync_step_lag_mean_ms"}},
 	},
 	{Kind: contract.KindClockProbe,
 		NVIDIA: &Runner{Dir: "clockprobe", Source: "clockprobe.cu", Marker: "CLOCKPROBE", FailsOnThrottle: true,
-			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "throttled_samples", "throttle_events"}},
+			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "throttled_samples", "throttle_events",
+				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "sm_app_clock_default_pct", "mem_app_clock_default_pct"}},
 		AMD: &Runner{Dir: "clockprobe-rocm", Source: "clockprobe_rocm.cc", Marker: "CLOCKPROBE", FailsOnThrottle: true,
-			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c"}},
+			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c",
+				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "power_limit_ratio_pct"}},
 	},
 	{Kind: contract.KindComputeSmoke,
 		NVIDIA: &Runner{Dir: "compute-smoke", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
@@ -75,7 +78,8 @@ var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindGemmSweep,
 		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP",
 			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
-				"gemm_iterations", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}},
+				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples", "throttle_events",
+				"power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}},
 	},
 	{Kind: contract.KindMemoryBW,
 		// nvbandwidth iterates the devices itself, so the CUDA image has no
@@ -159,10 +163,14 @@ func (n *Node) Stdout(kind string) (string, int, error) {
 		switch {
 		case peer[key] && visible < 2:
 			v = "n/a" // no peer path with one device
-		case key == "ecc_errors" && !n.Part.ECC:
+		case isECCKey(key) && !n.Part.ECC:
 			v = "n/a" // no ECC subsystem NVML can see
 		case key == "ecc_errors" && n.Has(ECCUncorrected):
 			v, eccHit = "2", true
+		case key == "ecc_uncorrected" && n.Has(ECCUncorrected):
+			v = "2"
+		case key == "ecc_corrected" || key == "ecc_uncorrected":
+			v = "0"
 		}
 		kv(key, v)
 	}
@@ -241,4 +249,9 @@ func CanonicalName(kind, key string) string {
 		return k
 	}
 	return ""
+}
+
+// isECCKey names the soak engines' ECC keys, all n/a on a part with no ECC.
+func isECCKey(key string) bool {
+	return key == "ecc_errors" || key == "ecc_corrected" || key == "ecc_uncorrected"
 }
