@@ -343,6 +343,7 @@ func run(cfg config, w io.Writer) (code int) {
 	amd0 := probeAMD(cfg.sysfsRoot)
 	edac0 := probeEDAC(cfg.sysfsRoot)
 	ras0 := probeAMDRAS(cfg.sysfsRoot)
+	fence0 := probeFenceInfo(cfg.sysfsRoot)
 
 	st.reached(stageProbeModes)
 	modes := probeModes(cfg)
@@ -362,16 +363,25 @@ func run(cfg config, w io.Writer) (code int) {
 	amd1 := probeAMD(cfg.sysfsRoot)
 	edac1 := probeEDAC(cfg.sysfsRoot)
 	ras1 := probeAMDRAS(cfg.sysfsRoot)
+	fence1 := probeFenceInfo(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
 	klog.collect()
 
 	st.reached(stageEmit)
+	// Whether this node positively has no NVIDIA hardware decides two things:
+	// Xid counts are `n/a` rather than 0, and an AMD display-class APU is the
+	// accelerator rather than an integrated GPU beside one (amdwindow.go).
+	noNVIDIA, nvidiaAbsent := nvidiaAbsence(cfg.sysfsRoot, gpu0, gpu1)
+	klog.noNVIDIA = noNVIDIA
+	amd0 = promoteAPUs(amd0, cfg.sysfsRoot, nvidiaAbsent)
+	amd1 = promoteAPUs(amd1, cfg.sysfsRoot, nvidiaAbsent)
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
 	emitNVIDIAPresence(out, nvidiaPCIGPUs(cfg.sysfsRoot), gpu1)
 	emitAMD(out, amd0, amd1)
 	emitAMDRAS(out, ras0, ras1)
+	emitFenceInfo(out, fence0, fence1)
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)

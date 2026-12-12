@@ -86,6 +86,9 @@ type kernelLogProbe struct {
 	// tried records every candidate source that did not open, so that
 	// xid_source=none can say which and why. See why().
 	tried []sourceAttempt
+	// noNVIDIA is set by run() when nvidiaAbsence established that this node
+	// has no NVIDIA GPU and no NVIDIA driver, with the reason. See emit.
+	noNVIDIA string
 }
 
 // newKernelLogProbe picks a source and, when it cannot, RECORDS WHY.
@@ -260,12 +263,16 @@ func (k *kernelLogProbe) emit(out *emitter) {
 		// (zz_kernsig.go). They always print, zero included, because they come
 		// from the same completed scan as xid_count.
 		kmwEmitTally(out.set, &k.win.t)
+		// The page-fault storm counter (amdwindow.go): pkg/kernsig's
+		// gpu_page_fault class, counted, zero included.
+		out.setInt(keyAMDGPUPageFaultCount, k.win.t.AMDClasses[amdgpuPageFaultClass])
 	}
 	if k.baselineOK {
 		out.setInt("xid_preexisting", k.pre.n("xid"))
 		out.setInt("kernel_hw_errors_preexisting", k.pre.n("hw"))
 		out.setInt("kernel_fatal_errors_preexisting", k.pre.n("fatal"))
 	}
+	k.declareXidUnmeasurable(out)
 	if k.dropped {
 		// The ring buffer wrapped, the reader fell behind, or a scan failed
 		// outright. Worth knowing before trusting anything above it — and on the
@@ -273,6 +280,29 @@ func (k *kernelLogProbe) emit(out *emitter) {
 		// trace of a failed probe is an absence.
 		out.setInt("xid_log_dropped", 1)
 	}
+}
+
+// declareXidUnmeasurable replaces the Xid counts with `n/a` on a node with no
+// NVIDIA hardware (#317).
+//
+// An Xid is NVIDIA's fault report, so on an AMD-only or CPU-only node the scan
+// cannot produce one and its 0 is not a measurement of anything: it is the part
+// declaring "nothing here can report this". The declaration needs every input
+// it rests on to have been positively read: nvidiaAbsence for the hardware, and
+// a completed scan with no Xid in it for the log. If the scan failed the counts
+// stay omitted (we could not look), and if an Xid line did appear the count is
+// published as measured, because then something on this node speaks Xid.
+func (k *kernelLogProbe) declareXidUnmeasurable(out *emitter) {
+	if k.noNVIDIA == "" || !k.available || !k.baselineOK || !k.windowOK {
+		return
+	}
+	if k.win.n("xid") != 0 || k.pre.n("xid") != 0 || k.win.t.XidFatal != 0 {
+		return
+	}
+	out.set(keyXidCount, unmeasurableValue)
+	out.set(keyXidFatalCount, unmeasurableValue)
+	out.set("xid_preexisting", unmeasurableValue)
+	out.set("xid_unmeasurable_reason", "Xid is an NVIDIA driver report and this node has none: "+k.noNVIDIA)
 }
 
 // messageCounter is the entire reason the scan ever produced messages: the

@@ -1464,7 +1464,7 @@ var registry = map[string]Metric{
 	"xidEvents": {
 		Name: "xidEvents", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern",
+		Description:  "count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern. host-health declares it n/a on a node it positively established has no NVIDIA GPU and no NVIDIA driver, where an Xid cannot occur; amdgpu faults are amdgpuFatalEvents there",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -2826,6 +2826,50 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// host-health's AMD window counters (#317). The page-fault count is
+	// pkg/kernsig's Info-class gpu_page_fault line, counted: one fault is an
+	// application bug, a storm during a passive window is not, and how many
+	// is a storm is the profile's call, so it is Acceptance (gateable) but the
+	// runner does not gate it. The fence-ring resets are differenced over the
+	// window from debugfs, so they sum.
+	"amdgpuPageFaultEvents": {
+		Name: "amdgpuPageFaultEvents", Unit: UnitNone,
+		Description:  "count of amdgpu VM page-fault kernel-log lines during the window (pkg/kernsig class gpu_page_fault). Not fatal on its own; gate a storm with LessThanOrEqual. Printed whenever the kernel-log scan completed, zero included",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuFenceRingResets": {
+		Name: "amdgpuFenceRingResets", Unit: UnitNone,
+		Description:  "count of amdgpu rings whose debugfs amdgpu_fence_info \"Last reset\" fence value changed during the window, i.e. rings the command processor reset while host-health watched. Needs debugfs mounted and root; omitted, never 0, when it could not be read in both samples",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuFenceRings": {
+		Name: "amdgpuFenceRings", Unit: UnitNone,
+		Description:  "how many amdgpu rings carrying a \"Last reset\" field amdgpuFenceRingResets was computed over. Context, not a count of anything going wrong",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuFenceResetRings": {
+		Name: "amdgpuFenceResetRings", Unit: UnitNone,
+		Description:  "the rings amdgpuFenceRingResets counted, as \"<dri dir>/<ring>\" comma-joined. A label; absent when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"xidUnmeasurableReason": {
+		Name: "xidUnmeasurableReason", Unit: UnitNone,
+		Description:  "why host-health declared xidEvents, xidFatalEvents and xidPreexisting n/a: the PCI, module and NVML facts that establish the node has no NVIDIA hardware. Free text; never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasUnmeasurableReason": {
+		Name: "amdRasUnmeasurableReason", Unit: UnitNone,
+		Description:  "why host-health declared the AMD ECC counter n/a: no amdgpu device exposes ras/, and whether a display-class APU was counted as the accelerator. Free text; never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	// LABELS: which codes, which classes, which PCI device. Registered Evidence
 	// so a gate on one is reported Unsound.

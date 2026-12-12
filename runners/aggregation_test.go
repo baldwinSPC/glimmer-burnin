@@ -67,6 +67,8 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"host-health", "kernlog.go", "xid_count", `kmwEmitTally(out.set, &k.win.t)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},
 		{"host-health", "sysfs.go", "nic_link_down", `out.setInt(keyNICLinkDown, d)`},
+		{"host-health", "kernlog.go", "amdgpu_page_fault_count", `out.setInt(keyAMDGPUPageFaultCount, k.win.t.AMDClasses[amdgpuPageFaultClass])`},
+		{"host-health", "amdwindow.go", "amdgpu_fence_ring_resets", `out.setInt(keyAMDGPUFenceRingResets, int64(len(reset)))`},
 		// The shared fabric counter reader (#948): DiffFabric's per-counter
 		// delta over the measurement, summed by Summarize.
 		{"ib-write-bw", "zz_fabriccounters.go", "fabricErrorDelta", `pd.Moved[n] = av - bv`},

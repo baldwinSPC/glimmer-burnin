@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -64,6 +65,11 @@ type amdSample struct {
 	// GPUs. They are reported as evidence and never stand in for the node's
 	// accelerator (#600).
 	integrated int
+	// displayNoRAS is how many of the integrated ones are display-class with no
+	// ras/ at all, and apusPromoted how many of those promoteAPUs (amdwindow.go)
+	// then counted as the node's accelerator, on a node with no NVIDIA hardware.
+	displayNoRAS int
+	apusPromoted int
 	// badPages is the per-state count of retired or retiring framebuffer pages
 	// across every card that lists them, valid only when badPagesRead is true.
 	badPages       badPageCounts
@@ -132,8 +138,13 @@ func probeAMD(sysfsRoot string) amdSample {
 		// with RAS) in. It is conservative the other way: a discrete display-class
 		// card without RAS is also set aside, which OMITS the counter rather than
 		// declaring it, so the node fails closed instead of passing on nothing.
+		//
+		// On a node positively established to have no NVIDIA hardware the same
+		// device is the accelerator (an APU such as gfx1151), and promoteAPUs
+		// counts it back in, which is how it reaches the `n/a` below.
 		if err != nil && isDisplayClass(device) {
 			s.integrated++
+			s.displayNoRAS++
 			continue
 		}
 		s.cards++
@@ -480,6 +491,16 @@ func emitAMD(out *emitter, before, after amdSample) {
 
 	state := amdState(after)
 	out.setCounter(keyECCErrors, after.uncorrected, state)
+	if state == counterUnmeasurable {
+		// A declaration carries its reason, so a reader of the stored result can
+		// tell which positive fact it rests on.
+		reason := "no amdgpu device exposes a ras/ directory, so these parts have no RAS interface"
+		if after.apusPromoted > 0 {
+			reason += fmt.Sprintf("; %d display-class device(s) counted as the accelerator because the node has no NVIDIA hardware and amdgpu ras_enable is not 0",
+				after.apusPromoted)
+		}
+		out.set("amd_ras_unmeasurable_reason", reason)
+	}
 
 	// amdgpu has no row remapper. That is a positive fact about the part, not a
 	// gap in our reading, so the three row-remap gates are declared unmeasurable
