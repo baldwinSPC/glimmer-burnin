@@ -16,6 +16,8 @@
 # Licensing of everything in the final image (verified against each upstream's
 # own LICENSE at the pinned commit; the build re-asserts the ones it fetches):
 #   - our wrapper (*.go)       Apache-2.0
+#   - our RAS window helper    Apache-2.0 (ras_window.cc, amd_ras.h,
+#                              amd_health.h; against the base image's libstdc++)
 #   - Go standard library      BSD-3-Clause (linked into the wrapper)
 #   - rocHPL-MxP               BSD-2-Clause (RIKEN 2021, AMD modifications
 #                              2022-2023).  NOT netlib HPL / rocHPL, which carry
@@ -212,6 +214,15 @@ RUN set -eu; \
 
 COPY rocm_targets check_offload.sh /src/
 
+# The amdgpu RAS window the wrapper keeps around the solve: ras_window.cc over
+# the shared amd_ras.h (byte-identical in every -rocm runner). Host-only C++17
+# with no HIP, so the distro g++ from mpi-build compiles it; it needs only
+# libc and libstdc++, which the ubuntu runtime stage already carries (its ldd
+# check below says so).
+COPY ras_window.cc amd_ras.h amd_health.h /src/ras/
+RUN mkdir -p /out \
+    && g++ -std=c++17 -O2 -Wall -Wextra -o /out/hpl-mxp-ras-window /src/ras/ras_window.cc
+
 RUN git clone -b "${ROCHPLMXP_REF}" "${ROCHPLMXP_REPO}" /src/rochplmxp \
     && git -C /src/rochplmxp checkout --quiet --detach "${ROCHPLMXP_SHA}"
 RUN got="$(git -C /src/rochplmxp rev-parse HEAD)"; \
@@ -386,6 +397,7 @@ COPY --from=bench-build /rocm-runtime/ /opt/rocm/lib/
 COPY --from=mpi-build /opt/ompi/ /opt/ompi/
 COPY --from=bench-build /opt/rochplmxp/ /opt/rochplmxp/
 COPY --from=wrapper-build /out/hpl-mxp-rocm /usr/local/bin/hpl-mxp-rocm
+COPY --from=bench-build /out/hpl-mxp-ras-window /usr/local/bin/hpl-mxp-ras-window
 # mpirun starts the launch relay by this name wherever it would have run ssh
 # (control.go); it is the same binary.
 RUN ln -s /usr/local/bin/hpl-mxp-rocm /usr/local/bin/burnin-mpi-agent
@@ -400,7 +412,7 @@ ENV PATH=/opt/ompi/bin:/usr/local/bin:/usr/bin:/bin \
 # The benchmark, Open MPI's library (its ROCm accelerator component is linked
 # into it statically) and UCX's ROCm transport modules are the ROCm consumers;
 # each must resolve against the collected runtime.
-RUN for f in /opt/rochplmxp/bin/rochplmxp $(find /opt/ompi/lib -maxdepth 1 -type f -name 'libmpi.so*') \
+RUN for f in /opt/rochplmxp/bin/rochplmxp /usr/local/bin/hpl-mxp-ras-window $(find /opt/ompi/lib -maxdepth 1 -type f -name 'libmpi.so*') \
              $(find /opt/ompi/lib/ucx -type f -name '*rocm*.so*' 2>/dev/null); do \
       if ldd "$f" | grep -q 'not found'; then \
         echo "ERROR: $f has unresolved libraries in the runtime stage:" >&2; \

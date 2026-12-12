@@ -289,12 +289,20 @@ var aliases = map[string]map[string]string{
 		"gemm_iterations": "iterationsCompleted",
 		// #544. "mhz" folds to "Mhz", not the registered "MHz" suffix.
 		"sm_clock_mhz": "smClockMHz",
+		// #952, as for vram-pattern.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	// #649. "gb" folds to "Gb", not the registered "GB" suffix, so the tested
 	// capacity would otherwise be stored as a bare number.
 	"vram-pattern": {
 		"vram_tested_gb": "vramTestedGB",
+		// #952: vram-pattern, memory-bw, clockprobe and gemm-sweep watch the
+		// kernel log through the soak family's kmsg_watch.h (via mem_health.h)
+		// and print the same raw keys, so they take the soak's aliases.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	// #942. "gbs" folds to "Gbs", not the registered "GBs" suffix, so every
@@ -365,8 +373,9 @@ var aliases = map[string]map[string]string{
 		// separately and they mean different things: a handful of SBEs is a
 		// working part, one DBE is a failing one. Neither is "eccErrors", and
 		// aliasing both to it would collide and silently drop one. They are
-		// left to generic normalisation as eccSbeTotal / eccDbeTotal — valid,
-		// unregistered, and honest about being two numbers.
+		// left to generic normalisation as eccSbeTotal / eccDbeTotal, honest
+		// about being two numbers. eccDbeTotal is registered so a profile can
+		// gate it (#950); eccSbeTotal stays unregistered evidence.
 	},
 
 	// rvs-diag shares dcgm-diag's vocabulary for the suite-level tallies. A
@@ -388,6 +397,9 @@ var aliases = map[string]map[string]string{
 		"memory_bandwidth_gbs":     "memoryBandwidthGBs",
 		// #543: the triad over cudaMallocManaged memory, same unit spelling.
 		"managed_memory_bandwidth_gbs": "managedMemoryBandwidthGBs",
+		// #952, as for vram-pattern.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	"host-health": {
@@ -499,6 +511,9 @@ var aliases = map[string]map[string]string{
 		// mem_clock_pct needs no entry: "pct" already normalises to the
 		// registered "Pct" suffix, so generic snake_to_lowerCamel already lands
 		// on memClockPct.
+		// #952, as for vram-pattern.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	"memory-stress": {

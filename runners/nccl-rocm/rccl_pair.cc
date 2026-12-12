@@ -88,6 +88,7 @@
 #include <string>
 #include <vector>
 
+#include "amd_ras.h"
 #include "collective_bw.h"
 #include "fabric_counters.h"
 #include "gfx_offload.h"
@@ -118,6 +119,9 @@ constexpr int kExitSkip = 2;
 constexpr int kExitError = 3;
 
 int emitMarker(const char *marker, const std::string &why, int code) {
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
@@ -126,8 +130,13 @@ int emitMarker(const char *marker, const std::string &why, int code) {
 	return code;
 }
 
-int pass() { return emitMarker("NCCL_PAIR_PASS", "", kExitPass); }
 int fail(const std::string &w) { return emitMarker("NCCL_PAIR_FAIL", w, kExitFail); }
+// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on a
+// card this rank drove is a measured fault, so it turns a pass into a Fail.
+int pass() {
+	if (std::string why; amdras::process().Close(stdout, &why)) return fail(why);
+	return emitMarker("NCCL_PAIR_PASS", "", kExitPass);
+}
 int skip(const std::string &w) { return emitMarker("NCCL_PAIR_SKIP", w, kExitSkip); }
 int errored(const std::string &w) { return emitMarker("NCCL_PAIR_ERROR", w, kExitError); }
 
@@ -883,6 +892,7 @@ int countDevices(int *out) {
 }
 
 int main() {
+	amdras::process().Open();
 	// ── who am I ─────────────────────────────────────────────────────────────
 	// Group scope sets BURNIN_RANK/BURNIN_NRANKS/BURNIN_ROOT_HOST; Pair scope
 	// sets BURNIN_ROLE plus BURNIN_PEER_HOST. Reading the Group variables FIRST

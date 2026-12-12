@@ -60,6 +60,7 @@
 #include <string>
 
 #include "rack_barrier.h"
+#include "ecc_gate.h"
 #include "soak_core_rocm.h"
 
 namespace {
@@ -267,6 +268,14 @@ static int runMain() {
 		return soak::fail(kKeys,
 		                  std::to_string(m.nonfinite) + " non-finite value(s) in the result under load");
 	}
+	// Data the part could not protect, gpu-burn-rocm's rule (ecc_gate.h, #950):
+	// m.eccErrors is the ue + de delta. Not a swing threshold.
+	if (std::string why; eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable, &why)) {
+		return soak::fail(kKeys, why);
+	}
+	// The same rule per block (amd_ras.h, #953): it still holds when one block
+	// is unreadable and the summed counter above is therefore unknown.
+	if (m.rasFail) return soak::fail(kKeys, m.rasReason);
 	return soak::pass(kKeys);
 }
 

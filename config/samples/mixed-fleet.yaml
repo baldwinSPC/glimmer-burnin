@@ -73,4 +73,10 @@ spec:
   thresholds:
     # Thresholdless on every swing figure on both vendors until a real
     # transient has been observed on a fleet; correctness still fails a node.
-    []
+    # Uncorrected ECC (NVIDIA) or RAS ue + de (AMD) during the swing fails the
+    # runner on both images (#950); this gate fails closed on a counter that
+    # could not be read, and is not evaluated where the part has no ECC.
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable

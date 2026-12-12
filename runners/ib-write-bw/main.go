@@ -951,7 +951,7 @@ func echo(phase, out string) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fmt.Printf("| %s | %s\n", phase, line)
+		fmt.Printf("| %s | %s\n", sanitize(phase), sanitize(line))
 	}
 }
 

@@ -53,6 +53,7 @@
 // Pulse mode (BURNIN_POWER_SWING_MODE=pulse): synchronised millisecond load
 // steps on every device, judged on the faults a step provokes. Its own engine;
 // see pulse_train.cuh's header comment.
+#include "ecc_gate.h"
 #include "pulse_train.cuh"
 
 #include "rack_barrier.h"
@@ -400,6 +401,11 @@ int main() {
     std::snprintf(reason, sizeof(reason), "%llu non-finite value(s) in the result under load",
                   m.nonfinite);
     return soak::fail(kKeys, reason);
+  }
+  // Data the part could not protect, gpu-burn's rule (ecc_gate.h, #950). Not a
+  // swing threshold: an uncorrected error is a fault at any load.
+  if (std::string why; eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected, &why)) {
+    return soak::fail(kKeys, why);
   }
 
   return soak::pass(kKeys);

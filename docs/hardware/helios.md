@@ -17,14 +17,14 @@ Say this first, because it decides what day one can be:
   for it.** HIP has no JIT fallback, so every `-rocm` runner reports an Error
   (hardware unjudged) on this GPU until it is rebuilt with `GPU_TARGETS`
   naming the target. Enabling a new ROCm arch (build target, sysfs readers,
-  signature tables) is #685, being worked now; open PR #876 adds `gfx950`,
+  signature tables) is #685, being worked now; `rocm_targets` has `gfx950`,
   not this part.
 - **No catalog entry.** `pkg/hwcatalog` has no Helios GPU, so the
   NodeFingerprint controller reports its model as unknown, there is no
-  predicted profile, and `burnin profile generate --platform helios` (open PR
-  #815) refuses it by design.
+  predicted profile, and `burnin profile generate --platform helios` refuses
+  it by design.
 - **No UALoE link reader.** Nothing reads scale-up link state or counters on
-  any fabric (#679); `fabric-bw` (open PR #939, from #864) measures the
+  any fabric (#679); `fabric-bw` (#864) measures the
   scale-out NICs through libfabric, not the scale-up domain.
 
 Day one on Helios is therefore **capture plus the vendor-neutral kinds**.
@@ -49,9 +49,8 @@ Day one on Helios is therefore **capture plus the vendor-neutral kinds**.
 |---|---|---|
 | `memory-stress`, `ib-write-bw`, `tcp-baseline`, `disk-io` | pinned defaults | run today |
 | `host-health` | the pinned image named for `vendor: amd` | runs; whether its amdgpu RAS paths exist on this GPU is a capture question |
-| `fingerprint-probe`, `redfish-oob` | build from `runners/<kind>` | unpublished; no device code |
-| `fabric-bw` | open PR #939 | unpublished |
-| every `-rocm` runner, `rvs-diag` (#887), `hpl-mxp` (#939) | rebuild for the GPU's target once #685 lands | **blocked** |
+| `fingerprint-probe`, `redfish-oob`, `fabric-bw` | build from `runners/<kind>` | unpublished; no device code |
+| every `-rocm` runner (`hpl-mxp` included), `rvs-diag` | rebuild for the GPU's target once #685 lands | **blocked** |
 
 ## H2. Profile sequence
 
@@ -63,7 +62,7 @@ Thresholdless with `spec.baseline: true`; `spec.preflight: {}` on every run.
 | H2.2 trays at rest | `fingerprint-probe`, `host-health` | Rack | `fingerprint-probe.yaml`, `node-acceptance.yaml` | about 15 min per wave | 72 GPUs; the per-tray count read, not assumed |
 | H2.3 host and storage | `memory-stress`, `disk-io` | Rack | `node-acceptance.yaml`, `disk-io.yaml` | about 15 min per wave | |
 | H2.4 scale-out fabric | `ib-write-bw` with `pairSchedule: {pattern: AllPairs}`; `tcp-baseline` | Pair | [pair-matrix.md](../pair-matrix.md) | 153 pairs | whether the Pensando NICs expose verbs is itself a finding |
-| H2.5 scale-out fabric, any provider | `fabric-bw` (#939) | Pair | the PR's sample | minutes | `fabricProvider` reports the provider used, catching a silent fall back to tcp |
+| H2.5 scale-out fabric, any provider | `fabric-bw` | Pair | `config/samples/fabric-bw.yaml` | minutes | `fabricProvider` reports the provider used, catching a silent fall back to tcp |
 | H2.6 GPU load | rebuilt `-rocm` runners | Node, then Rack | as [mi355x.md](mi355x.md#m3-profile-sequence) M3.3 onward | | **only after #685** |
 | H2.7 rack power | `power-swing` (its ROCm runner, rebuilt) | Node with `burnin.glimmer.ai/power-sync`, then Group | `power-pulse.yaml`, `power-pulse-rack.yaml` | 5 min per stage | **only after #685**, and after [the guard list](day-one.md#before-any-rack-wide-power-test) |
 

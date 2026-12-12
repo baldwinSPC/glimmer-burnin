@@ -71,6 +71,13 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_aer_uncorrectable", `rep.values["pcie_aer_uncorrectable"] = static_cast<double>(r.aerDev.uncorrectable() + r.aerPort.uncorrectable());`},
 		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_link_downgrades", `rep.values["pcie_link_downgrades"] = static_cast<double>(r.link.downgrades);`},
 		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_copy_miscompares", `rep.values["pcie_copy_miscompares"] = static_cast<double>(r.copyMiscompares);`},
+		// cpu-bench: throttle counters read before and after the run, and
+		// machine checks counted from /dev/kmsg over the same run (#951).
+		{"cpu-bench", "cpu_bench.cc", "cpuThrottleEventsDelta", `std::printf("cpuThrottleEventsDelta=%llu\n", coreEv + pkgEv);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuCoreThrottleEventsDelta", `std::printf("cpuCoreThrottleEventsDelta=%llu\n", coreEv);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuPackageThrottleEventsDelta", `std::printf("cpuPackageThrottleEventsDelta=%llu\n", pkgEv);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuMceCorrected", `std::printf("cpuMceCorrected=%ld\n", mce.corrected);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuMceUncorrected", `std::printf("cpuMceUncorrected=%ld\n", mce.uncorrected);`},
 		// host-health's windowed event counters.
 		{"host-health", "kernlog.go", "xid_count", `kmwEmitTally(out.set, &k.win.t)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},

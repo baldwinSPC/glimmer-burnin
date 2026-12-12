@@ -1,0 +1,141 @@
+# NVIDIA device-memory coverage (#952): the whole of each GPU's memory written
+# and read back, ECC and the row remapper read around it, the kernel log
+# watched for Xid, and a soak that holds most of HBM under GEMM traffic at
+# temperature instead of the default ~1 GiB.
+#
+# NVIDIA ONLY. The ECC split, the remapper and the Xid watch are NVML and
+# NVRM; the -rocm siblings of these kinds do not report them, so on an AMD
+# fleet these gates would fail closed on every node. AMD's equivalents are
+# tracked separately.
+#
+# Both tests mount /dev/kmsg for the Xid watch, with the same three-part grant
+# as node-acceptance.yaml's host-health test (privileged, uid 0, the mount).
+# Without it the watch reports xid_source=none and the two Xid gates fail
+# closed; drop them if the grant is not acceptable.
+#
+# NEEDS HARDWARE. None of this has run on H100, B300 or RTX PRO 6000 yet. The
+# corrected-ECC ceilings below are starting points, not measurements: retune
+# them against your own fleet before trusting a failure on them.
+#
+# memory-bw reads the PCIe link (pcieLinkGenDeficit, pcieLinkWidthDeficit,
+# taken under load) and prints it beside each device's H2D/D2H figure. Those
+# two names are not gated here because the registry does not define them yet;
+# gate pcieLinkWidthDeficit Equal 0 (RequiredIfMeasurable) on memory-bandwidth
+# once it does.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: vram-pattern-memory-health
+spec:
+  kind: vram-pattern
+  scope: Node
+  durationSeconds: 300
+  runner:
+    # No image is published yet; build runners/vram-pattern and name it here.
+    image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:REPLACE-ME
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - metric: vramMiscompares
+      comparison: Equal
+      value: "0"
+    - metric: vramCoveragePct
+      comparison: GreaterThanOrEqual
+      value: "80"
+    # The runner fails an uncorrected error during the window itself (the soak
+    # family's ecc_gate.h); the gate adds the fail-closed half: a counter that
+    # could not be read, or ECC switched off, is omitted and fails here. n/a
+    # only on a part with no ECC subsystem (GB10).
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # OPT-IN. Corrected errors during five minutes of pattern traffic: ECC
+    # doing its job, but HBM that corrects its way through a pattern test is
+    # the part worth catching. No fleet here has measured a ceiling, so the
+    # gate is off and eccCorrected is reported as evidence. Uncomment it with
+    # your own fleet's figure in place of this placeholder.
+    # - metric: eccCorrected
+    #   comparison: LessThanOrEqual
+    #   value: "10"
+    #   applicability: RequiredIfMeasurable
+    # The remapper's two actionable states (current state, not this window's
+    # history). n/a on a part with no remapper.
+    - metric: remappedRowsPending
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # The runner fails a fatal Xid on a device under test itself; these make
+    # the profile say so, and refuse a window nobody watched.
+    - metric: xidFatalEvents
+      comparison: Equal
+      value: "0"
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "1"
+  resources:
+    limits:
+      # The whole board; set this to the node's GPU count.
+      nvidia.com/gpu: "8"
+---
+# The soak's full-HBM mode. BURNIN_SOAK_MEMORY_FRACTION fills that share of
+# each device's free memory with independent GEMM operand sets, less a fixed
+# 512 MiB reserve (runners/gpu-burn/vram_budget.h), and rotates the load
+# through them, so HBM carries hot traffic under the soak's bitwise reference
+# check. The runner refuses (Error) when it cannot size the fill, and reports
+# what it covered as soakMemoryCoveragePct.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-soak-full-hbm
+spec:
+  kind: thermal-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    env:
+      - name: BURNIN_SOAK_MEMORY_FRACTION
+        value: "0.9"
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # 0.9 of free memory less the reserve and the last partial operand set
+    # reads about 85-88% of TOTAL on an 80 GB or larger part; 80 fails only a
+    # fill that was refused or stopped short.
+    - metric: soakMemoryCoveragePct
+      comparison: GreaterThanOrEqual
+      value: "80"
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # OPT-IN, as above: thirty minutes at temperature over most of HBM. The
+    # ceiling is a placeholder until your fleet is measured.
+    # - metric: eccCorrected
+    #   comparison: LessThanOrEqual
+    #   value: "50"
+    #   applicability: RequiredIfMeasurable
+    - metric: xidFatalEvents
+      comparison: Equal
+      value: "0"
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "1"
+  resources:
+    limits:
+      nvidia.com/gpu: "8"

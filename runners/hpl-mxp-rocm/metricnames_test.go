@@ -124,7 +124,7 @@ func TestAFailedResidualReachesTheOperatorAsAFail(t *testing.T) {
 // parse as metrics: its residual line has an '=' in it.
 func TestRelayedBenchmarkOutputParsesAsProse(t *testing.T) {
 	var buf bytes.Buffer
-	pw := &prefixWriter{prefix: "[rochplmxp] | ", out: &buf}
+	pw := &prefixWriter{prefix: "[rochplmxp] | ", stderr: &buf}
 	_, _ = pw.Write([]byte(passingReport + failingReport))
 	pw.flush()
 	res := runner.Parse(kind, buf.String(), 0)

@@ -881,7 +881,10 @@ disagree about the same hardware. One brain, two dispatchers.
   miscompare on one is a fact another's enumeration failure does not erase,
   while a Pair endpoint is HALF A LINK and a machinery failure at either end
   means the link was never measured. Both orders are invariants; the
-  discriminator is what the reporters are. The fold lives in one CUDA-free
+  discriminator is what the reporters are. A device that declares the test
+  inapplicable to ITSELF (MIG in a soak, an integrated part in vram-pattern)
+  never turns a measured board into a Skip: `combineDeviceOutcomes` sets it
+  aside and the runner prints `devices_unjudged`. The fold lives in one CUDA-free
   header (`device_fold.h`, byte-identical across runners, unit-tested under
   `make test`); `runners/devicefold_test.go` holds every runner to
   CONVERTED / EXEMPT-with-reason / PENDING-with-step, so a new accelerator
@@ -1199,8 +1202,9 @@ the invariants; the playbook is the procedure, and it does not restate them.
   runner is its own Docker build context and `COPY` cannot reach outside one, so
   shared code is physically duplicated. Two contract tests make drift impossible
   to land silently: `runners/thermal-soak/soak_contract_test.go` for the soak
-  pair (`soak_core.cuh`, `nvml_dynamic.h`, and clockprobe's subset of that
-  header), and `runners/ib-write-bw/fabric_contract_test.go` for the fabric trio.
+  pair (`soak_core.cuh`, and `nvml_dynamic.h`, which every CUDA runner carries
+  byte-identically since #952), and `runners/ib-write-bw/fabric_contract_test.go`
+  for the fabric trio.
   The fabric table is TOTAL — every filename present in two or more of
   ib-write-bw/nccl/gpudirect-rdma must be declared either shared (byte-identical)
   or forked (with the reason), and a new duplicate fails until it is. nccl's

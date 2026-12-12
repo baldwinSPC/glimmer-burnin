@@ -66,7 +66,7 @@ reports the GPU count you expect.
 | `clockprobe`, `thermal-soak`, `gpu-burn` | pinned defaults | `sm_120` is in their gencode list on main; read device coverage from the first run's output |
 | `memory-bw` | pinned `glimmer-burnin-memory-bw:v0.8.0` | yes: copy-engine testcases launch no kernel |
 | `host-health`, `memory-stress`, `disk-io`, `tcp-baseline` | pinned defaults | no device code |
-| `nccl` | pinned `glimmer-burnin-nccl:v0.9.1` | **no**: the amd64 default is `sm_90` cubin only. Build a site image with `NCCL_GENCODE=-gencode=arch=compute_120,code=sm_120` ([runners/nccl/Dockerfile](../../runners/nccl/Dockerfile)); #878 adds an `nccl_gencode` input to publish-runner |
+| `nccl` | pinned `glimmer-burnin-nccl:v0.9.1` | **no**: the amd64 default is `sm_90` cubin only. Build a site image with `NCCL_GENCODE=-gencode=arch=compute_120,code=sm_120` ([runners/nccl/Dockerfile](../../runners/nccl/Dockerfile)), or publish one with the publish-runner workflow's `nccl_gencode` input |
 | `dcgm-diag` | pinned wrapper plus site DCGM | see R0 |
 | `fingerprint-probe`, `power-swing`, `vram-pattern`, `cpu-bench`, `memory-retention` | **not published** | build from `runners/<kind>` and name `spec.runner.image`, or have the maintainer publish through the manual publish-runner workflow after this node verifies them |
 
@@ -123,10 +123,9 @@ named `rtx-pro-6000-<what>.<ext>`, in the directory the table names.
 
 There is no predicted RTX PRO 6000 sample on main. Either:
 
-- generate one with `burnin profile generate --platform rtx-pro-6000` (open
-  PR #815; it marks every object `provenance: generated`), or
-- take `burnin predict --device 10de:2bb1` output (open PR #939, from #862)
-  for the `memory-bw` floors the catalog can bound, and
+- generate one with `burnin profile generate --platform rtx-pro-6000` (it
+  marks every object `provenance: generated`), or
+- take `burnin predict --device 10de:2bb1` output for the `memory-bw` floors the catalog can bound, and
   `burnin predict --kind gemm-sweep --device 10de:2bb1` for the one gemm-sweep
   floor it predicts today (FP4, Workstation and Max-Q editions only; the
   Server edition's TFLOPS are unknown in the catalog).
@@ -151,5 +150,5 @@ it as `config/samples/measured-rtx-pro-6000.yaml` beside the evidence.
 ## Tickets this node validates
 
 #648, #597, #598, #659, #370, #330, #655, #279, #402, #431, #242, #166, #763,
-and #418 only if a real Xid occurs. The mapping is in
+#952, #951 (x86 half), #949, and #418 only if a real Xid occurs. The mapping is in
 [day-one.md](day-one.md#needs-hardware-checklist).

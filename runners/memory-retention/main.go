@@ -73,7 +73,7 @@ const productionRoot = "/"
 
 func main() {
 	code, reason := execute(os.Stdout, os.Stderr, os.LookupEnv, productionRoot)
-	fmt.Fprintln(os.Stdout, marker(code, reason))
+	fmt.Fprintln(os.Stdout, sanitize(marker(code, reason)))
 	os.Exit(code)
 }
 
@@ -201,7 +201,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.int("retention_first_flip_offset", res.firstOffset)
 		em.text("retention_first_flip_pattern", fmt.Sprintf("0x%02X", res.firstOffsetPattern))
 	}
-	fmt.Fprint(stdout, res.devlogArtifact()) // #755
+	writeDevlog(stdout, res.devlogArtifact()) // #755
 
 	return decide(res, runErr)
 }
@@ -258,7 +258,7 @@ func as(err error, target **runnerError) bool {
 // call is already on the single execution path.
 type emitter struct{ w io.Writer }
 
-func (e *emitter) metric(name, value string) { fmt.Fprintf(e.w, "%s=%s\n", name, value) }
+func (e *emitter) metric(name, value string) { fmt.Fprintf(e.w, "%s=%s\n", name, sanitize(value)) }
 
 func (e *emitter) text(name, value string) { e.metric(name, value) }
 

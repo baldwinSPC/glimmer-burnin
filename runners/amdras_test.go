@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+
+package runners
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+)
+
+// rocmRunnerDirs lists every runner directory built for AMD.
+func rocmRunnerDirs(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, d := range runnerDirs(t) {
+		if strings.HasSuffix(d, "-rocm") {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("found no -rocm runner directory")
+	}
+	return out
+}
+
+// TestEveryROCmRunnerReadsRASPerBlock holds #953: every -rocm runner reads the
+// amdgpu RAS counters per block before and after its test, through the one
+// shared reader (amd_ras.h, which needs amd_health.h beside it), copies both
+// into its image, and lets a rising ue or de turn a pass into a Fail.
+//
+// The drift sweep in sharedsource_test.go keeps the copies identical, but it is
+// derived from filenames: a runner that simply stopped carrying the reader would
+// pass it. This names the property instead.
+func TestEveryROCmRunnerReadsRASPerBlock(t *testing.T) {
+	copyLine := regexp.MustCompile(`(?m)^COPY [^\n]*\bamd_ras\.h\b[^\n]*$`)
+	for _, dir := range rocmRunnerDirs(t) {
+		for _, h := range []string{"amd_ras.h", "amd_health.h"} {
+			if _, err := os.Stat(filepath.Join(dir, h)); err != nil {
+				t.Errorf("%s must carry %s (the shared per-block RAS reader): %v", dir, h, err)
+			}
+		}
+		docker, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+		if err != nil {
+			t.Fatalf("%s/Dockerfile: %v", dir, err)
+		}
+		line := copyLine.Find(docker)
+		if line == nil || !strings.Contains(string(line), "amd_health.h") {
+			t.Errorf("%s/Dockerfile must COPY amd_ras.h and amd_health.h into the build", dir)
+		}
+
+		var src strings.Builder
+		matches, _ := filepath.Glob(filepath.Join(dir, "*.cc"))
+		for _, extra := range []string{"soak_core_rocm.h"} {
+			if _, err := os.Stat(filepath.Join(dir, extra)); err == nil {
+				matches = append(matches, filepath.Join(dir, extra))
+			}
+		}
+		for _, m := range matches {
+			if strings.HasSuffix(m, "_test.cc") {
+				continue
+			}
+			b, err := os.ReadFile(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.Write(b)
+		}
+		s := src.String()
+		if !strings.Contains(s, `#include "amd_ras.h"`) {
+			t.Errorf("%s includes amd_ras.h nowhere", dir)
+			continue
+		}
+		soak := strings.Contains(s, "amdras::ReadCard(d->card.device)")
+		window := strings.Contains(s, "amdras::process().Open()") &&
+			strings.Contains(s, "amdras::process().Close(stdout, &why)")
+		switch {
+		case soak:
+			if !strings.Contains(s, "if (m.rasFail) return soak::fail(kKeys, m.rasReason);") {
+				t.Errorf("%s reads RAS per block but never fails on a ue/de rise (m.rasFail)", dir)
+			}
+		case !window:
+			t.Errorf("%s neither opens an amdras window around its run and judges it on the pass path, "+
+				"nor reads per-block RAS through the soak engine", dir)
+		}
+	}
+}
+
+// TestAMDRASKeysAreRegisteredSums holds amd_ras.h's printed keys to the
+// registry: every block the kernel names parses, for every -rocm kind, to the
+// registered amdRas<Block><Counter>Window, and it Sums, because it is a window
+// delta (#752: Last over a delta shows a segmented soak only its final window).
+func TestAMDRASKeysAreRegisteredSums(t *testing.T) {
+	for _, dir := range rocmRunnerDirs(t) {
+		kind, _ := kindForDir(dir)
+		for _, b := range contract.AMDRASBlocks {
+			for _, c := range []string{"ue", "ce", "de"} {
+				raw := "amd_ras_" + b + "_" + c + "_window"
+				got := canonicalFor(t, dir, raw)
+				want := contract.AMDRASMetric(b, c)
+				if got != want {
+					t.Errorf("%s: %s parses to %q, registry name is %q", dir, raw, got, want)
+					continue
+				}
+				m, ok := contract.Lookup(got)
+				if !ok || m.Aggregation != contract.AggSum || m.ThresholdUse != contract.ThresholdUseAcceptance {
+					t.Errorf("%s: %s must be registered, Sum, Acceptance; got %+v (registered %v)", dir, got, m, ok)
+				}
+			}
+		}
+		parsed := runner.Parse(string(kind), "amd_ras_worst_card=0000:c1:00.0\n", 0)
+		if parsed.Metrics["amdRasWorstCard"] != "0000:c1:00.0" {
+			t.Errorf("%s: amd_ras_worst_card did not parse to amdRasWorstCard: %v", dir, parsed.Metrics)
+		}
+		if contract.SafeToThresholdOn("amdRasWorstCard") {
+			t.Error("amdRasWorstCard is a label and must be registered as Evidence")
+		}
+	}
+}

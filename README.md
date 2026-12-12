@@ -243,6 +243,9 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
 | [`docs/hardware/day-one.md`](docs/hardware/day-one.md) | the day-one runbook per platform (RTX PRO 6000, HGX B300, MI355X, GB300 NVL72, Helios): prerequisites, images, profile order, captures, measured thresholds, rack power guards, and the needs-hardware ticket each step validates |
+| [`docs/guides/qualify-a-rack.md`](docs/guides/qualify-a-rack.md) | task guide: from an installed rack to a signed verdict per tray and per rack |
+| [`docs/guides/investigate-a-failed-node.md`](docs/guides/investigate-a-failed-node.md) | task guide: from a Failed or Error verdict through status, artifacts, series and kernel-log matches to a decision |
+| [`docs/guides/write-a-runner.md`](docs/guides/write-a-runner.md) | task guide: a site's own `custom` runner, or a built-in kind with every registry, drift guard and publish step |
 | [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled, and which images are published unverified |
 | [`docs/api-versioning.md`](docs/api-versioning.md) | the API versions, what each promises, conversion, the storage version, and how a version is retired |
 | [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |

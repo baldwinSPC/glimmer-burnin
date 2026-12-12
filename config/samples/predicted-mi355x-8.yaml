@@ -11,7 +11,7 @@
 #   - A count is the vendor's stated count, gated Equal.
 #   - A figure no primary source confirms, or one the runner cannot yet
 #     measure on this part, has NO threshold. The comment says why.
-#   - Counters that read zero on any healthy part (miscompares) are gated.
+#   - Counters that read zero on any healthy part (miscompares, uncorrectable RAS errors) are gated.
 #
 # Sources (checked 2026-12-10, and the same values as pkg/hwcatalog):
 #   AMD Instinct MI355X product page and GPU brochure: 8 TB/s peak memory
@@ -76,7 +76,7 @@ metadata:
   name: mi355x-8-gpu-burn
   annotations:
     burnin.glimmer.ai/provenance: predicted
-    burnin.glimmer.ai/basis: "AMD MI355X Platform: 8 GPUs per UBB; miscompares is zero on any healthy part"
+    burnin.glimmer.ai/basis: "AMD MI355X Platform: 8 GPUs per UBB; miscompares and uncorrectable RAS errors are zero on any healthy part"
 spec:
   kind: gpu-burn
   scope: Node
@@ -90,9 +90,20 @@ spec:
     - metric: deviceCount
       comparison: Equal
       value: "8"
-    # NO THRESHOLD on eccErrors: the amdgpu RAS and bad-page sysfs paths on
-    # MI355X are not confirmed (#664). Gate it after first contact shows the
-    # counter is read.
+    # Uncorrectable or deferred RAS errors (ue + de) during the burn, which
+    # the runner also fails on itself (#950). Zero on any healthy part, so it
+    # is gated before first contact: if the RAS sysfs paths on MI355X turn
+    # out to be absent (#664) the runner declares n/a and this is not
+    # evaluated; if they exist and cannot be read, it fails closed.
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # NO THRESHOLD on eccErrors: it includes corrected errors, and no figure
+    # says how many a healthy MI355X corrects in ten minutes.
+    # NO THRESHOLD on kernel-log faults (xidEvents): the watch reads
+    # /dev/kmsg, which this test does not mount, so the count is omitted and
+    # any gate would fail closed. Add the mount and the gate together.
     # NO THRESHOLD on throttleEvents or sustainedClockPct: the throttle status
     # source on MI355X is not confirmed (#663), and no vendor figure gives a
     # sustained clock under this load.

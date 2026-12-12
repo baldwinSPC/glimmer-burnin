@@ -499,6 +499,7 @@ destroy the evidence and be reported as an infrastructure Error.
 | `BURNIN_KMSG_PATH` | `/dev/kmsg` | kernel log device, or a captured log to scan |
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |
+| `BURNIN_CMDLINE_PATH` | `/proc/cmdline` | kernel command line; `pci=noaer` makes `pcieAerFatal` `n/a` |
 | `BURNIN_NVIDIA_SMI` | `nvidia-smi` | path to `nvidia-smi` |
 | `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes accepted — set by the operator from the profile's `spec.acceleratorModes`; see [Accelerator modes](#accelerator-modes) |
 

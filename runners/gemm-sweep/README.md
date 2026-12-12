@@ -101,6 +101,24 @@ captures; a pass against them is reported as provisional. Those captures are
 therefore the reference those floors are held to (`pkg/hwcatalog/predict`
 tests read them): replace them only with another healthy GB10 capture.
 
+### Memory health (#952)
+
+As in vram-pattern, memory-bw and clockprobe, every device is read immediately before the sweep and after it, and the
+kernel log is watched in between, by `mem_health.h` (byte-identical with
+vram-pattern's; the full key table and rules are in
+[`runners/vram-pattern/README.md`](../vram-pattern/README.md#memory-health-952)).
+It adds the ECC window counts (`eccCorrected`, `eccUncorrected`, split by
+DRAM/SRAM), the lifetime totals, the row remapper's state
+(`remappedRowsPending`, `remappedRowsFailure`), the PCIe link deficits
+(`pcieLinkGenDeficit`, `pcieLinkWidthDeficit`) and the soak family's Xid keys
+(`xidEvents`, `xidFatalEvents`, ...). An uncorrected ECC error during the
+window, or a fatal Xid on a device under test, fails the run (exit 1) whatever
+the GEMMs said. The Xid watch needs `/dev/kmsg` mounted with
+`privileged: true` and `runAsUser: 0`; without it `xid_source=none`.
+
+Without NVML (no `utility` capability) the NVML keys are omitted and the
+GEMM verdict is unchanged.
+
 ## Arch targets
 
 Per-platform defaults, both "a" targets with no PTX fallback, exactly as

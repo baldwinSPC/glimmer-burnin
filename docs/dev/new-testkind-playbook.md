@@ -385,6 +385,20 @@ stays self-identifying.
 > **Guards:** `runners/cxxtests_test.go` → `TestCxxUnitTests` compiles and runs
 > every `*_test.cc` in the tree. `TestFaultInjectionMacrosAnnounceThemselves`.
 
+**Add the runner's row to the conformance matrix**
+(`runners/conformance_matrix_test.go`). For each required fault — no device,
+fewer devices than budget, telemetry source missing, counter unreadable, tool
+not found, kernel fault mid-window, truncated output, timeout, SIGTERM
+mid-window — the row says how fail-closed behaviour is proven: executed against
+the real binary with injected fakes (Go runners only), delegated to a named
+test, not applicable, or a gap with the reason. A Go runner must execute at
+least one case. Values printed to stdout go through `sanitize()`/`metric()`.
+
+> **Guards:** `runners/conformance_test.go` → `TestEveryRunnerIsInTheConformanceMatrix`,
+> `TestEveryRequiredCaseIsAccountedFor`, `TestDelegatedConformanceTestsExist`;
+> `conformance_exec_test.go` → `TestRunnerConformance`;
+> `conformance_sanitize_test.go` → `TestEveryGoRunnerPrintsValuesThroughASanitiser`.
+
 ---
 
 ## 8. Wire it up

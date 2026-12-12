@@ -415,6 +415,26 @@ void testPrecedence() {
   check(combineExitCodes({}) == 0, "no devices combined is pass (the caller has already refused that case)");
 }
 
+// A device that declares the test inapplicable to IT (MIG, an integrated part)
+// must not turn a board whose other devices were measured into a Skip (#965).
+void testDeviceOutcomes() {
+  Combined c = combineDeviceOutcomes({0, 2, 0});
+  check(c.code == 0, "one inapplicable device beside passing devices: the passing devices are judged, not skipped");
+  check(c.unjudged == 1, "and the inapplicable device is counted as unjudged");
+  c = combineDeviceOutcomes({2, 1});
+  check(c.code == 1 && c.unjudged == 1, "a measured failure beside an inapplicable device is a Fail");
+  c = combineDeviceOutcomes({2, 3, 0});
+  check(c.code == 3 && c.unjudged == 1, "an error beside an inapplicable device is an Error");
+  c = combineDeviceOutcomes({2, 2});
+  check(c.code == 2 && c.unjudged == 0, "every device inapplicable is the test's Skip");
+  c = combineDeviceOutcomes({0, 0});
+  check(c.code == 0 && c.unjudged == 0, "a fully judged board has nothing unjudged");
+  c = combineDeviceOutcomes({137, 2});
+  check(c.code == 3 && c.unjudged == 1, "any other code is still an error");
+  c = combineDeviceOutcomes({});
+  check(c.code == 0 && c.unjudged == 0, "no devices is the caller's refusal, as with combineExitCodes");
+}
+
 // ── artifact ───────────────────────────────────────────────────────────────
 
 void testArtifact() {
@@ -605,6 +625,7 @@ int main() {
   testFold();
   testSpreads();
   testPrecedence();
+  testDeviceOutcomes();
   testArtifact();
   testPrintFold();
   testArtifactNumbers();
