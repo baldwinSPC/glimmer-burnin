@@ -212,18 +212,24 @@ func killedBySIGBUS(ps *os.ProcessState) bool {
 //  1. Positive evidence of corruption is a verdict about the hardware even if
 //     the run was later interrupted or the tool died. Memory that returned a
 //     wrong value returned a wrong value.
-//  2. A tool killed by SIGBUS while the memory controllers recorded an
-//     uncorrected error during the same run is a Fail: the controller's
-//     machine-check record is the evidence, and the SIGBUS is its effect.
-//     SIGBUS WITHOUT that record stays an Error — a bus error has other
-//     causes (a truncated mapping, a hugepage pool running dry), and a node
-//     without EDAC cannot corroborate it.
+//  2. A tool killed by SIGBUS is a Fail when the hardware itself reported an
+//     uncorrected error in the same window: an uncorrected machine-check line
+//     in the kernel log, or growth in the controllers' EDAC uncorrected
+//     counters (corroborateMemoryFault, memfault.go). That report is the
+//     evidence, the SIGBUS is its effect, and the verdict names the DIMM or
+//     channel where the kernel log or EDAC did. SIGBUS WITHOUT such a report
+//     stays an Error, and says so — a bus error has other causes (a truncated
+//     mapping, a hugepage pool running dry), and a node whose kernel log and
+//     EDAC cannot be read cannot corroborate it.
 //  3. Everything else that is not a clean, completed, PASS run is an Error —
 //     unjudged — and never a Fail. A runner that cannot measure has not found
 //     bad hardware; it has found nothing.
 //
 // Nothing reaches exit 0 without a completed summary AND the tool's own PASS.
-func decide(res satResult, runErr error, edac edacReport) (int, string) {
+//
+// kmsg and kmsgWhy are the load window's kernel-log memory-error evidence and
+// why it is incomplete (kmwMemoryEvidence).
+func decide(res satResult, runErr error, edac edacReport, kmsg kmwMemoryErrors, kmsgWhy string) (int, string) {
 	if res.hardwareIncidents > 0 || res.miscompares > 0 || res.sdcDetections > 0 {
 		return exitFail, fmt.Sprintf(
 			"memory errors detected: %d hardware incidents, %d miscompares, %d logged corruption events",
@@ -235,16 +241,11 @@ func decide(res satResult, runErr error, edac edacReport) (int, string) {
 		return exitFail, "stressapptest reported hardware problems"
 	}
 	if errors.Is(runErr, errChildSIGBUS) {
-		if edac.measured && edac.ue > 0 {
-			return exitFail, fmt.Sprintf(
-				"stressapptest was killed by SIGBUS and the memory controllers counted %d uncorrected error(s) during the run — an uncorrectable memory error poisoned a page under test",
-				edac.ue)
+		ok, why := corroborateMemoryFault(runErr.Error(), edac, kmsg, kmsgWhy)
+		if ok {
+			return exitFail, why
 		}
-		why := "the memory controllers counted no uncorrected error during the run"
-		if !edac.measured {
-			why = "this node's EDAC counters could not be compared, so no machine check corroborates it"
-		}
-		return exitError, "stressapptest was killed by SIGBUS, but " + why + " — this node's memory was not judged"
+		return exitError, why
 	}
 	if runErr != nil {
 		return exitError, runErr.Error() + " — this node's memory was not judged"

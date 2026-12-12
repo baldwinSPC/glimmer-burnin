@@ -212,7 +212,11 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 	writeDevlog(stdout, res.devlogArtifact()) // #755
 
-	return decide(res, runErr, edac)
+	kmsgMem, kmsgWhy := kmwMemoryEvidence(watch, drainErr)
+	for _, loc := range kmsgMem.Locations {
+		logf("kernel log: uncorrected memory error at %s", loc)
+	}
+	return decide(res, runErr, edac, kmsgMem, kmsgWhy)
 }
 
 // runStressapptest runs the tool to completion and returns what it reported,

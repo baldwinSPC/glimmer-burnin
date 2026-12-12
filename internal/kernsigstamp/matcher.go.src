@@ -77,6 +77,21 @@ type kmwHostRow struct {
 	source   string
 }
 
+type kmwMachineCheckRow struct {
+	class    string
+	severity kmwSeverity
+	re       *regexp.Regexp
+	requires string
+	source   string
+}
+
+type kmwMemoryLocationRow struct {
+	class    string
+	re       *regexp.Regexp
+	requires string
+	source   string
+}
+
 var (
 	kmwXidLine      = regexp.MustCompile("(?i)" + kmwXidLinePattern)
 	kmwXidAny       = regexp.MustCompile("(?i)" + kmwXidAnyPattern)
@@ -227,13 +242,123 @@ type kmwTally struct {
 	LastXid       int                         // code of the latest parsed Xid, 0 when none
 	Events        []kmwEvent
 	EventsDropped int64
+	// Memory is the window's hardware memory-error evidence, from the
+	// machine-check and memory-location tables rather than the one class of
+	// each line: see kmwMemoryErrors.
+	Memory kmwMemoryErrors
 }
 
 // Add classifies one record and folds it in.
 func (t *kmwTally) Add(r kmwRecord) {
+	t.Memory.add(r.Msg)
 	if s, ok := kmwClassify(r.Msg); ok {
 		t.Fold(r, s)
 	}
+}
+
+// kmwClassifyMachineCheck returns the machine-check row (pkg/kernsig
+// MachineChecks) that claims a line. It is a classification of its own beside
+// kmwClassify's one class per line, as cpu-bench's machine-check count is,
+// because a memory runner asks a narrower question than "is this line bad":
+// did the hardware itself report an uncorrected error, and where.
+func kmwClassifyMachineCheck(m string) (kmwMachineCheckRow, bool) {
+	for _, r := range kmwMachineCheckSigs {
+		if r.requires != "" && !strings.Contains(m, r.requires) {
+			continue
+		}
+		if r.re.MatchString(m) {
+			return r, true
+		}
+	}
+	return kmwMachineCheckRow{}, false
+}
+
+// kmwMemoryLocation returns where a line says a memory error was, as
+// "<class>=<location>": the capture groups of the first memory-location row
+// that matches, trimmed and joined with single spaces.
+func kmwMemoryLocation(m string) (string, bool) {
+	for _, r := range kmwMemoryLocationSigs {
+		if r.requires != "" && !strings.Contains(m, r.requires) {
+			continue
+		}
+		sm := r.re.FindStringSubmatch(m)
+		if sm == nil {
+			continue
+		}
+		var parts []string
+		for _, g := range sm[1:] {
+			if g = strings.Join(strings.Fields(g), " "); g != "" {
+				parts = append(parts, g)
+			}
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		return r.class + "=" + strings.Join(parts, " "), true
+	}
+	return "", false
+}
+
+// kmwMaxLocations bounds the locations kept per window.
+const kmwMaxLocations = 8
+
+// kmwMemoryErrors is what a window's kernel log says about hardware memory
+// errors: how many lines reported an uncorrected and a corrected error, the
+// first uncorrected line, and WHERE the uncorrected ones were.
+//
+// A location counts only when its own line, or the latest machine-check line
+// before it, is uncorrected: GHES and x86 print the record's header and then
+// its detail lines, and a corrected error on another DIMM in the same window
+// must not be blamed for the one that killed a process.
+type kmwMemoryErrors struct {
+	Uncorrected int64
+	Corrected   int64
+	First       string
+	Locations   []string // deduplicated, in order, at most kmwMaxLocations
+	open        bool     // the latest machine-check line was uncorrected
+}
+
+func (e *kmwMemoryErrors) add(m string) {
+	if r, ok := kmwClassifyMachineCheck(m); ok {
+		e.open = r.severity == kmwSevFatal
+		if !e.open {
+			e.Corrected++
+		} else {
+			e.Uncorrected++
+			if e.First == "" {
+				e.First = m
+			}
+		}
+	}
+	if !e.open || len(e.Locations) >= kmwMaxLocations {
+		return
+	}
+	loc, ok := kmwMemoryLocation(m)
+	if !ok {
+		return
+	}
+	for _, l := range e.Locations {
+		if l == loc {
+			return
+		}
+	}
+	e.Locations = append(e.Locations, loc)
+}
+
+// kmwMemoryEvidence returns a finished watch's memory-error evidence, for a
+// runner that corroborates a fault with it, and why an ABSENCE of machine-check
+// lines proves nothing: "" when the window was read completely, otherwise a
+// short reason. A line that was read stands either way.
+func kmwMemoryEvidence(w *kmwWatch, drainErr error) (kmwMemoryErrors, string) {
+	switch {
+	case w == nil:
+		return kmwMemoryErrors{}, "the kernel log could not be opened (xid_source_detail says why)"
+	case drainErr != nil:
+		return w.Tally.Memory, "the kernel log could not be read to the end (" + drainErr.Error() + ")"
+	case w.Dropped:
+		return w.Tally.Memory, "records were lost from the kernel log during the window"
+	}
+	return w.Tally.Memory, ""
 }
 
 // Fold counts one record under its signature.
