@@ -25,6 +25,10 @@ func TestAgentRefusesArguments(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no arguments") {
 		t.Fatalf("runAgent window with a positional argument = %v, want a refusal", err)
 	}
+	err = runAgent([]string{"window", "--since=yesterday"})
+	if err == nil || !strings.Contains(err.Error(), "--since") {
+		t.Fatalf("runAgent window with an unparseable --since = %v, want a refusal", err)
+	}
 }
 
 // fakeAgent serves the window API the way pkg/nodeagent does, with canned
@@ -56,7 +60,7 @@ func (f *fakeAgent) serve(t *testing.T) string {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/windows", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.opened = append(f.opened, r.URL.Query().Get("test")+"#"+r.URL.Query().Get("attempt"))
+		f.opened = append(f.opened, r.URL.Query().Get("test")+"#"+r.URL.Query().Get("attempt")+"@"+r.URL.Query().Get("since"))
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(nodeagent.WindowResult{Schema: nodeagent.WindowSchema, ID: "w1", Opened: opened})
@@ -77,9 +81,9 @@ func (f *fakeAgent) serve(t *testing.T) string {
 	return sock
 }
 
-// The sidecar opens its window when it starts and closes it only when told to
-// stop, which is when the runner has exited; the aggregates become its
-// termination message.
+// The sidecar opens its window, with the run's start, when it starts and
+// closes it only when told to stop, which is when the runner has exited; the
+// aggregates become its termination message.
 func TestAgentWindowLeavesTheAggregatesAsItsTerminationMessage(t *testing.T) {
 	f := &fakeAgent{}
 	sock := f.serve(t)
@@ -87,7 +91,7 @@ func TestAgentWindowLeavesTheAggregatesAsItsTerminationMessage(t *testing.T) {
 	done := make(chan []byte, 1)
 	var log bytes.Buffer
 	go func() {
-		done <- agentWindow(ctx, nodeagent.Client{Socket: sock, Timeout: time.Second}, "thermal-soak", 2, &log)
+		done <- agentWindow(ctx, nodeagent.Client{Socket: sock, Timeout: time.Second}, "thermal-soak", 2, time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC), &log)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for o, _ := f.seen(); len(o) == 0 && time.Now().Before(deadline); o, _ = f.seen() {
@@ -107,7 +111,7 @@ func TestAgentWindowLeavesTheAggregatesAsItsTerminationMessage(t *testing.T) {
 	if term.Unavailable != "" || term.Samples != 60 || term.Metrics["nodeEdacCorrectedErrors"] != "3" || term.Metrics["nodeNvmeTempC"] != "n/a" {
 		t.Errorf("termination = %+v", term)
 	}
-	if opened, closed := f.seen(); len(opened) != 1 || opened[0] != "thermal-soak#2" || len(closed) != 1 {
+	if opened, closed := f.seen(); len(opened) != 1 || opened[0] != "thermal-soak#2@2026-12-12T09:30:00Z" || len(closed) != 1 {
 		t.Errorf("agent saw opens %v closes %v", opened, closed)
 	}
 	if !strings.Contains(log.String(), "no NVMe controller") {
@@ -120,7 +124,7 @@ func TestAgentWindowLeavesTheAggregatesAsItsTerminationMessage(t *testing.T) {
 func TestAgentWindowWithNoAgentReportsUnavailable(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	stop()
-	msg := agentWindow(ctx, nodeagent.Client{Socket: filepath.Join(t.TempDir(), "absent.sock"), Timeout: time.Second}, "t", 1, &bytes.Buffer{})
+	msg := agentWindow(ctx, nodeagent.Client{Socket: filepath.Join(t.TempDir(), "absent.sock"), Timeout: time.Second}, "t", 1, time.Time{}, &bytes.Buffer{})
 	term, err := nodeagent.DecodeTermination(string(msg))
 	if err != nil {
 		t.Fatal(err)

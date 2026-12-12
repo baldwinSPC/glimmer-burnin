@@ -14,6 +14,8 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
+var runStart = metav1.NewTime(time.Date(2026, 12, 12, 9, 30, 0, 500, time.UTC))
+
 func nodeAgentPod(t *testing.T, na *burninv1alpha1.NodeAgentSpec) *corev1.Pod {
 	t.Helper()
 	spec := burninv1alpha1.BurnInTestSpec{
@@ -24,7 +26,7 @@ func nodeAgentPod(t *testing.T, na *burninv1alpha1.NodeAgentSpec) *corev1.Pod {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withNodeAgent(pod, na, "soak", 2)
+	withNodeAgent(pod, na, "soak", 2, &runStart)
 	return pod
 }
 
@@ -56,7 +58,7 @@ func TestNodeAgentSidecarHoldsOnlyTheSocketGrant(t *testing.T) {
 		t.Error("not a native sidecar: it would block the runner from starting")
 	}
 	args := strings.Join(c.Command, " ")
-	for _, want := range []string{"/burnin agent window", "--socket=/run/glimmer-burnin/agent.sock", "--test=soak", "--attempt=2"} {
+	for _, want := range []string{"/burnin agent window", "--socket=/run/glimmer-burnin/agent.sock", "--test=soak", "--attempt=2", "--since=2026-12-12T09:30:00Z"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("command %q lacks %q", args, want)
 		}
@@ -92,6 +94,16 @@ func TestNodeAgentSidecarHoldsOnlyTheSocketGrant(t *testing.T) {
 	}
 }
 
+// A run that has not recorded its start passes none, and the agent then
+// omits nodeUncleanStops rather than counting from an unknown point.
+func TestNodeAgentSidecarWithNoRunStartAsksForNoBootEvidence(t *testing.T) {
+	pod := nodeAgentPod(t, nil)
+	withNodeAgent(pod, &burninv1alpha1.NodeAgentSpec{Image: "img"}, "soak", 2, nil)
+	if args := strings.Join(pod.Spec.InitContainers[0].Command, " "); strings.Contains(args, "--since") {
+		t.Errorf("command %q passes a run start the run does not have", args)
+	}
+}
+
 func finishedWithWindow(pod *corev1.Pod, msg string, restarts int32, runnerStart time.Time) *corev1.Pod {
 	pod = pod.DeepCopy()
 	pod.Status.Phase = corev1.PodSucceeded
@@ -112,6 +124,8 @@ func TestNodeAgentWindowMergesOnlyAWindowThatCoveredTheRunner(t *testing.T) {
 		Opened: start.Add(300 * time.Millisecond), Samples: 60,
 		Metrics: map[string]string{
 			"nodeEdacCorrectedErrors": "3", "nodeNvmeTempC": "n/a", "nodeCpuPackageTempC": "71",
+			// The node locked up earlier in the run and came back.
+			"nodeUncleanStops": "1",
 			// Not a node metric: a forged or confused message cannot inject it.
 			"tflops": "999",
 		},
@@ -121,6 +135,9 @@ func TestNodeAgentWindowMergesOnlyAWindowThatCoveredTheRunner(t *testing.T) {
 	got := mergeNodeAgentWindow(context.Background(), finishedWithWindow(base, good, 0, start), runnerSaid)
 	if got.Metrics["nodeEdacCorrectedErrors"] != "3" {
 		t.Errorf("nodeEdacCorrectedErrors = %q, want 3", got.Metrics["nodeEdacCorrectedErrors"])
+	}
+	if got.Metrics["nodeUncleanStops"] != "1" {
+		t.Errorf("nodeUncleanStops = %q, want the agent's count of 1", got.Metrics["nodeUncleanStops"])
 	}
 	if _, ok := got.Metrics["nodeNvmeTempC"]; ok || !got.Unmeasurable["nodeNvmeTempC"] {
 		t.Errorf("n/a merged as %q (unmeasurable=%v), want unmeasurable and no value", got.Metrics["nodeNvmeTempC"], got.Unmeasurable["nodeNvmeTempC"])

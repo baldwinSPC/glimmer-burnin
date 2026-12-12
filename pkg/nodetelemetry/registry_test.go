@@ -39,6 +39,9 @@ func TestFieldMetricsAreRegistered(t *testing.T) {
 		if name == "nodeTelemetrySamples" || name == "nodeTelemetryUnreadable" {
 			continue // the window's own heartbeat and gap count
 		}
+		if name == "nodeUncleanStops" {
+			continue // the node agent's boot record, not a sampler field (pkg/nodeagent/boots.go)
+		}
 		if _, ok := metrics[name]; !ok {
 			t.Errorf("contract registers %s but no node-telemetry field publishes it", name)
 		}

@@ -72,7 +72,7 @@ func TestWindowOverTheSocketFoldsOnlyItsOwnSamples(t *testing.T) {
 	ctx := context.Background()
 	a.sampler.Sample(ctx) // before the window: not counted
 
-	w, err := c.OpenWindow(ctx, "thermal-soak", 2)
+	w, err := c.OpenWindow(ctx, "thermal-soak", 2, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,11 +130,11 @@ func TestWindowOverTheSocketFoldsOnlyItsOwnSamples(t *testing.T) {
 func TestOpeningPastTheBoundEvictsTheOldestWindow(t *testing.T) {
 	_, c := windowAgent(t, func(cfg *Config) { cfg.MaxWindows = 1 })
 	ctx := context.Background()
-	first, err := c.OpenWindow(ctx, "a", 1)
+	first, err := c.OpenWindow(ctx, "a", 1, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := c.OpenWindow(ctx, "b", 1)
+	second, err := c.OpenWindow(ctx, "b", 1, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestOpeningPastTheBoundEvictsTheOldestWindow(t *testing.T) {
 func TestSeriesIsBoundedAndTheCutIsReported(t *testing.T) {
 	a, c := windowAgent(t, func(cfg *Config) { cfg.SeriesLimit = 64 })
 	ctx := context.Background()
-	w, err := c.OpenWindow(ctx, "soak", 1)
+	w, err := c.OpenWindow(ctx, "soak", 1, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestRunSamplesTheNodeForWindows(t *testing.T) {
 	c := Client{Socket: sock, Timeout: time.Second}
 	var w WindowResult
 	deadline := time.Now().Add(5 * time.Second)
-	for w, err = c.OpenWindow(ctx, "t", 1); err != nil; w, err = c.OpenWindow(ctx, "t", 1) {
+	for w, err = c.OpenWindow(ctx, "t", 1, time.Time{}); err != nil; w, err = c.OpenWindow(ctx, "t", 1, time.Time{}) {
 		if time.Now().After(deadline) {
 			t.Fatalf("agent never served: %v", err)
 		}

@@ -42,6 +42,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   that pins the default runner images it published to their new digests,
   through `hack/runnerpins` (fixture-tested, with `-dry-run`). Unverified
   publishes never touch the defaults (#1014).
+- A hard-locked node as run evidence (#647): the node agent keeps a record of
+  the boots that ended without its clean stop (a crash, a power cut or a hard
+  lock) and carries it across reboots. The window sidecar passes the run's
+  start, and each window then reports `nodeUncleanStops`, the unclean stops
+  since the run began, so an `Equal 0` gate fails every test after a node came
+  back from a lock-up. When the record cannot cover the whole run (no boot
+  id, or an agent or state file newer than the run) the metric is omitted and
+  the gate fails closed.
 
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,

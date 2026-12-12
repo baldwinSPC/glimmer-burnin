@@ -81,6 +81,7 @@ func runAgentWindow(args []string) error {
 	attempt := fs.Int("attempt", 0, "the attempt this window belongs to")
 	termLog := fs.String("termination-log", "/dev/termination-log", "where the result is left for the operator")
 	timeout := fs.Duration("timeout", 10*time.Second, "bound on each request to the agent")
+	sinceFlag := fs.String("since", "", "the run's start (RFC 3339): the window then also reports how many unclean stops ended a boot of this node since then")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -90,10 +91,17 @@ func runAgentWindow(args []string) error {
 	if *attempt < 0 || *attempt > math.MaxInt32 {
 		return fmt.Errorf("--attempt %d is out of range", *attempt)
 	}
+	var since time.Time
+	if *sinceFlag != "" {
+		var err error
+		if since, err = time.Parse(time.RFC3339, *sinceFlag); err != nil {
+			return fmt.Errorf("--since: %w", err)
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	c := nodeagent.Client{Socket: *socket, Timeout: *timeout}
-	msg := agentWindow(ctx, c, *test, int32(*attempt), os.Stdout)
+	msg := agentWindow(ctx, c, *test, int32(*attempt), since, os.Stdout)
 	if err := os.WriteFile(*termLog, msg, 0o600); err != nil {
 		// The message is lost, so the operator finds none and treats the
 		// window as unavailable. Say why in the log beside it.
@@ -104,13 +112,13 @@ func runAgentWindow(args []string) error {
 
 // agentWindow opens the window, waits for ctx to end and returns the
 // termination message. What the agent answered is also written to log.
-func agentWindow(ctx context.Context, c nodeagent.Client, test string, attempt int32, log io.Writer) []byte {
+func agentWindow(ctx context.Context, c nodeagent.Client, test string, attempt int32, since time.Time, log io.Writer) []byte {
 	reqCtx := func() (context.Context, context.CancelFunc) {
 		// Not ctx: the close is made AFTER ctx ends, by design.
 		return context.WithTimeout(context.Background(), c.Timeout+time.Second)
 	}
 	octx, cancel := reqCtx()
-	w, err := c.OpenWindow(octx, test, attempt)
+	w, err := c.OpenWindow(octx, test, attempt, since)
 	cancel()
 	if err != nil {
 		reason := "opening a window on the node agent at " + c.Socket + ": " + err.Error()
