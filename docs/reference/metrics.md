@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 508 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 848 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -119,9 +119,585 @@ NCCL algorithm bandwidth: message size over collective time, with no scaling for
 
 Emitted by: [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
 
+### `amdBadPageThreshold`
+
+the bad-page threshold amdBadPagesOverThreshold compared against, lowest across cards. Configuration, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdBadPageThresholdSource`
+
+where the bad-page threshold came from: env, module-param, either with "formula", "none", or the invalid environment value that left the gate omitted. A LABEL
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdBadPagesOverThreshold`
+
+how many amdgpu cards have retired at least the bad-page (RMA) threshold's worth of VRAM pages. The threshold is BURNIN_AMD_BAD_PAGE_THRESHOLD, else the amdgpu.bad_page_threshold module parameter where sysfs can reproduce it (a positive value, or -2: 1 page per 100 MiB of VRAM); with neither it is n/a, never a pass
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Sum
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdBadPagesTotal`
+
+lifetime count of entries in every card's ras/gpu_vram_bad_pages. History, not a window count, so evidence
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdBadPagesWindow`
+
+count of VRAM pages amdgpu added to ras/gpu_vram_bad_pages during the window, any flag (reserved, pending or unreservable)
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdFwVersions`
+
+the amdgpu fw_version/* table as "&lt;name&gt;:&lt;0xversion&gt;" pairs, with every distinct value across cards joined by "|". A LABEL
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdPcieLinkBelowMax`
+
+the amdgpu cards whose link width or speed is below the device's own maximum, as "&lt;pci&gt; x8&lt;x16 16GT/s&lt;32GT/s", or "none". A LABEL; the gate is pcieLinkWidthDeficit
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasAthubCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block athub (ras/athub_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasAthubDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block athub (ras/athub_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasAthubUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block athub (ras/athub_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasDeferred`
+
+lifetime deferred amdgpu RAS errors across every card (`de`), as the driver reports it since load. History, not a window count, so evidence
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasDeferredWindow`
+
+count of NEW deferred amdgpu RAS errors during the window (ras/umc_err_count `de`): poisoned data not yet consumed, which becomes an uncorrectable error when it is
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasDfCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block df (ras/df_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasDfDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block df (ras/df_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasDfUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block df (ras/df_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasFuseCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block fuse (ras/fuse_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasFuseDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block fuse (ras/fuse_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasFuseUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block fuse (ras/fuse_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasGfxCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block gfx (ras/gfx_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasGfxDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block gfx (ras/gfx_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasGfxUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block gfx (ras/gfx_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasHdpCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block hdp (ras/hdp_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasHdpDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block hdp (ras/hdp_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasHdpUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block hdp (ras/hdp_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasIhCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block ih (ras/ih_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasIhDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block ih (ras/ih_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasIhUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block ih (ras/ih_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasJpegCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block jpeg (ras/jpeg_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasJpegDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block jpeg (ras/jpeg_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasJpegUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block jpeg (ras/jpeg_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMcaCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block mca (ras/mca_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMcaDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block mca (ras/mca_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMcaUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block mca (ras/mca_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMmhubCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block mmhub (ras/mmhub_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMmhubDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block mmhub (ras/mmhub_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMmhubUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block mmhub (ras/mmhub_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMp0CeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block mp0 (ras/mp0_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMp0DeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block mp0 (ras/mp0_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMp0UeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block mp0 (ras/mp0_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMp1CeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block mp1 (ras/mp1_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMp1DeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block mp1 (ras/mp1_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMp1UeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block mp1 (ras/mp1_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMpioCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block mpio (ras/mpio_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMpioDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block mpio (ras/mpio_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasMpioUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block mpio (ras/mpio_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasNonzeroBlocks`
+
+every card and RAS block with a non-zero lifetime count, as "&lt;pci&gt;/&lt;block&gt; ue:N ce:N de:N", or "none". A LABEL
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasPcieBifCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block pcie_bif (ras/pcie_bif_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasPcieBifDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block pcie_bif (ras/pcie_bif_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasPcieBifUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block pcie_bif (ras/pcie_bif_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSdmaCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block sdma (ras/sdma_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSdmaDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block sdma (ras/sdma_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSdmaUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block sdma (ras/sdma_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSemCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block sem (ras/sem_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSemDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block sem (ras/sem_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSemUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block sem (ras/sem_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSmnCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block smn (ras/smn_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSmnDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block smn (ras/smn_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasSmnUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block smn (ras/smn_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasUmcCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block umc (ras/umc_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasUmcDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block umc (ras/umc_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasUmcUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block umc (ras/umc_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasUncorrectedWindow`
+
+count of NEW uncorrectable amdgpu RAS errors during the window, summed over every block of every card (ras/&lt;block&gt;_err_count `ue`). The lifetime total is eccErrors
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasUnmeasurableReason`
+
+why host-health declared the AMD ECC counter n/a: no amdgpu device exposes ras/, and whether a display-class APU was counted as the accelerator. Free text; never gateable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
 ### `amdRasUnreadableFiles`
 
 the amdgpu RAS counter files that could not be read, comma-joined. A LABEL, and the reason eccUncorrectedLifetime is absent rather than zero: without it an omitted counter looks identical to one nobody implemented, and the fail-closed verdict has no reason attached
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasVcnCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block vcn (ras/vcn_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasVcnDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block vcn (ras/vcn_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasVcnUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block vcn (ras/vcn_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasWindowBlocks`
+
+every card and RAS block whose counts rose during the window, as "&lt;pci&gt;/&lt;block&gt; ue+N ce+N de+N", or "none". A LABEL naming where amdRasUncorrectedWindow and amdRasDeferredWindow came from
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdRasWorstCard`
+
+the card (its PCI address) whose amdgpu RAS counters rose most during the window, uncorrectable and deferred first, corrected second; printed only when some block rose. A LABEL
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasXgmiWaflCeWindow`
+
+count of CORRECTED errors (ce). Recorded, never failed by the runner: gate it only with a ceiling from your fleet's own baseline in the amdgpu RAS block xgmi_wafl (ras/xgmi_wafl_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasXgmiWaflDeWindow`
+
+count of DEFERRED errors (de): uncorrectable errors that were poisoned rather than consumed. Printed only where the kernel prints a de line (UMC). A rise fails the node in the runner's own exit code in the amdgpu RAS block xgmi_wafl (ras/xgmi_wafl_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdRasXgmiWaflUeWindow`
+
+count of UNCORRECTABLE errors (ue). A rise fails the node in the runner's own exit code in the amdgpu RAS block xgmi_wafl (ras/xgmi_wafl_err_count) during the test's own window, summed over every card the test drove. A per-window DELTA: a segmented soak sums its windows. Omitted when the block could not be read at both ends, never zeroed
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `amdVbiosVersion`
+
+the amdgpu vbios_version string, every distinct value across cards joined by "|". A LABEL
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -133,6 +709,38 @@ count of amdgpu kernel-log lines during the window that report an unrecovered or
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
+
+### `amdgpuFenceResetRings`
+
+the rings amdgpuFenceRingResets counted, as "&lt;dri dir&gt;/&lt;ring&gt;" comma-joined. A label; absent when none
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdgpuFenceRingResets`
+
+count of amdgpu rings whose debugfs amdgpu_fence_info "Last reset" fence value changed during the window, i.e. rings the command processor reset while host-health watched. Needs debugfs mounted and root; omitted, never 0, when it could not be read in both samples
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdgpuFenceRings`
+
+how many amdgpu rings carrying a "Last reset" field amdgpuFenceRingResets was computed over. Context, not a count of anything going wrong
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `amdgpuPageFaultEvents`
+
+count of amdgpu VM page-fault kernel-log lines during the window (pkg/kernsig class gpu_page_fault). Not fatal on its own; gate a storm with LessThanOrEqual. Printed whenever the kernel-log scan completed, zero included
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
 Emitted by: [host-health](runners.md#host-health)
 
 ### `amdgpuSignatures`
@@ -141,7 +749,7 @@ every recognised amdgpu kernel-log class seen in the window with its count, e.g.
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [host-health](runners.md#host-health)
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `bandwidthGbps`
 
@@ -177,11 +785,11 @@ Emitted by: [fabric-soak](runners.md#fabric-soak)
 
 ### `bandwidthSteadyStateDeltaPct`
 
-signed split-half drift of the completed windows' bandwidth in time order. Negative is a link that slowed as it warmed; near zero is a steady link. Evidence, not a gate
+RETIRED; printed only by fabric-soak images built before it was replaced by burnin compare --drift over the telemetry.jsonl artifact. Signed split-half drift of the completed windows' bandwidth in time order. Evidence, not a gate
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [fabric-soak](runners.md#fabric-soak)
+Emitted by: no runner in this repository; retired, and printed only by fabric-soak images built before `burnin compare --drift` replaced it.
 
 ### `bandwidthWindowS`
 
@@ -247,6 +855,14 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
+### `boardLimitViolationS`
+
+seconds the clock was held down by a board-level limit during this test, from NVML's cumulative counter differenced over the window. n/a on drivers without the counter
+
+**Unit** `S` · **Use** Acceptance · **Across windows** Sum · **Across ranks** Max
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
 ### `boardName`
 
 SMBIOS baseboard product name. A label; omitted when unreadable
@@ -277,7 +893,7 @@ the nvcc arch target this runner IMAGE was compiled for ("sm_121a"), printed by 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [gemm-sweep](runners.md#gemm-sweep)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep)
 
 ### `busBandwidthGBs`
 
@@ -293,7 +909,7 @@ the knee of an nccl message-size sweep: the SMALLEST swept size whose bus bandwi
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Collective
 
-Emitted by: [nccl](runners.md#nccl)
+Emitted by: [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
 
 ### `busBandwidthPlateauGBs`
 
@@ -383,6 +999,30 @@ absolute clock offset from the kernel's discipline source, in microseconds (adjt
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `clockSlopePctPerHour`
+
+least-squares slope of the per-segment sustained clock (sustainedClockPct) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedClockPct once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `clockSlopeState`
+
+the operator's running regression sums behind clockSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `clockSlopeWorstDeviceIndex`
+
+index of the device whose clock slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
 ### `clockSynchronized`
 
 1 when the kernel reports the clock as synchronised (adjtimex state is not TIME_ERROR and STA_UNSYNC is clear), 0 when not. n/a where adjtimex is unavailable (non-Linux). Gate Equal 1
@@ -445,7 +1085,7 @@ the CUDA compute capability the device reports, as major.minor ("12.1"). It is a
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpudirect-storage](runners.md#gpudirect-storage), [pcie-link-soak](runners.md#pcie-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
 
 ### `computePartition`
 
@@ -461,7 +1101,7 @@ semicolon-separated notes about configuration the runner adjusted or could not h
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [memory-bw-rocm](runners.md#memory-bw-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `coolantDeltaTMaxC`
 
@@ -519,6 +1159,16 @@ Emitted by: [cpu-bench](runners.md#cpu-bench)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `cpuCoreThrottleEventsDelta`
+
+core_throttle_count added during the run, summed over the pod's CPUs (/sys/devices/system/cpu/cpu*/thermal_throttle). n/a and omitted as cpuThrottleEventsDelta
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
 ### `cpuCount`
 
 number of CPUs the host's sysfs lists as present
@@ -526,6 +1176,44 @@ number of CPUs the host's sysfs lists as present
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `cpuFreqMedianMHz`
+
+the clock the loaded cores held during the all-core FMA phases: per socket, the median over samples of each sample's median core; the lowest socket. n/a and omitted as cpuFreqMinMHz
+
+**Unit** `MHz` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuFreqMedianOfMaxPct`
+
+each socket's cpuFreqMedianMHz as a percentage of its cpuinfo_max_freq (the hardware ceiling, single-core turbo where the driver reports it, so a healthy all-core figure sits below 100); the lowest socket. n/a and omitted as cpuFreqMinMHz, and omitted where cpuinfo_max_freq is unreadable
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuFreqMinMHz`
+
+lowest scaling_cur_freq of any loaded core in any once-a-second sample during the all-core FMA phases (the AVX-512 phase excluded, as it lowers the clock by design). n/a where no CPU has cpufreq; omitted when some loaded CPU's is unreadable
+
+**Unit** `MHz` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuFreqSamples`
+
+how many once-a-second frequency samples the cpuFreq* figures are built from
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
 
 ### `cpuGovernors`
 
@@ -542,6 +1230,46 @@ number of distinct cpufreq scaling governors across CPUs; Equal 1 refuses a host
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `cpuMceCorrected`
+
+kernel log lines reporting a CORRECTED hardware error during the run (x86 machine-check bank records and "events logged", GHES corrected, EDAC CE), classified by pkg/kernsig. Lines, not events: one error can print more than one. Omitted (never 0) without a readable /dev/kmsg, without the platform's error-reporting path, or when records were dropped. Gate with a ceiling
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuMceCorrectedPerHour`
+
+cpuMceCorrected scaled to an hour of the run's wall time: the corrected-rate ceiling, comparable across run lengths. Lines, not events, as cpuMceCorrected (one x86 event can print two). Omitted as cpuMceCorrected, and for a run under one second
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuMceSource`
+
+kmsg when cpuMceCorrected and cpuMceUncorrected were counted, none when they are omitted (stderr says why). A label
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuMceUnattributed`
+
+machine-check lines (corrected and uncorrected) counted in cpuMceCorrected or cpuMceUncorrected that no socket could be named for: every line but an x86 bank record (events logged, GHES, EDAC, memory_failure), and a bank record whose CPU has no readable physical_package_id. The attributed rest is printed per socket as cpuMceSocket&lt;N&gt;Corrected and cpuMceSocket&lt;N&gt;Uncorrected. Omitted as cpuMceCorrected
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuMceUncorrected`
+
+kernel log lines reporting an UNCORRECTED hardware error during the run (x86 machine-check exceptions and bank records with UC set, GHES recoverable or fatal, EDAC UE, memory_failure), classified by pkg/kernsig. The runner exits CPU_BENCH_FAIL on any. Omitted as cpuMceCorrected. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
 
 ### `cpuMicrocode`
 
@@ -591,9 +1319,17 @@ number of CPUs the kernel has online (cpu/online). Below cpuCount, which counts 
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `cpuPackagePowerSource`
+
+where cpuPackagePowerW came from: energy_counter, acpi_power_meter or none. A label
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
 ### `cpuPackagePowerW`
 
-average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0
+average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled "Grace Power Socket" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a only where neither EXISTS (an x86 host has no Grace meter); omitted, never 0, where one exists and could not be read for the whole run, which is the default for an unprivileged pod on x86 (energy_uj is root-only)
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -601,9 +1337,19 @@ Emitted by: [cpu-bench](runners.md#cpu-bench)
 
 ### `cpuPackageTempPeakC`
 
-hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp. n/a where none is readable
+hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace; never looked for on x86). cpuTempSource says which. n/a only where no such sensor exists; omitted where one exists and some sample could not read it, as a peak over the readable rest could be lower than the truth
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuPackageThrottleEventsDelta`
+
+package_throttle_count added during the run, read once per socket the pod's CPUs are on. n/a and omitted as cpuThrottleEventsDelta
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
 Emitted by: [cpu-bench](runners.md#cpu-bench)
 
@@ -614,6 +1360,30 @@ CPUs whose cpufreq governor is performance. Gate GreaterThanOrEqual the platform
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `cpuSoakThroughputFloorPct`
+
+the worst measurement window's completed kernel iterations across every worker, as a percentage of the best window's: 100 is a CPU that held its throughput for the whole soak, and a part that throttles or loses a core once hot reads lower
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-soak](runners.md#cpu-soak)
+
+### `cpuSoakWindows`
+
+how many complete measurement windows the soak timed; the throughput floor is taken over these
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-soak](runners.md#cpu-soak)
+
+### `cpuSoakWorkers`
+
+how many worker threads the soak ran: one per CPU in the pod's affinity mask
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-soak](runners.md#cpu-soak)
 
 ### `cpuSocketCount`
 
@@ -631,6 +1401,24 @@ distinct CPU stepping values, comma-separated. A label; gate cpuMicrocodeDistinc
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `cpuTempSource`
+
+where cpuPackageTempPeakC came from: hwmon (k10temp or coretemp), acpitz or none. A label
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
+### `cpuThrottleEventsDelta`
+
+thermal-throttle events during the run: cpuCoreThrottleEventsDelta plus cpuPackageThrottleEventsDelta. A part that clocks down under all-core load shows here even when no throughput floor is gated. n/a where no CPU has thermal_throttle (AMD, Arm); omitted when some CPU's counters are unreadable. Gate Equal 0, RequiredIfMeasurable
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [cpu-bench](runners.md#cpu-bench)
+
 ### `cudaVersion`
 
 the CUDA version the installed driver supports, from nvidia-smi -q -x. A major.minor label that would compare as a decimal; omitted when unavailable
@@ -638,6 +1426,14 @@ the CUDA version the installed driver supports, from nvidia-smi -q -x. A major.m
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `cufileVersion`
+
+the host libcufile's version number (cuFileGetVersion) — omitted where the library is too old to report it
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
 
 ### `cycleFailures`
 
@@ -669,7 +1465,7 @@ the board's nameplate default power limit, read back from the driver so powerLim
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe)
+Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `deviceConcurrency`
 
@@ -677,7 +1473,7 @@ the iteration mode the runner resolved: "sequential" (one device at a time, each
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceCount`
 
@@ -685,7 +1481,7 @@ how many accelerator devices the runner MEASURED — iterated over and folded in
 
 **Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceHomogeneous`
 
@@ -693,7 +1489,7 @@ Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#cl
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceLost`
 
@@ -703,13 +1499,21 @@ count of accelerators that stopped responding during the test window after compl
 
 Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
+### `deviceMemoryErrors`
+
+count of errors the ROCm Validation Suite memory test (mem) found in device memory, summed over every device it tested; host memory errors are memoryErrors
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [rvs-diag](runners.md#rvs-diag)
+
 ### `deviceParts`
 
 how many PHYSICAL parts the devices a runner folded are slices of, printed only when that is fewer than deviceCount — under AMD CPX (or DPX/TPX/QPX) and NVIDIA MIG several runtime devices report one PCI bus id. deviceCount then counts partitions, and every spread is n/a. Evidence: whether a partitioned fleet is acceptable is the profile's spec.acceleratorModes
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceToDeviceBandwidthGBs`
 
@@ -733,7 +1537,15 @@ the load window ONE device actually got. Under sequential iteration it is durati
 
 **Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `devicesUnjudged`
+
+how many allocated devices declared that the test does not apply to THEM — a MIG-enabled part a soak cannot attribute device-wide readings to, an integrated part whose memory is host RAM — while other devices on the board were measured and judged. The test is a Skip only when every device declares that; otherwise those devices are set aside rather than allowed to turn a measured board into a Skip, and this counts them. Printed whenever the run is not a Skip, 0 included. An acceptance gate: devicesUnjudged Equal 0 refuses a board judged in part. Max across a segmented soak's windows: a device set aside in ANY window was not judged for the whole soak
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `devicesVisible`
 
@@ -741,7 +1553,7 @@ how many accelerator devices the container runtime showed the pod. A multi-devic
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [rvs-diag](runners.md#rvs-diag), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `devlinkHealthErrors`
 
@@ -799,7 +1611,7 @@ count of individual diagnostic subtests that returned a failure; zero alongside 
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [dcgm-diag](runners.md#dcgm-diag)
+Emitted by: [dcgm-diag](runners.md#dcgm-diag), [rvs-diag](runners.md#rvs-diag)
 
 ### `dimmConfiguredSpeeds`
 
@@ -808,6 +1620,14 @@ distinct configured module speeds in MT/s, comma-separated. A label; gate dimmsB
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `dimmCorrectedPerHour`
+
+largest corrected-error rate of any one DIMM during the run (EDAC dimm_ce_count growth per hour of the window between the two readings); a ceiling on it catches a DIMM correcting its way towards an uncorrected error
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `dimmCount`
 
@@ -865,6 +1685,14 @@ summed size of installed modules from SMBIOS, in decimal gigabytes: the nameplat
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `dimmUncorrectedDelta`
+
+largest growth of any one DIMM's uncorrected-error count (EDAC dimm_ue_count) during the run; gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Max
+
+Emitted by: [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
+
 ### `dimmsBelowRatedSpeed`
 
 populated modules whose configured speed is below their rated speed: a module that trained slow, or a channel running below spec. n/a when any module's speed is unknown
@@ -887,7 +1715,39 @@ the directory a storage test measured. A label: recorded because a throughput fi
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [disk-soak](runners.md#disk-soak)
+
+### `diskSoakPasses`
+
+how many complete write-and-verify passes a disk soak finished
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [disk-soak](runners.md#disk-soak)
+
+### `diskSoakReadFloorMBs`
+
+the slowest complete sequential read-back pass of a disk soak, decimal MB/s, page cache bypassed
+
+**Unit** `MBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [disk-soak](runners.md#disk-soak)
+
+### `diskSoakVerifyErrors`
+
+count of blocks a disk soak read back that did not hold what that pass wrote — silent corruption from a device that reported success. A zero here IS a measurement
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-soak](runners.md#disk-soak)
+
+### `diskSoakWriteFloorMBs`
+
+the slowest complete sequential write pass of a disk soak, decimal MB/s with fsync inside the window and the page cache bypassed
+
+**Unit** `MBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [disk-soak](runners.md#disk-soak)
 
 ### `driverBoundDeviceCount`
 
@@ -911,7 +1771,7 @@ the duration the runner was ASKED for (BURNIN_DURATION_SECONDS), echoed back bef
 
 **Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [cpu-bench](runners.md#cpu-bench), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [cpu-bench](runners.md#cpu-bench), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `eccCorrected`
 
@@ -921,7 +1781,47 @@ count of CORRECTED ECC errors that occurred during the test's own load window �
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
+
+### `eccCorrectedDram`
+
+count of CORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test's own load window — the difference of NVML's volatile DRAM counter, summed over every device measured. A subset of eccCorrected; n/a on a part that does not split its counters by location
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+
+### `eccCorrectedLifetime`
+
+count of CORRECTED ECC errors the device has accumulated since its counter was last reset (NVML's aggregate counter), summed over every GPU measured — the part's history, not this test's window. A LIFETIME total: a segmented run keeps the last reading. The count during a load window is eccCorrected
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+
+### `eccCorrectedSram`
+
+count of CORRECTED ECC errors in the device's on-die SRAM during the test's own load window — the difference of NVML's volatile SRAM counter, summed over every device measured. A subset of eccCorrected; n/a on a part that does not split its counters by location
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+
+### `eccDbeTotal`
+
+count of uncorrectable (double-bit) ECC errors DCGM recorded DURING the dcgm-diag run: DCGM_FI_DEV_ECC_DBE_AGG_TOTAL differenced across the sampling window, summed over GPUs. Omitted when the field read N/A or fewer than two samples arrived; n/a when a counter went backwards (a reset destroyed the window's evidence). Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [dcgm-diag](runners.md#dcgm-diag)
 
 ### `eccErrors`
 
@@ -932,7 +1832,7 @@ count of ECC errors, corrected PLUS uncorrected (eccCorrected + eccUncorrected),
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 - Retired on `host-health`, which reports this measurand as [`eccUncorrectedLifetime`](#eccuncorrectedlifetime).
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccMode`
 
@@ -958,7 +1858,17 @@ count of UNCORRECTED ECC errors that occurred during the test's own load window 
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
+
+### `eccUncorrectedDram`
+
+count of UNCORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test's own load window — the difference of NVML's volatile DRAM counter, summed over every device measured. A subset of eccUncorrected; n/a on a part that does not split its counters by location
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccUncorrectedLifetime`
 
@@ -968,7 +1878,17 @@ count of UNCORRECTED ECC errors the device has accumulated since its counter was
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [host-health](runners.md#host-health)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+
+### `eccUncorrectedSram`
+
+count of UNCORRECTED ECC errors in the device's on-die SRAM during the test's own load window — the difference of NVML's volatile SRAM counter, summed over every device measured. A subset of eccUncorrected; n/a on a part that does not split its counters by location
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccVendorConflict`
 
@@ -984,7 +1904,7 @@ corrected memory errors counted by the host memory controllers (EDAC ce_count, s
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [memory-stress](runners.md#memory-stress)
+Emitted by: [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `edacControllers`
 
@@ -992,7 +1912,15 @@ number of EDAC memory controllers that were sampled; context for edacCeDelta and
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [memory-stress](runners.md#memory-stress)
+Emitted by: [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
+
+### `edacDimms`
+
+number of DIMMs whose EDAC counters were compared; context for dimmUncorrectedDelta and dimmCorrectedPerHour
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `edacUeDelta`
 
@@ -1000,7 +1928,7 @@ uncorrected memory errors counted by the host memory controllers (EDAC ue_count,
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [memory-stress](runners.md#memory-stress)
+Emitted by: [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `elapsedS`
 
@@ -1008,7 +1936,7 @@ wall-clock seconds the test body ran, excluding image pull and container start; 
 
 **Unit** `S` · **Use** Acceptance · **Across windows** Sum · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [dcgm-diag](runners.md#dcgm-diag), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-stress](runners.md#memory-stress), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [tcp-baseline](runners.md#tcp-baseline), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [xpu-diag](runners.md#xpu-diag)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [cpu-soak](runners.md#cpu-soak), [dcgm-diag](runners.md#dcgm-diag), [disk-soak](runners.md#disk-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-stress](runners.md#memory-stress), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [rvs-diag](runners.md#rvs-diag), [tcp-baseline](runners.md#tcp-baseline), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [xpu-diag](runners.md#xpu-diag)
 
 ### `enforcedPowerLimitW`
 
@@ -1016,7 +1944,7 @@ the power limit the driver is currently enforcing on the board — on GB10 this 
 
 **Unit** `W` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `ethPortCount`
 
@@ -1074,6 +2002,30 @@ tx_errors added on physical Ethernet interfaces over the window, summed. Over th
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `fabricBandwidthGbps`
+
+unidirectional RDM send bandwidth between two nodes through libfabric (fabtests fi_rdm_bw, the -m row's MB/sec x 8/1000), over the provider named in fabricProvider
+
+**Unit** `Gbps` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [fabric-bw](runners.md#fabric-bw)
+
+### `fabricCnpHandledDelta`
+
+RoCE congestion notification packets this end received and acted on during the measurement (hw_counters rp_cnp_handled). Congestion evidence
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
+### `fabricCnpSentDelta`
+
+RoCE congestion notification packets this end sent during the measurement (hw_counters np_cnp_sent). Congestion evidence
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
 ### `fabricCounterStatus`
 
 whether any IB/RoCE port was visible to the probe at all: ok|absent. `absent` is legitimate — /sys/class/infiniband may be invisible inside the pod depending on the RDMA namespace mode — and it is why every fabric counter is OMITTED rather than zeroed there, so a gate on one fails closed instead of certifying a fabric nobody looked at
@@ -1092,6 +2044,234 @@ how many IB/RoCE error counters were observed PINNED at their maximum. The IB-sp
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `fabricEcnMarkedDelta`
+
+RoCE packets that arrived ECN-marked during the measurement (hw_counters np_ecn_marked_roce_packets). Congestion evidence
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
+### `fabricErrorDelta`
+
+sum of the error-class fabric counters that moved during the measurement, over the ports this end exercised: the RDMA port counters that move only on a marginal link (symbol_error, link_error_recovery, link_downed, port_rcv_errors, port_rcv_remote_physical_errors, local_link_integrity_errors, excessive_buffer_overrun_errors) plus the driver's post-FEC frame errors and uncorrectable FEC blocks read through ethtool (mlx5_core, bnxt_en). Congestion counters are NOT included. A delta, never a lifetime total. Omitted when no error counter could be read; the run is Error when one went backwards or disappeared. On a Pair this is the client end; the server reports serverFabricErrorDelta. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
+### `fabricErrorDetail`
+
+the fabric error counters that moved, worst first, as '&lt;port&gt; &lt;source&gt;/&lt;counter&gt; +&lt;n&gt;'. A label, so a repair can be sent to the right port; omitted when nothing moved
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
+### `fabricFecCorrectedBitsDelta`
+
+bits the FEC corrected on received traffic during the measurement (ethtool rx_corrected_bits_phy on mlx5_core, rx_corrected_bits on bnxt_en). The FEC doing its job: gate fabricPreFecBer, never this Equal 0
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricFecUncorrectableBlocksDelta`
+
+FEC blocks the code could not correct during the measurement: frames lost on the wire (bnxt_en rx_fec_uncorrectable_blocks; mlx5 exposes it only over ethtool netlink, so it is omitted there). Also counted in fabricErrorDelta. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricLatencyUs`
+
+one-way latency through libfabric: fabtests fi_rdm_pingpong usec/xfer, which is half the measured round trip, over the provider named in fabricProvider
+
+**Unit** `Us` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [fabric-bw](runners.md#fabric-bw)
+
+### `fabricLinkDownedDelta`
+
+InfiniBand link_downed added over the window: the link dropped and came back. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkErrorRecoveryDelta`
+
+InfiniBand link_error_recovery added over the window: the link retrained after errors. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkPortCount`
+
+InfiniBand ports (link_layer InfiniBand). RoCE ports are Ethernet interfaces and counted in ethPortCount, not here
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkPortsNotActive`
+
+InfiniBand ports whose logical state is not ACTIVE (INIT, ARMED, DOWN). Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkPortsNotLinkUp`
+
+InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which fabricLinkPortsNotActive alone does not
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkRateMinGbps`
+
+lowest signalling rate, in Gbps, among InfiniBand ports that are ACTIVE (/sys/class/infiniband/*/ports/*/rate). A 400G port that came up at 100G reads 100. n/a when none is active. Gate GreaterThanOrEqual the rate the profile expects
+
+**Unit** `Gbps` · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkRcvErrorsDelta`
+
+InfiniBand port_rcv_errors added over the window. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkSymbolErrorsDelta`
+
+InfiniBand symbol_error added over the window, summed over ports: the signal-integrity counter of the link. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkSymbolErrorsTotal`
+
+symbol_error since the counters were last reset, summed over InfiniBand ports. Evidence for the same reason as ethRxCrcErrorsTotal; n/a when any port lacks the counter
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricLinkWidthMin`
+
+narrowest lane count (the 4 of 4X) among ACTIVE InfiniBand ports. n/a when none is active or a rate string does not carry one. Gate GreaterThanOrEqual the width the profile expects
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `fabricOpticAlarms`
+
+module alarms at the end of the measurement on the exercised ports: readings outside the module's own alarm thresholds plus the module's own latched alarm flags (SFF-8636 bytes 6-14, CMIS byte 9), which record an excursion the reading has since recovered from. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOpticModulesRead`
+
+pluggable modules on the exercised ports whose EEPROM was read and decoded (SFF-8636 or CMIS). The read needs CAP_NET_ADMIN; without it every fabricOptic* figure is omitted
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOpticRxPowerMinDbm`
+
+weakest lane receive power in dBm on the exercised ports at the end of the measurement (no light reads -40). SFF-8636 modules only: CMIS lane data is on a page the ioctl cannot address
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOpticTempMaxC`
+
+hottest module temperature in degrees Celsius on the exercised ports at the end of the measurement, read from module EEPROM
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOpticTempRiseC`
+
+the largest rise in module temperature, in degrees Celsius, from the start of the measurement to its end on any exercised port: an optic that drifts as it warms under load
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOpticTxBiasMaxMa`
+
+highest lane laser bias current in milliamps on the exercised ports at the end of the measurement. SFF-8636 modules only
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOpticWarnings`
+
+module warnings, counted as fabricOpticAlarms counts alarms
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricOutOfSequenceDelta`
+
+RoCE packets received out of sequence during the measurement (hw_counters out_of_sequence and packet_seq_err): drops recovered by retransmission. Evidence; a lossless fabric shows few
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
+### `fabricPauseFramesDelta`
+
+pause frames sent and received during the measurement, link-level and every PFC priority (mlx5_core rx/tx_prio&lt;N&gt;_pause and *_pause_ctrl_phy, bnxt_en rx/tx_pause_frames and *_pfc_ena_frames_pri&lt;N&gt;). Congestion, which a healthy lossless fabric shows under load: evidence, compared across nodes rather than gated Equal 0
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricPortsRead`
+
+how many exercised fabric ports were read at both ends of the measurement. Context for a zero fabricErrorDelta: one port of eight is a different claim from eight of eight
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
+### `fabricPreFecBer`
+
+pre-FEC bit error rate over the measurement on the WORST exercised port: corrected bits per bit received, a plain decimal fraction. Received bits are the driver's own counter (8 x rx_bytes_phy on mlx5_core, rx_bits on bnxt_en) or, where the driver has none, line rate times the window. Gate LessThanOrEqual a profile-chosen rate
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fabricProvider`
+
+the libfabric provider the measurement ran over, as fi_info names it (verbs;ofi_rxm, efa, cxi, tcp, ...). A label: gate on the provider with BURNIN_FABRIC_EXPECT_PROVIDER, which fails the link when it differs, not with a threshold
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fabric-bw](runners.md#fabric-bw)
+
 ### `fabricRailsRead`
 
 how many ACTIVE RDMA ports on the client node had their error counters read for linkErrorEvents. Context for a zero: one rail read on a node with eight is a different claim from eight of eight. Omitted when no counter was read
@@ -1107,6 +2287,14 @@ comma-separated names of the pegged counters, so a reader knows whether the link
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [host-health](runners.md#host-health)
+
+### `fabricSymbolErrorRate`
+
+symbol errors per bit received over the measurement on the WORST exercised port: PCS symbol errors per received bit where the driver counts them (mlx5_core, bnxt_en), otherwise the RDMA port's symbol_error per bit of port_rcv_data. A rate, so a gate can tolerate a long soak's handful where Equal 0 on the count cannot. Gate LessThanOrEqual
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
 
 ### `fanUnhealthy`
 
@@ -1297,6 +2485,142 @@ the worst fabric-soak window in the forward direction (the client node writing t
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `gdsBackends`
+
+the direct-path backends the host's cuFile driver reports (nvme, nvmeof, nvme-p2pdma)
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsFirstFaultDevice`
+
+index of the lowest-numbered device whose file read back a wrong word — omitted on a clean run
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsFirstFaultOffset`
+
+byte offset (hex) of the first wrong word in that device's file — omitted on a clean run
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsFirstFaultSide`
+
+which check found the first wrong word: gpu (the cuFile read back into GPU memory) or host (the independent O_DIRECT read) — omitted on a clean run
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsHostMiscompares`
+
+count of 32-bit words wrong in the file as read back by the HOST with O_DIRECT, bypassing cuFile — the end-to-end check that the bytes reached storage in the right place; wrong here and clean in gdsMiscompares means storage or the write path, the reverse means the read DMA
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsIoErrors`
+
+count of EIO results from cuFile transfers and fdatasync, totalled over every device including one whose pass the error ended; a zero is a measurement
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsMiscompares`
+
+count of 32-bit words that read back wrong into GPU memory through cuFile, over every pass and device
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsNvfsVersion`
+
+major.minor of the GPUDirect Storage kernel driver as the host's cuFile reports it
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsPasses`
+
+complete write-read-verify passes on the device that finished fewest — context for the counts; the first pass always completes
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsReadBandwidthGBs`
+
+slowest complete pass's NVMe-to-GPU-memory read bandwidth through GPUDirect Storage, on the slowest device; the verify time is excluded
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+- `worstDeviceIndex` and `worstDevicePciBusId` name the device behind this figure on `gpudirect-storage`.
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsReadLatencyUs`
+
+mean latency of one cuFileRead of GDS_IO_KB, on the device with the worst mean
+
+**Unit** `Us` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsReadP99LatencyUs`
+
+99th-percentile latency of one cuFileRead of GDS_IO_KB, on the device with the worst tail
+
+**Unit** `Us` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsVerifiedGB`
+
+data written, read back and verified through GPUDirect Storage, summed over passes and devices, in decimal gigabytes
+
+**Unit** `GB` · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsWriteBandwidthGBs`
+
+slowest complete pass's GPU-memory-to-NVMe write bandwidth through GPUDirect Storage, including the fdatasync that makes it durable, on the slowest device
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsWriteLatencyUs`
+
+mean latency of one cuFileWrite of GDS_IO_KB, on the device with the worst mean
+
+**Unit** `Us` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
+### `gdsWriteP99LatencyUs`
+
+99th-percentile latency of one cuFileWrite of GDS_IO_KB, on the device with the worst tail
+
+**Unit** `Us` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpudirect-storage](runners.md#gpudirect-storage)
+
 ### `gemmPrecision`
 
 which precision this execution actually ran (fp4, fp8, bf16, tf32, fp64). A LABEL: it is echoed so a stored result is self-describing, and it is what makes a sweep's cells distinguishable long after the profile that produced them was edited
@@ -1330,7 +2654,7 @@ the AMD accelerator's compute target as HIP reports it ("gfx1151"). A label with
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `gpuBoardPartNumbers`
 
@@ -1370,7 +2694,7 @@ the accelerator's product name as the driver reports it ("NVIDIA GB10"). A label
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `gpuSerialDigests`
 
@@ -1386,7 +2710,7 @@ peak GPU temperature observed during the test
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `gpuUtilizationPct`
 
@@ -1552,6 +2876,78 @@ spread of hostToDeviceBandwidthGBs across the node's devices in one window: (bes
 
 Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
 
+### `hplMxpGflops`
+
+the SLOWEST HPL-MxP solve in the window, in GFLOP/s as the benchmark itself scores it (2/3·N³ + 3/2·N² over wall time, iterative refinement included), for the whole grid of ranks. One number about the collective, so it is only comparable across runs with the same node count, N and grid
+
+**Unit** `Gflops` · **Use** Acceptance · **Across windows** Min · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpGridRanks`
+
+P·Q, the number of MPI ranks (one per accelerator) the solve was distributed over; an input, echoed so a result says how big the collective was
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpMatrixN`
+
+the global matrix order N the solves ran at; an input, and the reason two runs' GFLOP/s are or are not comparable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpPeakGflops`
+
+the FASTEST solve in the window, published so the spread to hplMxpGflops can be read; as the best solve it is the figure a part that degrades under sustained load still satisfies, which is why it is evidence and not the gate
+
+**Unit** `Gflops` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpRefinementSteps`
+
+the MOST iterative-refinement corrections any solve in the window needed to reach its residual (the NVIDIA runner's in-house solver; rocHPL-MxP does not report it). A healthy part converges in a handful; a count that climbs between runs on the same N is low-precision arithmetic going wrong before it is wrong enough to fail the residual check. Evidence, with no calibrated ceiling
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp)
+
+### `hplMxpResidualFailures`
+
+how many solves in the window the benchmark's own residual check FAILED. Any failure already exits 1, so this counts how often a faulty collective produced a wrong answer, not whether it did
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpResidualThreshold`
+
+the threshold the benchmark compared each scaled residual against (16.0 in the reference input); a configured input echoed back so the residual verdict can be audited, not a reading
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpScaledResidual`
+
+the LARGEST scaled residual ||Ax-b||_oo/(eps·(||A||_oo·||x||_oo+||b||_oo)·N) of any solve in the window. The benchmark's own correctness check compares it against hplMxpResidualThreshold and the runner already exits 1 on a failure, so a gate here is only useful as a tighter bound than the benchmark's
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
+### `hplMxpSolves`
+
+how many complete solves the window held; how much evidence the throughput and residual figures rest on, a property of N and the duration budget rather than of the hardware
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Collective
+
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm)
+
 ### `hugepageSizeKiB`
 
 the default hugepage size in KiB. A nameplate of the kernel's configuration; gate hugepagesTotal or hugepagesReservedGB instead
@@ -1581,86 +2977,6 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 HugePages_Total from /proc/meminfo: the pages of the default hugepage size the kernel has reserved
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibLinkDownedDelta`
-
-InfiniBand link_downed added over the window: the link dropped and came back. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibLinkErrorRecoveryDelta`
-
-InfiniBand link_error_recovery added over the window: the link retrained after errors. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibPortCount`
-
-InfiniBand ports (link_layer InfiniBand). RoCE ports are Ethernet interfaces and counted in ethPortCount, not here
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibPortRateMinGbps`
-
-lowest signalling rate, in Gbps, among InfiniBand ports that are ACTIVE (/sys/class/infiniband/*/ports/*/rate). A 400G port that came up at 100G reads 100. n/a when none is active. Gate GreaterThanOrEqual the rate the profile expects
-
-**Unit** `Gbps` · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibPortRcvErrorsDelta`
-
-InfiniBand port_rcv_errors added over the window. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibPortWidthMin`
-
-narrowest lane count (the 4 of 4X) among ACTIVE InfiniBand ports. n/a when none is active or a rate string does not carry one. Gate GreaterThanOrEqual the width the profile expects
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibPortsNotActive`
-
-InfiniBand ports whose logical state is not ACTIVE (INIT, ARMED, DOWN). Gate Equal 0
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibPortsNotLinkUp`
-
-InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which ibPortsNotActive alone does not
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibSymbolErrorsDelta`
-
-InfiniBand symbol_error added over the window, summed over ports: the signal-integrity counter of the link. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0
-
-**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
-
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
-
-### `ibSymbolErrorsTotal`
-
-symbol_error since the counters were last reset, summed over InfiniBand ports. Evidence for the same reason as ethRxCrcErrorsTotal; n/a when any port lacks the counter
-
-**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
@@ -1706,7 +3022,7 @@ count of I/O errors observed during a storage test. A zero here IS a measurement
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [disk-soak](runners.md#disk-soak)
 
 ### `ioLatencyUs`
 
@@ -1730,7 +3046,15 @@ count of stress iterations the runner completed; a soak that completes far fewer
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kernelDutyPct`
+
+GEMM kernel time as a percentage of the timed loop's wall time. Low means the figure achievedTflops reports was earned in a minority of the window and says little about sustained load
+
+**Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
 
 ### `kernelFatalDevices`
 
@@ -1738,17 +3062,17 @@ per-device attribution of fatal Xid and amdgpu events by PCI address, e.g. "0000
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `kernelFatalErrors`
 
-count of kernel log lines reporting an uncorrected or fatal hardware event during the test window: a GHES record with severity fatal or recoverable, an uncorrected error, an MCE hardware event, a critical Xid, or a kernel panic. Corrected events are never counted
+count of kernel log lines whose one class in the signature table (pkg/kernsig) is fatal, during the test window: a fatal Xid or amdgpu class, a GHES record with severity fatal or recoverable, an uncorrected error, an uncorrected machine check, a fatal AER or SXid report, a critical Xid, or a kernel panic. Corrected events are never counted
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [host-health](runners.md#host-health)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `kernelFatalErrorsPreexisting`
 
@@ -1782,13 +3106,141 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `kmsgAerCorrectedEvents`
+
+count of PCIe AER corrected error reports in the kernel log during the test window. Corrected errors are the link coping, not failing: worth trending, never a verdict on their own
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgAerUncorrectedEvents`
+
+count of PCIe AER uncorrected (fatal or non-fatal) error reports in the kernel log during the test window, including the 'PCIe Bus Error: severity=Uncorrected' form
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgEdacCeEvents`
+
+count of EDAC corrected (CE) memory error lines in the kernel log during the test window. Trend it; one is a working part
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgEdacUeEvents`
+
+count of EDAC uncorrectable (UE) memory error lines in the kernel log during the test window
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgEventDetail`
+
+the first matched kernel-log events of the window, one line each: severity, sequence number, PCI address and the raw line. Free text for a human; never a number, never gateable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `kmsgHungTaskEvents`
+
+count of hung-task reports (task blocked for more than N seconds) in the kernel log during the test window
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgLastSeq`
+
+the newest /dev/kmsg sequence number this test consumed: where the next segment of a soak resumes so the gap between segments is watched, not skipped
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `kmsgMceEvents`
+
+count of machine check lines in the kernel log during the test window that do not state an uncorrected event (those are kmsgMceUncorrectedEvents). Evidence only: the mcelog 'Machine check events logged' notice is printed for corrected events too
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgMceUncorrectedEvents`
+
+count of uncorrected or fatal machine check lines in the kernel log during the test window. Also counted in kernelFatalErrors
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgMlx5HealthEvents`
+
+count of mlx5_core firmware-health failure lines (health compromised, fatal error, assert_var, internal firmware error) in the kernel log during the test window
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgNvmeTimeoutEvents`
+
+count of NVMe I/O timeouts and controller resets in the kernel log during the test window
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgOomKillEvents`
+
+count of OOM-killer kills in the kernel log during the test window. Evidence: a memory test is expected to press on memory, so whether a kill is a fault depends on what was being tested
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgRcuStallEvents`
+
+count of RCU stall reports in the kernel log during the test window
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgSoftLockupEvents`
+
+count of kernel soft-lockup reports in the log during the test window; a symptom of the load as often as of the part
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgSxidEvents`
+
+count of NVIDIA NVSwitch SXid lines in the kernel log during the test window, of every severity. The fatal ones also count toward kernelFatalErrors
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `kmsgThermalTripEvents`
+
+count of critical-temperature or temperature-above-threshold lines in the kernel log during the test window
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `lastXidCode`
 
 code of the most recent NVIDIA Xid error. dcgm-diag reads a lifetime-scoped device field and prints 0 when it reads 0; the soak family extracts the code from the kmsg line within that test's own load window and OMITS the key when no code was extracted — its 0 would be a value nobody measured. Which Xid, never how many — the count is xidEvents
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [dcgm-diag](runners.md#dcgm-diag), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
 
 ### `latencyUs`
 
@@ -1822,9 +3274,17 @@ leak detectors whose DetectorState was Warning or Critical — a leak — the MO
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
+### `linkErrorCountersRead`
+
+how many of fabric-soak's port error counters were read, unsaturated, at both ends of the soak on every active rail of the client node. Evidence: when linkErrorEvents is n/a it says how much of the picture was missing, and a driver that exposes fewer counters shows up here instead of as a silently narrower sum
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fabric-soak](runners.md#fabric-soak)
+
 ### `linkErrorEvents`
 
-sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak
+sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, when ANY counter of interest could not be read on any active rail at either end (missing file, or pegged at its width's ceiling, where a zero delta would mean "saturated" rather than "clean"), or when a counter went backwards because the port was reset mid-soak. See linkErrorCountersRead
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -1856,6 +3316,14 @@ link flaps (down, hold, up) the node-cycle runner performed on the named interfa
 
 Emitted by: [node-cycle](runners.md#node-cycle)
 
+### `linkRateGbps`
+
+the rate the port under the measured libfabric domain NEGOTIATED, from sysfs: an RDMA port's rate line, or a netdev's speed. Not a measurement of traffic — a port that trained below its class carries less and still passes a link test, which is what this catches
+
+**Unit** `Gbps` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [fabric-bw](runners.md#fabric-bw)
+
 ### `linkRetrainMaxS`
 
 the longest time, over every flap that retrained, from setting the link up to carrier and operstate up
@@ -1871,6 +3339,30 @@ the mean retrain time over every flap that retrained
 **Unit** `S` · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [node-cycle](runners.md#node-cycle)
+
+### `linkState`
+
+state of the port under the measured libfabric domain, from sysfs: ACTIVE/DOWN/... for an RDMA port, up/down/... for a netdev. A label
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fabric-bw](runners.md#fabric-bw)
+
+### `linkWidth`
+
+lanes the RDMA port under the measured libfabric domain is running, from the NX in its sysfs rate line. n/a on a plain netdev (tcp, cxi), whose sysfs carries no lane count — so gate it RequiredIfMeasurable on a mixed fleet
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [fabric-bw](runners.md#fabric-bw)
+
+### `loadDutyPct`
+
+the share of a segmented soak's wall-clock time, since its first segment started, that a runner pod was actually loading the part; published by the operator, and Last rather than Min because it is recomputed over the whole soak each time and can recover
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (soak continuity watchdog), not a runner.
 
 ### `loadItersPerLaunch`
 
@@ -1952,7 +3444,7 @@ largest absolute difference between a GEMM cell and its reference. Evidence besi
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
 
 ### `maxAbsRef`
 
@@ -1960,7 +3452,7 @@ largest absolute value in the reference matrix, the denominator maxRelativeError
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
 
 ### `maxLatencyUs`
 
@@ -1969,6 +3461,30 @@ the slowest single round trip observed. A single outlier is normal on a shared f
 **Unit** `Us` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
 Emitted by: [ib-write-bw](runners.md#ib-write-bw)
+
+### `maxLoadGapS`
+
+the longest time a segmented soak left the part WITHOUT load between one attempt finishing and the next starting — an outage, a drain, a slow reschedule; published by the operator from its own record of the soak, not measured by the runner, so a profile can refuse a soak that passed with a hole in it
+
+**Unit** `S` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (soak continuity watchdog), not a runner.
+
+### `maxPcieLinkGen`
+
+highest PCIe link generation the device and its slot can train to, read back so minPcieLinkGen can be audited against it; a capability, not a health reading
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
+### `maxPcieLinkWidth`
+
+widest PCIe link the device and its slot can train to, read back so minPcieLinkWidth can be audited against it; a capability, not a health reading
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `maxRelativeError`
 
@@ -2010,11 +3526,11 @@ GPU temperature averaged across the load window; distinct from gpuTempC, which i
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `memAppClockDefaultPct`
 
-the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement: memClockPct remains Evidence (#301)
+the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement; memClockPct is the sustained one (#301)
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -2022,7 +3538,7 @@ Emitted by: [clockprobe](runners.md#clockprobe)
 
 ### `memClockCatalogPct`
 
-ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained; memClockPct remains Evidence until someone has watched a wedged part's memory clock (#301). n/a when the catalog has no value for this part; omitted when it could not be read
+ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained under load, which is memClockPct (#301). n/a when the catalog has no value for this part; omitted when it could not be read
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -2034,15 +3550,15 @@ device memory clock sustained under load
 
 **Unit** `MHz` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `memClockPct`
 
-device memory clock sustained under load, as a percentage of the part's rated memory clock — the memory-domain analog of sustainedClockPct, added to measure rather than assume the clockprobe README's claim that a power-delivery wedge caps only the compute clock and leaves the memory path alone (issue #301). Deliberately Evidence, not Acceptance: nobody has yet watched a wedged part's memory clock and confirmed whether it moves, so there is no floor to gate on. n/a when either the achieved or the rated memory clock could not be read from this device
+device memory clock sustained under load, as a percentage of the part's rated memory clock (ratedMemClockMHz), the worst device's on a multi-device node — the memory-domain analog of sustainedClockPct, and the floor a memory-side clock pin is gated on (issue #301). Gateable, but this project ships NO default threshold: nobody has yet watched a wedged part's memory clock and confirmed whether it moves, so measure your fleet's healthy value before pinning one (docs/thresholds.md). n/a where the part has no memory clock to rate (NVML answers NOT_SUPPORTED, as on GB10's unified memory; no pp_dpm_mclk on an AMD part), so gate it RequiredIfMeasurable on a mixed fleet; a rated memory clock that cannot be read is a runner Error, and an achieved one that was never sampled is omitted and fails the gate
 
-**Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm)
 
 ### `memUtilizationPct`
 
@@ -2200,6 +3716,14 @@ the WORST window of a fabric soak, over every ACTIVE rail and both directions th
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `minBusBandwidthGBs`
+
+the WORST batch of a collective soak (BURNIN_NCCL_MODE=soak): bus bandwidth at the largest message size, repeated until the duration is spent, by the same formula as busBandwidthGBs. The figure a soak is accepted on: busBandwidthGBs is the sweep's peak, taken in the first seconds, and a link that sags once it is warm passes a peak gate and fails this one — the reason fabric-soak gates minBandwidthGbps rather than its mean. Absent outside soak mode, so a gate on it fails closed on a run that never soaked
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Collective
+
+Emitted by: [nccl-rocm](runners.md#nccl-rocm)
+
 ### `minLatencyUs`
 
 the fastest single round trip observed. It is the link's floor — what the fabric can do with nothing in the way — and it is EVIDENCE rather than acceptance, because a gate on the best sample any run happened to catch says nothing about what the fabric delivers under load
@@ -2207,6 +3731,22 @@ the fastest single round trip observed. It is the link's floor — what the fabr
 **Unit** `Us` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [ib-write-bw](runners.md#ib-write-bw)
+
+### `minPcieLinkGen`
+
+lowest PCIe link generation the device trained to while under load. Absolute and SKU-specific: compare it with maxPcieLinkGen, not with a fleet constant. n/a where the link is not PCIe
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
+### `minPcieLinkWidth`
+
+lowest PCIe link width (lanes) the device trained to while under load; a link that trained narrow reads low here. n/a where the link is not PCIe
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `minSmClockPct`
 
@@ -2216,6 +3756,14 @@ the LOWEST single SM-clock sample of the load window, as a percentage of rated b
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
+### `minThermalMarginC`
+
+the smallest distance, in degrees, between the GPU and its nearest slowdown threshold seen during the test (negative once past it). A part that spends the soak a few degrees from slowdown is one hot day from throttling even if it never throttled here. n/a on drivers before the margin query
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
 ### `miscompares`
 
 count of computed values that did not match the reference — a wrong answer from hardware that reported success
@@ -2224,7 +3772,7 @@ count of computed values that did not match the reference — a wrong answer fro
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-stress](runners.md#memory-stress), [nccl](runners.md#nccl), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [cpu-soak](runners.md#cpu-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-stress](runners.md#memory-stress), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `ncclTransport`
 
@@ -2324,6 +3872,732 @@ transmit errors counted on the node's physical network interfaces during the win
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `nodeAmdRasAthubCe`
+
+amdgpu RAS block athub: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasAthubDe`
+
+amdgpu RAS block athub: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasAthubUe`
+
+amdgpu RAS block athub: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasDfCe`
+
+amdgpu RAS block df: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasDfDe`
+
+amdgpu RAS block df: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasDfUe`
+
+amdgpu RAS block df: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasFuseCe`
+
+amdgpu RAS block fuse: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasFuseDe`
+
+amdgpu RAS block fuse: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasFuseUe`
+
+amdgpu RAS block fuse: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasGfxCe`
+
+amdgpu RAS block gfx: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasGfxDe`
+
+amdgpu RAS block gfx: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasGfxUe`
+
+amdgpu RAS block gfx: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasHdpCe`
+
+amdgpu RAS block hdp: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasHdpDe`
+
+amdgpu RAS block hdp: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasHdpUe`
+
+amdgpu RAS block hdp: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasIhCe`
+
+amdgpu RAS block ih: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasIhDe`
+
+amdgpu RAS block ih: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasIhUe`
+
+amdgpu RAS block ih: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasJpegCe`
+
+amdgpu RAS block jpeg: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasJpegDe`
+
+amdgpu RAS block jpeg: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasJpegUe`
+
+amdgpu RAS block jpeg: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMcaCe`
+
+amdgpu RAS block mca: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMcaDe`
+
+amdgpu RAS block mca: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMcaUe`
+
+amdgpu RAS block mca: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMmhubCe`
+
+amdgpu RAS block mmhub: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMmhubDe`
+
+amdgpu RAS block mmhub: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMmhubUe`
+
+amdgpu RAS block mmhub: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMp0Ce`
+
+amdgpu RAS block mp0: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMp0De`
+
+amdgpu RAS block mp0: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMp0Ue`
+
+amdgpu RAS block mp0: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMp1Ce`
+
+amdgpu RAS block mp1: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMp1De`
+
+amdgpu RAS block mp1: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMp1Ue`
+
+amdgpu RAS block mp1: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMpioCe`
+
+amdgpu RAS block mpio: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMpioDe`
+
+amdgpu RAS block mpio: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasMpioUe`
+
+amdgpu RAS block mpio: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasPcieBifCe`
+
+amdgpu RAS block pcie_bif: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasPcieBifDe`
+
+amdgpu RAS block pcie_bif: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasPcieBifUe`
+
+amdgpu RAS block pcie_bif: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSdmaCe`
+
+amdgpu RAS block sdma: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSdmaDe`
+
+amdgpu RAS block sdma: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSdmaUe`
+
+amdgpu RAS block sdma: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSemCe`
+
+amdgpu RAS block sem: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSemDe`
+
+amdgpu RAS block sem: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSemUe`
+
+amdgpu RAS block sem: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSmnCe`
+
+amdgpu RAS block smn: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSmnDe`
+
+amdgpu RAS block smn: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasSmnUe`
+
+amdgpu RAS block smn: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasUmcCe`
+
+amdgpu RAS block umc: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasUmcDe`
+
+amdgpu RAS block umc: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasUmcUe`
+
+amdgpu RAS block umc: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasVcnCe`
+
+amdgpu RAS block vcn: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasVcnDe`
+
+amdgpu RAS block vcn: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasVcnUe`
+
+amdgpu RAS block vcn: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasXgmiWaflCe`
+
+amdgpu RAS block xgmi_wafl: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasXgmiWaflDe`
+
+amdgpu RAS block xgmi_wafl: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeAmdRasXgmiWaflUe`
+
+amdgpu RAS block xgmi_wafl: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeCpuCoreThrottleEvents`
+
+how many times any core's thermal throttle engaged during the window: the increase of every cpuN/thermal_throttle/core_throttle_count, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeCpuFreqMinMHz`
+
+the lowest scaling_cur_freq of any online CPU in any sample during the window. A governor parks idle cores low, so this is a floor only while the CPU is loaded. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeCpuPackagePowerW`
+
+the highest RAPL package power during the window, from the increase of intel-rapl energy_uj between samples (wrap-corrected by max_energy_range_uj). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeCpuPackageTempC`
+
+the hottest CPU package temperature (coretemp 'Package id N', or k10temp Tctl/Tdie) sampled during the window. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeCpuPackageThrottleEvents`
+
+how many times a CPU package's thermal throttle engaged during the window: the increase of package_throttle_count, once per package, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeEdacCorrectedErrors`
+
+corrected DRAM errors during the window: the increase of every EDAC memory controller's ce_count, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeEdacUncorrectedErrors`
+
+uncorrected DRAM errors during the window: the increase of every EDAC memory controller's ue_count, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeFabricErrors`
+
+the increase during the window of every ACTIVE RDMA port's error-class counters (internal/fabriccounters: port error counters, post-FEC frame errors, uncorrectable FEC blocks), summed over the node's ports. The node-wide view; a fabric test's own fabricErrorDelta covers the ports it exercised. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeFabricOpticTempC`
+
+the hottest pluggable module temperature on any ACTIVE RDMA port sampled during the window, from the module EEPROM (needs CAP_NET_ADMIN). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuEccCorrectedErrors`
+
+increase of every NVIDIA GPU's volatile CORRECTED ECC count during the window, summed over GPUs. ECC doing its job, expected at a low rate on healthy HBM: bound it against a fleet baseline, never Equal 0. n/a on a part with no ECC subsystem; unreadable, so the gate fails, when ECC is switched off. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuEccUncorrectedErrors`
+
+increase of every NVIDIA GPU's volatile UNCORRECTED ECC count during the window, summed over GPUs: data the part could not protect. Gate Equal 0. n/a on a part with no ECC subsystem; unreadable, so the gate fails, when ECC is switched off. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuJunctionTempC`
+
+the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuMemTempC`
+
+the hottest accelerator memory (HBM) temperature during the window, sampled by the node. amdgpu hwmon 'mem' today. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuPowerW`
+
+the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input today. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuRemapFailure`
+
+1 when any NVIDIA GPU reported a FAILED row remap (no spare rows left) at any point in the window, else 0: a part to replace. Gate Equal 0, RequiredIfMeasurable (n/a on a part with no remapper). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGpuRemapPending`
+
+1 when any NVIDIA GPU reported a row remap awaiting a reset at any point in the window, else 0. Gate Equal 0, RequiredIfMeasurable (n/a on a part with no remapper). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeGracePowerW`
+
+the highest per-socket NVIDIA Grace power during the window, from the ACPI power meter labelled "Grace Power Socket N" (the chip including its LPDDR). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeMceCorrectedErrors`
+
+kernel log lines reporting a CORRECTED hardware error during the window (x86 machine-check bank records and events logged, GHES corrected, EDAC CE), classified by pkg/kernsig. Lines, not events: one error can print more than one. Needs /dev/kmsg and the platform's machine-check reporting path. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeMceUncorrectedErrors`
+
+kernel log lines reporting an UNCORRECTED hardware error during the window (x86 machine-check exceptions and UC bank records, GHES recoverable or fatal, EDAC UE, memory_failure), classified by pkg/kernsig. Gate Equal 0. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeNicTempC`
+
+the hottest NIC ASIC temperature during the window, from hwmon under each network device's PCI function. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeNvmeTempAlarm`
+
+1 if any NVMe controller's composite temperature alarm (hwmon temp1_alarm, the SMART critical-warning temperature bit) was raised in any sample during the window, else 0. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeNvmeTempC`
+
+the hottest NVMe composite temperature during the window, read from the nvme hwmon device (no CAP_SYS_ADMIN). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
 ### `nodeReady`
 
 the runner's own verdict echoed as true|false, so a stored result carries it next to the evidence. It is a restatement of the exit code, not an independent measurement, and gating on it would ask a threshold to re-derive a decision the operator already has — as a word, which compares as a float64 and fails closed on both of its values
@@ -2331,6 +4605,30 @@ the runner's own verdict echoed as true|false, so a stored result carries it nex
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [host-health](runners.md#host-health)
+
+### `nodeTelemetrySamples`
+
+how many node-telemetry samples were taken during the window: the heartbeat. Fewer than the window's length over the interval means the sampler stalled. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Min
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeTelemetryUnreadable`
+
+how many field readings were omitted as unreadable during the window, summed over samples. Never zero-filled: an unreadable field is absent from its record and counted here. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
+### `nodeThermalZoneTempC`
+
+the hottest ACPI/platform thermal zone during the window (/sys/class/thermal/thermal_zone*/temp). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+
+**Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
 
 ### `nonfiniteCount`
 
@@ -2341,7 +4639,7 @@ count of NaN or Inf values in a kernel's output
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 - `worstDeviceIndex` and `worstDevicePciBusId` name the device behind this figure on `compute-smoke`.
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `numaNodeCount`
 
@@ -2373,7 +4671,7 @@ the lowest SMART available-spare percentage across controllers. A floor: the dri
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeCount`
 
@@ -2385,11 +4683,11 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `nvmeCriticalWarning`
 
-the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. Gate at 0
+the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. host-health declares it n/a on a node it established has no NVMe controller (none in /sys/class/nvme and no PCI function of the NVM Express class), so gate it RequiredIfMeasurable where some nodes carry no NVMe. Gate at 0
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeErrorLogEntries`
 
@@ -2397,7 +4695,7 @@ lifetime count of entries in the controllers' error-information logs, summed. Ev
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Max
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeFirmwareMixed`
 
@@ -2413,7 +4711,7 @@ comma-separated controller=firmware-revision pairs, read from sysfs. A label: co
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [disk-io](runners.md#disk-io), [fingerprint-probe](runners.md#fingerprint-probe)
+Emitted by: [disk-io](runners.md#disk-io), [fingerprint-probe](runners.md#fingerprint-probe), [host-health](runners.md#host-health)
 
 ### `nvmeFirmwareRevisionsConformant`
 
@@ -2429,15 +4727,17 @@ lifetime media and data-integrity errors summed over controllers, after the test
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Max
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeMediaErrorsDelta`
 
-media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. Gate at 0
+media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. disk-io differences it over its measurement, host-health over its observation window; host-health declares it n/a on a node with no NVMe controller, under the same rule as nvmeCriticalWarning. Gate at 0
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [disk-io](runners.md#disk-io)
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeModels`
 
@@ -2469,7 +4769,7 @@ how many NVMe controllers had their SMART log read. Evidence for how much of the
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeTempC`
 
@@ -2477,7 +4777,7 @@ hottest NVMe composite temperature seen across controllers, before and after the
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeTotalCapacityGB`
 
@@ -2493,7 +4793,7 @@ lifetime unsafe-shutdown count summed over controllers. Evidence: it depends on 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Max
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmeWearPct`
 
@@ -2501,7 +4801,7 @@ the highest SMART percentage-used across controllers: the drive's own estimate o
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [disk-io](runners.md#disk-io)
+Emitted by: [disk-io](runners.md#disk-io), [host-health](runners.md#host-health)
 
 ### `nvmlUnsupported`
 
@@ -2517,7 +4817,7 @@ readings beyond the module's OWN alarm thresholds (module temperature and Vcc, a
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [fingerprint-probe](runners.md#fingerprint-probe), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
 
 ### `opticDetail`
 
@@ -2549,7 +4849,7 @@ weakest per-lane receive power in dBm across SFF-8636 modules read, clamped at -
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [fingerprint-probe](runners.md#fingerprint-probe), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
 
 ### `opticTempMaxC`
 
@@ -2599,6 +4899,110 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `p2pBufferBytes`
+
+bytes in one peer copy (BURNIN_P2P_BUFFER_MB); the configuration the bandwidth was measured at
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pCycles`
+
+complete round-robin passes over every link; at least one however short the budget
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pLinkBandwidthSpreadPct`
+
+(fastest - slowest) / fastest of the directed links' bandwidth floors, in percent; a healthy mesh of like links is flat, so one slow link reads high however fast the others are. The runner skips a single-device node rather than print n/a, but gate it RequiredIfMeasurable like every spread
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+- A cross-device spread, (best − worst) / best × 100.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pLinkCount`
+
+directed GPU-to-GPU links the soak measured: n x (n - 1) for n devices
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pLinkErrors`
+
+link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pLinkMinBandwidthGBs`
+
+peer-copy bandwidth of the slowest directed GPU-to-GPU link in its worst window, in GB/s — the floor a degraded NVLink/XGMI lane or a narrow-trained PCIe path shows up in
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+- `worstDeviceIndex` and `worstDevicePciBusId` name the device behind this figure on `p2p-link-soak`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pLinkUncorrectedErrors`
+
+uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pLinkWindowSpreadPct`
+
+the largest (best window - worst window) / best window of any one link over the soak, in percent — a link that degraded or flapped while warm. n/a when the budget was one window (under ten seconds), so gate it RequiredIfMeasurable
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+- A cross-device spread, (best − worst) / best × 100.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pMiscompares`
+
+count of 32-bit words that arrived over a peer link different from what the source wrote, over every link and batch; any nonzero is a Fail
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pWindowS`
+
+length of one window, in seconds
+
+**Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pWindows`
+
+windows the soak was cut into; each link's floor is its worst window
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
+### `p2pWorstLink`
+
+the directed link (src-&gt;dst, runtime device ordinals) whose floor is p2pLinkMinBandwidthGBs
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
 ### `p99LatencyUs`
 
 99th-percentile round-trip latency: the number a collective actually runs at. A collective proceeds at the speed of its slowest participant on EVERY iteration, so a link with a healthy mean and a p99 an order of magnitude worse degrades every job on the fleet while passing a bandwidth gate outright. This is the acceptance-grade latency figure; latencyUs is the mean and is not
@@ -2621,7 +5025,7 @@ the device's PCI bus address, recorded so a verdict can be tied to a physical sl
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpudirect-storage](runners.md#gpudirect-storage), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
 
 ### `pciDeviceIds`
 
@@ -2639,6 +5043,22 @@ PCI vendor IDs as the devices report them ("0x10de"). Ground truth in a way a la
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `pcieAerCorrectable`
+
+correctable AER errors that accrued at both ends of each device's link (the device and its upstream port) over the window, summed over devices; a counter reset mid-window adds the new reading
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [host-health](runners.md#host-health), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieAerCorrectablePerHour`
+
+correctable AER errors at both ends of the link per hour of the measured window, on the device with the highest rate — the ceiling a profile gates for a correctable-error storm
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
 ### `pcieAerCorrectableTotal`
 
 sum of the correctable AER totals across GPUs, network controllers and NVMe, since boot. Correctable errors are retried by hardware and a few are normal, so compare with fleet peers rather than gating Equal 0. n/a when any device exposes no AER counters, since a partial sum is not the total
@@ -2654,6 +5074,66 @@ the first devices with any nonzero AER total, with their correctable, non-fatal 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieAerFatal`
+
+fatal PCIe AER errors recorded DURING the host-health window: the sysfs aer_dev_fatal totals differenced across the window, summed over every device that exposes them. n/a when the runner established the host reports no fatal AER (pci=noaer, or a readable PCI tree with no aer_dev_fatal anywhere); omitted when the tree or a reading was unavailable, so a gate fails closed. Gate Equal 0, RequiredIfMeasurable
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `pcieAerUncorrectable`
+
+uncorrectable AER errors (non-fatal plus fatal) that accrued at both ends of each device's link over the window, summed over devices; any is a runner Fail
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieBandwidthDriftPct`
+
+signed split-half drift of total copy bandwidth across the window, 100·(second half − first half)/max, on the device that drifted most negative; negative is a link still slowing when the window ended. The series is the pcie-series.jsonl artifact
+
+**Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieBandwidthMinGBs`
+
+lowest host-device copy bandwidth over any sample interval, in either direction, on the slowest device — the floor a profile gates; the runner judges none
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+- `worstDeviceIndex` and `worstDevicePciBusId` name the device behind this figure on `pcie-link-soak`.
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieCopyMiscompares`
+
+count of 8-byte words that came back from the device different from what was copied to it, over every checked round trip and device
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieD2hMeanGBs`
+
+mean device-to-host copy bandwidth over the window's sample intervals, on the device with the lowest mean — context for the floor
+
+**Unit** `GBs` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieD2hMinGBs`
+
+lowest device-to-host copy bandwidth over any sample interval, on the slowest device
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
 
 ### `pcieDevicesAerFatal`
 
@@ -2695,6 +5175,30 @@ GPU (display and 3D class) PCIe links trained narrower than the width the same d
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `pcieH2dMeanGBs`
+
+mean host-to-device copy bandwidth over the window's sample intervals, on the device with the lowest mean — context for the floor
+
+**Unit** `GBs` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieH2dMinGBs`
+
+lowest host-to-device copy bandwidth over any sample interval, on the slowest device
+
+**Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieLinkDegradedSamples`
+
+count of samples, confirmed or not, in which a device's link read below the expected speed or width; a non-zero value with no downgrade is a transient the confirmation rule did not count
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
 ### `pcieLinkDetail`
 
 the first degraded PCIe links, one per device: address, class, current and maximum width, current and maximum speed in GT/s. A label for the human reading a failed pcieLinksDegraded; omitted when none is degraded
@@ -2702,6 +5206,54 @@ the first degraded PCIe links, one per device: address, class, current and maxim
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieLinkDowngrades`
+
+count of confirmed episodes in which a device's link ran below the speed or width both its ends are capable of — a run of at least BURNIN_PCIE_DOWNGRADE_SAMPLES consecutive degraded samples, each read while a copy was in flight; summed over devices
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieLinkExpected`
+
+the link device 0 and its upstream port are both capable of, as speed and width ("32.0GT/s-x16")
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieLinkGenDeficit`
+
+generations (or, for a sysfs reading, GT/s) by which the host link runs below the device's reported maximum, worst device. Evidence rather than acceptance: PCIe power management retrains an IDLE link to a lower generation, so a passive read on a healthy idle node is routinely non-zero, and a gate on it fails healthy hardware. Useful when read under load
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+
+### `pcieLinkSamples`
+
+samples that read the link state, on the device with fewest — context for the downgrade count. Min across the windows of a segmented soak, as across devices: the thinnest watch any device had in any segment
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
+### `pcieLinkWidthDeficit`
+
+lanes by which the host link is narrower than the maximum width the device itself reports, worst device on the node. Zero is a link trained to its maximum; a card that trained x8 in an x16 slot reads 8 while every compute test still passes. A count, so Equal 0 is exact. n/a where the platform exposes no link (gate it RequiredIfMeasurable); omitted where it could not be read
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+
+### `pcieLinkWorst`
+
+the lowest speed and the narrowest width device 0's link read in any sample ("16.0GT/s-x16"); the per-device record is the per-device.json artifact
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
 
 ### `pcieLinksBelowExpectedWidth`
 
@@ -2759,7 +5311,7 @@ count of PCIe replay events on the device's link — a link-integrity signal tha
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [dcgm-diag](runners.md#dcgm-diag), [host-health](runners.md#host-health)
+Emitted by: [dcgm-diag](runners.md#dcgm-diag), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `pcieUpstreamDetail`
 
@@ -2777,6 +5329,14 @@ GPU, network and NVMe devices whose upstream bridge's link is narrower than that
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `pcieUpstreamPort`
+
+PCI address of the root port or switch downstream port at the other end of device 0's link
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
+
 ### `pdWedgeSuspected`
 
 whether the run matched the power-delivery wedge signature — slow, cool, and not thermally throttled: one of true|false|unknown. Deliberately TRI-STATE and therefore a label, not a boolean: without a temperature a wedge cannot be told from a thermal throttle, and "we could not tell" must not collapse into "false" and read as an all-clear. The runner fails the node on this itself; a threshold cannot express the three states and fails closed on all of them
@@ -2793,6 +5353,14 @@ best single-iteration RDMA write throughput on a link; the average (bandwidthGbp
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `peakFanSpeedPct`
+
+highest commanded fan speed, as a percentage of the product's maximum, across the part's fans during the test (can exceed 100); per-fan peaks are in per-device.json. A cooling-policy reading rather than a health one, so it explains a thermal verdict and does not decide one. n/a on a part with no fans
+
+**Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
 ### `peakFmaThroughputTflops`
 
 the best single measurement window of the same FMA load, published so throughputConsistencyPct can be audited against its denominator; as the best window rather than the sustained one it is the figure a collapsing part still satisfies, which is why the consistency ratio and not this is the gate
@@ -2800,6 +5368,42 @@ the best single measurement window of the same FMA load, published so throughput
 **Unit** `Tflops` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [clockprobe](runners.md#clockprobe)
+
+### `peakMemTempC`
+
+peak memory (HBM or GDDR) temperature observed during the test, from NVML's memory-temperature field. n/a on parts and drivers that do not expose it
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
+### `peerLatencyMaxUs`
+
+worst cell of the all-pairs small peer-copy latency matrix, each cell the median issue-to-completion time of a 64-byte hipMemcpyPeer. It is the runtime's copy latency as an application sees it (API, queue and link together), not a wire latency, so it is evidence: a cell an order of magnitude above its neighbours is a path that went the long way. Unmeasurable (n/a) under the same conditions as peerReadBandwidthGBs
+
+**Unit** `Us` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `peerLinkFloorGBs`
+
+the per-direction floor the ROCm memory-bw runner held each direct XGMI link to: half of one direction of one link's datasheet rate. PREDICTED from a datasheet, never measured, and recorded so a reader can see which bar a link failed. Unmeasurable (n/a) when no link had a floor established (an uncatalogued part, a partitioned part, or no direct XGMI link)
+
+**Unit** `GBs` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `peerLinksBelowFloor`
+
+count of link directions in the peer matrix whose worst pass fell under peerLinkFloorGBs; any nonzero count is already a runner Fail. Evidence: the gate is the runner's own, and the count says how many links it covered
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
 
 ### `peerReadBandwidthGBs`
 
@@ -2817,7 +5421,7 @@ best cell of the same matrix. Evidence, not acceptance: its distance from peerRe
 
 **Unit** `GBs` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [memory-bw](runners.md#memory-bw)
+Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
 
 ### `peerWriteBandwidthGBs`
 
@@ -2835,7 +5439,7 @@ best cell of the write matrix. Evidence, for the same reason as the read directi
 
 **Unit** `GBs` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [memory-bw](runners.md#memory-bw)
+Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
 
 ### `performanceCoreCount`
 
@@ -2877,13 +5481,21 @@ Ethernet and InfiniBand ports that are down or run below the rate in FINGERPRINT
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `powerCapSamples`
+
+count of samples in which the software power cap was latched. Reported beside throttledSamples, which excludes it: sitting at the board power limit under real load is a healthy part, but a part capped for its whole window is worth seeing
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+
 ### `powerDrawW`
 
 peak board power draw observed during the test
 
 **Unit** `W` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `powerLimitCatalogPct`
 
@@ -2899,7 +5511,15 @@ enforcedPowerLimitW as a percentage of defaultPowerLimitW: the SKU-portable form
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
+### `powerShelfPowerPeakW`
+
+the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 ### `powerShelfUnhealthy`
 
@@ -2915,7 +5535,15 @@ which power-swing mode ran, soak|pulse; emitted by pulse mode only (the soak mod
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `powerViolationS`
+
+seconds the driver held the clock below its request because of the power limit during this test, from NVML's cumulative violation counter differenced over the window; it catches events shorter than a sample interval. Evidence: a full-load soak is expected to sit at its power cap, so the figure depends on the configured limit
+
+**Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Max
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `preFecBer`
 
@@ -2963,7 +5591,7 @@ CUDA errors that stopped a device's steps with nothing corroborating a hardware 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseDutyPct`
 
@@ -2971,7 +5599,7 @@ the configured share of each pulse period spent at full load, echoed before the 
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseEccUncorrected`
 
@@ -2979,7 +5607,7 @@ uncorrectable volatile ECC errors counted during the load steps, summed over dev
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseEdgesPerSecond`
 
@@ -2987,7 +5615,7 @@ achieved load edges per second (two per completed step) from the first grid edge
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseHwSlowdownEvents`
 
@@ -2995,7 +5623,7 @@ times a hardware-slowdown or hardware-power-brake throttle bit asserted during t
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseLostDevices`
 
@@ -3003,7 +5631,7 @@ devices that NVML reported lost or needing a reset during the load steps. The ru
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseMinClockPct`
 
@@ -3011,7 +5639,7 @@ the lowest SM clock sampled during an on-phase on any device, as a percentage of
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseMissedSteps`
 
@@ -3019,7 +5647,23 @@ grid steps skipped because the host reached the edge more than half an on-phase 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `pulseOnsetLagMs`
+
+how long after the grid anchor this node's step train began: the latest of its devices' first launches, against the shared start (the Group barrier's or BURNIN_SYNC_START_UNIX_NS) or, on a node-local grid, its own first edge. Across a Group the latest rank's figure
+
+**Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `pulseOnsetSpreadMs`
+
+the rack-level alignment of a Group-scope pulse run: the latest rank's pulseOnsetLagMs minus the earliest's. Computed by the Group fold only when EVERY rank reported an onset; omitted otherwise. Each onset is on its rank's own clock against the start the barrier gave that clock, so syncBarrierSkewBoundMs is the uncertainty on top
+
+**Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Collective
+
+Emitted by: the operator, pkg/group (the spread of the ranks' `pulseOnsetLagMs` in a Group-scope pulse run), not a runner.
 
 ### `pulsePeriodMs`
 
@@ -3027,7 +5671,7 @@ the configured pulse period, one idle-&gt;full-&gt;idle step, echoed before the 
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulsePowerCapDrops`
 
@@ -3035,7 +5679,7 @@ times a device's enforced power limit fell below its idle value during the steps
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulsePowerDeltaMinDeviceW`
 
@@ -3043,7 +5687,7 @@ the smallest single-device on-minus-off power. Near zero on one device while oth
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulsePowerDeltaW`
 
@@ -3051,7 +5695,7 @@ pulsePowerOnW minus pulsePowerOffW: the node's power step as NVML sees it. A LOW
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulsePowerOffW`
 
@@ -3059,7 +5703,7 @@ node board power late in the off-phase, summed over devices, as NVML reports it;
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulsePowerOnW`
 
@@ -3067,7 +5711,15 @@ node board power late in the on-phase, summed over devices, as NVML reports it. 
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `pulsePowerPeakW`
+
+the node's peak on-phase power as its own devices report it: each device's highest on-phase sample, summed over devices (NVML board power, or amdgpu hwmon). Across a Group the sum over ranks, which is what the shelf's peak is compared with. The same averaging caveat as pulsePowerOnW. Omitted unless every device reported a sample
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Sum
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseStepLagMaxMs`
 
@@ -3075,7 +5727,7 @@ the latest any device launched a step after its grid edge, host-side. Every devi
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseStepLagMeanMs`
 
@@ -3083,7 +5735,7 @@ mean host-side launch lateness against the grid edge, over every device's comple
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Max
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseSteps`
 
@@ -3091,7 +5743,7 @@ load steps completed by EVERY device (the minimum over devices; all devices step
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Min
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseSync`
 
@@ -3099,7 +5751,23 @@ where pulse mode's step grid was anchored: node (CLOCK_MONOTONIC, this node alon
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `pulseWindowEndUnixMs`
+
+when this node's last completed load step ended, in milliseconds since the Unix epoch on the node's wall clock. Across a Group the latest rank's
+
+**Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `pulseWindowStartUnixMs`
+
+when this node's first load step launched, in milliseconds since the Unix epoch on the node's wall clock. Across a Group the earliest rank's; the window the shelf readings are matched to
+
+**Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseXidEvents`
 
@@ -3107,7 +5775,7 @@ kernel-log Xid events whose PCI address names a device under test, from process 
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `pulseXidUnattributed`
 
@@ -3115,7 +5783,7 @@ kernel-log Xid events in the same window that name no device under test, or no d
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `queuePairs`
 
@@ -3124,6 +5792,38 @@ the number of RDMA queue pairs the bandwidth phase actually ran, after any reduc
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [ib-write-bw](runners.md#ib-write-bw)
+
+### `rackPulseAlignment`
+
+the operator's reading of the rack alignment figures, one of evidence-only|pass|fail|unjudged. evidence-only: every figure was computed and no threshold is configured. unjudged: a figure could not be computed (no shelf reading in the window, an onset missing); with a threshold configured the result is then an Error, never a pass. A label
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/rackpulse (the ranks' pulse against the redfish-oob shelf readings), not a runner.
+
+### `rackPulseShelfPeakW`
+
+the highest power-shelf reading the run's redfish-oob tests took inside the Group pulse window (pulseWindowStartUnixMs to pulseWindowEndUnixMs), each distinct shelf's highest summed. Set by the operator at the end of the run; omitted when no shelf reading fell inside the window
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/rackpulse (the ranks' pulse against the redfish-oob shelf readings), not a runner.
+
+### `rackPulseShelfSamples`
+
+power-shelf readings that fell inside the Group pulse window. Redfish is polled every few seconds, so this is a handful at most and none of them resolves a millisecond step
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/rackpulse (the ranks' pulse against the redfish-oob shelf readings), not a runner.
+
+### `rackPulseShelfToNodePeakPct`
+
+rackPulseShelfPeakW as a percentage of pulsePowerPeakW (the sum of the nodes' own peaks). Well under 100 means the shelf did not see the step the nodes report (a poll between steps, or nodes that did not step together); well over it is the rest of each tray (CPUs, fans, conversion loss) the nodes cannot see. Evidence: nobody has measured the healthy range
+
+**Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/rackpulse (the ranks' pulse against the redfish-oob shelf readings), not a runner.
 
 ### `railBandwidthSpreadPct`
 
@@ -3182,7 +5882,7 @@ how many ranks joined this collective. At Node scope this is the device count nc
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+Emitted by: [hpl-mxp](runners.md#hpl-mxp), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
 
 ### `ratedBoostClockMHz`
 
@@ -3194,11 +5894,11 @@ Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#cl
 
 ### `ratedMemClockMHz`
 
-the part's nameplate memory clock, read back from the driver (nvmlDeviceGetMaxClockInfo, NVML_CLOCK_MEM) so memClockPct can be audited against its denominator — the same role ratedBoostClockMHz plays for sustainedClockPct; a nameplate constant identifies the SKU rather than its health, so gating on it fails a heterogeneous fleet for no hardware reason. Omitted, never fabricated, on a device whose driver does not answer the call
+the part's nameplate memory clock, read back from the driver (nvmlDeviceGetMaxClockInfo, NVML_CLOCK_MEM) so memClockPct can be audited against its denominator — the same role ratedBoostClockMHz plays for sustainedClockPct (on AMD, the top level of pp_dpm_mclk); a nameplate constant identifies the SKU rather than its health, so gating on it fails a heterogeneous fleet for no hardware reason. n/a where the part has no memory clock to rate; never fabricated, and a read that fails for any other reason is a runner Error, not an omission
 
 **Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm)
 
 ### `rdmaHwCounters`
 
@@ -3280,6 +5980,46 @@ the service root's RedfishVersion, e.g. 1.15.0 — a LABEL; gating it compares a
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
+### `referenceChecked`
+
+1 when this window's reference digest was compared with one carried from an earlier segment, absent otherwise; summed across a segmented soak. Pair a gate on referenceDrift with a floor on this (segments minus one) so a soak whose comparisons were lost does not pass
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `referenceDigest`
+
+order-independent 52-bit digest of the reference GEMM result, combined across the node's devices in device order. Deterministic for a given part, driver and image, so it is comparable across segments and against a golden value; carried by the operator into the next segment. Not a magnitude: gate it only with Equal
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `referenceDrift`
+
+count of segments whose reference digest differed from the previous clean segment's: the part computed a different answer from the same operands. Absent when nothing was compared, so a gate on it fails closed on a run with no earlier segment
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `referenceSeed`
+
+the operand seed this window's reference was computed from (0 is the original operands). The operator varies it per segment and carries a digest only between segments of the SAME seed, so this is what makes referenceDigest comparable; an identifier, with no order a threshold could use
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `reliabilityViolationS`
+
+seconds the clock was held down for reliability (voltage and frequency limits) during this test, from NVML's cumulative counter differenced over the window. n/a on drivers without the counter
+
+**Unit** `S` · **Use** Acceptance · **Across windows** Sum · **Across ranks** Max
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
 ### `remappedRows`
 
 count of device memory rows the driver has remapped; a rising count is a degrading part even while every test still passes
@@ -3288,7 +6028,7 @@ count of device memory rows the driver has remapped; a rising count is a degradi
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [dcgm-diag](runners.md#dcgm-diag), [host-health](runners.md#host-health)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `remappedRowsFailure`
 
@@ -3296,7 +6036,7 @@ count of GPUs reporting a row remap that FAILED, meaning the part has no spare r
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** Sum
 
-Emitted by: [host-health](runners.md#host-health)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `remappedRowsPending`
 
@@ -3304,7 +6044,7 @@ count of GPUs with a row remap recorded but not yet applied; a reset is needed t
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** Sum
 
-Emitted by: [host-health](runners.md#host-health)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `retentionBitFlips`
 
@@ -3416,7 +6156,7 @@ count of measurement samples the probe collected during its window; it bounds ho
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `sdcDetections`
 
@@ -3468,6 +6208,16 @@ chassis Sensors whose Status.Health was Critical, the MOST in any sample of the 
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
+### `serverFabricErrorDelta`
+
+fabricErrorDelta as read by a Pair's SERVER end on its own ports. A separate name because a Pair's metrics merge with the client winning a shared key, and the far end of a link is half of the evidence about it. Gate Equal 0
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
+
+Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
+
 ### `serverFabricRailsRead`
 
 how many ACTIVE RDMA ports on the server node had their error counters read for serverLinkErrorEvents. Context for a zero, as fabricRailsRead is for the client. Omitted when serverLinkErrorEvents is n/a
@@ -3478,7 +6228,7 @@ Emitted by: [fabric-soak](runners.md#fabric-soak)
 
 ### `serverLinkErrorEvents`
 
-linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the far end of every window. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, or one went backwards
+linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the far end of every window. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, any counter of interest was missing or pegged on any of its rails at either end, or one went backwards
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3510,11 +6260,11 @@ Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#cl
 
 ### `smClockSteadyStateDeltaPct`
 
-signed split-half drift of the SM clock over the post-warm-up samples: 100·(second-half mean − first-half mean)/max. Negative is a clock still sliding when the soak ended; near zero is steady state. Evidence, not a gate
+RETIRED; printed only by soak images built before it was replaced by burnin compare --drift over the telemetry.jsonl artifact. Signed split-half drift of the SM clock over the post-warm-up samples: 100·(second-half mean − first-half mean)/max. Evidence, not a gate
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: no runner in this repository; retired, and printed only by soak images built before `burnin compare --drift` replaced it.
 
 ### `smtActive`
 
@@ -3559,6 +6309,14 @@ windows a fabric soak attempted. Context for soakFailedIterations: two failures 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
+
+### `soakMemoryCoveragePct`
+
+share of the device's TOTAL memory the soak's GEMM operand sets (and its shared result buffer) occupy, on the least-covered device. About 1% of a large part by default; with BURNIN_SOAK_MEMORY_FRACTION set, the fraction asked for less the fixed 512 MiB reserve and any set the allocator refused. A floor on it is what makes a soak a full-memory soak
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `soakServerRestarts`
 
@@ -3678,7 +6436,7 @@ the largest wall-clock offset the root measured between itself and any rank: the
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Collective
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `syncBarrierRanks`
 
@@ -3686,7 +6444,7 @@ ranks that met at the Group start barrier, the root included; reported by the ro
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Collective
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `syncBarrierSkewBoundMs`
 
@@ -3694,7 +6452,7 @@ upper bound on the start skew between ANY two ranks of the group: the two larges
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Collective
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `syncBarrierWaitMs`
 
@@ -3702,7 +6460,7 @@ time a rank spent at the start barrier waiting for the rest of the group (schedu
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** Max
 
-Emitted by: [power-swing](runners.md#power-swing)
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `syncClockEstErrorMs`
 
@@ -3856,6 +6614,30 @@ peak memory (HBM) temperature observed, from the amdgpu hwmon sensor labelled me
 
 Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
+### `tempSlopePctPerHour`
+
+least-squares slope of the per-segment peak temperature (gpuTempC) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from gpuTempC once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `tempSlopeState`
+
+the operator's running regression sums behind tempSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `tempSlopeWorstDeviceIndex`
+
+index of the device whose temp slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
 ### `testsWarned`
 
 count of diagnostic subtests that reported a warning rather than a failure; the runner does not promote these to a failure, so gate this to act on them. diag_warn_findings carries what they said
@@ -3872,6 +6654,38 @@ the more lenient sustained-clock floor the runner applies when a shortfall is po
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm)
 
+### `thermalCyclesCompleted`
+
+thermal cycles (a load window, a cool-down and, with powerCycleTest, a power cycle) after which the post-cycle health check passed
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (thermal cycling), not a runner.
+
+### `thermalEccGrowth`
+
+how far the health test's lifetime ECC counters (eccUncorrectedLifetime plus remappedRows) grew over its pre-cycling baseline, at the last post-cycle check. Past spec.soak.thermalCycle.maxEccGrowth (default 0) is a Fail
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (thermal cycling), not a runner.
+
+### `thermalMarginC`
+
+degrees below the temperature at which the DEVICE ITSELF says it slows down or trips (NVML's slowdown threshold; amdgpu's hwmon tempN_crit), smallest across the node's devices. Needs no per-SKU figure, so it gates a part nobody has measured: a floor on it is 'not already at its own limit'. n/a where the driver does not expose the threshold (a positive claim, so gate it RequiredIfMeasurable); omitted where it could not be read
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [host-health](runners.md#host-health)
+
+### `thermalSwingMinC`
+
+the smallest temperature swing of any thermal cycle: the load window's peak minus the post-cool-down health check's reading. A floor on it says every cycle actually cycled. Absent when no cycle had both readings
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (thermal cycling), not a runner.
+
 ### `thermalTempThresholdC`
 
 the temperature at or above which the runner will attribute a clock shortfall to heat; a configured input echoed back so a verdict can be audited against the threshold that produced it, not a reading
@@ -3879,6 +6693,14 @@ the temperature at or above which the runner will attribute a clock shortfall to
 **Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm)
+
+### `thermalViolationS`
+
+seconds the driver held the clock below its request because of software thermal slowdown during this test, from NVML's cumulative counter differenced over the window; it catches events shorter than a sample interval. n/a on drivers without the counter
+
+**Unit** `S` · **Use** Acceptance · **Across windows** Sum · **Across ranks** Max
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `throttleClassification`
 
@@ -3894,7 +6716,7 @@ count of clock-throttle events observed during the test
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `throttleReasons`
 
@@ -3918,7 +6740,7 @@ count of individual samples in which the driver reported a CAPPING throttle reas
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `throughputConsistencyPct`
 
@@ -3927,6 +6749,30 @@ sustainedFmaThroughputTflops as a percentage of peakFmaThroughputTflops: a part 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [clockprobe](runners.md#clockprobe)
+
+### `throughputSlopePctPerHour`
+
+least-squares slope of the per-segment sustained throughput across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedThroughputTflops (or throughputTflops) once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `throughputSlopeState`
+
+the operator's running regression sums behind throughputSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `throughputSlopeWorstDeviceIndex`
+
+index of the device whose throughput slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
 
 ### `throughputTflops`
 
@@ -4058,6 +6904,14 @@ device memory the pattern test covered, summed over devices, in decimal gigabyte
 
 Emitted by: [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
+### `wallTflops`
+
+GEMM throughput over the whole timed loop — device-side verification included — in TFLOP/s. achievedTflops is the same work over kernel time alone; the pair separates what the silicon delivers while computing from what the part sustained as a load, and kernelDutyPct is their ratio
+
+**Unit** `Tflops` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+
 ### `warmupS`
 
 seconds of load applied before sampling began, so an unwarmed part's legitimately idle clocks are not sampled; a probe's own schedule, not a property of the part
@@ -4072,7 +6926,7 @@ the runtime index of the device behind the kind's attributed figure (Attribution
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Attribution · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `worstDevicePciBusId`
 
@@ -4080,7 +6934,7 @@ the PCI bus address of the device worstDeviceIndex names, so a consumer reading 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Attribution · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `worstRail`
 
@@ -4114,23 +6968,33 @@ mean write throughput over the last third of the write's one-second windows, dec
 
 Emitted by: [disk-io](runners.md#disk-io)
 
+### `xgmiLinksUnjudged`
+
+count of ordered pairs in the ROCm peer matrix whose XGMI topology sysfs stated for one device only, so the pair may be a link but could not be judged against its per-link floor; any nonzero count already settles the runner Error. Evidence: the gate is the runner's own. Unmeasurable (n/a) when no device exposed an XGMI topology at all, where links are identified by HIP ordinal and judged by the runtime link type alone
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
+
 ### `xidCodes`
 
 every Xid code seen in the window with its count, e.g. "48x2,79x1". A label; absent when none were seen
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [host-health](runners.md#host-health)
+Emitted by: [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [host-health](runners.md#host-health), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `xidEvents`
 
-count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern
+count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern. host-health declares it n/a on a node it positively established has no NVIDIA GPU and no NVIDIA driver, where an Xid cannot occur; amdgpu faults are amdgpuFatalEvents there
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidFatalEvents`
 
@@ -4138,7 +7002,7 @@ count of Xid errors during the window whose code is classed as hardware damage r
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidFatalOtherDevices`
 
@@ -4146,7 +7010,7 @@ count of fatal Xid or amdgpu kernel-log events during the window on a PCI device
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidLogDropped`
 
@@ -4154,7 +7018,7 @@ Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidPreexisting`
 
@@ -4170,7 +7034,7 @@ where the Xid scan read from: kmsg|kernlog|none. A label naming the PROVENANCE o
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidSourceDetail`
 
@@ -4178,7 +7042,15 @@ why the Xid scan could not run: the path(s) tried and, where the cause is the th
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `xidUnmeasurableReason`
+
+why host-health declared xidEvents, xidFatalEvents and xidPreexisting n/a: the PCI, module and NVML facts that establish the node has no NVIDIA hardware. Free text; never gateable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
 
 ### `xidWindowsWatched`
 
@@ -4186,7 +7058,7 @@ how many of this test's execution windows the kernel-log Xid watch covered start
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ## Message-size families
 

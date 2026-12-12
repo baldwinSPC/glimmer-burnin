@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/kernsig"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -23,7 +24,8 @@ import (
 // exactly a key ("ecc_errors", as a map key or a constant) or a "key=" inside a
 // format string; it counts when the runner's own parser maps it to a REGISTERED
 // name. A name a runner composes at run time is invisible to it and is declared
-// in runnerMeta.Composes instead.
+// in runnerMeta.Composes instead, unless it comes from one of the shared
+// emitters in sharedEmitters, whose call the scan recognises.
 
 var (
 	lineComment  = regexp.MustCompile(`(^|\s)//.*`)
@@ -36,7 +38,60 @@ var (
 	// environment variable: getenv("X"), os.LookupEnv("X"), intVar(getenv, "X",
 	// …), or a constant named for one (expectedTransportEnv = "X").
 	envRead = regexp.MustCompile(`(?i)env`)
+	// escapes are the C and Go escapes that separate keys inside one format
+	// string ("a=%d\nb=%d\n"): read as the characters they stand for, so the
+	// key after one is not glued to the escape's letter.
+	escapes = strings.NewReplacer(`\n`, "\n", `\t`, "\t")
 )
+
+// sharedEmitter is a header or file copied byte-identical into several runner
+// directories that prints a whole set of keys composed at run time from a
+// table (kmsg_<counter>_events, amd_ras_<block>_<counter>_window). A runner
+// prints them only if its OWN code calls the emitter, so the scan looks for
+// that call outside the shared file, and then credits the runner with every
+// key the table can produce.
+type sharedEmitter struct {
+	file string         // the shared file's base name, whose own text is not a call
+	call *regexp.Regexp // a call to the emitter in the runner's code
+	keys func() []string
+}
+
+var sharedEmitters = []sharedEmitter{
+	{
+		// kmsg/kmsg_watch.h EvidenceLines, and zz_kernsig.go's kmwEmit and
+		// kmwEmitTally: one counter per host row of pkg/kernsig.
+		file: "kmsg_watch.h",
+		call: regexp.MustCompile(`\bkmsg::EvidenceLines\(`),
+		keys: kmsgCounterKeys,
+	},
+	{
+		file: "zz_kernsig.go",
+		call: regexp.MustCompile(`\bkmwEmit(?:Tally)?\(`),
+		keys: kmsgCounterKeys,
+	},
+	{
+		// amd_ras.h: Emit, directly or through the process Window's Close.
+		file: "amd_ras.h",
+		call: regexp.MustCompile(`\bamdras::(?:Emit|process\(\)\.Close)\(`),
+		keys: func() []string {
+			var out []string
+			for _, b := range contract.AMDRASBlocks {
+				for _, c := range []string{"ue", "ce", "de"} {
+					out = append(out, "amd_ras_"+b+"_"+c+"_window")
+				}
+			}
+			return out
+		},
+	},
+}
+
+func kmsgCounterKeys() []string {
+	var out []string
+	for _, c := range kernsig.HostCounters() {
+		out = append(out, "kmsg_"+c+"_events")
+	}
+	return out
+}
 
 // runnerScan is what one runner directory's source says it prints and reads.
 type runnerScan struct {
@@ -85,6 +140,13 @@ func scanRunner(root, dir string) (runnerScan, error) {
 			lines = append(lines, lineComment.ReplaceAllString(l, ""))
 		}
 		code := blockComment.ReplaceAllString(strings.Join(lines, "\n"), "")
+		for _, se := range sharedEmitters {
+			if e.Name() != se.file && se.call.MatchString(code) {
+				for _, k := range se.keys() {
+					s.addMetrics(kind, k)
+				}
+			}
+		}
 		for _, loc := range quoted.FindAllStringIndex(code, -1) {
 			lit := code[loc[0]+1 : loc[1]-1]
 			s.addMetrics(kind, lit)
@@ -99,6 +161,7 @@ func scanRunner(root, dir string) (runnerScan, error) {
 }
 
 func (s runnerScan) addMetrics(kind, lit string) {
+	lit = escapes.Replace(lit)
 	for _, f := range contract.Families() {
 		if lit == f.Prefix || strings.Contains(lit, f.Prefix+"%") {
 			s.families[f.Template.Name] = true

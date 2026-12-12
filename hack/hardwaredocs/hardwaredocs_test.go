@@ -22,6 +22,7 @@
 package hardwaredocs
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -471,8 +472,11 @@ func slug(h string) string {
 	return b.String()
 }
 
+// anchors are a page's heading anchors. GitHub gives a heading whose slug an
+// earlier heading already took the suffix -1, -2, ... in document order.
 func anchors(doc string) map[string]bool {
 	out := map[string]bool{}
+	used := map[string]int{}
 	in := false
 	for _, line := range strings.Split(doc, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "```") {
@@ -480,7 +484,14 @@ func anchors(doc string) map[string]bool {
 			continue
 		}
 		if !in && strings.HasPrefix(line, "#") {
-			out[slug(strings.TrimLeft(line, "#"))] = true
+			a := slug(strings.TrimLeft(line, "#"))
+			if k := used[a]; k > 0 {
+				used[a]++
+				a = fmt.Sprintf("%s-%d", a, k)
+			} else {
+				used[a]++
+			}
+			out[a] = true
 		}
 	}
 	return out
@@ -490,9 +501,12 @@ func anchors(doc string) map[string]bool {
 // heading in it.
 func TestLinksResolve(t *testing.T) {
 	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	// Text in an inline code span is not markdown, so a regular expression
+	// such as `^[a-z]([-a-z]*)$` quoted in one is not a link.
+	codeSpan := regexp.MustCompile("`[^`\n]+`")
 	for _, p := range everyPage(t) {
 		dir := filepath.Join(root, "docs", filepath.Dir(p.name))
-		for _, m := range link.FindAllStringSubmatch(p.text, -1) {
+		for _, m := range link.FindAllStringSubmatch(codeSpan.ReplaceAllString(p.text, "``"), -1) {
 			target := m[1]
 			if strings.Contains(target, "://") {
 				continue

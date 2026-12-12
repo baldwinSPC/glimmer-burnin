@@ -234,9 +234,16 @@ func TestEveryRegisteredMetricHasAProducer(t *testing.T) {
 	by := emitters(scans)
 	for _, n := range contract.Registered() {
 		_, derived := operatorDerived[n]
-		if len(by[n]) == 0 && !derived {
+		_, gone := retired[n]
+		if len(by[n]) > 0 && gone {
+			t.Errorf("%q is in retired, but runners %v print it; delete the retired entry", n, by[n])
+		}
+		if derived && gone {
+			t.Errorf("%q is both operatorDerived and retired", n)
+		}
+		if len(by[n]) == 0 && !derived && !gone {
 			t.Errorf("%q is registered, but no runner source names it and it is not in operatorDerived; "+
-				"declare it in runnermeta.go (Composes, or operatorDerived) so the metric reference can say who produces it", n)
+				"declare it in runnermeta.go (Composes, operatorDerived or retired) so the metric reference can say who produces it", n)
 		}
 		if len(by[n]) > 0 && derived {
 			t.Errorf("%q is in operatorDerived, but runners %v print it; delete the operatorDerived entry", n, by[n])
@@ -264,6 +271,16 @@ func TestScanFindsKnownFacts(t *testing.T) {
 		{dir: "memory-bw", metrics: []string{"hostToDeviceBandwidthGBs"}, notMetrics: []string{"memoryBandwidthGBs", "pciBusId"}},
 		{dir: "memory-bw-rocm", metrics: []string{"memoryBandwidthGBs"}},
 		{dir: "gpu-burn", metrics: []string{"miscompares", "sustainedThroughputTflops", "xidEvents"}, envs: []string{"BURNIN_SOAK_MATRIX_N"}},
+		// A key after a "\n" inside one format string.
+		{dir: "memory-bw-rocm", metrics: []string{"peerLinksBelowFloor"}},
+		// Shared emitters: the runner's own code calls them.
+		{dir: "gpu-burn", metrics: []string{"kmsgSxidEvents", "kmsgOomKillEvents"}},
+		{dir: "host-health", metrics: []string{"kmsgAerCorrectedEvents"}},
+		{dir: "gpu-burn-rocm", metrics: []string{"amdRasUmcUeWindow", "amdRasXgmiWaflCeWindow"}},
+		{dir: "clockprobe-rocm", metrics: []string{"amdRasGfxDeWindow"}},
+		// It carries kmsg_watch.h for its own Xid watch, but never prints
+		// the per-class counters.
+		{dir: "clockprobe", notMetrics: []string{"kmsgSxidEvents"}},
 	}
 	for _, c := range cases {
 		s, err := scanRunner(repoRoot, c.dir)

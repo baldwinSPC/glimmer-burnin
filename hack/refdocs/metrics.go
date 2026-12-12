@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
@@ -56,10 +57,42 @@ func combinationText(c contract.Combination) string {
 	return string(c)
 }
 
-// metricAnchor is the anchor GitHub gives a "### `name`" heading.
-func metricAnchor(name string) string {
+// metricSlug is the slug GitHub makes of a "### `name`" heading.
+func metricSlug(name string) string {
 	return strings.ToLower(strings.NewReplacer("<", "", ">", "").Replace(name))
 }
+
+// metricAnchor is the anchor of a metric's heading in metrics.md. Two names
+// that differ only in case (p2pWindowS, p2pWindows) share a slug, and GitHub
+// then suffixes the later heading -1, -2, ... in document order, so the table
+// below walks the headings in the order renderMetrics writes them.
+func metricAnchor(name string) string {
+	if a, ok := metricAnchors()[name]; ok {
+		return a
+	}
+	return metricSlug(name)
+}
+
+var metricAnchors = sync.OnceValue(func() map[string]string {
+	out := map[string]string{}
+	used := map[string]int{}
+	add := func(n string) {
+		slug := metricSlug(n)
+		a := slug
+		if k := used[slug]; k > 0 {
+			a = fmt.Sprintf("%s-%d", slug, k)
+		}
+		used[slug]++
+		out[n] = a
+	}
+	for _, n := range contract.Registered() {
+		add(n)
+	}
+	for _, f := range contract.Families() {
+		add(f.Template.Name)
+	}
+	return out
+})
 
 func renderMetrics(scans map[string]runnerScan) ([]byte, error) {
 	by := emitters(scans)
@@ -81,13 +114,7 @@ func renderMetrics(scans map[string]runnerScan) ([]byte, error) {
 		"It is read from string literals in each runner's code, so it lists what a runner can print, not what every run prints.\n\n")
 
 	b.WriteString("## Fixed names\n\n")
-	seen := map[string]string{}
 	for _, n := range fixed {
-		a := metricAnchor(n)
-		if prev, ok := seen[a]; ok {
-			return nil, fmt.Errorf("metrics %q and %q would share the anchor %q", prev, n, a)
-		}
-		seen[a] = n
 		m, _ := contract.Lookup(n)
 		writeMetric(&b, n, m, by[n])
 	}
@@ -145,6 +172,8 @@ func writeMetric(b *strings.Builder, name string, m contract.Metric, dirs []stri
 		b.WriteString("Emitted by: " + strings.Join(links, ", ") + "\n\n")
 	case operatorDerived[name] != "":
 		b.WriteString("Emitted by: the operator, " + operatorDerived[name] + ", not a runner.\n\n")
+	case retired[name] != "":
+		b.WriteString("Emitted by: no runner in this repository; retired, and printed only by " + retired[name] + ".\n\n")
 	default:
 		b.WriteString("Emitted by: no runner source in this repository names it.\n\n")
 	}
