@@ -344,8 +344,9 @@ var aliases = map[string]map[string]string{
 		// separately and they mean different things: a handful of SBEs is a
 		// working part, one DBE is a failing one. Neither is "eccErrors", and
 		// aliasing both to it would collide and silently drop one. They are
-		// left to generic normalisation as eccSbeTotal / eccDbeTotal — valid,
-		// unregistered, and honest about being two numbers.
+		// left to generic normalisation as eccSbeTotal / eccDbeTotal, honest
+		// about being two numbers. eccDbeTotal is registered so a profile can
+		// gate it (#950); eccSbeTotal stays unregistered evidence.
 	},
 
 	"memory-bw": {

@@ -693,3 +693,59 @@ func TestBothPowerSwingImagesShareTheRackBarrier(t *testing.T) {
 		}
 	}
 }
+
+// TestEverySoakKindFailsOnUncorrectedEcc pins #950: every soak kind, on both
+// vendors, judges the window's uncorrected ECC delta itself, as gpu-burn always
+// has. thermal-soak and power-swing used to measure the counter and pass the
+// node regardless, and no shipped profile gated it either.
+//
+// The rule lives in ecc_gate.h, which ecc_gate_test.cc exercises without a GPU;
+// what cannot be compiled here is the CUDA or HIP main, so this reads each one
+// and checks it hands the engine's own uncorrected delta to that rule, AFTER
+// soak::run() and BEFORE the kind's final pass.
+func TestEverySoakKindFailsOnUncorrectedEcc(t *testing.T) {
+	for _, c := range []struct {
+		kind, dir, main, call string
+	}{
+		{"thermal-soak", thermalSoakDir, "thermal_soak.cu",
+			"eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected"},
+		{"power-swing", powerSwingDir, "power_swing.cu",
+			"eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected"},
+		// ROCm's m.eccErrors is the ue + de delta, the uncorrected half
+		// (soak_core_rocm.h prints it as ecc_uncorrected).
+		{"thermal-soak-rocm", thermalSoakRocmDir, "thermal_soak_rocm.cc",
+			"eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable"},
+		{"power-swing-rocm", powerSwingRocmDir, "power_swing_rocm.cc",
+			"eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(c.dir, c.main))
+		if err != nil {
+			t.Fatalf("%s: %v", c.kind, err)
+		}
+		src := string(raw)
+		if !strings.Contains(src, `#include "ecc_gate.h"`) {
+			t.Errorf("%s: %s does not include ecc_gate.h", c.kind, c.main)
+		}
+		at := strings.Index(src, c.call)
+		if at < 0 {
+			t.Errorf("%s: %s never calls %s…); an uncorrected ECC error during the window would pass the node", c.kind, c.main, c.call)
+			continue
+		}
+		run := strings.LastIndex(src[:at], "soak::run(")
+		pass := strings.LastIndex(src, "return soak::pass(kKeys)")
+		if run < 0 || pass < at {
+			t.Errorf("%s: the ECC verdict in %s must sit after soak::run() and before the final pass", c.kind, c.main)
+		}
+	}
+
+	// The header the mains include must ship in each image.
+	for _, dir := range []string{thermalSoakDir, powerSwingDir, thermalSoakRocmDir, powerSwingRocmDir} {
+		df, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(df), "ecc_gate.h") {
+			t.Errorf("%s/Dockerfile does not COPY ecc_gate.h, so the image would not build", dir)
+		}
+	}
+}

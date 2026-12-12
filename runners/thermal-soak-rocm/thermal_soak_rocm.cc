@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "ecc_gate.h"
 #include "soak_core_rocm.h"
 #include "thermal_ceiling.h"
 
@@ -178,6 +179,12 @@ static int runMain() {
 	if (m.nonfinite > 0) {
 		return soak::fail(kKeys,
 		                  std::to_string(m.nonfinite) + " non-finite value(s) in the result under load");
+	}
+	// Data the part could not protect, gpu-burn-rocm's rule (ecc_gate.h, #950):
+	// m.eccErrors is the ue + de delta. Ahead of the sensor Errors below, so an
+	// unreadable hwmon node cannot turn a measured ECC fault into a retry.
+	if (std::string why; eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable, &why)) {
+		return soak::fail(kKeys, why);
 	}
 	// No "iterations == 0" check here: m.iterations is device 0's count
 	// specifically (evidence, not folded), and device 0 alone reading zero

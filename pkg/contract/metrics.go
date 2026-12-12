@@ -1580,6 +1580,32 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// dcgm-diag's uncorrectable (DBE) ECC count, differenced across the diag's
+	// own sampling window. Registered so a profile can gate it (#950): dcgm-diag
+	// measured it from the start and nothing failed a node on it. Its own name,
+	// not eccUncorrected: DCGM's aggregate DBE field is a different counter from
+	// NVML's volatile one the soaks difference. DCGM's correctable twin,
+	// eccSbeTotal, stays unregistered evidence: a few SBEs is a working part.
+	"eccDbeTotal": {
+		Name: "eccDbeTotal", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of uncorrectable (double-bit) ECC errors DCGM recorded DURING the dcgm-diag run: DCGM_FI_DEV_ECC_DBE_AGG_TOTAL differenced across the sampling window, summed over GPUs. Omitted when the field read N/A or fewer than two samples arrived; n/a when a counter went backwards (a reset destroyed the window's evidence). Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// host-health's window delta of the fatal AER counters (aer_dev_fatal),
+	// summed over every PCIe device that exposes them. The lifetime form
+	// (pcieAerFatalTotal) is history and stays evidence; the delta is a fatal
+	// link error during this test, which is what a gate belongs on (#950).
+	"pcieAerFatal": {
+		Name: "pcieAerFatal", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "fatal PCIe AER errors recorded DURING the host-health window: the sysfs aer_dev_fatal totals differenced across the window, summed over every device that exposes them. n/a when the runner established the host reports no fatal AER (pci=noaer, or a readable PCI tree with no aer_dev_fatal anywhere); omitted when the tree or a reading was unavailable, so a gate fails closed. Gate Equal 0, RequiredIfMeasurable",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		FaultCounter: true,
@@ -4245,6 +4271,7 @@ var registry = map[string]Metric{
 	},
 	"nvmeMediaErrorsDelta": {
 		Name: "nvmeMediaErrorsDelta", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. Gate at 0",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,

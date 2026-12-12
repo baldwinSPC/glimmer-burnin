@@ -208,6 +208,7 @@ type config struct {
 	kmsgPath     string
 	kernLogPaths []string
 	sysfsRoot    string
+	cmdlinePath  string // the kernel command line, for pci=noaer
 	nvidiaSMI    string
 	probeTimeout time.Duration
 
@@ -230,6 +231,7 @@ func configFromEnv(start time.Time) config {
 		kmsgPath:     envOr("BURNIN_KMSG_PATH", "/dev/kmsg"),
 		kernLogPaths: splitPaths(envOr("BURNIN_KERN_LOG_PATHS", "/var/log/kern.log:/var/log/messages:/var/log/syslog")),
 		sysfsRoot:    envOr("BURNIN_SYSFS_ROOT", "/sys"),
+		cmdlinePath:  envOr("BURNIN_CMDLINE_PATH", "/proc/cmdline"),
 		nvidiaSMI:    envOr("BURNIN_NVIDIA_SMI", "nvidia-smi"),
 		probeTimeout: probeTimeoutSeconds * time.Second,
 		run:          execRunner,
@@ -332,6 +334,7 @@ func run(cfg config, w io.Writer) (code int) {
 	st.reached(stageProbeSecond)
 	gpu1 := probeGPU(cfg)
 	aer1 := probeAER(cfg.sysfsRoot)
+	aer1.noAER = kernelDisabledAER(cfg.cmdlinePath)
 	nic1 := probeNIC(cfg.sysfsRoot)
 	nh1 := probeNICHealth(cfg.sysfsRoot)
 	dl1 := probeDevlink(devlinkExchange)
