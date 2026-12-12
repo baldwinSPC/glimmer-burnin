@@ -203,7 +203,11 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 	writeDevlog(stdout, res.devlogArtifact()) // #755
 
-	return decide(res, runErr)
+	kmsgMem, kmsgWhy := kmwMemoryEvidence(watch, drainErr)
+	for _, loc := range kmsgMem.Locations {
+		logf("kernel log: uncorrected memory error at %s", loc)
+	}
+	return decide(res, runErr, edac, kmsgMem, kmsgWhy)
 }
 
 // decide turns the accumulated evidence into a verdict.
@@ -215,12 +219,25 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 // miscompare. Absence of a flip is NOT the same fact: it only means "clean so
 // far", and is a verdict only once every planned pattern has actually been
 // checked. An interruption with nothing found yet is unjudged, not clean.
-func decide(res execResult, runErr error) (int, string) {
+//
+// A memory fault on the region (regionFault) is a Fail only when the hardware
+// itself reported an uncorrected error in the same window, from the kernel log
+// or EDAC (corroborateMemoryFault, memfault.go, shared with memory-stress);
+// otherwise it is an Error that says nothing corroborated it. kmsg and kmsgWhy
+// are the window's kernel-log evidence (kmwMemoryEvidence).
+func decide(res execResult, runErr error, edac edacReport, kmsg kmwMemoryErrors, kmsgWhy string) (int, string) {
 	if res.bitFlips > 0 {
 		return exitFail, fmt.Sprintf(
 			"%d bit(s) across %d byte(s) read back wrong after being held untouched — the first at "+
 				"offset %d against pattern 0x%02X — this is memory corruption, not a transient",
 			res.bitFlips, res.bytesFlipped, res.firstOffset, res.firstOffsetPattern)
+	}
+	if f, ok := runErr.(*regionFault); ok {
+		corroborated, why := corroborateMemoryFault(f.Error(), edac, kmsg, kmsgWhy)
+		if corroborated {
+			return exitFail, why
+		}
+		return exitError, why
 	}
 	if runErr != nil {
 		return exitError, fmt.Sprintf(

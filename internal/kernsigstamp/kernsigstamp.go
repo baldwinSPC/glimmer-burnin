@@ -118,6 +118,14 @@ const (
 		}
 		fmt.Fprintf(&b, "%q", c)
 	}
+	b.WriteString("}\n\n// Ordered: the first matching row wins. Warn is corrected, Fatal uncorrected.\nvar kmwMachineCheckSigs = []kmwMachineCheckRow{\n")
+	for _, r := range kernsig.MachineChecks {
+		fmt.Fprintf(&b, "\t{%q, %s, regexp.MustCompile(%s), %q, %q},\n", r.Class, goSev[r.Severity], raw(r.Pattern), r.Requires, r.Source)
+	}
+	b.WriteString("}\n\n// Ordered: the first matching row wins.\nvar kmwMemoryLocationSigs = []kmwMemoryLocationRow{\n")
+	for _, r := range kernsig.MemoryLocations {
+		fmt.Fprintf(&b, "\t{%q, regexp.MustCompile(%s), %q, %q},\n", r.Class, raw(r.Pattern), r.Requires, r.Source)
+	}
 	b.WriteString("}\n\n")
 	b.WriteString(matcherSrc)
 	return format.Source(b.Bytes())

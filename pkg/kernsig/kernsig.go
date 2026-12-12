@@ -8,7 +8,10 @@
 // the Go runners that watch the kernel log (host-health and the load runners
 // listed in internal/kernsigstamp.GoTargets, through zz_kernsig.go), the soak
 // family's kmsg/kmsg_watch.h (C++, through kernsig_table.h) and cpu-bench's host
-// machine-check count (kmsg/machine_check_table.h). Every copy is written by
+// machine-check count (kmsg/machine_check_table.h). The Go copy also carries
+// MachineChecks and MemoryLocations, which memory-stress and memory-retention
+// use to corroborate a SIGBUS with a machine check and name the DIMM or
+// channel. Every copy is written by
 // `go run ./hack/kernsigstamp` and held byte-identical to it by a test in
 // internal/kernsigstamp. Edit the table here, regenerate, commit the output.
 // There is no other signature table in the repository.
@@ -302,4 +305,37 @@ var MachineChecks = []MachineCheck{
 		`drivers/edac/edac_mc.c edac_ce_error(): edac_mc_printk(mci, KERN_WARNING, "%d CE %s%son %s (...)\n"), prefix "EDAC MC%d: "`},
 	{"memory_failure", Fatal, `Memory failure: 0x[0-9a-f]+: `, "Memory failure",
 		`mm/memory-failure.c action_result(): pr_err("%#lx: recovery action for %s: %s\n"), pr_fmt "Memory failure: "`},
+}
+
+// MemoryLocation is one row of the memory-location table: a kernel-log line
+// that says WHERE a memory error was (the controller and DIMM or channel, or
+// the physical page), so a memory runner that corroborates a SIGBUS with a
+// machine check can name the part as well.
+//
+// A location is only as good as the machine-check line it belongs to. A
+// consumer keeps one only when its own line, or the latest MachineChecks line
+// before it, is UNCORRECTED (Fatal): the GHES and x86 detail lines follow
+// their record's header, and a corrected error on another DIMM in the same
+// window must not be blamed for the one that killed a process.
+type MemoryLocation struct {
+	Class string
+	// Pattern's capture groups, trimmed and joined with single spaces (empty
+	// groups dropped), are the location as printed.
+	Pattern  string
+	Requires string
+	Source   string
+}
+
+// MemoryLocations is ORDERED, first match wins.
+var MemoryLocations = []MemoryLocation{
+	{"edac_dimm", `EDAC (MC\d+): \d+ UE (?:.*? )?on (.+?) \(((?:[a-z]+:-?\d+ )*)`, "EDAC",
+		`drivers/edac/edac_mc.c edac_ue_error(): "%d UE %s%son %s (%s page:0x%lx ...)", the DIMM label then the "%s:%d " layer location (branch, channel, slot, csrow), prefix "EDAC MC%d: "`},
+	{"ghes_dimm", `\[Hardware Error\]:\s+DIMM location: (\S.*)`, "DIMM location",
+		`drivers/firmware/efi/cper.c cper_dimm_err_location(): "DIMM location: %s %s " (SMBIOS bank and device locator), or "not present. DMI handle: 0x%.4x "`},
+	{"ghes_node", `\[Hardware Error\]:\s+(node:\s*\d+ .*)`, "Hardware Error",
+		`drivers/firmware/efi/cper.c cper_mem_err_location(): "node:%d card:%d module:%d rank:%d bank:%d ..."`},
+	{"memory_failure_pfn", `Memory failure: (0x[0-9a-f]+): `, "Memory failure",
+		`mm/memory-failure.c action_result(), kill_proc(): pr_fmt "Memory failure: " then "%#lx: " (the page frame number)`},
+	{"mce_addr", `\[Hardware Error\]: TSC [0-9a-f]+ ADDR ([0-9a-f]+)`, "Hardware Error",
+		`arch/x86/kernel/cpu/mce/core.c __print_mce(): HW_ERR "TSC %llx " then pr_cont("ADDR %llx ") (the physical address)`},
 }

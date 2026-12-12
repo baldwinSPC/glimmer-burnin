@@ -96,6 +96,28 @@ var kmwHostSigs = []kmwHostRow{
 // kmwHostCounters are the host rows' per-class counters, in emission order.
 var kmwHostCounters = []string{"sxid", "aer_uncorrected", "aer_corrected", "mce_uncorrected", "mce", "edac_ue", "edac_ce", "mlx5_health", "nvme_timeout", "thermal_trip", "soft_lockup", "hung_task", "rcu_stall", "oom_kill"}
 
+// Ordered: the first matching row wins. Warn is corrected, Fatal uncorrected.
+var kmwMachineCheckSigs = []kmwMachineCheckRow{
+	{"mce_exception", kmwSevFatal, regexp.MustCompile(`Machine Check Exception: [0-9a-f]+ Bank \d+: [0-9a-f]{16}`), "Hardware Error", "arch/x86/kernel/cpu/mce/core.c __print_mce(): HW_ERR \"CPU %d: Machine Check%s: %Lx Bank %d: %016Lx\\n\", \"%s\" is \" Exception\" when MCG_STATUS.MCIP is set"},
+	{"mce_uncorrected", kmwSevFatal, regexp.MustCompile(`Machine Check: [0-9a-f]+ Bank \d+: [2367abef][0-9a-f]{15}`), "Hardware Error", "arch/x86/kernel/cpu/mce/core.c __print_mce(): as mce_exception, MCi_STATUS bit 61 (UC) set"},
+	{"mce_corrected", kmwSevWarn, regexp.MustCompile(`Machine Check: [0-9a-f]+ Bank \d+: [0-9a-f]{16}`), "Hardware Error", "arch/x86/kernel/cpu/mce/core.c __print_mce(): as mce_exception, UC clear"},
+	{"mce_events_logged", kmwSevWarn, regexp.MustCompile(`Machine check events logged`), "Hardware Error", "arch/x86/kernel/cpu/mce/core.c mce_notify_irq(): HW_ERR \"Machine check events logged\\n\""},
+	{"ghes_uncorrected", kmwSevFatal, regexp.MustCompile(`\[Hardware Error\]: event severity: (?:recoverable|fatal)\b`), "event severity", "drivers/firmware/efi/cper.c cper_estatus_print(): \"%s\"\"event severity: %s\\n\", cper_severity_str(): \"recoverable\", \"fatal\""},
+	{"ghes_corrected", kmwSevWarn, regexp.MustCompile(`\[Hardware Error\]: event severity: corrected\b`), "event severity", "drivers/firmware/efi/cper.c cper_estatus_print(): as ghes_uncorrected, \"corrected\""},
+	{"edac_uncorrected", kmwSevFatal, regexp.MustCompile(`EDAC MC\d+: \d+ UE `), "EDAC", "drivers/edac/edac_mc.c edac_ue_error(): edac_mc_printk(mci, KERN_EMERG, \"%d UE %s%son %s (...)\\n\"), prefix \"EDAC MC%d: \""},
+	{"edac_corrected", kmwSevWarn, regexp.MustCompile(`EDAC MC\d+: \d+ CE `), "EDAC", "drivers/edac/edac_mc.c edac_ce_error(): edac_mc_printk(mci, KERN_WARNING, \"%d CE %s%son %s (...)\\n\"), prefix \"EDAC MC%d: \""},
+	{"memory_failure", kmwSevFatal, regexp.MustCompile(`Memory failure: 0x[0-9a-f]+: `), "Memory failure", "mm/memory-failure.c action_result(): pr_err(\"%#lx: recovery action for %s: %s\\n\"), pr_fmt \"Memory failure: \""},
+}
+
+// Ordered: the first matching row wins.
+var kmwMemoryLocationSigs = []kmwMemoryLocationRow{
+	{"edac_dimm", regexp.MustCompile(`EDAC (MC\d+): \d+ UE (?:.*? )?on (.+?) \(((?:[a-z]+:-?\d+ )*)`), "EDAC", "drivers/edac/edac_mc.c edac_ue_error(): \"%d UE %s%son %s (%s page:0x%lx ...)\", the DIMM label then the \"%s:%d \" layer location (branch, channel, slot, csrow), prefix \"EDAC MC%d: \""},
+	{"ghes_dimm", regexp.MustCompile(`\[Hardware Error\]:\s+DIMM location: (\S.*)`), "DIMM location", "drivers/firmware/efi/cper.c cper_dimm_err_location(): \"DIMM location: %s %s \" (SMBIOS bank and device locator), or \"not present. DMI handle: 0x%.4x \""},
+	{"ghes_node", regexp.MustCompile(`\[Hardware Error\]:\s+(node:\s*\d+ .*)`), "Hardware Error", "drivers/firmware/efi/cper.c cper_mem_err_location(): \"node:%d card:%d module:%d rank:%d bank:%d ...\""},
+	{"memory_failure_pfn", regexp.MustCompile(`Memory failure: (0x[0-9a-f]+): `), "Memory failure", "mm/memory-failure.c action_result(), kill_proc(): pr_fmt \"Memory failure: \" then \"%#lx: \" (the page frame number)"},
+	{"mce_addr", regexp.MustCompile(`\[Hardware Error\]: TSC [0-9a-f]+ ADDR ([0-9a-f]+)`), "Hardware Error", "arch/x86/kernel/cpu/mce/core.c __print_mce(): HW_ERR \"TSC %llx \" then pr_cont(\"ADDR %llx \") (the physical address)"},
+}
+
 // ---------------------------------------------------------------------------
 // The matcher (kmw*): one reader and one classifier over the table above, for
 // host-health and every load runner that wants "no driver fault during MY
@@ -170,6 +192,21 @@ type kmwHostRow struct {
 	severity kmwSeverity
 	counter  string
 	hw       bool
+	re       *regexp.Regexp
+	requires string
+	source   string
+}
+
+type kmwMachineCheckRow struct {
+	class    string
+	severity kmwSeverity
+	re       *regexp.Regexp
+	requires string
+	source   string
+}
+
+type kmwMemoryLocationRow struct {
+	class    string
 	re       *regexp.Regexp
 	requires string
 	source   string
@@ -325,13 +362,123 @@ type kmwTally struct {
 	LastXid       int                         // code of the latest parsed Xid, 0 when none
 	Events        []kmwEvent
 	EventsDropped int64
+	// Memory is the window's hardware memory-error evidence, from the
+	// machine-check and memory-location tables rather than the one class of
+	// each line: see kmwMemoryErrors.
+	Memory kmwMemoryErrors
 }
 
 // Add classifies one record and folds it in.
 func (t *kmwTally) Add(r kmwRecord) {
+	t.Memory.add(r.Msg)
 	if s, ok := kmwClassify(r.Msg); ok {
 		t.Fold(r, s)
 	}
+}
+
+// kmwClassifyMachineCheck returns the machine-check row (pkg/kernsig
+// MachineChecks) that claims a line. It is a classification of its own beside
+// kmwClassify's one class per line, as cpu-bench's machine-check count is,
+// because a memory runner asks a narrower question than "is this line bad":
+// did the hardware itself report an uncorrected error, and where.
+func kmwClassifyMachineCheck(m string) (kmwMachineCheckRow, bool) {
+	for _, r := range kmwMachineCheckSigs {
+		if r.requires != "" && !strings.Contains(m, r.requires) {
+			continue
+		}
+		if r.re.MatchString(m) {
+			return r, true
+		}
+	}
+	return kmwMachineCheckRow{}, false
+}
+
+// kmwMemoryLocation returns where a line says a memory error was, as
+// "<class>=<location>": the capture groups of the first memory-location row
+// that matches, trimmed and joined with single spaces.
+func kmwMemoryLocation(m string) (string, bool) {
+	for _, r := range kmwMemoryLocationSigs {
+		if r.requires != "" && !strings.Contains(m, r.requires) {
+			continue
+		}
+		sm := r.re.FindStringSubmatch(m)
+		if sm == nil {
+			continue
+		}
+		var parts []string
+		for _, g := range sm[1:] {
+			if g = strings.Join(strings.Fields(g), " "); g != "" {
+				parts = append(parts, g)
+			}
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		return r.class + "=" + strings.Join(parts, " "), true
+	}
+	return "", false
+}
+
+// kmwMaxLocations bounds the locations kept per window.
+const kmwMaxLocations = 8
+
+// kmwMemoryErrors is what a window's kernel log says about hardware memory
+// errors: how many lines reported an uncorrected and a corrected error, the
+// first uncorrected line, and WHERE the uncorrected ones were.
+//
+// A location counts only when its own line, or the latest machine-check line
+// before it, is uncorrected: GHES and x86 print the record's header and then
+// its detail lines, and a corrected error on another DIMM in the same window
+// must not be blamed for the one that killed a process.
+type kmwMemoryErrors struct {
+	Uncorrected int64
+	Corrected   int64
+	First       string
+	Locations   []string // deduplicated, in order, at most kmwMaxLocations
+	open        bool     // the latest machine-check line was uncorrected
+}
+
+func (e *kmwMemoryErrors) add(m string) {
+	if r, ok := kmwClassifyMachineCheck(m); ok {
+		e.open = r.severity == kmwSevFatal
+		if !e.open {
+			e.Corrected++
+		} else {
+			e.Uncorrected++
+			if e.First == "" {
+				e.First = m
+			}
+		}
+	}
+	if !e.open || len(e.Locations) >= kmwMaxLocations {
+		return
+	}
+	loc, ok := kmwMemoryLocation(m)
+	if !ok {
+		return
+	}
+	for _, l := range e.Locations {
+		if l == loc {
+			return
+		}
+	}
+	e.Locations = append(e.Locations, loc)
+}
+
+// kmwMemoryEvidence returns a finished watch's memory-error evidence, for a
+// runner that corroborates a fault with it, and why an ABSENCE of machine-check
+// lines proves nothing: "" when the window was read completely, otherwise a
+// short reason. A line that was read stands either way.
+func kmwMemoryEvidence(w *kmwWatch, drainErr error) (kmwMemoryErrors, string) {
+	switch {
+	case w == nil:
+		return kmwMemoryErrors{}, "the kernel log could not be opened (xid_source_detail says why)"
+	case drainErr != nil:
+		return w.Tally.Memory, "the kernel log could not be read to the end (" + drainErr.Error() + ")"
+	case w.Dropped:
+		return w.Tally.Memory, "records were lost from the kernel log during the window"
+	}
+	return w.Tally.Memory, ""
 }
 
 // Fold counts one record under its signature.

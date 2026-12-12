@@ -381,12 +381,28 @@ totals only. They are evidence a profile gates on (`dimmUncorrectedDelta Equal
 
 **SIGBUS.** On an ECC host an uncorrectable error usually ends the tool before
 it can compare anything: the machine check poisons the page and the kernel
-kills the process with SIGBUS. When stressapptest dies of SIGBUS AND the
-controllers counted an uncorrected error during the same run, the run is a
-Fail. SIGBUS without that record stays an Error (a bus error has other causes,
-and a node without EDAC cannot corroborate it). On a multi-node host a SIGBUS
-on any node's stressapptest is the error that is judged. The kernel-log
-watch's machine-check and EDAC counters (below) do not feed this decision yet.
+kills the process with SIGBUS. When stressapptest dies of SIGBUS the runner
+asks whether the hardware itself reported an uncorrected error during the same
+window, from either source:
+
+- an uncorrected machine-check line in the kernel log (`pkg/kernsig`
+  `MachineChecks`, through `zz_kernsig.go`): an x86 bank record with UC set or
+  a `Machine Check Exception`, a GHES record of `recoverable` or `fatal`
+  severity, an `EDAC MC<N>: <n> UE` line, or a `Memory failure: 0x<pfn>:` line;
+- growth in the controllers' EDAC uncorrected counters.
+
+Either makes the run a **Fail**, and the verdict quotes the first kernel-log
+line and names the part: the location lines that follow an uncorrected record
+(`pkg/kernsig` `MemoryLocations`: the EDAC label with its channel and slot,
+GHES `DIMM location:` and `node:` lines, the memory-failure page frame, the
+x86 `ADDR`), and every EDAC slot whose uncorrected count grew. A location line
+that follows a CORRECTED record is not used, so a corrected error on another
+DIMM is never blamed. SIGBUS with neither stays an **Error** and says which:
+"no uncorrected machine-check line was logged during the run", or "no
+machine-check line could be checked" when the kernel log could not be opened
+or read completely (a bus error has other causes, and a node that cannot be
+looked at cannot corroborate it). On a multi-node host a SIGBUS on any node's
+stressapptest is the error that is judged.
 
 ## Kernel-log watch
 

@@ -213,6 +213,9 @@ type edacReport struct {
 	measured bool
 	// ue is the uncorrected-error growth over every controller.
 	ue uint64
+	// ueSlots names each slot whose uncorrected count grew, as
+	// "mc0/dimm1 (label) +N", so a verdict can say which part it blames.
+	ueSlots []string
 	// notes are human-readable lines for the runner's log: why a figure is
 	// missing, and every slot that moved with its label.
 	notes []string
@@ -287,6 +290,9 @@ func emitEDAC(put func(key, value string), before, after edacSample) edacReport 
 			label = "unlabelled"
 		}
 		note("EDAC %s (%s): ce +%d ue +%d", slot, label, g.ce, g.ue)
+		if g.ue > 0 {
+			rep.ueSlots = append(rep.ueSlots, fmt.Sprintf("%s (%s) +%d", slot, label, g.ue))
+		}
 	}
 
 	emitWorstDIMM(put, note, before, after)
