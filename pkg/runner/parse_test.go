@@ -1300,6 +1300,36 @@ func TestSkipMarkerInsideArtifactPayloadDeclaresNothing(t *testing.T) {
 	}
 }
 
+// TestPassMarkerInsideArtifactPayloadDeclaresNothing: the pass-side twin of the
+// test above (#748). A captured tool log carrying a FOO_PASS line must not turn
+// a silent exit 0 into a declared pass; the runner's own marker still counts.
+func TestPassMarkerInsideArtifactPayloadDeclaresNothing(t *testing.T) {
+	fenced := "-----BEGIN BURNIN ARTIFACT report text/plain-----\n" +
+		"CPU_BENCH_PASS: quoted from a captured tool log\n" +
+		"-----END BURNIN ARTIFACT-----\n"
+	for name, out := range map[string]string{
+		"closed fence":   fenced,
+		"unclosed fence": "-----BEGIN BURNIN ARTIFACT report text/plain-----\nCPU_BENCH_PASS: swallowed\n",
+	} {
+		if DeclaresPass(out) {
+			t.Errorf("%s: DeclaresPass = true for a marker inside an artifact payload", name)
+		}
+		got := Parse("cpu-bench", out, 0)
+		if got.DeclaredPass || !got.Silent() {
+			t.Errorf("%s: DeclaredPass=%v Silent=%v, want false/true: an artifact vouched for the runner",
+				name, got.DeclaredPass, got.Silent())
+		}
+	}
+	for name, out := range map[string]string{
+		"before": "CPU_BENCH_PASS\n" + fenced,
+		"after":  fenced + "CPU_BENCH_PASS\n",
+	} {
+		if !DeclaresPass(out) || !Parse("cpu-bench", out, 0).DeclaredPass {
+			t.Errorf("%s: a real pass marker beside an artifact was not recognised", name)
+		}
+	}
+}
+
 // TestSkipMustUseAMarkerTheKindCanPrint: for a built-in kind, a marker outside
 // that kind's registered set is not a skip declaration.
 func TestSkipMustUseAMarkerTheKindCanPrint(t *testing.T) {

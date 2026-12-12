@@ -488,7 +488,7 @@ int errored(const std::string &reason) { return emitMarker("CLOCKPROBE_ERROR", r
 
 void emitCommon() {
   if (!unsupportedReads.empty()) {
-    std::printf("nvml_unsupported=%s\n", unsupportedReads.c_str());
+    std::printf("nvml_unsupported=%s\n", burnin::devices::sanitizeValue(unsupportedReads).c_str());
     // Counted as well as listed, so a profile can gate on "the driver answered
     // every question we asked" without parsing a string.
     long count = 1;
@@ -497,7 +497,7 @@ void emitCommon() {
     }
     std::printf("unsupported_reads=%ld\n", count);
   }
-  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
 }
 
 // ── per-device state and pipeline ───────────────────────────────────────────
@@ -1100,7 +1100,7 @@ int main() {
   }
   const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
   std::printf("device_window_s=%ld\n", windowS);
-  std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+  std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
   // ── NVML, opened ONCE for the whole process ─────────────────────────────
   nvmlrt::Library nvml;
@@ -1119,7 +1119,7 @@ int main() {
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};
     if (nvml.systemGetDriverVersion(driver, sizeof(driver)) == nvmlrt::kSuccess) {
-      std::printf("driver_version=%s\n", driver);
+      std::printf("driver_version=%s\n", burnin::devices::sanitizeValue(driver).c_str());
     }
   }
 
@@ -1171,9 +1171,9 @@ int main() {
   // why identity keys keep the first device's meaning.
   if (!results.empty() && results.front().identityRead) {
     const DeviceResult &d0 = results.front();
-    std::printf("gpu_name=%s\n", d0.name.c_str());
-    std::printf("compute_cap=%s\n", d0.computeCap.c_str());
-    if (!d0.busId.empty()) std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(d0.computeCap).c_str());
+    if (!d0.busId.empty()) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d0.busId).c_str());
     if (d0.ratedKnown) std::printf("rated_boost_clock_mhz=%u\n", d0.ratedBoostMHz);
     if (d0.ratedMemKnown) {
       std::printf("rated_mem_clock_mhz=%u\n", d0.ratedMemMHz);
@@ -1304,12 +1304,12 @@ int main() {
           labels += kReasonBits[i].label;
         }
       }
-      std::printf("throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str());
+      std::printf("throttle_reasons=%s\n", burnin::devices::sanitizeValue(labels.empty() ? "none" : labels.c_str()).c_str());
     }
-    std::printf("throttle_classification=%s\n", d0.classification);
-    std::printf("pd_wedge_suspected=%s\n", d0.pdWedge);
+    std::printf("throttle_classification=%s\n", burnin::devices::sanitizeValue(d0.classification).c_str());
+    std::printf("pd_wedge_suspected=%s\n", burnin::devices::sanitizeValue(d0.pdWedge).c_str());
     std::printf("clock_floor_applied_pct=%.2f\n", d0.floorApplied);
-    std::printf("clock_floor_basis=%s\n", d0.floorBasis);
+    std::printf("clock_floor_basis=%s\n", burnin::devices::sanitizeValue(d0.floorBasis).c_str());
   }
 
   const std::vector<devices::SpreadSpec> spreads = {
