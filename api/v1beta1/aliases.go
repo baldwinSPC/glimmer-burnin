@@ -226,6 +226,7 @@ const (
 	ReasonPreflightCheckFailed                       = v1alpha1.ReasonPreflightCheckFailed
 	ReasonPreflightCheckPassed                       = v1alpha1.ReasonPreflightCheckPassed
 	AnnotationLoadedSince                            = v1alpha1.AnnotationLoadedSince
+	AnnotationLoadPercent                            = v1alpha1.AnnotationLoadPercent
 	LabelTray                                        = v1alpha1.LabelTray
 	ReasonRackRamping                                = v1alpha1.ReasonRackRamping
 	ScopeRack                                        = v1alpha1.ScopeRack

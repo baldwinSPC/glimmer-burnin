@@ -525,6 +525,16 @@ spec:
                           required:
                           - pattern
                           type: object
+                        powerPercent:
+                          description: |-
+                            PowerPercent is this test's share, in whole percent, of a node's
+                            full-load draw while it runs. Power budgets count each node at its
+                            full-load draw times the largest share any step of the run puts on it; a
+                            stage's share is its members' sum, capped at 100. Unset is 100.
+                          format: int32
+                          maximum: 100
+                          minimum: 1
+                          type: integer
                         redfish:
                           description: |-
                             Redfish is the out-of-band endpoint a redfish-oob test reads. Required
@@ -2879,6 +2889,16 @@ spec:
                           required:
                           - pattern
                           type: object
+                        powerPercent:
+                          description: |-
+                            PowerPercent is this test's share, in whole percent, of a node's
+                            full-load draw while it runs. Power budgets count each node at its
+                            full-load draw times the largest share any step of the run puts on it; a
+                            stage's share is its members' sum, capped at 100. Unset is 100.
+                          format: int32
+                          maximum: 100
+                          minimum: 1
+                          type: integer
                         redfish:
                           description: |-
                             Redfish is the out-of-band endpoint a redfish-oob test reads. Required

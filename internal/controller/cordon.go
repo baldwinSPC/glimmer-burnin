@@ -506,6 +506,8 @@ func (r *BurnInRunReconciler) cordonNode(
 		// When this node went from idle to burn-in load, for the rack ramp.
 		// In the same update as the stamp, so a held node never lacks it.
 		node.Annotations[burninv1alpha1.AnnotationLoadedSince] = r.now().UTC().Format(time.RFC3339)
+		// And the share of its draw this run counts it at (powershare.go).
+		stampLoadPercent(&node, runPowerPercent(ctx, run))
 		node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable] =
 			strconv.FormatBool(priorUnschedulable(run, name, node.Spec.Unschedulable))
 		if declareHeat {
@@ -628,6 +630,7 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 		node.Spec.Unschedulable = prior
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
 		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadPercent)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, &node, string(run.UID))
 		if updErr := patchNode(ctx, r.Client, orig, &node); updErr != nil && !apierrors.IsNotFound(updErr) {
@@ -773,6 +776,7 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 		}
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner)
 		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince)
+		delete(node.Annotations, burninv1alpha1.AnnotationLoadPercent)
 		delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable)
 		dropHeatExpected(ctx, node, string(run.UID))
 		if err := patchNode(ctx, r.Client, orig, node); err != nil {

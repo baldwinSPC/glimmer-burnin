@@ -285,7 +285,7 @@ func TestCeilingAdmits(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ok, why := ceilingAdmits(c.c, nodes, c.loaded, c.candidates)
+			ok, why := ceilingAdmits(c.c, nodes, c.loaded, c.candidates, fullShare)
 			if ok != c.admit {
 				t.Fatalf("admitted = %v (%s), want %v", ok, why, c.admit)
 			}

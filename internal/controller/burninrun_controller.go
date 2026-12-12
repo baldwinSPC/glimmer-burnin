@@ -426,7 +426,9 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	// It answers the question maxConcurrentNodes cannot: not "how many nodes is
 	// THIS run driving" but "is anybody else already driving these". See
 	// admission.go.
-	admitted, res, err := r.admit(ctx, run, targets, profileSinks(profile))
+	// share is the most of a node's full-load draw this run's tests put on it
+	// at once, for the facility power budget (powershare.go).
+	admitted, res, err := r.admit(ctx, run, targets, profileSinks(profile), powerPercent(tests))
 	if err != nil || !admitted {
 		return res, err
 	}

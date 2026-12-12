@@ -87,7 +87,17 @@ What the operator does with a stage:
   BurnInPolicy and every BurnInFacilityCeiling count the node **once**, at its
   declared full-load draw (`burnin.glimmer.ai/power-watts`, or the ceiling's
   `nodeWatts`). That figure is the whole node under load, which is what a
-  combined load is. The API has no per-test power figure to add up.
+  combined load is.
+- **Per-test power shares.** A test may set `spec.powerPercent` (1-100), its
+  share of that full-load draw while it runs. A stage then counts the **sum**
+  of its members' shares, capped at 100, and the run counts each node it holds
+  at the largest share any one step puts on it: a lone test's share, or a
+  stage's sum. One member without `powerPercent` makes its stage count 100, so
+  a profile that sets none is budgeted exactly as before. The share only
+  scales a draw the gate already knows: a node with no known draw is still
+  refused or held. The run's share is stamped on each node it cordons
+  (`burnin.glimmer.ai/load-percent`) so other runs' gates count that node at
+  the same share; a node without the stamp counts its whole draw.
 - **No double-booked devices.** At start, before anything is cordoned, the
   members' requests are summed per resource (each resolved for the node's
   vendor) and held against every target's allocatable. A stage that does not

@@ -203,9 +203,13 @@ func (p rackPolicy) rackOf(node *corev1.Node) string {
 type rackGate struct {
 	policy rackPolicy
 	// rack and watts are per node, for every node in every rack this run's
-	// targets sit in. A watts entry of -1 is unknown.
-	rack  map[string]string
-	watts map[string]int64
+	// targets sit in. A watts entry of -1 is unknown. watts is the full-load
+	// draw; share scales it (powershare.go): own for this run's nodes, and
+	// foreignShare, from each node's stamp, for a node another owner holds.
+	rack         map[string]string
+	watts        map[string]int64
+	own          int
+	foreignShare map[string]int
 	// foreign is, per rack, the nodes some OTHER owner held when the pass
 	// began. This run's own holding comes from the busy set instead, so a node
 	// it is about to release at the end of this pass does not block its next
@@ -244,13 +248,15 @@ func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alph
 		return nil, nil
 	}
 	g := &rackGate{
-		policy:   policy,
-		rack:     map[string]string{},
-		watts:    map[string]int64{},
-		foreign:  map[string]map[string]bool{},
-		now:      r.now(),
-		loadedAt: map[string]time.Time{},
-		admitted: map[string]bool{},
+		policy:       policy,
+		rack:         map[string]string{},
+		watts:        map[string]int64{},
+		own:          runPowerPercent(ctx, run),
+		foreignShare: map[string]int{},
+		foreign:      map[string]map[string]bool{},
+		now:          r.now(),
+		loadedAt:     map[string]time.Time{},
+		admitted:     map[string]bool{},
 	}
 	owner := cordonOwnerID(run)
 
@@ -295,6 +301,7 @@ func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alph
 			o := n.Annotations[burninv1alpha1.AnnotationCordonOwner]
 			if o != "" && o != owner {
 				held[n.Name] = true
+				g.foreignShare[n.Name] = loadPercentOf(n)
 			}
 			if o != "" {
 				if t, ok := loadedSince(n); ok {
@@ -435,7 +442,11 @@ func (g *rackGate) fits(load map[string]bool) bool {
 				// Unknown draw counts as the whole budget: fail closed.
 				return false
 			}
-			sum += w
+			share, foreign := g.foreignShare[n]
+			if !foreign {
+				share = g.own
+			}
+			sum += scaledWatts(w, share)
 		}
 		if sum > g.policy.budget {
 			return false
@@ -521,6 +532,7 @@ func (r *BurnInRunReconciler) checkRackFit(ctx context.Context, run *burninv1alp
 	}
 	rackOf := map[string]string{}
 	watts := map[string]int64{}
+	share := powerPercent(p.Tests) // powershare.go
 	for _, name := range p.Targets {
 		var node corev1.Node
 		if err := r.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
@@ -538,6 +550,7 @@ func (r *BurnInRunReconciler) checkRackFit(ctx context.Context, run *burninv1alp
 						"is unset — a budget that has to guess a node's draw is not a budget",
 					policy.budget, name, burninv1alpha1.AnnotationNodePowerWatts)
 			}
+			w = scaledWatts(w, share)
 			if w > policy.budget {
 				return fmt.Errorf("node %s draws %dW, more than the %dW rack power budget on its own",
 					name, w, policy.budget)
