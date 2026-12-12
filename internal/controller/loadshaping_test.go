@@ -232,8 +232,6 @@ func ceiling(name string, mutate func(*burninv1alpha1.BurnInFacilityCeilingSpec)
 	return c
 }
 
-func i64(v int64) *int64 { return &v }
-
 func TestCeilingAdmits(t *testing.T) {
 	nodes := map[string]*corev1.Node{}
 	for _, n := range []*corev1.Node{

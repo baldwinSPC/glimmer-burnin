@@ -77,6 +77,10 @@ func TestTheNamespacedRBACVariantIsTheGeneratedRoleSplitByScope(t *testing.T) {
 		// The pre-flight occupancy check and the drain list every pod on a
 		// target node, in whatever namespace it runs.
 		"/pods:list": true, "/pods:watch": true,
+		// Cluster-scoped kinds: they cannot be granted per namespace.
+		"burnin.glimmer.ai/burninpolicies:get":           true,
+		"burnin.glimmer.ai/burninfacilityceilings:list":  true,
+		"burnin.glimmer.ai/burninfacilityceilings:watch": true,
 	}
 	for p := range cluster {
 		if !allowedClusterWide[p] {

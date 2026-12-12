@@ -50,5 +50,6 @@ func init() {
 		&BurnInSink{}, &BurnInSinkList{},
 		&BurnInResult{}, &BurnInResultList{},
 		&BurnInFacilityCeiling{}, &BurnInFacilityCeilingList{},
+		&BurnInPolicy{}, &BurnInPolicyList{},
 	)
 }

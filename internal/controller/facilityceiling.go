@@ -42,7 +42,7 @@ import (
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 )
 
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninfacilityceilings,verbs=get;list;watch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninfacilityceilings,verbs=list;watch
 
 const (
 	// powerWattsAnnotation on a Node is the draw, in whole watts, the ceiling

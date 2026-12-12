@@ -577,6 +577,11 @@ func typeString(t types.Type) string {
 // resourceFor maps a Go API type to its (group, resource). Only concrete
 // types are accepted: a call through client.Object could touch anything, and
 // the audit must not guess.
+// irregularPlurals are the kinds whose resource is not lower(kind)+"s".
+var irregularPlurals = map[string]string{
+	"BurnInPolicy": "burninpolicies",
+}
+
 func resourceFor(t types.Type) (string, string, error) {
 	n, ok := types.Unalias(t).(*types.Named)
 	if !ok || n.Obj().Pkg() == nil {
@@ -599,6 +604,9 @@ func resourceFor(t types.Type) (string, string, error) {
 		return "", "", fmt.Errorf("%s is not a type from an API package this audit knows", typeString(n))
 	}
 	lower := strings.ToLower(name)
+	if plural, ok := irregularPlurals[name]; ok {
+		return group, plural, nil
+	}
 	if strings.HasSuffix(lower, "s") || strings.HasSuffix(lower, "y") {
 		return "", "", fmt.Errorf("%s has an irregular plural; add it to resourceFor", name)
 	}

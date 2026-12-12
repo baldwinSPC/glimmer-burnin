@@ -22,8 +22,8 @@ import (
 // comment, which each version's root type has its own copy of.
 func TestBothVersionsServeTheSameSchema(t *testing.T) {
 	crds := loadCRDs(t)
-	if len(crds) != 8 {
-		t.Fatalf("found %d CRDs in %s, want 8", len(crds), crdDir)
+	if len(crds) != 9 {
+		t.Fatalf("found %d CRDs in %s, want 9", len(crds), crdDir)
 	}
 	for kind, crd := range crds {
 		t.Run(kind, func(t *testing.T) {

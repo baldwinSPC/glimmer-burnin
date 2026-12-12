@@ -217,3 +217,25 @@ type BurnInFacilityCeilingList struct {
 func init() {
 	SchemeBuilder.Register(&BurnInFacilityCeiling{}, &BurnInFacilityCeilingList{})
 }
+
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,categories=burnin
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'default'",message="the operator reads only the BurnInPolicy named default"
+
+// BurnInPolicy is the cluster-wide policy on which namespaces may burn in which
+// nodes, and the facility ceilings on all runs together. A singleton named
+// "default".
+type BurnInPolicy struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              BurnInPolicySpec `json:"spec,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// BurnInPolicyList contains a list of BurnInPolicy.
+type BurnInPolicyList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BurnInPolicy `json:"items"`
+}

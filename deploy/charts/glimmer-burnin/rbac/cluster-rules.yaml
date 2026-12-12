@@ -10,6 +10,8 @@
 # cluster-wide so the pre-flight occupancy check and the drain see EVERY pod on
 # a target node, whatever its namespace; no other pod verb is cluster-wide.
 # pods/eviction is in eviction-rules.yaml, added only with drain.allowEviction.
+# BurnInPolicy and BurnInFacilityCeiling are cluster-scoped: admission reads
+# the one named policy, uncached, and the launch gate lists the ceilings.
 - apiGroups:
   - ""
   resources:
@@ -40,3 +42,16 @@
   verbs:
   - get
   - list
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninpolicies
+  verbs:
+  - get
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninfacilityceilings
+  verbs:
+  - list
+  - watch
