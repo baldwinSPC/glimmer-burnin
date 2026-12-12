@@ -181,7 +181,9 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 
 	res, runErr := runTest(buf, p, stop, em, logf)
 
-	edac := emitEDAC(em.metric, edacBefore, probeEDAC(sysfsRoot))
+	// Held until the verdict is known: hostcounters.go.
+	var host hostCounters
+	edac := emitEDAC(host.put, edacBefore, probeEDAC(sysfsRoot))
 	for _, line := range edac.notes {
 		logf("%s", line)
 	}
@@ -191,7 +193,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		drainErr = watch.Drain()
 		defer watch.Close()
 	}
-	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
+	kmwEmit(host.put, kmsgPath, watch, kmsgErr, drainErr)
 	emitNodeCoverage(em, sys, p, bound, res.patternsCompleted == len(patternBytes))
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))
@@ -203,7 +205,9 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 	writeDevlog(stdout, res.devlogArtifact()) // #755
 
-	return decide(res, runErr)
+	code, reason := decide(res, runErr)
+	host.emit(em.metric, code == exitError)
+	return code, reason
 }
 
 // decide turns the accumulated evidence into a verdict.

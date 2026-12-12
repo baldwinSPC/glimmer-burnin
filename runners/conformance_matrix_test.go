@@ -635,15 +635,23 @@ var conformanceMatrix = map[string]conformance{
 		// as a share of MemTotal, read from /proc/meminfo before the tool
 		// runs — sizing evidence, true even when stressapptest never starts.
 		measurands: []string{"hardware_incidents", "miscompares", "sdc_count", "read_bandwidth_mbs",
-			"write_bandwidth_mbs"},
+			"write_bandwidth_mbs",
+			// The host counters bracketing the load (#1027).
+			"edac_ue_delta", "edac_ce_delta", "dimm_uncorrected_delta", "dimm_corrected_per_hour", "edac_dimms",
+			"xid_count", "xid_fatal_count", "kernel_hw_errors", "kernel_fatal_errors"},
 		exec: []execCase{
 			{
 				// Host-independent by construction: without /proc/meminfo the
 				// run cannot be sized, and with it stressapptest is not on PATH.
-				// Both are Error, and neither may report memory health.
+				// Both are Error, and neither may report memory health. The
+				// EDAC tree and the kernel log are fixtures, readable on every
+				// host, so their counters WOULD be printed if the runner
+				// reported a window that held no load.
 				id: caseToolNotFound, name: "stressapptest not on PATH",
 				env: map[string]string{"BURNIN_DURATION_SECONDS": "5", "BURNIN_MEMORY_MB": "64",
-					"BURNIN_STRESSAPPTEST_BIN": "{bin}/stressapptest"},
+					"BURNIN_STRESSAPPTEST_BIN": "{bin}/stressapptest",
+					"BURNIN_KMSG_PATH":         "{dir}/kmsg", "BURNIN_SYSFS_ROOT": "{dir}/sys"},
+				setup:  fakeEDACAndKmsg,
 				want:   runner.VerdictError,
 				marker: `^STRESSAPPTEST_ERROR: `,
 			},
@@ -956,6 +964,18 @@ func hostHealthEnv(kmsg, smi string) map[string]string {
 func emptyKmsg(t *testing.T, c *caseDirs) {
 	c.file(t, "kmsg", "")
 	c.mkdir(t, "sys")
+}
+
+// fakeEDACAndKmsg writes a readable EDAC controller with two DIMMs and a
+// one-record kernel log, so a runner's host counters do not depend on whether
+// the machine running the test has either.
+func fakeEDACAndKmsg(t *testing.T, c *caseDirs) {
+	c.file(t, "kmsg", "6,1,10,-;an unrelated record\n")
+	mc := "sys/devices/system/edac/mc/mc0/"
+	for _, f := range []string{"ce_count", "ue_count", "dimm0/dimm_ce_count", "dimm0/dimm_ue_count",
+		"dimm1/dimm_ce_count", "dimm1/dimm_ue_count"} {
+		c.file(t, mc+f, "0\n")
+	}
 }
 
 func appendLine(path, line string) {
