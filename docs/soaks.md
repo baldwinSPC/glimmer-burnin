@@ -237,6 +237,89 @@ comparable to the same counter summed over a fifteen-minute one.
 
 ---
 
+## Combined load: several runners on one node at once
+
+Every soak above stresses one subsystem at a time. Many real faults — VRM
+droop, thermal coupling, PCIe or NIC errors under heat — appear only when the
+node is loaded everywhere at once. `spec.concurrentGroups` on a profile runs
+several of its tests **at the same time on each target node**, as one soak:
+
+```yaml
+kind: BurnInProfile
+spec:
+  tests:
+    - testRef: gpu-burn-half       # asks for 4 of the board's 8 devices
+    - testRef: power-swing-half    # asks for the other 4
+    - testRef: memory-stress
+    - testRef: fabric-soak
+    - testRef: host-health         # runs after the group, on its own
+  concurrentGroups:
+    - name: combined-load
+      tests: [gpu-burn-half, power-swing-half, memory-stress, fabric-soak]
+      durationSeconds: 14400
+```
+
+A group **names tests the profile already plans** — a `testRef`'s name, an
+inline entry's `inline-<i>-<kind>`, or one variant cell's `<test>-<variant>` —
+and never defines one. Its members move together to the place of the first
+of them in the profile's order, and the rest of the order is unchanged.
+
+**One start, one window, one warm-up.** Every member's `durationSeconds` is
+replaced by the group's. Their pods are created in the same pass, and the run's
+load shaping (`burnin.glimmer.ai/load-shaping`) treats the group as one
+execution: one start-jitter draw keyed on the group, so every member's first pod
+on a node is due at the same instant, and the run's ramp as the shared warm-up
+of every member that ramps (`thermal-soak`, `gpu-burn`). The next test in the
+profile does not start on any node until every member has settled everywhere.
+
+**One unit of load.** The first member to launch on a node takes the run's
+concurrency slot, the cordon and the node's place under a
+`BurnInFacilityCeiling` or `BurnInPolicy` facility limit; the others find the
+node already held and loaded and add nothing. A ceiling counts a node, not a
+pod, at its declared full-load draw (`burnin.glimmer.ai/power-watts`, or the
+ceiling's `nodeWatts`) — the whole node's draw, which is what a combined load
+is — so a group is counted once, never once per runner.
+
+**No double-booked devices.** When the run starts, before any node is touched,
+the members' requests are summed per resource and checked against every
+target's allocatable. Two members each asking for the whole board would leave
+the second pod `Pending` beside the first for the whole window — a "combined"
+load that is one runner — so the run is refused (`Error`,
+`InfeasibleConcurrentGroup`, naming the group, node and resource). A target
+that cannot be read, or a resource it does not advertise, is refused too.
+
+**What may be a member.** A required, Node-scope test of a kind that fills its
+window, unsegmented (`spec.soak` unset) and unrepeated. An optional test, a
+Pair or Group test, a burst-only kind, an out-of-band check, a segmented soak
+or a repeat is refused at start with the reason: each would hold its load for
+only part of the shared window, or not on the node at all. A test belongs to
+at most one group, and a group has two to eight members; the CRD refuses the
+rest when the profile is applied. Members are never retried on `Error`
+(`retryOnErrorLimit` does not apply to them): a retry would run the member
+alone, after its partners had finished. The bare-metal `burnin run` refuses a
+profile with groups, because it runs tests one after another.
+
+**The verdicts.** Each member keeps its own `status.results[]` entry, judged
+against its own thresholds exactly as it would be alone. The kernel log is one
+log, and every member that watches it (`xidEvents` and the other window
+counts) watches the SAME window, so a driver fault during the combined load is
+seen by each of them and fails the node once, in the combined verdict, rather
+than being attributed to whichever runner noticed it. `status.concurrentVerdicts`
+holds that combined verdict per (group, node), and it is fail-closed:
+
+| Members on the node | Combined verdict |
+|---|---|
+| every one `Passed` | `Passed` |
+| any `Failed` | `Failed` |
+| otherwise any `Error`, `Skipped` or never ran | `Error` — the combined load was not measured |
+| only `Cancelled` short of a pass | `Cancelled` |
+
+Its `message` names every member that did not pass. Hardware validation of
+real combined-load figures is tracked separately; nothing here assumes what a
+node's limits under combined load are.
+
+---
+
 ## Reading a soak that ended badly
 
 The distinction that matters most is the one the whole operator is built around:

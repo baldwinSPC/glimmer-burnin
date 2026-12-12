@@ -1225,6 +1225,12 @@ type BurnInRunStatus struct {
 	// +optional
 	TopologyVerdicts []TopologyVerdict `json:"topologyVerdicts,omitempty"`
 
+	// ConcurrentVerdicts holds one combined verdict per (concurrent group,
+	// node), folded from the members' results. Absent when the profile has
+	// no concurrent group.
+	// +optional
+	ConcurrentVerdicts []ConcurrentVerdict `json:"concurrentVerdicts,omitempty"`
+
 	// AdmittedCeilings are the BurnInPolicy ceilings this run was admitted
 	// under, held for its whole life. Absent when no policy was in force.
 	// +optional

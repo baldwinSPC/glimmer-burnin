@@ -138,6 +138,67 @@ spec:
                       type: string
                     type: array
                 type: object
+              concurrentGroups:
+                description: |-
+                  ConcurrentGroups run several of this profile's tests AT THE SAME TIME
+                  on each target node, as one combined-load soak: VRM droop, thermal
+                  coupling and PCIe or NIC errors under heat show only under combined
+                  load. A group names tests already in spec.tests, starts them together,
+                  runs them for one shared duration, and is cordoned and counted against
+                  the concurrency cap, load shaping and the facility ceiling as ONE unit
+                  of load on its node. Each member keeps its own result;
+                  status.concurrentVerdicts adds the combined node verdict. See
+                  docs/soaks.md.
+                items:
+                  description: |-
+                    ConcurrentGroup is a set of the profile's tests run concurrently on each
+                    node as one combined-load soak. Members are referenced by name, never
+                    inlined: a member is a test the profile already plans (a testRef's name,
+                    an inline entry's "inline-<i>-<kind>", or a variant cell's
+                    "<test>-<variant>").
+                  properties:
+                    durationSeconds:
+                      description: |-
+                        DurationSeconds is the one window every member runs for, replacing
+                        each member's own durationSeconds.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    name:
+                      description: Name identifies the group in status.concurrentVerdicts.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    tests:
+                      description: |-
+                        Tests are the members, each naming exactly one planned execution. A
+                        member must be a required, Node-scope, unsegmented, unrepeated test of
+                        a kind that fills its window; anything else is refused at start.
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      maxItems: 8
+                      minItems: 2
+                      type: array
+                  required:
+                  - durationSeconds
+                  - name
+                  - tests
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a concurrent group names each test once
+                    rule: self.tests.all(t, self.tests.exists_one(u, u == t))
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: a test may belong to at most one concurrent group
+                  rule: self.all(g, g.tests.all(t, self.filter(h, t in h.tests).size()
+                    == 1))
               failFast:
                 description: |-
                   FailFast stops the run at the first failing test (default false — a full
@@ -2230,6 +2291,67 @@ spec:
                       type: string
                     type: array
                 type: object
+              concurrentGroups:
+                description: |-
+                  ConcurrentGroups run several of this profile's tests AT THE SAME TIME
+                  on each target node, as one combined-load soak: VRM droop, thermal
+                  coupling and PCIe or NIC errors under heat show only under combined
+                  load. A group names tests already in spec.tests, starts them together,
+                  runs them for one shared duration, and is cordoned and counted against
+                  the concurrency cap, load shaping and the facility ceiling as ONE unit
+                  of load on its node. Each member keeps its own result;
+                  status.concurrentVerdicts adds the combined node verdict. See
+                  docs/soaks.md.
+                items:
+                  description: |-
+                    ConcurrentGroup is a set of the profile's tests run concurrently on each
+                    node as one combined-load soak. Members are referenced by name, never
+                    inlined: a member is a test the profile already plans (a testRef's name,
+                    an inline entry's "inline-<i>-<kind>", or a variant cell's
+                    "<test>-<variant>").
+                  properties:
+                    durationSeconds:
+                      description: |-
+                        DurationSeconds is the one window every member runs for, replacing
+                        each member's own durationSeconds.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    name:
+                      description: Name identifies the group in status.concurrentVerdicts.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    tests:
+                      description: |-
+                        Tests are the members, each naming exactly one planned execution. A
+                        member must be a required, Node-scope, unsegmented, unrepeated test of
+                        a kind that fills its window; anything else is refused at start.
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      maxItems: 8
+                      minItems: 2
+                      type: array
+                  required:
+                  - durationSeconds
+                  - name
+                  - tests
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a concurrent group names each test once
+                    rule: self.tests.all(t, self.tests.exists_one(u, u == t))
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: a test may belong to at most one concurrent group
+                  rule: self.all(g, g.tests.all(t, self.filter(h, t in h.tests).size()
+                    == 1))
               failFast:
                 description: |-
                   FailFast stops the run at the first failing test (default false — a full

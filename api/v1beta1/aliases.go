@@ -76,6 +76,9 @@ type (
 	PreflightSpec             = v1alpha1.PreflightSpec
 	RackPolicy                = v1alpha1.RackPolicy
 	RackTray                  = v1alpha1.RackTray
+	ConcurrentGroup           = v1alpha1.ConcurrentGroup
+	ConcurrentVerdict         = v1alpha1.ConcurrentVerdict
+	ConcurrentMember          = v1alpha1.ConcurrentMember
 	RackVerdict               = v1alpha1.RackVerdict
 	ScaleUpDomainPolicy       = v1alpha1.ScaleUpDomainPolicy
 	TopologyKind              = v1alpha1.TopologyKind

@@ -459,6 +459,16 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	}
 	run.Status.RackVerdicts = verdicts
 	run.Status.TopologyVerdicts = topology
+	// Concurrent groups (#940): every member placeable on every target at
+	// once, or the run refused now; the combined verdicts are pinned with the
+	// plan's status write like the rack skeleton above. See concurrent.go.
+	if err := r.checkConcurrentFit(ctx, p); err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
+	run.Status.ConcurrentVerdicts = concurrentVerdictSkeleton(p)
 	// #686: a rack-synchronised power-swing request is validated and pinned
 	// beside the plan, in the same write. See powersync.go.
 	if err := pinPowerSync(run, p, maxConcurrentNodes(run)); err != nil {
@@ -967,9 +977,20 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		return out, err
 	}
 	w := &wave{capNodes: maxConcurrentNodes(run), racks: racks}
+	// groupActive is whether any member of the concurrent group the sweep is
+	// in still owes a result (#940; see the end of the loop body).
+	groupActive := false
 
 	for i := range p.Tests {
 		t := p.Tests[i]
+		if i > 0 && p.Tests[i-1].Concurrent != "" && p.Tests[i-1].Concurrent != t.Concurrent {
+			// Leaving a concurrent group: nothing after it may start while a
+			// member still owes a result anywhere.
+			if groupActive {
+				break
+			}
+			groupActive = false
+		}
 		if p.FailFast && hasRequiredFailure(run, p) {
 			// Remaining tests are never scheduled; termination cleans up any
 			// pods already in flight. Their absence from Results is the record
@@ -1076,7 +1097,18 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		// node-disjoint by construction (pkg/plan.SchedulePairs), so the next
 		// pair of the SAME wave may start beside this one, still subject to
 		// the interlock in startPair. The next wave waits for this one.
-		if test.running || test.pending || test.harvested {
+		//
+		// The other is a concurrent group (#940): its members are contiguous in
+		// the plan and hold load on a node TOGETHER, so the sweep carries on
+		// through the whole group; the check at the top of the loop stops it
+		// on leaving the group if ANY member is still owed a result, so the
+		// next test never starts beside a combined load still in progress.
+		active := test.running || test.pending || test.harvested
+		if t.Concurrent != "" {
+			groupActive = groupActive || active
+			continue
+		}
+		if active {
 			if sameMatrixWave(p, i) {
 				continue
 			}
@@ -1871,7 +1903,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 			})
 			return
 		}
-		if res.ErrorRetries < retryOnErrorLimit(run) {
+		if res.ErrorRetries < retryLimitFor(run, t) {
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
 			// repeat nor a segment: RepeatsCompleted and SegmentsCompleted are
@@ -2648,6 +2680,7 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 	applyFleetGates(ctx, run, p) // #699: fleet-relative gates need every node's result, so they run here
 	// Settle the rack verdicts: a tray still owed a result now never ran.
 	recountRacks(run, true)
+	recountConcurrent(run, true)
 	phase := burninv1alpha1.RunPassed
 	if hasRequiredError(run, p) {
 		phase = burninv1alpha1.RunError
@@ -3248,6 +3281,7 @@ func recount(run *burninv1alpha1.BurnInRun) {
 	run.Status.Passed, run.Status.Failed = passed, failed
 	run.Status.Errored, run.Status.Skipped = errored, skipped
 	recountRacks(run, run.Status.Phase.IsTerminal())
+	recountConcurrent(run, run.Status.Phase.IsTerminal())
 }
 
 func hasRequiredFailure(run *burninv1alpha1.BurnInRun, p *plan) bool {

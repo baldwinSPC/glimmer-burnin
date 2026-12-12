@@ -210,10 +210,16 @@ func buildPlanWithLabels(
 		expanded = append(expanded, units...)
 	}
 	tests = expanded
+	// Concurrent groups (#940) resolve before every rule below, so each runs
+	// on the member with the group's shared duration already pinned.
+	tests, err := burninplan.ApplyConcurrentGroups(tests, profile.Spec.ConcurrentGroups)
+	if err != nil {
+		return nil, err
+	}
 	if err := refuseReservedEnvOverride(tests); err != nil {
 		return nil, err
 	}
-	tests, err := renderModePolicy(profile, tests)
+	tests, err = renderModePolicy(profile, tests)
 	if err != nil {
 		return nil, err
 	}
@@ -289,6 +295,9 @@ func buildPlanWithLabels(
 			Matrix:    t.Matrix,
 			Wave:      t.Wave,
 			Rail:      t.Rail,
+			// The concurrent group, pinned: the sweep reads it to run the
+			// members together (execute).
+			Concurrent: t.Concurrent,
 			// The manifest read from spec.manifestRef at start; pinned here
 			// for the same reason. See manifest.go.
 			Manifest:         t.Manifest,
@@ -1142,6 +1151,18 @@ func retryOnErrorLimit(run *burninv1alpha1.BurnInRun) int32 {
 		return 0
 	}
 	return *run.Spec.RetryOnErrorLimit
+}
+
+// retryLimitFor is retryOnErrorLimit for one planned test. A member of a
+// concurrent group (#940) is never retried: its retry would run it ALONE,
+// after its partners had finished, and a pass from that window would be
+// folded into a combined verdict about a load the node never carried. Its
+// Error stands, and leaves the combined verdict unjudged.
+func retryLimitFor(run *burninv1alpha1.BurnInRun, t plannedTest) int32 {
+	if t.Concurrent != "" {
+		return 0
+	}
+	return retryOnErrorLimit(run)
 }
 
 // runDeadline is the whole-run time bound, measured from status.startedAt.

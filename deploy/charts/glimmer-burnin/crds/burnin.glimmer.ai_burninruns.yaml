@@ -661,6 +661,76 @@ spec:
                     format: int32
                     type: integer
                 type: object
+              concurrentVerdicts:
+                description: |-
+                  ConcurrentVerdicts holds one combined verdict per (concurrent group,
+                  node), folded from the members' results. Absent when the profile has
+                  no concurrent group.
+                items:
+                  description: |-
+                    ConcurrentVerdict is the combined verdict of one concurrent group on one
+                    node: the node held every member's load at once, and this says whether it
+                    came through all of it.
+
+                    It is fail-closed: Passed only when EVERY member passed on the node. Any
+                    Failed member makes it Failed. Otherwise a member that errored, skipped,
+                    was cancelled or never ran leaves the combined load unmeasured, which is
+                    Error (Cancelled when that is all it was) and never a pass. Running while
+                    members are still owed a result.
+                  properties:
+                    group:
+                      description: Group is the concurrent group's name.
+                      type: string
+                    members:
+                      description: Members is every member's own phase on this node,
+                        in plan order.
+                      items:
+                        description: ConcurrentMember is one member's part in a ConcurrentVerdict.
+                        properties:
+                          phase:
+                            description: Phase is the member's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          test:
+                            description: Test is the member's planned test name.
+                            type: string
+                        required:
+                        - test
+                        type: object
+                      type: array
+                    message:
+                      description: Message says how many members passed and names
+                        each dissenting one.
+                      type: string
+                    node:
+                      description: Node is the node the members ran on together.
+                      type: string
+                    phase:
+                      description: Phase is the combined verdict, by the rule above.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                  required:
+                  - group
+                  - members
+                  - node
+                  - phase
+                  type: object
+                type: array
               conditions:
                 description: |-
                   Conditions are keyed by type, which the controller already guarantees
@@ -2633,6 +2703,76 @@ spec:
                     format: int32
                     type: integer
                 type: object
+              concurrentVerdicts:
+                description: |-
+                  ConcurrentVerdicts holds one combined verdict per (concurrent group,
+                  node), folded from the members' results. Absent when the profile has
+                  no concurrent group.
+                items:
+                  description: |-
+                    ConcurrentVerdict is the combined verdict of one concurrent group on one
+                    node: the node held every member's load at once, and this says whether it
+                    came through all of it.
+
+                    It is fail-closed: Passed only when EVERY member passed on the node. Any
+                    Failed member makes it Failed. Otherwise a member that errored, skipped,
+                    was cancelled or never ran leaves the combined load unmeasured, which is
+                    Error (Cancelled when that is all it was) and never a pass. Running while
+                    members are still owed a result.
+                  properties:
+                    group:
+                      description: Group is the concurrent group's name.
+                      type: string
+                    members:
+                      description: Members is every member's own phase on this node,
+                        in plan order.
+                      items:
+                        description: ConcurrentMember is one member's part in a ConcurrentVerdict.
+                        properties:
+                          phase:
+                            description: Phase is the member's own result phase; empty
+                              while it has none.
+                            enum:
+                            - Pending
+                            - Running
+                            - Passed
+                            - Failed
+                            - Error
+                            - Skipped
+                            - Cancelled
+                            type: string
+                          test:
+                            description: Test is the member's planned test name.
+                            type: string
+                        required:
+                        - test
+                        type: object
+                      type: array
+                    message:
+                      description: Message says how many members passed and names
+                        each dissenting one.
+                      type: string
+                    node:
+                      description: Node is the node the members ran on together.
+                      type: string
+                    phase:
+                      description: Phase is the combined verdict, by the rule above.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                  required:
+                  - group
+                  - members
+                  - node
+                  - phase
+                  type: object
+                type: array
               conditions:
                 description: |-
                   Conditions are keyed by type, which the controller already guarantees

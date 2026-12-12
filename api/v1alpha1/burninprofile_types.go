@@ -65,6 +65,48 @@ type BurnInProfileSpec struct {
 	// so the runner judges against the same declaration.
 	// +optional
 	AcceleratorModes *AcceleratorModePolicy `json:"acceleratorModes,omitempty"`
+
+	// ConcurrentGroups run several of this profile's tests AT THE SAME TIME
+	// on each target node, as one combined-load soak: VRM droop, thermal
+	// coupling and PCIe or NIC errors under heat show only under combined
+	// load. A group names tests already in spec.tests, starts them together,
+	// runs them for one shared duration, and is cordoned and counted against
+	// the concurrency cap, load shaping and the facility ceiling as ONE unit
+	// of load on its node. Each member keeps its own result;
+	// status.concurrentVerdicts adds the combined node verdict. See
+	// docs/soaks.md.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:XValidation:rule="self.all(g, g.tests.all(t, self.filter(h, t in h.tests).size() == 1))",message="a test may belong to at most one concurrent group"
+	ConcurrentGroups []ConcurrentGroup `json:"concurrentGroups,omitempty"`
+}
+
+// ConcurrentGroup is a set of the profile's tests run concurrently on each
+// node as one combined-load soak. Members are referenced by name, never
+// inlined: a member is a test the profile already plans (a testRef's name,
+// an inline entry's "inline-<i>-<kind>", or a variant cell's
+// "<test>-<variant>").
+// +kubebuilder:validation:XValidation:rule="self.tests.all(t, self.tests.exists_one(u, u == t))",message="a concurrent group names each test once"
+type ConcurrentGroup struct {
+	// Name identifies the group in status.concurrentVerdicts.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+	// Tests are the members, each naming exactly one planned execution. A
+	// member must be a required, Node-scope, unsegmented, unrepeated test of
+	// a kind that fills its window; anything else is refused at start.
+	// +kubebuilder:validation:MinItems=2
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	Tests []string `json:"tests"`
+	// DurationSeconds is the one window every member runs for, replacing
+	// each member's own durationSeconds.
+	// +kubebuilder:validation:Minimum=1
+	DurationSeconds int32 `json:"durationSeconds"`
 }
 
 // AcceleratorModePolicy lists, per mode dimension, the values a profile

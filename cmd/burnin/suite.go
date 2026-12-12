@@ -160,6 +160,13 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		Rendezvous:        rz,
 	}
 
+	// A combined-load soak runs its members at the same time on one node;
+	// this dispatcher runs tests one after another, so it refuses rather than
+	// report a combined load that never happened (pkg/plan, #940).
+	if err := plan.RefuseConcurrentGroups(profile.Spec.ConcurrentGroups); err != nil {
+		return localrun.Plan{}, nil, fmt.Errorf("profile %s: %w", profile.Name, err)
+	}
+
 	var warnings []string
 	seen := map[string]bool{}
 

@@ -83,6 +83,11 @@ type Test struct {
 	// Rail is the rail a RailByRail pair measures (also its "rail" axis).
 	Rail string `json:"rail,omitempty"`
 
+	// Concurrent is the concurrent group this test holds load in, or empty
+	// (ApplyConcurrentGroups). Members of one group are contiguous in the
+	// plan and run at the same time on each node.
+	Concurrent string `json:"concurrent,omitempty"`
+
 	// Manifest is the profile's expected inventory, read once when the run
 	// starts and pinned with the test, so editing the ConfigMap mid-run cannot
 	// change what a result is compared with. Nil when the profile declares none.
