@@ -801,7 +801,9 @@ static int runMain() {
 	PeerOutcome peer;
 	if (planCount >= 2) {
 		runPeerMatrix(planCount, bufferMiB, peerPasses, peerFloorsOff, &peer);
-		for (const std::string &line : peer.topology) std::printf("%s\n", line.c_str());
+		for (const std::string &line : peer.topology) {
+			std::printf("%s\n", burnin::devices::sanitizeValue(line).c_str());
+		}
 		for (const peermatrix::Cell &c : peer.cells) {
 			std::printf("%s\n", burnin::devices::sanitizeValue(peermatrix::cellLine(c)).c_str());
 		}
