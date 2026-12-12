@@ -54,13 +54,15 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    # Corrected errors during five minutes of pattern traffic. ECC doing its
-    # job, but HBM that corrects its way through a pattern test is the part
-    # this issue exists to catch. PLACEHOLDER ceiling: measure your fleet.
-    - metric: eccCorrected
-      comparison: LessThanOrEqual
-      value: "10"
-      applicability: RequiredIfMeasurable
+    # OPT-IN. Corrected errors during five minutes of pattern traffic: ECC
+    # doing its job, but HBM that corrects its way through a pattern test is
+    # the part worth catching. No fleet here has measured a ceiling, so the
+    # gate is off and eccCorrected is reported as evidence. Uncomment it with
+    # your own fleet's figure in place of this placeholder.
+    # - metric: eccCorrected
+    #   comparison: LessThanOrEqual
+    #   value: "10"
+    #   applicability: RequiredIfMeasurable
     # The remapper's two actionable states (current state, not this window's
     # history). n/a on a part with no remapper.
     - metric: remappedRowsPending
@@ -122,11 +124,12 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    # PLACEHOLDER, as above: thirty minutes at temperature over most of HBM.
-    - metric: eccCorrected
-      comparison: LessThanOrEqual
-      value: "50"
-      applicability: RequiredIfMeasurable
+    # OPT-IN, as above: thirty minutes at temperature over most of HBM. The
+    # ceiling is a placeholder until your fleet is measured.
+    # - metric: eccCorrected
+    #   comparison: LessThanOrEqual
+    #   value: "50"
+    #   applicability: RequiredIfMeasurable
     - metric: xidFatalEvents
       comparison: Equal
       value: "0"

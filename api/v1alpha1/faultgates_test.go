@@ -24,16 +24,19 @@ import (
 var faultCounterEvidenceOnly = map[string]string{
 	"sdcDetections": "counts incidents of the same mismatches miscompares counts element by element; " +
 		"miscompares is gated wherever this is reported",
-	"eccCorrectedDram": "a subset of eccCorrected, which nvidia-memory-coverage.yaml bounds; it names the " +
-		"memory (HBM/GDDR) rather than adding a verdict",
-	"eccCorrectedSram": "a subset of eccCorrected, which nvidia-memory-coverage.yaml bounds; it names the " +
-		"memory (on-die SRAM) rather than adding a verdict",
+	"eccCorrected": "corrected errors are ECC doing its job, and no fleet here has measured a ceiling; " +
+		"nvidia-memory-coverage.yaml carries the LessThanOrEqual gates commented out, opt-in with a site's own figure",
+	"eccCorrectedDram": "a subset of eccCorrected, itself evidence-only until a fleet measures a ceiling; it " +
+		"names the memory (HBM/GDDR) rather than adding a verdict",
+	"eccCorrectedSram": "a subset of eccCorrected, itself evidence-only until a fleet measures a ceiling; it " +
+		"names the memory (on-die SRAM) rather than adding a verdict",
 	"eccUncorrectedDram": "a subset of eccUncorrected, which is gated wherever it is reported; it names the " +
 		"memory rather than adding a verdict",
 	"eccUncorrectedSram": "a subset of eccUncorrected, which is gated wherever it is reported; it names the " +
 		"memory rather than adding a verdict",
 	"eccCorrectedLifetime": "the part's corrected-error history: gating it fails a node forever for errors " +
-		"ECC repaired long ago. The window count, eccCorrected, is bounded instead",
+		"ECC repaired long ago. The window count, eccCorrected, is the one to bound (opt-in in " +
+		"nvidia-memory-coverage.yaml)",
 	"retentionBytesFlipped": "a coarser view of retentionBitFlips, which cpu-bench.yaml gates",
 	"remappedRows": "host-health reports a lifetime total, and gating it failed a node forever for one " +
 		"historical correctable remap; host-health gates remappedRowsFailure and remappedRowsPending instead. " +
@@ -47,6 +50,46 @@ var faultCounterEvidenceOnly = map[string]string{
 		"profile whose pods see the RDMA devices",
 	"nvmeMediaErrorsDelta": "needs the NVMe SMART log, which needs CAP_SYS_ADMIN that a BurnInTest cannot " +
 		"grant (#302); disk-io.yaml carries the gate commented out, opt-in where the log can be read",
+	"fabricFecUncorrectableBlocksDelta": "also counted in fabricErrorDelta, which fabric-soak.yaml gates; " +
+		"mlx5 omits it rather than reporting n/a, so a gate of its own would fail every ConnectX node",
+
+	// Node telemetry (#949): the sampler runs under `burnin run` only. The
+	// operator does not publish node* metrics yet (docs/node-telemetry.md), so
+	// a gate in a shipped sample would fail every in-cluster node closed. The
+	// uncorrected ones belong under Equal 0, RequiredIfMeasurable, in a
+	// `burnin run` profile; the amdgpu RAS family is added in init below.
+	"nodeEdacUncorrectedErrors": nodeNotPublished + "; gate Equal 0 in a `burnin run` profile",
+	"nodeMceUncorrectedErrors":  nodeNotPublished + "; gate Equal 0 in a `burnin run` profile",
+	"nodeGpuEccUncorrectedErrors": nodeNotPublished + "; gate Equal 0 in a `burnin run` profile. In a " +
+		"cluster the runners' own eccUncorrected is gated instead",
+	"nodeFabricErrors": nodeNotPublished + "; gate Equal 0 in a `burnin run` profile. In a cluster the " +
+		"fabric runners' fabricErrorDelta is gated instead",
+	"nodeEdacCorrectedErrors": nodeNotPublished + "; and corrected DRAM errors are ECC doing its job, with " +
+		"no measured ceiling",
+	"nodeMceCorrectedErrors": nodeNotPublished + "; and corrected machine checks are the hardware recovering, " +
+		"with no measured ceiling",
+	"nodeGpuEccCorrectedErrors": nodeNotPublished + "; and, like eccCorrected, no fleet here has measured " +
+		"a ceiling",
+	"nodeCpuCoreThrottleEvents": nodeNotPublished + "; and throttling under a burn-in load says as much " +
+		"about cooling as about the part, with no measured ceiling",
+	"nodeCpuPackageThrottleEvents": nodeNotPublished + "; and throttling under a burn-in load says as much " +
+		"about cooling as about the part, with no measured ceiling",
+}
+
+const nodeNotPublished = "node telemetry the operator does not publish yet, so a shipped-sample gate " +
+	"fails every in-cluster node closed"
+
+// The amdgpu RAS family (#953), uniformly: every block's ue and de counter is
+// a fault the suite should fail a node on, and cannot from a shipped sample
+// yet. Built from the registry so a new block is declared with its siblings;
+// the prefix keeps the loop from declaring any other node counter.
+func init() {
+	for _, name := range contract.NodeTelemetryMetrics() {
+		if strings.HasPrefix(name, "nodeAmdRas") && contract.IsFaultCounter(name) {
+			faultCounterEvidenceOnly[name] = nodeNotPublished + "; gate Equal 0 in a `burnin run` " +
+				"profile. In a cluster the -rocm runners fail on amdRas<Block>{Ue,De}Window themselves"
+		}
+	}
 }
 
 // sampleGate is one threshold from config/samples and where it came from.

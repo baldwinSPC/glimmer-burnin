@@ -534,7 +534,7 @@ not evaluated, never satisfied.
 | `thermal-soak`, `power-swing` (soak mode) | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `profile-soak`, `segmented-soak`, `profile-extended`, `mixed-fleet` | NVML volatile uncorrected delta over the window, gpu-burn's rule (`ecc_gate.h`). `n/a` on GB10 |
 | `thermal-soak-rocm`, `power-swing-rocm` | `eccUncorrected` | runner exit 1 | `mixed-fleet` (power-swing) | amdgpu RAS ue + de delta, gpu-burn-rocm's rule |
 | `vram-pattern`, `memory-bw`, `clockprobe`, `gemm-sweep` (NVIDIA) | `eccUncorrected`, `xidFatalEvents` | runner exit 1; `Equal 0` (`eccUncorrected` `RequiredIfMeasurable`) | `nvidia-memory-coverage` (vram-pattern) | `mem_health.h` (#952): NVML volatile delta over the window and the soak's kmsg watch. Xid needs the `/dev/kmsg` grant |
-| `vram-pattern`, `thermal-soak` (NVIDIA) | `eccCorrected` | `LessThanOrEqual`, `RequiredIfMeasurable` | `nvidia-memory-coverage` | A PLACEHOLDER ceiling (10 over a five-minute pattern test, 50 over a thirty-minute full-HBM soak): measure your fleet. The DRAM/SRAM split and `eccCorrectedLifetime` are evidence |
+| `vram-pattern`, `thermal-soak` (NVIDIA) | `eccCorrected` | **opt-in**, `LessThanOrEqual`, `RequiredIfMeasurable` | `nvidia-memory-coverage` (commented) | No fleet here has measured a ceiling. The commented values (10 over a five-minute pattern test, 50 over a thirty-minute full-HBM soak) are placeholders: put your fleet's figure in before uncommenting. The DRAM/SRAM split and `eccCorrectedLifetime` are evidence |
 | `vram-pattern` (NVIDIA) | `remappedRowsPending`, `remappedRowsFailure` | `Equal 0`, `RequiredIfMeasurable` | `nvidia-memory-coverage` | Current state at the end of the window; `n/a` with no remapper or no ECC |
 | `thermal-soak` (full-HBM mode) | `soakMemoryCoveragePct` | `GreaterThanOrEqual 80` | `nvidia-memory-coverage` | With `BURNIN_SOAK_MEMORY_FRACTION=0.9`. The fill keeps vram_budget.h's 512 MiB reserve and refuses (exit 3) when it cannot size itself |
 | `gpu-burn-rocm` | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `predicted-mi3*-8` | Kernel-log faults need a `/dev/kmsg` mount the predicted tests do not carry |
@@ -555,6 +555,27 @@ says which: the runner cannot read the counter under the operator today, so the
 gate would fail every node, or the threshold is a site's number that no fleet
 here has measured. Neither is a pass: an opt-in gate is absent, and the counter
 is still reported as evidence.
+
+Some fault counters no shipped sample gates at all; `faultCounterEvidenceOnly`
+gives each one's reason. The groups are:
+
+- **Node telemetry** (`node*`, #949). This covers the uncorrected
+  `nodeEdacUncorrectedErrors`, `nodeMceUncorrectedErrors`,
+  `nodeGpuEccUncorrectedErrors`, `nodeFabricErrors` and every
+  `nodeAmdRas<Block>Ue` and `De`. The operator does not publish node
+  metrics yet ([node telemetry](./node-telemetry.md)), so a gate in a
+  shipped sample would fail every in-cluster node closed. Under `burnin run`,
+  gate the uncorrected ones `Equal 0`, `RequiredIfMeasurable`, in your own
+  profile. In a cluster the runners' own counters in the rows above cover the
+  same faults. The corrected node counters (`nodeEdacCorrectedErrors`,
+  `nodeMceCorrectedErrors`, `nodeGpuEccCorrectedErrors`) and the CPU throttle
+  counts have no measured ceiling either.
+- **`fabricFecUncorrectableBlocksDelta`**. It is already counted in
+  `fabricErrorDelta`, which `fabric-soak` gates. mlx5 omits it rather than
+  reporting `n/a`, so a gate of its own would fail every ConnectX node.
+- **Corrected, subset or lifetime counts** such as `eccCorrected`, its
+  DRAM/SRAM split and `eccCorrectedLifetime`. Either they have no measured
+  ceiling or a gated counter already covers them.
 
 ---
 
