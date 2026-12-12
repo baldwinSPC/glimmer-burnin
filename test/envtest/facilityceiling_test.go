@@ -37,6 +37,8 @@ func TestFacilityCeilingSchema(t *testing.T) {
 	refused := map[string]burninv1alpha1.BurnInFacilityCeilingSpec{
 		"neither limit":            {TopologyKey: "rack"},
 		"maxWatts with no default": {MaxWatts: &w},
+		"a ramp with no interval":  {RampNodesPer: &one},
+		"a ramp with no step":      {MaxLoadedNodes: &one, RampIntervalSeconds: &one},
 	}
 	for why, spec := range refused {
 		c := &burninv1alpha1.BurnInFacilityCeiling{
@@ -53,6 +55,10 @@ func TestFacilityCeilingSchema(t *testing.T) {
 	name := fmt.Sprintf("ok-%d", uniq.Add(1))
 	newCeiling(t, name, burninv1alpha1.BurnInFacilityCeilingSpec{
 		TopologyKey: "rack", MaxLoadedNodes: &one, MaxWatts: &w, NodeWatts: &w,
+	})
+	// A ramp alone is a bound.
+	newCeiling(t, fmt.Sprintf("ramp-%d", uniq.Add(1)), burninv1alpha1.BurnInFacilityCeilingSpec{
+		TopologyKey: "row", RampNodesPer: &one, RampIntervalSeconds: &one,
 	})
 	// Cluster-scoped: read back with no namespace at all.
 	var got burninv1alpha1.BurnInFacilityCeiling
