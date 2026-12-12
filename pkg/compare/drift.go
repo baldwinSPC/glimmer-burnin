@@ -205,11 +205,19 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 			if len(x) == 0 {
 				continue
 			}
+			means := WindowMeans(x, DriftWindows)
+			for w, m := range means {
+				// Every point is finite, but a window's sum can still overflow
+				// (values near MaxFloat64): an Inf mean is a missing point too.
+				if math.IsNaN(m) || math.IsInf(m, 0) {
+					return nil, fmt.Errorf("%s: device %d window %d's mean %s is not finite", name, d, w, f.name)
+				}
+			}
 			out = append(out, Series{
 				Key:    name + "/" + f.name + "[device=" + strconv.Itoa(d) + "]",
 				Metric: f.metric,
 				Step:   "window",
-				Values: WindowMeans(x, DriftWindows),
+				Values: means,
 			})
 		}
 	}
