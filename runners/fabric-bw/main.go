@@ -314,6 +314,9 @@ type prepared struct {
 	prov     providerInfo
 	link     linkReading
 	haveLink bool
+	// fabric is the domain's port for the fabric counter reader (#948);
+	// empty when the domain has no sysfs entry, and then nothing is read.
+	fabric []FabricPort
 }
 
 // prepare resolves the provider, reads the domain's port, emits both as
@@ -335,6 +338,7 @@ func prepare(cfg config) (prepared, int, string) {
 	p := prepared{prov: prov}
 	var netdev string
 	p.link, netdev, p.haveLink = domainLink(cfg.sysfs, prov.Domain)
+	p.fabric = fabricPortsOf(p.link, netdev, p.haveLink)
 	if p.haveLink {
 		logf("domain %s is %s (netdev %q)", prov.Domain, p.link, netdev)
 	} else {
@@ -460,6 +464,9 @@ func runServer(cfg config) int {
 		return fin(code, "%s", why)
 	}
 
+	// This end's half of the link's error counters (#948).
+	fw := StartFabricWatch(cfg.sysfs, pre.fabric, FabricSystemEthtool())
+
 	// Size the registration for the smaller of the two ends' limits.
 	budget := budgetFor(cfg.memlock)
 	if peer := ch.peerHello.Memlock; peer > 0 && budgetFor(peer) < budget {
@@ -512,9 +519,15 @@ func runServer(cfg config) int {
 		}
 	}
 	_ = ch.send(message{Kind: kindEnd})
+	// Under serverFabricErrorDelta, which the Pair merge keeps beside the
+	// client's own.
+	fabricWhy := FabricReport(fw.Finish(), true, metric, logf)
 
 	if why := expectationFailure(cfg, prov); why != "" {
 		return fin(exitFail, "%s", why)
+	}
+	if fabricWhy != "" {
+		return fin(exitError, "%s (the %s end, domain %s)", fabricWhy, pairRoleServer, prov.Domain)
 	}
 	// Not a pass on its own: the operator treats a server exit 0 with no
 	// client report as an Error, because no traffic crossed the link.
@@ -642,6 +655,7 @@ func runClient(cfg config, peerHost string) int {
 
 	var bw, lat perfRow
 	var haveBW, haveLat bool
+	fw := StartFabricWatch(cfg.sysfs, pre.fabric, FabricSystemEthtool())
 phases:
 	for {
 		m, err := ch.recv(cfg.peerWait)
@@ -698,6 +712,10 @@ phases:
 	if haveLat {
 		metric("fabric_latency_us", strconv.FormatFloat(lat.UsecXfer, 'f', 2, 64))
 	}
+	// The domain port's error counters over every phase (#948). Rose: the
+	// profile's fabricErrorDelta gate decides. Went backwards or vanished:
+	// no delta exists, so the link is unjudged (after any Fail below).
+	fabricWhy := FabricReport(fw.Finish(), false, metric, logf)
 
 	if why := expectationFailure(cfg, prov); why != "" {
 		return fin(exitFail, "%s", why)
@@ -712,6 +730,9 @@ phases:
 	}
 	if cfg.measurand.measuresLatency() && !haveLat {
 		return fin(exitError, "the %s endpoint ended without a latency phase; the link is unjudged", pairRoleServer)
+	}
+	if fabricWhy != "" {
+		return fin(exitError, "%s (domain %s to %s)", fabricWhy, prov.Domain, dest)
 	}
 	return fin(exitPass, "measured over provider %s (domain %s) to %s; acceptance is the profile's thresholds to decide",
 		prov.Provider, prov.Domain, dest)
@@ -781,4 +802,25 @@ func oneLine(s string) string {
 		return s[:400] + "…"
 	}
 	return s
+}
+
+// fabricPortsOf turns the domain's link reading into the port the fabric
+// counter reader watches: the RDMA port (with its netdev, for the ethtool
+// figures), or a bare netdev under the tcp provider.
+func fabricPortsOf(l linkReading, netdev string, have bool) []FabricPort {
+	if !have {
+		return nil
+	}
+	if l.Class == "rdma" {
+		dev, num, ok := strings.Cut(l.Name, "/")
+		n, err := strconv.Atoi(num)
+		if !ok || err != nil {
+			return nil
+		}
+		return []FabricPort{{Device: dev, Port: n, Netdev: netdev}}
+	}
+	if netdev == "" {
+		return nil
+	}
+	return []FabricPort{{Netdev: netdev}}
 }

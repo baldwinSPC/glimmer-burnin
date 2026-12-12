@@ -197,6 +197,29 @@ func TestTelemetrySeriesRefusesABrokenRecord(t *testing.T) {
 	}
 }
 
+func TestTelemetrySeriesReadsFabricSoakBandwidth(t *testing.T) {
+	// fabric-soak's form: the same header and device/t/warmup fields, with a
+	// window's bandwidth where the GPU form has the clock.
+	var b strings.Builder
+	b.WriteString(telemetryBegin + " application/x-ndjson-----\n")
+	b.WriteString("{\"sampleIntervalS\": 20.000, \"devices\": 1, \"linesPerDeviceMax\": 1599, \"windows\": 160, \"failedWindows\": 0}\n")
+	for i := 0; i < 160; i++ {
+		fmt.Fprintf(&b, "{\"device\": 0, \"t\": %d, \"warmup\": false, \"bandwidthGbps\": %.2f}\n", 20*(i+1), 97.5-0.02*float64(i))
+	}
+	b.WriteString(artifactEnd + "\n")
+	ss, err := TelemetrySeries("fabric", strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ss) != 1 || ss[0].Key != "fabric/bandwidthGbps[device=0]" || len(ss[0].Values) != DriftWindows {
+		t.Fatalf("series = %+v", ss)
+	}
+	r := Drift(ss, Options{DefaultTolerance: 0.01, Alpha: 0.05})[0]
+	if r.Outcome != Drifting || r.Cause != "falling, the worse direction" {
+		t.Errorf("a link losing 3%% across the soak: %+v", r)
+	}
+}
+
 func TestWindowMeans(t *testing.T) {
 	got := WindowMeans([]float64{1, 2, 3, 4, 5, 6, 7}, 3)
 	if len(got) != 3 || got[0] != 1.5 || got[1] != 3.5 || got[2] != 6 {

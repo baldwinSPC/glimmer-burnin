@@ -1,0 +1,24 @@
+# Statistic names from `ethtool -S` on a bnxt_en port (BCM57508), trimmed to
+# the groups this reader classifies plus neighbours it must NOT classify.
+# Names are the driver's own (bnxt_ethtool.c, bnxt_port_stats_arr and
+# bnxt_port_stats_ext_arr).
+rx_good_frames: 0
+rx_fcs_err_frames: 0
+rx_pause_frames: 0
+rx_pfc_frames: 0
+rx_pfc_ena_frames_pri0: 0
+rx_pfc_ena_frames_pri3: 0
+rx_align_err_frames: 0
+rx_bytes: 0
+tx_pause_frames: 0
+tx_pfc_frames: 0
+tx_pfc_ena_frames_pri0: 0
+tx_pfc_ena_frames_pri3: 0
+rx_bits: 0
+rx_buffer_passed_threshold: 0
+rx_pcs_symbol_err: 0
+rx_corrected_bits: 0
+rx_fec_corrected_blocks: 0
+rx_fec_uncorrectable_blocks: 0
+rx_discard_bytes_cos0: 0
+link_down_events: 0

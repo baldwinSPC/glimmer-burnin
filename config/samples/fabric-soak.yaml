@@ -74,6 +74,20 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
+    # The shared fabric counter reader (#948): the six counters above plus
+    # port_rcv_remote_physical_errors, the driver's post-FEC frame errors and
+    # uncorrectable FEC blocks, at each end. Omitted when nothing could be read
+    # (which still fails: absence is not a declaration); the run is Error when
+    # a counter went backwards. Congestion (pause, ECN, CNP) is evidence only,
+    # and so is fabric-counters.jsonl, the per-window series.
+    - metric: fabricErrorDelta
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: serverFabricErrorDelta
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
     # minBandwidthGbps is the worst window over every rail and both
     # directions; railBandwidthSpreadPct, if gated, is n/a on a one-rail node
     # and needs RequiredIfMeasurable.

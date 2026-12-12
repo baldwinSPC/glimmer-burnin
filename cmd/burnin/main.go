@@ -63,6 +63,7 @@ COMMANDS
   history    keep envelopes in a local store; trends and a fleet dashboard
   rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
+  profile    generate a profile for a named platform
   predict    print predicted thresholds for a part nobody has measured
   version    print the version
 
@@ -121,6 +122,8 @@ func main() {
 		err = runRMA(os.Args[2:])
 	case "release":
 		err = runRelease(os.Args[2:])
+	case "profile":
+		err = runProfile(os.Args[2:])
 	case "predict":
 		err = runPredict(os.Args[2:])
 	case "version", "--version", "-v":

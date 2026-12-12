@@ -293,6 +293,15 @@ internal/hwcatalogstamp/ renders pkg/hwcatalog's model and arch target as the
 internal/kernsigstamp/ renders pkg/kernsig as host-health's Go copy and the soak
                      family's kmsg/kernsig_table.h (go run ./hack/kernsigstamp;
                      a test here holds both byte-identical)
+internal/fabriccounters/ the one fabric port health reader (#948): RDMA
+                     counters + hw_counters, ethtool pause/FEC/PHY errors by
+                     driver, module DOM and alarm flags; before/after deltas
+                     (backwards or vanished = Error) and fabric-soak's
+                     per-window fabric-counters.jsonl. nccl-rocm's C++ half,
+                     fabric_counters.h, is held to it by cxx_test.go
+internal/fabriccountersstamp/ renders it into every Go fabric runner as
+                     zz_fabriccounters*.go (go run ./hack/fabriccountersstamp;
+                     a test here holds the copies byte-identical)
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
@@ -339,8 +348,8 @@ pkg/nodeagent/       the optional per-host agent behind `burnin agent`:
                      survives a reboot, served on a unix socket. Evidence,
                      never a verdict. Stdlib + pkg/hostinfo only.
 pkg/stats/           mean/SD/CV, type-7 quantile, MAD, bootstrap, Welch interval,
-                     Holm correction, prediction interval, split-half
-                     steady-state test, Theil-Sen trend
+                     Holm correction, prediction interval, Theil-Sen
+                     trend (the split-half test is deprecated)
 pkg/history/         a local, append-only store of delivery envelopes and the
                      fleet queries over them (a node's trend, a model's pass
                      rate, repeat failures); outlives BurnInRun objects
@@ -378,6 +387,13 @@ pkg/hwcatalog/predict/  `provenance: predicted` floors from catalog specs
                      (`burnin predict`): at most half of peak, a measured
                      reference may loosen and never tighten, a pass against
                      one is "Passed (provisional thresholds)" (#767).
+pkg/nodetelemetry/   the ONE node sampler every soak shares (#949): a field
+                     registry and a per-source Collector interface
+                     (registry.go; a source adds fields + collector in its own
+                     file), a Sampler at a fixed interval, and per-test Windows
+                     that write node-telemetry.jsonl and fold node* contract
+                     metrics. An unreadable field is omitted and counted, never
+                     zeroed. NO Kubernetes dependency (hack/invariants).
 pkg/kernsig/         the single table of kernel-log signatures: what a line
                      means, how bad it is, which PCI device it is about.
                      Runners carry generated copies (internal/kernsigstamp)

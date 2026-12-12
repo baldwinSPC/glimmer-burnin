@@ -2744,13 +2744,8 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (!ctxs.empty()) {
     const DeviceCtx &d0 = ctxs.front();
     std::printf("samples_taken=%ld\n", d0.s.n);
-    // #547: did the clock settle? Signed split-half drift over the
-    // post-warm-up samples; negative is a clock still sliding when the test
-    // ended. Evidence only: it qualifies a verdict, it never makes one.
-    double drift = 0.0;
-    if (soakseries::smClockDriftPct(d0.s.series, &drift)) {
-      std::printf("sm_clock_steady_state_delta_pct=%.2f\n", drift);
-    }
+    // Whether the clock settled is not printed here: `burnin compare --drift`
+    // fits it from the telemetry.jsonl artifact below (soak_series.h).
     std::printf("gemm_active_s=%.2f\n", d0.totalGemmSeconds);
     if (d0.s.n > 0) {
       if (d0.ratedKnown) {

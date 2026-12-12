@@ -839,6 +839,13 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"thermalMarginC": {
+		Name: "thermalMarginC", Unit: UnitCelsius,
+		Description:  "degrees below the temperature at which the DEVICE ITSELF says it slows down or trips (NVML's slowdown threshold; amdgpu's hwmon tempN_crit), smallest across the node's devices. Needs no per-SKU figure, so it gates a part nobody has measured: a floor on it is 'not already at its own limit'. n/a where the driver does not expose the threshold (a positive claim, so gate it RequiredIfMeasurable); omitted where it could not be read",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"pcieLinkWidthDeficit": {
 		Name: "pcieLinkWidthDeficit", Unit: UnitNone,
 		Description:  "lanes by which the host link is narrower than the maximum width the device itself reports, worst device on the node. Zero is a link trained to its maximum; a card that trained x8 in an x16 slot reads 8 while every compute test still passes. A count, so Equal 0 is exact. n/a where the platform exposes no link (gate it RequiredIfMeasurable); omitted where it could not be read",
@@ -1850,6 +1857,152 @@ var registry = map[string]Metric{
 		FaultCounter: true,
 		Description:  "sum of the port error counters that MOVED during the soak, over every ACTIVE rail on the client node and not only the one carrying the traffic — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, when ANY counter of interest could not be read on any active rail at either end (missing file, or pegged at its width's ceiling, where a zero delta would mean \"saturated\" rather than \"clean\"), or when a counter went backwards because the port was reset mid-soak. See linkErrorCountersRead",
 		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+
+	// The shared fabric counter reader (#948, internal/fabriccounters, stamped
+	// into every Go fabric runner; runners/nccl-rocm/fabric_counters.h for the
+	// C++ one). Every figure is a delta over the measurement, read on the
+	// ports the runner exercised. An unread figure is OMITTED, never 0; a
+	// counter that went backwards or vanished makes the run Error.
+	"fabricErrorDelta": {
+		Name: "fabricErrorDelta", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "sum of the error-class fabric counters that moved during the measurement, over the ports this end exercised: the RDMA port counters that move only on a marginal link (symbol_error, link_error_recovery, link_downed, port_rcv_errors, port_rcv_remote_physical_errors, local_link_integrity_errors, excessive_buffer_overrun_errors) plus the driver's post-FEC frame errors and uncorrectable FEC blocks read through ethtool (mlx5_core, bnxt_en). Congestion counters are NOT included. A delta, never a lifetime total. Omitted when no error counter could be read; the run is Error when one went backwards or disappeared. On a Pair this is the client end; the server reports serverFabricErrorDelta. Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"serverFabricErrorDelta": {
+		Name: "serverFabricErrorDelta", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "fabricErrorDelta as read by a Pair's SERVER end on its own ports. A separate name because a Pair's metrics merge with the client winning a shared key, and the far end of a link is half of the evidence about it. Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricErrorDetail": {
+		Name: "fabricErrorDetail", Unit: UnitNone,
+		Description:  "the fabric error counters that moved, worst first, as '<port> <source>/<counter> +<n>'. A label, so a repair can be sent to the right port; omitted when nothing moved",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricPortsRead": {
+		Name: "fabricPortsRead", Unit: UnitNone,
+		Description:  "how many exercised fabric ports were read at both ends of the measurement. Context for a zero fabricErrorDelta: one port of eight is a different claim from eight of eight",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricPauseFramesDelta": {
+		Name: "fabricPauseFramesDelta", Unit: UnitNone,
+		Description:  "pause frames sent and received during the measurement, link-level and every PFC priority (mlx5_core rx/tx_prio<N>_pause and *_pause_ctrl_phy, bnxt_en rx/tx_pause_frames and *_pfc_ena_frames_pri<N>). Congestion, which a healthy lossless fabric shows under load: evidence, compared across nodes rather than gated Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricEcnMarkedDelta": {
+		Name: "fabricEcnMarkedDelta", Unit: UnitNone,
+		Description:  "RoCE packets that arrived ECN-marked during the measurement (hw_counters np_ecn_marked_roce_packets). Congestion evidence",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricCnpSentDelta": {
+		Name: "fabricCnpSentDelta", Unit: UnitNone,
+		Description:  "RoCE congestion notification packets this end sent during the measurement (hw_counters np_cnp_sent). Congestion evidence",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricCnpHandledDelta": {
+		Name: "fabricCnpHandledDelta", Unit: UnitNone,
+		Description:  "RoCE congestion notification packets this end received and acted on during the measurement (hw_counters rp_cnp_handled). Congestion evidence",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricOutOfSequenceDelta": {
+		Name: "fabricOutOfSequenceDelta", Unit: UnitNone,
+		Description:  "RoCE packets received out of sequence during the measurement (hw_counters out_of_sequence and packet_seq_err): drops recovered by retransmission. Evidence; a lossless fabric shows few",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricFecCorrectedBitsDelta": {
+		Name: "fabricFecCorrectedBitsDelta", Unit: UnitNone,
+		Description:  "bits the FEC corrected on received traffic during the measurement (ethtool rx_corrected_bits_phy on mlx5_core, rx_corrected_bits on bnxt_en). The FEC doing its job: gate fabricPreFecBer, never this Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricFecUncorrectableBlocksDelta": {
+		Name: "fabricFecUncorrectableBlocksDelta", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "FEC blocks the code could not correct during the measurement: frames lost on the wire (bnxt_en rx_fec_uncorrectable_blocks; mlx5 exposes it only over ethtool netlink, so it is omitted there). Also counted in fabricErrorDelta. Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricPreFecBer": {
+		Name: "fabricPreFecBer", Unit: UnitNone,
+		Description:  "pre-FEC bit error rate over the measurement on the WORST exercised port: corrected bits per bit received, a plain decimal fraction. Received bits are the driver's own counter (8 x rx_bytes_phy on mlx5_core, rx_bits on bnxt_en) or, where the driver has none, line rate times the window. Gate LessThanOrEqual a profile-chosen rate",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricSymbolErrorRate": {
+		Name: "fabricSymbolErrorRate", Unit: UnitNone,
+		Description:  "symbol errors per bit received over the measurement on the WORST exercised port: PCS symbol errors per received bit where the driver counts them (mlx5_core, bnxt_en), otherwise the RDMA port's symbol_error per bit of port_rcv_data. A rate, so a gate can tolerate a long soak's handful where Equal 0 on the count cannot. Gate LessThanOrEqual",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricOpticModulesRead": {
+		Name: "fabricOpticModulesRead", Unit: UnitNone,
+		Description:  "pluggable modules on the exercised ports whose EEPROM was read and decoded (SFF-8636 or CMIS). The read needs CAP_NET_ADMIN; without it every fabricOptic* figure is omitted",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricOpticTempMaxC": {
+		Name: "fabricOpticTempMaxC", Unit: UnitCelsius,
+		Description:  "hottest module temperature in degrees Celsius on the exercised ports at the end of the measurement, read from module EEPROM",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricOpticTempRiseC": {
+		Name: "fabricOpticTempRiseC", Unit: UnitCelsius,
+		Description:  "the largest rise in module temperature, in degrees Celsius, from the start of the measurement to its end on any exercised port: an optic that drifts as it warms under load",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricOpticRxPowerMinDbm": {
+		Name: "fabricOpticRxPowerMinDbm", Unit: UnitNone,
+		Description:  "weakest lane receive power in dBm on the exercised ports at the end of the measurement (no light reads -40). SFF-8636 modules only: CMIS lane data is on a page the ioctl cannot address",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricOpticTxBiasMaxMa": {
+		Name: "fabricOpticTxBiasMaxMa", Unit: UnitNone,
+		Description:  "highest lane laser bias current in milliamps on the exercised ports at the end of the measurement. SFF-8636 modules only",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fabricOpticAlarms": {
+		Name: "fabricOpticAlarms", Unit: UnitNone,
+		Description:  "module alarms at the end of the measurement on the exercised ports: readings outside the module's own alarm thresholds plus the module's own latched alarm flags (SFF-8636 bytes 6-14, CMIS byte 9), which record an excursion the reading has since recovered from. Gate Equal 0",
+		Aggregation:  AggMax,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricOpticWarnings": {
+		Name: "fabricOpticWarnings", Unit: UnitNone,
+		Description:  "module warnings, counted as fabricOpticAlarms counts alarms",
+		Aggregation:  AggMax,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -4044,13 +4197,16 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	// #547. Evidence, not a gate: a soak whose clock is still moving at the end
-	// has a sustained figure that describes a transient, and a reader should
-	// know that before trusting it — but a threshold on the drift would turn a
-	// scheduling choice (how long the soak ran) into a hardware verdict.
+	// #547, RETIRED by #701: no runner source emits it any more (guarded by
+	// runners/retiredmetrics_test.go), and `burnin compare --drift` answers
+	// the question from the telemetry.jsonl artifact with a Theil-Sen slope
+	// and its interval. Still registered because images published before the
+	// retirement print it, and a stored result must keep reading as Evidence.
+	// Never a gate: a threshold on drift would turn a scheduling choice (how
+	// long the soak ran) into a hardware verdict.
 	"smClockSteadyStateDeltaPct": {
 		Name: "smClockSteadyStateDeltaPct", Unit: UnitPercent,
-		Description:  "signed split-half drift of the SM clock over the post-warm-up samples: 100·(second-half mean − first-half mean)/max. Negative is a clock still sliding when the soak ended; near zero is steady state. Evidence, not a gate",
+		Description:  "RETIRED; printed only by soak images built before it was replaced by burnin compare --drift over the telemetry.jsonl artifact. Signed split-half drift of the SM clock over the post-warm-up samples: 100·(second-half mean − first-half mean)/max. Evidence, not a gate",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -4222,11 +4378,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	// #547, fabric-soak's form: the soak family's clock drift, applied to the
-	// windows of an RDMA link. Evidence for the same reason as the clock's.
+	// #547, fabric-soak's form of the clock drift above, RETIRED with it:
+	// fabric-soak now emits its per-window bandwidth as telemetry.jsonl and
+	// `burnin compare --drift` fits the slope. Registered for older images.
 	"bandwidthSteadyStateDeltaPct": {
 		Name: "bandwidthSteadyStateDeltaPct", Unit: UnitPercent,
-		Description:  "signed split-half drift of the completed windows' bandwidth in time order. Negative is a link that slowed as it warmed; near zero is a steady link. Evidence, not a gate",
+		Description:  "RETIRED; printed only by fabric-soak images built before it was replaced by burnin compare --drift over the telemetry.jsonl artifact. Signed split-half drift of the completed windows' bandwidth in time order. Evidence, not a gate",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
