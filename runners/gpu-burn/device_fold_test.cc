@@ -506,6 +506,32 @@ void testArtifactNumbers() {
   check(a.find("\"big\": 10000000000000000") != std::string::npos, "a huge integral value falls back to %.17g, which for 1e16 is its exact digits");
 }
 
+// ── sanitizeValue ──────────────────────────────────────────────────────────
+
+void testSanitizeValue() {
+  // A driver string carrying a newline must not mint a key or a skip marker.
+  check(sanitizeValue("H100\nGPU_BURN_SKIP\nevil_key=1") == "H100 GPU_BURN_SKIP evil_key=1",
+        "a newline inside a value cannot start a new line");
+  check(sanitizeValue(std::string("a\rb\tc\x1b[31md\x7f" "e\x01")) == "a b c [31md e ",
+        "every C0 control and DEL becomes a space");
+  check(sanitizeValue("a\xc2\x85" "b") == "a b", "a UTF-8 C1 control (NEL) becomes one space");
+  check(sanitizeValue("\xc3\xa9t\xc3\xa9") == "\xc3\xa9t\xc3\xa9", "ordinary UTF-8 passes through");
+  check(sanitizeValue(static_cast<const char *>(nullptr)).empty(), "a null string is empty");
+
+  std::string longValue(kMaxValueBytes + 100, 'x');
+  std::string capped = sanitizeValue(longValue);
+  check(capped.size() == kMaxValueBytes + 3 && capped.compare(kMaxValueBytes, 3, "...") == 0,
+        "a value over the cap is cut at the cap and marked");
+  check(sanitizeValue(std::string(kMaxValueBytes, 'x')).size() == kMaxValueBytes, "a value at the cap is kept whole");
+
+  // Cut on a rune boundary: a two-byte character straddling the cap is dropped
+  // whole rather than split into an invalid sequence.
+  std::string straddle(kMaxValueBytes - 1, 'x');
+  straddle += "\xc3\xa9tail";
+  std::string cut = sanitizeValue(straddle);
+  check(cut == std::string(kMaxValueBytes - 1, 'x') + "...", "the cap never splits a UTF-8 sequence");
+}
+
 // ── partitions ─────────────────────────────────────────────────────────────
 
 void testPartitions() {
@@ -630,6 +656,7 @@ int main() {
   testPrintFold();
   testArtifactNumbers();
   testPartitions();
+  testSanitizeValue();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

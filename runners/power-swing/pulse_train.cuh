@@ -657,8 +657,8 @@ inline std::string setupDevice(Device *d, const nvmlrt::Library &nvml, bool *mig
   d->busId = bus;
   d->busKey = pciKey(d->busId);
   if (d->index == 0) {
-    std::printf("gpu_name=%s\n", props.name);
-    std::printf("pci_bus_id=%s\n", d->busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(props.name).c_str());
+    std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d->busId).c_str());
   }
   bool handle = nvml.deviceGetHandleByPciBusId != nullptr &&
                 nvml.deviceGetHandleByPciBusId(d->busId.c_str(), &d->nv) == nvmlrt::kSuccess;

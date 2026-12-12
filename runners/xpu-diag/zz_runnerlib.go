@@ -27,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -38,38 +39,59 @@ func logf(format string, args ...any) {
 
 // sanitize keeps a value on one line. A metric value that contained a newline
 // would be read by the parser as two lines, and the second one — a fragment of
-// somebody's error string — would become the run's Message.
+// somebody's error string — would become the run's Message. Every control
+// character becomes a space and the value is capped at maxValueBytes.
 func sanitize(s string) string {
-	s = flatten(s)
-	const max = 300
-	if len(s) > max {
-		// Cut on a rune boundary. DCGM's own prose is ASCII, but the reasons
-		// this runner builds are not — they join with an em dash — and a byte
-		// slice landing mid-sequence would put a replacement character into a
-		// metric value, i.e. corrupt the very field a human reads to find out
-		// why a node failed.
-		cut := max
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut] + "…"
-	}
-	return s
+	return clipValue(collapseControls(s), maxValueBytes)
 }
 
-// flatten is sanitize without the length cap: it flattens every line break
-// and run of whitespace to one space, so the value stays on its line, but
-// keeps all of it. For evidence whose tail is the point — host-health's
-// source details end with the remedy, which a 300-byte cut would drop.
+// flatten is sanitize under the name host-health's evidence printers use. The
+// two were once different caps (300 and none); there is now one rule, in Go
+// and C++ alike, so a value prints the same whichever language printed it.
 func flatten(s string) string {
+	return sanitize(s)
+}
+
+// maxValueBytes caps every printed value. It is THE value cap of the runner
+// contract (docs/runner-contract.md), and the C++ runners' sanitizeValue
+// (device_fold.h) uses the same number and the same "..." marker;
+// runners/valuecap_test.go holds all of them to the document. Generous,
+// because a value's tail is often the point (host-health's source details end
+// with the remedy); bounded, so that no single line can crowd the settled
+// metrics and the verdict marker out of a byte-limited log read.
+const maxValueBytes = 4096
+
+// clipMarker ends a value that was cut. ASCII, and the same bytes in C++.
+const clipMarker = "..."
+
+// collapseControls turns every control character (C0 such as newline, CR, tab, ESC and
+// NUL; DEL; C1 such as NEL) and the Unicode line and paragraph separators into
+// whitespace, then collapses each run of whitespace to one space. Nothing a
+// reader might take as a line break, or a terminal as a command, survives.
+func collapseControls(s string) string {
 	s = strings.Map(func(r rune) rune {
-		switch r {
-		case '\n', '\r', '\t':
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r
 	}, s)
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// clipValue cuts s to at most max bytes, on a rune boundary, and marks the cut.
+// DCGM's own prose is ASCII, but the reasons the runners build are not — they
+// join with an em dash — and a byte slice landing mid-sequence would put a
+// replacement character into a metric value, i.e. corrupt the very field a
+// human reads to find out why a node failed.
+func clipValue(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + clipMarker
 }
 
 // metric prints one key=value line on stdout — SANITIZED, always.

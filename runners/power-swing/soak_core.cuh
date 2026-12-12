@@ -1176,7 +1176,7 @@ inline int errored(const Keys &k, const std::string &r) {
 
 inline void emitCommon() {
   if (!unsupportedReads.empty()) {
-    std::printf("nvml_unsupported=%s\n", unsupportedReads.c_str());
+    std::printf("nvml_unsupported=%s\n", burnin::devices::sanitizeValue(unsupportedReads).c_str());
     // Counted as well as listed, so a profile can gate on "the driver answered
     // every question we asked" without parsing a string.
     long count = 1;
@@ -1185,7 +1185,7 @@ inline void emitCommon() {
     }
     std::printf("unsupported_reads=%ld\n", count);
   }
-  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
   std::fflush(stdout);
 }
 
@@ -1267,7 +1267,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     std::printf("xid_log_dropped=1\n");
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
   } else if (!m.xidUnavailableReason.empty()) {
-    std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+    std::printf("xid_source_detail=%s\n", burnin::devices::sanitizeValue(m.xidUnavailableReason).c_str());
   }
   // Fatal lines by the signature table. Printed with the same discipline as
   // xid_count: a number only from a clean watch (zero included), or when a
@@ -1275,7 +1275,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   if (xidClean || m.xidFatalOnTest > 0 || m.xidFatalElsewhere > 0) {
     std::printf("xid_fatal_count=%ld\n", m.xidFatalOnTest);
     std::printf("xid_fatal_other_devices=%ld\n", m.xidFatalElsewhere);
-    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", m.xidFatalLabel.c_str());
+    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(m.xidFatalLabel).c_str());
   }
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
@@ -1512,9 +1512,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   // alone gets the wire-compatible, unindexed keys a single-device fleet has
   // always parsed.
   if (d->index == 0) {
-    std::printf("gpu_name=%s\n", d->props.name);
-    std::printf("compute_cap=%s\n", d->computeCap.c_str());
-    if (d->busIdOk) std::printf("pci_bus_id=%s\n", d->busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d->props.name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(d->computeCap).c_str());
+    if (d->busIdOk) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d->busId).c_str());
   }
 
   // Resolve the NVML handle for THIS device. Prefer the PCI bus id: NVML index
@@ -2623,7 +2623,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};
     if (nvml.systemGetDriverVersion(driver, sizeof(driver)) == nvmlrt::kSuccess) {
-      std::printf("driver_version=%s\n", driver);
+      std::printf("driver_version=%s\n", burnin::devices::sanitizeValue(driver).c_str());
     }
   }
 
@@ -2839,7 +2839,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
             labels += kReasonBits[i].label;
           }
         }
-        std::printf("throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str());
+        std::printf("throttle_reasons=%s\n", burnin::devices::sanitizeValue(labels.empty() ? "none" : labels.c_str()).c_str());
         std::printf("thermal_throttle_latched=%s\n",
                     (d0.s.reasonMask & kThermalReasons) != 0 ? "true" : "false");
         // Duty-cycle evidence (power-swing only): the same label rendering as
@@ -2856,7 +2856,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
               swingLabels += kReasonBits[i].label;
             }
           }
-          std::printf("swing_new_throttle_reasons=%s\n", swingLabels.empty() ? "none" : swingLabels.c_str());
+          std::printf("swing_new_throttle_reasons=%s\n", burnin::devices::sanitizeValue(swingLabels.empty() ? "none" : swingLabels.c_str()).c_str());
         }
       }
     }
