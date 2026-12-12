@@ -122,7 +122,7 @@ int emitMarker(const char *marker, const std::string &reason, int code) {
 	// The RAS deltas as evidence on every path; a no-op once the pass path
 	// has already printed and judged them.
 	amdras::process().Close(stdout, nullptr);
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
 	if (reason.empty()) {
 		std::printf("%s\n", marker);
 	} else {
@@ -723,7 +723,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	std::vector<DeviceResult> results(planCount);
 	if (conc.mode == devices::Concurrency::All) {
@@ -747,8 +747,8 @@ static int runMain() {
 
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(d0.gfxTarget).c_str());
 		if (d0.ratedKnown) std::printf("rated_boost_clock_mhz=%.0f\n", d0.ratedMHz);
 		if (d0.ratedMemKnown) {
 			std::printf("rated_mem_clock_mhz=%.0f\n", d0.ratedMemMHz);
@@ -841,8 +841,8 @@ static int runMain() {
 			std::printf("hip_count_unit=%s\n", d0.hipCountIsWgp ? "wgp" : "cu");
 		}
 		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
-		std::printf("throttle_classification=%s\n", d0.throttleClassification);
-		std::printf("idle_clock_lock_suspected=%s\n", d0.idleClockLock);
+		std::printf("throttle_classification=%s\n", burnin::devices::sanitizeValue(d0.throttleClassification).c_str());
+		std::printf("idle_clock_lock_suspected=%s\n", burnin::devices::sanitizeValue(d0.idleClockLock).c_str());
 		if (d0.apu) {
 			std::printf("apu_detected=true\n");
 			if (d0.cpuKnown) std::printf("cpu_utilization_pct=%.2f\n", d0.meanCpu);
@@ -850,7 +850,7 @@ static int runMain() {
 			if (d0.powerShared) std::printf("contended_clock_pct=%.2f\n", d0.contendedClockPct);
 		}
 		std::printf("clock_floor_applied_pct=%.2f\n", d0.floorAppliedPct);
-		std::printf("clock_floor_basis=%s\n", d0.floorBasis);
+		std::printf("clock_floor_basis=%s\n", burnin::devices::sanitizeValue(d0.floorBasis).c_str());
 	}
 
 	const std::vector<devices::SpreadSpec> spreads = {

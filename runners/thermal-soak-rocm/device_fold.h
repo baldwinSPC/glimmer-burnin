@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -601,15 +602,37 @@ inline Spread spreadOf(const std::vector<DeviceReport> &devs, const char *key, b
 
 // ── Output ─────────────────────────────────────────────────────────────────
 
+// kMaxValueBytes caps one printed value, the same bound as the Go runners'
+// flatten(). A value is evidence and its tail is often the point, so the cap is
+// generous; it exists so that no single line can crowd the settled metrics and
+// the verdict marker out of a byte-limited log read.
+constexpr std::size_t kMaxValueBytes = 4096;
+
 // sanitizeValue keeps a printed value on its line: every control character (a
-// newline, a CR, a tab) becomes a space. A device name or bus id comes from a
+// newline, a CR, a tab, any other C0 byte, DEL, and a UTF-8 C1 control such as
+// NEL) becomes a space, and a value longer than kMaxValueBytes is cut on a
+// UTF-8 boundary and marked with "...". A device name or bus id comes from a
 // driver, not from this code, and a newline in it would split its key=value
 // line, making the tail the run's Message or a key nobody emitted. A runner
 // prints every string value it did not write itself through this.
 inline std::string sanitizeValue(const char *s) {
-  std::string out = s != nullptr ? s : "";
-  for (char &ch : out) {
-    if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+  std::string out;
+  if (s == nullptr) return out;
+  for (std::size_t i = 0; s[i] != '\0'; i++) {
+    const unsigned char ch = static_cast<unsigned char>(s[i]);
+    const unsigned char next = static_cast<unsigned char>(s[i + 1]);
+    if (ch == 0xc2 && next >= 0x80 && next <= 0x9f) {
+      out += ' ';  // U+0080..U+009F: two bytes in UTF-8, one space here
+      i++;
+      continue;
+    }
+    out += (ch < 0x20 || ch == 0x7f) ? ' ' : static_cast<char>(ch);
+  }
+  if (out.size() > kMaxValueBytes) {
+    std::size_t cut = kMaxValueBytes;
+    while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xc0) == 0x80) cut--;
+    out.resize(cut);
+    out += "...";
   }
   return out;
 }

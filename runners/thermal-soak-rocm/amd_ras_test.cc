@@ -212,6 +212,14 @@ int main() {
 		check(Judge(n, nullptr), "unclean block name still fails");
 	}
 
+	// sanitising: no control character survives, and the length is capped
+	{
+		check(detail::SanitizeValue("card\nAMD_SKIP\x01") == "card AMD_SKIP ", "control characters become spaces");
+		check(detail::SanitizeValue("a\xc2\x85" "b") == "a b", "a UTF-8 C1 control (NEL) becomes one space");
+		check(detail::SanitizeValue(std::string(5000, 'x')) == std::string(4096, 'x') + "...",
+		      "a value over 4096 bytes is cut and marked");
+	}
+
 	fs::remove_all(root);
 	if (failures) {
 		std::printf("%d failure(s)\n", failures);

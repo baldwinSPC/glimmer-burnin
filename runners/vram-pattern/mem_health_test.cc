@@ -379,6 +379,14 @@ int main() {
     setenv("BURNIN_KMSG_PATH", tmpl, 1);
   }
 
+  {
+    // Sanitising: no control character survives, and the length is capped.
+    check(mh::sanitizeLine("a\nKEY_SKIP\rb\x1b\x7f") == "a KEY_SKIP b  ", "control characters become spaces");
+    check(mh::sanitizeLine("a\xc2\x85" "b") == "a b", "a UTF-8 C1 control (NEL) becomes one space");
+    check(mh::sanitizeLine(std::string(5000, 'x')) == std::string(4096, 'x') + "...",
+          "a line over 4096 bytes is cut and marked");
+  }
+
   unlink(tmpl);
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

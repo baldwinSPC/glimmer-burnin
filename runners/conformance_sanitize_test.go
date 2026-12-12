@@ -34,13 +34,14 @@ import (
 // parameter that every caller in the runner fills with one of those. Anything
 // else printed to a writer that is not stderr is reported.
 //
-// The C++ scan is coarser, because there is nothing finer to check against:
-// no C++ runner has a sanitising helper at all yet, so any `key=%s` printf of a
-// non-literal makes the runner a violator.
+// The C++ scan is coarser, because it is textual: any `key=%s` printf whose
+// argument is not fixed text and does not pass through a sanitiser makes the
+// runner a violator. The C++ sanitiser is device_fold.h's
+// burnin::devices::sanitizeValue (byte-identical in every runner); the
+// narrower amd_ras.h and mem_health.h printers apply the same rule.
 //
-// Both lists below are RATCHETS. Existing violations are recorded rather than
-// fixed here (#748 is the fix); a new one fails, and so does an entry that no
-// longer occurs, so the lists can only shrink.
+// Both lists below are RATCHETS, and both are now empty: a new violation fails,
+// and so would an entry that no longer occurs.
 
 // knownUnsanitisedGo is "runner/file.go: func: argument" for every print that
 // reaches stdout without a sanitiser today.
@@ -48,20 +49,7 @@ var knownUnsanitisedGo = map[string]bool{}
 
 // knownUnsanitisedCxx lists the C++/CUDA/HIP runners that print a non-literal
 // string value with no sanitiser.
-var knownUnsanitisedCxx = map[string]bool{
-	"clockprobe":         true,
-	"clockprobe-rocm":    true,
-	"compute-smoke":      true,
-	"compute-smoke-rocm": true,
-	"gemm-sweep":         true,
-	"gpu-burn":           true,
-	"memory-bw":          true,
-	"memory-bw-rocm":     true,
-	"nccl-rocm":          true,
-	"power-swing":        true,
-	"thermal-soak":       true,
-	"thermal-soak-rocm":  true,
-}
+var knownUnsanitisedCxx = map[string]bool{}
 
 func TestEveryGoRunnerPrintsValuesThroughASanitiser(t *testing.T) {
 	found := map[string]bool{}
@@ -491,11 +479,13 @@ func unsanitisedCxxPrints(t *testing.T, dir string) []string {
 }
 
 // onlyLiteralArgs is true when everything after the format is fixed text: a
-// string literal, a kConstant or MACRO, or a ternary choosing between
-// literals. Those cannot carry a newline the source did not put there.
+// string literal, a kConstant or MACRO, or a ternary (or a chain of them)
+// choosing between literals, whatever its conditions name — `x == ns::kOn ?
+// "on" : "off"` included. Those cannot carry a newline the source did not put
+// there.
 var (
 	cxxStringLiteral = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-	cxxFixedArg      = regexp.MustCompile(`^(?:k[A-Z]\w*|[A-Z][A-Z0-9_]+|[\w.\->()! &|=]*\?\s*:)$`)
+	cxxFixedArg      = regexp.MustCompile(`^(?:k[A-Z]\w*|[A-Z][A-Z0-9_]+|(?:[\w.\->()! &|=:]*\?\s*:\s*)+)$`)
 )
 
 func onlyLiteralArgs(stmt string) bool {
@@ -517,4 +507,23 @@ func onlyLiteralArgs(stmt string) bool {
 		}
 	}
 	return true
+}
+
+// TestOnlyLiteralArgs pins what the C++ scan treats as fixed text, so that
+// widening it to qualified names cannot also let a runtime string through.
+func TestOnlyLiteralArgs(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		`std::printf("mig_mode=%s\n", current == nvmlrt::kMigEnable ? "enabled" : "disabled")`:                 true,
+		`std::printf("pulse_sync=%s\n", barrier.enabled ? "group-barrier" : shared ? "shared-clock" : "node")`: true,
+		`std::printf("source=%s\n", kSourceName)`:                                                              true,
+		`std::printf("throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str())`:                       false,
+		`std::printf("gpu_name=%s\n", d0.name.c_str())`:                                                        false,
+		`std::printf("concurrency=%s\n", devices::concurrencyName(conc.mode))`:                                 false,
+		`std::printf("x=%s\n", ok ? "a" : ns::other)`:                                                          false,
+		`std::printf("x=%s\n", ok ? "a" : flag ? name : "b")`:                                                  false,
+	} {
+		if got := onlyLiteralArgs(stmt); got != want {
+			t.Errorf("onlyLiteralArgs(%s) = %v, want %v", stmt, got, want)
+		}
+	}
 }

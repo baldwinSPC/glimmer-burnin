@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "device_fold.h"
 #include "device_handles.h"
 
 // The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
@@ -67,7 +68,7 @@ __global__ void triadKernel(float *y, const float *x, const float *z, float a, s
 }
 
 static int fail3(const char *what, cudaError_t e) {
-  std::printf("managed_triad_error=%s: %s\n", what, cudaGetErrorString(e));
+  std::printf("managed_triad_error=%s: %s\n", burnin::devices::sanitizeValue(what).c_str(), burnin::devices::sanitizeValue(cudaGetErrorString(e)).c_str());
   return 3;
 }
 

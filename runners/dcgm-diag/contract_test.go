@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -195,6 +196,40 @@ func TestSanitizeTruncatesOnARuneBoundary(t *testing.T) {
 		if !utf8.ValidString(got) {
 			t.Errorf("pad=%d: sanitize produced invalid UTF-8: %q", pad, got)
 		}
+	}
+}
+
+// The stamped sanitisers (#748): no control character of any kind survives,
+// so nothing a reader or a terminal treats as a line break or a command
+// reaches stdout, and flatten, the uncapped-for-prose variant, is still
+// bounded so one value cannot crowd the verdict out of a byte-limited read.
+func TestStampedSanitisersDropEveryControlAndCapLength(t *testing.T) {
+	hostile := "a\x00b\x1b[2Jc\vd\fe\u0085f g h\x7fi\nFAKE_SKIP\rk=1"
+	for name, fn := range map[string]func(string) string{"sanitize": sanitize, "flatten": flatten} {
+		got := fn(hostile)
+		if want := "a b [2Jc d e f g h i FAKE_SKIP k=1"; got != want {
+			t.Errorf("%s(%q) = %q, want %q", name, hostile, got, want)
+		}
+		for _, r := range got {
+			if unicode.IsControl(r) {
+				t.Errorf("%s left control character %U in %q", name, r, got)
+			}
+		}
+		res := runner.Parse("dcgm-diag", "reason="+got+"\n", 0)
+		if len(res.Metrics) != 1 || res.Message != "" {
+			t.Errorf("%s: a sanitised value parsed as more than one line: metrics=%v message=%q", name, res.Metrics, res.Message)
+		}
+	}
+
+	long := strings.Repeat("x", 10000)
+	if got := flatten(long); len(got) != 4096+len("…") {
+		t.Errorf("flatten kept %d bytes of a 10000-byte value; want a 4096-byte cut plus the marker", len(got))
+	}
+	if got := flatten(strings.Repeat("y", 4096)); len(got) != 4096 {
+		t.Errorf("flatten cut a value at the cap: %d bytes", len(got))
+	}
+	if got := sanitize(long); len(got) != 300+len("…") {
+		t.Errorf("sanitize kept %d bytes; want 300 plus the marker", len(got))
 	}
 }
 

@@ -394,9 +394,9 @@ void processDevice(int index, DeviceResult *out) {
 	// needs it) and is the one identity field that can fail independently, so
 	// it alone is gated.
 	if (index == 0) {
-		std::printf("gpu_name=%s\ngfx_target=%s\nwarp_size=%d\n", out->name.c_str(),
-		            out->computeCap.c_str(), out->warpSize);
-		if (out->identityRead) std::printf("pci_bus_id=%s\n", out->busId.c_str());
+		std::printf("gpu_name=%s\ngfx_target=%s\nwarp_size=%d\n", burnin::devices::sanitizeValue(out->name).c_str(),
+		            burnin::devices::sanitizeValue(out->computeCap).c_str(), out->warpSize);
+		if (out->identityRead) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(out->busId).c_str());
 	}
 
 	// ── the three arch questions, in order, before any matrix kernel runs ─────

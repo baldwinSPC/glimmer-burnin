@@ -90,6 +90,7 @@
 
 #include "amd_ras.h"
 #include "collective_bw.h"
+#include "device_fold.h"
 #include "fabric_counters.h"
 #include "gfx_offload.h"
 #include "rccl_transport.h"
@@ -206,7 +207,7 @@ void emitTransport() {
 	}
 	const std::string observed = burnin::ClassifyTransport(log);
 	if (observed.empty()) return;
-	std::printf("nccl_transport=%s\n", observed.c_str());
+	std::printf("nccl_transport=%s\n", burnin::devices::sanitizeValue(observed).c_str());
 	if (!g_expectedTransport.empty()) {
 		std::printf("nccl_transport_matches=%d\n", burnin::TransportMatches(observed, g_expectedTransport) ? 1 : 0);
 	}
@@ -1029,7 +1030,7 @@ int main() {
 		hipDeviceProp_t props;
 		std::memset(&props, 0, sizeof(props));
 		HIP_CHECK(hipGetDeviceProperties(&props, c.dev[i]));
-		if (i == 0) std::printf("gpu_name=%s\ngfx_target=%s\n", props.name, props.gcnArchName);
+		if (i == 0) std::printf("gpu_name=%s\ngfx_target=%s\n", burnin::devices::sanitizeValue(props.name).c_str(), burnin::devices::sanitizeValue(props.gcnArchName).c_str());
 		std::fprintf(stderr, "rccl_pair: local device %d of %d: %s (%s)\n", i, c.perRank, props.name,
 		             props.gcnArchName);
 	}

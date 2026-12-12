@@ -141,7 +141,7 @@ static int runMain() {
 	} else {
 		maxTempC = pick.edgeC;
 		std::printf("temp_ceiling_class=%s\ntemp_ceiling_source=%s\n",
-		            pick.classes.empty() ? "none" : pick.classes.c_str(),
+		            burnin::devices::sanitizeValue(pick.classes.empty() ? "none" : pick.classes.c_str()).c_str(),
 		            pick.known ? "class" : "fallback");
 	}
 	std::printf("clock_floor_pct=%.2f\ntemp_ceiling_c=%.2f\n", minClockPct, maxTempC);

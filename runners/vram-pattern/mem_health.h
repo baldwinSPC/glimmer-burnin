@@ -500,13 +500,29 @@ private:
 };
 
 // sanitizeLine keeps a printed key, value or device line on its own line:
-// every control character (a newline above all) becomes a space, so a value
-// read from the driver or the kernel log cannot split the line and plant a
-// key, or become the run's marker.
+// every control character (a newline above all, any other C0 byte, DEL, and a
+// UTF-8 C1 control such as NEL) becomes a space, so a value read from the
+// driver or the kernel log cannot split the line and plant a key, or become the
+// run's marker. A line over 4096 bytes is cut on a UTF-8 boundary and marked
+// "...", the same rule as device_fold.h's sanitizeValue.
 inline std::string sanitizeLine(const std::string &s) {
-  std::string out = s;
-  for (auto &c : out) {
-    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+  constexpr std::size_t kMaxBytes = 4096;
+  std::string out;
+  for (std::size_t i = 0; i < s.size(); i++) {
+    const unsigned char ch = static_cast<unsigned char>(s[i]);
+    if (ch == 0xc2 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) >= 0x80 &&
+        static_cast<unsigned char>(s[i + 1]) <= 0x9f) {
+      out += ' ';
+      i++;
+      continue;
+    }
+    out += (ch < 0x20 || ch == 0x7f) ? ' ' : static_cast<char>(ch);
+  }
+  if (out.size() > kMaxBytes) {
+    std::size_t cut = kMaxBytes;
+    while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xc0) == 0x80) cut--;
+    out.resize(cut);
+    out += "...";
   }
   return out;
 }

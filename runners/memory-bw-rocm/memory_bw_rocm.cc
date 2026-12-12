@@ -120,7 +120,7 @@ int emitMarker(const char *marker, const std::string &why, int code) {
 	// The RAS deltas as evidence on every path; a no-op once the pass path
 	// has already printed and judged them.
 	amdras::process().Close(stdout, nullptr);
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
@@ -750,7 +750,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	// ── run every device ─────────────────────────────────────────────────────
 	std::vector<DeviceResult> results(planCount);
@@ -777,8 +777,8 @@ static int runMain() {
 	// why identity keys keep the first device's meaning.
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(d0.gfxTarget).c_str());
 		std::printf("device_memory_total_bytes=%llu\n", d0.deviceMemoryTotalBytes);
 	}
 
