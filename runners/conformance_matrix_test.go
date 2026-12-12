@@ -344,6 +344,10 @@ var conformanceMatrix = map[string]conformance{
 				env:    map[string]string{"BURNIN_DURATION_SECONDS": "5"},
 				want:   runner.VerdictSkip,
 				marker: `^DISK_IO_SKIP: `,
+				// With no DISK_IO_PATH the runner discovers the NVMe-backed
+				// mounts in its own mount namespace, which on a host with local
+				// NVMe (some CI runners) are the host's: there is then a path.
+				requireAbsent: []string{"/sys/block/nvme*"},
 			},
 		},
 		delegated: map[caseID][]string{
