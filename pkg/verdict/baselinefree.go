@@ -30,6 +30,10 @@ var spreadGateKinds = map[contract.TestKind][]string{
 	contract.KindClockProbe:  {"sustainedClockSpreadPct", "fmaThroughputSpreadPct"},
 	contract.KindGemmSweep:   {"gemmThroughputSpreadPct"},
 	contract.KindFabricSoak:  {"railBandwidthSpreadPct"},
+	// Both p2p-link-soak images print these through the shared p2p_soak.h. A
+	// single-device node skips rather than printing, and the window spread is
+	// n/a on a one-window budget; RequiredIfMeasurable covers both.
+	contract.KindP2PLinkSoak: {"p2pLinkBandwidthSpreadPct", "p2pLinkWindowSpreadPct"},
 }
 
 // BaselineFreeGates returns the thresholds that need no baseline for a built-in
