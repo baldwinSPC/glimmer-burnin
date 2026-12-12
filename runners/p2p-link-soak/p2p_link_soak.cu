@@ -202,7 +202,9 @@ int main() {
   // ── which devices ─────────────────────────────────────────────────────────
   int visible = 0;
   const cudaError_t ce = cudaGetDeviceCount(&visible);
-  if (ce == cudaErrorNoDevice || ce == cudaErrorInsufficientDriver) {
+  // Only cudaErrorNoDevice means "no device". An insufficient driver on a node
+  // whose pod was handed GPUs is a broken node, and a Skip would certify it.
+  if (ce == cudaErrorNoDevice) {
     visible = 0;
   } else if (ce != cudaSuccess) {
     return p2psoak::finish(stdout, p2psoak::Result::Error, cudaWhy("cudaGetDeviceCount", ce));

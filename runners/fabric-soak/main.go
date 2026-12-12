@@ -111,13 +111,15 @@ func run() int {
 	peerHost := strings.TrimSpace(os.Getenv("BURNIN_PEER_HOST"))
 	peerNode := strings.TrimSpace(os.Getenv("BURNIN_PEER_NODE"))
 
-	if os.Getenv("BURNIN_RANK") != "" && role == "" {
+	if os.Getenv("BURNIN_RANK") != "" || os.Getenv("BURNIN_NRANKS") != "" {
 		// An Error, never a Skip (docs/runner-contract.md §5, issue #118): "this
 		// image cannot do Group scope" is a fact about the image, not the
 		// hardware, and a Skip would settle the run around a collective nobody
-		// ran.
-		return fin(exitError, "BURNIN_RANK is set, so this is a Group execution; this runner speaks "+
-			"only the Pair rendezvous. Group-scope fabric soak is not wired up yet")
+		// ran. Either Group variable is enough, as in fabric-bw: keying on
+		// BURNIN_RANK alone let a Group-shaped environment without it fall
+		// through to the no-role Skip below.
+		return fin(exitError, "BURNIN_RANK/BURNIN_NRANKS are set, so this is a Group execution; this runner "+
+			"speaks only the Pair rendezvous. Group-scope fabric soak is not wired up yet")
 	}
 	if role == "" {
 		return fin(exitSkip, "BURNIN_ROLE is not set, so this pod is not half of a Pair — "+

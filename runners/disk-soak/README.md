@@ -39,7 +39,7 @@ load memory, not the device.
 | 0 | `DISK_SOAK_PASS` | every complete pass wrote and verified |
 | 1 | `DISK_SOAK_FAIL: …` | an I/O error after the device was reached, or a block read back wrong |
 | 2 | `DISK_SOAK_SKIP: …` | no declared path, or no `O_DIRECT` |
-| 3 | `DISK_SOAK_ERROR: …` | refused (leftover file, no headroom, bad settings), an open failure, or no complete pass fit the window |
+| 3 | `DISK_SOAK_ERROR: …` | refused (leftover file, no headroom, a relative `DISK_SOAK_PATH`, a `DISK_SOAK_BLOCK_KB` that is not a multiple of 4 KiB or exceeds `DISK_SOAK_SIZE_MB`), an open failure, or no complete pass fit the window |
 
 ### Metrics
 
@@ -62,6 +62,9 @@ A pass the deadline cuts short is neither counted nor timed.
 | `DISK_SOAK_SIZE_MB` | 1024 | bytes per pass; larger than the drive's own cache |
 | `DISK_SOAK_BLOCK_KB` | 1024 | I/O size; a multiple of 4 KiB |
 | `BURNIN_DURATION_SECONDS` | 600 | the soak window |
+
+A value that is not a positive whole number is not refused: the runner logs it
+and uses the default.
 
 ## Licensing
 

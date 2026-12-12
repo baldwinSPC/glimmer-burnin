@@ -45,9 +45,9 @@ threshold on `p2pLinkMinBandwidthGBs`.
 | exit | marker | when |
 |---|---|---|
 | 0 | `P2P_LINK_SOAK_PASS` | as above |
-| 1 | `P2P_LINK_SOAK_FAIL:` | a word arrived corrupted (names the link and count), or a fatal kernel event (e.g. Xid 74, NVLink error) hit a device under test |
+| 1 | `P2P_LINK_SOAK_FAIL:` | a word arrived corrupted (names the link and count), a fatal kernel event (e.g. Xid 74, NVLink error) hit a device under test, or `ExpectedHardwareAbsent`: the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see |
 | 2 | `P2P_LINK_SOAK_SKIP:` | fewer than two devices allocated, or none visible |
-| 3 | `P2P_LINK_SOAK_ERROR:` | a pair has **no peer access path** (every such pair is named), the allocation does not match what is visible, or the CUDA runtime failed — unjudged |
+| 3 | `P2P_LINK_SOAK_ERROR:` | a pair has **no peer access path** (every such pair is named), the allocation does not match what is visible, or the CUDA runtime failed (including a driver older than the image's CUDA runtime) — unjudged |
 
 A node whose GPUs cannot all reach each other is an Error, not a pass over the
 pairs that worked: do not schedule this kind on a node without a full peer

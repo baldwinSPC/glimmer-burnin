@@ -52,6 +52,7 @@ Only these reach exit 1, and all of them are properties of the silicon:
 - `max_rel_error` above the tolerance.
 - An uncorrected ECC error, or a fatal Xid on a device under test, during the
   run (see "Memory health" below).
+- Before anything launches, the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 Exit 1 is the expensive code. A `Fail` is **never retried** by the operator —
 re-running a measurement until it comes out clean would launder a hardware fault

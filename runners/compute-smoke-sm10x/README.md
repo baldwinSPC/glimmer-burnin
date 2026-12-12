@@ -90,7 +90,8 @@ established `Mismatch`.
 The same `mem_health.h` wrap as `compute-smoke` (see its README's "Memory
 health"): ECC, the row remapper, the PCIe link and the kernel log's Xid lines
 are read before the first GEMM and after the last. An uncorrected ECC error or
-a fatal Xid on a device under test during the run fails it (exit 1). This
+a fatal Xid on a device under test during the run fails it (exit 1). So
+does, before anything launches, the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches. This
 image's parts all have HBM with ECC and a row remapper, so these keys are
 numbers rather than `n/a` here; that too is unverified on hardware.
 

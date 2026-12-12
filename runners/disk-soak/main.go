@@ -72,6 +72,8 @@ func run() int {
 		return fin(exitError, "%v", err)
 	}
 
+	// envInt answers a value that is not a positive whole number with the
+	// default (and a log line), so sizeMB and blockKB are positive here.
 	sizeMB := envInt("DISK_SOAK_SIZE_MB", 1024)
 	blockKB := envInt("DISK_SOAK_BLOCK_KB", 1024)
 	duration := envInt("BURNIN_DURATION_SECONDS", 600)
@@ -79,9 +81,6 @@ func run() int {
 	if block <= 0 || block%alignment != 0 {
 		return fin(exitError, "DISK_SOAK_BLOCK_KB=%d is not a positive multiple of the %d-byte alignment "+
 			"O_DIRECT requires", blockKB, alignment)
-	}
-	if sizeMB <= 0 {
-		return fin(exitError, "DISK_SOAK_SIZE_MB=%d writes nothing", sizeMB)
 	}
 	total := uint64(sizeMB) * 1024 * 1024
 	total -= total % uint64(block)

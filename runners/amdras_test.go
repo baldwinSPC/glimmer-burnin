@@ -181,3 +181,22 @@ func TestROCmMemoryRunnersWatchTheKernelLog(t *testing.T) {
 		}
 	}
 }
+
+// power-swing-rocm's pulse mode judged pulse_ecc_uncorrected from the legacy
+// whole-card reader (amdhealth::ReadRas), which sums ue only, so a deferred (de)
+// error during the pulse train passed — while its README, and every other
+// -rocm path, count ue + de. The test above is satisfied by the image's soak
+// core and never looks at the pulse path.
+func TestROCmPulseModeCountsDeferredRASErrors(t *testing.T) {
+	raw, err := os.ReadFile("power-swing-rocm/pulse_train_rocm.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := blockComment.ReplaceAllString(lineComment.ReplaceAllString(string(raw), ""), "")
+	if strings.Contains(code, "amdhealth::ReadRas(") {
+		t.Error("pulse_train_rocm.h reads RAS with amdhealth::ReadRas, which counts ue only; read per block with amdras::ReadCard")
+	}
+	if !strings.Contains(code, "amdras::ReadCard(") || !strings.Contains(code, "kv.second.ue + kv.second.de") {
+		t.Error("pulse_train_rocm.h must count ue + de per block (amdras::ReadCard / amdras::Diff) into pulse_ecc_uncorrected")
+	}
+}

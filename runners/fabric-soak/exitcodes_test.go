@@ -21,6 +21,8 @@ func TestNoRDMADeviceIsADeclaredSkip(t *testing.T) {
 	t.Setenv("BURNIN_DURATION_SECONDS", "600")
 	t.Setenv("BURNIN_RANK", "")
 	_ = os.Unsetenv("BURNIN_RANK")
+	t.Setenv("BURNIN_NRANKS", "")
+	_ = os.Unsetenv("BURNIN_NRANKS")
 
 	if got := run(); got != exitSkip {
 		t.Fatalf("exit = %d, want %d (FABRIC_SOAK_SKIP: no RDMA device)", got, exitSkip)
@@ -40,12 +42,28 @@ func TestGroupScopeIsAnErrorNotASkip(t *testing.T) {
 	}
 }
 
+// Either Group variable alone is Group scope, as fabric-bw reads it. With only
+// BURNIN_NRANKS set this once fell through to the no-role Skip.
+func TestGroupSizeAloneIsAnError(t *testing.T) {
+	t.Setenv("BURNIN_NRANKS", "8")
+	t.Setenv("BURNIN_RANK", "")
+	_ = os.Unsetenv("BURNIN_RANK")
+	t.Setenv("BURNIN_ROLE", "")
+	_ = os.Unsetenv("BURNIN_ROLE")
+
+	if got := run(); got != exitError {
+		t.Fatalf("exit = %d, want %d — a Skip certifies a collective nobody ran", got, exitError)
+	}
+}
+
 // Node scope (no rendezvous variables at all) stays an honest Skip.
 func TestNodeScopeStillSkips(t *testing.T) {
 	t.Setenv("BURNIN_ROLE", "")
 	_ = os.Unsetenv("BURNIN_ROLE")
 	t.Setenv("BURNIN_RANK", "")
 	_ = os.Unsetenv("BURNIN_RANK")
+	t.Setenv("BURNIN_NRANKS", "")
+	_ = os.Unsetenv("BURNIN_NRANKS")
 
 	if got := run(); got != exitSkip {
 		t.Fatalf("exit = %d, want %d", got, exitSkip)
