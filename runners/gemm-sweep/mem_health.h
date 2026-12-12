@@ -5,20 +5,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// SHARED FILE. Byte-identical in vram-pattern, memory-bw, clockprobe and
-// gemm-sweep; runners/sharedsource_test.go fails if a copy drifts. Each runner
-// is its own Docker build context, so the copies cannot be one file.
+// SHARED FILE. Byte-identical in vram-pattern, memory-bw, clockprobe,
+// gemm-sweep, compute-smoke and compute-smoke-sm10x; runners/sharedsource_test.go
+// fails if a copy drifts, and kmsg/ beside it is the soak family's copy, held to
+// it the same way. Each runner is its own Docker build context, so the copies
+// cannot be one file.
 //
 // Host code only, with no CUDA in it: NVML is reached through the function
 // pointers of nvmlrt::Library, so mem_health_test.cc fills those pointers with
 // a fake driver and checks every decision below with a plain C++ compiler.
 //
 // WHY. vram-pattern saw ECC only as cudaErrorECCUncorrectable, so HBM that
-// corrected its way through a pattern test passed; memory-bw, clockprobe and
-// gemm-sweep read no ECC and watched no Xid at all; and memory-bw, whose fault
-// is a downgraded link, never read the link. This header is the one reading
-// all four runners share, so a counter means the same thing whichever of them
-// printed it, and the soak family's rules carry over unchanged:
+// corrected its way through a pattern test passed; memory-bw, clockprobe,
+// gemm-sweep and compute-smoke read no ECC and watched no Xid at all; and
+// memory-bw, whose fault is a downgraded link, never read the link. This header
+// is the one reading every runner above shares, so a counter means the same
+// thing whichever of them printed it, and the soak family's rules carry over
+// unchanged:
 //
 //   - Window counts are the difference of NVML's VOLATILE counters across the
 //     window, summed over the devices measured. A lifetime total is the
@@ -352,7 +355,7 @@ public:
   // calls it; a long runner may call it periodically so the ring buffer cannot
   // wrap past an Xid before the end.
   void drainKernelLog() {
-    watch_.Collect([&](const std::string &line) { tally_.ObserveNvidia(line); });
+    watch_.Collect([&](const burnin::kmsg::Record &r) { tally_.ObserveNvidia(r); });
   }
 
   // end closes the window: the kernel log is drained and every device read again.

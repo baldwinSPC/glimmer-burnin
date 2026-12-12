@@ -169,7 +169,8 @@ func TestEveryCudaRunnerCarriesTheOneNvmlHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the soak header: %v", err)
 	}
-	for _, dir := range []string{gpuBurnDir, powerSwingDir, clockprobeDir, "../gemm-sweep", "../vram-pattern", "../memory-bw"} {
+	for _, dir := range []string{gpuBurnDir, powerSwingDir, clockprobeDir, "../gemm-sweep", "../vram-pattern", "../memory-bw",
+		"../compute-smoke", "../compute-smoke-sm10x"} {
 		got, err := os.ReadFile(filepath.Join(dir, "nvml_dynamic.h"))
 		if err != nil {
 			t.Errorf("%s must carry nvml_dynamic.h: %v", dir, err)

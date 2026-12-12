@@ -84,13 +84,12 @@ func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {
 	byName := map[string]map[string][]string{}
 
 	for _, d := range dirs {
-		entries, err := os.ReadDir(d)
+		names, err := sourceNames(d)
 		if err != nil {
 			t.Fatalf("reading %s: %v", d, err)
 		}
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() || perRunner[name] ||
+		for _, name := range names {
+			if perRunner[name] ||
 				strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_test.cc") {
 				continue
 			}
@@ -152,6 +151,38 @@ func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {
 		t.Fatal("found no source file shared between runners, which cannot be right — " +
 			"if the duplication genuinely ended, remove this guard with it")
 	}
+}
+
+// sourceNames lists a runner directory's files, and those one level down in
+// its subdirectories as "sub/name". The subdirectory level is not optional:
+// kmsg/kmsg_watch.h and kmsg/kernsig_table.h are shared by a dozen runners, and
+// a sweep of the top level alone let four of them keep a stale copy of both
+// while every other copy moved on. testdata holds fixtures, not sources.
+func sourceNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			out = append(out, e.Name())
+			continue
+		}
+		if e.Name() == "testdata" {
+			continue
+		}
+		sub, err := os.ReadDir(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range sub {
+			if !f.IsDir() {
+				out = append(out, e.Name()+"/"+f.Name())
+			}
+		}
+	}
+	return out, nil
 }
 
 // TestEveryDeclaredDivergenceIsReal keeps the divergent map honest in the other

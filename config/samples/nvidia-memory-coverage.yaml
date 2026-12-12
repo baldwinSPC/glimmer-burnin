@@ -17,11 +17,13 @@
 # corrected-ECC ceilings below are starting points, not measurements: retune
 # them against your own fleet before trusting a failure on them.
 #
-# memory-bw reads the PCIe link (pcieLinkGenDeficit, pcieLinkWidthDeficit,
-# taken under load) and prints it beside each device's H2D/D2H figure. Those
-# two names are not gated here because the registry does not define them yet;
-# gate pcieLinkWidthDeficit Equal 0 (RequiredIfMeasurable) on memory-bandwidth
-# once it does.
+# memory-bw reads the PCIe link under load and prints it beside each
+# device's H2D/D2H figure; its test below gates the width deficit.
+# pcieLinkGenDeficit stays evidence (an idle link drops a generation).
+#
+# compute-smoke wraps its burst in the same reads. The burst is milliseconds,
+# so its window says little about wear; the gates there are the part's state
+# at certification (remapper) and anything fatal during the run.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -84,6 +86,92 @@ spec:
   resources:
     limits:
       # The whole board; set this to the node's GPU count.
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: memory-bw-link-health
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  runner:
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # A card that trained x8 in an x16 slot reads 8 while every compute test
+    # still passes. Taken against the best width seen during the copies, so a
+    # link that only dozed between tests is not short. n/a where NVML exposes
+    # no link (GB10's C2C).
+    - metric: pcieLinkWidthDeficit
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: xidFatalEvents
+      comparison: Equal
+      value: "0"
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "1"
+  resources:
+    limits:
+      nvidia.com/gpu: "8"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: compute-smoke-memory-health
+spec:
+  kind: compute-smoke
+  scope: Node
+  runner:
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - metric: nonfiniteCount
+      comparison: Equal
+      value: "0"
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: xidFatalEvents
+      comparison: Equal
+      value: "0"
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "1"
+  resources:
+    limits:
       nvidia.com/gpu: "8"
 ---
 # The soak's full-HBM mode. BURNIN_SOAK_MEMORY_FRACTION fills that share of
