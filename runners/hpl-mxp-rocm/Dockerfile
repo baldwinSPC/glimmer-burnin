@@ -79,6 +79,10 @@ ARG GPU_TARGETS=""
 # v5.0.7), because the benchmark passes DEVICE pointers to MPI — including to
 # MPI_Allreduce — and only a ROCm-aware MPI accepts those.
 FROM ${ROCM_IMAGE} AS mpi-build
+# Build stages only: the devel image leaves /opt/rocm/lib off the linker's
+# path, and everything linked here (Open MPI, the benchmark) reaches HIP
+# through libopen-pal. The final image sets its own path.
+ENV LD_LIBRARY_PATH=/opt/rocm/lib
 
 ARG UCX_REPO=https://github.com/openucx/ucx.git
 ARG UCX_REF=v1.18.0
@@ -154,9 +158,13 @@ RUN grep -q "Redistribution and use in source and binary forms" /src/ompi/LICENS
 # the devel image happens to have installed cannot become a runtime
 # dependency the final image lacks.  Man pages are disabled because a git
 # checkout carries none prebuilt (upstream's install.sh does the same).
+# The 7.14 devel image does not register /opt/rocm/lib with the dynamic
+# linker, so Open MPI's own tools (ompi_info and the rest), linked against a
+# libopen-pal that needs libamdhip64, are told where it is at link time.
 RUN cd /src/ompi && ./autogen.pl \
     && mkdir build && cd build \
-    && ../configure --prefix=/opt/ompi --with-ucx=/opt/ompi --with-rocm=/opt/rocm \
+    && LDFLAGS="-L/opt/rocm/lib -Wl,-rpath-link,/opt/rocm/lib" \
+       ../configure --prefix=/opt/ompi --with-ucx=/opt/ompi --with-rocm=/opt/rocm \
          --with-hwloc=internal --with-libevent=internal --with-pmix=internal --with-prrte=internal \
          --without-verbs --disable-man-pages --enable-mca-no-build=btl-uct \
          --enable-mca-static=accelerator-rocm \
