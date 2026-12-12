@@ -14,6 +14,8 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report/htmlreport"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report/junitreport"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report/nvvs"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/report/ocpreport"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/report/otlpreport"
 )
 
 // renderers is every format a user can ask for.
@@ -27,6 +29,8 @@ func renderers() map[string]report.Renderer {
 		htmlreport.New().Name():         htmlreport.New(),
 		htmlreport.NewMarkdown().Name(): htmlreport.NewMarkdown(),
 		junitreport.Renderer{}.Name():   junitreport.Renderer{},
+		ocpreport.Renderer{}.Name():     ocpreport.Renderer{},
+		otlpreport.Renderer{}.Name():    otlpreport.Renderer{},
 	}
 }
 
@@ -54,7 +58,7 @@ INPUTS (exactly one)
                   sink and the NodeFingerprints for the nodes it touched
 
 OUTPUT
-  -o        format: %s (default html)
+  -o, --format  format: %s (default html)
   --out     directory to write into; "-" writes a single document to stdout
 
 Rendering the same run through two formats produces two views of one record —
@@ -83,6 +87,7 @@ func runReport(args []string) error {
 	fs.StringVar(&f.run, "run", "", "a BurnInRun as <namespace>/<name>")
 	fs.StringVar(&f.kubeconfig, "kubeconfig", "", "path to a kubeconfig (default: in-cluster, then $KUBECONFIG, then ~/.kube/config)")
 	fs.StringVar(&f.format, "o", "html", "output format")
+	fs.StringVar(&f.format, "format", "html", "output format (same as -o)")
 	fs.StringVar(&f.out, "out", ".", `directory to write into, or "-" for stdout`)
 
 	fs.BoolVar(&f.allowStatusFallback, "allow-status-fallback", false,

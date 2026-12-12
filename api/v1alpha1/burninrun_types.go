@@ -74,6 +74,23 @@ const (
 	ReasonRunForced = "AdmittedByForce"
 	// ReasonTargetsBusy: refused, because an already-active run holds a target.
 	ReasonTargetsBusy = "TargetsBusy"
+	// ReasonAcceleratorModeUndeclared: refused, because a target's
+	// NodeFingerprint records an accelerator mode (MIG, CC, vGPU, an AMD
+	// partition) the profile's spec.acceleratorModes does not accept. The
+	// message names every such node and mode.
+	ReasonAcceleratorModeUndeclared = "AcceleratorModeUndeclared"
+
+	// ConditionAcceleratorModesVerified says whether every target's accelerator
+	// mode was known when the run was admitted. False with reason
+	// ModesNotRecorded lists the targets whose NodeFingerprint records no mode:
+	// they were NOT refused — absence is not a declaration — but the plan-time
+	// check said nothing about them, and only host-health, if the profile runs
+	// it, checks them at all.
+	ConditionAcceleratorModesVerified = "AcceleratorModesVerified"
+	// ReasonModesAccepted: every target recorded modes the profile accepts.
+	ReasonModesAccepted = "ModesAccepted"
+	// ReasonModesNotRecorded: at least one target recorded no mode.
+	ReasonModesNotRecorded = "ModesNotRecorded"
 )
 
 // CancelPolicy decides what happens to work already in flight when a run is
@@ -648,6 +665,19 @@ type TestResult struct {
 	// from it — a soak must never manufacture a number it did not measure, and
 	// fail-closed evaluation of the absence at the end is the correct outcome.
 	AggregatedMetrics map[string]string `json:"aggregatedMetrics,omitempty"`
+
+	// InterruptedFaults sums the windowed counts (miscompares, xidEvents,
+	// kernelFatalErrors and the like; see pkg/verdict.IsWindowedCount) that
+	// segments reported before they ended in Error.
+	//
+	// An errored segment contributes nothing to AggregatedMetrics and does not
+	// advance SegmentsCompleted, because it did not measure a whole window. A
+	// fault it counted before it was cut short still happened, though, and a
+	// retry must not erase it. It is kept here, apart from the aggregate, so it
+	// can only ever count AGAINST the part: it is added to the aggregate only
+	// for a gate a count can break beyond retraction (LessThanOrEqual, or Equal
+	// once passed), and never for a floor that more counted work could clear.
+	InterruptedFaults map[string]string `json:"interruptedFaults,omitempty"`
 
 	// TruncatedAttempts counts the passing segments dropped from Attempts to
 	// keep the status writable.

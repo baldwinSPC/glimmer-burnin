@@ -215,3 +215,49 @@ func TestEthernetFirmwareNeedsTheIoctl(t *testing.T) {
 	}})
 	expect(t, got, map[string]string{"nicFirmwareVersions": "28.39.1002,3.25.0,3.30.0", "nicFirmwareMixed": "1"})
 }
+
+func TestBIOSSettingsOfRecord(t *testing.T) {
+	got := firmware(t, "healthy", nil, firmwareSources{drvinfo: sameFirmware})
+	expect(t, got, map[string]string{
+		"uefiBoot": "1", "secureBootEnabled": "1", "secureBootSetupMode": "0", "iommuEnabled": "1",
+	})
+	if !strings.Contains(got["biosSettingsNotReadable"], "vendor") {
+		t.Errorf("biosSettingsNotReadable = %q, want the reason", got["biosSettingsNotReadable"])
+	}
+
+	// A legacy boot: /sys/firmware is there and efi is not. SecureBoot is
+	// then not a setting this machine has, and there is no IOMMU class.
+	got = firmware(t, "mixed", nil, firmwareSources{drvinfo: sameFirmware})
+	expect(t, got, map[string]string{
+		"uefiBoot": "0", "secureBootEnabled": "n/a", "secureBootSetupMode": "n/a", "iommuEnabled": "n/a",
+	})
+
+	// An IOMMU class with nothing registered is a firmware that left it off.
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "class", "iommu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, m := range biosSettings(root) {
+		out[m.key] = m.val
+	}
+	expect(t, out, map[string]string{"iommuEnabled": "0", "uefiBoot": "n/a"})
+}
+
+func TestGPUUUIDsAreDigested(t *testing.T) {
+	got := firmware(t, "healthy", nvidiaPair, firmwareSources{drvinfo: sameFirmware, nvidiaSMI: smiFixture(t)})
+	d := strings.Split(got["gpuUuidDigests"], ",")
+	if len(d) != 2 || len(d[0]) != 16 || d[0] == d[1] {
+		t.Fatalf("gpuUuidDigests = %q, want two distinct 16-hex digests", got["gpuUuidDigests"])
+	}
+	for k, v := range got {
+		if strings.Contains(v, "GPU-0000") {
+			t.Errorf("%s carries a raw UUID: %q", k, v)
+		}
+	}
+	amd := device{PCIAddress: "0000:86:00.0", VendorID: "0x1002", DeviceID: "0x74a1", Vendor: "amd"}
+	got = firmware(t, "mixed", []device{amd}, firmwareSources{drvinfo: sameFirmware})
+	if len(got["gpuUuidDigests"]) != 16 {
+		t.Errorf("AMD unique_id digest = %q", got["gpuUuidDigests"])
+	}
+}

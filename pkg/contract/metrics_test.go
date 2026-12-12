@@ -259,6 +259,13 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"retentionFirstFlipPattern":  {UnitNone, ThresholdUseEvidence},
 		"retentionMemoryLocked":      {UnitNone, ThresholdUseEvidence},
 		"xidEvents":                  {UnitNone, ThresholdUseAcceptance},
+		"deviceLost":                 {UnitNone, ThresholdUseAcceptance},
+		"xidFatalEvents":             {UnitNone, ThresholdUseAcceptance},
+		"amdgpuFatalEvents":          {UnitNone, ThresholdUseAcceptance},
+		"xidFatalOtherDevices":       {UnitNone, ThresholdUseEvidence},
+		"xidCodes":                   {UnitNone, ThresholdUseEvidence},
+		"amdgpuSignatures":           {UnitNone, ThresholdUseEvidence},
+		"kernelFatalDevices":         {UnitNone, ThresholdUseEvidence},
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
 		"lastXidCode":                {UnitNone, ThresholdUseEvidence},
 		"remappedRows":               {UnitNone, ThresholdUseAcceptance},
@@ -319,6 +326,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pciDeviceIds":           {UnitNone, ThresholdUseEvidence},
 		"acceleratorVendors":     {UnitNone, ThresholdUseEvidence},
 		"acceleratorDrivers":     {UnitNone, ThresholdUseEvidence},
+		"acceleratorModels":      {UnitNone, ThresholdUseEvidence},
+		"acceleratorArchTargets": {UnitNone, ThresholdUseEvidence},
 		"tcpMgmtInterface":       {UnitNone, ThresholdUseEvidence},
 		"computeCap":             {UnitNone, ThresholdUseEvidence},
 		"pciBusId":               {UnitNone, ThresholdUseEvidence},
@@ -522,6 +531,76 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"hostHealthVersion": {UnitNone, ThresholdUseEvidence},
 		"hostHealthStage":   {UnitNone, ThresholdUseEvidence},
 		"hostHealthPanic":   {UnitNone, ThresholdUseEvidence},
+		// Accelerator modes: host-health judges them against
+		// BURNIN_ACCELERATOR_MODES, fingerprint-probe records the sysfs half.
+		// Labels and evidence counts, never gates.
+		"ccMode":                       {UnitNone, ThresholdUseEvidence},
+		"virtualizationMode":           {UnitNone, ThresholdUseEvidence},
+		"computePartition":             {UnitNone, ThresholdUseEvidence},
+		"memoryPartition":              {UnitNone, ThresholdUseEvidence},
+		"acceleratorModesUndeclared":   {UnitNone, ThresholdUseEvidence},
+		"acceleratorComputePartitions": {UnitNone, ThresholdUseEvidence},
+		"acceleratorMemoryPartitions":  {UnitNone, ThresholdUseEvidence},
+		"acceleratorVirtualFunctions":  {UnitNone, ThresholdUseEvidence},
+		"acceleratorSriovVfsEnabled":   {UnitNone, ThresholdUseEvidence},
+		"deviceParts":                  {UnitNone, ThresholdUseEvidence},
+	}
+	// Firmware inventory and manifest conformance (fingerprint-probe,
+	// pkg/verdict.ApplyManifest). Assigned rather than listed above: the
+	// literal is long-lived and widely edited, and nvmeFirmwareRevisions is
+	// also listed there by the disk-io NVMe change, where a duplicate key in
+	// a map literal would not compile. See metrics_shared.go.
+	for _, name := range []string{
+		"biosVersion",
+		"biosVendor",
+		"biosDate",
+		"systemVendor",
+		"systemProductName",
+		"boardVendor",
+		"boardName",
+		"systemSerialDigest",
+		"boardSerialDigest",
+		"bmcFirmwareVersion",
+		"gpuVbiosVersions",
+		"gpuInforomVersions",
+		"gpuSerialDigests",
+		"gpuBoardPartNumbers",
+		"cudaVersion",
+		"nicFirmwareVersions",
+		"nvmeFirmwareRevisions",
+		"manifestDetail",
+		"gpuUuidDigests",
+		"biosSettingsNotReadable",
+		"inventoryChangeDetail",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseEvidence}
+	}
+	for _, name := range []string{
+		"gpuVbiosMixed",
+		"gpuInforomMixed",
+		"nicFirmwareMixed",
+		"nvmeFirmwareMixed",
+		"manifestNonConformant",
+		"biosVersionConformant",
+		"bmcFirmwareVersionConformant",
+		"gpuVbiosVersionsConformant",
+		"gpuInforomVersionsConformant",
+		"nicFirmwareVersionsConformant",
+		"nvmeFirmwareRevisionsConformant",
+		"uefiBoot",
+		"inventoryChangedComponents",
+		"fingerprintDrifted",
+		"secureBootEnabled",
+		"secureBootSetupMode",
+		"iommuEnabled",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseAcceptance}
 	}
 	// Firmware inventory and manifest conformance (fingerprint-probe,
 	// pkg/verdict.ApplyManifest). Assigned rather than listed above: the

@@ -139,6 +139,10 @@ func readFirmware(sysfs, procfs string, devices []device, src firmwareSources) [
 	count("gpuInforomMixed", gpu.inforom.mixed(), gpu.inforom.ok && gpu.nvidia > 0)
 	label("gpuSerialDigests", strings.Join(gpu.serials, ","))
 	label("gpuBoardPartNumbers", strings.Join(sortedKeys(gpu.parts), ","))
+	// UUIDs identify the device, not the model, so a swapped card changes the
+	// list with no other field moving. Digested like serials: a UUID is a
+	// stable device identity and does not belong in every delivered envelope.
+	label("gpuUuidDigests", strings.Join(gpu.uuids, ","))
 	label("driverVersion", gpu.driver)
 	label("cudaVersion", gpu.cuda)
 
@@ -146,6 +150,9 @@ func readFirmware(sysfs, procfs string, devices []device, src firmwareSources) [
 	nic := nicFirmware(sysfs, src.drvinfo)
 	versions("nicFirmwareVersions", nic.versions(), nic.ok)
 	count("nicFirmwareMixed", nic.mixed(), nic.ok)
+
+	// --- BIOS settings the OS can read back. ---
+	out = append(out, biosSettings(sysfs)...)
 
 	// --- NVMe controllers. ---
 	nvme, pairs := nvmeFirmware(sysfs)
@@ -213,6 +220,7 @@ type gpuInventory struct {
 	vbios, inforom fwSet
 	nvidia         int
 	serials        []string
+	uuids          []string
 	parts          map[string]bool
 	driver, cuda   string
 }
@@ -255,6 +263,9 @@ func gpuFirmware(sysfs, procfs string, devices []device, nvidiaSMI func() ([]byt
 				if dg := serialDigest(e.Serial); dg != "" && !unknownValue(e.Serial) {
 					g.serials = append(g.serials, dg)
 				}
+				if dg := serialDigest(e.UUID); dg != "" && !unknownValue(e.UUID) {
+					g.uuids = append(g.uuids, dg)
+				}
 				if !unknownValue(e.BoardPart) {
 					g.parts[cleanVersion(e.BoardPart)] = true
 				}
@@ -268,6 +279,11 @@ func gpuFirmware(sysfs, procfs string, devices []device, nvidiaSMI func() ([]byt
 			vbios = readTrim(filepath.Join(dir, "vbios_version"))
 			if dg := serialDigest(readTrim(filepath.Join(dir, "serial_number"))); dg != "" {
 				g.serials = append(g.serials, dg)
+			}
+			// amdgpu's unique_id is the GPU's own 64-bit identity, AMD's
+			// counterpart of an NVIDIA UUID.
+			if dg := serialDigest(readTrim(filepath.Join(dir, "unique_id"))); dg != "" {
+				g.uuids = append(g.uuids, dg)
 			}
 		}
 		if model == "" {
@@ -294,6 +310,7 @@ type smiGPU struct {
 	ID          string `xml:"id,attr"`
 	ProductName string `xml:"product_name"`
 	Serial      string `xml:"serial"`
+	UUID        string `xml:"uuid"`
 	VBIOS       string `xml:"vbios_version"`
 	BoardPart   string `xml:"board_part_number"`
 	Inforom     struct {

@@ -289,6 +289,7 @@ func (r *BurnInRunReconciler) startGroup(
 
 	pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[groupRootRank], r.vendorFor(ctx, nodes[groupRootRank]), run.Spec.Target,
 		groupRendezvous(groupRootRank, nodes, svc.Name))
+	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
 		// and it is machinery, not hardware.
@@ -399,6 +400,7 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		}
 		pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[rank], r.vendorFor(ctx, nodes[rank]), run.Spec.Target,
 			groupRendezvous(rank, nodes, service))
+		setRunNodeCount(pod, len(p.Targets))
 		if buildErr != nil {
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root,
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})

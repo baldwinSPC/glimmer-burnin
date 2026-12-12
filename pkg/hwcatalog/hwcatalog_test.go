@@ -3,8 +3,11 @@ package hwcatalog
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // The provenance rule the whole package exists for: a value that is not
@@ -193,5 +196,30 @@ func TestProvenanceString(t *testing.T) {
 	var f Fact[int]
 	if f.Known() {
 		t.Error("the zero Fact must be unknown")
+	}
+}
+
+func TestVendorNamesAreTheContractsNames(t *testing.T) {
+	for _, e := range entries {
+		name := VendorName(e.Vendor)
+		if name == "" {
+			t.Errorf("%s: vendor %04x has no name", e.Key, e.Vendor)
+		}
+		if !slices.Contains(contract.AcceleratorVendors, name) {
+			t.Errorf("%s: vendor name %q is not in contract.AcceleratorVendors", e.Key, name)
+		}
+	}
+	if VendorName(0x8086) != "" {
+		t.Error("a vendor the catalog does not cover was given a name")
+	}
+}
+
+// sm_103 parts must say so where a reader looks: runner Dockerfiles describe
+// sm_100 as covering them, which is compatibility, not their native target.
+func TestSM103PartsCarryTheNativeTargetNote(t *testing.T) {
+	for _, e := range All() {
+		if e.ArchTarget.Value == "sm_103" && !strings.Contains(e.Notes, "native target is sm_103") {
+			t.Errorf("%s %s is sm_103 but its notes do not say so", e.Key, e.Model)
+		}
 	}
 }

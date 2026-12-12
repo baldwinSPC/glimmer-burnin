@@ -8,12 +8,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
@@ -178,6 +188,10 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 	if err := refuseReservedEnvOverride(tests); err != nil {
 		return nil, err
 	}
+	tests, err := renderModePolicy(profile, tests)
+	if err != nil {
+		return nil, err
+	}
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}
@@ -231,7 +245,8 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 			Parent: t.Parent,
 			// The manifest read from spec.manifestRef at start; pinned here
 			// for the same reason. See manifest.go.
-			Manifest: t.Manifest,
+			Manifest:         t.Manifest,
+			ManifestsByModel: t.ManifestsByModel,
 		})
 	}
 	return p, nil
@@ -968,3 +983,231 @@ func refuseGatedBaseline(tests []plannedTest, baseline bool) error {
 // configuration while the run reported it under a distinct label (#296) — a
 // confident wrong answer dressed as evidence.
 func refuseUnreachableAxes(tests []plannedTest) error { return burninplan.RefuseUnreachableAxes(tests) }
+
+// ─── Accelerator modes ────────────────────────────────────────────────────────
+
+// profileModePolicy is the profile's spec.acceleratorModes as a policy. Unset
+// is the whole-device default.
+func profileModePolicy(profile *burninv1alpha1.BurnInProfile) (contract.AcceleratorModePolicy, error) {
+	p := contract.DefaultAcceleratorModePolicy()
+	if profile == nil || profile.Spec.AcceleratorModes == nil {
+		return p, nil
+	}
+	m := profile.Spec.AcceleratorModes
+	var err error
+	for _, dim := range []struct {
+		name string
+		vals []string
+	}{
+		{contract.ModeDimensionMIG, m.MIG},
+		{contract.ModeDimensionCC, m.CC},
+		{contract.ModeDimensionVirtualization, m.Virtualization},
+		{contract.ModeDimensionComputePartition, m.ComputePartition},
+		{contract.ModeDimensionMemoryPartition, m.MemoryPartition},
+	} {
+		if p, err = p.WithDimension(dim.name, dim.vals); err != nil {
+			return nil, fmt.Errorf("profile %q spec.acceleratorModes: %w", profile.Name, err)
+		}
+	}
+	return p, nil
+}
+
+// renderModePolicy puts the profile's policy into every host-health test as
+// BURNIN_ACCELERATOR_MODES, so the runner judges against the SAME declaration
+// the run checked at start.
+//
+// A test that sets the variable itself must say exactly what the profile says.
+// Two declarations that disagree would let the plan-time check and the runner
+// certify a node under different rules, and which one a reader trusts would be
+// a matter of which they looked at first.
+func renderModePolicy(profile *burninv1alpha1.BurnInProfile, tests []plannedTest) ([]plannedTest, error) {
+	policy, err := profileModePolicy(profile)
+	if err != nil {
+		return nil, err
+	}
+	want := policy.Render()
+	out := make([]plannedTest, 0, len(tests))
+	for _, t := range tests {
+		if t.Spec.Kind != burninv1alpha1.KindHostHealth {
+			out = append(out, t)
+			continue
+		}
+		set, found := "", false
+		if t.Spec.Runner != nil {
+			for _, e := range t.Spec.Runner.Env {
+				if e.Name == contract.EnvAcceleratorModes {
+					set, found = e.Value, true
+				}
+			}
+		}
+		if found {
+			theirs, perr := contract.ParseAcceleratorModePolicy(set)
+			if perr != nil || theirs.Render() != want {
+				return nil, fmt.Errorf("test %q sets %s=%q, which is not what this profile's spec.acceleratorModes "+
+					"declares (%q); declare accelerator modes once, in spec.acceleratorModes, which the operator "+
+					"passes to the runner", t.Name, contract.EnvAcceleratorModes, set, want)
+			}
+			out = append(out, t)
+			continue
+		}
+		if want != "" {
+			// A deep copy: Runner is a pointer into the BurnInTest the cache
+			// handed us, and appending to it would edit that object in place.
+			spec := t.Spec.DeepCopy()
+			if spec.Runner == nil {
+				spec.Runner = &burninv1alpha1.RunnerSpec{}
+			}
+			spec.Runner.Env = append(spec.Runner.Env, corev1.EnvVar{Name: contract.EnvAcceleratorModes, Value: want})
+			t.Spec = *spec
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// touchesAccelerators says whether a planned test is one whose measurement an
+// accelerator mode changes: it requests a vendor accelerator resource, or it
+// is host-health, which judges the mode itself. A TCP or disk test on a MIG
+// node measures the same thing it would otherwise, and is not refused for it.
+func touchesAccelerators(t plannedTest) bool {
+	if t.Spec.Kind == burninv1alpha1.KindHostHealth {
+		return true
+	}
+	exact := localrun.VendorResourceNames()
+	prefixes := localrun.VendorResourcePrefixes()
+	for _, rl := range []corev1.ResourceList{t.Spec.Resources.Limits, t.Spec.Resources.Requests} {
+		for name := range rl {
+			n := string(name)
+			if slices.Contains(exact, n) {
+				return true
+			}
+			for _, p := range prefixes {
+				if strings.HasPrefix(n, p) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// modeCheck is what the plan-time accelerator-mode check found.
+type modeCheck struct {
+	// refused is "<node> <dimension>:<value>..." for every target recorded in
+	// a mode the profile does not accept.
+	refused []string
+	// unrecorded names the targets whose fingerprint records no mode at all.
+	unrecorded []string
+}
+
+// checkAcceleratorModes reads each target's NodeFingerprint and judges its
+// recorded accelerator modes against the profile.
+//
+// A target with no fingerprint, or one recording no mode, is NOT refused: the
+// mode is unknown, and absence is not a declaration in either direction. It is
+// reported, so a run that was admitted without the check having said anything
+// about a node says so.
+//
+// The profile is resolved again rather than handed over, because admission
+// runs before the plan is built and is given only the run. It is the same
+// cached object the plan is about to be built from.
+func (r *BurnInRunReconciler) checkAcceleratorModes(ctx context.Context, run *burninv1alpha1.BurnInRun, targets []string) (modeCheck, bool, error) {
+	var check modeCheck
+	applies := false
+	profile, tests, err := r.resolveProfile(ctx, run)
+	if err != nil {
+		return check, false, err
+	}
+	for _, t := range tests {
+		if touchesAccelerators(t) {
+			applies = true
+			break
+		}
+	}
+	if !applies {
+		return check, false, nil
+	}
+	policy, err := profileModePolicy(profile)
+	if err != nil {
+		return check, true, err
+	}
+	for _, node := range targets {
+		var modes *burninv1alpha1.ObservedAcceleratorModes
+		if r.FingerprintNamespace != "" {
+			var fp burninv1alpha1.NodeFingerprint
+			key := types.NamespacedName{Namespace: r.FingerprintNamespace, Name: fingerprintName(node)}
+			if err := r.Get(ctx, key, &fp); err != nil && !apierrors.IsNotFound(err) {
+				return check, true, err
+			} else if err == nil {
+				modes = fp.Status.AcceleratorModes
+			}
+		}
+		recorded := recordedModes(modes)
+		if len(recorded) == 0 {
+			check.unrecorded = append(check.unrecorded, node)
+			continue
+		}
+		if bad := policy.Undeclared(recorded); len(bad) > 0 {
+			check.refused = append(check.refused, node+" "+strings.Join(bad, ","))
+		}
+	}
+	return check, true, nil
+}
+
+// admitAcceleratorModes is the plan-time refusal: a target recorded in an
+// accelerator mode the profile does not accept refuses the whole run, as an
+// Error naming every such node and mode, before anything is cordoned.
+//
+// Error, not Fail: a mode is configuration, not a fault in the part, and Fail
+// is never retried. Never Skip: a skip does not stop a run from passing.
+func (r *BurnInRunReconciler) admitAcceleratorModes(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	targets []string,
+	sinks []string,
+) (bool, ctrl.Result, error) {
+	check, applies, err := r.checkAcceleratorModes(ctx, run, targets)
+	if err != nil {
+		if isConfigError(err) && !apierrors.IsNotFound(err) {
+			message := "refused: " + err.Error()
+			r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonAcceleratorModeUndeclared, message)
+			res, rerr := r.refuse(ctx, run, sinks, message)
+			return false, res, rerr
+		}
+		// A profile or test not found here is the start path's to classify
+		// (it waits out the apply race); anything else is transient.
+		return false, ctrl.Result{}, err
+	}
+	if !applies {
+		return true, ctrl.Result{}, nil
+	}
+	if len(check.refused) > 0 {
+		message := fmt.Sprintf("refused: accelerator mode not declared by profile %q on %d target(s): %s. In these "+
+			"modes a runner does not see the whole device, so a verdict would certify the mode rather than the part. "+
+			"No hardware was tested. Declare the mode in the profile's spec.acceleratorModes if it is meant for it, "+
+			"or return the node(s) to their whole-device mode",
+			run.Spec.ProfileRef, len(check.refused), strings.Join(check.refused, "; "))
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonAcceleratorModeUndeclared, message)
+		res, err := r.refuse(ctx, run, sinks, message)
+		return false, res, err
+	}
+	cond := metav1.Condition{
+		Type:               burninv1alpha1.ConditionAcceleratorModesVerified,
+		Status:             metav1.ConditionTrue,
+		Reason:             burninv1alpha1.ReasonModesAccepted,
+		Message:            "every target records accelerator modes the profile accepts",
+		ObservedGeneration: run.Generation,
+		LastTransitionTime: metav1.NewTime(r.now()),
+	}
+	if len(check.unrecorded) > 0 {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = burninv1alpha1.ReasonModesNotRecorded
+		cond.Message = clampConditionMessage(fmt.Sprintf("%d target(s) record no accelerator mode, so the plan-time "+
+			"check could not judge them and did not refuse them: %s. Run host-health or fingerprint-probe on them "+
+			"to record one", len(check.unrecorded), strings.Join(check.unrecorded, ", ")))
+		log.FromContext(ctx).Info("targets with no recorded accelerator mode were admitted unchecked",
+			"run", run.Name, "nodes", check.unrecorded)
+	}
+	apimeta.SetStatusCondition(&run.Status.Conditions, cond)
+	return true, ctrl.Result{}, nil
+}

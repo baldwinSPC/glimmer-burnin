@@ -259,6 +259,38 @@ func TestConformance_OnlyErrorIsRetried(t *testing.T) {
 	}
 }
 
+func TestConformance_AFaultCountedBeforeAnErrorIsNotRetriedAway(t *testing.T) {
+	// An Error is retried because the hardware was not judged. A runner that
+	// counted a miscompare before it crashed did judge it, and the clean
+	// retry that follows must not erase that.
+	//
+	// Mirrors: the verdict.InterruptedFaults check at the top of
+	// completeAttempt's Error arm.
+	gate := api.Threshold{Metric: "miscompares", Comparison: api.EQ, Value: "0"}
+
+	rt := &fakeRuntime{steps: []Execution{
+		exits(3, "miscompares=2\ncrashed\n"),
+		exits(0, "miscompares=0\n"),
+	}}
+	got := runOne(t, onePlan(PlannedTest{Name: "t", Spec: testSpec(gate), Required: true}, 3), rt)
+	if got.Phase != api.RunFailed {
+		t.Fatalf("phase = %s, want Failed (message %q)", got.Phase, got.Message)
+	}
+	if rt.calls != 1 || got.ErrorRetries != 0 {
+		t.Errorf("ran %d attempt(s) with %d retries, want 1 and 0", rt.calls, got.ErrorRetries)
+	}
+	if len(got.Violations) != 1 || got.Violations[0].Metric != "miscompares" {
+		t.Errorf("violations = %+v, want the miscompares gate", got.Violations)
+	}
+
+	// Within the gate, or not reported at all: retried as before.
+	rt = &fakeRuntime{steps: []Execution{exits(3, "crashed\n"), exits(0, "miscompares=0\n")}}
+	got = runOne(t, onePlan(PlannedTest{Name: "t", Spec: testSpec(gate), Required: true}, 3), rt)
+	if got.Phase != api.RunPassed || rt.calls != 2 {
+		t.Errorf("an Error with nothing counted: phase %s after %d attempt(s), want Passed after 2", got.Phase, rt.calls)
+	}
+}
+
 func TestConformance_AnErroredAttemptDoesNotConsumeARepeat(t *testing.T) {
 	// RepeatsCompleted is deliberately untouched on the Error path: an attempt
 	// that measured nothing owes its repeat again.
@@ -998,6 +1030,37 @@ func TestConformance_ANodeScopeTestNeverReceivesTheRankVariables(t *testing.T) {
 			t.Errorf("a Node-scope test received %s=%q; it would wait for a collective that does not "+
 				"include it", k, v)
 		}
+	}
+}
+
+// ─── BURNIN_RUN_NODE_COUNT (mirrors setRunNodeCount) ─────────────────────────
+
+func TestRunNodeCountReachesTheRunner(t *testing.T) {
+	img := &api.RunnerSpec{Image: "example.invalid/r:v1"}
+	node := PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: api.KindCustom, Scope: api.ScopeNode, Runner: img}}
+	pair := PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: api.KindNCCL, Scope: api.ScopePair, Runner: img}}
+	group := PlannedTest{Name: "t", Spec: api.BurnInTestSpec{Kind: api.KindNCCL, Scope: api.ScopeGroup, Runner: img}}
+	rank := int32(1)
+	for _, tc := range []struct {
+		name string
+		p    Plan
+		t    PlannedTest
+		want string
+	}{
+		{"single host", Plan{Node: "h"}, node, "1"},
+		{"node scope ignores a rendezvous", Plan{Node: "h", Rendezvous: &Rendezvous{Role: RoleServer, PeerNode: "x"}}, node, "1"},
+		{"pair with a peer", Plan{Node: "h", Rendezvous: &Rendezvous{Role: RoleServer, PeerNode: "x"}}, pair, "2"},
+		{"group of four", Plan{Node: "h", Rendezvous: &Rendezvous{Rank: &rank, NRanks: 4, RootHost: "r"}}, group, "4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Translate(tc.p, tc.t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Env["BURNIN_RUN_NODE_COUNT"] != tc.want {
+				t.Errorf("BURNIN_RUN_NODE_COUNT = %q, want %q", got.Env["BURNIN_RUN_NODE_COUNT"], tc.want)
+			}
+		})
 	}
 }
 

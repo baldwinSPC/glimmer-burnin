@@ -49,12 +49,53 @@ profile when you want both.
 | `pciAddresses` | slots, in slot order — what an engineer walking to the rack needs |
 | `pciVendorIds`, `pciDeviceIds` | as the devices report them |
 | `acceleratorVendors` | distinct vendors, resolved where a name is known |
+| `acceleratorModels`, `acceleratorArchTargets` | what the [hardware catalog](../../docs/hardware-catalog.md) says each device is, in slot order; `unknown` for an ID the catalog does not hold, never a guess. Read from `zz_hwcatalog.go`, a generated copy (`go run ./hack/hwcatalogstamp`) |
 | `acceleratorDrivers` | bound kernel modules — **omitted when nothing is bound** |
 | `cpuCount` | CPUs the host lists as present |
 | `performanceCoreCount` | CPUs in the highest `cpu_capacity` class; `n/a` on a part with no capacity classes |
 | `memoryTotalGB` | memory the kernel manages, summed over NUMA nodes, decimal GB |
 | `nvmeCount`, `nvmeTotalCapacityGB` | NVMe controllers and the total size of their namespaces |
 | `nvmeModels`, `nvmePciAddresses` | model strings and slot addresses, in controller order |
+| `acceleratorComputePartitions`, `acceleratorMemoryPartitions` | each accelerator's AMD compute (`spx`…`cpx`) and memory (`nps1`…`nps8`) partition mode from `current_*_partition`, aligned with `pciAddresses`; `none` for a part with no such file, `unknown` if unreadable — **omitted when no part has one** |
+| `acceleratorVirtualFunctions` | accelerators that are SR-IOV virtual functions (a `physfn` link) |
+| `acceleratorSriovVfsEnabled` | total `sriov_numvfs` across the accelerators — non-zero on a vGPU or MxGPU host |
+
+The mode fields record; they do not judge. NVIDIA's MIG, CC and vGPU modes are
+not visible in sysfs and are read by `host-health`, which also refuses a mode
+the profile did not declare — see
+[`docs/dev/accelerator-modes.md`](../../docs/dev/accelerator-modes.md).
+
+Platform conformance (#728, #729) adds the settings a fleet is meant to share.
+The runner holds **no expectation**: it reports, and the value that is right for
+a platform is a profile threshold. Anything it could not read is `n/a` (so a
+default-`Required` gate fails closed), never `0`.
+
+| Metric | Meaning |
+|---|---|
+| `cpuOnlineCount`, `cpuOfflineCount` | CPUs online, and present minus online |
+| `cpuSocketCount` | distinct `physical_package_id` |
+| `smtActive` | 1 or 0 (`cpu/smt/active`) |
+| `cpuMicrocodeMin`, `cpuMicrocodeDistinct` | lowest microcode revision (decimal; the hex is `cpuMicrocode`) and how many differ; x86 only |
+| `cpuGovernorsDistinct`, `cpuPerformanceGovernorCount` | cpufreq governors across CPUs |
+| `cpuBoostEnabled` | turbo/boost on (1) or off (0) |
+| `numaNodeCount`, `numaNodeCpusMin`, `acceleratorsNumaUnbound` | NUMA layout; accelerators with `numa_node -1` on a multi-node host |
+| `kernelTaintMask`, `kernelTaintFaultBits` | `/proc/sys/kernel/tainted`; the second keeps only machine check, bad page, oops and soft lockup, so `Equal 0` is a sound gate on a GPU host that is tainted by design |
+| `hugepagesTotal`, `hugepagesFree`, `hugepagesReservedGB` | default-size hugepages from `/proc/meminfo` |
+| `clockSynchronized`, `clockOffsetAbsUs` | adjtimex (read-only) sync state and absolute offset; `n/a` off Linux |
+| `cmdlineMitigationsOff`, `cmdlineIsolcpus`, `cmdlineHugepagesSet`, `cmdlineIommuOn` | 1/0 for those `/proc/cmdline` parameters (the issue names none; these are a choice); the line and its digest are `cmdline`, `cmdlineDigest` (Evidence) |
+| `dimmCount`, `dimmSlotCount`, `dimmTotalGB`, `dimmsBelowRatedSpeed` | SMBIOS type 17: modules installed, sockets, their summed size, modules whose configured speed is below rated |
+
+Strings (`cpuModel`, `cpuStepping`, `cpuGovernors`, `kernelTaintFlags`,
+`transparentHugepages`, `dimmManufacturers`, `dimmPartNumbers`,
+`dimmConfiguredSpeeds`, `dimmSerialDigests`) are Evidence and omitted when
+unknown. DIMM serials are emitted only as a 16-hex SHA-256 digest.
+
+`/proc` is read from the container's own `/proc` (it shows the host's CPU,
+memory and taint); override with `FINGERPRINT_PROBE_PROCFS`. The SMBIOS table
+`/sys/firmware/dmi/tables/DMI` is mode 0400 root: run as an unprivileged user
+and every `dimm*` figure is `n/a`, which is correct, not an error. There is no
+per-channel DIMM count, because SMBIOS locators are vendor free text; cpu-bench
+reads channels from EDAC (#821).
 
 Platform conformance (#728, #729) adds the settings a fleet is meant to share.
 The runner holds **no expectation**: it reports, and the value that is right for
@@ -278,6 +319,33 @@ off-manifest. The derived figures are recorded and delivered with the result.
 Across nodes, `burnin compare --firmware --results-dir DIR...` lists every
 component whose version differs between nodes of one model (for example, a
 rack with mixed BIOS versions).
+
+**One manifest per model.** With `spec.manifestRef.perModel: true` every key
+of the ConfigMap is one model's manifest, keyed by the catalog model name with
+characters outside `[-._a-zA-Z0-9]` turned into `-`
+(`NVIDIA-H100-SXM5-80GB`). A result is compared with the manifest of the model
+in its own `acceleratorModels`; the key `default` covers a model with no key
+and a node with no accelerator. A node with two models derives nothing, so its
+conformance gates fail closed and `manifestDetail` says why.
+
+**BIOS settings of record.** Read-only from sysfs and efivarfs: `uefiBoot`,
+`secureBootEnabled`, `secureBootSetupMode`, `iommuEnabled` (1/0, `n/a` when the
+source is not there). Vendor setup options (power profile, C-states, NUMA per
+socket, ASPM, interleave, SR-IOV, Above-4G) are not exposed that way; they are
+not guessed, and `biosSettingsNotReadable` states so. They need a vendor tool
+or Redfish (#680).
+
+**Between runs.** The NodeFingerprint controller ingests the latest
+fingerprint-probe result for each node into `status.inventory` (firmware,
+BIOS settings, and GPU UUIDs and serials as digests only). A component whose
+known value changes between two results sets `Drifted=True` with reason
+`InventoryChanged` and raises the `HardwareDrift` Event; a first sighting or an
+`n/a` is not drift. The inventory is kept outside the fingerprint digest, so
+digest scheme v2 is unchanged and the first ingestion does not alarm the fleet.
+The operator also adds `inventoryChangedComponents` (gate `Equal 0`),
+`inventoryChangeDetail` and `fingerprintDrifted` (gate `Equal 0`) to each
+fingerprint-probe result it harvests, so a profile can refuse a node whose
+firmware changed since its previous run.
 
 ## Environment
 

@@ -712,4 +712,13 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
+	"BURNIN_RUN_NODE_COUNT":   {},
 }
+
+// EnvRunNodeCount names the variable carrying how many nodes the run selected
+// for a test: the whole target list in a cluster (at every scope), this host
+// alone on bare metal unless a Pair or Group rendezvous says otherwise. A
+// runner may use it to explain itself — "only one node in scope" — but must
+// never treat its absence as a statement about the run, and no verdict may
+// depend on it (see docs/runner-contract.md).
+const EnvRunNodeCount = "BURNIN_RUN_NODE_COUNT"

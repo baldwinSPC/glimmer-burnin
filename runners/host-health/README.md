@@ -35,6 +35,7 @@ vendor-neutral path, not an error.
 | Fail — a fault counter is non-zero | `HOST_HEALTH_FAULT: <key>=<value> …` | 1 |
 | *(never emitted)* | — | 2 |
 | Error — nothing could be read; the node is **unjudged** | `HOST_HEALTH_ERROR: …` | 3 |
+| Error — the node is in an accelerator mode the profile did not declare; **refused, not certified** | `HOST_HEALTH_ERROR: accelerator mode not declared by the profile: …` | 3 |
 
 **Exit 2 is unreachable, deliberately.** Every node has host health, so "not
 applicable" is never the right answer. A node whose counters cannot be read has
@@ -90,6 +91,16 @@ is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
 accelerator.
 
 ### Gateable, not gated by the runner
+
+**Classified signatures.** `kernsig.go` holds a table of kernel-log signatures
+(pattern, class, severity, device). `xidFatalEvents` counts Xids whose code the
+vendor catalog classes as hardware damage (48, 64, 74, 79, 94, 95, 119, 120, 140)
+and `amdgpuFatalEvents` counts amdgpu ring timeouts, GPU resets, RAS poison
+consumption and uncorrectable errors, bad-page threshold, and SMU failures.
+`amdgpuFatalEvents` is gated; `xid_count` already gates every Xid.
+`xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
+address, `unattributed` when the line names none) are evidence labels. The amdgpu
+strings come from upstream kernel source, not captures from hardware.
 
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
 that report an **uncorrected or fatal** hardware event: a GHES record whose
@@ -436,6 +447,52 @@ destroy the evidence and be reported as an infrastructure Error.
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |
 | `BURNIN_NVIDIA_SMI` | `nvidia-smi` | path to `nvidia-smi` |
+| `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes accepted — set by the operator from the profile's `spec.acceleratorModes`; see [Accelerator modes](#accelerator-modes) |
+
+## Accelerator modes
+
+MIG, vGPU, confidential computing (CC) and AMD compute/memory partitions change
+what every other runner measures without changing the hardware. This runner
+records the mode and **refuses to certify** a node in a mode the profile did not
+declare: the run becomes an `Error` (exit 3), never a pass and never a skip. A
+measured fault still wins — a node with an uncorrected ECC error is `Fail` in
+any mode.
+
+| Dimension | Runner key → canonical | Read from | Values | Accepted by default |
+|---|---|---|---|---|
+| `mig` | `mig_mode` → `migMode` | `nvidia-smi --query-gpu=mig.mode.current` | `enabled`, `disabled` (`unsupported` is judged as `disabled`) | `disabled` |
+| `cc` | `cc_mode` → `ccMode` | `nvidia-smi conf-compute -f` | `on`, `off`, `devtools` | `off` |
+| `virtualization` | `virtualization_mode` → `virtualizationMode` | `nvidia-smi --query-gpu=virtualization_mode` | `none`, `passthrough`, `vgpu`, `hostvgpu`, `hostvsga` | `none`, `passthrough` |
+| `computePartition` | `compute_partition` → `computePartition` | `/sys/class/drm/card*/device/current_compute_partition` | `spx`, `dpx`, `tpx`, `qpx`, `cpx` | `spx` |
+| `memoryPartition` | `memory_partition` → `memoryPartition` | `/sys/class/drm/card*/device/current_memory_partition` | `nps1`, `nps2`, `nps3`, `nps4`, `nps6`, `nps8` | `nps1` |
+
+A node whose devices disagree prints every value joined by `+`
+(`disabled+enabled`); every one of them must be declared. On a refusal `accelerator_modes_undeclared` (→
+`acceleratorModesUndeclared`) lists them as `dimension:value`.
+
+Declare a partitioned fleet in the **profile**. The operator renders the
+declaration into this variable for every host-health test, and it refuses
+the same nodes at start from their NodeFingerprint, before anything is
+cordoned:
+
+```yaml
+spec:
+  acceleratorModes:
+    mig: [enabled]
+    computePartition: [cpx, spx]
+```
+
+On bare metal, or when running the image by hand, set the variable directly.
+The syntax is `mig=enabled,computePartition=cpx|spx`. Each listed dimension
+**replaces** its default, `any` accepts every value, and a typo is an `Error`.
+A test that sets the variable in-cluster must say exactly what the profile
+says, or the plan is refused.
+
+A mode that could not be read (an older driver, a part with no partition files)
+is **omitted and refuses nothing** — absence is not a declaration either way.
+All five are labels registered as `Evidence`: gate on them through
+`BURNIN_ACCELERATOR_MODES`, not a threshold. Which kinds can measure in which
+mode is in [`docs/dev/accelerator-modes.md`](../../docs/dev/accelerator-modes.md).
 
 ## Example output
 
@@ -577,13 +634,11 @@ BURNIN_NVIDIA_SMI=/tmp/fake-nvidia-smi BURNIN_DURATION_SECONDS=1 /tmp/host-healt
 
 ## Publishing
 
-Not published yet, so there is no entry in `defaultRunnerImages`
-(`internal/controller/pods.go`) and `spec.runner.image` is required. Per the
-project's rules, an entry is added only once the image has been built, verified
-on real hardware, and published by the manual `publish-runner` workflow — a
-speculative entry would turn into an `ImagePullBackOff` reported per node as an
-infrastructure Error. Publishing also needs `host-health` added to the
-workflow's `runner` choice list.
+Published, with a `defaults` entry in `pkg/runnerimages/images.go`, so
+`spec.runner.image` is optional. Per the project's rules an entry is added only
+once the image has been built, verified on real hardware, and published by the
+manual `publish-runner` workflow — a speculative entry would turn into an
+`ImagePullBackOff` reported per node as an infrastructure Error.
 
 ## Licensing
 

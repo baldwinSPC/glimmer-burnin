@@ -98,6 +98,20 @@ every output file is re-scanned, and on any finding nothing is written. The
 copy is sealed and marked `SANITIZED.json`, and it is terminal: its identity is
 a pseudonym, so nothing may compare it against another result.
 
+**A failing node can be bundled for a return.** `burnin rma bundle
+--results-dir DIR` (or `--run <ns>/<name>` against a cluster) writes one sealed
+`.tar.gz` per node with a Failed result: the verdict, each failing metric with
+its observed value and the reason its threshold was missed, the device identity
+the run recorded, the raw artifacts, and a markdown summary. From a cluster it
+also reads the run status, the artifacts ConfigMap (checking each payload
+against its recorded digest), events, and the logs of the failing pods that
+still exist, and lists whatever it could not get. The directory must verify
+clean first. By default the bundle goes through the same rules as `burnin
+sanitize` and is a terminal pseudonymised copy; `--keep-identifiers` keeps
+serials and names for the vendor. An Errored node is not bundled unless named
+with `--node`, because an error measured nothing. Like `SHA256SUMS`, the
+archive proves integrity, not origin.
+
 **An interrupted run stops the containers it started.** Each container is named
 `burnin-<random>` and labelled `burnin.glimmer.ai/run=<run id>`, the key the
 operator puts on a run's pods. A signal sent to the CLI never reaches the load:
@@ -115,12 +129,47 @@ the values, the mean, and the sample SD and CV. A metric is enforceable only
 from at least five clean runs, and runs whose fingerprints differ are refused.
 `burnin compare --baseline NAME.json --results-dir DIR` then judges one run.
 A change inside `--tolerance` (default 5 %) is a MATCH. Beyond it, the
-change is a REGRESSION or IMPROVEMENT only if the value also falls outside
-the baseline's prediction interval. `burnin compare --results-dir A...
---peer-results-dir B...` compares two nodes' runs of one profile, with a
-bootstrap of the difference once each side has two runs. A differing kernel,
-OS or accelerator between the sides is reported as NOT_COMPARABLE with the
-fields named, which doubles as a version-symmetry check.
+change is a REGRESSION or IMPROVEMENT only if the value is also significant
+against the baseline's prediction interval after a Holm correction across every
+metric tested in that comparison (the JSON carries `p` and `adjustedP`).
+`burnin compare --results-dir A... --peer-results-dir B...` compares two nodes'
+runs of one profile with a Welch t test of the difference. Each node needs at
+least two runs: with one, a metric is INSUFFICIENT_PRECISION rather than a
+MATCH or a REGRESSION, because one run has no spread to tell a difference from
+noise. (A percentile bootstrap was used before; in simulation it flagged about
+one null comparison in ten even at five runs a side.) Holm rather than
+Benjamini-Hochberg: with `--enforce`, a single false REGRESSION fails the gate,
+so the chance of even one across the comparison is what must stay at 5 %.
+Simulated null comparisons of 24 metrics flag anything about 1.5 % of the time
+at two runs a side and 3.5 to 5 % from five; a 5-SD drop in one metric at five
+runs a side is found about 97 % of the time. Nothing is random, so the same
+runs always give the same results. A fault counter (ECC, Xid, miscompares and the
+other registry-marked counters) is judged absolutely against a zero reference:
+any rise is a REGRESSION and staying at zero is a MATCH, with no spread needed.
+A differing kernel, OS or accelerator between the sides is reported as
+NOT_COMPARABLE with the fields named, which doubles as a version-symmetry check.
+
+`burnin compare --drift` asks whether anything is trending instead. Given
+`--results-dir` for one node's successive runs, it fits a Theil-Sen slope to
+each metric across them, oldest first (by the terminal envelope's send time),
+one step per run. Given `--telemetry` with a soak runner's `telemetry.jsonl`
+artifact (thermal-soak, gpu-burn, power-swing, clockprobe and the ROCm forms
+emit it; a runner log holding the fenced block also works), it cuts each
+device's post-warm-up SM clock into 16 window means and fits the slope over the
+windows: the same question the runners' split-half `smClockSteadyStateDeltaPct`
+answers, with a slope and an interval. Window means rather than raw samples,
+because neighbouring samples are correlated and a trend test on them flags
+noise. A metric is DRIFT only with at least 8 points, a Sen interval that
+excludes zero, a Mann-Kendall p that survives the same Holm correction over
+everything in the invocation, and a change across the series beyond
+`--tolerance`; otherwise STEADY. Runs whose fingerprints differ are
+NOT_COMPARABLE, since a trend across a kernel change is the change. Simulated
+with no trend, one series is flagged 3 to 5 % of the time and a family of 24
+at most about 5 %; a soak with strongly correlated samples about 6 %. Drift is
+evidence and is never enforced. On a cluster the artifact is in the ConfigMap
+the result's `artifacts` entry names. `burnin run` does not yet keep runner
+artifacts in its results directory, so a bare-host soak's telemetry cannot be
+given to `--drift` until it does.
 
 A comparison is not a verdict. REGRESSION says a number moved; thresholds
 still decide Pass and Fail, because a baseline can itself be wrong. Only

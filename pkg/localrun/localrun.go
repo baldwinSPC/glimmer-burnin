@@ -540,6 +540,19 @@ func runTest(ctx context.Context, p Plan, t PlannedTest, rt ContainerRuntime, h 
 			return settle(api.RunSkipped), nil
 
 		default:
+			// completeAttempt's rule: faults the runner counted before the
+			// attempt errored break a gate no retry could retract, so the
+			// test is Failed with the retry budget unspent.
+			if proven := verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds); len(proven) > 0 {
+				out := verdict.Outcome{Violations: proven}
+				message = fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
+					"no retry could retract: %s", attempt, message, proven[0].Reason)
+				if more := out.ViolationSummary(); more != "" {
+					message = strings.TrimSpace(message + " [" + more + "]")
+				}
+				ev = evidence{violations: ViolationsFor(out), unmeasurable: ev.unmeasurable}
+				return settle(api.RunFailed), nil
+			}
 			if res.ErrorRetries < p.RetryOnErrorLimit {
 				res.ErrorRetries++
 				// An errored attempt measured nothing, so it does not consume a
