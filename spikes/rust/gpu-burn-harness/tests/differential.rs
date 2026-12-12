@@ -2,7 +2,9 @@
 // Copyright the Glimmer authors.
 
 //! Byte-for-byte differential tests: the REAL runners/gpu-burn headers
-//! (device_fold.h, kmsg/kmsg_watch.h), compiled by tests/cxx/reference_driver.cc,
+//! (device_fold.h, kmsg/kmsg_watch.h) as of the commit the port was written
+//! against, pinned in tests/cxx/pinned/ (README.md, "Pinned reference"), compiled by
+//! tests/cxx/reference_driver.cc,
 //! against this crate's ports, over the fixtures in tests/fixtures/. Each mode
 //! here mirrors the same-named mode in the C++ driver line for line.
 //!
@@ -38,8 +40,8 @@ fn driver() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
         let out = scratch("cxx-driver").join("reference_driver");
-        let include = manifest().join("../../../runners/gpu-burn");
-        assert!(include.join("device_fold.h").is_file(), "runners/gpu-burn/device_fold.h not found");
+        let include = manifest().join("tests/cxx/pinned");
+        assert!(include.join("device_fold.h").is_file(), "tests/cxx/pinned/device_fold.h not found");
         let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
         let st = Command::new(&cxx)
             .args(["-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-I"])

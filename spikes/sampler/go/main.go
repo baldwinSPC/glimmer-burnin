@@ -19,16 +19,22 @@ package main
 /*
 #cgo linux LDFLAGS: -ldl
 #include <dlfcn.h>
+#include <stdint.h>
 #include <stdlib.h>
+
+// A device handle crosses into Go as uintptr_t, never as a pointer: it is an
+// opaque value NVML owns, and Go's stack copier throws "invalid pointer found
+// on stack" on an unsafe.Pointer holding a small integer (the fake NVML's
+// handles are 1, 2, ...).
 
 typedef struct { unsigned int gpu; unsigned int memory; } util_t;
 
 static int call_v(void *f) { return ((int (*)(void))f)(); }
 static int call_count(void *f, unsigned int *n) { return ((int (*)(unsigned int *))f)(n); }
-static int call_idx(void *f, unsigned int i, void **d) { return ((int (*)(unsigned int, void **))f)(i, d); }
-static int call_dev_u(void *f, void *d, unsigned int *v) { return ((int (*)(void *, unsigned int *))f)(d, v); }
-static int call_dev_i_u(void *f, void *d, int t, unsigned int *v) { return ((int (*)(void *, int, unsigned int *))f)(d, t, v); }
-static int call_util(void *f, void *d, util_t *u) { return ((int (*)(void *, util_t *))f)(d, u); }
+static int call_idx(void *f, unsigned int i, uintptr_t *d) { void *p = 0; int rc = ((int (*)(unsigned int, void **))f)(i, &p); *d = (uintptr_t)p; return rc; }
+static int call_dev_u(void *f, uintptr_t d, unsigned int *v) { return ((int (*)(void *, unsigned int *))f)((void *)d, v); }
+static int call_dev_i_u(void *f, uintptr_t d, int t, unsigned int *v) { return ((int (*)(void *, int, unsigned int *))f)((void *)d, t, v); }
+static int call_util(void *f, uintptr_t d, util_t *u) { return ((int (*)(void *, util_t *))f)((void *)d, u); }
 static int call_str(void *f, char *b, unsigned int n) { return ((int (*)(char *, unsigned int))f)(b, n); }
 */
 import "C"
@@ -120,7 +126,7 @@ func (n *nvml) sample(out map[string]string) {
 	}
 	out["nvml_devices"] = strconv.Itoa(int(count))
 	for i := 0; i < int(count); i++ {
-		var dev unsafe.Pointer
+		var dev C.uintptr_t
 		if C.call_idx(n.byIndex, C.uint(i), &dev) != 0 {
 			continue
 		}

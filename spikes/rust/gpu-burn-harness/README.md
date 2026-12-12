@@ -37,8 +37,8 @@ artifact and `sm_clock_steady_state_delta_pct`, power-swing duty cycling, the
 
 | check | how | result |
 |---|---|---|
-| device fold, budget/plan, spreads, per-device artifact | `tests/differential.rs` compiles `tests/cxx/reference_driver.cc` against the **real** `runners/gpu-burn/device_fold.h` and diffs stdout **and** stderr byte-for-byte over `tests/fixtures/fold_cases.txt` (9 boards incl. heterogeneous, MIG, NaN/inf, missing identity) and `budgets.txt` (21 limit strings × 2 vendors) | identical |
-| kmsg parsing | same driver against the real `kmsg/kmsg_watch.h`: 19 records (PCI clause, prose containing "oxid", unterminated paren, overflowing code, continuation lines, missing `;`) plus `VisitKmsgChunk` at every chunk size 1..64 | identical |
+| device fold, budget/plan, spreads, per-device artifact | `tests/differential.rs` compiles `tests/cxx/reference_driver.cc` against the **real** `device_fold.h` (pinned, see below) and diffs stdout **and** stderr byte-for-byte over `tests/fixtures/fold_cases.txt` (9 boards incl. heterogeneous, MIG, NaN/inf, missing identity) and `budgets.txt` (21 limit strings × 2 vendors) | identical |
+| kmsg parsing | same driver against the real `kmsg/kmsg_watch.h` (pinned): 19 records (PCI clause, prose containing "oxid", unterminated paren, overflowing code, continuation lines, missing `;`) plus `VisitKmsgChunk` at every chunk size 1..64 | identical |
 | kmsg watch (fd half) | tail positioning with prior history, missing path, directory, mode-000 file — compared including the `strerror` text | identical |
 | number formatting | `%.0f %.1f %.2f %.3f %.17g` over 24 values incl. halfway ties | identical (Rust's `{:.N}` rounds half-to-even like libc; `%.17g` needed `cfmt.rs`) |
 | runner contract, end to end | `tests/contract.rs`: real binary + CPU stub + `spikes/testdata/fake_nvml.c`, 13 cases — PASS 0; injected miscompares FAIL 1 with `errors = 3 × iterations` and the exact reason text; ECC delta FAIL 1; `ecc_errors=n/a` only on NOT_SUPPORTED, **omitted** on an ECC-mode read error; no device SKIP 2; MIG SKIP 2; broken driver ERROR 3; NVML absent ERROR 3; bad config ERROR 3; allocation mismatch ERROR 3; utilisation < 50 % ERROR 3; 2-device fold + artifact; Xid before the window not counted, two during it counted | all pass |
@@ -48,23 +48,74 @@ A mutation check confirms the differential test is not vacuous: changing one
 character of one spread reason makes `device_fold_matches_cxx` fail at the
 exact line.
 
-## Measurements (Apple M5 Pro, macOS, rustc 1.100.1)
+### Pinned reference
 
-| | C++ today | Rust spike |
+The differential test once included `runners/gpu-burn`'s headers live. Then
+main moved on. `kmsg_watch.h` gained the kernel-signature classification (a
+FATAL Xid or amdgpu line on a device under test is now a runner-level Fail,
+driven by `std::regex` over `kernsig_table.h`). `ObserveGeneric` went away, and
+`devlog.h`, `vram_budget.h` and `load_ramp.h` arrived. So the reference driver
+stopped compiling. The test now compiles `tests/cxx/pinned/`, which holds
+`device_fold.h` and `kmsg/kmsg_watch.h` byte for byte as of
+`a863e338ee952fb6cb8759b33defb290731a9804`, the commit the port was written
+against. Parity is claimed against that commit, not against HEAD.
+
+The drift is itself a measurement. Since the pinned commit, the
+C++ host code it ports grew by about 22 %: fold 347→380 lines, kmsg 230→320,
+engine 1223→1517. The fatal-signature classification is behaviour the Rust port
+**does not have**. Catching up needs a regex engine, which std lacks. The
+`regex` crate is MIT/Apache-2.0, but it is the first real crate graph this
+spike would take on. A second implementation of the harness is a second thing
+to keep in step, and the C++ did not wait.
+
+## Measurements
+
+`./bench.sh` on an Apple M5 Pro, macOS, rustc 1.100.1, Apple clang 21. Raw
+output: [`results-macos-arm64-run1.txt`](results-macos-arm64-run1.txt) (with
+`BENCH_IMAGE=1`) and [`results-macos-arm64-run2.txt`](results-macos-arm64-run2.txt);
+a range is run 1–run 2. The machine was shared with other builds; sizes, RSS
+and code counts are exact, timings carry noise.
+
+| | C++ runner | Rust spike |
 |---|---|---|
-| code lines (non-blank, non-comment) — fold | 347 | 344 |
-| — kmsg | 230 | 214 |
-| — NVML loader | 147 | 170 |
-| — engine + main | ~1180 (soak_core minus 89 kernel lines, incl. the unported parts) + 41 | 810 + 48 (reduced scope) + 93 FFI wrapper + 27 header |
-| clean release build, host side | n/a here (nvcc compiles the whole TU) | 0.96 s (incremental 0.56 s) |
-| stripped binary | ships `libc.so.6` only (Linux, cudart static) | 452 KiB, `libSystem` only (macOS); Linux untested — expect `libc`, `libgcc_s`, `libdl` |
-| third-party dependencies | 0 | 0 |
+| lines (non-blank, non-comment) — fold | 347 at the pin, 380 now | 379 |
+| — kmsg | 230 at the pin, 320 now | 215 (no fatal classification) |
+| — NVML loader | 147 at the pin, 163 now | 176 |
+| — engine + main (+ `cfmt`) | 1223 at the pin, 1517 now (incl. the `__global__` kernels) | 904 (reduced scope) |
+| — FFI glue | none (one TU) | 124 (`kernel.rs` + `gb_kernel.h`) |
+| clean release build, host side | needs nvcc; the fold+kmsg headers alone compile in 0.62–0.65 s | 0.82–1.07 s, whole crate (incremental 0.49–0.55 s) |
+| stripped binary | 1459 KiB amd64 / 1431 KiB arm64, published v0.7.2, **unstripped**, incl. 142 KiB `.nv_fatbin`, static cudart and libstdc++ | 451 KiB with the CPU stub (macOS), 208 KiB gzipped |
+| image | 10.6 MiB amd64 / 10.9 MiB arm64 compressed: a 10.1–10.4 MiB `distroless/cc` base + a 0.47 MiB binary layer | not built; would be the same base + a binary still carrying the same fatbin and cudart, so within a few hundred KiB of the C++ image |
+| startup to first verdict (bad config, exit 3) | needs nvcc | 4.1–4.7 ms |
+| max RSS, 15 s burn, 1 / 2 devices | needs a GPU | 2.2 / 2.3 MiB (CPU stub) |
+| host loop CPU (stub GEMM at its 16×16 floor; upper bound) | needs a GPU | 0.27–0.40 % of one core |
+| unsafe surface | all of it | 32 `unsafe {}` blocks, 2 `unsafe fn`; 7 kernel-ABI + 4 libc `extern "C"` declarations |
+| NVML symbols resolved by name | 24 | 20 (throttle and power-limit reads not ported) |
+| third-party dependencies / licences | 0 | 0: `cargo metadata` lists only this crate, Apache-2.0 |
 
-**Not measured — needs nvcc and/or hardware:** linking `gb_kernel_cuda.cu`
-(`GB_KERNEL=cuda cargo build`; `cudart_static` plus `-lrt -lpthread -ldl` will
-likely need adding on Linux), the image size, the `ldd` licence guard on the
-Rust binary, byte-identical **full-run** stdout against the C++ binary on a GPU,
-and the ROCm sibling (`gb_kernel_hip.cpp` behind the same 7-function ABI).
+The image line comes from the registry. `../../image_sizes.py` reads the pinned
+gpu-burn image's manifests, downloads the final layer, and lists it without
+running anything. The Rust binary did not get a Linux build: `build.rs`
+compiles the C stub with the host compiler, and no Linux C sysroot is
+available here.
+
+**ROCm sibling, sized:**
+- `gb_kernel_hip.cpp` would mirror `gb_kernel_cuda.cu`, 118 lines of mostly
+  hipify-style renames.
+- The ROCm-only host code to port to Rust is 598 lines: `amd_health.h` 419,
+  `hwmon_labels.h` 48, `hwmon_temp.h` 46, `gfx_offload.h` 85.
+- Fold and kmsg are shared unchanged. The ROCm runner carries byte-identical
+  copies of both.
+
+None of it is built (no hipcc). Roughly, the ROCm sibling is two-thirds the size
+of the NVIDIA port again.
+
+**Still not measured; needs nvcc, hipcc or a GPU:**
+- linking `gb_kernel_cuda.cu` (`GB_KERNEL=cuda cargo build`; `cudart_static`
+  plus `-lrt -lpthread -ldl` will likely be needed on Linux)
+- the `ldd` licence guard on the Rust binary
+- byte-identical **full-run** stdout against the C++ binary on a GPU
+- the C++ binary's own startup, RSS and loop CPU
 
 ## Findings
 

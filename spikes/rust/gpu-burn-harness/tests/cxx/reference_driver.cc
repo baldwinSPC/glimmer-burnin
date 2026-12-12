@@ -4,12 +4,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// It includes runners/gpu-burn/device_fold.h and kmsg/kmsg_watch.h unchanged
-// (by relative path), so a drift in either header shows up here as a
-// differential failure, not as a silently stale copy. The Rust side of every
-// mode below is in tests/differential.rs; the two must print the same bytes.
+// It includes device_fold.h and kmsg/kmsg_watch.h exactly as runners/gpu-burn
+// carried them at the commit the port was written against (tests/cxx/pinned/;
+// README.md, "Pinned reference"). The Rust side of every mode below is in
+// tests/differential.rs; the two must print the same bytes.
 //
-//   c++ -std=c++17 -O1 -Wall -Wextra -I ../../../../../runners/gpu-burn -o ref reference_driver.cc
+//   c++ -std=c++17 -O1 -Wall -Wextra -I pinned -o ref reference_driver.cc
 
 #include "device_fold.h"
 #include "kmsg/kmsg_watch.h"
