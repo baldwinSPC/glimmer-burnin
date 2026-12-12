@@ -343,7 +343,7 @@ func (r *BurnInRunReconciler) admit(
 		run.Status.QueuePosition = 0
 		r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunAdmitted,
 			"no other active run holds these targets")
-		return true, ctrl.Result{}, nil
+		return r.admitAcceleratorModes(ctx, run, targets, sinks)
 	}
 
 	if forced(run) {
@@ -356,7 +356,8 @@ func (r *BurnInRunReconciler) admit(
 		r.setAdmitted(run, metav1.ConditionTrue, burninv1alpha1.ReasonRunForced,
 			fmt.Sprintf("spec.force admitted this run while %s — results measured under "+
 				"contention are not comparable to results measured alone", found))
-		return true, ctrl.Result{}, nil
+		// spec.force accepts contention, not an undeclared accelerator mode.
+		return r.admitAcceleratorModes(ctx, run, targets, sinks)
 	}
 
 	if queued(run) {

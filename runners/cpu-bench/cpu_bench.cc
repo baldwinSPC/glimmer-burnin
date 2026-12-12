@@ -42,6 +42,11 @@
 #include <vector>
 
 #include "cpu_topology.h"
+#include "host_sensors.h"
+
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
 namespace {
 
@@ -88,6 +93,31 @@ __attribute__((noinline)) double fmaCall(double seed) {
   return s;
 }
 
+#if defined(__x86_64__)
+// The same eight chains over 512-bit vectors: 8 doubles per lane-op, so 8x the
+// flops per call. target() compiles just this function with AVX-512F; the rest
+// of the binary stays x86-64-v3, and main() only calls this after cpuid says
+// the CPU has it, so an AVX2-only part never reaches an illegal instruction.
+__attribute__((noinline, target("avx512f"))) double fmaCall512(double seed) {
+  __m512d acc[kChains];
+  for (int c = 0; c < kChains; ++c) acc[c] = _mm512_set1_pd(seed + c);
+  const __m512d a = _mm512_set1_pd(1.0000001), b = _mm512_set1_pd(0.9999999);
+  for (long i = 0; i < kInner; ++i) {
+    for (int c = 0; c < kChains; ++c) acc[c] = _mm512_fmadd_pd(acc[c], a, b);
+  }
+  double s = 0;
+  for (int c = 0; c < kChains; ++c) s += _mm512_reduce_add_pd(acc[c]);
+  return s;
+}
+constexpr double kFlopsPerCall512 = 8.0 * kFlopsPerCall;
+#endif
+
+// A kernel and the floating-point operations one call performs.
+struct Kernel {
+  double (*fn)(double);
+  double flopsPerCall;
+};
+
 std::atomic<double> gSink{0};
 
 // A reusable barrier: std::barrier is C++20, and this runner builds as C++17.
@@ -110,26 +140,26 @@ class Barrier {
   std::atomic<int> gen_{0};
 };
 
-std::vector<double> fmaSingle(int core, double seconds) {
+std::vector<double> fmaSingle(const Kernel &k, int core, double seconds) {
   std::vector<double> out;
   std::thread t([&] {
     pinTo(core);
     const double warmEnd = now() + std::min(1.0, seconds / 5);
-    while (now() < warmEnd) gSink = gSink + fmaCall(1.0);
+    while (now() < warmEnd) gSink = gSink + k.fn(1.0);
     const double end = now() + seconds;
     while (now() < end) {
       const double t0 = now();
-      const double r = fmaCall(t0);
+      const double r = k.fn(t0);
       const double t1 = now();
       gSink = gSink + r;
-      if (t1 > t0) out.push_back(kFlopsPerCall / (t1 - t0) / 1e9);
+      if (t1 > t0) out.push_back(k.flopsPerCall / (t1 - t0) / 1e9);
     }
   });
   t.join();
   return out;
 }
 
-std::vector<double> fmaAll(const std::vector<int> &cpus, double seconds) {
+std::vector<double> fmaAll(const Kernel &k, const std::vector<int> &cpus, double seconds) {
   const int n = static_cast<int>(cpus.size());
   const int callsPerSample = 20;
   Barrier bar(n);
@@ -147,11 +177,11 @@ std::vector<double> fmaAll(const std::vector<int> &cpus, double seconds) {
         if (stop.load()) break;
         if (i == 0) t0 = now();
         bar.wait();
-        for (int k = 0; k < callsPerSample; ++k) local += fmaCall(1.0 + k * 1e-9);
+        for (int j = 0; j < callsPerSample; ++j) local += k.fn(1.0 + j * 1e-9);
         bar.wait();
         if (i == 0) {
           const double dt = now() - t0;
-          if (dt > 0) out.push_back(n * callsPerSample * kFlopsPerCall / dt / 1e9);
+          if (dt > 0) out.push_back(n * callsPerSample * k.flopsPerCall / dt / 1e9);
           if (now() >= end) stop.store(true);
         }
       }
@@ -334,10 +364,90 @@ int main() {
   std::printf("cpuBenchPerfCore=%d\n", perfCore);
   std::printf("durationRequestedS=%ld\n", duration);
 
-  const std::vector<double> st = fmaSingle(perfCore, w.fmaSingle);
+  const Kernel k256{fmaCall, kFlopsPerCall};
+  bool avx512 = false;
+#if defined(__x86_64__)
+  avx512 = __builtin_cpu_supports("avx512f");
+#endif
+  (void)avx512;
+#if defined(__x86_64__)
+  std::printf("cpuBenchIsa=%s\n", cpubench::selectIsa(avx512, true));
+#else
+  std::printf("cpuBenchIsa=%s\n", "baseline");
+#endif
+
+  // Package energy and the hottest CPU sensor span the whole measurement.
+  // Unreadable is n/a, never 0 (see host_sensors.h).
+  const cpubench::EnergyReading energy0 = cpubench::readPackageEnergy("");
+  const double tStart = now();
+  std::atomic<bool> sampling{true};
+  std::atomic<double> peakTemp{-1};
+  std::thread tempThread([&] {
+    while (sampling.load()) {
+      double c = 0;
+      if (cpubench::hottestCpuTempC("", &c) && c > peakTemp.load()) peakTemp.store(c);
+      for (int i = 0; i < 10 && sampling.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  });
+  bool sensorsReported = false;
+  auto reportSensors = [&] {
+    if (sensorsReported) return;
+    sensorsReported = true;
+    sampling.store(false);
+    tempThread.join();
+    unsigned long long uj = 0;
+    const double wall = now() - tStart;
+    if (wall > 0 && cpubench::energyDeltaUj(energy0, cpubench::readPackageEnergy(""), &uj)) {
+      std::printf("cpuPackagePowerW=%.2f\n", static_cast<double>(uj) / 1e6 / wall);
+    } else {
+      std::printf("cpuPackagePowerW=n/a\n");
+    }
+    if (peakTemp.load() >= 0) std::printf("cpuPackageTempPeakC=%.1f\n", peakTemp.load());
+    else std::printf("cpuPackageTempPeakC=n/a\n");
+  };
+
+  // One worker set per NUMA node, when there is more than one with usable CPUs.
+  // Each such phase takes an equal slice of the flat phase's window.
+  std::vector<cpubench::NumaNode> nodes = cpubench::numaNodes("", cpus);
+  const bool perNode = nodes.size() >= 2;
+  std::printf("numaNodes=%zu\n", nodes.size());
+  const double fmaSlice = perNode ? w.fmaAll / (1 + nodes.size()) : w.fmaAll;
+  const double streamSlice = perNode ? w.stream / (1 + nodes.size()) : w.stream;
+
+  const std::vector<double> st = fmaSingle(k256, perfCore, w.fmaSingle);
   if (!st.empty()) std::printf("fmaSingleCoreGflops=%.2f\n", cpubench::median(st));
-  const std::vector<double> mt = fmaAll(cpus, w.fmaAll);
+  const std::vector<double> mt = fmaAll(k256, cpus, fmaSlice);
   if (!mt.empty()) std::printf("fmaAllCoreGflops=%.2f\n", cpubench::median(mt));
+#if defined(__x86_64__)
+  if (avx512) {
+    const Kernel k512{fmaCall512, kFlopsPerCall512};
+    // Taken from the single-core window's tail would shorten a fixed phase;
+    // the AVX-512 pair gets a short fixed slice of its own instead.
+    const double s512 = std::max(1.0, w.fmaSingle / 4);
+    const std::vector<double> s1 = fmaSingle(k512, perfCore, s512);
+    if (!s1.empty()) std::printf("fmaAvx512SingleCoreGflops=%.2f\n", cpubench::median(s1));
+    const std::vector<double> sa = fmaAll(k512, cpus, s512);
+    if (!sa.empty()) std::printf("fmaAvx512AllCoreGflops=%.2f\n", cpubench::median(sa));
+  }
+#endif
+  if (perNode) {
+    std::vector<double> perNodeFma;
+    for (const auto &n : nodes) {
+      const std::vector<double> r = fmaAll(k256, n.cpus, fmaSlice);
+      if (r.empty()) continue;
+      const double g = cpubench::median(r);
+      perNodeFma.push_back(g);
+      std::printf("fmaNode%dGflops=%.2f\n", n.id, g);
+    }
+    if (perNodeFma.size() >= 2) {
+      std::printf("fmaNodeMinGflops=%.2f\n", *std::min_element(perNodeFma.begin(), perNodeFma.end()));
+      std::printf("fmaNodeMaxGflops=%.2f\n", *std::max_element(perNodeFma.begin(), perNodeFma.end()));
+      std::printf("fmaNodeSpreadPct=%.2f\n", cpubench::spreadPct(perNodeFma));
+    }
+  } else {
+    // One node has nothing to compare: declared, not omitted.
+    std::printf("fmaNodeMinGflops=n/a\nfmaNodeMaxGflops=n/a\nfmaNodeSpreadPct=n/a\n");
+  }
 
   const long long arrayBytes = cpubench::streamArrayBytes(largestL3);
   std::printf("streamArrayBytes=%lld\n", arrayBytes);
@@ -348,8 +458,9 @@ int main() {
                          "bytes available; its metrics are omitted\n", arrayBytes, avail);
     std::printf("streamStatus=insufficient_memory\n");
   } else {
-    StreamResult r = stream(cpus, arrayBytes, w.stream);
+    StreamResult r = stream(cpus, arrayBytes, streamSlice);
     if (!r.why.empty() && !r.verified && r.copy.empty()) {
+      reportSensors();
       return finish(3, "CPU_BENCH_ERROR", r.why);
     }
     // Metrics first, verdict after: a failed check still leaves its numbers.
@@ -357,8 +468,38 @@ int main() {
     if (!r.scale.empty()) std::printf("hostStreamScaleGBs=%.2f\n", cpubench::median(r.scale));
     if (!r.add.empty()) std::printf("hostStreamAddGBs=%.2f\n", cpubench::median(r.add));
     if (!r.triad.empty()) std::printf("hostStreamTriadGBs=%.2f\n", cpubench::median(r.triad));
-    if (!r.verified) return finish(1, "CPU_BENCH_FAIL", "STREAM produced wrong values: " + r.why);
+    bool verified = r.verified;
+    std::string why = r.why;
+    if (perNode) {
+      // STREAM per node: first touch puts each node's arrays on that node, so
+      // this is the node's local memory bandwidth, and it is verified like the
+      // flat run.
+      std::vector<double> perNodeTriad;
+      for (const auto &n : nodes) {
+        StreamResult nr = stream(n.cpus, arrayBytes, streamSlice);
+        if (!nr.verified && verified) {
+          verified = false;
+          why = "node " + std::to_string(n.id) + ": " + nr.why;
+        }
+        if (nr.triad.empty()) continue;
+        const double g = cpubench::median(nr.triad);
+        perNodeTriad.push_back(g);
+        std::printf("hostStreamTriadNode%dGBs=%.2f\n", n.id, g);
+      }
+      if (perNodeTriad.size() >= 2) {
+        std::printf("hostStreamTriadNodeMinGBs=%.2f\n", *std::min_element(perNodeTriad.begin(), perNodeTriad.end()));
+        std::printf("hostStreamTriadNodeMaxGBs=%.2f\n", *std::max_element(perNodeTriad.begin(), perNodeTriad.end()));
+        std::printf("hostStreamTriadNodeSpreadPct=%.2f\n", cpubench::spreadPct(perNodeTriad));
+      }
+    } else {
+      std::printf("hostStreamTriadNodeMinGBs=n/a\nhostStreamTriadNodeMaxGBs=n/a\nhostStreamTriadNodeSpreadPct=n/a\n");
+    }
+    if (!verified) {
+      reportSensors();
+      return finish(1, "CPU_BENCH_FAIL", "STREAM produced wrong values: " + why);
+    }
   }
+  reportSensors();
   if (st.empty() || mt.empty()) return finish(3, "CPU_BENCH_ERROR", "an FMA phase completed no sample");
   std::fprintf(stderr, "cpu-bench: sink %g\n", gSink.load());  // keeps the FMA work observable
   return finish(0, "CPU_BENCH_PASS", "measured");

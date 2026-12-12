@@ -247,6 +247,12 @@ type Metric struct {
 	// advice about a real trap (#405) — they stay false here on purpose; see
 	// their own registry comments.
 	MayBeUnmeasurable bool
+	// FaultCounter marks a dimensionless count of faults whose healthy value is
+	// zero: ECC and Xid events, miscompares, link errors. A comparison reads it
+	// to apply an absolute rule (any rise over a zero baseline is a regression)
+	// where a relative change from zero is undefined. It is opt-in: a count of
+	// iterations or samples is a Sum too, and rising is its normal state.
+	FaultCounter bool
 }
 
 // Combination says how a metric combines across the reporters of a single
@@ -878,6 +884,7 @@ var registry = map[string]Metric{
 	},
 	"nonfiniteCount": {
 		Name: "nonfiniteCount", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of NaN or Inf values in a kernel's output",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -885,6 +892,7 @@ var registry = map[string]Metric{
 	},
 	"miscompares": {
 		Name: "miscompares", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of computed values that did not match the reference — a wrong answer from hardware that reported success",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -892,6 +900,7 @@ var registry = map[string]Metric{
 	},
 	"sdcDetections": {
 		Name: "sdcDetections", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of distinct silent-data-corruption incidents; miscompares counts every mismatched value, so one corrupted region can produce many miscompares and a single detection",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -911,6 +920,7 @@ var registry = map[string]Metric{
 	// that cannot share an Aggregation cannot share a meaning either.
 	"eccErrors": {
 		Name: "eccErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of ECC errors, corrected PLUS uncorrected (eccCorrected + eccUncorrected), that occurred during the test's own load window — the difference of the device's volatile counters across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The lifetime uncorrected total host-health reads is eccUncorrectedLifetime, not this",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -928,6 +938,7 @@ var registry = map[string]Metric{
 	// healthy HBM; an uncorrected one is data the part could not protect.
 	"eccCorrected": {
 		Name: "eccCorrected", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of CORRECTED ECC errors that occurred during the test's own load window — the difference of the device's volatile corrected counter across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. eccErrors is this plus eccUncorrected",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -935,6 +946,7 @@ var registry = map[string]Metric{
 	},
 	"eccUncorrected": {
 		Name: "eccUncorrected", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of UNCORRECTED ECC errors that occurred during the test's own load window — the difference of the device's volatile uncorrected counter across the window, summed over every device measured. A per-window DELTA: a segmented soak sums its windows. The part's lifetime uncorrected total is eccUncorrectedLifetime, not this",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -942,6 +954,7 @@ var registry = map[string]Metric{
 	},
 	"eccUncorrectedLifetime": {
 		Name: "eccUncorrectedLifetime", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of UNCORRECTED ECC errors the device has accumulated since its counter was last reset (NVML's aggregate, or amdgpu's ue count), summed over every GPU on the node — the part's history, not this test's window. A LIFETIME total: a segmented soak keeps the last reading, because summing it would multiply the history by the number of windows. host-health reports it; what used to arrive from host-health as eccErrors. The count of errors during a load window is eccErrors",
 		Aggregation:  AggLast,
 		Combination:  CombineSum,
@@ -951,10 +964,38 @@ var registry = map[string]Metric{
 	},
 	"memoryErrors": {
 		Name: "memoryErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of hardware memory errors reported by the host memory stress tool (stressapptest hardware incidents); host memory, not device ECC",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The memory controller's own counters (EDAC, /sys/devices/system/edac/mc),
+	// sampled before and after the memory stress. stressapptest sees only data
+	// that came back wrong; a DIMM correcting a flood of single-bit errors passes
+	// it, and these are the only witness. Both are n/a, never 0, on a node with
+	// no EDAC driver. Not MayBeUnmeasurable: the fleets this is for (EPYC, Xeon
+	// with ECC RAM) all report it, and a gate on a node that cannot is exactly
+	// the one that should fail closed.
+	"edacCeDelta": {
+		Name: "edacCeDelta", Unit: UnitNone,
+		Description:  "corrected memory errors counted by the host memory controllers (EDAC ce_count, summed over controllers) during the run; a rising count on one DIMM predates uncorrected errors, so it is the early warning stressapptest cannot give",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacUeDelta": {
+		Name: "edacUeDelta", Unit: UnitNone,
+		Description:  "uncorrected memory errors counted by the host memory controllers (EDAC ue_count, summed over controllers) during the run",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacControllers": {
+		Name: "edacControllers", Unit: UnitNone,
+		Description:  "number of EDAC memory controllers that were sampled; context for edacCeDelta and edacUeDelta, which cover only these",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 
 	// --- memory-retention -----------------------------------------------------
@@ -966,6 +1007,7 @@ var registry = map[string]Metric{
 	// therefore Acceptance, on the same footing as miscompares.
 	"retentionBitFlips": {
 		Name: "retentionBitFlips", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of bits that read back wrong after being held untouched in host memory — a byte with two wrong bits counts as two, not one",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -973,6 +1015,7 @@ var registry = map[string]Metric{
 	},
 	"retentionBytesFlipped": {
 		Name: "retentionBytesFlipped", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of BYTES that contained at least one wrong bit — a coarser companion to retentionBitFlips, the way miscompares and sdcDetections answer different questions elsewhere in this project",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1040,9 +1083,24 @@ var registry = map[string]Metric{
 	// vendor-independent even though the literal word "Xid" is NVIDIA's own.
 	"xidEvents": {
 		Name: "xidEvents", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// deviceLost counts accelerators that stopped responding AFTER completing
+	// an iteration: a kernel, launch or counter read that failed on a device
+	// the same work had already succeeded on. The soak engines exit 1 when it
+	// is non-zero and print it the moment it happens, so a gate on it holds
+	// even when the pod is ended before its final report. A failure before
+	// the first iteration is not counted; that is an Error (exit 3).
+	// Windowed, hence Sum; across ranks the worst rank describes the group.
+	"deviceLost": {
+		Name: "deviceLost", Unit: UnitNone,
+		Description:  "count of accelerators that stopped responding during the test window after completing at least one iteration — off the bus, an uncorrectable ECC error, a kernel that died mid-soak",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	// The CODE, which is a different quantity from the COUNT above and must not
@@ -1075,6 +1133,7 @@ var registry = map[string]Metric{
 	},
 	"remappedRows": {
 		Name: "remappedRows", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of device memory rows the driver has remapped; a rising count is a degrading part even while every test still passes",
 		Aggregation:  AggLast,
 		Combination:  CombineSum,
@@ -1105,6 +1164,7 @@ var registry = map[string]Metric{
 	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of PCIe replay events on the device's link — a link-integrity signal that usually precedes a bandwidth shortfall",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1125,6 +1185,7 @@ var registry = map[string]Metric{
 	},
 	"ioErrors": {
 		Name: "ioErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of I/O errors observed during a storage test. A zero here IS a measurement — the run reached the device and counted none — unlike a bandwidth figure, which is omitted when nothing moved rather than reported as zero",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1132,6 +1193,7 @@ var registry = map[string]Metric{
 	},
 	"nicLinkDownEvents": {
 		Name: "nicLinkDownEvents", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of link-down transitions on the node's fabric NICs during the test window",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1145,6 +1207,7 @@ var registry = map[string]Metric{
 	},
 	"soakFailedIterations": {
 		Name: "soakFailedIterations", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "windows that failed or timed out during a fabric soak. A counter, so a healthy soak reports exactly zero and Equal 0 is safe from day one — unlike the bandwidth figures, which need a measured baseline first",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1152,6 +1215,7 @@ var registry = map[string]Metric{
 	},
 	"soakConnectFailures": {
 		Name: "soakConnectFailures", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "windows refused at the server's control port, before any traffic was attempted. Deliberately NOT part of soakFailedIterations: a refusal happens before the fabric is touched, so it is evidence about the runner's own restart timing and never about the link (#496). A counter, so Equal 0 is safe from day one",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1171,6 +1235,7 @@ var registry = map[string]Metric{
 	},
 	"linkErrorEvents": {
 		Name: "linkErrorEvents", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "sum of the port error counters that MOVED during the soak — symbol errors, link recoveries, link-downs, receive errors. A DELTA, never a lifetime total: a NIC up for two hundred days carries a large count that says nothing about the last four hours. Unmeasurable (n/a) when no sysfs counter could be read, or when a counter went backwards because the port was reset mid-soak",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1321,6 +1386,7 @@ var registry = map[string]Metric{
 	// --- Test-execution counters --------------------------------------------
 	"diagTestsFailed": {
 		Name: "diagTestsFailed", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of individual diagnostic subtests that returned a failure; zero alongside a non-zero runner exit means the suite could not run rather than that the hardware failed",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1431,6 +1497,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"acceleratorModels": {
+		Name: "acceleratorModels", Unit: UnitNone,
+		Description:  "what pkg/hwcatalog says each accelerator is, by its PCI vendor:device ID, in the same order as pciAddresses. \"unknown\" in a device's position means the catalog does not hold that ID: it is never resolved from a family or a neighbouring ID. A LABEL, so Evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorArchTargets": {
+		Name: "acceleratorArchTargets", Unit: UnitNone,
+		Description:  "the compiler target pkg/hwcatalog gives for each accelerator (sm_* or gfx*), in the same order as pciAddresses; \"unknown\" where the catalog does not hold the ID or does not know its target. A LABEL, so Evidence",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"acceleratorDrivers": {
 		Name: "acceleratorDrivers", Unit: UnitNone,
 		Description:  "kernel modules bound to the node's accelerators. OMITTED entirely when nothing is bound, because a device the kernel sees and no driver claims is the shape of a node whose plugin never came up — and an empty value would read as absent information rather than an absent driver",
@@ -1475,7 +1553,67 @@ var registry = map[string]Metric{
 	},
 	"migMode": {
 		Name: "migMode", Unit: UnitNone,
-		Description:  "whether MIG partitioning is enabled on the device (\"enabled\"/\"disabled\"). A configuration state expressed as a word; a runner whose measurement is unattributable under MIG skips (exit 2) on its own, which is the reported form of that finding",
+		Description:  "whether MIG partitioning is enabled on the device (\"enabled\"/\"disabled\"; host-health also reports \"unsupported\" for a part with no MIG, and the distinct values joined by + for a board whose parts disagree, \"disabled+enabled\"). A configuration state expressed as a word; a runner whose measurement is unattributable under MIG skips (exit 2) on its own, and host-health refuses to judge a node in a MIG mode the profile did not declare in BURNIN_ACCELERATOR_MODES",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"ccMode": {
+		Name: "ccMode", Unit: UnitNone,
+		Description:  "the node's confidential-computing state as the driver reports it (\"on\"/\"off\"/\"devtools\"). OMITTED where the driver could not say, never assumed off. A LABEL: declaring the CC mode a profile accepts is BURNIN_ACCELERATOR_MODES's job, and host-health refuses to judge a node in an undeclared one, because every host-device transfer under CC is bounced through encrypted buffers",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"virtualizationMode": {
+		Name: "virtualizationMode", Unit: UnitNone,
+		Description:  "how the accelerators are virtualised: none|passthrough|vgpu|hostvgpu|hostvsga; a node whose devices disagree prints every value joined by +. Pass-through hands a guest the whole device; every other mode shares it, so host-health refuses to judge one the profile did not declare in BURNIN_ACCELERATOR_MODES. A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"computePartition": {
+		Name: "computePartition", Unit: UnitNone,
+		Description:  "the AMD compute partition mode read from sysfs: spx|dpx|tpx|qpx|cpx, joined by + where the parts disagree. Outside SPX one part enumerates as several devices, so a per-device verdict no longer describes a part. A LABEL; declared through BURNIN_ACCELERATOR_MODES, not a threshold",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"memoryPartition": {
+		Name: "memoryPartition", Unit: UnitNone,
+		Description:  "the AMD memory partition (NPS) mode read from sysfs: nps1|nps2|nps3|nps4|nps6|nps8, joined by + where the parts disagree. Outside NPS1 a device's memory is split into NUMA domains and a bandwidth figure describes one of them. A LABEL; declared through BURNIN_ACCELERATOR_MODES, not a threshold",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorComputePartitions": {
+		Name: "acceleratorComputePartitions", Unit: UnitNone,
+		Description:  "fingerprint-probe: each accelerator's compute partition mode from sysfs (\"cpx,cpx\"), aligned with pciAddresses; \"none\" for a part with no partition file, \"unknown\" for one that could not be read. Omitted when no part has one. A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorMemoryPartitions": {
+		Name: "acceleratorMemoryPartitions", Unit: UnitNone,
+		Description:  "fingerprint-probe: each accelerator's memory partition (NPS) mode from sysfs (\"nps4,nps4\"), aligned with pciAddresses, with the same placeholders as acceleratorComputePartitions. A LABEL",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorVirtualFunctions": {
+		Name: "acceleratorVirtualFunctions", Unit: UnitNone,
+		Description:  "fingerprint-probe: how many of the accelerators the PCI bus reports are SR-IOV virtual functions (a physfn link in sysfs). Evidence of a node whose cards are carved up for virtual machines",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorSriovVfsEnabled": {
+		Name: "acceleratorSriovVfsEnabled", Unit: UnitNone,
+		Description:  "fingerprint-probe: total sriov_numvfs across the accelerators' physical functions — VFs the host has enabled. Non-zero on a vGPU or MxGPU host",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"deviceParts": {
+		Name: "deviceParts", Unit: UnitNone,
+		Description:  "how many PHYSICAL parts the devices a runner folded are slices of, printed only when that is fewer than deviceCount — under AMD CPX (or DPX/TPX/QPX) and NVIDIA MIG several runtime devices report one PCI bus id. deviceCount then counts partitions, and every spread is n/a. Evidence: whether a partitioned fleet is acceptable is the profile's spec.acceleratorModes",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"acceleratorModesUndeclared": {
+		Name: "acceleratorModesUndeclared", Unit: UnitNone,
+		Description:  "every observed accelerator mode the profile did not declare in BURNIN_ACCELERATOR_MODES, as dimension:value (\"mig:enabled,cc:on\"). Present only when host-health refused to certify the node — the run is then an Error, never a pass. A LABEL",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1598,6 +1736,7 @@ var registry = map[string]Metric{
 	// version as a decimal.
 	"fabricCountersSaturated": {
 		Name: "fabricCountersSaturated", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "how many IB/RoCE error counters were observed PINNED at their maximum. The IB-spec PMA counters do not wrap — they saturate and stay there until reset — so a port erroring long enough to peg a 16-bit counter shows a delta of ZERO across any window and reads as a clean link. This is the only signal that sees it, and `Equal 0` is the gate",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1635,6 +1774,52 @@ var registry = map[string]Metric{
 	"amdRasUnreadableFiles": {
 		Name: "amdRasUnreadableFiles", Unit: UnitNone,
 		Description:  "the amdgpu RAS counter files that could not be read, comma-joined. A LABEL, and the reason eccUncorrectedLifetime is absent rather than zero: without it an omitted counter looks identical to one nobody implemented, and the fail-closed verdict has no reason attached",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Classified kernel-log signatures (runners/host-health/kernsig.go). The two
+	// counts are windowed like xidEvents, hence Sum. xidFatalEvents is the subset
+	// of xidEvents the vendor's catalog classes as hardware damage (double-bit
+	// ECC, failed remap, GPU off the bus, GSP failure) and not an application
+	// fault, so a profile can tell the two apart.
+	"xidFatalEvents": {
+		Name: "xidFatalEvents", Unit: UnitNone,
+		Description:  "count of Xid errors during the window whose code is classed as hardware damage rather than an application fault (for example 48, 64, 74, 79, 94, 95, 119, 120, 140). A subset of xidEvents. host-health counts every such Xid on the node; the soak family counts, over its own load window, fatal Xid and amdgpu events on the devices it exercised (and any line that names no device)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"xidFatalOtherDevices": {
+		Name: "xidFatalOtherDevices", Unit: UnitNone,
+		Description:  "count of fatal Xid or amdgpu kernel-log events during the window on a PCI device this test was NOT exercising. Recorded, never attributed to the test's verdict; the soak family's own fatal count is xidFatalEvents",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuFatalEvents": {
+		Name: "amdgpuFatalEvents", Unit: UnitNone,
+		Description:  "count of amdgpu kernel-log lines during the window that report an unrecovered or damaging fault: ring timeout, GPU reset or failed reset, RAS poison consumption, uncorrectable RAS errors, bad-page threshold reached, SMU failure",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// LABELS: which codes, which classes, which PCI device. Registered Evidence
+	// so a gate on one is reported Unsound.
+	"xidCodes": {
+		Name: "xidCodes", Unit: UnitNone,
+		Description:  "every Xid code seen in the window with its count, e.g. \"48x2,79x1\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuSignatures": {
+		Name: "amdgpuSignatures", Unit: UnitNone,
+		Description:  "every recognised amdgpu kernel-log class seen in the window with its count, e.g. \"ring_timeoutx2\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelFatalDevices": {
+		Name: "kernelFatalDevices", Unit: UnitNone,
+		Description:  "per-device attribution of fatal Xid and amdgpu events by PCI address, e.g. \"0000:01:00.0=xid48:ecc_double_bitx1\"; events whose line names no device are under \"unattributed\". A label; absent when none",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -1710,6 +1895,7 @@ var registry = map[string]Metric{
 	// Windowed like xidEvents, hence Sum.
 	"kernelFatalErrors": {
 		Name: "kernelFatalErrors", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "count of kernel log lines reporting an uncorrected or fatal hardware event during the test window: a GHES record with severity fatal or recoverable, an uncorrected error, an MCE hardware event, a critical Xid, or a kernel panic. Corrected events are never counted",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
@@ -1767,6 +1953,641 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Link width, link speed and port state from fingerprint-probe (#718, #724).
+	// Same rules as the platform block below: no expectation held by the runner,
+	// n/a and never 0 when unreadable.
+	"pcieGpuLinksDegraded": {
+		Name: "pcieGpuLinksDegraded", Unit: UnitNone,
+		Description:  "GPU (display and 3D class) PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieGpuLinkSpeedBelowMax": {
+		Name: "pcieGpuLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "GPU (display and 3D class) PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieGpuLinksDegraded, which is width and does not move at idle",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieNicLinksDegraded": {
+		Name: "pcieNicLinksDegraded", Unit: UnitNone,
+		Description:  "network controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieNicLinkSpeedBelowMax": {
+		Name: "pcieNicLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "network controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNicLinksDegraded, which is width and does not move at idle",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieNvmeLinksDegraded": {
+		Name: "pcieNvmeLinksDegraded", Unit: UnitNone,
+		Description:  "NVMe controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieNvmeLinkSpeedBelowMax": {
+		Name: "pcieNvmeLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "NVMe controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNvmeLinksDegraded, which is width and does not move at idle",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinksDegraded": {
+		Name: "pcieLinksDegraded", Unit: UnitNone,
+		Description:  "PCIe links narrower than the device's maximum width across GPUs, network controllers and NVMe: the sum of the three per-class counts. Gate Equal 0, or gate the class that matters. n/a under the same rule as the per-class counts",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkDetail": {
+		Name: "pcieLinkDetail", Unit: UnitNone,
+		Description:  "the first degraded PCIe links, one per device: address, class, current and maximum width, current and maximum speed in GT/s. A label for the human reading a failed pcieLinksDegraded; omitted when none is degraded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieUpstreamLinksDegraded": {
+		Name: "pcieUpstreamLinksDegraded", Unit: UnitNone,
+		Description:  "GPU, network and NVMe devices whose upstream bridge's link is narrower than that bridge's maximum, or narrower than the device's own current width: the bottleneck is behind the device. Devices on a root complex have no upstream port and are not counted. Gate Equal 0. n/a when a bridge's link cannot be read and none is known degraded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieDevicesAerFatal": {
+		Name: "pcieDevicesAerFatal", Unit: UnitNone,
+		Description:  "devices among GPUs, network controllers and NVMe with a nonzero fatal AER total (aer_dev_fatal), attributed to the device rather than summed node-wide. Gate Equal 0. n/a when a device exposes no AER counters and none is known faulted",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieDevicesAerNonfatal": {
+		Name: "pcieDevicesAerNonfatal", Unit: UnitNone,
+		Description:  "devices among GPUs, network controllers and NVMe with a nonzero non-fatal AER total (aer_dev_nonfatal). Gate Equal 0. n/a under the same rule as pcieDevicesAerFatal",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieAerCorrectableTotal": {
+		Name: "pcieAerCorrectableTotal", Unit: UnitNone,
+		Description:  "sum of the correctable AER totals across GPUs, network controllers and NVMe, since boot. Correctable errors are retried by hardware and a few are normal, so compare with fleet peers rather than gating Equal 0. n/a when any device exposes no AER counters, since a partial sum is not the total",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinksBelowExpectedWidth": {
+		Name: "pcieLinksBelowExpectedWidth", Unit: UnitNone,
+		Description:  "devices whose current link width is below the width the profile expects for their PCI address, set through FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH in spec.runner.env as comma-separated address-prefix=lanes, longest prefix winning. Emitted only when that variable is set and well formed, so a gate on it without one fails closed. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieUpstreamDetail": {
+		Name: "pcieUpstreamDetail", Unit: UnitNone,
+		Description:  "the first devices counted by pcieUpstreamLinksDegraded with their bridge and its current and maximum width. A label; omitted when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieAerDetail": {
+		Name: "pcieAerDetail", Unit: UnitNone,
+		Description:  "the first devices with any nonzero AER total, with their correctable, non-fatal and fatal counts. A label naming which card is faulting; omitted when all are clean",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieExpectedWidthDetail": {
+		Name: "pcieExpectedWidthDetail", Unit: UnitNone,
+		Description:  "the first devices counted by pcieLinksBelowExpectedWidth, with the width they trained at and the width expected. A label; omitted when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"ethPortCount": {
+		Name: "ethPortCount", Unit: UnitNone,
+		Description:  "physical Ethernet interfaces (a backing device, ARPHRD_ETHER): loopback, bridges, veth and bonds are not counted. Management NICs are, so gate it against the platform's own count",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethPortsDown": {
+		Name: "ethPortsDown", Unit: UnitNone,
+		Description:  "physical Ethernet interfaces whose operstate is not up. Gate Equal 0 only where every NIC is meant to be connected; management and spare ports are included",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ethPortSpeedMinGbps": {
+		Name: "ethPortSpeedMinGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "lowest negotiated speed, in Gbps, among Ethernet interfaces that are up (/sys/class/net/*/speed). n/a when none is up or a speed cannot be read. The speed a fabric port should run at is the profile's: gate GreaterThanOrEqual that",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortCount": {
+		Name: "ibPortCount", Unit: UnitNone,
+		Description:  "InfiniBand ports (link_layer InfiniBand). RoCE ports are Ethernet interfaces and counted in ethPortCount, not here",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortsNotActive": {
+		Name: "ibPortsNotActive", Unit: UnitNone,
+		Description:  "InfiniBand ports whose logical state is not ACTIVE (INIT, ARMED, DOWN). Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortsNotLinkUp": {
+		Name: "ibPortsNotLinkUp", Unit: UnitNone,
+		Description:  "InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which ibPortsNotActive alone does not",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortRateMinGbps": {
+		Name: "ibPortRateMinGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "lowest signalling rate, in Gbps, among InfiniBand ports that are ACTIVE (/sys/class/infiniband/*/ports/*/rate). A 400G port that came up at 100G reads 100. n/a when none is active. Gate GreaterThanOrEqual the rate the profile expects",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"ibPortWidthMin": {
+		Name: "ibPortWidthMin", Unit: UnitNone,
+		Description:  "narrowest lane count (the 4 of 4X) among ACTIVE InfiniBand ports. n/a when none is active or a rate string does not carry one. Gate GreaterThanOrEqual the width the profile expects",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"portsBelowExpectedSpeed": {
+		Name: "portsBelowExpectedSpeed", Unit: UnitNone,
+		Description:  "Ethernet and InfiniBand ports that are down or run below the rate in FINGERPRINT_PROBE_EXPECTED_PORT_GBPS, which the profile sets through spec.runner.env; the runner holds no default. Emitted only when that variable is set, so a gate on it without one fails closed. Gate Equal 0. Applies to every counted port, management NICs included",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"portDetail": {
+		Name: "portDetail", Unit: UnitNone,
+		Description:  "the first ports counted by portsBelowExpectedSpeed, with their rate or down. A label; omitted when none is below",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Host platform conformance from fingerprint-probe (#728, #729). The runner
+	// reports what the host says and holds no expectation: the right value for a
+	// platform is a profile threshold. Every figure is n/a, never 0, when it could
+	// not be read, so a Required gate fails closed. Strings are Evidence.
+	"cpuOnlineCount": {
+		Name: "cpuOnlineCount", Unit: UnitNone,
+		Description:  "number of CPUs the kernel has online (cpu/online). Below cpuCount, which counts present CPUs, means CPUs are offline; n/a when the list cannot be read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuOfflineCount": {
+		Name: "cpuOfflineCount", Unit: UnitNone,
+		Description:  "present CPUs minus online CPUs. Gate Equal 0 to refuse a node with a core taken offline by the kernel or firmware",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuSocketCount": {
+		Name: "cpuSocketCount", Unit: UnitNone,
+		Description:  "distinct physical_package_id values among the CPUs that publish a topology. n/a when none does",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"smtActive": {
+		Name: "smtActive", Unit: UnitNone,
+		Description:  "1 when simultaneous multithreading is on, 0 when it is off (cpu/smt/active). n/a on a kernel or part that does not report it, which is not the same as off",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMicrocodeMin": {
+		Name: "cpuMicrocodeMin", Unit: UnitNone,
+		Description:  "the lowest microcode revision across CPUs, as a decimal integer (the hex form is cpuMicrocode). Gate GreaterThanOrEqual the revision the fleet is meant to run. n/a where /proc/cpuinfo has no microcode line, as on arm64",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMicrocodeDistinct": {
+		Name: "cpuMicrocodeDistinct", Unit: UnitNone,
+		Description:  "number of distinct microcode revisions across CPUs; Equal 1 refuses a mixed-stepping or half-updated host",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuGovernorsDistinct": {
+		Name: "cpuGovernorsDistinct", Unit: UnitNone,
+		Description:  "number of distinct cpufreq scaling governors across CPUs; Equal 1 refuses a host where cores disagree. n/a where cpufreq is not present, as in most VMs",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuPerformanceGovernorCount": {
+		Name: "cpuPerformanceGovernorCount", Unit: UnitNone,
+		Description:  "CPUs whose cpufreq governor is performance. Gate GreaterThanOrEqual the platform's CPU count to require it; the governor a fleet wants is the profile's decision. n/a without cpufreq",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuBoostEnabled": {
+		Name: "cpuBoostEnabled", Unit: UnitNone,
+		Description:  "1 when turbo/boost is enabled (cpufreq boost, or the inverse of intel_pstate no_turbo), 0 when disabled. n/a when neither knob exists",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"numaNodeCount": {
+		Name: "numaNodeCount", Unit: UnitNone,
+		Description:  "NUMA nodes the kernel lists. n/a when the node directory is absent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"numaNodeCpusMin": {
+		Name: "numaNodeCpusMin", Unit: UnitNone,
+		Description:  "the fewest CPUs on any NUMA node that has CPUs; memory-only nodes are skipped. A node that lost cores reads lower than its peers. n/a when a cpulist cannot be read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"acceleratorsNumaUnbound": {
+		Name: "acceleratorsNumaUnbound", Unit: UnitNone,
+		Description:  "accelerators with no NUMA node (numa_node -1) on a host with more than one node; 0 on a single-node host. n/a when a device's numa_node cannot be read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kernelTaintMask": {
+		Name: "kernelTaintMask", Unit: UnitNone,
+		Description:  "/proc/sys/kernel/tainted as a decimal bitmask. A GPU host is tainted by design (proprietary and out-of-tree modules), so gate Equal the value a healthy node of the fleet shows; kernelTaintFaultBits is the one that is zero on healthy hardware",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kernelTaintFaultBits": {
+		Name: "kernelTaintFaultBits", Unit: UnitNone,
+		Description:  "the taint bits that mean misbehaviour since boot: machine check (bit 4), bad page (5), die/oops (7), soft lockup (14). Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hugepagesTotal": {
+		Name: "hugepagesTotal", Unit: UnitNone,
+		Description:  "HugePages_Total from /proc/meminfo: the pages of the default hugepage size the kernel has reserved",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hugepagesFree": {
+		Name: "hugepagesFree", Unit: UnitNone,
+		Description:  "HugePages_Free from /proc/meminfo",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hugepagesReservedGB": {
+		Name: "hugepagesReservedGB", Unit: UnitGigabytes,
+		Description:  "memory reserved as hugepages of the default size, in decimal gigabytes (HugePages_Total times Hugepagesize)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hugepageSizeKiB": {
+		Name: "hugepageSizeKiB", Unit: UnitNone,
+		Description:  "the default hugepage size in KiB. A nameplate of the kernel's configuration; gate hugepagesTotal or hugepagesReservedGB instead",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuModel": {
+		Name: "cpuModel", Unit: UnitNone,
+		Description:  "distinct CPU model strings (x86 model name, or arm64 implementer and part IDs), comma-separated. A label; gate cpuCount, cpuSocketCount or cpuMicrocodeMin instead",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuStepping": {
+		Name: "cpuStepping", Unit: UnitNone,
+		Description:  "distinct CPU stepping values, comma-separated. A label; gate cpuMicrocodeDistinct to refuse a mixed host",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuMicrocode": {
+		Name: "cpuMicrocode", Unit: UnitNone,
+		Description:  "distinct microcode revisions in hex as /proc/cpuinfo prints them, comma-separated. A label; the gate is cpuMicrocodeMin",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuGovernors": {
+		Name: "cpuGovernors", Unit: UnitNone,
+		Description:  "distinct cpufreq governors, comma-separated. A label; gate cpuGovernorsDistinct or cpuPerformanceGovernorCount",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelTaintFlags": {
+		Name: "kernelTaintFlags", Unit: UnitNone,
+		Description:  "the set taint flags as the kernel's letters (P proprietary module, M machine check, ...), or none. A label; gate kernelTaintMask or kernelTaintFaultBits",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"transparentHugepages": {
+		Name: "transparentHugepages", Unit: UnitNone,
+		Description:  "the selected transparent hugepage mode: always, madvise or never. A label; compare it in a report",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"dimmCount": {
+		Name: "dimmCount", Unit: UnitNone,
+		Description:  "memory modules installed, from SMBIOS type 17 records whose size is not 0. A missing module otherwise shows only as a lower memoryTotalGB. n/a when the table is unreadable (it is root-only), malformed, or any slot's size is unknown",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"dimmSlotCount": {
+		Name: "dimmSlotCount", Unit: UnitNone,
+		Description:  "memory sockets the firmware describes, populated or not; the platform's slot count, for context against dimmCount",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"dimmsBelowRatedSpeed": {
+		Name: "dimmsBelowRatedSpeed", Unit: UnitNone,
+		Description:  "populated modules whose configured speed is below their rated speed: a module that trained slow, or a channel running below spec. n/a when any module's speed is unknown",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"dimmTotalGB": {
+		Name: "dimmTotalGB", Unit: UnitGigabytes,
+		Description:  "summed size of installed modules from SMBIOS, in decimal gigabytes: the nameplate to compare with memoryTotalGB, which the kernel and firmware reserve from",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"dimmSizesMB": {
+		Name: "dimmSizesMB", Unit: UnitNone,
+		Description:  "distinct module sizes in MB, comma-separated. A label; a mixed set shows in a report",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"dimmManufacturers": {
+		Name: "dimmManufacturers", Unit: UnitNone,
+		Description:  "distinct module manufacturers as SMBIOS reports them, comma-separated. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"dimmPartNumbers": {
+		Name: "dimmPartNumbers", Unit: UnitNone,
+		Description:  "distinct module part numbers, comma-separated. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"dimmConfiguredSpeeds": {
+		Name: "dimmConfiguredSpeeds", Unit: UnitNone,
+		Description:  "distinct configured module speeds in MT/s, comma-separated. A label; gate dimmsBelowRatedSpeed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"dimmSerialDigests": {
+		Name: "dimmSerialDigests", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over each module's serial, in table order. The serial itself is never emitted; two nodes sharing a digest are one module seen twice. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"clockSynchronized": {
+		Name: "clockSynchronized", Unit: UnitNone,
+		Description:  "1 when the kernel reports the clock as synchronised (adjtimex state is not TIME_ERROR and STA_UNSYNC is clear), 0 when not. n/a where adjtimex is unavailable (non-Linux). Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"clockOffsetAbsUs": {
+		Name: "clockOffsetAbsUs", Unit: UnitMicroseconds,
+		Description:  "absolute clock offset from the kernel's discipline source, in microseconds (adjtimex offset, nanoseconds converted when STA_NANO is set). Meaningful only while clockSynchronized is 1; n/a where adjtimex is unavailable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineMitigationsOff": {
+		Name: "cmdlineMitigationsOff", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline contains mitigations=off, 0 when not; n/a when the command line cannot be read",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineIsolcpus": {
+		Name: "cmdlineIsolcpus", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline sets isolcpus, 0 when not; n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineHugepagesSet": {
+		Name: "cmdlineHugepagesSet", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline sets hugepages or hugepagesz, 0 when not; n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdlineIommuOn": {
+		Name: "cmdlineIommuOn", Unit: UnitNone,
+		Description:  "1 when /proc/cmdline enables the IOMMU (intel_iommu=on, amd_iommu=on, iommu=pt or iommu.passthrough=1), 0 when not; n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cmdline": {
+		Name: "cmdline", Unit: UnitNone,
+		Description:  "the kernel command line, whitespace-normalised. A label that may carry site-specific values; gate the cmdline* booleans, or compare cmdlineDigest across nodes in a report",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cmdlineDigest": {
+		Name: "cmdlineDigest", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over the normalised kernel command line; equal digests mean equal command lines. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Firmware inventory from fingerprint-probe (#681, #709, #654) and the
+	// conformance pkg/verdict.ApplyManifest derives from it. The versions are
+	// labels; the manifest, not the runner, holds what is acceptable.
+	"biosVersion": {
+		Name: "biosVersion", Unit: UnitNone,
+		Description:  "SMBIOS BIOS/UEFI version (/sys/class/dmi/id/bios_version). A label: gate biosVersionConformant through a manifest. n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"biosVendor": {
+		Name: "biosVendor", Unit: UnitNone,
+		Description:  "SMBIOS BIOS vendor. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"biosDate": {
+		Name: "biosDate", Unit: UnitNone,
+		Description:  "SMBIOS BIOS release date, as the firmware writes it. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"systemVendor": {
+		Name: "systemVendor", Unit: UnitNone,
+		Description:  "SMBIOS system manufacturer (sys_vendor). A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"systemProductName": {
+		Name: "systemProductName", Unit: UnitNone,
+		Description:  "SMBIOS system product name. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"boardVendor": {
+		Name: "boardVendor", Unit: UnitNone,
+		Description:  "SMBIOS baseboard manufacturer. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"boardName": {
+		Name: "boardName", Unit: UnitNone,
+		Description:  "SMBIOS baseboard product name. A label; omitted when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"systemSerialDigest": {
+		Name: "systemSerialDigest", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over the SMBIOS system serial (root-only to read); never the serial itself. Omitted when unreadable or an unprogrammed placeholder. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"boardSerialDigest": {
+		Name: "boardSerialDigest", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over the SMBIOS baseboard serial (root-only to read); never the serial itself. Omitted when unreadable or an unprogrammed placeholder. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"bmcFirmwareVersion": {
+		Name: "bmcFirmwareVersion", Unit: UnitNone,
+		Description:  "BMC firmware revision from the IPMI driver's ipmi_bmc platform device (with its aux revision when published). n/a when no IPMI driver is bound, which cannot be told apart from no BMC. A label: gate bmcFirmwareVersionConformant through a manifest",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuVbiosVersions": {
+		Name: "gpuVbiosVersions", Unit: UnitNone,
+		Description:  "distinct GPU VBIOS versions on the node, sorted, comma-joined: NVIDIA from nvidia-smi -q -x when present, else /proc/driver/nvidia; AMD from sysfs vbios_version. n/a on a node with no accelerator or when any accelerator's VBIOS is unreadable. A label: gate gpuVbiosVersionsConformant through a manifest, or gpuVbiosMixed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuSerialDigests": {
+		Name: "gpuSerialDigests", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over each GPU serial (AMD sysfs serial_number; NVIDIA from nvidia-smi -q -x when present), in slot order; never the serial itself. Omitted when none is readable. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nicFirmwareVersions": {
+		Name: "nicFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct firmware versions of the node's NICs, sorted, comma-joined: every physical Ethernet interface and every RDMA device, one per PCI function, from class/infiniband fw_ver where the function has one and the ETHTOOL_GDRVINFO ioctl otherwise (which reaches an interface only from the host network namespace: set spec.runner.hostNetwork). n/a with no NIC or any NIC unreadable. A label: gate nicFirmwareVersionsConformant through a manifest",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"manifestDetail": {
+		Name: "manifestDetail", Unit: UnitNone,
+		Description:  "the manifest components outside their allowed set and the values they reported. A label for the human reading a failed manifestNonConformant; omitted when everything conforms",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuInforomVersions": {
+		Name: "gpuInforomVersions", Unit: UnitNone,
+		Description:  "distinct NVIDIA InfoROM image versions on the node, sorted, comma-joined, from nvidia-smi -q -x when the pod has nvidia-smi (the container toolkit injects it with NVIDIA_DRIVER_CAPABILITIES including utility). n/a when nvidia-smi is absent, when any NVIDIA GPU's image version is unreadable, and on a node with no NVIDIA GPU. A label: gate gpuInforomVersionsConformant through a manifest, or gpuInforomMixed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuBoardPartNumbers": {
+		Name: "gpuBoardPartNumbers", Unit: UnitNone,
+		Description:  "distinct NVIDIA board part numbers on the node, from nvidia-smi -q -x. A label; omitted when unavailable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuUuidDigests": {
+		Name: "gpuUuidDigests", Unit: UnitNone,
+		Description:  "the first 16 hex of SHA-256 over each GPU's own identity (NVIDIA UUID from nvidia-smi -q -x, AMD unique_id from sysfs), in slot order; never the identity itself. A swapped card changes it with no model or firmware moving. NodeFingerprint keeps it as inventory. A label; omitted when none is readable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"uefiBoot": {
+		Name: "uefiBoot", Unit: UnitNone,
+		Description:  "1 when the kernel was booted by UEFI (/sys/firmware/efi exists), 0 for a legacy (CSM) boot. n/a when /sys/firmware is not readable. A BIOS setting of record",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"secureBootEnabled": {
+		Name: "secureBootEnabled", Unit: UnitNone,
+		Description:  "the UEFI SecureBoot variable (efivarfs, read-only): 1 enforcing, 0 not. n/a on a legacy boot or when the variable is unreadable. Gate Equal 1 where the fleet requires it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"secureBootSetupMode": {
+		Name: "secureBootSetupMode", Unit: UnitNone,
+		Description:  "the UEFI SetupMode variable: 1 when no platform key is enrolled (Secure Boot cannot be enforced), 0 otherwise. n/a on a legacy boot or when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"iommuEnabled": {
+		Name: "iommuEnabled", Unit: UnitNone,
+		Description:  "1 when an IOMMU (VT-d, AMD-Vi, SMMU) is registered under /sys/class/iommu, 0 when the class is present and empty (left off by firmware or the command line). n/a when the class does not exist",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"biosSettingsNotReadable": {
+		Name: "biosSettingsNotReadable", Unit: UnitNone,
+		Description:  "why the BIOS settings beyond uefiBoot, secureBootEnabled and iommuEnabled are not in the inventory: they are not exposed read-only in a vendor-neutral form and need a vendor tool or Redfish. A constant label, emitted so the absence is stated rather than silent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"inventoryChangedComponents": {
+		Name: "inventoryChangedComponents", Unit: UnitNone,
+		Description:       "derived by the operator, not a runner: how many firmware, BIOS-setting or device-identity components of this fingerprint-probe result differ from the node's NodeFingerprint inventory (the previous probe result), both values known. Gate Equal 0 to refuse firmware that changed between runs. n/a when the fingerprint holds no inventory yet; absent when the fingerprint cannot be read, so a gate fails closed",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"inventoryChangeDetail": {
+		Name: "inventoryChangeDetail", Unit: UnitNone,
+		Description:  "derived by the operator: which inventory components changed since the previous probe result, from what to what. Emitted only when inventoryChangedComponents is above 0. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fingerprintDrifted": {
+		Name: "fingerprintDrifted", Unit: UnitNone,
+		Description:  "derived by the operator: 1 when the node's NodeFingerprint has Drifted=True (labels, digest or firmware inventory changed since its baseline; sticky until the fingerprint is deleted to re-baseline), 0 otherwise. Absent when the fingerprint cannot be read",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cudaVersion": {
+		Name: "cudaVersion", Unit: UnitNone,
+		Description:  "the CUDA version the installed driver supports, from nvidia-smi -q -x. A major.minor label that would compare as a decimal; omitted when unavailable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuInforomMixed": {
+		Name: "gpuInforomMixed", Unit: UnitNone,
+		Description:  "NVIDIA GPU models on the node running more than one InfoROM image version. n/a when gpuInforomVersions is. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gpuInforomVersionsConformant": {
+		Name: "gpuInforomVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every gpuInforomVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gpuVbiosMixed": {
+		Name: "gpuVbiosMixed", Unit: UnitNone,
+		Description:  "GPU models on the node running more than one VBIOS version (models are compared with themselves only). n/a when any VBIOS is unreadable. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nicFirmwareMixed": {
+		Name: "nicFirmwareMixed", Unit: UnitNone,
+		Description:  "NIC models (RDMA hca_type, or kernel driver and PCI device ID) on the node running more than one firmware version. n/a when nicFirmwareVersions is. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeFirmwareMixed": {
+		Name: "nvmeFirmwareMixed", Unit: UnitNone,
+		Description:  "NVMe models on the node running more than one firmware revision. n/a when nvmeFirmwareRevisions is. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"manifestNonConformant": {
+		Name: "manifestNonConformant", Unit: UnitNone,
+		Description:  "manifest components whose reported value is outside the declared allowed set, derived at verdict time by pkg/verdict.ApplyManifest. Absent if any component's metric was not reported, n/a if any was n/a. Gate Equal 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"biosVersionConformant": {
+		Name: "biosVersionConformant", Unit: UnitNone,
+		Description:  "1 when biosVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest, absent without a manifest component for it. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"bmcFirmwareVersionConformant": {
+		Name: "bmcFirmwareVersionConformant", Unit: UnitNone,
+		Description:  "1 when bmcFirmwareVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gpuVbiosVersionsConformant": {
+		Name: "gpuVbiosVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every gpuVbiosVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nicFirmwareVersionsConformant": {
+		Name: "nicFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every nicFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvmeFirmwareRevisionsConformant": {
+		Name: "nvmeFirmwareRevisionsConformant", Unit: UnitNone,
+		Description:  "1 when every drive's revision in nvmeFirmwareRevisions is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	// #547. Evidence, not a gate: a soak whose clock is still moving at the end
 	// has a sustained figure that describes a transient, and a reader should
 	// know that before trusting it — but a threshold on the drift would turn a
@@ -1814,6 +2635,84 @@ var registry = map[string]Metric{
 		Name: "hostStreamTriadGBs", Unit: UnitGigabytesPerSecond,
 		Description:  "STREAM triad (a = b + s·c) over host memory, as hostStreamCopyGBs; the figure usually quoted",
 		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaAvx512SingleCoreGflops": {
+		Name: "fmaAvx512SingleCoreGflops", Unit: UnitGigaflops,
+		Description:  "double FMA over 512-bit vectors on ONE core, same chains as fmaSingleCoreGflops; reported only where cpuid reports AVX-512F, so absent (not n/a) on parts without it",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fmaAvx512AllCoreGflops": {
+		Name: "fmaAvx512AllCoreGflops", Unit: UnitGigaflops,
+		Description:  "the AVX-512 kernel on every allowed core at once; absent on parts without AVX-512F",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuBenchIsa": {
+		Name: "cpuBenchIsa", Unit: UnitNone,
+		Description:  "the widest vector ISA cpu-bench ran: avx512, avx2 or baseline (non-x86). A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"numaNodes": {
+		Name: "numaNodes", Unit: UnitNone,
+		Description:  "NUMA nodes with at least one CPU the pod may use; the per-node figures exist only when this is 2 or more",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fmaNodeMinGflops": {
+		Name: "fmaNodeMinGflops", Unit: UnitGigaflops,
+		Description:       "lowest per-NUMA-node all-core FMA figure; one worker set pinned to each node in turn. n/a on a single-node part",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"fmaNodeMaxGflops": {
+		Name: "fmaNodeMaxGflops", Unit: UnitGigaflops,
+		Description:       "highest per-NUMA-node all-core FMA figure; n/a on a single-node part",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"fmaNodeSpreadPct": {
+		Name: "fmaNodeSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest NUMA node trails the fastest in all-core FMA, (max-min)/max; a node with a degraded core or a clock limit shows here. n/a on a single-node part, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeMinGBs": {
+		Name: "hostStreamTriadNodeMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "lowest per-NUMA-node STREAM triad, each node running its own pinned threads on first-touch local memory. n/a on a single-node part",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeMaxGBs": {
+		Name: "hostStreamTriadNodeMaxGBs", Unit: UnitGigabytesPerSecond,
+		Description:       "highest per-NUMA-node STREAM triad; n/a on a single-node part",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"hostStreamTriadNodeSpreadPct": {
+		Name: "hostStreamTriadNodeSpreadPct", Unit: UnitPercent,
+		Description:       "how far the slowest NUMA node trails the fastest in local STREAM triad; a node with an unpopulated or degraded memory channel shows here. n/a on a single-node part, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuPackagePowerW": {
+		Name: "cpuPackagePowerW", Unit: UnitWatts,
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPackageTempPeakC": {
+		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp. n/a where none is readable",
+		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"cpuBenchThreads": {
@@ -1933,6 +2832,13 @@ func Lookup(name string) (Metric, bool) {
 	return m, ok
 }
 
+// IsFaultCounter reports whether the registry marks a metric as a fault
+// counter. An unregistered name is not one: nothing is inferred about a metric
+// nobody declared.
+func IsFaultCounter(name string) bool {
+	return registry[name].FaultCounter
+}
+
 // SafeToThresholdOn reports whether acceptance may be decided on this metric.
 //
 // An UNREGISTERED name answers true, which is deliberate and is not a hole in
@@ -1989,6 +2895,8 @@ var SpreadMetrics = []string{
 	"gemmThroughputSpreadPct",
 	"fmaThroughputSpreadPct",
 	"hostToDeviceBandwidthSpreadPct",
+	"fmaNodeSpreadPct",
+	"hostStreamTriadNodeSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.

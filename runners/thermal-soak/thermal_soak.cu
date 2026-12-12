@@ -152,7 +152,7 @@ int main() {
 
   soak::Measurement m;
   const int rc = soak::run(kKeys, kDeviceFold, &m);
-  if (rc != 0) return rc; // Skip or Error; the marker is already printed.
+  if (rc != 0) return rc; // Skip, Error, or a fault latched mid-soak; the marker is already printed.
 
   // Everything above is already on stdout, so every branch from here leaves a
   // complete record behind it.
