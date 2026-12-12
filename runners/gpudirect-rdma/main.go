@@ -250,7 +250,15 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
 
-	port, why, err := selectPort(ports, peerIP)
+	// A Pair server is not told its peer (#287): the rendezvous it just
+	// completed is the schedule, so the hello's source is the one address it
+	// may route to.
+	peers, err := newPeerAllowlist(peerIP.String())
+	if err != nil {
+		return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+	}
+
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)
@@ -376,14 +384,18 @@ func tcpListening(port int) bool {
 // ── client ───────────────────────────────────────────────────────────────────
 
 func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
 	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
-	port, why, err := selectPort(ports, peerIP)
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)

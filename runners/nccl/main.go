@@ -412,13 +412,21 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
 
+	// A Pair server is not told its peer (#287): the rendezvous it just
+	// completed is the schedule, so the hello's source is the one address it
+	// may route to.
+	peers, err := newPeerAllowlist(peerIP.String())
+	if err != nil {
+		return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+	}
+
 	if peer := ch.peerHello.Memlock; peer > 0 && !memlockSufficient(peer) {
 		reason := fmt.Sprintf("the %s endpoint reports %s", pairRoleClient, memlockAdvice(peer))
 		_ = ch.send(message{Kind: kindAbort, Reason: reason})
 		return fin(exitError, "%s", reason)
 	}
 
-	env := ncclEnv(ports, peerIP)
+	env := ncclEnv(ports, peers, peerIP)
 	args := harnessArgs(0, "", cfg)
 
 	logf("starting %s", strings.Join(args, " "))
@@ -499,7 +507,11 @@ func serverVerdict(out string, waitErr error, peerIP net.IP) (int, string) {
 // ── client (rank 1) ──────────────────────────────────────────────────────────
 
 func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
@@ -521,7 +533,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 		return fin(exitError, "the %s endpoint sent %q instead of a phase", pairRoleServer, m.Kind)
 	}
 
-	env := ncclEnv(ports, peerIP)
+	env := ncclEnv(ports, peers, peerIP)
 	args := harnessArgs(1, peerIP.String(), cfg)
 
 	out, runErr := runHarness(args, env, 20*time.Minute)
@@ -648,7 +660,7 @@ func harnessArgs(rank int, peer string, cfg plan) []string {
 //
 // An operator's own env wins: these are appended to os.Environ(), which the
 // operator has already populated from spec.runner.env.
-func ncclEnv(ports []rdmaPort, peerIP net.IP) []string {
+func ncclEnv(ports []rdmaPort, peers *peerAllowlist, peerIP net.IP) []string {
 	// MULTI-RAIL FIRST — see rdma.go's selectRailPorts for the full reasoning
 	// (#489). A node with no multi-member local subnet gets (nil, "", nil)
 	// back, not an error, and falls straight through to the single-device
@@ -659,7 +671,7 @@ func ncclEnv(ports []rdmaPort, peerIP net.IP) []string {
 		return railEnv(rails)
 	}
 
-	port, why, err := selectPort(ports, peerIP)
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		logf("no RDMA port selected (%v); leaving NCCL to choose its own transport", err)
 		return nil
@@ -959,6 +971,12 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// races that lag from a standing start: startGroup creates the headless
 	// Service and the root pod in the same reconcile, so the root can reach this
 	// line before the EndpointSlice controller has observed its own IP.
+	// The root is the one peer a Group rank is scheduled to reach; nothing
+	// else is routed to. Empty for rank 0, which is told no root.
+	peers, perr := newPeerAllowlist(rootHost)
+	if perr != nil {
+		return fin(exitError, "BURNIN_ROOT_HOST: %v", perr)
+	}
 	var rootIP net.IP
 	if rootHost == "" {
 		// Only rank 0 can reach this with an empty rootHost — groupRendezvous
@@ -1009,7 +1027,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		peer = rootIP.String()
 	}
 	args := groupHarnessArgs(rank, nranks, peer, cfg)
-	env := ncclEnv(ports, rootIP)
+	env := ncclEnv(ports, peers, rootIP)
 
 	// The timeout matches the Pair path's. Every rank starts its own harness and
 	// blocks inside ncclCommInitRank until the whole cohort has joined, so a

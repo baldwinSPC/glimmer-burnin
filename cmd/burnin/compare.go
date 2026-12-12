@@ -344,28 +344,51 @@ func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
 		if fi, err := os.Stat(filepath.Join(d, "envelopes")); err == nil && fi.IsDir() {
 			root = filepath.Join(d, "envelopes")
 		}
-		err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || filepath.Ext(p) != ".json" {
-				return err
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			var env contract.Envelope
-			// Unknown fields are ignored; a newer schema major is refused.
-			if err := json.Unmarshal(data, &env); err != nil {
-				return fmt.Errorf("%s is not an envelope: %w", p, err)
-			}
-			if err := env.CheckReadable(); err != nil {
-				return fmt.Errorf("%s: %w", p, err)
-			}
-			envs = append(envs, &env)
-			return nil
-		})
+		found, err := walkEnvelopes(root)
 		if err != nil {
 			return nil, err
 		}
+		envs = append(envs, found...)
+	}
+	return envs, nil
+}
+
+// walkEnvelopes reads every envelope under root, in path order.
+//
+// The walk and every read go through an os.Root opened on root, so a file in
+// the tree that is a symlink out of it — or a directory swapped for one while
+// the walk is under way — is refused rather than followed: a comparison reads
+// what is in the results directory it was pointed at, and nothing else.
+func walkEnvelopes(root string) ([]*contract.Envelope, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+
+	var envs []*contract.Envelope
+	err = fs.WalkDir(r.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || filepath.Ext(rel) != ".json" {
+			return err
+		}
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		data, err := r.ReadFile(filepath.FromSlash(rel))
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		var env contract.Envelope
+		// Unknown fields are ignored; a newer schema major is refused.
+		if err := json.Unmarshal(data, &env); err != nil {
+			return fmt.Errorf("%s is not an envelope: %w", p, err)
+		}
+		if err := env.CheckReadable(); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		envs = append(envs, &env)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return envs, nil
 }

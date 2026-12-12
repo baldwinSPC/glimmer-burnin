@@ -193,6 +193,7 @@ func run() int {
 	// no route to the other at all, which perftest reports as a connection
 	// failure that reads as a dead link.
 	var peerIP net.IP
+	var peers *peerAllowlist
 	var probeListener *net.TCPListener
 	switch role {
 	case pairRoleServer:
@@ -216,7 +217,18 @@ func run() int {
 			return fin(exitError, "%v — the link was never exercised", err)
 		}
 		logf("fabric-soak: %s endpoint connected from %s", pairRoleClient, peerIP)
+		// A Pair server is not told its peer (#287): the rendezvous it just
+		// completed is the schedule, so the hello's source is the one address
+		// it may route to.
+		if peers, err = newPeerAllowlist(peerIP.String()); err != nil {
+			_ = probeListener.Close()
+			return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+		}
 	case pairRoleClient:
+		var err error
+		if peers, err = newPeerAllowlist(peerHost); err != nil {
+			return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+		}
 		// A peer that does not resolve is not fatal here for PORT SELECTION:
 		// selectPort falls back to its own preference order, and the reason is
 		// logged either way. It IS fatal below for the handshake itself — the
@@ -229,12 +241,12 @@ func run() int {
 			logf("fabric-soak: could not resolve %s (%v); selecting a port without a route hint",
 				peerHost, rerr)
 		}
-		if err := dialPeer(peerHost, healthPort, time.Until(deadline), logf); err != nil {
+		if err := dialPeer(peers, peerHost, healthPort, time.Until(deadline), logf); err != nil {
 			return fin(exitError, "%v", err)
 		}
 	}
 
-	port, why, perr := selectPort(ports, peerIP)
+	port, why, perr := selectPort(ports, peers, peerIP)
 	if perr != nil {
 		return fin(exitError, "choosing an RDMA port: %v", perr)
 	}
