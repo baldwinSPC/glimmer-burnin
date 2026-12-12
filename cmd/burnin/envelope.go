@@ -10,7 +10,6 @@ import (
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 )
 
@@ -159,6 +158,7 @@ func (i *RunIdentity) Final(rep localrun.Report) (contract.Envelope, error) {
 	for _, r := range rep.Results {
 		env.Results = append(env.Results, toContractResult(r))
 	}
+	env.ProvisionalThresholds = contract.AnyProvisionalThresholds(env.Results)
 	if err := env.Validate(); err != nil {
 		return contract.Envelope{}, fmt.Errorf("built an envelope the contract rejects: %w", err)
 	}
@@ -188,12 +188,23 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 	}
 	for _, v := range r.Violations {
 		out.Violations = append(out.Violations, contract.Violation{
-			Index:  v.Index,
-			Metric: v.Metric,
-			Cause:  v.Cause,
-			Kind:   v.Kind,
-			Reason: v.Reason,
+			Index:      v.Index,
+			Metric:     v.Metric,
+			Cause:      v.Cause,
+			Kind:       v.Kind,
+			Reason:     v.Reason,
+			Provenance: v.Provenance,
 		})
+	}
+	if s := r.Segments; s != nil {
+		// A soak the CLI journalled and ran in windows (#759): "40 of 288"
+		// must not arrive looking like "288 of 288". The CLI keeps every
+		// attempt, so nothing is truncated.
+		out.Segments = &contract.SegmentSummary{
+			Completed:      s.Completed,
+			Required:       s.Required,
+			SegmentSeconds: s.SegmentSeconds,
+		}
 	}
 	for _, n := range r.NotEvaluated {
 		out.NotEvaluated = append(out.NotEvaluated, contract.NotEvaluated{Metric: n.Metric, Reason: n.Reason})
@@ -204,6 +215,7 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 			Metric:     a.Metric,
 			Comparison: a.Comparison,
 			Value:      a.Value,
+			Provenance: a.Provenance,
 		})
 	}
 	return out
@@ -215,7 +227,7 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 // Best effort. A field the probe could not establish is left out rather than
 // filled with a placeholder, which is the same rule the probe itself follows.
 func fingerprint(node string) map[string]string {
-	h := hostinfo.Probe(hostinfo.Options{})
+	h := probeHost()
 
 	var parts []string
 	add := func(k, v string) {

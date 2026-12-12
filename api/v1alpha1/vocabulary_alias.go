@@ -53,7 +53,9 @@ const (
 	KindNodeCycle        = contract.KindNodeCycle
 	KindVRAMPattern      = contract.KindVRAMPattern
 	KindFabricSoak       = contract.KindFabricSoak
+	KindFabricBW         = contract.KindFabricBW
 	KindGemmSweep        = contract.KindGemmSweep
+	KindHPLMxP           = contract.KindHPLMxP
 )
 
 // Comparisons and applicability.

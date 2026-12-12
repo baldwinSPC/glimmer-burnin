@@ -193,6 +193,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"messageRateMpps":            {UnitNone, ThresholdUseAcceptance},
 		"latencyUs":                  {UnitMicroseconds, ThresholdUseAcceptance},
 		"elapsedS":                   {UnitSeconds, ThresholdUseAcceptance},
+		"maxLoadGapS":                {UnitSeconds, ThresholdUseAcceptance},
+		"loadDutyPct":                {UnitPercent, ThresholdUseAcceptance},
 		"durationRequestedS":         {UnitSeconds, ThresholdUseEvidence},
 		"warmupS":                    {UnitSeconds, ThresholdUseEvidence},
 		"sampleWindowS":              {UnitSeconds, ThresholdUseEvidence},
@@ -222,6 +224,15 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"ratedBoostClockMHz":         {UnitMegahertz, ThresholdUseEvidence},
 		"ratedMemClockMHz":           {UnitMegahertz, ThresholdUseEvidence},
 		"gpuTempC":                   {UnitCelsius, ThresholdUseAcceptance},
+		"hplMxpGflops":               {UnitGigaflops, ThresholdUseAcceptance},
+		"hplMxpPeakGflops":           {UnitGigaflops, ThresholdUseEvidence},
+		"hplMxpScaledResidual":       {UnitNone, ThresholdUseAcceptance},
+		"hplMxpResidualThreshold":    {UnitNone, ThresholdUseEvidence},
+		"hplMxpResidualFailures":     {UnitNone, ThresholdUseAcceptance},
+		"hplMxpSolves":               {UnitNone, ThresholdUseEvidence},
+		"hplMxpRefinementSteps":      {UnitNone, ThresholdUseEvidence},
+		"hplMxpMatrixN":              {UnitNone, ThresholdUseEvidence},
+		"hplMxpGridRanks":            {UnitNone, ThresholdUseEvidence},
 		"meanTempUnderLoadC":         {UnitCelsius, ThresholdUseAcceptance},
 		"tempJunctionMaxC":           {UnitCelsius, ThresholdUseAcceptance},
 		"tempMemMaxC":                {UnitCelsius, ThresholdUseAcceptance},
@@ -230,9 +241,21 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"powerDrawW":                 {UnitWatts, ThresholdUseAcceptance},
 		"meanPowerW":                 {UnitWatts, ThresholdUseAcceptance},
 		"enforcedPowerLimitW":        {UnitWatts, ThresholdUseAcceptance},
-		"defaultPowerLimitW":         {UnitWatts, ThresholdUseEvidence},
-		"throughputTflops":           {UnitTeraflops, ThresholdUseEvidence},
-		"sustainedThroughputTflops":  {UnitTeraflops, ThresholdUseAcceptance},
+		// Extended NVML telemetry from the soak kinds.
+		"peakMemTempC":              {UnitCelsius, ThresholdUseAcceptance},
+		"minThermalMarginC":         {UnitCelsius, ThresholdUseAcceptance},
+		"peakFanSpeedPct":           {UnitPercent, ThresholdUseEvidence},
+		"powerViolationS":           {UnitSeconds, ThresholdUseEvidence},
+		"thermalViolationS":         {UnitSeconds, ThresholdUseAcceptance},
+		"boardLimitViolationS":      {UnitSeconds, ThresholdUseAcceptance},
+		"reliabilityViolationS":     {UnitSeconds, ThresholdUseAcceptance},
+		"minPcieLinkGen":            {UnitNone, ThresholdUseAcceptance},
+		"minPcieLinkWidth":          {UnitNone, ThresholdUseAcceptance},
+		"maxPcieLinkGen":            {UnitNone, ThresholdUseEvidence},
+		"maxPcieLinkWidth":          {UnitNone, ThresholdUseEvidence},
+		"defaultPowerLimitW":        {UnitWatts, ThresholdUseEvidence},
+		"throughputTflops":          {UnitTeraflops, ThresholdUseEvidence},
+		"sustainedThroughputTflops": {UnitTeraflops, ThresholdUseAcceptance},
 
 		"sustainedFmaThroughputTflops": {UnitTeraflops, ThresholdUseAcceptance},
 		"peakFmaThroughputTflops":      {UnitTeraflops, ThresholdUseEvidence},
@@ -467,6 +490,12 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"streamArrayBytes":             {UnitNone, ThresholdUseEvidence},
 		"streamArrayBasis":             {UnitNone, ThresholdUseEvidence},
 		"streamStatus":                 {UnitNone, ThresholdUseEvidence},
+		"fabricBandwidthGbps":          {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"fabricLatencyUs":              {UnitMicroseconds, ThresholdUseAcceptance},
+		"fabricProvider":               {UnitNone, ThresholdUseEvidence},
+		"linkRateGbps":                 {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"linkWidth":                    {UnitNone, ThresholdUseAcceptance},
+		"linkState":                    {UnitNone, ThresholdUseEvidence},
 		"smClockSteadyStateDeltaPct":   {UnitPercent, ThresholdUseEvidence},
 		"kernelFatalErrors":            {UnitNone, ThresholdUseAcceptance},
 		"kernelFatalErrorsPreexisting": {UnitNone, ThresholdUseAcceptance},
@@ -595,6 +624,9 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		// either fails closed on every node forever while reading as a hardware
 		// verdict.
 		"achievedTflops":    {UnitTeraflops, ThresholdUseAcceptance},
+		"wallTflops":        {UnitTeraflops, ThresholdUseEvidence},
+		"kernelDutyPct":     {UnitPercent, ThresholdUseEvidence},
+		"powerCapSamples":   {UnitNone, ThresholdUseEvidence},
 		"maxRelativeError":  {UnitNone, ThresholdUseAcceptance},
 		"gemmPrecision":     {UnitNone, ThresholdUseEvidence},
 		"gemmShape":         {UnitNone, ThresholdUseEvidence},
@@ -756,6 +788,29 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 			unit Unit
 			use  ThresholdUse
 		}{UnitNone, ThresholdUseAcceptance}
+	}
+
+	// The cross-segment reference and trend metrics are asserted separately so
+	// this table's column alignment is not widened by their long names.
+	for name, w := range map[string]struct {
+		unit Unit
+		use  ThresholdUse
+	}{
+		"referenceDigest":                 {UnitNone, ThresholdUseAcceptance},
+		"referenceChecked":                {UnitNone, ThresholdUseAcceptance},
+		"referenceDrift":                  {UnitNone, ThresholdUseAcceptance},
+		"referenceSeed":                   {UnitNone, ThresholdUseEvidence},
+		"throughputSlopePctPerHour":       {UnitNone, ThresholdUseAcceptance},
+		"throughputSlopeWorstDeviceIndex": {UnitNone, ThresholdUseEvidence},
+		"throughputSlopeState":            {UnitNone, ThresholdUseEvidence},
+		"tempSlopePctPerHour":             {UnitNone, ThresholdUseAcceptance},
+		"tempSlopeWorstDeviceIndex":       {UnitNone, ThresholdUseEvidence},
+		"tempSlopeState":                  {UnitNone, ThresholdUseEvidence},
+		"clockSlopePctPerHour":            {UnitNone, ThresholdUseAcceptance},
+		"clockSlopeWorstDeviceIndex":      {UnitNone, ThresholdUseEvidence},
+		"clockSlopeState":                 {UnitNone, ThresholdUseEvidence},
+	} {
+		want[name] = w
 	}
 
 	for name, w := range want {
@@ -923,6 +978,8 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		"railBandwidthSpreadPct":  {AggMax, "a ceiling: the widest spread across rails any segment saw"},
 		"railsSoaked":             {AggLast, "how many rail pairs the last segment rotated across; summing multiplies the node's rails"},
 		"worstRail":               {AggLast, "names the LAST segment's worst rail"},
+		"thermalViolationS":       {AggSum, "a driver counter differenced over the window, so segments add"},
+		"minPcieLinkWidth":        {AggMin, "the narrowest the link trained in any window"},
 		// The device fold happens INSIDE a window; across windows these are
 		// facts about the last one, and the spreads are ceilings.
 		"deviceCount":             {AggMin, "a device missing from ANY window was not burned in for the whole soak; Last would hide it unless it was the final window, Sum would multiply the board"},

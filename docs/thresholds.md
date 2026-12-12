@@ -198,6 +198,7 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | `Equal`/`NotEqual` against a value that is not a whole number | `Unsound` |
 | the metric is registered with `ThresholdUse: Evidence` | `Unsound` |
 | the metric is **unregistered** and the test's kind is one this project ships | `Unsound` |
+| `provenance: predicted` on `Equal`/`NotEqual`, or a provenance value that is not recognised | `Unsound` |
 
 The last row is asked only where the answer is knowable. `pkg/contract`'s
 registry is an **open world** on purpose — an unregistered lowerCamelCase name is
@@ -345,6 +346,56 @@ The practical procedure:
    number from a guess.
 5. Re-measure before reusing any of it on a different SKU.
 
+### Before anyone has measured: predicted thresholds
+
+A first run on a part nobody has measured has no floor to pin against. `burnin
+predict --device VENDOR:DEVICE` writes one from the [hardware
+catalog](./hardware-catalog.md) instead (`pkg/hwcatalog/predict`), for the
+`memory-bw` metrics a spec can bound: device-memory bandwidth from the memory
+specification, host copies from PCIe generation and width, and the worst peer
+cell from the interconnect's links. The rules:
+
+- **Every floor is at most half the vendor's peak, per direction.** It is meant
+  to catch a part that is badly wrong (a link trained at Gen4 or x8, a dead
+  NVLink), not to grade a healthy one.
+- **A measured reference part may loosen a floor and never tighten it.** With
+  `--reference VENDOR:DEVICE --reference-value METRIC=VALUE`, the reference's
+  efficiency (measured over its own peak) is scaled onto this part's peak, less
+  30%, and used only when that is lower than the half-peak floor. A reference of
+  another vendor is ignored.
+- **A figure the catalog does not know is not predicted**, nor is a metric the
+  vendor's runner does not report (a gate on it would fail every node). The
+  output lists each one with the reason.
+- **Every predicted threshold carries `provenance: predicted`.** It evaluates
+  and fails closed like any other. What changes is what a pass is worth: each
+  applied gate and violation carries the provenance into the verdict, the
+  envelope sets `provisionalThresholds`, and the reports say **Passed
+  (provisional thresholds)** and name the predicted gates.
+- **A predicted value is replaced, never tightened in place.** When a measured
+  baseline exists, gate on it (a measured number, or `fromBaseline`) and drop the
+  `provenance` field. Editing a predicted number upward keeps the label on a
+  bar that is no longer a prediction.
+
+**gemm-sweep floors** (`burnin predict --kind gemm-sweep`) follow the same
+rules, per precision variant, on `achievedTflops` against the catalog's dense
+peak TFLOPS, with two more. The runner's fixed 1024³ problem (64 thread blocks)
+does not grow with a part's peak: a healthy GB10 reaches only 9–18% of its dense
+peak on it, so half of peak alone would fail healthy parts. So a GEMM floor is
+always scaled from the measured GB10 captures in `runners/gemm-sweep/testdata`,
+and scaled DOWN for a smaller part but never up for a larger one (expected =
+measured × min(1, peak ratio), floor = 70% of that, and still at most half of
+peak). Only parts the image builds for (`sm_120`, `sm_121`) are predicted, and a
+precision without a citable dense peak on both parts is left ungated. Today that
+is FP4 on the RTX PRO 6000 Workstation and Max-Q editions.
+
+Nothing is predicted for `remappedRows` or the other memory-health counters:
+the catalog has no spare-row or bank figure to derive a bound from, and a count
+of retired rows is a fact to gate exactly (`Equal 0` or a measured ceiling),
+not something a spec ratio can predict.
+
+The linter reports `provenance: predicted` on `Equal`/`NotEqual` as `Unsound`:
+an exact count or a zero counter is a fact, not a prediction.
+
 ### Baseline runs are refused, not laundered
 
 `spec.baseline` marks a run as measuring rather than certifying, and it rides
@@ -430,6 +481,33 @@ for it under periodic re-verification, which fails the node forever after its
 first repair.
 
 ---
+
+## Vendor-neutral metric names
+
+Some metric names come from NVIDIA's tooling: `smClockMHz`, `xidEvents`,
+`gpuTempC`, `nvmlUnsupported`. The ROCm runners report under the same names.
+For example, an AMD `xidEvents` counts amdgpu resets and uncorrectable RAS
+events. A threshold may use a vendor-neutral alias instead:
+
+| Alias | Canonical name |
+|---|---|
+| `coreClockMHz` | `smClockMHz` |
+| `minCoreClockPct` / `maxCoreClockPct` | `minSmClockPct` / `maxSmClockPct` |
+| `coreClockSteadyStateDeltaPct` | `smClockSteadyStateDeltaPct` |
+| `acceleratorTempC` | `gpuTempC` |
+| `acceleratorUtilizationPct` | `gpuUtilizationPct` |
+| `acceleratorName` | `gpuName` |
+| `acceleratorFaultEvents` | `xidEvents` |
+| `lastAcceleratorFaultCode` | `lastXidCode` |
+| `acceleratorFaultSource`, `acceleratorFaultSourceDetail`, `acceleratorFaultLogDropped`, `acceleratorFaultWindowsWatched`, `acceleratorFaultsPreexisting` | `xidSource`, `xidSourceDetail`, `xidLogDropped`, `xidWindowsWatched`, `xidPreexisting` |
+| `driverRefusedReads` | `nvmlUnsupported` |
+
+An alias is resolved where a threshold meets the result. The linter,
+aggregation, Pair and soak evaluation all treat it as its canonical name, so
+an alias of an evidence label is refused exactly as the label is. Results,
+statuses and envelopes still carry only the canonical name, and the old names
+keep working. A violation names the threshold as you wrote it. The table lives
+in `pkg/contract/aliases.go`.
 
 ## See also
 

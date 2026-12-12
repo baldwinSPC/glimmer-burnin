@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -438,8 +439,8 @@ func TestCollectiveIDOfRefusesMixedIDs(t *testing.T) {
 		t.Fatalf("id = %q, err = %v", id, err)
 	}
 	a.CollectiveID, b.CollectiveID = "", ""
-	if id, err := collectiveIDOf([]rankRecord{a, b}); err != nil || id != "" {
-		t.Fatalf("legacy records: id = %q, err = %v", id, err)
+	if _, err := collectiveIDOf([]rankRecord{a, b}); err == nil || !strings.Contains(err.Error(), "no collective id") {
+		t.Fatalf("records with no collective id merged: err = %v", err)
 	}
 }
 
@@ -459,6 +460,7 @@ func writeSealedRank(t *testing.T, rank int, tamper bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	rec := rankRec(rank, 2, "n")
+	rec.CollectiveID = "collective-1"
 	if err := writeJSON(filepath.Join(dir, "ranks", rankRecordName(rank)), rec); err != nil {
 		t.Fatal(err)
 	}
@@ -477,17 +479,17 @@ func writeSealedRank(t *testing.T, rank int, tamper bool) string {
 
 func TestMergeVerifiesEachRanksSeal(t *testing.T) {
 	good := writeSealedRank(t, 0, false)
-	if err := verifyRankDirs([]string{good}); err != nil {
+	if _, err := checkSeals([]string{good}, false); err != nil {
 		t.Fatalf("a sealed directory was refused: %v", err)
 	}
-	if err := verifyRankDirs([]string{good, writeSealedRank(t, 1, true)}); err == nil {
+	if _, err := checkSeals([]string{good, writeSealedRank(t, 1, true)}, false); err == nil {
 		t.Error("a directory edited after sealing was accepted")
 	}
 	unsealed := t.TempDir()
 	if err := writeJSON(filepath.Join(unsealed, "ranks", "rank-01.json"), rankRec(1, 2, "n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyRankDirs([]string{unsealed}); err == nil {
+	if _, err := checkSeals([]string{unsealed}, false); err == nil {
 		t.Error("an unsealed directory was accepted")
 	}
 }
@@ -497,5 +499,41 @@ func TestRunMergeRefusesATamperedRankUnlessUnsealedIsAllowed(t *testing.T) {
 	err := runMerge([]string{"--results-dir", d0, "--results-dir", d1, "--out", t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "seal") {
 		t.Fatalf("err = %v, want a seal refusal", err)
+	}
+
+	// The opt-out merges, and the merged directory says so under its own seal.
+	out := t.TempDir()
+	err = runMerge([]string{"--results-dir", d0, "--results-dir", d1, "--out", out, "--allow-unsealed"})
+	var in mergeInputs
+	b, rerr := os.ReadFile(filepath.Join(out, mergeInputsFile))
+	if rerr != nil {
+		t.Fatalf("no %s after --allow-unsealed (merge err %v): %v", mergeInputsFile, err, rerr)
+	}
+	if jerr := json.Unmarshal(b, &in); jerr != nil {
+		t.Fatal(jerr)
+	}
+	if !in.AllowUnsealed || len(in.Unsealed) != 1 || in.Unsealed[0].Dir != d1 {
+		t.Errorf("%s = %+v, want d1 recorded as unsealed", mergeInputsFile, in)
+	}
+	if problems, verr := verifyDir(out); verr != nil || len(problems) > 0 {
+		t.Errorf("merged directory is not sealed over its input record: %v %v", problems, verr)
+	}
+}
+
+func TestRunMergeRefusesRecordsWithoutACollectiveID(t *testing.T) {
+	var dirs []string
+	for rank := 0; rank < 2; rank++ {
+		dir := t.TempDir()
+		if err := writeJSON(filepath.Join(dir, "ranks", rankRecordName(rank)), rankRec(rank, 2, "n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := sealDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, "--results-dir", dir)
+	}
+	err := runMerge(append(dirs, "--out", t.TempDir()))
+	if err == nil || !strings.Contains(err.Error(), "no collective id") {
+		t.Fatalf("err = %v, want a refusal naming the missing collective id", err)
 	}
 }

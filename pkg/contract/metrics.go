@@ -206,7 +206,7 @@ const (
 // all — the operator refuses it at plan time — and Last only ever decides what
 // such a name looks like as evidence.
 func AggregationFor(name string) Aggregation {
-	if m, ok := lookup(name); ok {
+	if m, ok := lookup(ResolveMetric(name)); ok {
 		return m.Aggregation
 	}
 	return AggLast
@@ -302,7 +302,7 @@ const (
 // how a group-wide claim comes to rest on one member, which is the whole of
 // #121.
 func CombinationFor(name string) Combination {
-	if m, ok := lookup(name); ok {
+	if m, ok := lookup(ResolveMetric(name)); ok {
 		return m.Combination
 	}
 	return CombineUnclassified
@@ -698,6 +698,18 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"maxLoadGapS": {
+		Name: "maxLoadGapS", Unit: UnitSeconds,
+		Description:  "the longest time a segmented soak left the part WITHOUT load between one attempt finishing and the next starting — an outage, a drain, a slow reschedule; published by the operator from its own record of the soak, not measured by the runner, so a profile can refuse a soak that passed with a hole in it",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"loadDutyPct": {
+		Name: "loadDutyPct", Unit: UnitPercent,
+		Description:  "the share of a segmented soak's wall-clock time, since its first segment started, that a runner pod was actually loading the part; published by the operator, and Last rather than Min because it is recomputed over the whole soak each time and can recover",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"warmupS": {
 		Name: "warmupS", Unit: UnitSeconds,
 		Description:  "seconds of load applied before sampling began, so an unwarmed part's legitimately idle clocks are not sampled; a probe's own schedule, not a property of the part",
@@ -972,6 +984,21 @@ var registry = map[string]Metric{
 		// dropped to 90, and averaging certifies the drop away.
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"wallTflops": {
+		Name: "wallTflops", Unit: UnitTeraflops,
+		Description: "GEMM throughput over the whole timed loop — device-side verification included — in TFLOP/s. " +
+			"achievedTflops is the same work over kernel time alone; the pair separates what the silicon " +
+			"delivers while computing from what the part sustained as a load, and kernelDutyPct is their ratio",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelDutyPct": {
+		Name: "kernelDutyPct", Unit: UnitPercent,
+		Description: "GEMM kernel time as a percentage of the timed loop's wall time. Low means the figure " +
+			"achievedTflops reports was earned in a minority of the window and says little about sustained load",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"maxRelativeError": {
 		Name: "maxRelativeError", Unit: UnitNone,
@@ -1451,6 +1478,83 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// --- Extended NVML telemetry the soak kinds read (thermal-soak, gpu-burn, power-swing).
+	// Each is n/a when every device's driver has nothing to report, and omitted when a read failed.
+	"peakMemTempC": {
+		Name: "peakMemTempC", Unit: UnitCelsius,
+		Description:  "peak memory (HBM or GDDR) temperature observed during the test, from NVML's memory-temperature field. n/a on parts and drivers that do not expose it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"minThermalMarginC": {
+		Name: "minThermalMarginC", Unit: UnitCelsius,
+		Description:  "the smallest distance, in degrees, between the GPU and its nearest slowdown threshold seen during the test (negative once past it). A part that spends the soak a few degrees from slowdown is one hot day from throttling even if it never throttled here. n/a on drivers before the margin query",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"peakFanSpeedPct": {
+		Name: "peakFanSpeedPct", Unit: UnitPercent,
+		Description:  "highest commanded fan speed, as a percentage of the product's maximum, across the part's fans during the test (can exceed 100); per-fan peaks are in per-device.json. A cooling-policy reading rather than a health one, so it explains a thermal verdict and does not decide one. n/a on a part with no fans",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"powerViolationS": {
+		Name: "powerViolationS", Unit: UnitSeconds,
+		Description:  "seconds the driver held the clock below its request because of the power limit during this test, from NVML's cumulative violation counter differenced over the window; it catches events shorter than a sample interval. Evidence: a full-load soak is expected to sit at its power cap, so the figure depends on the configured limit",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"thermalViolationS": {
+		Name: "thermalViolationS", Unit: UnitSeconds,
+		Description:  "seconds the driver held the clock below its request because of software thermal slowdown during this test, from NVML's cumulative counter differenced over the window; it catches events shorter than a sample interval. n/a on drivers without the counter",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"boardLimitViolationS": {
+		Name: "boardLimitViolationS", Unit: UnitSeconds,
+		Description:  "seconds the clock was held down by a board-level limit during this test, from NVML's cumulative counter differenced over the window. n/a on drivers without the counter",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"reliabilityViolationS": {
+		Name: "reliabilityViolationS", Unit: UnitSeconds,
+		Description:  "seconds the clock was held down for reliability (voltage and frequency limits) during this test, from NVML's cumulative counter differenced over the window. n/a on drivers without the counter",
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"minPcieLinkGen": {
+		Name: "minPcieLinkGen", Unit: UnitNone,
+		Description:  "lowest PCIe link generation the device trained to while under load. Absolute and SKU-specific: compare it with maxPcieLinkGen, not with a fleet constant. n/a where the link is not PCIe",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"minPcieLinkWidth": {
+		Name: "minPcieLinkWidth", Unit: UnitNone,
+		Description:  "lowest PCIe link width (lanes) the device trained to while under load; a link that trained narrow reads low here. n/a where the link is not PCIe",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"maxPcieLinkGen": {
+		Name: "maxPcieLinkGen", Unit: UnitNone,
+		Description:  "highest PCIe link generation the device and its slot can train to, read back so minPcieLinkGen can be audited against it; a capability, not a health reading",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"maxPcieLinkWidth": {
+		Name: "maxPcieLinkWidth", Unit: UnitNone,
+		Description:  "widest PCIe link the device and its slot can train to, read back so minPcieLinkWidth can be audited against it; a capability, not a health reading",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
 		FaultCounter: true,
@@ -1466,12 +1570,58 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// fabric-bw (#685): libfabric's fabtests over whichever provider the node
+	// lands on. Deliberately NOT bandwidthGbps/latencyUs: those are perftest's
+	// RDMA-write figures over verbs, and this is RDM send/receive through
+	// libfabric over verbs, efa, cxi or tcp — a different measurand, which a
+	// profile running both kinds must be able to compare rather than overwrite.
+	// No baseline exists yet; the sample carries no thresholds.
+	"fabricBandwidthGbps": {
+		Name: "fabricBandwidthGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "unidirectional RDM send bandwidth between two nodes through libfabric (fabtests fi_rdm_bw, the -m row's MB/sec x 8/1000), over the provider named in fabricProvider",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricLatencyUs": {
+		Name: "fabricLatencyUs", Unit: UnitMicroseconds,
+		Description:  "one-way latency through libfabric: fabtests fi_rdm_pingpong usec/xfer, which is half the measured round trip, over the provider named in fabricProvider",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"tcpRetransmitRate": {
 		Name: "tcpRetransmitRate", Unit: UnitNone,
 		Description:  "TCP segments retransmitted per gigabyte the sender transmitted, summed over every parallel stream. The gate to write at 100G and above, where tcpRetransmits Equal 0 false-fails a healthy path: a count grows with link speed and test length, a rate does not. Pin the ceiling from a measured baseline, never from a spec. Omitted when iperf3 reported no byte count",
 		Aggregation:  AggMax,
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fabricProvider": {
+		Name: "fabricProvider", Unit: UnitNone,
+		Description:  "the libfabric provider the measurement ran over, as fi_info names it (verbs;ofi_rxm, efa, cxi, tcp, ...). A label: gate on the provider with BURNIN_FABRIC_EXPECT_PROVIDER, which fails the link when it differs, not with a threshold",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"linkRateGbps": {
+		Name: "linkRateGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "the rate the port under the measured libfabric domain NEGOTIATED, from sysfs: an RDMA port's rate line, or a netdev's speed. Not a measurement of traffic — a port that trained below its class carries less and still passes a link test, which is what this catches",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkWidth": {
+		Name: "linkWidth", Unit: UnitNone,
+		Description:  "lanes the RDMA port under the measured libfabric domain is running, from the NX in its sysfs rate line. n/a on a plain netdev (tcp, cxi), whose sysfs carries no lane count — so gate it RequiredIfMeasurable on a mixed fleet",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"linkState": {
+		Name: "linkState", Unit: UnitNone,
+		Description:  "state of the port under the measured libfabric domain, from sysfs: ACTIVE/DOWN/... for an RDMA port, up/down/... for a netdev. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"tcpStreams": {
 		Name: "tcpStreams", Unit: UnitNone,
@@ -1664,6 +1814,12 @@ var registry = map[string]Metric{
 		Description:  "count of individual samples in which the driver reported a CAPPING throttle reason; throttleEvents counts transitions into that state, so a part throttled once for the whole window scores 1 event and many samples, and the pair separates a brief excursion from a permanent cap",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerCapSamples": {
+		Name: "powerCapSamples", Unit: UnitNone,
+		Description:  "count of samples in which the software power cap was latched. Reported beside throttledSamples, which excludes it: sitting at the board power limit under real load is a healthy part, but a part capped for its whole window is worth seeing",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"throttleReasonsMask": {
 		Name: "throttleReasonsMask", Unit: UnitNone,
@@ -2514,6 +2670,101 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The cross-segment reference check for the soak family. The reference GEMM
+	// is recomputed from deterministic operands in every process, so a healthy
+	// part yields the same bit pattern in every segment; within one process the
+	// reference can only be compared with itself. The operator carries the last
+	// clean segment's digest into the next segment (BURNIN_SOAK_REFERENCE_DIGEST)
+	// and the runner reports whether it still matches.
+	//
+	// A 52-bit value so it is an exact integer in a float64 and a threshold can
+	// compare it: `referenceDigest Equal <golden>` is the optional per-model,
+	// per-driver golden gate, written in a profile selected for that model.
+	"referenceDigest": {
+		Name: "referenceDigest", Unit: UnitNone,
+		Description:  "order-independent 52-bit digest of the reference GEMM result, combined across the node's devices in device order. Deterministic for a given part, driver and image, so it is comparable across segments and against a golden value; carried by the operator into the next segment. Not a magnitude: gate it only with Equal",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"referenceSeed": {
+		Name: "referenceSeed", Unit: UnitNone,
+		Description:  "the operand seed this window's reference was computed from (0 is the original operands). The operator varies it per segment and carries a digest only between segments of the SAME seed, so this is what makes referenceDigest comparable; an identifier, with no order a threshold could use",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"referenceChecked": {
+		Name: "referenceChecked", Unit: UnitNone,
+		Description:  "1 when this window's reference digest was compared with one carried from an earlier segment, absent otherwise; summed across a segmented soak. Pair a gate on referenceDrift with a floor on this (segments minus one) so a soak whose comparisons were lost does not pass",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"referenceDrift": {
+		Name: "referenceDrift", Unit: UnitNone,
+		Description:  "count of segments whose reference digest differed from the previous clean segment's: the part computed a different answer from the same operands. Absent when nothing was compared, so a gate on it fails closed on a run with no earlier segment",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// Operator-side trends across a segmented soak. A soak that holds clock and
+	// throughput for hours and then slides is a part that is degrading, and a floor
+	// on the worst window only fires once it has slid far enough. These are
+	// derived by internal/controller from each clean segment, never printed by a
+	// runner.
+	"throughputSlopePctPerHour": {
+		Name: "throughputSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment sustained throughput across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedThroughputTflops (or throughputTflops) once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"throughputSlopeWorstDeviceIndex": {
+		Name: "throughputSlopeWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose throughput slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"throughputSlopeState": {
+		Name: "throughputSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind throughputSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempSlopePctPerHour": {
+		Name: "tempSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment peak temperature (gpuTempC) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from gpuTempC once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tempSlopeWorstDeviceIndex": {
+		Name: "tempSlopeWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose temp slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempSlopeState": {
+		Name: "tempSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind tempSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"clockSlopePctPerHour": {
+		Name: "clockSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment sustained clock (sustainedClockPct) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedClockPct once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"clockSlopeWorstDeviceIndex": {
+		Name: "clockSlopeWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose clock slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"clockSlopeState": {
+		Name: "clockSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind clockSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// host-health's count of Xids already in the kernel log when its window
 	// OPENED — this boot's earlier history, as distinct from xidEvents' "during
 	// the window". Registered now because host-health's own README has always
@@ -3239,6 +3490,76 @@ var registry = map[string]Metric{
 		Description:  "1 when every drive's revision in nvmeFirmwareRevisions is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// hpl-mxp (#684). Rank 0 alone reports the solve — it is one collective
+	// answer about the whole grid — so every solve metric is Collective across
+	// ranks. Across the windows of a segmented soak the throughput floor takes
+	// Min and the residual takes Max: the worst solve describes the rack.
+	// Per-node power and temperature reuse powerDrawW, gpuTempC and
+	// meanTempUnderLoadC, which already combine Max across ranks, so a group
+	// result keeps the hottest tray and its readings name the rank.
+	"hplMxpGflops": {
+		Name: "hplMxpGflops", Unit: UnitGigaflops,
+		Description:  "the SLOWEST HPL-MxP solve in the window, in GFLOP/s as the benchmark itself scores it (2/3·N³ + 3/2·N² over wall time, iterative refinement included), for the whole grid of ranks. One number about the collective, so it is only comparable across runs with the same node count, N and grid",
+		Aggregation:  AggMin,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hplMxpPeakGflops": {
+		Name: "hplMxpPeakGflops", Unit: UnitGigaflops,
+		Description:  "the FASTEST solve in the window, published so the spread to hplMxpGflops can be read; as the best solve it is the figure a part that degrades under sustained load still satisfies, which is why it is evidence and not the gate",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpScaledResidual": {
+		Name: "hplMxpScaledResidual", Unit: UnitNone,
+		Description:  "the LARGEST scaled residual ||Ax-b||_oo/(eps·(||A||_oo·||x||_oo+||b||_oo)·N) of any solve in the window. The benchmark's own correctness check compares it against hplMxpResidualThreshold and the runner already exits 1 on a failure, so a gate here is only useful as a tighter bound than the benchmark's",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hplMxpResidualThreshold": {
+		Name: "hplMxpResidualThreshold", Unit: UnitNone,
+		Description:  "the threshold the benchmark compared each scaled residual against (16.0 in the reference input); a configured input echoed back so the residual verdict can be audited, not a reading",
+		Aggregation:  AggLast,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpResidualFailures": {
+		Name: "hplMxpResidualFailures", Unit: UnitNone,
+		Description:  "how many solves in the window the benchmark's own residual check FAILED. Any failure already exits 1, so this counts how often a faulty collective produced a wrong answer, not whether it did",
+		Aggregation:  AggSum,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hplMxpSolves": {
+		Name: "hplMxpSolves", Unit: UnitNone,
+		Description:  "how many complete solves the window held; how much evidence the throughput and residual figures rest on, a property of N and the duration budget rather than of the hardware",
+		Aggregation:  AggSum,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpRefinementSteps": {
+		Name: "hplMxpRefinementSteps", Unit: UnitNone,
+		Description:  "the MOST iterative-refinement corrections any solve in the window needed to reach its residual (the NVIDIA runner's in-house solver; rocHPL-MxP does not report it). A healthy part converges in a handful; a count that climbs between runs on the same N is low-precision arithmetic going wrong before it is wrong enough to fail the residual check. Evidence, with no calibrated ceiling",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpMatrixN": {
+		Name: "hplMxpMatrixN", Unit: UnitNone,
+		Description:  "the global matrix order N the solves ran at; an input, and the reason two runs' GFLOP/s are or are not comparable",
+		Aggregation:  AggLast,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpGridRanks": {
+		Name: "hplMxpGridRanks", Unit: UnitNone,
+		Description:  "P·Q, the number of MPI ranks (one per accelerator) the solve was distributed over; an input, echoed so a result says how big the collective was",
+		Aggregation:  AggLast,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"fmaAvx512SingleCoreGflops": {
 		Name: "fmaAvx512SingleCoreGflops", Unit: UnitGigaflops,
@@ -4036,9 +4357,10 @@ var registry = map[string]Metric{
 
 // Lookup returns the registered metric, if this is one the project owns —
 // either a name in the registry or a member of one of the bounded message-size
-// families (see sweep.go).
+// families (see sweep.go). A vendor-neutral alias (aliases.go) returns its
+// canonical metric.
 func Lookup(name string) (Metric, bool) {
-	m, ok := lookup(name)
+	m, ok := lookup(ResolveMetric(name))
 	return m, ok
 }
 
@@ -4067,7 +4389,7 @@ func IsFaultCounter(name string) bool {
 // suppression. A metric that is unsafe to threshold on is still worth
 // delivering, so nothing here filters what an envelope reports.
 func SafeToThresholdOn(name string) bool {
-	m, ok := lookup(name)
+	m, ok := lookup(ResolveMetric(name))
 	if !ok {
 		return true
 	}
@@ -4087,7 +4409,7 @@ func SafeToThresholdOn(name string) bool {
 // peerReadBandwidthGBs and peerWriteBandwidthGBs carry the same
 // MayBeUnmeasurable=true without being spreads at all.
 func MayBeUnmeasurable(name string) bool {
-	m, ok := lookup(name)
+	m, ok := lookup(ResolveMetric(name))
 	return ok && m.MayBeUnmeasurable
 }
 

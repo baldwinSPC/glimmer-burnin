@@ -82,6 +82,9 @@ var kubernetesFree = []string{
 	// Kubernetes-free because the facts about a part are needed wherever the
 	// part is examined, and the bare-metal path is one of those places (#766).
 	"pkg/hwcatalog",
+	// Kubernetes-free so a bare host can derive predicted thresholds for a
+	// part it is about to run on for the first time (#767).
+	"pkg/hwcatalog/predict",
 }
 
 // kubernetesCoupled are the packages that DO cost a consumer Kubernetes, each

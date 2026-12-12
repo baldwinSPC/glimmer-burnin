@@ -87,6 +87,7 @@ type (
 	AcceleratorModePolicy     = v1alpha1.AcceleratorModePolicy
 	ManifestRef               = v1alpha1.ManifestRef
 	InventorySource           = v1alpha1.InventorySource
+	SoakContinuity            = v1alpha1.SoakContinuity
 	BurnInBaselineSpec        = v1alpha1.BurnInBaselineSpec
 	RedfishSpec               = v1alpha1.RedfishSpec
 	PairMatrixNode            = v1alpha1.PairMatrixNode
@@ -234,12 +235,19 @@ const (
 	ConditionAcceleratorModesVerified                = v1alpha1.ConditionAcceleratorModesVerified
 	ReasonModesNotRecorded                           = v1alpha1.ReasonModesNotRecorded
 	ReasonAcceleratorModeUndeclared                  = v1alpha1.ReasonAcceleratorModeUndeclared
+	ReasonEvictionNotGranted                         = v1alpha1.ReasonEvictionNotGranted
 	ReasonVerdictStaleHardwareChanged                = v1alpha1.ReasonVerdictStaleHardwareChanged
 	ReasonModesAccepted                              = v1alpha1.ReasonModesAccepted
 	ReasonSoftwareChanged                            = v1alpha1.ReasonSoftwareChanged
 	SinkOTLP                                         = v1alpha1.SinkOTLP
 	ManifestDefaultModelKey                          = v1alpha1.ManifestDefaultModelKey
 	ConditionNodeFingerprintVerdictStale             = v1alpha1.ConditionNodeFingerprintVerdictStale
+	KindFabricBW                                     = v1alpha1.KindFabricBW
+	KindHPLMxP                                       = v1alpha1.KindHPLMxP
+	KindVRAMPattern                                  = v1alpha1.KindVRAMPattern
+	BurnInPolicyName                                 = v1alpha1.BurnInPolicyName
+	ReasonFacilityCeiling                            = v1alpha1.ReasonFacilityCeiling
+	ReasonNotPermitted                               = v1alpha1.ReasonNotPermitted
 	PairAllPairs                                     = v1alpha1.PairAllPairs
 	SinkS3                                           = v1alpha1.SinkS3
 	ApplicabilityExpected                            = v1alpha1.ApplicabilityExpected
@@ -259,9 +267,4 @@ const (
 	PairRing                                         = v1alpha1.PairRing
 	PairBipartite                                    = v1alpha1.PairBipartite
 	PairRailByRail                                   = v1alpha1.PairRailByRail
-	ReasonEvictionNotGranted                         = v1alpha1.ReasonEvictionNotGranted
-	KindVRAMPattern                                  = v1alpha1.KindVRAMPattern
-	BurnInPolicyName                                 = v1alpha1.BurnInPolicyName
-	ReasonFacilityCeiling                            = v1alpha1.ReasonFacilityCeiling
-	ReasonNotPermitted                               = v1alpha1.ReasonNotPermitted
 )

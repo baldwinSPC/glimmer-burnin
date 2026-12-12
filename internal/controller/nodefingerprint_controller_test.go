@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +337,54 @@ func TestNodeFingerprint_ImplausibleGPUCountDoesNotInflateStatus(t *testing.T) {
 	after := observeNode(nfpNode("spark-a", labels))
 	if fingerprintDigest(&before) == fingerprintDigest(&after) {
 		t.Error("a count the parser rejected also vanished from the digest — the change would go undetected")
+	}
+}
+
+// Rack-scale nodes: one Node object can stand for a whole scale-up domain, so
+// counts past the old cap of 64 are materialised — up to a bound, and no
+// further, from either source.
+func TestNodeFingerprint_RackScaleGPUCountsAreBounded(t *testing.T) {
+	for _, n := range []int{72, 144, maxGPUsPerFingerprint} {
+		gpus := gpusFromLabels(map[string]string{
+			"amd.com/gpu.product": "Accelerator One",
+			"amd.com/gpu.count":   strconv.Itoa(n),
+		})
+		if len(gpus) != n {
+			t.Errorf("labels, count %d: gpus = %d, want %d", n, len(gpus), n)
+		}
+		alloc := gpusFromAllocatable(corev1.ResourceList{
+			"nvidia.com/gpu": resource.MustParse(strconv.Itoa(n)),
+		})
+		if len(alloc) != n {
+			t.Errorf("allocatable, count %d: gpus = %d, want %d", n, len(alloc), n)
+		}
+	}
+
+	over := strconv.Itoa(maxGPUsPerFingerprint + 1)
+	if gpus := gpusFromLabels(map[string]string{
+		"amd.com/gpu.product": "Accelerator One",
+		"amd.com/gpu.count":   over,
+	}); len(gpus) != 1 {
+		t.Errorf("labels, count %s: gpus = %d, want 1 — past the bound, only what is proven", over, len(gpus))
+	}
+	if gpus := gpusFromAllocatable(corev1.ResourceList{"nvidia.com/gpu": resource.MustParse(over)}); len(gpus) != 0 {
+		t.Errorf("allocatable, count %s: gpus = %d, want 0", over, len(gpus))
+	}
+
+	// Two vendors each at the bound: the source as a whole stays bounded.
+	both := gpusFromAllocatable(corev1.ResourceList{
+		"nvidia.com/gpu": resource.MustParse(strconv.Itoa(maxGPUsPerFingerprint)),
+		"amd.com/gpu":    resource.MustParse(strconv.Itoa(maxGPUsPerFingerprint)),
+	})
+	if len(both) != maxGPUsPerFingerprint {
+		t.Errorf("two vendors at the bound: gpus = %d, want %d", len(both), maxGPUsPerFingerprint)
+	}
+	labelled := gpusFromLabels(map[string]string{
+		"nvidia.com/gpu.product": "A", "nvidia.com/gpu.count": strconv.Itoa(maxGPUsPerFingerprint),
+		"amd.com/gpu.product": "B", "amd.com/gpu.count": strconv.Itoa(maxGPUsPerFingerprint),
+	})
+	if len(labelled) != maxGPUsPerFingerprint {
+		t.Errorf("two labelled vendors at the bound: gpus = %d, want %d", len(labelled), maxGPUsPerFingerprint)
 	}
 }
 
