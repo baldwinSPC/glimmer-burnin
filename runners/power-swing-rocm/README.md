@@ -51,9 +51,35 @@ describes the protocol, the knobs (`BURNIN_SYNC_BARRIER_PORT`, `_TIMEOUT_S`,
 
 A rank that cannot meet the others is an **Error**: it stepped nothing.
 `BURNIN_DEVICE_CONCURRENCY=sequential` is an Error at Group scope, because only
-the first device would start on the grid. This image has no pulse mode, so
-`BURNIN_POWER_SWING_MODE=pulse` (or any value but `soak`) is an Error at any
-scope rather than a seconds-scale swing reported as a millisecond one.
+the first device would start on the grid.
+
+## Pulse mode
+
+`BURNIN_POWER_SWING_MODE=pulse` runs the millisecond step train
+(`pulse_train_rocm.h`), the CUDA image's pulse mode ported: the same
+`BURNIN_POWER_PULSE_*` variables, the same grid, the same start barrier at
+Group scope and the same verdict order, all from a byte-identical
+`pulse_core.h`. Each step is a kernel that holds every compute unit in an FMA
+chain, timed on the device's wall clock (`wall_clock64`). Any mode but `soak`
+or `pulse` is an Error.
+
+It prints the CUDA image's `pulse_*` keys, with these AMD readings:
+
+| key | read from |
+|---|---|
+| `pulse_xid_events` / `_unattributed` | fatal amdgpu kernel-log lines (the shared signature table), attributed by PCI address; the NVIDIA name, so one series charts both |
+| `pulse_ecc_uncorrected` | RAS `ue + de` delta over the run; `n/a` when the part has no RAS counters |
+| `pulse_power_cap_drops` | hwmon `power1_cap` below its idle value |
+| `pulse_power_*_w`, `pulse_min_clock_pct` | hwmon power, `pp_dpm_sclk` |
+| `pulse_lost_devices`, `pulse_hw_slowdown_events` | always `n/a`: HIP has no lost-device status and amdgpu no hardware-slowdown reason bit |
+
+A lost AMD device shows up as a fatal kernel-log line (GPU reset, ring
+timeout), so gate `pulseXidEvents`; gates on the two `n/a` figures should be
+`RequiredIfMeasurable`. The rack-alignment figures (`pulse_onset_lag_ms`,
+`pulse_window_*_unix_ms`, `pulse_power_peak_w`) are as in the CUDA README.
+
+**Not verified:** this mode has not run on an AMD part, and its first compile
+is the CI image build.
 
 ## Metrics
 

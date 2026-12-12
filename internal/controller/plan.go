@@ -567,7 +567,7 @@ var groupCapableKinds = map[burninv1alpha1.TestKind]bool{
 	// spec.runner.image (or imagesByVendor) either way.
 	burninv1alpha1.KindHPLMxP: true,
 	// The start barrier (rack_barrier.h, in both power-swing images, used by
-	// pulse mode and the soak swing) reads BURNIN_RANK, BURNIN_NRANKS and
+	// pulse mode and the soak swing in each) reads BURNIN_RANK, BURNIN_NRANKS and
 	// BURNIN_ROOT_HOST. power-swing has no
 	// published default image yet, so today this only stops the plan-time
 	// refusal from naming the wrong fix; rackpulse.go is what gates the run.

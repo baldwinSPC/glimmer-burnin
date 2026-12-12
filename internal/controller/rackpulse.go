@@ -49,10 +49,11 @@ import (
 // The node read is UNCACHED. Its answer decides whether hardware is driven past
 // what it was budgeted for, which is the rule APIReader's comment states.
 //
-// Both modes meet at the barrier on the CUDA image; the ROCm image has only
-// the soak mode and refuses pulse itself. A mode neither image knows is
+// Both modes meet at the barrier on both images (the ROCm image's pulse mode
+// shares pulse_core.h with the CUDA one). A mode neither image knows is
 // refused here, because a rank that ran something else would report a rack
-// step that never happened.
+// step that never happened. The rack alignment against the power shelf is
+// read at the end of the run, in rackalign.go.
 const (
 	rackPulseBudgetAnnotation    = "burnin.glimmer.ai/rack-power-budget-watts"
 	rackPulseNodeWattsAnnotation = "burnin.glimmer.ai/power-watts"

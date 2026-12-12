@@ -292,9 +292,8 @@ error; the clock figure is the daemon's claim, not a measurement — a node
 cannot measure its offset from its peers without talking to them, and this
 design deliberately does not.
 
-**Not done here** (left for follow-ups): correlating with out-of-band
-power-shelf telemetry, and folding the per-node alignment figures into one
-rack-level figure. **`burnin run` is single-host**: it has no host-list path
+Pulse mode's rack-level alignment, and its correlation with the power
+shelf, is in "Rack alignment" below. **`burnin run` is single-host**: it has no host-list path
 (multi-machine runs are one invocation per machine), so it stamps no schedule
 and enforces no ceiling; a single host may still be driven on a schedule by
 setting the `BURNIN_SYNC_*` variables in the suite's `runner.env`.
@@ -516,8 +515,9 @@ once every rank's devices are set up and idle, the duty cycle starts at the
 agreed instant and its later edges stay on that grid, so every node's OFF to ON
 ramp lands together. It reports the same `syncBarrier*` figures, plus
 `syncSteps` and `syncStepLag*` against the grid. `power-swing-rocm` carries a
-byte-identical `rack_barrier.h` and does the same in its soak swing; it has no
-pulse mode and refuses `BURNIN_POWER_SWING_MODE=pulse`. Sequential device
+byte-identical `rack_barrier.h` and `pulse_core.h`, and does the same in both
+its soak swing and its pulse mode, so a mixed rack can run as one group.
+Sequential device
 concurrency is an Error at Group scope, because only one device per node would
 start on the grid.
 
@@ -558,12 +558,43 @@ grid, attribution, self-check reference and verdict order are unit-tested in
   period below which NVML stops seeing the steps on each part.
 - Confirm the FMA load draws enough power to make a step worth having. It is
   lighter than the GEMM, by design: it starts and stops within microseconds.
-- **MI355**: this mode is NVIDIA-only. The ROCm port (#882's power-swing-rocm)
-  has the seconds-scale swing only. A pulse port needs the same grid, an amdgpu
-  power-cap and RAS read, and its own hardware pass.
+- **MI355**: power-swing-rocm now has this mode (same grid and verdicts, an
+  amdgpu power-cap, RAS and kernel-log read). It needs its own hardware pass;
+  nothing in it has run on an AMD part.
 - Cross-node: check a Group-scope run's alignment across a rack against BMC
   or power-shelf timestamps, and that `syncBarrierSkewBoundMs` holds against
   them. The barrier is tested on loopback only (`rack_barrier_test.cc`).
+
+## Rack alignment
+
+In pulse mode every rank also reports where its step train sat in time:
+
+| key | canonical | notes |
+|---|---|---|
+| `pulse_onset_lag_ms` | `pulseOnsetLagMs` | latest device's first launch after the shared start (Group) or its own first edge |
+| `pulse_window_start_unix_ms` / `_end_unix_ms` | `pulseWindowStartUnixMs` / `pulseWindowEndUnixMs` | the train on the node's realtime clock |
+| `pulse_power_peak_w` | `pulsePowerPeakW` | sum over devices of each one's highest on-phase sample |
+
+Each is omitted unless every device contributed. The Group fold sums the peaks,
+spans the windows and, when every rank gave an onset, sets
+`pulseOnsetSpreadMs` (max − min across ranks).
+
+At the end of the run the operator lines the window up with what the power
+shelf saw: every `redfish-oob` result in the same run that carries a
+`power-shelf.jsonl` artifact contributes its readings inside the window, and
+the rack result gains `rackPulseShelfPeakW` (each shelf's highest reading,
+summed across shelves), `rackPulseShelfToNodePeakPct` (shelf ÷ node sum ×
+100), `rackPulseShelfSamples` and `rackPulseAlignment`
+(`evidence-only`, `pass`, `fail` or `unjudged`).
+
+All of it is evidence: nothing has been measured on a rack, so there is no
+default bar. A BurnInRun sets one with the annotation
+`burnin.glimmer.ai/rack-pulse-alignment`, a JSON object of
+`maxOnsetSpreadMs`, `minShelfToNodePeakPct`, `maxShelfToNodePeakPct`
+(validated at start). With a bar set, a missed bar fails the rack result, and
+**a missing figure — no shelf reading in the window, no onset spread — makes
+it an Error, never a pass**. The shelf readings are polled (seconds apart),
+so the shelf peak is a sample of the step, not its true peak.
 
 ## Telemetry series and clock drift
 

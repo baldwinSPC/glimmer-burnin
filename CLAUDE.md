@@ -338,6 +338,13 @@ pkg/group/           folds N ranks' reports into the ONE result a collective is
                      judged on: the verdict precedence and the per-metric
                      Combination election
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/rackpulse/       lines a Group-scope pulse run up against the power
+                     shelf's out-of-band readings (redfish-oob's
+                     power-shelf.jsonl): onset spread, shelf peak vs the
+                     nodes' summed peaks; evidence unless the run's
+                     rack-pulse-alignment annotation sets a threshold, and
+                     never a pass without out-of-band data
+                     NO Kubernetes dependency (hack/invariants).
 pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).

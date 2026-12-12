@@ -109,7 +109,7 @@ v1_14_0, SoftwareInventory v1_15_0, LogEntry v1_22_0):
 | class | path | metrics |
 |---|---|---|
 | power | `Chassis/*/PowerSubsystem` (`PowerSupplies`, `PowerSupplyRedundancy`, `PowerSupplies/*/Metrics.OutputPowerWatts`); legacy `Chassis/*/Power` only where PowerSubsystem is absent | `psuCount` (Min), `psuUnhealthy`, `psuRedundancyDegraded`, `psuImbalancePct` |
-| power shelves | `PowerEquipment/PowerShelves/*` (PowerDistribution, `EquipmentType: PowerShelf`) | `powerShelfUnhealthy` |
+| power shelves | `PowerEquipment/PowerShelves/*` (PowerDistribution, `EquipmentType: PowerShelf`), and each shelf's `Metrics.PowerWatts` | `powerShelfUnhealthy`, `powerShelfPowerPeakW` (Evidence; the highest per-sample sum across shelves, `n/a` with no shelves) |
 | thermal | `Chassis/*/ThermalSubsystem/Fans`; legacy `Thermal.Fans` / `Thermal.Temperatures` | `fanUnhealthy` |
 | sensors | `Chassis/*/Sensors/*` | `sensorsCritical`, `inletTempMaxC` (PhysicalContext `Intake`) |
 | leaks | `ThermalSubsystem/LeakDetection` (2023.2), `CoolingUnit.LeakDetection`, `Chassis.LeakDetectors`, `LeakDetection.LeakDetectors`, de-duplicated | `leakDetectorCount` (Min), `leakDetectorsTriggered`, `leakDetectorFaults` |
@@ -117,6 +117,11 @@ v1_14_0, SoftwareInventory v1_15_0, LogEntry v1_22_0):
 | firmware | `UpdateService/FirmwareInventory/*` read at both ends of the window and unioned | `redfishFirmwareInventory`, `redfishFirmwareComponents`, `redfishFirmwareInventoryUnstable` (Evidence) |
 | event logs | `{Managers,Systems,Chassis}/*/LogServices/*/Entries`, at both ends | `selCriticalNew`, `selWarningNew` — entries absent at the start, by identity rather than the BMC's clock |
 | coverage | — | `redfishSamples`, `redfishSampleFailures`, `redfishOffHostLinks`, `redfishVersion`, `redfishOemVendors` |
+
+Each shelf reading is also written, timestamped, to a `power-shelf.jsonl`
+artifact (`{"t":unix ms,"shelf":host+@odata.id,"w":watts}`, at most 2000
+lines). The operator lines it up with a pulse-mode power-swing's step window
+in the same run (power-swing README, "Rack alignment").
 
 Counts of unhealthy parts are the worst sample (Max); present-part counts and
 the flow are floors (Min). "Unhealthy" is `Status.Health` Warning or Critical;

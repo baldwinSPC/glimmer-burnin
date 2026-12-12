@@ -146,7 +146,9 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 	var samples []sample
 	failures := 0
 	for {
+		at := cfg.now()
 		s := cr.takeSample(ctx, topo)
+		s.at = at
 		if len(s.errs) > 0 {
 			failures++
 			for _, e := range s.errs {
@@ -171,6 +173,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 	logsAfter, logErrAfter := cr.logSnapshot(ctx, topo.logEntryColls)
 
 	emit(w, topo, samples, failures)
+	emitShelfPower(w, base.Host, len(topo.powerShelves) > 0, samples)
 
 	// Firmware inventory, read twice and kept as the union: some BMCs omit
 	// endpoints from a single read. The count of components that appeared in
