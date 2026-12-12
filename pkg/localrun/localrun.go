@@ -67,6 +67,8 @@ type Plan struct {
 	// dispatchers cannot resolve different images for the same test on the same
 	// hardware.
 	Vendor string
+	// Vendors holds the PCI inventory when the caller can supply all accelerators.
+	Vendors []string
 	// HostIP is this machine's primary address, as pkg/hostinfo establishes it
 	// from the routing table. Empty where none could be found.
 	//

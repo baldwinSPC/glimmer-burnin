@@ -60,6 +60,11 @@ var divergent = map[string]string{
 		"agreeingGIDIndex alongside the same discoverPorts/selectPort/resolveGID the " +
 		"other three still carry unchanged, and falls back to that identical " +
 		"single-device answer on any node with no qualifying multi-rail subnet.",
+	"arch_match.h": "compute-smoke and compute-smoke-sm10x answer the KERNEL-family question " +
+		"differently on purpose (kKernelFamilyMajor 12 vs 10, and the wrong-family message that " +
+		"names the other image): each image's source implements exactly one of the two " +
+		"instruction paths. scopeOf, archMatch and the exit contract are meant to stay identical, " +
+		"and both copies' arch_match_test.cc assert them — see issue #10.",
 	"memlock.go": "nccl REFUSES when RLIMIT_MEMLOCK is too small; ib-write-bw and " +
 		"gpudirect-rdma SIZE THEMSELVES to fit it. Two defensible policies for the " +
 		"same limit, and the runners chose differently on purpose.",
@@ -105,7 +110,8 @@ func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {
 			// Only source files can be shared; a Dockerfile or README is
 			// per-runner by nature and differs legitimately everywhere.
 			if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".cuh") &&
-				!strings.HasSuffix(name, ".h") {
+				!strings.HasSuffix(name, ".h") && !strings.HasSuffix(name, ".sh") &&
+				name != "rocm_targets" {
 				continue
 			}
 

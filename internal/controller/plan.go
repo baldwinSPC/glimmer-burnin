@@ -94,6 +94,9 @@ const maxPlanBytes = 128 * 1024
 type plan struct {
 	// Version guards future shape changes.
 	Version int `json:"version"`
+	// Order is the run's resolved execution order. Empty — every plan pinned
+	// before the field existed — is TestMajor. See stages.go.
+	Order burninv1alpha1.ExecutionOrder `json:"order,omitempty"`
 	// Targets is the resolved node list. Pinned so a node dropping out of a
 	// selector mid-run still owes its results.
 	Targets []string `json:"targets"`
@@ -296,6 +299,7 @@ func buildPlanWithLabels(
 			Matrix:    t.Matrix,
 			Wave:      t.Wave,
 			Rail:      t.Rail,
+			Stage:     t.Stage,
 			// The manifest read from spec.manifestRef at start; pinned here
 			// for the same reason. See manifest.go.
 			Manifest:         t.Manifest,
@@ -557,8 +561,9 @@ var groupCapableKinds = map[burninv1alpha1.TestKind]bool{
 	// until one is published: a Group test of this kind must name
 	// spec.runner.image (or imagesByVendor) either way.
 	burninv1alpha1.KindHPLMxP: true,
-	// Pulse mode's start barrier (runners/power-swing/rack_barrier.h) reads
-	// BURNIN_RANK, BURNIN_NRANKS and BURNIN_ROOT_HOST. power-swing has no
+	// The start barrier (rack_barrier.h, in both power-swing images, used by
+	// pulse mode and the soak swing) reads BURNIN_RANK, BURNIN_NRANKS and
+	// BURNIN_ROOT_HOST. power-swing has no
 	// published default image yet, so today this only stops the plan-time
 	// refusal from naming the wrong fix; rackpulse.go is what gates the run.
 	burninv1alpha1.KindPowerSwing: true,
@@ -1157,13 +1162,23 @@ func retryOnErrorLimit(run *burninv1alpha1.BurnInRun) int32 {
 }
 
 // runDeadline is the whole-run time bound, measured from status.startedAt.
-// Zero means unbounded. A BurnInPolicy ceiling recorded at admission bounds it
-// for the same reason it bounds maxConcurrentNodes, and supplies the deadline
-// when the spec sets none.
+// Zero means unbounded.
+//
+// An explicit spec.deadlineSeconds wins, and an explicit 0 is the opt-out. When
+// it is unset the bound is the default pinned into status at start (see
+// pinEffectiveDeadline); a run that began before that existed has none. A
+// BurnInPolicy ceiling recorded at admission bounds it either way, for the same
+// reason it bounds maxConcurrentNodes, and supplies the deadline when there is
+// none.
 func runDeadline(run *burninv1alpha1.BurnInRun) time.Duration {
 	var d time.Duration
-	if run.Spec.DeadlineSeconds != nil && *run.Spec.DeadlineSeconds > 0 {
-		d = time.Duration(*run.Spec.DeadlineSeconds) * time.Second
+	switch {
+	case run.Spec.DeadlineSeconds != nil:
+		if *run.Spec.DeadlineSeconds > 0 {
+			d = time.Duration(*run.Spec.DeadlineSeconds) * time.Second
+		}
+	case run.Status.EffectiveDeadlineSeconds != nil && *run.Status.EffectiveDeadlineSeconds > 0:
+		d = time.Duration(*run.Status.EffectiveDeadlineSeconds) * time.Second
 	}
 	if c := run.Status.AdmittedCeilings; c != nil && c.DeadlineSeconds != nil && *c.DeadlineSeconds > 0 {
 		ceiling := time.Duration(*c.DeadlineSeconds) * time.Second

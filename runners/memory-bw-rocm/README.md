@@ -14,14 +14,6 @@ spec:
   kind: memory-bw
   scope: Node
   durationSeconds: 60          # the triad's sustained window
-  runner:
-    imagesByVendor:
-      - vendor: nvidia
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.6.0
-      # No default is registered for the AMD image yet: publication is
-      # hardware-gated and it has not run on silicon.
-      - vendor: amd
-        image: <registry>/glimmer-burnin-memory-bw-rocm:<version>
   resources:
     limits:
       amd.com/gpu: 1
@@ -91,10 +83,9 @@ peer, so they are declared **`n/a` — not omitted, and not a skip of the whole
 test**. Omitting the keys would make a gate on them fail closed and condemn
 every single-GPU node; exiting 2 would throw away the figures the run did
 take. Pair such a gate with `applicability: RequiredIfMeasurable` and it is
-reported NOT EVALUATED. Two or more allocated devices leaves the peer keys
-unreported rather than measured — this runner has no HIP peer-copy path, and
-implementing one is hardware-gated work this conversion does not attempt
-(#402).
+reported NOT EVALUATED. Two or more allocated devices run the peer matrix
+below; the same `n/a` declaration is made when no pair of them can enable peer
+access.
 
 The same "no number without a measurement" rule now also applies ACROSS
 devices: `hostToDeviceBandwidthGBs`/`deviceToHostBandwidthGBs`/
@@ -102,6 +93,116 @@ devices: `hostToDeviceBandwidthGBs`/`deviceToHostBandwidthGBs`/
 every device that measured that path (see Multi-device below); a path NO
 device could time is still declared `n/a`, exactly the single-device
 declaration this conversion must leave unchanged.
+
+## The peer matrix (XGMI)
+
+With two or more devices allocated, the runner measures every ordered pair
+with `hipMemcpyPeerAsync`. It does this after every device's own copies and
+triad have finished, so the two kinds of figure do not compete for the same
+engines.
+
+| Figure | Key | What it is |
+|---|---|---|
+| peer read | `peer_read_bandwidth_gbs` → `peerReadBandwidthGBs` | worst cell; the copy runs on the **destination**'s stream (dst pulls) |
+| peer write | `peer_write_bandwidth_gbs` → `peerWriteBandwidthGBs` | worst cell; the copy runs on the **source**'s stream (src pushes) |
+| best cells | `peerReadBandwidthMaxGBs`, `peerWriteBandwidthMaxGBs` | evidence: the spread is what makes one bad link visible |
+| latency | `peerLatencyMaxUs` | worst cell's median issue-to-completion time of a 64-byte peer copy; evidence |
+| floor | `peerLinkFloorGBs` | the predicted per-link floor applied, or `n/a` |
+| floor misses | `peerLinksBelowFloor` | link directions under the floor (any is a Fail) |
+
+The read/write naming follows nvbandwidth's `device_to_device_memcpy_read_ce`
+and `_write_ce`, so both vendors fill the same metrics with the same meaning.
+Each cell's figure is its **worst** pass (`MEMORY_BW_PEER_PASSES`, default 5,
+of `MEMORY_BW_BUFFER_MIB`). Each direction copies into a zeroed destination,
+and the result is read back and checked against the **source device's own
+pattern**. A copy that delivered nothing, or another device's bytes, is a Fail
+like any other corruption here.
+
+Peer access is enabled explicitly in both directions before a pair is
+measured. Without it `hipMemcpyPeer` stages through host memory, and that
+would be measured as the link. Every cell also prints one evidence line. The
+line has no `=`, so it never becomes a metric:
+
+```
+peer cell 0->1: link xgmi, 1 hops, read 48.10-49.00 GB/s, write 47.90-48.80 GB/s, latency 9.8 us, floor 32.00 GB/s (predicted)
+```
+
+Link type and hop count come from `hipExtGetLinkTypeAndHopCount`.
+
+### Per-link floors, and why they are predicted
+
+A floor is applied only where every fact behind it is established:
+
+- Both devices report the **same catalogued PCI device ID**, read from
+  `/sys/bus/pci/devices/<address>/device`. An unreadable ID means no floor.
+- The runtime reports the pair as **XGMI with one hop**. A PCIe path is never
+  held to an XGMI floor.
+- The node is **not partitioned**. Two logical devices on one PCI function
+  (CPX/DPX) share that part's links, and a whole-device floor would fail healthy
+  hardware.
+
+The floor is **half of one direction of one link**. That is the rule the
+hardware catalog's predictor uses for `peerRead/WriteBandwidthGBs` on an
+Infinity Fabric mesh: each GPU on a UBB links directly to each of the other
+seven, so the worst pair gets one link.
+
+| Part | PCI ID | gfx | One link (bidirectional) | Floor per direction | Source |
+|---|---|---|---|---|---|
+| MI300X | `1002:74a1` | gfx942 | 128 GB/s | 32 GB/s | [MI300X data sheet](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/data-sheets/amd-instinct-mi300x-data-sheet.pdf) |
+| MI325X | `1002:74a5` | gfx942 | 128 GB/s | 32 GB/s | [MI325X data sheet](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/instinct-mi325x-datasheet.pdf) |
+| MI350X | `1002:75a0` | gfx950 | 144 GB/s | 36 GB/s | [MI350X brochure](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/amd-instinct-mi350x-gpu-brochure.pdf) |
+| MI355X | `1002:75a3` | gfx950 | 144 GB/s | 36 GB/s | [MI355X brochure](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/amd-instinct-mi355x-gpu-brochure.pdf) |
+
+These are **predicted floors, not measured baselines**, and every place they
+appear says so: `(predicted)` on the cell line and
+`peer_link_floor_provenance=predicted`. Half of a direction's datasheet peak is
+far below what a healthy link copies. The floor catches a link that trained at
+a fraction of its width or fell back to a slower path, not a link that is
+merely slow. A fleet with measured baselines should gate
+`peerReadBandwidthGBs`/`peerWriteBandwidthGBs` in its profile, and can set
+`MEMORY_BW_PEER_FLOOR=off` to leave the judgement there.
+
+**The gfx950 rows (MI350X, MI355X) have no effect yet.** This image builds
+device code for `gfx1151 gfx1100 gfx942` only, so a gfx950 device is refused
+(exit 3) before anything runs. The rows are there for when the offload list
+grows.
+
+### What the matrix decides
+
+- A corrupted peer copy is a **Fail**.
+- A link direction under its floor is a **Fail**. The reason names the pair,
+  the direction, the measured figure and the floor.
+- Some pairs have peer access and others do not: **Error**. From inside the
+  container a dead link and a runtime that hides peer access look the same, and
+  neither may pass as a smaller matrix.
+- No pair has peer access: the peer keys are **`n/a`** and the matrix decides
+  nothing.
+- Any HIP failure in the matrix is an **Error**.
+
+The matrix's outcome joins the per-device outcomes in the same
+`Fail > Error > Skip > Pass` combination.
+
+On eight devices the matrix is 56 cells. Each cell has two directions of five
+512 MiB passes, two readbacks and 50 small copies, which is on the order of ten
+seconds at XGMI rates. It runs after the triad window, so it adds to the run's
+wall time beyond `BURNIN_DURATION_SECONDS`.
+
+### Configuration
+
+| Variable | Default | Effect |
+|---|---|---|
+| `MEMORY_BW_PEER_PASSES` | 5 | Timed passes per cell and direction (at least 2). |
+| `MEMORY_BW_PEER_FLOOR` | `predicted` | `off` keeps the matrix but applies no floor. Any other value keeps the floor and records a warning. |
+
+### Hardware still needed
+
+Nothing here has run on more than one AMD device. To verify it needs:
+
+1. An 8-GPU MI300X or MI325X UBB node: every cell should be `xgmi, 1 hops`,
+   well above 32 GB/s per direction, and `peerLinksBelowFloor=0`.
+2. The same node in CPX mode: no floor applied (`peerLinkFloorGBs=n/a`).
+3. A two-GPU PCIe node (for example two gfx1100 cards): `link pcie` and no
+   floor, or `n/a` throughout if the platform refuses peer access.
 
 ## Verdicts
 
@@ -172,12 +273,9 @@ iteration, the fold, or the artifact against.
 
 ## Status — read before pinning
 
-- **NOT VERIFIED ON HARDWARE.** The bandwidth arithmetic, aggregation and
-  corruption checks are unit-tested without a GPU (`bw_stats_test.cc`); the HIP
-  path is compile-verified only. Tracked in issue #320.
-- **No published image, no registered default.**
-- **linux/amd64 only** (issue #319).
-- Covers gfx1151, gfx1100 and gfx942 — unlike compute-smoke-rocm this runner has
-  no matrix-instruction dependency, so one image genuinely serves CDNA too.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
+Builds for gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list) — unlike compute-smoke-rocm this runner has
+no matrix-instruction dependency, so one image genuinely serves CDNA too.
 - **Runtime prerequisites**: `/dev/kfd` and `/dev/dri` from the device plugin
   (`amd.com/gpu: 1`). Runs as uid 65532.

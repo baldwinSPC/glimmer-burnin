@@ -35,6 +35,8 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindDCGMDiag:         {"DCGM_DIAG_SKIP"},
 	contract.KindXPUDiag:          {},
 	contract.KindRVSDiag:          {}, // no skip marker: rvs-diag fails closed
+	contract.KindCPUSoak:          {}, // no skip: every node has a CPU
+	contract.KindDiskSoak:         {"DISK_SOAK_SKIP"},
 	contract.KindHPLMxP:           {}, // no skip: a node with no accelerator is exit 3
 	contract.KindFabricBW:         {"FABRIC_BW_SKIP"},
 	contract.KindRedfishOOB:       {}, // no skip: a configured BMC answers or the run errors

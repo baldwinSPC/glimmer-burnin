@@ -844,6 +844,14 @@ type VendorImage struct {
 	//
 	// +kubebuilder:validation:MinLength=1
 	Image string `json:"image"`
+
+	// Resources replaces spec.resources for this vendor, including when an
+	// explicit runner.image overrides the image. Include any CPU, memory and
+	// fabric requirements here too. With vendor-specific resources, dispatch
+	// requires a matching vendor entry. A matching entry that omits resources
+	// uses spec.resources.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 // HostPathMount makes ONE path on the node visible inside the runner container.

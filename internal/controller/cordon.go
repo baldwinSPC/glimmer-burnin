@@ -465,7 +465,7 @@ func (r *BurnInRunReconciler) cordonNode(
 		reasserted := false
 		if declareHeat {
 			reasserted = stampHeatExpected(ctx, &node, run, expiry)
-		} else if dropHeatExpected(ctx, &node, string(run.UID)) {
+		} else if !sustainedLoadOpenOn(run, name) && dropHeatExpected(ctx, &node, string(run.UID)) { // stages.go
 			reasserted = true
 			logger.Info("this test does not hold the part under load; withdrawing the heat declaration",
 				"node", name, "kind", spec.Kind)
@@ -529,6 +529,7 @@ func (r *BurnInRunReconciler) cordonNode(
 			}
 		}
 		held[name] = true
+		r.event(run, corev1.EventTypeNormal, EventNodeCordoned, "cordoned node %s", name)
 	}
 
 	updated := sortedNames(held)
@@ -633,6 +634,7 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 			return false, updErr
 		}
 		logger.Info("released burn-in cordon", "node", name, "restoredUnschedulable", prior)
+		r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", name)
 	}
 
 	kept := make([]string, 0, len(run.Status.CordonedNodes))
@@ -785,6 +787,7 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 			return changed, err
 		}
 		logger.Info("released burn-in cordon", "node", node.Name, "restoredUnschedulable", prior)
+		r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", node.Name)
 		changed = true
 	}
 

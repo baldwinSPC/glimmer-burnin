@@ -229,8 +229,10 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       a listed identifier, so adding these is a policy decision that must be
       taken BEFORE this image is published; this entry does not take it.
     - rocBLAS (MIT), rocSOLVER (BSD-2-Clause, with LAPACK and MAGMA notices),
-      HIP runtime (MIT)              installed unmodified from AMD's apt
-      repository at the ROCm version the binary was compiled against.
+      HIP runtime (MIT), and hipBLASLt (MIT) where rocBLAS loads it
+                                     collected unmodified from the ROCm 7.14
+      devel image the binary was compiled against (AMD's apt repository stops
+      at 7.2.4), rocBLAS's kernel library included.
   runners/hpl-mxp — the NVIDIA image for the same kind — UNVERIFIED and
   UNPUBLISHED (#684). Every HPL-MxP class implementation computes through
   cuBLAS/cuSOLVER on NVIDIA hardware, and a runner image may not redistribute

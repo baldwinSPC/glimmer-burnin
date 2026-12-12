@@ -1,0 +1,18 @@
+rank=0
+nranks=3
+gpu_name=AMD Instinct MI300X
+gfx_target=gfx942:sramecc+:xnack-
+device_count=8
+devices_visible=8
+rccl_version=2.30.4
+readiness_port=29499
+bootstrap_port=29500
+ranks=24
+elapsed_s=3600.84
+wrong_count=0
+peak_size_bytes=67108864
+algbw=170.1200
+busbw=326.0633
+minBusBandwidthGBs=301.4410
+iterations_completed=51190
+NCCL_PAIR_PASS

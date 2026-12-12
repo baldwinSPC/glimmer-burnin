@@ -159,7 +159,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	h := probeHost()
 	p := localrun.Plan{
 		Node:              node,
-		Vendor:            vendorOf(h),
+		Vendors:           vendorsOf(h),
 		HostIP:            h.PrimaryIP,
 		PCIAccelerators:   acceleratorsByVendor(h),
 		FailFast:          profile.Spec.FailFast,
@@ -189,6 +189,14 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		// Every check below (the duplicate-name check, the cluster-only
 		// warnings) then applies PER CELL, which is what makes a cell's name a
 		// result identity here as well.
+		if pt.Stage != "" {
+			// Said rather than refused: each member still runs and is still
+			// judged on its own, which is true here too. What is NOT reproduced
+			// is the combined load, and a report must not imply it was.
+			warnings = append(warnings, fmt.Sprintf(
+				"%s: stage %q runs its members concurrently only under the operator; burnin run executes them "+
+					"one after another, so no mixed load is applied", name, pt.Stage))
+		}
 		for _, cell := range plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants) {
 			// Test name is result identity, and the operator enforces
 			// uniqueness at plan time. Enforced here too, or two results would
@@ -408,22 +416,6 @@ func unresolvableEnvWarnings(p localrun.Plan, name string, spec api.BurnInTestSp
 	return out
 }
 
-// vendorOf is this machine's accelerator vendor, read off the PCI bus.
-//
-// It decides which image a test resolves to, so the operator and this path must
-// answer the same question from equally authoritative sources: the operator asks
-// a NodeFingerprint, which derives the vendor from the DNS domain of a device
-// plugin's label or resource; here there is no apiserver, so it is read from the
-// hardware itself.
-//
-// EMPTY IS THE HONEST ANSWER when nothing is found, and it is not a mismatch —
-// pkg/runnerimages.Resolve treats an unknown vendor exactly as it did before
-// vendors existed. Only the FIRST accelerator is consulted, matching the
-// operator's own vendorOf; a host with two vendors' cards in it is a case
-// neither side handles yet and neither should pretend to.
-//
-// It takes an ALREADY-PROBED host so buildPlan can take the vendor and the
-// primary IP from one probe rather than two.
 // acceleratorsByVendor counts the accelerators the PCI bus lists, per vendor.
 func acceleratorsByVendor(h hostinfo.Host) map[string]int {
 	if len(h.Accelerators) == 0 {
@@ -436,13 +428,13 @@ func acceleratorsByVendor(h hostinfo.Host) map[string]int {
 	return out
 }
 
-func vendorOf(h hostinfo.Host) string {
+// vendorsOf preserves the PCI inventory so a profile can select either GPU on a hybrid host.
+func vendorsOf(h hostinfo.Host) []string {
+	var vendors []string
 	for _, a := range h.Accelerators {
-		if a.Vendor != "" {
-			return a.Vendor
-		}
+		vendors = append(vendors, a.Vendor)
 	}
-	return ""
+	return vendors
 }
 
 // baselineSource reads fromBaseline entries from --baseline-library by key,

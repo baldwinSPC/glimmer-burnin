@@ -34,6 +34,7 @@
 #pragma once
 
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -88,6 +89,40 @@ inline Phase phaseAt(const Schedule &s, long long tNs) {
     p.on = false;
     p.edgeNs = cycleStart + s.onNs();
     p.untilNs = cycleStart + s.periodNs();
+  }
+  return p;
+}
+
+// GridPhase is phaseAt for a Group-scope soak swing: the grid starts at the
+// instant the start barrier agreed (rack_barrier.h), ON first, with any whole
+// on/off split rather than a percentage of a period. Seconds on one clock; the
+// caller maps the barrier's wall-clock start onto it once. Every edge is
+// counted from the anchor, so a late poll never moves a later edge.
+struct GridPhase {
+  bool on = false;
+  double until = 0.0; // when this phase ends
+  double edge = 0.0;  // when this phase was scheduled to begin
+};
+
+inline GridPhase gridPhaseAt(double anchor, double onS, double offS, double t) {
+  GridPhase p;
+  const double period = onS + offS;
+  if (t < anchor) {
+    // Idle until the group starts; the edge is the notional previous ON->OFF.
+    p.on = false;
+    p.until = anchor;
+    p.edge = anchor - offS;
+    return p;
+  }
+  const double cycleStart = anchor + std::floor((t - anchor) / period) * period;
+  if (t < cycleStart + onS) {
+    p.on = true;
+    p.edge = cycleStart;
+    p.until = cycleStart + onS;
+  } else {
+    p.on = false;
+    p.edge = cycleStart + onS;
+    p.until = cycleStart + period;
   }
   return p;
 }

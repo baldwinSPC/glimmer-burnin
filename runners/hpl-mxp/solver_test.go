@@ -39,11 +39,22 @@ func TestParseProbe(t *testing.T) {
 		"a crash with no word":            {"", 139, "exited 139"},
 		"zero devices and a clean exit":   {"probe_visible=0\nprobe_min_mem_bytes=0\n", 0, "no NVIDIA accelerator"},
 		"fewer reports than devices seen": {"probe_visible=2\nprobe_device=0 cc=9.0 mem=1 bus=x name=y\nprobe_min_mem_bytes=1\n", 0, "1 of 2"},
+		"an arch the image was not built for": {"probe_visible=1\nprobe_error=device 0: unsupported device: X reports compute capability 11.0\nprobe_min_mem_bytes=0\n", 3,
+			"compute capability 11.0"},
 	} {
 		got := parseProbe(tc.out, tc.exit)
 		if got.problem == "" || !strings.Contains(got.problem, tc.says) {
 			t.Errorf("%s: problem = %q, want one containing %q", name, got.problem, tc.says)
 		}
+	}
+}
+
+// A node known to carry more accelerators than the pod can see is a Fail of
+// the node, and it is not reported as an Error alongside.
+func TestParseProbeExpectedAcceleratorMissing(t *testing.T) {
+	got := parseProbe("probe_visible=6\nprobe_fail=ExpectedHardwareAbsent: the node is known to carry 8 accelerator(s)\n", 1)
+	if got.problem != "" || !strings.HasPrefix(got.failure, "ExpectedHardwareAbsent:") {
+		t.Errorf("parseProbe = %+v, want an ExpectedHardwareAbsent failure and no problem", got)
 	}
 }
 

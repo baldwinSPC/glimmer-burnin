@@ -573,4 +573,5 @@ func create(t *testing.T, objs ...client.Object) {
 }
 
 func int32p(v int32) *int32 { return &v }
+func int64p(v int64) *int64 { return &v }
 func boolp(v bool) *bool    { return &v }

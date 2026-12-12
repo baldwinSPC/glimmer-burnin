@@ -152,7 +152,7 @@ func TestWatchdog_ZeroTurnsItOff(t *testing.T) {
 		gb10Node("spark-a"),
 		bt,
 		profile("acceptance", nil, false, testRef("soak")),
-		newRun("run1", "acceptance", "spark-a"),
+		noRunDeadline(newRun("run1", "acceptance", "spark-a")),
 	)
 	h.startedSoakPod(snapshot("1"))
 	h.advance(2 * time.Hour)
@@ -475,7 +475,7 @@ func TestContinuity_TheGapIsAGateableMetric(t *testing.T) {
 			burninv1alpha1.Threshold{Metric: "maxLoadGapS", Comparison: burninv1alpha1.LTE, Value: "600"},
 			burninv1alpha1.Threshold{Metric: "loadDutyPct", Comparison: burninv1alpha1.GTE, Value: "10"}),
 		profile("acceptance", nil, false, testRef("soak")),
-		newRun("run1", "acceptance", "spark-a"),
+		noRunDeadline(newRun("run1", "acceptance", "spark-a")),
 	)
 	burn := func(attempt int) {
 		pod := h.awaitSegmentPod("run1", attempt)

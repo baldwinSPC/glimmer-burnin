@@ -602,6 +602,17 @@ for is an image that cannot run anywhere. Guessing "everything" on a fleet's
 behalf is the alternative, and it costs every node in every fleet a 400 MB pull
 to avoid one build argument.
 
+The publish workflow has an `nccl_gencode` input that sets `NCCL_GENCODE` for
+you: `default` (the table above), one of `sm_80`, `sm_89` (L40S, RTX 6000 Ada),
+`sm_90`, `sm_100`, `sm_103` (B300, GB300), `sm_120` (RTX PRO 6000) or `sm_121`,
+or `catalog`, which builds all of them into one image at the cost described
+above. The harness stage then runs `assert-cuda-arch.sh` on the linked
+`nccl_pair` and fails the build if any requested target is missing from it, and
+prints the catalog parts the image does not cover. At startup `nccl_pair` also
+compares the device's compute capability with that same list (`cuda_arch_gate.h`)
+and exits 3 naming the device and the list, before any NCCL call, when the
+image has no code that runs on the part.
+
 The harness is built without the `a` suffix, unlike `compute-smoke`: it launches
 no kernel of its own — every kernel it runs is NCCL's — so an `a` target would
 constrain the binary without proving anything about the instruction path.

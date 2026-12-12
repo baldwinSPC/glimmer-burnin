@@ -1023,7 +1023,14 @@ was one it would have passed clean.
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
 | `spec.cancel` + `Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
 | `spec.cancel` + `Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
-| `spec.deadlineSeconds` | yes → **`Error`** | Whatever completed keeps its real results; the rest are settled unjudged. |
+| `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
+
+**Stalled is a signal, not an end.** The run records `status.lastProgressTime`
+(an attempt recorded, a result changing phase, or a pod changing phase) and a
+`Progressing` condition. When nothing has moved for `spec.stallSeconds` (unset:
+the longest single attempt's budget; `0`: off; never while suspended) it gets a
+`Stalled` condition, a Warning Event and the `burnin_run_stalled` gauge. All
+three clear when progress resumes. Only the deadline ends the run, as `Error`.
 
 **Cancel is one-way.** Once the controller has observed it and begun cancelling,
 clearing the flag does not resurrect the run — a run that could un-cancel would
@@ -1205,7 +1212,7 @@ rather than an invented one:
 | `extended` | 2-8 h | a maintenance-window acceptance sweep |
 | `soak` | 24-72 h, segmented | CoreWeave's 24-hour validation stage |
 | `post-maintenance` | varies | Crusoe's "a targeted subset scoped to what changed" — four small profiles, one per change category, not one profile with every test in it |
-| `inference-readiness` | varies | ships with the cells this repo cannot build yet named as comments, not silently omitted — see that file's header and #425 |
+| `inference-readiness` | varies | the cells that have a kind are real (power-swing and memory-retention need `spec.runner.image`, #532); the three kinds that do not exist yet are named as comments, not silently omitted — see that file's header and #425 |
 | *periodic* | recurring | `periodic-reverification.yaml` already covers this class (a `BurnInSchedule` with `concurrencyPolicy: Forbid`); no separate `profile-periodic.yaml` duplicates it |
 
 Every file names, in its own header, which of the OTHER sample files it

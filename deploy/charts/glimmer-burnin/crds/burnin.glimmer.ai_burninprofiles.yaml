@@ -195,6 +195,16 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              order:
+                description: |-
+                  Order is how a run walks this profile across its targets: TestMajor
+                  (the default: each test finishes everywhere before the next starts) or
+                  NodeMajor (each node runs the whole profile before its slot goes to the
+                  next target). A BurnInRun may override it with its own spec.order.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               sinks:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.
@@ -1071,6 +1081,71 @@ spec:
                                       vendor.
                                     minLength: 1
                                     type: string
+                                  resources:
+                                    description: |-
+                                      Resources replaces spec.resources for this vendor, including when an
+                                      explicit runner.image overrides the image. Include any CPU, memory and
+                                      fabric requirements here too. With vendor-specific resources, dispatch
+                                      requires a matching vendor entry. A matching entry that omits resources
+                                      uses spec.resources.
+                                    properties:
+                                      claims:
+                                        description: |-
+                                          Claims lists the names of resources, defined in spec.resourceClaims,
+                                          that are used by this container.
+
+                                          This field depends on the
+                                          DynamicResourceAllocation feature gate.
+
+                                          This field is immutable. It can only be set for containers.
+                                        items:
+                                          description: ResourceClaim references one
+                                            entry in PodSpec.ResourceClaims.
+                                          properties:
+                                            name:
+                                              description: |-
+                                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                                the Pod where this field is used. It makes that resource available
+                                                inside a container.
+                                              type: string
+                                            request:
+                                              description: |-
+                                                Request is the name chosen for a request in the referenced claim.
+                                                If empty, everything from the claim is made available, otherwise
+                                                only the result of this request.
+                                              type: string
+                                          required:
+                                          - name
+                                          type: object
+                                        type: array
+                                        x-kubernetes-list-map-keys:
+                                        - name
+                                        x-kubernetes-list-type: map
+                                      limits:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Limits describes the maximum amount of compute resources allowed.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                      requests:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Requests describes the minimum amount of compute resources required.
+                                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                    type: object
                                   vendor:
                                     description: |-
                                       Vendor is the accelerator vendor, matching NodeFingerprint's vocabulary.
@@ -1758,6 +1833,29 @@ spec:
                         Required marks whether this test's failure fails the whole profile
                         (default true). Informational tests can be marked false.
                       type: boolean
+                    stage:
+                      description: |-
+                        Stage names a mixed-load stage this entry belongs to. Entries sharing a
+                        stage name run CONCURRENTLY on each node — say a GPU soak, a memory
+                        stress, a fabric soak and a disk soak together — instead of one after
+                        another, so the node is judged under the combined load it will carry in
+                        service.
+
+                        The members of a stage must be adjacent in the profile, Node scope,
+                        neither segmented (spec.soak) nor repeated, and there must be at least
+                        two. They share one combined window: every member that honours a
+                        duration is pinned to the longest member duration. Each member is still
+                        judged on its own thresholds and keeps its own result;
+                        status.stages records the folded verdict per node, and a stage whose
+                        members never actually overlapped is an Error. Members of one stage must
+                        be able to schedule side by side — two members requesting every GPU of
+                        a node cannot, and the second ends as an unschedulable Error.
+
+                        Empty means the entry runs on its own, exactly as before. Every cell of
+                        a varied entry joins the entry's stage.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
                     testRef:
                       description: TestRef names an existing BurnInTest.
                       maxLength: 253
@@ -2380,6 +2478,16 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              order:
+                description: |-
+                  Order is how a run walks this profile across its targets: TestMajor
+                  (the default: each test finishes everywhere before the next starts) or
+                  NodeMajor (each node runs the whole profile before its slot goes to the
+                  next target). A BurnInRun may override it with its own spec.order.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               sinks:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.
@@ -3256,6 +3364,71 @@ spec:
                                       vendor.
                                     minLength: 1
                                     type: string
+                                  resources:
+                                    description: |-
+                                      Resources replaces spec.resources for this vendor, including when an
+                                      explicit runner.image overrides the image. Include any CPU, memory and
+                                      fabric requirements here too. With vendor-specific resources, dispatch
+                                      requires a matching vendor entry. A matching entry that omits resources
+                                      uses spec.resources.
+                                    properties:
+                                      claims:
+                                        description: |-
+                                          Claims lists the names of resources, defined in spec.resourceClaims,
+                                          that are used by this container.
+
+                                          This field depends on the
+                                          DynamicResourceAllocation feature gate.
+
+                                          This field is immutable. It can only be set for containers.
+                                        items:
+                                          description: ResourceClaim references one
+                                            entry in PodSpec.ResourceClaims.
+                                          properties:
+                                            name:
+                                              description: |-
+                                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                                the Pod where this field is used. It makes that resource available
+                                                inside a container.
+                                              type: string
+                                            request:
+                                              description: |-
+                                                Request is the name chosen for a request in the referenced claim.
+                                                If empty, everything from the claim is made available, otherwise
+                                                only the result of this request.
+                                              type: string
+                                          required:
+                                          - name
+                                          type: object
+                                        type: array
+                                        x-kubernetes-list-map-keys:
+                                        - name
+                                        x-kubernetes-list-type: map
+                                      limits:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Limits describes the maximum amount of compute resources allowed.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                      requests:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Requests describes the minimum amount of compute resources required.
+                                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                    type: object
                                   vendor:
                                     description: |-
                                       Vendor is the accelerator vendor, matching NodeFingerprint's vocabulary.
@@ -3943,6 +4116,29 @@ spec:
                         Required marks whether this test's failure fails the whole profile
                         (default true). Informational tests can be marked false.
                       type: boolean
+                    stage:
+                      description: |-
+                        Stage names a mixed-load stage this entry belongs to. Entries sharing a
+                        stage name run CONCURRENTLY on each node — say a GPU soak, a memory
+                        stress, a fabric soak and a disk soak together — instead of one after
+                        another, so the node is judged under the combined load it will carry in
+                        service.
+
+                        The members of a stage must be adjacent in the profile, Node scope,
+                        neither segmented (spec.soak) nor repeated, and there must be at least
+                        two. They share one combined window: every member that honours a
+                        duration is pinned to the longest member duration. Each member is still
+                        judged on its own thresholds and keeps its own result;
+                        status.stages records the folded verdict per node, and a stage whose
+                        members never actually overlapped is an Error. Members of one stage must
+                        be able to schedule side by side — two members requesting every GPU of
+                        a node cannot, and the second ends as an unschedulable Error.
+
+                        Empty means the entry runs on its own, exactly as before. Every cell of
+                        a varied entry joins the entry's stage.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
                     testRef:
                       description: TestRef names an existing BurnInTest.
                       maxLength: 253

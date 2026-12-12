@@ -33,14 +33,26 @@
 // The operator already provides the rendezvous that is missing: it starts one
 // pod per node and tells each which rank it is and where rank 0 answers.
 //
-// ── WHAT THIS PORT DOES NOT CARRY ────────────────────────────────────────────
+// ── TRANSPORT, DEVICES, BUDGET AND DURATION ──────────────────────────────────
 //
-// The NVIDIA image is a Go wrapper around its harness that also raises memlock
-// limits and configures NCCL_IB_* for an RDMA fabric. This runner is TCP/socket
-// only, which is what AMD themselves support on this hardware: the ROCm 7.13
-// notes describe multi-node collectives for Ryzen AI Max 300 "connected over
-// Ethernet", with no RDMA requirement. A RoCE path (the community E810 setup)
-// is a follow-up, not a silent omission — see the README.
+// TRANSPORT is requested, never discovered: BURNIN_NCCL_TRANSPORT=socket (the
+// default — TCP, what AMD support on Ryzen AI Max "connected over Ethernet")
+// or rdma (RCCL's IB verbs transport, over InfiniBand or RoCE). The pre-flight
+// in rccl_transport.h refuses with exit 3 when the request cannot be honoured
+// and then pins RCCL to it with NCCL_NET, so a silent fallback from RoCE to
+// TCP becomes an RCCL init error instead of a plausible wrong number.
+//
+// DEVICES: a rank drives EVERY device it was allocated — one communicator per
+// local device, global rank r*perRank+i — so an eight-GPU node puts all eight
+// GPUs and all their rails under the collective, not device 0 alone.
+//
+// BUDGET: the devices a rank may drive are the ones BURNIN_RESOURCE_LIMITS says
+// it was allocated (device_fold.h's planIteration); budget != visible is exit 3.
+//
+// DURATION: BURNIN_NCCL_MODE=sweep (default) is the message-size sweep, cut
+// short by BURNIN_DURATION_SECONDS; soak repeats the largest size until the
+// duration is spent and reports the worst batch. Every rank stops TOGETHER on
+// a MAX-reduced vote — see collective_bw.h's StopVote.
 //
 // ── RCCL NEEDS ROCm 7.12 OR NEWER, AND 7.2.x WILL NOT DO ─────────────────────
 //
@@ -57,8 +69,10 @@
 //     NCCL_PAIR_ERROR: <why>       exit 3   unjudged; NOT a hardware verdict
 
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -75,6 +89,8 @@
 #include <vector>
 
 #include "collective_bw.h"
+#include "gfx_offload.h"
+#include "rccl_transport.h"
 
 // ── THE SECOND PATH: intra-node, ncclCommInitAll ─────────────────────────────
 //
@@ -212,7 +228,10 @@ bool recvAll(int fd, void *buf, std::size_t n) {
 	return true;
 }
 
-// kRankHello is the four bytes a fetching rank sends before it is counted.
+// kRankHello is the four bytes a fetching rank sends before it is counted,
+// followed by its local device count (four bytes, network order). The magic
+// changed when the count was added ("NCC2"), so a rank on an older image is
+// treated as a stranger rather than misread.
 //
 // A CONNECTION IS NOT A RANK, and counting accepts instead of ranks strands
 // one. A kubelet tcpSocket probe is exactly connect-then-close, and sendAll
@@ -222,8 +241,12 @@ bool recvAll(int fd, void *buf, std::size_t n) {
 // peer was served while a real rank got ECONNREFUSED, and the collective would
 // block until something killed it. That was reproduced on the NVIDIA harness;
 // the port keeps the fix rather than rediscovering the bug.
-constexpr std::uint32_t kRankHello = 0x4E43434CU;  // "NCCL"
+constexpr std::uint32_t kRankHello = 0x4E434332U;  // "NCC2"
 constexpr int kHelloTimeoutSec = 5;
+
+// Rank 0's reply status: the handle follows only on kReplyOk.
+constexpr std::uint32_t kReplyOk = 1;
+constexpr std::uint32_t kReplyRefused = 0;
 
 int listenOn(int port, int backlog) {
 	const int ln = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -246,47 +269,71 @@ int listenOn(int port, int backlog) {
 // peers. The count is load-bearing in both directions — serving fewer leaves a
 // rank that can never join, serving more holds a socket for a peer that does
 // not exist.
-int serveUniqueId(int port, int nranks, const ncclUniqueId &id) {
+//
+// It COLLECTS every hello before answering any, because the answer depends on
+// all of them: each rank reports how many local devices it will drive, and the
+// clique is only formed if they agree (AgreeDevicesPerRank). Answering early
+// would release a rank into ncclCommInitRank that then waits forever on a
+// clique rank 0 later refuses to form. On a refusal every rank is told, so
+// every pod exits 3 with the same sentence instead of hanging.
+//
+// Returns 0 with *why empty when served, -1 on a socket failure, and 1 with
+// *why set when the clique was refused.
+int serveUniqueId(int port, int nranks, int myDevices, const ncclUniqueId &id, std::string *why) {
 	const int waiting = nranks - 1;
 	const int ln = listenOn(port, waiting + 8);
 	if (ln < 0) return -1;
 	std::fprintf(stderr, "rccl_pair: rank 0 publishing the RCCL bootstrap handle on port %d to %d peer(s)\n",
 	             port, waiting);
 
-	int served = 0, strangers = 0;
-	while (served < waiting) {
+	std::vector<int> fds;
+	std::vector<int> perRank{myDevices};
+	int strangers = 0;
+	auto closeAll = [&]() {
+		for (int fd : fds) ::close(fd);
+		::close(ln);
+	};
+	while (static_cast<int>(fds.size()) < waiting) {
 		const int fd = ::accept(ln, nullptr, nullptr);
 		if (fd < 0) {
-			::close(ln);
+			closeAll();
 			return -1;
 		}
 		timeval tv{};
 		tv.tv_sec = kHelloTimeoutSec;
 		::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-		std::uint32_t hello = 0;
-		if (!recvAll(fd, &hello, sizeof(hello)) || ntohl(hello) != kRankHello) {
+		std::uint32_t hello[2] = {0, 0};
+		if (!recvAll(fd, hello, sizeof(hello)) || ntohl(hello[0]) != kRankHello) {
 			::close(fd);
 			if (++strangers % 10 == 1) {
 				std::fprintf(stderr,
 				             "rccl_pair: ignored %d connection(s) that did not identify as a rank "
 				             "(a readiness probe looks like this); still waiting for %d\n",
-				             strangers, waiting - served);
+				             strangers, waiting - static_cast<int>(fds.size()));
 			}
 			continue;
 		}
-		const bool ok = sendAll(fd, &id, sizeof(id));
-		::close(fd);
-		if (!ok) {
-			::close(ln);
-			return -1;
-		}
-		++served;
-		std::fprintf(stderr, "rccl_pair: served the bootstrap handle to %d of %d peer(s)\n", served,
-		             waiting);
+		fds.push_back(fd);
+		perRank.push_back(static_cast<int>(ntohl(hello[1])));
+		std::fprintf(stderr, "rccl_pair: %zu of %d peer(s) checked in (%d local device(s))\n", fds.size(), waiting,
+		             perRank.back());
 	}
-	::close(ln);
-	return 0;
+
+	const burnin::DevicesAgreement agreed = burnin::AgreeDevicesPerRank(perRank);
+	const std::uint32_t status = htonl(agreed.ok ? kReplyOk : kReplyRefused);
+	bool sent = true;
+	for (int fd : fds) {
+		bool ok = sendAll(fd, &status, sizeof(status));
+		if (ok && agreed.ok) ok = sendAll(fd, &id, sizeof(id));
+		sent = sent && ok;
+	}
+	closeAll();
+	if (!agreed.ok) {
+		*why = agreed.why;
+		return 1;
+	}
+	return sent ? 0 : -1;
 }
 
 // resolveHost turns either an IPv4 literal or a Service DNS name into an
@@ -311,7 +358,16 @@ bool resolveHost(const std::string &host, in_addr *out) {
 // has bound its listener gets ECONNREFUSED, and that is ordinary startup
 // ordering rather than a fabric fault. Resolution is retried too — a headless
 // Service's DNS record does not exist until its first endpoint is ready.
-int fetchUniqueId(const std::string &peer, int port, int budgetSec, ncclUniqueId *id) {
+//
+// Only CONNECTING is retried. Once the hello is sent, rank 0 has counted this
+// rank and holds the socket until every peer has checked in, so the reply is
+// waited for (up to the rest of the budget) and never re-requested: a second
+// hello from the same rank would be counted as a second rank.
+//
+// Returns 0 with the handle, -1 on failure, and 1 with *why set when rank 0
+// refused to form the clique.
+int fetchUniqueId(const std::string &peer, int port, int budgetSec, int myDevices, ncclUniqueId *id,
+                  std::string *why) {
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(budgetSec);
 	while (std::chrono::steady_clock::now() < deadline) {
 		sockaddr_in addr{};
@@ -325,10 +381,29 @@ int fetchUniqueId(const std::string &peer, int port, int budgetSec, ncclUniqueId
 		if (fd < 0) return -1;
 		if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0) {
 			// Identify as a rank before the root will count us; see kRankHello.
-			const std::uint32_t hello = htonl(kRankHello);
-			if (sendAll(fd, &hello, sizeof(hello)) && recvAll(fd, id, sizeof(*id))) {
+			const std::uint32_t hello[2] = {htonl(kRankHello), htonl(static_cast<std::uint32_t>(myDevices))};
+			if (sendAll(fd, hello, sizeof(hello))) {
+				const auto left = std::chrono::duration_cast<std::chrono::seconds>(
+				                      deadline - std::chrono::steady_clock::now())
+				                      .count();
+				timeval tv{};
+				tv.tv_sec = left < 1 ? 1 : static_cast<long>(left);
+				::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+				std::uint32_t status = 0;
+				const bool gotStatus = recvAll(fd, &status, sizeof(status));
+				if (gotStatus && ntohl(status) == kReplyRefused) {
+					::close(fd);
+					*why = "rank 0 refused to form the clique: the ranks' local device counts differ (see rank 0's "
+					       "log for every count)";
+					return 1;
+				}
+				const bool ok = gotStatus && ntohl(status) == kReplyOk && recvAll(fd, id, sizeof(*id));
 				::close(fd);
-				return 0;
+				if (ok) return 0;
+				std::fprintf(stderr,
+				             "rccl_pair: checked in with %s:%d but got no bootstrap handle back within the budget\n",
+				             peer.c_str(), port);
+				return -1;
 			}
 		}
 		::close(fd);
@@ -404,6 +479,109 @@ int launchGroup(burnin::Collective collective, int devices, const std::vector<in
 	return kExitPass;
 }
 
+// checkNodeResults reads every device's receive buffer back and counts the
+// elements that are not what the collective should have produced. Shared by
+// the sweep and the soak, so both judge the data by the same rule.
+int checkNodeResults(burnin::Collective collective, int devices, const std::vector<int> &devList,
+                     std::vector<float *> &recvBufs, const burnin::BufferPlan &plan, long long *wrong) {
+	for (int i = 0; i < devices; ++i) {
+		// See nccl_pair.cu's identical comment: current device is stated
+		// explicitly rather than relied upon.
+		HIP_CHECK(hipSetDevice(devList[i]));
+		std::vector<float> back(plan.RecvCount);
+		HIP_CHECK(hipMemcpy(back.data(), recvBufs[i], plan.RecvCount * sizeof(float), hipMemcpyDeviceToHost));
+		switch (collective) {
+		case burnin::Collective::AllReduce:
+		case burnin::Collective::ReduceScatter: {
+			const float expect = static_cast<float>(devices);
+			for (float v : back) {
+				if (v != expect) (*wrong)++;
+			}
+			break;
+		}
+		case burnin::Collective::AllGather:
+			for (int seg = 0; seg < devices; ++seg) {
+				const float expect = burnin::ExpectedAllGatherSegment(seg);
+				const std::size_t base = static_cast<std::size_t>(seg) * plan.SendCount;
+				for (std::size_t k = 0; k < plan.SendCount && base + k < back.size(); ++k) {
+					if (back[base + k] != expect) (*wrong)++;
+				}
+			}
+			break;
+		case burnin::Collective::AllToAll:
+			for (int sender = 0; sender < devices; ++sender) {
+				const float expect = burnin::ExpectedAllToAllChunk(sender, i);
+				const std::size_t base = static_cast<std::size_t>(sender) * plan.ChunkCount;
+				for (std::size_t k = 0; k < plan.ChunkCount && base + k < back.size(); ++k) {
+					if (back[base + k] != expect) (*wrong)++;
+				}
+			}
+			break;
+		}
+	}
+	return kExitPass;
+}
+
+int seedAllToAll(int devices, const std::vector<int> &devList, std::vector<float *> &sendBufs,
+                 const burnin::BufferPlan &plan) {
+	for (int i = 0; i < devices; ++i) {
+		std::vector<float> host(plan.BufElements, 0.0f);
+		for (int j = 0; j < devices; ++j) {
+			const float v = burnin::SeedForAllToAll(i, j);
+			const std::size_t base = static_cast<std::size_t>(j) * plan.ChunkCount;
+			for (std::size_t k = 0; k < plan.ChunkCount && base + k < host.size(); ++k) host[base + k] = v;
+		}
+		HIP_CHECK(hipSetDevice(devList[i]));
+		HIP_CHECK(hipMemcpy(sendBufs[i], host.data(), host.size() * sizeof(float), hipMemcpyHostToDevice));
+	}
+	return kExitPass;
+}
+
+int syncAll(const std::vector<int> &devList, std::vector<hipStream_t> &streams) {
+	for (std::size_t i = 0; i < devList.size(); ++i) {
+		HIP_CHECK(hipSetDevice(devList[i]));
+		HIP_CHECK(hipStreamSynchronize(streams[i]));
+	}
+	return kExitPass;
+}
+
+// printOutcome writes the metrics every path shares, then decides. "Nothing
+// was timed" is checked HERE, on every path: a run whose every interval was
+// too short to divide by has no figure to report, and printing none while
+// exiting 0 would let a threshold on busBandwidthGBs fail closed into a
+// HARDWARE verdict for a run that measured nothing.
+int printOutcome(const burnin::Sweep &sweep, const burnin::SoakStats &soak, burnin::RunMode mode,
+                 const std::vector<burnin::SweepPoint> &points, long long wrong, double elapsed,
+                 const std::string &what) {
+	std::printf("elapsed_s=%.2f\n", elapsed);
+	std::printf("wrong_count=%lld\n", wrong);
+	emitTransport();
+	if (!sweep.any) {
+		return errored("no message size produced a timed result; hardware unjudged");
+	}
+	// ONE line per metric, the peak of the sweep — see collective_bw.h on why
+	// the selection happens there rather than by emitting one line per size.
+	// The keys are nccl-tests' column names, which pkg/runner aliases for the
+	// nccl kind (busbw -> busBandwidthGBs), the same spelling the NVIDIA image
+	// prints; "busbw_gbs" would normalise to an unregistered busbwGbs.
+	std::printf("peak_size_bytes=%zu\nalgbw=%.4f\nbusbw=%.4f\n", sweep.peakSizeBytes, sweep.peakAlgBw,
+	            sweep.peakBusBw);
+	// The curve: one name per swept size, then its shape. See collective_bw.h.
+	std::fputs(burnin::SweepMetricLines(points).c_str(), stdout);
+	if (mode == burnin::RunMode::Soak) {
+		if (!soak.any) {
+			return errored("soak mode completed the sweep but no soak batch produced a timed result; hardware "
+			               "unjudged");
+		}
+		std::printf("minBusBandwidthGBs=%.4f\niterations_completed=%lld\n", soak.minBusBw, soak.iterations);
+	}
+	if (wrong > 0) {
+		return fail("the " + what + " returned incorrect data at " + std::to_string(wrong) +
+		            " element(s): every element should equal its expected value");
+	}
+	return pass();
+}
+
 // ── message-size sweep ───────────────────────────────────────────────────────
 // g_sweepBytes is the messageBytes axis (BURNIN_VARIANT_MESSAGEBYTES), parsed
 // and refused in main() before any rendezvous; empty means the historical
@@ -425,10 +603,11 @@ std::vector<std::size_t> sweepCounts(std::size_t defaultMax, std::size_t *maxCou
 }
 
 // runLocalMultiGpu is the Node-scope path — see the file header. One process,
-// every visible device, one collective chosen by BURNIN_VARIANT_COLLECTIVE,
+// every allocated device, one collective chosen by BURNIN_VARIANT_COLLECTIVE,
 // joined via ncclCommInitAll rather than the bootstrap handshake main()'s
 // cross-node path uses.
-int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collective) {
+int runLocalMultiGpu(int devices, int visible, int durationSeconds, burnin::Collective collective,
+                     burnin::RunMode mode) {
 	std::vector<int> devList(devices);
 	for (int i = 0; i < devices; ++i) devList[i] = i;
 
@@ -441,11 +620,12 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 	{
 		int version = 0;
 		if (ncclGetVersion(&version) == ncclSuccess) {
-			std::fprintf(stderr, "rccl_pair: rccl_version=%d.%d.%d collective=%s\n", version / 10000,
-			             (version / 100) % 100, version % 100, burnin::CollectiveName(collective));
+			std::fprintf(stderr, "rccl_pair: rccl_version=%d.%d.%d collective=%s mode=%s\n", version / 10000,
+			             (version / 100) % 100, version % 100, burnin::CollectiveName(collective),
+			             burnin::RunModeName(mode));
 		}
 	}
-	std::printf("ranks=%d\n", devices);
+	std::printf("ranks=%d\ndevice_count=%d\ndevices_visible=%d\n", devices, devices, visible);
 
 	std::vector<ncclComm_t> comms(devices);
 	RCCL_CHECK(ncclCommInitAll(comms.data(), devices, devList.data()));
@@ -490,9 +670,14 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 		}
 	}
 
+	burnin::Sweep sweep;
+	burnin::SoakStats soak;
 	long long wrong = 0;
 	std::vector<burnin::SweepPoint> points;
 	const auto started = std::chrono::steady_clock::now();
+	auto elapsedNow = [&]() {
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	};
 
 	for (std::size_t count : counts) {
 		const burnin::BufferPlan plan = burnin::PlanBuffers(collective, count, devices);
@@ -504,88 +689,64 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 		// receives peer 0's data), which the correctness check below would
 		// then report as a hardware miscompare that never happened.
 		if (collective == burnin::Collective::AllToAll) {
-			for (int i = 0; i < devices; ++i) {
-				std::vector<float> host(plan.BufElements, 0.0f);
-				for (int j = 0; j < devices; ++j) {
-					const float v = burnin::SeedForAllToAll(i, j);
-					const std::size_t base = static_cast<std::size_t>(j) * plan.ChunkCount;
-					for (std::size_t k = 0; k < plan.ChunkCount && base + k < host.size(); ++k) host[base + k] = v;
-				}
-				HIP_CHECK(hipSetDevice(devList[i]));
-				HIP_CHECK(hipMemcpy(sendBufs[i], host.data(), host.size() * sizeof(float), hipMemcpyHostToDevice));
-			}
+			int rc = seedAllToAll(devices, devList, sendBufs, plan);
+			if (rc != kExitPass) return rc;
 		}
 
 		int rc = launchGroup(collective, devices, devList, comms, streams, sendBufs, recvBufs, plan);
 		if (rc != kExitPass) return rc;
-		for (int i = 0; i < devices; ++i) {
-			HIP_CHECK(hipSetDevice(devList[i]));
-			HIP_CHECK(hipStreamSynchronize(streams[i]));
-		}
+		if ((rc = syncAll(devList, streams)) != kExitPass) return rc;
 
 		const auto t0 = std::chrono::steady_clock::now();
 		rc = launchGroup(collective, devices, devList, comms, streams, sendBufs, recvBufs, plan);
 		if (rc != kExitPass) return rc;
-		for (int i = 0; i < devices; ++i) {
-			HIP_CHECK(hipSetDevice(devList[i]));
-			HIP_CHECK(hipStreamSynchronize(streams[i]));
-		}
+		if ((rc = syncAll(devList, streams)) != kExitPass) return rc;
 		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 
 		double algbw = 0;
 		if (burnin::algBandwidthGBs(bytes, seconds, &algbw)) {
 			const double busbw = burnin::BusBandwidthFor(collective, algbw, devices);
+			sweep.observe(bytes, algbw, busbw);
+			// stderr, not stdout: one line per size on stdout would be read by
+			// a last-occurrence-wins parser as the metric's final value.
 			std::fprintf(stderr, "rccl_pair: size=%zu time=%.3fus algbw=%.4f busbw=%.4f\n", bytes, seconds * 1e6,
 			             algbw, busbw);
-			std::printf("RESULT size_bytes=%zu time_us=%.3f algbw_gbs=%.4f busbw_gbs=%.4f\n", bytes, seconds * 1e6,
-			            algbw, busbw);
 			points.push_back(burnin::SweepPoint{bytes, busbw, seconds * 1e6});
 		}
 
-		for (int i = 0; i < devices; ++i) {
-			// See nccl_pair.cu's identical comment: current device is stated
-			// explicitly rather than relied upon.
-			HIP_CHECK(hipSetDevice(devList[i]));
-			std::vector<float> back(plan.RecvCount);
-			HIP_CHECK(hipMemcpy(back.data(), recvBufs[i], plan.RecvCount * sizeof(float), hipMemcpyDeviceToHost));
-			switch (collective) {
-			case burnin::Collective::AllReduce:
-			case burnin::Collective::ReduceScatter: {
-				const float expect = static_cast<float>(devices);
-				for (float v : back) {
-					if (v != expect) wrong++;
-				}
-				break;
-			}
-			case burnin::Collective::AllGather:
-				for (int seg = 0; seg < devices; ++seg) {
-					const float expect = burnin::ExpectedAllGatherSegment(seg);
-					const std::size_t base = static_cast<std::size_t>(seg) * plan.SendCount;
-					for (std::size_t k = 0; k < plan.SendCount && base + k < back.size(); ++k) {
-						if (back[base + k] != expect) wrong++;
-					}
-				}
-				break;
-			case burnin::Collective::AllToAll:
-				for (int sender = 0; sender < devices; ++sender) {
-					const float expect = burnin::ExpectedAllToAllChunk(sender, i);
-					const std::size_t base = static_cast<std::size_t>(sender) * plan.ChunkCount;
-					for (std::size_t k = 0; k < plan.ChunkCount && base + k < back.size(); ++k) {
-						if (back[base + k] != expect) wrong++;
-					}
-				}
-				break;
-			}
-		}
+		if ((rc = checkNodeResults(collective, devices, devList, recvBufs, plan, &wrong)) != kExitPass) return rc;
 
-		if (std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >
-		    static_cast<double>(durationSeconds)) {
-			break;
-		}
+		// One process, so no vote is needed to stop: nothing else is waiting
+		// on this loop's iteration count. The soak always completes the sweep.
+		if (mode == burnin::RunMode::Sweep && burnin::StopVote(elapsedNow(), durationSeconds)) break;
 	}
-	// The curve: one name per swept size, then its shape. See collective_bw.h.
-	std::fputs(burnin::SweepMetricLines(points).c_str(), stdout);
 
+	if (mode == burnin::RunMode::Soak) {
+		const burnin::BufferPlan plan = burnin::PlanBuffers(collective, maxCount, devices);
+		const std::size_t bytes = maxCount * sizeof(float);
+		if (collective == burnin::Collective::AllToAll) {
+			int rc = seedAllToAll(devices, devList, sendBufs, plan);
+			if (rc != kExitPass) return rc;
+		}
+		do {
+			const auto t0 = std::chrono::steady_clock::now();
+			for (int b = 0; b < burnin::kSoakBatch; ++b) {
+				int rc = launchGroup(collective, devices, devList, comms, streams, sendBufs, recvBufs, plan);
+				if (rc != kExitPass) return rc;
+			}
+			int rc = syncAll(devList, streams);
+			if (rc != kExitPass) return rc;
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() /
+			                       static_cast<double>(burnin::kSoakBatch);
+			double algbw = 0;
+			if (burnin::algBandwidthGBs(bytes, seconds, &algbw)) {
+				soak.observe(algbw, burnin::BusBandwidthFor(collective, algbw, devices));
+			}
+			if ((rc = checkNodeResults(collective, devices, devList, recvBufs, plan, &wrong)) != kExitPass) return rc;
+		} while (!burnin::StopVote(elapsedNow(), durationSeconds));
+		std::fprintf(stderr, "rccl_pair: soak: %lld batch(es) of %d at %zu bytes, worst busbw=%.4f\n", soak.iterations,
+		             burnin::kSoakBatch, bytes, soak.minBusBw);
+	}
 	for (int i = 0; i < devices; ++i) {
 		(void)hipSetDevice(devList[i]);
 		ncclCommDestroy(comms[i]);
@@ -594,15 +755,125 @@ int runLocalMultiGpu(int devices, int durationSeconds, burnin::Collective collec
 		(void)hipFree(recvBufs[i]);
 	}
 
-	const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-	std::printf("elapsed_s=%.2f\n", elapsed);
-	emitTransport();
+	return printOutcome(sweep, soak, mode, points, wrong, elapsedNow(), burnin::CollectiveName(collective));
+}
 
-	if (wrong > 0) {
-		return fail("the " + std::string(burnin::CollectiveName(collective)) + " returned incorrect data at " +
-		            std::to_string(wrong) + " element(s): every element should equal its expected value");
+// ── the cross-node clique: one or more local devices per rank ────────────────
+
+struct Clique {
+	int perRank = 1;
+	int totalRanks = 0;
+	std::vector<int> dev;
+	std::vector<ncclComm_t> comms;
+	std::vector<hipStream_t> streams;
+	std::vector<float *> send, recv;
+	std::vector<int *> vote;
+};
+
+int launchAllReduce(Clique &c, std::size_t count) {
+	RCCL_CHECK(ncclGroupStart());
+	for (int i = 0; i < c.perRank; ++i) {
+		HIP_CHECK(hipSetDevice(c.dev[i]));
+		RCCL_CHECK(ncclAllReduce(c.send[i], c.recv[i], count, ncclFloat, ncclSum, c.comms[i], c.streams[i]));
 	}
-	return pass();
+	RCCL_CHECK(ncclGroupEnd());
+	return kExitPass;
+}
+
+// agreeStop MAX-reduces every rank's StopVote over the clique itself, so every
+// rank leaves the loop on the same iteration. See collective_bw.h's StopVote.
+int agreeStop(Clique &c, int myVote, bool *stop) {
+	for (int i = 0; i < c.perRank; ++i) {
+		HIP_CHECK(hipSetDevice(c.dev[i]));
+		HIP_CHECK(hipMemcpy(c.vote[i], &myVote, sizeof(int), hipMemcpyHostToDevice));
+	}
+	RCCL_CHECK(ncclGroupStart());
+	for (int i = 0; i < c.perRank; ++i) {
+		HIP_CHECK(hipSetDevice(c.dev[i]));
+		RCCL_CHECK(ncclAllReduce(c.vote[i], c.vote[i], 1, ncclInt32, ncclMax, c.comms[i], c.streams[i]));
+	}
+	RCCL_CHECK(ncclGroupEnd());
+	int rc = syncAll(c.dev, c.streams);
+	if (rc != kExitPass) return rc;
+	int agreed = 0;
+	HIP_CHECK(hipSetDevice(c.dev[0]));
+	HIP_CHECK(hipMemcpy(&agreed, c.vote[0], sizeof(int), hipMemcpyDeviceToHost));
+	*stop = agreed != 0;
+	return kExitPass;
+}
+
+// checkAllReduce: every global rank summed 1.0, so every element on every
+// local device must be exactly the TOTAL rank count. A collective that ran
+// fast and produced the wrong answer is the one hardware verdict this runner
+// can return.
+int checkAllReduce(Clique &c, std::size_t count, long long *wrong) {
+	std::vector<float> host(count);
+	const float expect = static_cast<float>(c.totalRanks);
+	for (int i = 0; i < c.perRank; ++i) {
+		HIP_CHECK(hipSetDevice(c.dev[i]));
+		HIP_CHECK(hipMemcpy(host.data(), c.recv[i], count * sizeof(float), hipMemcpyDeviceToHost));
+		for (float v : host) {
+			if (v != expect) (*wrong)++;
+		}
+	}
+	return kExitPass;
+}
+
+// raiseMemlock lifts RLIMIT_MEMLOCK's soft limit to the hard one, which needs
+// no privilege, and returns the soft limit that results (UINT64_MAX for
+// unlimited). RCCL's IB transport pins registered buffers against it.
+std::uint64_t raiseMemlock() {
+	rlimit lim{};
+	if (::getrlimit(RLIMIT_MEMLOCK, &lim) != 0) return 0;
+	if (lim.rlim_cur < lim.rlim_max) {
+		rlimit want{lim.rlim_max, lim.rlim_max};
+		if (::setrlimit(RLIMIT_MEMLOCK, &want) == 0) lim.rlim_cur = lim.rlim_max;
+	}
+	return lim.rlim_cur == RLIM_INFINITY ? ~0ULL : static_cast<std::uint64_t>(lim.rlim_cur);
+}
+
+bool libibverbsLoads() {
+	void *h = ::dlopen("libibverbs.so.1", RTLD_NOW | RTLD_LOCAL);
+	if (h == nullptr) return false;
+	::dlclose(h);
+	return true;
+}
+
+// applyTransport runs the pre-flight and, when it passes, exports the RCCL
+// environment it chose. It MUST run before any RCCL call that initialises
+// anything — ncclGetUniqueId already opens the bootstrap socket — because RCCL
+// reads these variables once.
+int applyTransport(burnin::transport::Kind kind) {
+	burnin::transport::Env e;
+	for (const char *k : {"NCCL_NET", "NCCL_IB_DISABLE", "NCCL_SOCKET_IFNAME", "NCCL_IB_HCA", "NCCL_IB_GID_INDEX"}) {
+		if (const char *v = std::getenv(k)) e.set.push_back({k, v});
+	}
+	const bool rdma = kind == burnin::transport::Kind::Rdma;
+	const std::uint64_t memlock = rdma ? raiseMemlock() : 0;
+	const burnin::transport::Decision d =
+	    burnin::transport::Decide(kind, e, "/sys", memlock, rdma && libibverbsLoads());
+	if (!d.ok) return errored(d.why + "; hardware unjudged");
+	for (const auto &kv : d.env) {
+		::setenv(kv.first.c_str(), kv.second.c_str(), 0);
+		std::fprintf(stderr, "rccl_pair: %s=%s\n", kv.first.c_str(), kv.second.c_str());
+	}
+	std::fprintf(stderr, "rccl_pair: %s\n", d.summary.c_str());
+	return kExitPass;
+}
+
+// countDevices: a failed COUNT is not zero devices — reading it as zero would
+// turn a broken runtime into "this test does not apply". Only the runtime's
+// own "no device" answer is zero.
+int countDevices(int *out) {
+	int n = 0;
+	const hipError_t e = hipGetDeviceCount(&n);
+	if (e == hipErrorNoDevice) n = 0;
+	else if (e != hipSuccess) {
+		return errored(std::string("hipGetDeviceCount: ") + hipGetErrorString(e) +
+		               "; a failed device count is not zero devices — hardware unjudged");
+	}
+	*out = n;
+	return kExitPass;
 }
 
 int main() {
@@ -638,19 +909,59 @@ int main() {
 		}
 	}
 
+	burnin::RunMode mode;
+	if (!burnin::ParseRunMode(env("BURNIN_NCCL_MODE"), &mode)) {
+		return errored("BURNIN_NCCL_MODE=\"" + env("BURNIN_NCCL_MODE") +
+		               "\" is not sweep or soak — refusing rather than running a different length of test than "
+		               "the profile asked for");
+	}
+	if (mode == burnin::RunMode::Soak && durationSeconds <= 0) {
+		return errored("BURNIN_NCCL_MODE=soak needs a positive BURNIN_DURATION_SECONDS; a soak of no length "
+		               "is not a soak");
+	}
+	burnin::transport::Kind transport;
+	if (!burnin::transport::ParseKind(env("BURNIN_NCCL_TRANSPORT"), &transport)) {
+		return errored("BURNIN_NCCL_TRANSPORT=\"" + env("BURNIN_NCCL_TRANSPORT") +
+		               "\" is not socket or rdma — refusing rather than guessing which fabric to measure");
+	}
+
+	// ── the allocation ───────────────────────────────────────────────────────
+	int visible = 0;
+	if (int rc = countDevices(&visible); rc != kExitPass) return rc;
+	const burnin::devices::Budget budget =
+	    burnin::devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), burnin::devices::amdResources());
+
+	// What the NODE carries, from its fingerprint (#870). Fewer visible than
+	// that — within this pod's allocation — is a fault on the node at every
+	// scope, so it is a Fail before any scope's own rules, never a Skip; a
+	// malformed value is the operator's defect and an error.
+	namespace devices = burnin::devices;
+	const devices::Expectation expected = devices::parseExpected(std::getenv(devices::kExpectedEnv));
+	if (expected.state != devices::Expectation::Absent) {
+		const devices::Plan held = devices::planIteration(visible, budget, expected);
+		if (held.outcome == devices::Plan::Fail) return fail(held.message);
+		if (expected.state == devices::Expectation::Malformed) return errored(held.message);
+	}
+
 	if (nranks == 0) {
 		// Pair scope: two ranks, server is rank 0 and the client fetches from
 		// BURNIN_PEER_HOST.
 		if (role.empty()) {
 			// Node scope. What decides whether this pod may run a collective is
-			// a POSITIVE fact about the hardware — how many devices HIP can see
-			// — never the mere absence of BURNIN_ROLE/BURNIN_NRANKS. See
-			// DecideNodeScope's own doc comment.
-			int devCount = 0;
+			// a POSITIVE fact about the hardware — how many devices HIP can see,
+			// within what the pod was allocated — never the mere absence of
+			// BURNIN_ROLE/BURNIN_NRANKS. See DecideNodeScope's own doc comment.
+			// Zero visible keeps its skip (no peer is waiting at Node scope); a
+			// budget that does not match what is visible is an error.
+			int devices = visible;
+			if (visible > 0) {
+				const burnin::devices::Plan plan = burnin::devices::planIteration(visible, budget, expected);
+				if (plan.outcome == burnin::devices::Plan::Error) return errored(plan.message);
+				devices = plan.count;
+			}
 			int runNodes = 0;  // wording only; see DecideNodeScope
 			if (!envInt("BURNIN_RUN_NODE_COUNT", 0, &runNodes)) runNodes = 0;
-			if (hipGetDeviceCount(&devCount) != hipSuccess) devCount = 0;
-			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devCount, runNodes);
+			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devices, runNodes);
 			if (decision.Skip) return skip(decision.Reason);
 
 			burnin::Collective collective;
@@ -659,7 +970,11 @@ int main() {
 				                "\" is not one of allreduce, allgather, reducescatter, alltoall — refusing "
 				                "rather than measuring a different collective than the profile asked for");
 			}
-			return runLocalMultiGpu(devCount, durationSeconds, collective);
+			if (transport == burnin::transport::Kind::Rdma) {
+				std::fprintf(stderr, "rccl_pair: BURNIN_NCCL_TRANSPORT=rdma has no effect at Node scope: an "
+				                     "intra-node collective uses no network\n");
+			}
+			return runLocalMultiGpu(devices, visible, durationSeconds, collective, mode);
 		}
 		nranks = 2;
 		rank = (role == "server") ? 0 : 1;
@@ -669,7 +984,9 @@ int main() {
 	// A COLLECTIVE OF ONE MEASURES NOTHING. The bus-bandwidth factor 2*(n-1)/n
 	// is exactly zero at one rank, so such a run would print busbw=0.00 on
 	// perfectly healthy hardware and fail every floor gate forever. Refused as
-	// a config error rather than reported as a number.
+	// a config error rather than reported as a number. (One pod rank with
+	// several local devices would be a collective of more than one, but it is
+	// an INTRA-node one, which is Node scope's job and metric, not this path's.)
 	if (nranks < 2) {
 		return errored("a collective needs at least two ranks; this run was given " +
 		               std::to_string(nranks) +
@@ -686,30 +1003,46 @@ int main() {
 
 	std::printf("rank=%d\nnranks=%d\n", rank, nranks);
 
-	// ── the device ───────────────────────────────────────────────────────────
-	int devCount = 0;
-	const hipError_t de = hipGetDeviceCount(&devCount);
-	if (de != hipSuccess || devCount == 0) {
-		return errored(std::string("no usable HIP device (") +
-		               (de == hipSuccess ? "zero devices" : hipGetErrorString(de)) +
-		               "); a collective needs one — hardware unjudged");
+	// ── the devices ──────────────────────────────────────────────────────────
+	const burnin::RankDevices mine = burnin::PlanRankDevices(visible, budget);
+	if (!mine.ok) return errored(mine.why + "; hardware unjudged");
+	Clique c;
+	c.perRank = mine.count;
+	for (int i = 0; i < c.perRank; ++i) c.dev.push_back(i);
+	for (int i = 0; i < c.perRank; ++i) {
+		hipDeviceProp_t props;
+		std::memset(&props, 0, sizeof(props));
+		HIP_CHECK(hipGetDeviceProperties(&props, c.dev[i]));
+		if (i == 0) std::printf("gpu_name=%s\ngfx_target=%s\n", props.name, props.gcnArchName);
+		std::fprintf(stderr, "rccl_pair: local device %d of %d: %s (%s)\n", i, c.perRank, props.name,
+		             props.gcnArchName);
 	}
-	HIP_CHECK(hipSetDevice(0));
-	hipDeviceProp_t props;
-	std::memset(&props, 0, sizeof(props));
-	HIP_CHECK(hipGetDeviceProperties(&props, 0));
-	std::printf("gpu_name=%s\ngfx_target=%s\n", props.name, props.gcnArchName);
+	std::printf("device_count=%d\ndevices_visible=%d\n", c.perRank, visible);
 
-	int major = 0, minor = 0, patch = 0;
+	// #564 / #662: refused BEFORE any launch or communicator init. A part with no
+	// code object in this image's RCCL and kernels does not return an error from
+	// a launch (ROCm segfaults inside it), so the answer comes from the offload
+	// list the image was built with — see gfx_offload.h. Every device this rank
+	// drives is asked, because a collective touches all of them.
+	for (int i = 0; i < c.perRank; ++i) {
+		hipDeviceProp_t dp;
+		std::memset(&dp, 0, sizeof(dp));
+		HIP_CHECK(hipGetDeviceProperties(&dp, c.dev[i]));
+		if (const std::string why = gfxoffload::refusal(gfxoffload::kBuiltTargets, dp.gcnArchName);
+		    !why.empty()) {
+			return errored("device " + std::to_string(i) + ": " + why + "; hardware unjudged");
+		}
+	}
+
 	{
 		int version = 0;
 		if (ncclGetVersion(&version) == ncclSuccess) {
-			major = version / 10000;
-			minor = (version / 100) % 100;
-			patch = version % 100;
-			std::printf("rccl_version=%d.%d.%d\n", major, minor, patch);
+			std::printf("rccl_version=%d.%d.%d\n", version / 10000, (version / 100) % 100, version % 100);
 		}
 	}
+
+	// ── the transport, before anything RCCL initialises ──────────────────────
+	if (int rc = applyTransport(transport); rc != kExitPass) return rc;
 
 	// ── readiness ────────────────────────────────────────────────────────────
 	// A listening socket the kernel completes handshakes on without this
@@ -734,107 +1067,136 @@ int main() {
 	// that generates it must be the same one that joins as rank 0, which is why
 	// this happens here rather than in a wrapper.
 	ncclUniqueId id;
+	std::string refused;
 	if (rank == 0) {
 		RCCL_CHECK(ncclGetUniqueId(&id));
-		if (serveUniqueId(port, nranks, id) != 0) {
+		const int rc = serveUniqueId(port, nranks, c.perRank, id, &refused);
+		if (rc != 0) {
 			::close(readyFd);
+			if (rc == 1) return errored(refused + "; hardware unjudged");
 			return errored("rank 0 could not publish the bootstrap handle on port " +
 			               std::to_string(port) + "; hardware unjudged");
 		}
 	} else {
-		if (fetchUniqueId(rootHost, port, bootstrapBudget, &id) != 0) {
+		const int rc = fetchUniqueId(rootHost, port, bootstrapBudget, c.perRank, &id, &refused);
+		if (rc != 0) {
 			::close(readyFd);
+			if (rc == 1) return errored(refused + "; hardware unjudged");
 			return errored("rank " + std::to_string(rank) + " could not fetch the bootstrap handle from " +
 			               rootHost + "; hardware unjudged");
 		}
 	}
 
+	c.totalRanks = burnin::TotalRanks(nranks, c.perRank);
+	std::printf("ranks=%d\n", c.totalRanks);
+
 	// ── the collective ───────────────────────────────────────────────────────
 	std::size_t maxCount = 0;  // 128 MiB of float by default
 	const std::vector<std::size_t> counts = sweepCounts(32 * 1024 * 1024, &maxCount);
-	float *sendBuf = nullptr, *recvBuf = nullptr;
-	HIP_CHECK(hipMalloc(&sendBuf, maxCount * sizeof(float)));
-	HIP_CHECK(hipMalloc(&recvBuf, maxCount * sizeof(float)));
+	{
+		const std::vector<float> ones(maxCount, 1.0f);
+		c.comms.resize(c.perRank);
+		c.streams.resize(c.perRank);
+		c.send.resize(c.perRank);
+		c.recv.resize(c.perRank);
+		c.vote.resize(c.perRank);
+		for (int i = 0; i < c.perRank; ++i) {
+			HIP_CHECK(hipSetDevice(c.dev[i]));
+			HIP_CHECK(hipMalloc(&c.send[i], maxCount * sizeof(float)));
+			HIP_CHECK(hipMalloc(&c.recv[i], maxCount * sizeof(float)));
+			HIP_CHECK(hipMalloc(&c.vote[i], sizeof(int)));
+			HIP_CHECK(hipMemcpy(c.send[i], ones.data(), maxCount * sizeof(float), hipMemcpyHostToDevice));
+			HIP_CHECK(hipStreamCreate(&c.streams[i]));
+		}
+	}
 
-	std::vector<float> host(maxCount, 1.0f);
-	HIP_CHECK(hipMemcpy(sendBuf, host.data(), maxCount * sizeof(float), hipMemcpyHostToDevice));
-
-	hipStream_t stream;
-	HIP_CHECK(hipStreamCreate(&stream));
-
-	ncclComm_t comm;
-	RCCL_CHECK(ncclCommInitRank(&comm, nranks, id, rank));
+	// Several devices in one process join the clique inside ONE group, each
+	// with its own global rank — RCCL's documented pattern for a process that
+	// drives more than one GPU; outside a group the first init would block
+	// waiting for the others.
+	RCCL_CHECK(ncclGroupStart());
+	for (int i = 0; i < c.perRank; ++i) {
+		HIP_CHECK(hipSetDevice(c.dev[i]));
+		RCCL_CHECK(ncclCommInitRank(&c.comms[i], c.totalRanks, id, burnin::GlobalRank(rank, i, c.perRank)));
+	}
+	RCCL_CHECK(ncclGroupEnd());
+	std::fprintf(stderr, "rccl_pair: joined a clique of %d rank(s): %d node(s) x %d device(s); mode=%s\n",
+	             c.totalRanks, nranks, c.perRank, burnin::RunModeName(mode));
 
 	burnin::Sweep sweep;
+	burnin::SoakStats soak;
 	std::vector<burnin::SweepPoint> points;
 	long long wrong = 0;
 	const auto started = std::chrono::steady_clock::now();
+	auto elapsedNow = [&]() {
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	};
 
 	for (std::size_t count : counts) {
 		const std::size_t bytes = count * sizeof(float);
 
 		// Warm up so the timed pass excludes connection setup and first-touch.
-		RCCL_CHECK(ncclAllReduce(sendBuf, recvBuf, count, ncclFloat, ncclSum, comm, stream));
-		HIP_CHECK(hipStreamSynchronize(stream));
+		int rc = launchAllReduce(c, count);
+		if (rc != kExitPass) return rc;
+		if ((rc = syncAll(c.dev, c.streams)) != kExitPass) return rc;
 
 		const auto t0 = std::chrono::steady_clock::now();
-		RCCL_CHECK(ncclAllReduce(sendBuf, recvBuf, count, ncclFloat, ncclSum, comm, stream));
-		HIP_CHECK(hipStreamSynchronize(stream));
+		if ((rc = launchAllReduce(c, count)) != kExitPass) return rc;
+		if ((rc = syncAll(c.dev, c.streams)) != kExitPass) return rc;
 		const double seconds =
 		    std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 
 		double algbw = 0;
 		if (burnin::algBandwidthGBs(bytes, seconds, &algbw)) {
-			const double busbw = burnin::busBandwidth(algbw, nranks);
+			const double busbw = burnin::busBandwidth(algbw, c.totalRanks);
 			sweep.observe(bytes, algbw, busbw);
 			points.push_back(burnin::SweepPoint{bytes, busbw, seconds * 1e6});
 			std::fprintf(stderr, "rccl_pair: size=%zu time=%.3fus algbw=%.4f busbw=%.4f\n", bytes,
 			             seconds * 1e6, algbw, busbw);
 		}
 
-		// Every rank summed 1.0, so every element must be exactly nranks. A
-		// collective that ran fast and produced the wrong answer is the one
-		// hardware verdict this runner can return.
-		HIP_CHECK(hipMemcpy(host.data(), recvBuf, bytes, hipMemcpyDeviceToHost));
-		for (std::size_t i = 0; i < count; i++) {
-			if (host[i] != static_cast<float>(nranks)) {
-				wrong++;
-				break;
-			}
-		}
-		HIP_CHECK(hipMemcpy(sendBuf, std::vector<float>(count, 1.0f).data(), bytes,
-		                    hipMemcpyHostToDevice));
+		if ((rc = checkAllReduce(c, count, &wrong)) != kExitPass) return rc;
 
-		if (std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >
-		    static_cast<double>(durationSeconds)) {
-			break;
+		if (mode == burnin::RunMode::Sweep) {
+			bool stop = false;
+			if ((rc = agreeStop(c, burnin::StopVote(elapsedNow(), durationSeconds), &stop)) != kExitPass) return rc;
+			if (stop) break;
 		}
 	}
 
-	ncclCommDestroy(comm);
-	(void)hipStreamDestroy(stream);
-	(void)hipFree(sendBuf);
-	(void)hipFree(recvBuf);
+	if (mode == burnin::RunMode::Soak) {
+		const std::size_t bytes = maxCount * sizeof(float);
+		bool stop = false;
+		while (!stop) {
+			const auto t0 = std::chrono::steady_clock::now();
+			for (int b = 0; b < burnin::kSoakBatch; ++b) {
+				int rc = launchAllReduce(c, maxCount);
+				if (rc != kExitPass) return rc;
+			}
+			int rc = syncAll(c.dev, c.streams);
+			if (rc != kExitPass) return rc;
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() /
+			                       static_cast<double>(burnin::kSoakBatch);
+			double algbw = 0;
+			if (burnin::algBandwidthGBs(bytes, seconds, &algbw)) {
+				soak.observe(algbw, burnin::busBandwidth(algbw, c.totalRanks));
+			}
+			if ((rc = checkAllReduce(c, maxCount, &wrong)) != kExitPass) return rc;
+			if ((rc = agreeStop(c, burnin::StopVote(elapsedNow(), durationSeconds), &stop)) != kExitPass) return rc;
+		}
+		std::fprintf(stderr, "rccl_pair: soak: %lld batch(es) of %d at %zu bytes, worst busbw=%.4f\n", soak.iterations,
+		             burnin::kSoakBatch, bytes, soak.minBusBw);
+	}
+
+	for (int i = 0; i < c.perRank; ++i) {
+		(void)hipSetDevice(c.dev[i]);
+		ncclCommDestroy(c.comms[i]);
+		(void)hipStreamDestroy(c.streams[i]);
+		(void)hipFree(c.send[i]);
+		(void)hipFree(c.recv[i]);
+		(void)hipFree(c.vote[i]);
+	}
 	::close(readyFd);
 
-	const double elapsed =
-	    std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-	std::printf("elapsed_s=%.2f\n", elapsed);
-	emitTransport();
-
-	if (!sweep.any) {
-		return errored("no message size produced a timed result; hardware unjudged");
-	}
-	// ONE line per metric, the peak of the sweep — see collective_bw.h on why
-	// the selection happens there rather than by emitting one line per size.
-	std::printf("peak_size_bytes=%zu\nalgbw_gbs=%.4f\nbusbw_gbs=%.4f\n", sweep.peakSizeBytes,
-	            sweep.peakAlgBw, sweep.peakBusBw);
-	// The curve: one name per swept size, then its shape. See collective_bw.h.
-	std::fputs(burnin::SweepMetricLines(points).c_str(), stdout);
-
-	if (wrong > 0) {
-		return fail("the all-reduce returned incorrect data at " + std::to_string(wrong) +
-		            " message size(s): every element should equal the rank count");
-	}
-	return pass();
+	return printOutcome(sweep, soak, mode, points, wrong, elapsedNow(), "all-reduce");
 }

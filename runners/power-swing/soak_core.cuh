@@ -133,6 +133,7 @@
 #include <string>
 #include <vector>
 
+#include "cuda_arch_gate.h"
 #include "devlog.h"
 #include "device_fold.h"
 #include "device_handles.h"
@@ -1027,6 +1028,14 @@ struct DutyCycle {
   // OFF until it. Its measurement window is counted from here rather than
   // from its own start, so the wait does not eat the requested duration.
   double windowStart = 0.0;
+
+  // Group scope: power-swing's rack start barrier (rack_barrier.h). Empty at
+  // Node scope. Set, run() calls it ONCE, after every device is set up and
+  // idle and before any load starts; an error it returns makes the run an
+  // Error, because a rank that could not meet the others stepped nothing. The
+  // caller's gate is expected to set `schedule` (and `windowStart`) to the
+  // grid the barrier agreed, which initDutyPhase then reads.
+  std::function<std::string()> startGate;
 };
 
 // initDutyPhase sets a device's first phase. Legacy: ON, for one onSeconds
@@ -1466,6 +1475,16 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   std::snprintf(cc, sizeof(cc), "%d.%d", d->props.major, d->props.minor);
   d->computeCap = cc;
   d->identityRead = d->busIdOk; // gpu_name is always readable from props; bus id is the gate
+
+  // Refused before anything is allocated or launched: a part this image has no
+  // device code for would otherwise fail inside the first kernel launch.
+  if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, d->props.major, d->props.minor,
+                                                d->props.name, "CUDA_ARCH_FLAGS");
+      !why.empty()) {
+    d->exitCode = kExitError;
+    d->detail = "device " + std::to_string(d->index) + ": " + why;
+    return;
+  }
 
   // Identity keys keep TODAY's meaning — the FIRST device's — per
   // docs/dev/multi-device.md's verdict semantics: a bracket-indexed pseudo-key
@@ -2458,7 +2477,8 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (countErr == cudaErrorNoDevice) visible = 0;
 
   const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return fail(k, plan.message);
   if (plan.outcome == devices::Plan::Skip) return skip(k, plan.message);
   if (plan.outcome == devices::Plan::Error) return errored(k, plan.message);
   const int planCount = plan.count;
@@ -2474,6 +2494,12 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   // the same wall-clock moment — which is the specific board-wide event
   // power-swing exists to catch (a PSU sagging when SEVERAL GPUs ramp
   // together). It still measures something real per device, just not that.
+  // At Group scope it is refused: the barrier aligns one start per node, so
+  // only the first device would be in step with the rack.
+  if (duty != nullptr && duty->startGate && conc.mode == devices::Concurrency::Sequential) {
+    return errored(k, "BURNIN_DEVICE_CONCURRENCY=sequential cannot step a Group-scope rack: each device would "
+                      "start on its own time, out of step with the other ranks; use the default (all)");
+  }
   if (duty != nullptr && conc.recognised && conc.mode == devices::Concurrency::Sequential) {
     warn("BURNIN_DEVICE_CONCURRENCY=sequential duty-cycles each device on its "
          "own schedule, one at a time — no two devices ever ramp together, so "
@@ -2560,6 +2586,19 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
 
   std::vector<DeviceCtx *> allPtrs;
   for (auto &d : ctxs) allPtrs.push_back(&d);
+
+  // The group start barrier: every device is set up and idle, nothing has
+  // been loaded. A node with no device left to load does not join, so the
+  // other ranks time out with an Error rather than report a rack step this
+  // node took no part in.
+  if (duty != nullptr && duty->startGate) {
+    bool anyActive = false;
+    for (const auto &d : ctxs) anyActive = anyActive || d.active;
+    if (anyActive) {
+      const std::string gateErr = duty->startGate();
+      if (!gateErr.empty()) return errored(k, gateErr + "; hardware unjudged");
+    }
+  }
 
   const double runStart = nowSeconds();
   long seq = 0;

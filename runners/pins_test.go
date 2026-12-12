@@ -102,6 +102,14 @@ var vendorVariantSuffixes = []struct {
 	Vendor string // matches the CRD's VendorImage enum
 }{
 	{"-rocm", "amd"},
+	// -sm10x is the one variant that is NOT another vendor: compute-smoke-sm10x
+	// is NVIDIA's datacenter Blackwell (CC 10.x) image for the same kind, whose
+	// kernel differs from compute-smoke's (cutlass::arch::Sm100 vs Sm120). The
+	// operator's imagesByVendor cannot tell the two NVIDIA images apart, so it
+	// is selected with spec.runner.image; the suffix exists so every guard here
+	// reads the directory as compute-smoke (burst-only) and not as an unknown
+	// kind. Issue #10.
+	{"-sm10x", "nvidia"},
 	// No -gaudi runner exists yet (pkg/contract.AcceleratorVendors names
 	// "habana" so a BurnInTest CAN select one via imagesByVendor, once one
 	// is built). Declared now so a future clockprobe-gaudi is read as a
@@ -137,6 +145,7 @@ func TestKindForDirMapsVariantsToTheirKind(t *testing.T) {
 		{"clockprobe", burninv1alpha1.KindClockProbe, ""},
 		{"clockprobe-rocm", burninv1alpha1.KindClockProbe, "amd"},
 		{"compute-smoke-rocm", burninv1alpha1.KindComputeSmoke, "amd"},
+		{"compute-smoke-sm10x", burninv1alpha1.KindComputeSmoke, "nvidia"},
 		{"nccl-rocm", burninv1alpha1.KindNCCL, "amd"},
 	} {
 		gotKind, gotVendor := kindForDir(tc.dir)
@@ -148,10 +157,12 @@ func TestKindForDirMapsVariantsToTheirKind(t *testing.T) {
 
 	// The property the whole mapping exists for: a variant directory must
 	// answer the BASE kind's promises, not an unknown kind's defaults.
-	if k, _ := kindForDir("compute-smoke-rocm"); !k.BurstOnly() {
-		t.Error("compute-smoke-rocm must resolve to a burst-only kind; read as a kind of its own " +
-			"it answers false, and the duration guard would demand the runner honour a budget " +
-			"the kind promises to ignore")
+	for _, dir := range []string{"compute-smoke-rocm", "compute-smoke-sm10x"} {
+		if k, _ := kindForDir(dir); !k.BurstOnly() {
+			t.Errorf("%s must resolve to a burst-only kind; read as a kind of its own "+
+				"it answers false, and the duration guard would demand the runner honour a budget "+
+				"the kind promises to ignore", dir)
+		}
 	}
 }
 
@@ -306,6 +317,13 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 // compute-smoke's file mention gemm-sweep's switches.
 var faultInjectionMacros = map[string][]string{
 	filepath.Join("compute-smoke", "fp4_smoke.cu"): {
+		"BURNIN_FP4_FORCE_CC_MAJOR",
+		"BURNIN_FP4_FORCE_CC_MINOR",
+	},
+	// The SM10x sibling carries the same switch for the same reason: the Skip it
+	// exists to exercise is reachable there on any part that is neither CC 10.x
+	// nor 12.x.
+	filepath.Join("compute-smoke-sm10x", "fp4_smoke.cu"): {
 		"BURNIN_FP4_FORCE_CC_MAJOR",
 		"BURNIN_FP4_FORCE_CC_MINOR",
 	},
@@ -931,6 +949,8 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"fingerprint-probe": "READS ABOUT accelerators over a read-only sysfs mount and never opens one; it must work on a node whose device plugin never came up",
 		"disk-io":           "measures storage through direct I/O against a declared path; no accelerator is involved",
 		"cpu-bench":         "measures the HOST CPU and host memory with plain threads; never opens an accelerator",
+		"cpu-soak":          "loads the HOST CPU with plain goroutines running a checked integer/FMA kernel; never opens an accelerator",
+		"disk-soak":         "loads storage through direct I/O against a declared path, as disk-io does; no accelerator is involved",
 		"tcp-baseline":      "measures the kernel TCP stack through iperf3; it is the accelerator-free half of the fabric story and runs on nodes with no GPU at all",
 		"fabric-bw":         "measures the wire through libfabric over whichever provider the node lands on; never opens an accelerator (no FI_HMEM interface is built into the image)",
 		"redfish-oob":       "reads a BMC or rack manager over Redfish on the network; it opens no device on the node it runs on",
@@ -1053,12 +1073,18 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 
 	// groupRefusers are images of a group-capable kind that do not implement
 	// that kind's Group form and refuse Group scope with an Error instead.
-	groupRefusers := map[string]string{
-		"power-swing-rocm": "no pulse mode, so no rack start barrier; only the CUDA power-swing joins a Group",
-	}
+	// Empty since power-swing-rocm joined the rack start barrier; kept so the
+	// next image that cannot join says so here rather than going unchecked.
+	groupRefusers := map[string]string{}
+
+	// mustJoin are the images this test exists to hold to the contract by
+	// name, so that a rename or a deleted directory cannot make it pass by
+	// checking nothing. Both power-swing images meet at rack_barrier.h.
+	mustJoin := map[string]bool{"nccl": false, "power-swing": false, "power-swing-rocm": false}
 
 	for _, d := range runnerDirs(t) {
 		var reads bool
+		var carriers []string // non-test sources naming rootVar, relative to d
 		root, rootErr := os.OpenRoot(d)
 		if rootErr != nil {
 			t.Fatalf("opening %s: %v", d, rootErr)
@@ -1083,13 +1109,27 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 				return rerr
 			}
 			if strings.Contains(string(body), rootVar) {
-				reads = true
+				rel, _ := filepath.Rel(d, path)
+				carriers = append(carriers, filepath.ToSlash(rel))
 			}
 			return nil
 		})
 		_ = root.Close()
 		if err != nil {
 			t.Fatalf("walking %s: %v", d, err)
+		}
+		// A source only counts if it reaches the image: the Dockerfile copies
+		// it, and a header is included by another source. A copy of
+		// rack_barrier.h sitting unused beside a runner is not a runner that
+		// joins the barrier.
+		for _, rel := range carriers {
+			if shipsSource(t, d, rel) {
+				reads = true
+				break
+			}
+		}
+		if _, named := mustJoin[filepath.Base(d)]; named {
+			mustJoin[filepath.Base(d)] = reads
 		}
 
 		kind, _ := kindForDir(d)
@@ -1114,6 +1154,35 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 				"and to the mirror in this test.", d, rootVar, kind)
 		}
 	}
+	for _, name := range sortedKeys(mustJoin) {
+		if !mustJoin[name] {
+			t.Errorf("runners/%s must speak the Group contract (a shipped source reading %s), and does not — "+
+				"or the directory is gone", name, rootVar)
+		}
+	}
+}
+
+// shipsSource reports whether runners/<dir>/<rel> reaches the image: the
+// Dockerfile names it (a *.go glob covers a Go file), and a header is also
+// #included by another source in the directory.
+func shipsSource(t *testing.T, dir, rel string) bool {
+	t.Helper()
+	df, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+	if err != nil {
+		return false
+	}
+	docker := string(df)
+	if filepath.Ext(rel) == ".go" {
+		return strings.Contains(docker, rel) || strings.Contains(docker, "*.go")
+	}
+	if !strings.Contains(docker, rel) {
+		return false
+	}
+	switch filepath.Ext(rel) {
+	case ".h", ".cuh":
+		return sourceMentions(t, dir, `#include "`+rel+`"`)
+	}
+	return true
 }
 
 // TestAPinRefusalDiagnosesTheAnnotatedTagTrap holds every pin assertion to the

@@ -95,8 +95,9 @@ fires if ANY device returned a wrong answer, not just device 0.
 
 ## Status
 
-**Not verified on hardware** (#320). No published image, no registered default;
-amd64-only (#319). Covers gfx1151, gfx1100 and gfx942.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
+Builds for gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list).
 
 ## Load ramp (#761)
 

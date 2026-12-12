@@ -87,6 +87,8 @@ type (
 	AcceleratorModePolicy     = v1alpha1.AcceleratorModePolicy
 	ManifestRef               = v1alpha1.ManifestRef
 	InventorySource           = v1alpha1.InventorySource
+	StageResult               = v1alpha1.StageResult
+	ExecutionOrder            = v1alpha1.ExecutionOrder
 	SoakContinuity            = v1alpha1.SoakContinuity
 	BurnInBaselineSpec        = v1alpha1.BurnInBaselineSpec
 	RedfishSpec               = v1alpha1.RedfishSpec
@@ -242,6 +244,16 @@ const (
 	SinkOTLP                                         = v1alpha1.SinkOTLP
 	ManifestDefaultModelKey                          = v1alpha1.ManifestDefaultModelKey
 	ConditionNodeFingerprintVerdictStale             = v1alpha1.ConditionNodeFingerprintVerdictStale
+	ConditionRunStuck                                = v1alpha1.ConditionRunStuck
+	ReasonDeadlineExceeded                           = v1alpha1.ReasonDeadlineExceeded
+	ConditionRunStalled                              = v1alpha1.ConditionRunStalled
+	ReasonProgressing                                = v1alpha1.ReasonProgressing
+	ConditionRunProgressing                          = v1alpha1.ConditionRunProgressing
+	ReasonNoProgress                                 = v1alpha1.ReasonNoProgress
+	OrderTestMajor                                   = v1alpha1.OrderTestMajor
+	KindDiskSoak                                     = v1alpha1.KindDiskSoak
+	OrderNodeMajor                                   = v1alpha1.OrderNodeMajor
+	KindCPUSoak                                      = v1alpha1.KindCPUSoak
 	KindFabricBW                                     = v1alpha1.KindFabricBW
 	KindHPLMxP                                       = v1alpha1.KindHPLMxP
 	KindVRAMPattern                                  = v1alpha1.KindVRAMPattern

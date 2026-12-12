@@ -60,6 +60,22 @@ drain:
   # nothing extra.
   allowEviction: false
 
+# Admission policies for the tenancy model (docs/tenancy.md): which namespaces
+# may target which nodes, who may run privileged runners, and digest-pinned
+# runner images. OFF by default — with it on, a namespace with no
+# burnin.glimmer.ai/node-pool label cannot start a run. Needs Kubernetes 1.30+.
+#
+# limits are the defaults of config/admission/limits-configmap.yaml, rendered
+# into the ConfigMap the limit policies read. Comma-separated, no spaces. An
+# empty list denies everything it governs.
+admissionPolicies:
+  enabled: false
+  limits:
+    allowedRegistries: "ghcr.io/baldwinspc/,nvcr.io/nvidia/"
+    hostPathPrefixes: "/dev/infiniband,/dev/kmsg,/sys/class/infiniband"
+    allowedCapabilities: "SYSLOG"
+    maxDurationSeconds: "604800"
+
 # Tolerations that matter, and why.
 #
 # This operator CORDONS the nodes it tests. On a small cluster the manager may
@@ -104,6 +120,21 @@ metrics:
     interval: 30s
     scrapeTimeout: 10s
     labels: {}
+  # Alerts over the operator's own series. Needs the Prometheus Operator's CRD,
+  # so off by default.
+  prometheusRule:
+    enabled: false
+    labels: {}
+    # How long a run may stay Running before GlimmerBurnInRunStuck fires. The
+    # default is a week because multi-day soaks are normal; set it above your
+    # longest planned soak.
+    runningRunMaxSeconds: 604800
+  # The operator dashboard as a ConfigMap for Grafana's dashboard sidecar.
+  grafanaDashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
 
 health:
   port: 8081

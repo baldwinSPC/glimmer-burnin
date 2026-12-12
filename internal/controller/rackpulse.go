@@ -18,9 +18,12 @@ import (
 //
 // # What it is
 //
-// A Group-scope power-swing test runs pulse mode on every target node, and the
-// ranks meet at a start barrier (runners/power-swing/rack_barrier.h) so every
-// node's devices step idle -> full at the same instant. That is the transient a
+// A Group-scope power-swing test runs on every target node, and the ranks meet
+// at a start barrier (rack_barrier.h, carried byte-identically by
+// runners/power-swing and runners/power-swing-rocm) so every node's devices
+// step idle -> full at the same instant: the millisecond step train in pulse
+// mode, or the seconds-scale duty cycle in soak mode, whose later ramps stay
+// on the grid the barrier agreed. That is the transient a
 // power shelf or busbar sees, and no single node can produce it. The operator
 // side needs nothing new to run it: Group scope already gives each rank its
 // rank, the group size and the root's DNS name, which is all the barrier needs.
@@ -46,11 +49,10 @@ import (
 // The node read is UNCACHED. Its answer decides whether hardware is driven past
 // what it was budgeted for, which is the rule APIReader's comment states.
 //
-// Only pulse mode has the barrier, so a Group-scope power-swing in the default
-// soak mode is refused too: its ranks would each start whenever their pod did,
-// and a result naming every node of a rack would claim a synchronised step that
-// never happened. For a seconds-scale swing in step across nodes, use Node scope
-// with a shared start instead.
+// Both modes meet at the barrier on the CUDA image; the ROCm image has only
+// the soak mode and refuses pulse itself. A mode neither image knows is
+// refused here, because a rank that ran something else would report a rack
+// step that never happened.
 const (
 	rackPulseBudgetAnnotation    = "burnin.glimmer.ai/rack-power-budget-watts"
 	rackPulseNodeWattsAnnotation = "burnin.glimmer.ai/power-watts"
@@ -109,12 +111,13 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 	}
 
 	for _, t := range rack {
-		if mode := pulseModeOf(&t.Spec); mode != "pulse" {
+		switch mode := pulseModeOf(&t.Spec); mode {
+		case "", "soak", "pulse":
+		default:
 			return fmt.Errorf(
 				"test %q is power-swing at Group scope, which steps every target node at one instant, but its runner "+
-					"mode is %q: only pulse mode meets at the group's start barrier, so the ranks would start whenever "+
-					"their pods did and the result would claim a rack-wide step that never happened — set "+
-					"runner.env %s=pulse, or run the soak swing at Node scope",
+					"mode is %q, which no power-swing image meets the group's start barrier in — set runner.env "+
+					"%s to soak or pulse",
 				t.Name, displayMode(mode), rackPulseModeEnv), nil
 		}
 	}

@@ -68,10 +68,24 @@ spec:
   runner:
     imagesByVendor:
       - vendor: nvidia
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.7.1
+        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.8.0@sha256:50a61ace77dbb2f8db7837e284a5a29016c77e6bae4edf063cd411667a468e01
+        resources:
+          limits:
+            nvidia.com/gpu: 1
       - vendor: amd
-        image: registry.example.com/our-rocm-memory-bw:v1
+        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0
+        resources:
+          limits:
+            amd.com/gpu: 1
 ```
+
+Install the updated BurnInTest and BurnInProfile CRDs before applying entries
+with vendor-specific resources. An entry's optional `resources` replaces `spec.resources` in full for its
+vendor. Include shared CPU, memory and RDMA requirements in each replacement.
+A matching entry without `resources` inherits `spec.resources`. If any entry
+declares resources, a missing vendor match stops dispatch. An explicit
+`runner.image` still overrides the image. The selected resource requirements
+also determine device access for the bare-metal CLI.
 
 Resolution is **explicit `image` > `imagesByVendor` > the kind's built-in
 default**. A node whose vendor has none of the three is a **plan-time error**
@@ -175,7 +189,6 @@ explicitly rather than relying on a built-in default that does not exist.
 
 ## Per-vendor pages
 
-- [NVIDIA](nvidia.md) — the reference implementation, and the only vendor with
-  runners verified on hardware
-- [AMD](amd.md) — vendor-neutral kinds today, ROCm images planned
+- [NVIDIA](nvidia.md) — CUDA runners and qualification on DGX Spark
+- [AMD](amd.md) — published ROCm runners, GPU targets and Strix Halo qualification
 - [Intel](intel.md) — **parked**: vendor-neutral kinds only, no supported Intel runner

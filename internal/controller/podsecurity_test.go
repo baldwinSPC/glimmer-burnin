@@ -12,7 +12,7 @@ import (
 
 func hardenedPod(t *testing.T, spec *burninv1alpha1.BurnInTestSpec) *corev1.Pod {
 	t.Helper()
-	pod, err := podForTest(newRun("r", "p", "n1"), 0, 1, "t", spec, nil, "n1", "",
+	pod, err := podForTest(newRun("r", "p", "n1"), 0, 1, "t", spec, nil, "n1", nil,
 		burninv1alpha1.TargetSelector{}, nil)
 	if err != nil {
 		t.Fatalf("podForTest: %v", err)

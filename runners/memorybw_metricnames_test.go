@@ -105,6 +105,89 @@ func TestASingleGPUNodeDeclaresThePeerMatrixUnmeasurable(t *testing.T) {
 	}
 }
 
+// TestTheROCmPeerMatrixReachesTheCanonicalNames covers memory-bw-rocm's
+// all-pairs matrix (#667): the worst cells land on the same names the NVIDIA
+// runner fills, the new evidence keys are registered, and the per-cell lines
+// (which carry no '=') never become metrics.
+//
+// The output is shaped after memory_bw_rocm.cc's printf calls, not captured on
+// hardware: no multi-GPU Instinct node has run it yet.
+func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
+	out := strings.Join([]string{
+		"peer cell 0->1: link xgmi, 1 hops, read 48.10-49.00 GB/s, write 47.90-48.80 GB/s, latency 9.8 us, floor 32.00 GB/s (predicted)",
+		"peer cell 1->0: link xgmi, 1 hops, read 48.30-49.10 GB/s, write 48.00-48.70 GB/s, latency 10.1 us, floor 32.00 GB/s (predicted)",
+		"peer_read_bandwidth_gbs=48.10",
+		"peerReadBandwidthMaxGBs=49.10",
+		"peer_write_bandwidth_gbs=47.90",
+		"peerWriteBandwidthMaxGBs=48.80",
+		"peerLatencyMaxUs=10.10",
+		"peer_pairs=2",
+		"peer_pairs_reachable=2",
+		"peerLinkFloorGBs=32.00",
+		"peer_link_floor_provenance=predicted",
+		"peerLinksBelowFloor=0",
+	}, "\n")
+
+	res := runner.Parse("memory-bw", out, 0)
+
+	for name, want := range map[string]string{
+		"peerReadBandwidthGBs":  "48.10",
+		"peerWriteBandwidthGBs": "47.90",
+		"peerLatencyMaxUs":      "10.10",
+		"peerLinkFloorGBs":      "32.00",
+		"peerLinksBelowFloor":   "0",
+	} {
+		got, ok := res.Metrics[name]
+		if !ok {
+			t.Errorf("%q missing: %v", name, res.Metrics)
+			continue
+		}
+		if got != want {
+			t.Errorf("%q = %q, want %q", name, got, want)
+		}
+	}
+	for _, name := range []string{"peerLatencyMaxUs", "peerLinkFloorGBs", "peerLinksBelowFloor"} {
+		m, known := contract.Lookup(name)
+		if !known {
+			t.Errorf("%q is emitted by memory-bw-rocm and must be registered", name)
+			continue
+		}
+		if m.ThresholdUse != contract.ThresholdUseEvidence {
+			t.Errorf("%q is evidence: the runner itself applies the floor", name)
+		}
+	}
+	for name := range res.Metrics {
+		if strings.Contains(name, "cell") || strings.Contains(name, "->") {
+			t.Errorf("a per-cell evidence line became metric %q", name)
+		}
+	}
+}
+
+// TestAROCmNodeWithNoPeerAccessDeclaresTheMatrixUnmeasurable: two devices
+// with no pair able to enable peer access is the same declaration as one
+// device, not an omission that would fail a RequiredIfMeasurable gate closed.
+func TestAROCmNodeWithNoPeerAccessDeclaresTheMatrixUnmeasurable(t *testing.T) {
+	out := strings.Join([]string{
+		"peer cell 0->1: link pcie, 2 hops: peer access unavailable, not measured",
+		"peer cell 1->0: link pcie, 2 hops: peer access unavailable, not measured",
+		"peer_read_bandwidth_gbs=n/a",
+		"peerReadBandwidthMaxGBs=n/a",
+		"peer_write_bandwidth_gbs=n/a",
+		"peerWriteBandwidthMaxGBs=n/a",
+		"peerLatencyMaxUs=n/a",
+		"peerLinkFloorGBs=n/a",
+	}, "\n")
+	res := runner.Parse("memory-bw", out, 0)
+	for _, name := range []string{"peerReadBandwidthGBs", "peerWriteBandwidthGBs", "peerLatencyMaxUs", "peerLinkFloorGBs"} {
+		if _, measured := res.Metrics[name]; measured {
+			t.Errorf("%q arrived as a measurement with no peer access", name)
+		}
+		if !res.Unmeasurable[name] {
+			t.Errorf("%q was not declared unmeasurable: %v", name, res.Unmeasurable)
+		}
+	}
+}
+
 // TestTheMaxKeysAreRegisteredOrKnownNotToBe records a pre-existing gap rather
 // than quietly widening it.
 //

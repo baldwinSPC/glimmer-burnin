@@ -29,6 +29,7 @@
 //                                           edge, mem), else temp1_input; milli-C
 //   .../device/hwmon/hwmon*/power1_average  board/package power, microwatt
 //   .../device/hwmon/hwmon*/power1_input    fallback for power1_average
+//   <procRoot>/stat                         aggregate CPU jiffies, APU contention
 
 #pragma once
 
@@ -284,6 +285,82 @@ inline std::optional<double> ReadBusyPct(const Card &c) {
 	return ReadNumber(c.device / "gpu_busy_percent");
 }
 
+// ComputeUnits reconciles HIP's multiProcessorCount with the vendor tool's
+// compute-unit count. On RDNA (gfx10, gfx11, gfx12) HIP reports WORKGROUP
+// PROCESSORS and the architecture documents two compute units per WGP, so a
+// gfx1151 reports 20 to HIP and 40 to amd-smi (#534); on GCN/CDNA (gfx9) the two
+// are the same thing. Both figures are reported; the CU count is the one the
+// architecture documents and the one the load is sized from, so the runner and
+// the vendor tool no longer disagree about the part.
+struct ComputeUnits {
+	int hipCount = 0;       // multiProcessorCount as HIP reported it
+	int computeUnits = 0;   // the architecture's compute-unit count
+	bool hipCountIsWgp = false;
+};
+
+inline bool IsRdnaTarget(const std::string &gfxTarget) {
+	// "gfx1151", "gfx1100:sramecc-:xnack-": gfx10/11/12 are RDNA; gfx9xx is not.
+	if (gfxTarget.rfind("gfx", 0) != 0 || gfxTarget.size() < 6) return false;
+	const std::string major = gfxTarget.substr(3, 2);
+	return major == "10" || major == "11" || major == "12";
+}
+
+inline ComputeUnits ResolveComputeUnits(const std::string &gfxTarget, int hipCount) {
+	ComputeUnits c;
+	c.hipCount = hipCount;
+	if (hipCount <= 0) return c;
+	c.hipCountIsWgp = IsRdnaTarget(gfxTarget);
+	c.computeUnits = c.hipCountIsWgp ? hipCount * 2 : hipCount;
+	return c;
+}
+
+// CpuTimes is one snapshot of the aggregate "cpu" line of /proc/stat. The
+// counters are host-wide (a container's /proc/stat is not cgroup-scoped), which
+// is exactly what an APU needs: the cores that share the GPU's power budget are
+// the socket's, not the pod's.
+struct CpuTimes {
+	unsigned long long busy = 0;
+	unsigned long long total = 0;
+};
+
+// ParseProcStatCpu reads the aggregate line: "cpu user nice system idle iowait
+// irq softirq steal ...". Idle time is idle + iowait; everything else counts
+// as busy. guest/guest_nice are already inside user/nice and are not re-added.
+inline bool ParseProcStatCpu(const std::string &text, CpuTimes *out) {
+	std::istringstream in(text);
+	std::string line;
+	while (std::getline(in, line)) {
+		if (line.rfind("cpu ", 0) != 0) continue;
+		std::istringstream f(line.substr(4));
+		unsigned long long v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+		int n = 0;
+		while (n < 8 && (f >> v[n])) n++;
+		if (n < 4) return false;
+		const unsigned long long idle = v[3] + (n > 4 ? v[4] : 0);
+		unsigned long long total = 0;
+		for (int i = 0; i < n; i++) total += v[i];
+		out->total = total;
+		out->busy = total - std::min(total, idle);
+		return true;
+	}
+	return false;
+}
+
+inline std::optional<CpuTimes> ReadCpuTimes(const std::filesystem::path &procRoot) {
+	const auto text = ReadFileTrim(procRoot / "stat");
+	if (!text) return std::nullopt;
+	CpuTimes t;
+	if (!ParseProcStatCpu(*text, &t)) return std::nullopt;
+	return t;
+}
+
+// CpuBusyPct is the mean CPU utilization between two snapshots, nullopt when
+// the counters did not advance (no interval to average over) or went backwards.
+inline std::optional<double> CpuBusyPct(const CpuTimes &a, const CpuTimes &b) {
+	if (b.total <= a.total || b.busy < a.busy) return std::nullopt;
+	return 100.0 * static_cast<double>(b.busy - a.busy) / static_cast<double>(b.total - a.total);
+}
+
 // Judgement is the runner's decision, separated from I/O so the truth table in
 // sysfs_clocks_test.cc can exercise every row without hardware.
 struct Judgement {
@@ -310,6 +387,14 @@ struct Judgement {
 	// Halo: a load loop feeding the GPU ~1% of the time read 22% of the
 	// ladder top, which the general floor would otherwise have condemned.
 	bool loadNotApplied = false;
+	// powerShared: an APU, slow, cool and busy WHILE the CPU cores were busy
+	// too. The GPU and CPU share one package power budget there, so a clock
+	// collapse is the SoC handing power to the cores, not a lock: measured on
+	// a Strix Halo, 100% of ladder top under GPU-only load fell to 41% with
+	// all cores busy, at 43.8 C and 98% GPU busy, and recovered to 100% when
+	// the CPU load stopped. The clock says nothing about the silicon, so the
+	// runner reports an ERROR (unjudged, retried), never a Fail.
+	bool powerShared = false;
 };
 
 // kLoadAppliedBusyPct is the utilization below which a slow part is judged
@@ -317,6 +402,13 @@ struct Judgement {
 // ~0-1%. The bar is low on purpose: between it and the lock signature's 80%
 // the slow part is still judged, just without a lock verdict.
 constexpr double kLoadAppliedBusyPct = 25.0;
+
+// kSharedCpuBusyPct is the mean CPU utilization at or above which an APU's
+// package power budget is treated as contended. The bar is deliberately well
+// under the all-cores-busy case that was measured (it collapsed sclk by 59%):
+// the runner's own CPU cost is a few percent of one core, so anything near
+// this is other work on the socket.
+constexpr double kSharedCpuBusyPct = 50.0;
 
 // Judge applies the same fail-closed rules clockprobe applies, with the amdgpu
 // idle-clock lock (ROCm issue #5750) in the role the PD wedge plays on GB10:
@@ -329,7 +421,8 @@ constexpr double kLoadAppliedBusyPct = 25.0;
 inline Judgement Judge(double sustainedPct,
                        bool tempKnown, double maxTempC,
                        bool busyKnown, double meanBusyPct,
-                       double floorPct, double thermalFloorPct, double thermalTempC) {
+                       double floorPct, double thermalFloorPct, double thermalTempC,
+                       bool apu = false, bool cpuKnown = false, double meanCpuPct = 0.0) {
 	Judgement j;
 	const bool thermal = tempKnown && maxTempC >= thermalTempC;
 
@@ -357,6 +450,13 @@ inline Judgement Judge(double sustainedPct,
 	} else if (meanBusyPct < kLoadAppliedBusyPct) {
 		j.idleClockLock = "unknown";
 		j.loadNotApplied = true;
+	} else if (apu && !cpuKnown) {
+		// Shared power budget and no reading of the other consumer: the
+		// signature cannot be told from power sharing, so it is not claimed.
+		j.idleClockLock = "unknown";
+	} else if (apu && meanCpuPct >= kSharedCpuBusyPct) {
+		j.idleClockLock = "unknown";
+		j.powerShared = true;
 	} else {
 		// Slow, cool, and the driver says the part is working: the #5750
 		// signature. 80% is a deliberately high bar — the load this runner
