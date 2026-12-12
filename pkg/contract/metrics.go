@@ -417,10 +417,59 @@ var registry = map[string]Metric{
 	},
 	"minBandwidthGbps": {
 		Name: "minBandwidthGbps", Unit: UnitGigabitsPerSecond,
-		Description:  "the WORST window of a fabric soak. The figure a link is accepted on: a soak that averaged fine and spent ninety seconds at a third of line rate has found a marginal optic, and the mean hides it completely",
+		Description:  "the WORST window of a fabric soak, over every ACTIVE rail and both directions the soak rotates through. The figure a link is accepted on: a soak that averaged fine and spent ninety seconds at a third of line rate has found a marginal optic, and the mean hides it completely",
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// #726: fabric-soak rotates its windows across every rail pair and both
+	// directions, and minBandwidthGbps is the floor over all of them. These say
+	// where that floor was.
+	"forwardMinBandwidthGbps": {
+		Name: "forwardMinBandwidthGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "the worst fabric-soak window in the forward direction (the client node writing to the server node), over every rail. Omitted when no forward window completed",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"reverseMinBandwidthGbps": {
+		Name: "reverseMinBandwidthGbps", Unit: UnitGigabitsPerSecond,
+		Description:  "the worst fabric-soak window in the reverse direction (the server node writing to the client node), over every rail. A transmit side failing warm shows here and not in the forward figure. Omitted when no reverse window completed",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"directionImbalancePct": {
+		Name: "directionImbalancePct", Unit: UnitPercent,
+		Description:  "how far apart the two directions' worst fabric-soak windows are: (better − worse) / better × 100 of forwardMinBandwidthGbps and reverseMinBandwidthGbps. A ceiling. Omitted when either direction completed no window",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"railBandwidthSpreadPct": {
+		Name: "railBandwidthSpreadPct", Unit: UnitPercent,
+		Description:       "spread of the per-rail worst fabric-soak window across the node's rail pairs: (best − worst) / best × 100. One rail on a narrow or marginal link reads high here while the others pass. n/a on a node with one rail, so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"railMinBandwidths": {
+		Name: "railMinBandwidths", Unit: UnitNone,
+		Description:  "a LABEL: each rail's worst fabric-soak window as comma-separated <device>/<port>=<Gb/s>, keyed by the client node's rail. Evidence for which rail set minBandwidthGbps; gate on minBandwidthGbps or railBandwidthSpreadPct instead",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"worstRail": {
+		Name: "worstRail", Unit: UnitNone,
+		Description:  "a LABEL: the rail pair, client<->server as <device>/<port>, whose worst window was the lowest of the fabric soak. Names the last segment's worst rail; not a quantity",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"railsSoaked": {
+		Name: "railsSoaked", Unit: UnitNone,
+		Description:  "how many rail pairs the fabric soak rotated its windows across, each in both directions. Context for minBandwidthGbps: one rail soaked on a node with eight is a different claim from eight",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"meanBandwidthGbps": {
 		Name: "meanBandwidthGbps", Unit: UnitGigabitsPerSecond,
@@ -1445,7 +1494,7 @@ var registry = map[string]Metric{
 	},
 	"serverLinkErrorEvents": {
 		Name: "serverLinkErrorEvents", Unit: UnitNone,
-		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the receiving end of the data direction. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, or one went backwards",
+		Description:  "linkErrorEvents as read at the fabric soak's SERVER end, over every ACTIVE rail on that node: the far end of every window. The server sends its counter snapshots to the client over the control channel after the client's last window, and the client, which decides the pair, reports the delta. n/a when the server could not be asked, no counter could be read, or one went backwards",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1464,7 +1513,7 @@ var registry = map[string]Metric{
 	},
 	"soakServerRestarts": {
 		Name: "soakServerRestarts", Unit: UnitNone,
-		Description:  "how many times the server end restarted its listener during a soak. Evidence from the non-deciding end: perftest's server exits when its client disconnects, so this should track the client's iteration count and a large gap means windows never reached it",
+		Description:  "how many times the server end started perftest for a window during a soak: a listener for a forward window, the sender for a reverse one. Evidence from the non-deciding end: it should track the client's iteration count, and a large gap means windows never reached it",
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -3698,6 +3747,9 @@ var SpreadMetrics = []string{
 	"fmaNodeSpreadPct",
 	"hostStreamTriadNodeSpreadPct",
 	"fmaCoreSpreadPct",
+	// Across a fabric soak's rails rather than a node's devices, but the same
+	// shape and the same trap: n/a on a node with one rail.
+	"railBandwidthSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.

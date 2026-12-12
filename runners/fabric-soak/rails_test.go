@@ -161,7 +161,7 @@ func TestEmitReportsTheTotalAcrossRailsAndHowManyWereRead(t *testing.T) {
 		rails: railCounters{"mlx5_0/1": {"link_downed": 0}, "mlx5_1/1": {"symbol_error_counter": 2}},
 		clean: true, read: true,
 	}
-	out := captureStdout(t, func() { emit(&soak{}, c, false) })
+	out := captureStdout(t, func() { emit(&soak{}, nil, c, false) })
 	for _, want := range []string{"linkErrorEvents=2", "fabricRailsRead=2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)

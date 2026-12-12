@@ -192,7 +192,7 @@ func TestTolerateProbes_KeepsAcceptingAfterTheHandshake(t *testing.T) {
 	}
 	<-done
 
-	go serveControl(tln, func() (railCounters, railCounters) { return nil, nil })
+	go serveControl(tln, newControlServer(func() (railCounters, railCounters) { return nil, nil }, nil, "", ""))
 
 	for i := 0; i < 3; i++ {
 		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
@@ -218,7 +218,7 @@ func TestServerCountersReachTheClient(t *testing.T) {
 
 	base := railCounters{"mlx5_0/1": {"symbol_error_counter": 10}, "mlx5_1/1": {"link_downed": 2}}
 	now := railCounters{"mlx5_0/1": {"symbol_error_counter": 13}, "mlx5_1/1": {"link_downed": 2}}
-	go serveControl(tln, func() (railCounters, railCounters) { return base, now })
+	go serveControl(tln, newControlServer(func() (railCounters, railCounters) { return base, now }, nil, "", ""))
 
 	// A silent probe, left open for the whole request.
 	probe, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
@@ -256,9 +256,9 @@ func TestAServerThatResetMidSoakIsNotClean(t *testing.T) {
 	defer tln.Close()
 	port := tln.Addr().(*net.TCPAddr).Port
 
-	go serveControl(tln, func() (railCounters, railCounters) {
+	go serveControl(tln, newControlServer(func() (railCounters, railCounters) {
 		return railCounters{"mlx5_0/1": {"link_downed": 5}}, railCounters{"mlx5_0/1": {"link_downed": 0}}
-	})
+	}, nil, "", ""))
 	before, after, err := fetchPeerCounters("127.0.0.1", port, 2*time.Second)
 	if err != nil {
 		t.Fatalf("fetchPeerCounters: %v", err)
