@@ -205,8 +205,9 @@ static int runMain() {
 		               "% clock floor was not judged; hardware unjudged");
 	}
 	// Every readable sensor is judged against its own class ceiling; any one over
-	// fails the run. A CDNA part that produced no readable sensor is n/a below,
-	// never a pass.
+	// fails the run. A part that produced no readable sensor is unjudged below
+	// (exit 3), never a pass and never a skip — the unread-sensor check above
+	// already catches it, and this keeps the two in agreement.
 	thermalceil::Peaks peaks;
 	if (m.tempKnown) peaks.edge = m.peakTempC;
 	if (m.junctionKnown) peaks.junction = m.peakJunctionC;
@@ -220,7 +221,9 @@ static int runMain() {
 		              m.sustainedClockPct, minClockPct);
 		return soak::fail(kKeys, reason);
 	}
-	if (thermal.outcome == thermalceil::Outcome::NotApplicable) return soak::skip(kKeys, thermal.reason);
+	if (thermal.outcome == thermalceil::Outcome::Unjudged) {
+		return soak::errored(kKeys, thermal.reason + "; hardware unjudged");
+	}
 	return soak::pass(kKeys);
 }
 

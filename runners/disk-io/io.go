@@ -44,13 +44,16 @@ func alignedBuffer(size int) []byte {
 // openDirect opens a file with the page cache bypassed.
 //
 // If O_DIRECT is not available — a filesystem that refuses it, or a platform
-// without the flag — this returns an error and the caller SKIPS. There is
-// deliberately no fallback to buffered I/O: a buffered measurement on a machine
-// with more RAM than the test file measures memcpy, reports figures a real NVMe
-// cannot reach, and certifies a failing drive. Refusing to answer is the only
-// honest response, and it is a skip rather than a failure because "this
-// filesystem does not support direct I/O" is a fact about the target, not a
-// fault in it.
+// without the flag — this returns an error. There is deliberately no fallback
+// to buffered I/O: a buffered measurement on a machine with more RAM than the
+// test file measures memcpy, reports figures a real NVMe cannot reach, and
+// certifies a failing drive. Refusing to answer is the only honest response.
+//
+// A filesystem that refuses the flag is an ERROR (exit 3), not a Skip: the
+// declared directory sits on something that is not a block device — tmpfs, an
+// overlay — which says nothing about whether this node's disks deserve
+// acceptance, only that the test was pointed at the wrong place. The platform
+// without the flag at all is the Skip, decided in run() before any open.
 // openFile is the seam the tests substitute.
 //
 // A variable rather than a parameter threaded through every call: the ONLY

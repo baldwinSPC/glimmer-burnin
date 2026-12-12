@@ -124,8 +124,8 @@ today without it.
 ```
 exit 0                              the link was soaked
 exit 1                              measured and wrong: iterations failed
-exit 2  FABRIC_SOAK_SKIP: <reason>  no RDMA device, or not half of a Pair
-exit 3  FABRIC_SOAK_ERROR: <reason> machinery; the link is UNJUDGED
+exit 2  FABRIC_SOAK_SKIP: <reason>  no RDMA device, or a Node-scope run (no Pair)
+exit 3  FABRIC_SOAK_ERROR: <reason> machinery, or Group scope; the link is UNJUDGED
 ```
 
 Ordinary Pair rendezvous — `BURNIN_ROLE`, `BURNIN_PEER_HOST` — plus its own

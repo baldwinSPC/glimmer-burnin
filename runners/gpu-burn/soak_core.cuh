@@ -1533,9 +1533,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
 
   // MIG: clocks and temperature are whole-device properties, so nothing sampled
   // inside a MIG instance can be attributed to this instance's load. This
-  // device is Skip, not the whole test — a board mixing MIG-enabled and
-  // MIG-disabled parts (unusual, but not impossible) still measures the ones it
-  // can.
+  // device is set aside, not the whole test — a board mixing MIG-enabled and
+  // MIG-disabled parts (unusual, but not impossible) still measures and JUDGES
+  // the ones it can, and reports this one in devices_unjudged. Only a board
+  // where every device is MIG is the test's Skip.
   if (nvml.deviceGetMigMode != nullptr) {
     unsigned int current = 0, pending = 0;
     if (nvml.deviceGetMigMode(d->nvdev, &current, &pending) == nvmlrt::kSuccess) {
@@ -2841,7 +2842,19 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   // ── combine per-device outcomes into the machinery exit code ────────────
   std::vector<int> codes;
   for (auto &d : ctxs) codes.push_back(d.exitCode);
-  const int combined = devices::combineExitCodes(codes);
+  // A MIG device beside measured ones is set aside, not allowed to turn the
+  // board into a Skip: the measured devices are judged, and the set-aside ones
+  // are counted and named (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (auto &d : ctxs) {
+      if (d.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", d.index, d.detail.c_str());
+      }
+    }
+  }
 
   for (auto &d : ctxs) releaseDevice(&d);
   nvml.close();

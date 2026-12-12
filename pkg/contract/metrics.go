@@ -1912,6 +1912,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"devicesUnjudged": {
+		Name: "devicesUnjudged", Unit: UnitNone,
+		Description:  "how many allocated devices declared that the test does not apply to THEM — a MIG-enabled part a soak cannot attribute device-wide readings to, an integrated part whose memory is host RAM — while other devices on the board were measured and judged. The test is a Skip only when every device declares that; otherwise those devices are set aside rather than allowed to turn a measured board into a Skip, and this counts them. Printed whenever the run is not a Skip, 0 included. An acceptance gate: devicesUnjudged Equal 0 refuses a board judged in part. Max across a segmented soak's windows: a device set aside in ANY window was not judged for the whole soak",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"deviceWindowS": {
 		Name: "deviceWindowS", Unit: UnitSeconds,
 		Description:  "the load window ONE device actually got. Under sequential iteration it is durationRequestedS divided by deviceCount, so a 15-second clock window on an eight-GPU node is distinguishable from a 120-second one on a single-GPU part; under concurrent iteration it equals durationRequestedS. Evidence, not a gate: how long each device was loaded is context for the figures beside it",
