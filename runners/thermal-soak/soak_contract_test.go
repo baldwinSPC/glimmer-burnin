@@ -42,6 +42,7 @@ const (
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
 	powerSwingRocmDir  = "../power-swing-rocm"
+	cpuBenchDir        = "../cpu-bench"
 )
 
 // sharedSources are byte-identical in both runner directories. They are copies
@@ -92,9 +93,10 @@ func TestSharedSoakSourcesAreIdentical(t *testing.T) {
 
 // TestKmsgWatchIsIdenticalAcrossEverySoakRunner is the N-WAY version of the
 // check above, for the one file kmsg/kmsg_watch.h's own header comment
-// promises is identical everywhere: thermal-soak, gpu-burn, power-swing, and
-// all three -rocm counterparts. Six today; the count is not the point,
-// agreement is.
+// promises is identical everywhere: thermal-soak, gpu-burn, power-swing, all
+// three -rocm counterparts, and cpu-bench, which reads host machine checks
+// through the same Watch. Seven today; the count is not the point, agreement
+// is.
 //
 // It lives here rather than in runners/sharedsource_test.go because that
 // guard's scan is deliberately top-level-only (os.ReadDir, no recursion), so a
@@ -117,6 +119,7 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
 		"power-swing-rocm":  powerSwingRocmDir,
+		"cpu-bench":         cpuBenchDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))

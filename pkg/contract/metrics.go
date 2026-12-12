@@ -3294,15 +3294,101 @@ var registry = map[string]Metric{
 	},
 	"cpuPackagePowerW": {
 		Name: "cpuPackagePowerW", Unit: UnitWatts,
-		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0",
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled \"Grace Power Socket\" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a where neither is readable, which is the default for an unprivileged pod on x86; never 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPackagePowerSource": {
+		Name: "cpuPackagePowerSource", Unit: UnitNone,
+		Description:  "where cpuPackagePowerW came from: energy_counter, acpi_power_meter or none. A label",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"cpuPackageTempPeakC": {
 		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
-		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp. n/a where none is readable",
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace). cpuTempSource says which. n/a where none is readable",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuTempSource": {
+		Name: "cpuTempSource", Unit: UnitNone,
+		Description:  "where cpuPackageTempPeakC came from: hwmon (k10temp or coretemp), acpitz or none. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// The host CPU under load (#951): throttle counters, the clock the loaded
+	// cores held, and machine checks, all over cpu-bench's own run. n/a is a
+	// platform without the interface; a present but unreadable one is omitted.
+	"cpuThrottleEventsDelta": {
+		Name: "cpuThrottleEventsDelta", Unit: UnitNone,
+		Description:       "thermal-throttle events during the run: cpuCoreThrottleEventsDelta plus cpuPackageThrottleEventsDelta. A part that clocks down under all-core load shows here even when no throughput floor is gated. n/a where no CPU has thermal_throttle (AMD, Arm); omitted when some CPU's counters are unreadable. Gate Equal 0, RequiredIfMeasurable",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuCoreThrottleEventsDelta": {
+		Name: "cpuCoreThrottleEventsDelta", Unit: UnitNone,
+		Description:       "core_throttle_count added during the run, summed over the pod's CPUs (/sys/devices/system/cpu/cpu*/thermal_throttle). n/a and omitted as cpuThrottleEventsDelta",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuPackageThrottleEventsDelta": {
+		Name: "cpuPackageThrottleEventsDelta", Unit: UnitNone,
+		Description:       "package_throttle_count added during the run, read once per socket the pod's CPUs are on. n/a and omitted as cpuThrottleEventsDelta",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqMinMHz": {
+		Name: "cpuFreqMinMHz", Unit: UnitMegahertz,
+		Description:       "lowest scaling_cur_freq of any loaded core in any once-a-second sample during the all-core FMA phases (the AVX-512 phase excluded, as it lowers the clock by design). n/a where no CPU has cpufreq; omitted when some loaded CPU's is unreadable",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqMedianMHz": {
+		Name: "cpuFreqMedianMHz", Unit: UnitMegahertz,
+		Description:       "the clock the loaded cores held during the all-core FMA phases: per socket, the median over samples of each sample's median core; the lowest socket. n/a and omitted as cpuFreqMinMHz",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqMedianOfMaxPct": {
+		Name: "cpuFreqMedianOfMaxPct", Unit: UnitPercent,
+		Description:       "each socket's cpuFreqMedianMHz as a percentage of its cpuinfo_max_freq (the hardware ceiling, single-core turbo where the driver reports it, so a healthy all-core figure sits below 100); the lowest socket. n/a and omitted as cpuFreqMinMHz, and omitted where cpuinfo_max_freq is unreadable",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqSamples": {
+		Name: "cpuFreqSamples", Unit: UnitNone,
+		Description:  "how many once-a-second frequency samples the cpuFreq* figures are built from",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuMceCorrected": {
+		Name: "cpuMceCorrected", Unit: UnitNone,
+		Description:  "kernel log lines reporting a CORRECTED hardware error during the run (x86 machine-check bank records and \"events logged\", GHES corrected, EDAC CE), classified by pkg/kernsig. Lines, not events: one error can print more than one. Omitted (never 0) without a readable /dev/kmsg, without the platform's error-reporting path, or when records were dropped. Gate with a ceiling",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceUncorrected": {
+		Name: "cpuMceUncorrected", Unit: UnitNone,
+		Description:  "kernel log lines reporting an UNCORRECTED hardware error during the run (x86 machine-check exceptions and bank records with UC set, GHES recoverable or fatal, EDAC UE, memory_failure), classified by pkg/kernsig. The runner exits CPU_BENCH_FAIL on any. Omitted as cpuMceCorrected. Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceSource": {
+		Name: "cpuMceSource", Unit: UnitNone,
+		Description:  "kmsg when cpuMceCorrected and cpuMceUncorrected were counted, none when they are omitted (stderr says why). A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	// PHY error deltas and LLDP cabling from fingerprint-probe (#725, #727). Same
 	// rules as the blocks around it: no topology held by the runner, n/a and never
