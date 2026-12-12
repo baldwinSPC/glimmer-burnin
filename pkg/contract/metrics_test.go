@@ -186,6 +186,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"peerLatencyMaxUs":           {UnitMicroseconds, ThresholdUseEvidence},
 		"peerLinkFloorGBs":           {UnitGigabytesPerSecond, ThresholdUseEvidence},
 		"peerLinksBelowFloor":        {UnitNone, ThresholdUseEvidence},
+		"xgmiLinksUnjudged":          {UnitNone, ThresholdUseEvidence},
 		"tcpThroughputGbps":          {UnitGigabitsPerSecond, ThresholdUseAcceptance},
 		"tcpRttUs":                   {UnitMicroseconds, ThresholdUseAcceptance},
 		"peakBandwidthGbps":          {UnitGigabitsPerSecond, ThresholdUseAcceptance},

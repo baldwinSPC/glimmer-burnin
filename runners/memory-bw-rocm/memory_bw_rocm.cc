@@ -447,6 +447,7 @@ struct PeerOutcome {
 	std::string reason;
 	std::vector<peermatrix::Cell> cells;
 	std::vector<std::string> topology;  // one evidence line per device
+	bool topologyKnown = false;         // sysfs stated the XGMI topology of at least one device
 	bool floorsDisabled = false;
 	double elapsedS = 0;
 };
@@ -535,6 +536,8 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 		}
 	}
 
+	out->topologyKnown = peermatrix::anyTopologyKnown(devs);
+
 	// Peer access, enabled once per ordered pair. A cell needs both ways: the
 	// write direction runs on the source and touches the destination's memory,
 	// the read direction the reverse. Without it hipMemcpyPeer silently stages
@@ -566,6 +569,7 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 			c.dst = dI;
 			c.srcXgmi = devs[s].xgmi;
 			c.dstXgmi = devs[d].xgmi;
+			c.topologyUnjudged = peermatrix::topologyUnjudged(devs, si, dI);
 			std::uint32_t linkType = 0, hops = 0;
 			if (hipExtGetLinkTypeAndHopCount(si, dI, &linkType, &hops) == hipSuccess) {
 				c.linkType = static_cast<int>(linkType);
@@ -820,6 +824,22 @@ static int runMain() {
 			std::printf("peerLinkFloorGBs=n/a\n");
 		}
 		std::printf("peer_links_floored=%d\npeerLinksBelowFloor=%d\n", ps.floored, ps.belowFloor);
+		// Pairs the XGMI topology could not judge (read for one end only).
+		// n/a where no device exposed a topology at all: those links are
+		// identified and judged by HIP ordinal and runtime link type alone.
+		if (peer.topologyKnown) {
+			std::printf("xgmiLinksUnjudged=%d\n", ps.unjudged);
+		} else {
+			if (peer.topology.size() == static_cast<std::size_t>(planCount)) {  // every device was read
+				std::printf("peer topology: xgmi topology not exposed on any device; links identified by HIP "
+				            "ordinal and judged by the runtime link type only\n");
+			}
+			std::printf("xgmiLinksUnjudged=n/a\n");
+		}
+		for (const std::string &p : ps.unjudgedPairs) {
+			std::fprintf(stderr, "memory-bw-rocm: xgmi link %s unjudged: topology read for one device only\n",
+			             p.c_str());
+		}
 		std::printf("peer_matrix_elapsed_s=%.1f\n", peer.elapsedS);
 	}
 
@@ -850,6 +870,14 @@ static int runMain() {
 				for (const std::string &s : ps.violations) v += (v.empty() ? "" : "; ") + s;
 				peer.exitCode = kExitFail;
 				peer.reason = "peer link below floor: " + v;
+			} else if (ps.unjudged > 0) {
+				// Not a skipped floor: a pair the hive may link could not be
+				// judged, so the matrix as a whole is unjudged.
+				std::string pairs;
+				for (const std::string &p : ps.unjudgedPairs) pairs += (pairs.empty() ? "" : ", ") + p;
+				peer.exitCode = kExitError;
+				peer.reason = "peer matrix: xgmi topology read for one device only on " + pairs +
+				              "; those links are unjudged, hardware unjudged";
 			}
 		}
 	}

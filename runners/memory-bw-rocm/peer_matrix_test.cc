@@ -225,11 +225,15 @@ void testReadXgmiIdentity() {
 	check(floorFor(devs, 0, 1, kLinkXGMI, 1, &part, &why) == 32.0, "two devices in one hive keep the floor");
 	check(floorFor(devs, 0, 2, kLinkXGMI, 1, &part, &why) == 0 && why.find("different xgmi hives") != std::string::npos,
 	      "devices in different hives are never held to a one-link floor");
-	check(floorFor(devs, 0, 3, kLinkXGMI, 1, &part, &why) == 0 && why.find("one device") != std::string::npos,
-	      "a topology read for one side only is not floored");
+	check(floorFor(devs, 0, 3, kLinkXGMI, 1, &part, &why) == 0 && why.find("unjudged") != std::string::npos,
+	      "a topology read for one side only is not floored, and says it is unjudged");
+	check(anyTopologyKnown(devs), "a node with any topology read is not the ordinal-only node");
+	check(!topologyUnjudged(devs, 0, 1) && !topologyUnjudged(devs, 0, 2), "full topologies are judged");
 	std::vector<DeviceInfo> bare = {dev("0000:05:00.0", 0x74a1), dev("0000:15:00.0", 0x74a1)};
 	check(floorFor(bare, 0, 1, kLinkXGMI, 1, &part, &why) == 32.0,
 	      "with no topology exposed on either side, the runtime decides as before");
+	check(!anyTopologyKnown(bare) && !topologyUnjudged(bare, 0, 1),
+	      "topology unreadable everywhere is the old behaviour, not unjudged");
 
 	// The link is named by hive and peer, not by ordinal alone.
 	Cell c = cell(0, 1, 48, 47, 32);
@@ -267,6 +271,47 @@ void testReadXgmiIdentity() {
 	check(known.find('=') == std::string::npos, "a topology line has no '='");
 }
 
+// One device of a hive whose xgmi_device_id is missing: every pair touching it
+// is UNJUDGED and counted, never silently unfloored.
+void testHalfTopologyIsUnjudged() {
+	FakeSysfs fs;
+	fs.device("0000:05:00.0", "77\n", "2\n");
+	fs.device("0000:15:00.0", "77\n", "3\n");
+	fs.device("0000:25:00.0", "77\n", nullptr);  // the hive is stated, the node ID is not
+	const std::string r = fs.root.string();
+	std::vector<DeviceInfo> devs = {dev("0000:05:00.0", 0x74a1), dev("0000:15:00.0", 0x74a1),
+	                                dev("0000:25:00.0", 0x74a1)};
+	for (DeviceInfo &d : devs) d.xgmi = readXgmiIdentity(r, d.pciAddress);
+
+	std::vector<Cell> cells;
+	for (int a = 0; a < 3; a++) {
+		for (int b = 0; b < 3; b++) {
+			if (a == b) continue;
+			const XgmiPart *part = nullptr;
+			std::string why;
+			Cell c = cell(a, b, 48, 48, 0);
+			c.srcXgmi = devs[static_cast<std::size_t>(a)].xgmi;
+			c.dstXgmi = devs[static_cast<std::size_t>(b)].xgmi;
+			c.topologyUnjudged = topologyUnjudged(devs, a, b);
+			c.floorGBs = floorFor(devs, a, b, kLinkXGMI, 1, &part, &c.noFloorWhy);
+			cells.push_back(c);
+		}
+	}
+	const Summary s = summarize(cells);
+	check(s.unjudged == 4 && s.unjudgedPairs.size() == 4, "the four pairs touching the half-read device are unjudged");
+	check(s.floored == 2, "the fully read pair keeps its floor both ways");
+	check(s.violations.empty(), "an unjudged pair is not a violation either");
+	bool named = false;
+	for (const std::string &p : s.unjudgedPairs) named = named || p == "0->2" || p == "2->0";
+	check(named, "an unjudged pair is named");
+
+	// Unreadable everywhere: nothing is unjudged.
+	FakeSysfs empty;
+	std::vector<DeviceInfo> old = {dev("0000:05:00.0", 0x74a1), dev("0000:15:00.0", 0x74a1)};
+	for (DeviceInfo &d : old) d.xgmi = readXgmiIdentity(empty.root.string(), d.pciAddress);
+	check(!anyTopologyKnown(old) && !topologyUnjudged(old, 0, 1), "an empty sysfs is the ordinal-only node");
+}
+
 void testPattern() {
 	std::vector<float> buf(1000);
 	for (std::size_t k = 0; k < buf.size(); k++) buf[k] = patternValue(3, k);
@@ -295,6 +340,7 @@ int main() {
 	testLinesCarryNoEquals();
 	testParseSysfsU64();
 	testReadXgmiIdentity();
+	testHalfTopologyIsUnjudged();
 	testMedian();
 	testPattern();
 	if (failures > 0) {

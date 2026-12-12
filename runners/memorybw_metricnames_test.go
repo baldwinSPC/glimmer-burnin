@@ -128,6 +128,7 @@ func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
 		"peerLinkFloorGBs=32.00",
 		"peer_link_floor_provenance=predicted",
 		"peerLinksBelowFloor=0",
+		"xgmiLinksUnjudged=0",
 	}, "\n")
 
 	res := runner.Parse("memory-bw", out, 0)
@@ -138,6 +139,7 @@ func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
 		"peerLatencyMaxUs":      "10.10",
 		"peerLinkFloorGBs":      "32.00",
 		"peerLinksBelowFloor":   "0",
+		"xgmiLinksUnjudged":     "0",
 	} {
 		got, ok := res.Metrics[name]
 		if !ok {
@@ -148,7 +150,7 @@ func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
 			t.Errorf("%q = %q, want %q", name, got, want)
 		}
 	}
-	for _, name := range []string{"peerLatencyMaxUs", "peerLinkFloorGBs", "peerLinksBelowFloor"} {
+	for _, name := range []string{"peerLatencyMaxUs", "peerLinkFloorGBs", "peerLinksBelowFloor", "xgmiLinksUnjudged"} {
 		m, known := contract.Lookup(name)
 		if !known {
 			t.Errorf("%q is emitted by memory-bw-rocm and must be registered", name)
@@ -159,8 +161,8 @@ func TestTheROCmPeerMatrixReachesTheCanonicalNames(t *testing.T) {
 		}
 	}
 	for name := range res.Metrics {
-		if strings.Contains(name, "cell") || strings.Contains(name, "->") ||
-			strings.Contains(strings.ToLower(name), "hive") || strings.Contains(strings.ToLower(name), "xgmi") {
+		if strings.Contains(name, "cell") || strings.Contains(name, "->") || strings.Contains(strings.ToLower(name), "hive") ||
+			(strings.Contains(strings.ToLower(name), "xgmi") && name != "xgmiLinksUnjudged") {
 			t.Errorf("a per-cell or topology evidence line became metric %q", name)
 		}
 	}
@@ -179,9 +181,11 @@ func TestAROCmNodeWithNoPeerAccessDeclaresTheMatrixUnmeasurable(t *testing.T) {
 		"peerWriteBandwidthMaxGBs=n/a",
 		"peerLatencyMaxUs=n/a",
 		"peerLinkFloorGBs=n/a",
+		"peer topology: xgmi topology not exposed on any device; links identified by HIP ordinal and judged by the runtime link type only",
+		"xgmiLinksUnjudged=n/a",
 	}, "\n")
 	res := runner.Parse("memory-bw", out, 0)
-	for _, name := range []string{"peerReadBandwidthGBs", "peerWriteBandwidthGBs", "peerLatencyMaxUs", "peerLinkFloorGBs"} {
+	for _, name := range []string{"peerReadBandwidthGBs", "peerWriteBandwidthGBs", "peerLatencyMaxUs", "peerLinkFloorGBs", "xgmiLinksUnjudged"} {
 		if _, measured := res.Metrics[name]; measured {
 			t.Errorf("%q arrived as a measurement with no peer access", name)
 		}

@@ -147,9 +147,13 @@ A floor is applied only where every fact behind it is established:
 - The runtime reports the pair as **XGMI with one hop**. A PCIe path is never
   held to an XGMI floor.
 - The XGMI topology agrees. When sysfs states a hive for both devices, they
-  are in the **same hive**. When it states a hive for only one of them, the
-  pair is inconsistent and gets no floor. When neither exposes one, the
-  runtime's link type and hop count decide alone.
+  must be in the **same hive**; devices in different hives have no XGMI link
+  and get no floor. When sysfs states the topology of only one device of a
+  pair, the pair is **unjudged**, not unfloored: it is counted in
+  `xgmiLinksUnjudged`, named on stderr, and the run settles **Error**. When
+  no device exposes a topology, the runtime's link type and hop count decide
+  alone, as before, a `peer topology: ... not exposed` line says so, and
+  `xgmiLinksUnjudged` is `n/a`.
 - The node is **not partitioned**. Two logical devices on one PCI function
   (CPX/DPX) share that part's links, and a whole-device floor would fail healthy
   hardware.

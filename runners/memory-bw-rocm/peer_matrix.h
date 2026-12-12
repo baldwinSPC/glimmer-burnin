@@ -42,10 +42,14 @@
 // violation names its link by them: "hive H, xgmi A->B" identifies the same
 // link across reboots, nodes and a fleet's records. The topology also gates the
 // floor: two devices sysfs places in DIFFERENT hives are not joined by one XGMI
-// link whatever the runtime reports, and a pair whose topology was read for one
-// side only is inconsistent, so neither carries a floor. A node where amdgpu
-// exposes no topology for either side (no XGMI, an older kernel) is judged by
-// the runtime's link type and hops alone, as before.
+// link whatever the runtime reports, so that pair carries no floor. A pair
+// whose topology was read for ONE side only is UNJUDGED, not unfloored: the
+// side that was read says the device is in a hive, so the pair may be a link,
+// and quietly skipping its floor would fail open. It is counted
+// (xgmiLinksUnjudged), named on stderr, and settles the run Error. A node
+// where amdgpu exposes no topology on ANY device (no XGMI, an older kernel) is
+// judged by the runtime's link type and hops alone, as before, and says so:
+// xgmiLinksUnjudged is n/a there.
 
 #pragma once
 
@@ -238,6 +242,21 @@ inline bool partitioned(const std::vector<DeviceInfo> &devs) {
 	return false;
 }
 
+// topologyUnjudged reports whether the pair src -> dst cannot be judged
+// because sysfs stated the XGMI topology of exactly one of its devices.
+inline bool topologyUnjudged(const std::vector<DeviceInfo> &devs, int src, int dst) {
+	return devs[static_cast<std::size_t>(src)].xgmi.known != devs[static_cast<std::size_t>(dst)].xgmi.known;
+}
+
+// anyTopologyKnown reports whether sysfs stated the XGMI topology of at least
+// one device. False is the old, ordinal-only node.
+inline bool anyTopologyKnown(const std::vector<DeviceInfo> &devs) {
+	for (const DeviceInfo &d : devs) {
+		if (d.xgmi.known) return true;
+	}
+	return false;
+}
+
 // floorFor is the predicted per-direction floor for the cell src -> dst, or 0
 // with *why set when no floor is established. part is set when one is.
 inline double floorFor(const std::vector<DeviceInfo> &devs, int src, int dst, int linkType, int hops,
@@ -249,8 +268,8 @@ inline double floorFor(const std::vector<DeviceInfo> &devs, int src, int dst, in
 	}
 	const DeviceInfo &a = devs[static_cast<std::size_t>(src)];
 	const DeviceInfo &b = devs[static_cast<std::size_t>(dst)];
-	if (a.xgmi.known != b.xgmi.known) {
-		*why = "xgmi topology read for one device of the pair only";
+	if (topologyUnjudged(devs, src, dst)) {
+		*why = "xgmi topology read for one device of the pair only: link unjudged";
 		return 0;
 	}
 	if (a.xgmi.known && a.xgmi.hiveId != b.xgmi.hiveId) {
@@ -287,6 +306,7 @@ inline double floorFor(const std::vector<DeviceInfo> &devs, int src, int dst, in
 struct Cell {
 	int src = 0, dst = 0;
 	XgmiIdentity srcXgmi, dstXgmi;  // the link's identity, where sysfs states it
+	bool topologyUnjudged = false;  // topology read for one end only; see topologyUnjudged()
 	bool reachable = false;  // peer access could be enabled both ways
 	int linkType = kLinkUnknown;
 	int hops = -1;
@@ -334,8 +354,10 @@ struct Summary {
 	int floored = 0;     // cells that carry a predicted floor
 	int belowFloor = 0;  // directions under their floor (a cell can count twice)
 	double floorGBs = 0; // the floor applied, when every floored cell shares one
+	int unjudged = 0;    // cells whose topology was read for one end only
 	std::vector<std::string> violations;
 	std::vector<std::string> unreachable;
+	std::vector<std::string> unjudgedPairs;
 };
 
 inline std::string pairName(int src, int dst) {
@@ -374,6 +396,12 @@ inline Summary summarize(const std::vector<Cell> &cells) {
 	bool firstR = true, firstW = true;
 	for (const Cell &c : cells) {
 		s.cells++;
+		// Counted whether or not the pair was reachable: an unreachable cell
+		// is no more judged than a measured one without its floor.
+		if (c.topologyUnjudged) {
+			s.unjudged++;
+			s.unjudgedPairs.push_back(cellName(c));
+		}
 		if (!c.reachable) {
 			s.unreachable.push_back(cellName(c));
 			continue;
