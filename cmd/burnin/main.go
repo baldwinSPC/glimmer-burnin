@@ -53,6 +53,7 @@ COMMANDS
   verify     check that a sealed results directory is unchanged
   sanitize   write a copy of a result that can leave the site
   agent      run the per-host node agent (systemd unit or DaemonSet)
+  release    return a node a failed run held out of service
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -90,6 +91,8 @@ func main() {
 		err = runSanitize(os.Args[2:])
 	case "agent":
 		err = runAgent(os.Args[2:])
+	case "release":
+		err = runRelease(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

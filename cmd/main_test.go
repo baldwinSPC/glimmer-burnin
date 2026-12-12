@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,7 +10,13 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
 )
 
 // The manager's own wiring, which nothing else in the suite can see.
@@ -28,7 +35,7 @@ import (
 // negative side of this — that the shipped ClusterRole does NOT grant secrets
 // list or watch — and that assertion is only safe because of this option.
 func TestSecretsAreKeptOutOfTheManagerCache(t *testing.T) {
-	opts := managerOptions(":8080", ":8081", true, "glimmer-burnin-system")
+	opts := managerOptions(":8080", ":8081", true, "glimmer-burnin-system", true)
 	if opts.Client.Cache == nil {
 		t.Fatal("no client cache options: Secrets would be read through the cache, which needs " +
 			"list+watch RBAC on every secret in the cluster")
@@ -58,7 +65,7 @@ func TestSecretsAreKeptOutOfTheManagerCache(t *testing.T) {
 // config/manager grants leases in ONE namespace: electing in a different one
 // fails as a permission error that reads like a bug in the operator.
 func TestLeaderElectionNamespaceIsExplicitRatherThanInferred(t *testing.T) {
-	opts := managerOptions(":8080", ":8081", true, "glimmer-burnin-system")
+	opts := managerOptions(":8080", ":8081", true, "glimmer-burnin-system", true)
 	if opts.LeaderElectionNamespace != "glimmer-burnin-system" {
 		t.Errorf("LeaderElectionNamespace = %q, want the namespace POD_NAMESPACE supplied",
 			opts.LeaderElectionNamespace)
@@ -74,7 +81,7 @@ func TestLeaderElectionNamespaceIsExplicitRatherThanInferred(t *testing.T) {
 
 	// An empty POD_NAMESPACE keeps controller-runtime's own inference, so a pod
 	// that does not project the downward API behaves exactly as before.
-	if got := managerOptions(":8080", ":8081", true, "").LeaderElectionNamespace; got != "" {
+	if got := managerOptions(":8080", ":8081", true, "", true).LeaderElectionNamespace; got != "" {
 		t.Errorf("LeaderElectionNamespace = %q with no POD_NAMESPACE, want the empty value that "+
 			"leaves the existing inference in place", got)
 	}
@@ -191,4 +198,58 @@ func shippedManagerContainer(t *testing.T) map[string]any {
 	}
 	t.Fatal("the Deployment has no container named \"manager\"")
 	return nil
+}
+
+// TestTheCacheHoldsOnlyWhatTheOperatorOwns guards --cache-owned-only (issue
+// #636). The operator creates every Pod and Service it reads, always with the
+// run label; a selector that did not match them would make the controller
+// blind to its own pods, and no selector at all puts every pod in the cluster
+// in its memory.
+func TestTheCacheHoldsOnlyWhatTheOperatorOwns(t *testing.T) {
+	opts := managerOptions(":8080", ":8081", true, "glimmer-burnin-system", true)
+	owned := labels.Set{controller.OwnedObjectLabel: "run1"}
+	foreign := labels.Set{"app": "somebody-else"}
+	for _, obj := range []client.Object{&corev1.Pod{}, &corev1.Service{}} {
+		var by *cache.ByObject
+		for k, v := range opts.Cache.ByObject {
+			if fmt.Sprintf("%T", k) == fmt.Sprintf("%T", obj) {
+				v := v
+				by = &v
+			}
+		}
+		if by == nil || by.Label == nil {
+			t.Errorf("%T is cached with no label selector", obj)
+			continue
+		}
+		if !by.Label.Matches(owned) {
+			t.Errorf("%T selector %q does not match the operator's own objects", obj, by.Label)
+		}
+		if by.Label.Matches(foreign) {
+			t.Errorf("%T selector %q matches objects the operator did not create", obj, by.Label)
+		}
+	}
+	if !disabled[*corev1.ConfigMap](opts) {
+		t.Error("ConfigMaps are cached: the ConfigMap sink's map is user-named and unlabelled, so it must be read directly")
+	}
+	if opts.Cache.DefaultTransform == nil {
+		t.Error("managedFields are not stripped from cached objects")
+	}
+
+	// Off is what the operator did before: Secrets bypassed, nothing else scoped.
+	off := managerOptions(":8080", ":8081", true, "glimmer-burnin-system", false)
+	if len(off.Cache.ByObject) != 0 || off.Cache.DefaultTransform != nil || disabled[*corev1.ConfigMap](off) {
+		t.Error("--cache-owned-only=false still scopes the cache")
+	}
+	if !disabled[*corev1.Secret](off) {
+		t.Error("--cache-owned-only=false stopped bypassing the cache for Secrets")
+	}
+}
+
+func disabled[T client.Object](opts ctrl.Options) bool {
+	for _, obj := range opts.Client.Cache.DisableFor {
+		if _, ok := obj.(T); ok {
+			return true
+		}
+	}
+	return false
 }
