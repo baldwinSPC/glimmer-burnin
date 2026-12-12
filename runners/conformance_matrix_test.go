@@ -4,6 +4,7 @@
 package runners
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -94,6 +95,20 @@ var conformanceMatrix = map[string]conformance{
 					"BURNIN_DURATION_SECONDS": "10"},
 				setup: func(t *testing.T, c *caseDirs) {
 					c.script(t, "fi_info", `/bin/echo "fi_getinfo: -61 (No data available)"`+"\nexit 1")
+				},
+				want:   runner.VerdictError,
+				marker: `^FABRIC_BW_ERROR: `,
+			},
+			{
+				// A provider list nobody can read is no provider at all, and
+				// what fi_info said is echoed into the reason — so the fake
+				// says something hostile and the echo must stay on its line.
+				id: caseTruncatedOutput, name: "fi_info prints no provider list",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"BURNIN_DURATION_SECONDS": "10"},
+				setup: func(t *testing.T, c *caseDirs) {
+					c.file(t, "fi_info.out", "fi_info: provider table follows"+canary)
+					c.script(t, "fi_info", "/bin/cat "+c.dir+"/fi_info.out")
 				},
 				want:   runner.VerdictError,
 				marker: `^FABRIC_BW_ERROR: `,
@@ -253,6 +268,18 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^REDFISH_OOB_ERROR: `,
 			},
+			{
+				// A BMC that accepts the connection and then says nothing:
+				// every GET is bounded, so discovery gives up and the run is
+				// unjudged instead of hanging until the pod's deadline.
+				id: caseTimeout, name: "BMC accepts and never answers",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "5",
+					"BURNIN_REDFISH_ENDPOINT": "https://{stallAddr}",
+					"BURNIN_REDFISH_USERNAME": "burnin", "BURNIN_REDFISH_PASSWORD": "not-a-secret"},
+				setup:  stallingListener("stallAddr"),
+				want:   runner.VerdictError,
+				marker: `^REDFISH_OOB_ERROR: `,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {"redfish-oob/main_test.go:TestFailedReadsAreOmittedNotNA"},
@@ -267,7 +294,6 @@ var conformanceMatrix = map[string]conformance{
 			caseToolNotFound: "drives no external tool; the HTTPS client is in-process",
 		},
 		gaps: map[caseID]string{
-			caseTimeout: "every GET is bounded (requestTimeout, 15s), but no test drives a BMC that stalls; follow-up",
 			caseSIGTERM: "no SIGTERM handling; the sampling window opens only after a complete discovery of a " +
 				"live https BMC, and no fixture BMC is wired into the black-box harness",
 		},
@@ -510,6 +536,35 @@ var conformanceMatrix = map[string]conformance{
 				absent: []string{"ecc_errors"},
 			},
 			{
+				// The part answers N/A for its ECC mode and every ECC and
+				// row-remap counter: it has no ECC subsystem NVML can see
+				// (GB10). That is the one positive fact that makes n/a legal.
+				// The GPU name carries the canary inside a quoted CSV field.
+				id: caseTelemetryMissing, name: "part reports no ECC subsystem",
+				env: hostHealthEnv("{dir}/kmsg", "{bin}/nvidia-smi"),
+				setup: func(t *testing.T, c *caseDirs) {
+					emptyKmsg(t, c)
+					fakeNvidiaSMI(t, c, map[string]string{"name": `"NVIDIA GB10` + canary + `"`})
+				},
+				want:         runner.VerdictPass,
+				values:       map[string]string{"nvml_status": "ok"},
+				unmeasurable: []string{"ecc_errors", "rows_remapped"},
+			},
+			{
+				// ECC is Enabled, so the part HAS the counters, and they come
+				// back N/A: our failure to read them, which must be omitted
+				// rather than dressed up as the hardware's declaration.
+				id: caseCounterUnreadable, name: "ECC enabled, counters N/A",
+				env: hostHealthEnv("{dir}/kmsg", "{bin}/nvidia-smi"),
+				setup: func(t *testing.T, c *caseDirs) {
+					emptyKmsg(t, c)
+					fakeNvidiaSMI(t, c, map[string]string{"ecc.mode.current": "Enabled"})
+				},
+				want:   runner.VerdictPass,
+				values: map[string]string{"nvml_status": "ok"},
+				absent: []string{"ecc_errors", "rows_remapped"},
+			},
+			{
 				id: caseTruncatedOutput, name: "nvidia-smi output cut off mid-row",
 				env: hostHealthEnv("{dir}/kmsg", "{bin}/nvidia-smi"),
 				setup: func(t *testing.T, c *caseDirs) {
@@ -668,7 +723,7 @@ var conformanceMatrix = map[string]conformance{
 			{
 				id: caseNoDevice, name: "node scope with no accelerator",
 				env:           map[string]string{"BURNIN_DURATION_SECONDS": "10"},
-				requireAbsent: []string{"/proc/driver/nvidia/gpus/*"},
+				requireAbsent: []string{"/proc/driver/nvidia/gpus/*", "/dev/nvidia[0-9]*"},
 				want:          runner.VerdictSkip,
 				marker:        `^NCCL_SKIP: `,
 			},
@@ -676,7 +731,7 @@ var conformanceMatrix = map[string]conformance{
 				id: caseNoDevice, name: "Pair client with no accelerator",
 				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
 					"BURNIN_DURATION_SECONDS": "10"},
-				requireAbsent: []string{"/proc/driver/nvidia/gpus/*"},
+				requireAbsent: []string{"/proc/driver/nvidia/gpus/*", "/dev/nvidia[0-9]*"},
 				want:          runner.VerdictSkip,
 				marker:        `^NCCL_SKIP: `,
 			},
@@ -710,6 +765,25 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^RVS_DIAG_ERROR: `,
 			},
+			{
+				// The kubelet's SIGTERM while RVS runs: the run is cut short,
+				// whatever the runner does with the signal, and must not read
+				// as a pass or a skip.
+				id: caseSIGTERM, name: "SIGTERM while RVS runs",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "30", "BURNIN_RVS_BIN": "{bin}/rvs",
+					"BURNIN_RVS_KFD_PATH": "/dev/null"},
+				setup:  fakeRVS("exec /bin/sleep 30"),
+				during: signalAfter(1500*time.Millisecond, sigterm),
+				want:   runner.VerdictError,
+			},
+			{
+				id: caseTelemetryMissing, name: "RVS exits 0 and writes no result file",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "30", "BURNIN_RVS_BIN": "{bin}/rvs",
+					"BURNIN_RVS_KFD_PATH": "/dev/null"},
+				setup:  fakeRVS("/bin/cat {dir}/rvs.out"),
+				want:   runner.VerdictError,
+				marker: `^RVS_DIAG_ERROR: `,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseNoDevice:          {"rvs-diag/run_test.go:TestNoDevicesIsAnErrorNeverASkip"},
@@ -719,9 +793,6 @@ var conformanceMatrix = map[string]conformance{
 			caseFaultMidWindow:    {"rvs-diag/run_test.go:TestAFailedModuleExitsOneEvenWhenRVSExitsZero"},
 			caseTruncatedOutput:   {"rvs-diag/run_test.go:TestATruncatedFileIsAnErrorNotAPass"},
 			caseTimeout:           {"rvs-diag/run_test.go:TestTheRunnerBoundsItselfAtTheDuration"},
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "no test sends SIGTERM while RVS runs; the runner bounds itself at the duration instead; follow-up",
 		},
 	},
 
@@ -950,6 +1021,85 @@ func hostHealthEnv(kmsg, smi string) map[string]string {
 		"BURNIN_KERN_LOG_PATHS":   "{dir}/absent-kern.log",
 		"BURNIN_SYSFS_ROOT":       "{dir}/sys",
 		"BURNIN_NVIDIA_SMI":       smi,
+		// Neither the host's kernel command line nor its /proc/uptime may
+		// steer a case: both are read with a host default otherwise.
+		"BURNIN_CMDLINE_PATH": "{dir}/absent-cmdline",
+		"BURNIN_PROC_ROOT":    "{dir}/absent-proc",
+	}
+}
+
+// fakeNvidiaSMI writes an nvidia-smi that answers any --query-gpu for one GPU:
+// index 0, a driver version, the given field values, and "[N/A]" for every
+// other field. Any other invocation prints nothing and succeeds.
+func fakeNvidiaSMI(t *testing.T, c *caseDirs, fields map[string]string) {
+	t.Helper()
+	values := map[string]string{"index": "0", "name": "NVIDIA GB10", "driver_version": "580.82.09"}
+	for k, v := range fields {
+		values[k] = v
+	}
+	var cases strings.Builder
+	for k, v := range values {
+		c.file(t, "smi/"+k, v)
+		cases.WriteString("\t" + k + ") v=$(/bin/cat '" + c.dir + "/smi/" + k + "') ;;\n")
+	}
+	c.script(t, "nvidia-smi", `q=""
+for a in "$@"; do case "$a" in --query-gpu=*) q="${a#--query-gpu=}" ;; esac; done
+[ -n "$q" ] || exit 0
+out=""
+IFS=,
+for f in $q; do
+	case "$f" in
+`+cases.String()+`	*) v="[N/A]" ;;
+	esac
+	if [ -z "$out" ]; then out="$v"; else out="$out, $v"; fi
+done
+/usr/bin/printf '%s\n' "$out"`)
+}
+
+// fakeRVS writes an rvs that answers --version and runs body for the
+// diagnostic itself. "{dir}" in body is the case directory; the file rvs.out
+// there holds a first line of prose followed by the canary.
+func fakeRVS(body string) func(*testing.T, *caseDirs) {
+	return func(t *testing.T, c *caseDirs) {
+		c.file(t, "rvs.out", "rvs: no device answered"+canary)
+		c.script(t, "rvs", `case "$1" in
+--version) /bin/echo "1.2.0" ;;
+*) `+strings.ReplaceAll(body, "{dir}", c.dir)+` ;;
+esac`)
+	}
+}
+
+// stallingListener opens a TCP listener on loopback that accepts every
+// connection and never writes a byte, and publishes its address as {name}.
+func stallingListener(name string) func(*testing.T, *caseDirs) {
+	return func(t *testing.T, c *caseDirs) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var held []net.Conn
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				held = append(held, conn)
+			}
+		}()
+		t.Cleanup(func() {
+			_ = l.Close()
+			<-done
+			for _, conn := range held {
+				_ = conn.Close()
+			}
+		})
+		if c.vars == nil {
+			c.vars = map[string]string{}
+		}
+		c.vars[name] = l.Addr().String()
 	}
 }
 
