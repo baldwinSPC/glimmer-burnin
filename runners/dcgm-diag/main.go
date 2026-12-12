@@ -215,7 +215,9 @@ func run() int {
 	// SIGKILL that publishes nothing at all.
 	budget := cfg.duration
 	if budget <= 0 {
-		budget = 4 * levelBudget(spec.level)
+		// The GPU count is not known yet, so bound at the 8-GPU figure; level 1
+		// does not scale, so the smoke default stays at 4 minutes.
+		budget = 4 * levelBudgetFor(spec.level, 8)
 		logf("BURNIN_DURATION_SECONDS is unset; bounding the diagnostic at %s", budget)
 	}
 	diagTimeout := resolveDiagTimeout(cfg.diagTimeout, budget)
@@ -261,6 +263,22 @@ func run() int {
 	}
 	if code, marker, msg, done := gpuCountOutcome(gpus); done {
 		return finish(out, rep, code, marker, msg)
+	}
+
+	// The budgets scale with the device count, which is only known now. Re-check
+	// the level against it: an explicit level that cannot fit this many GPUs in
+	// the duration is refused before the diagnostic starts rather than cut off
+	// mid-run, and a derived level is re-derived for the real device count.
+	if gpus > 4 {
+		scaled, err := resolveRunFor(cfg.level, cfg.tests, cfg.duration, gpus)
+		if err != nil {
+			return finish(out, rep, exitError, markerError, err.Error())
+		}
+		if scaled.level != spec.level {
+			spec = scaled
+			rep.setInt(keyDiagLevel, int64(spec.level))
+			logf("%d GPUs: level re-derived to %d from the scaled budgets", gpus, spec.level)
+		}
 	}
 
 	s := newSampler(cfg)

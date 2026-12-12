@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -366,6 +367,89 @@ func RefuseCapabilitiesWithoutRunAsUserZero(tests []Test) error {
 			"non-root uid without ambient capabilities, and this would produce a probe that silently "+
 			"reads nothing rather than an error naming why: %s",
 		len(bad), strings.Join(bad, "; "))
+}
+
+// dcgmLevelBudgets4 and dcgmLevelBudgets8 are the minimum durations, indexed by
+// DCGM run level (index 0 unused), for a 4-GPU and an 8-GPU node. They are
+// NVIDIA's published figures: the DCGM Diagnostics user guide's run-level table
+// (r2 < 2.5 min / 10.5 min, r3 < 10 min / 35 min, r4 < 45 min / 2.25 h on 4 / 8
+// GPUs) and the dcgmi diag reference (level 3 "approximately 15 minutes").
+//
+// This duplicates runners/dcgm-diag's levelBudgets because a runner image
+// builds as a throwaway module and cannot import this package; both are pinned
+// to the same literals by their own tests.
+var (
+	dcgmLevelBudgets4 = [5]time.Duration{1: time.Minute, 2: 150 * time.Second, 3: 15 * time.Minute, 4: 45 * time.Minute}
+	dcgmLevelBudgets8 = [5]time.Duration{1: time.Minute, 2: 630 * time.Second, 3: 35 * time.Minute, 4: 135 * time.Minute}
+)
+
+// DCGMLevelBudget is the minimum duration for a DCGM run level on a node with
+// the given GPU count: the 4-GPU figure up to 4 GPUs (and when the count is not
+// known, gpus <= 0), the 8-GPU figure up to 8, and the 8-GPU figure per started
+// group of 8 beyond that.
+func DCGMLevelBudget(level, gpus int) time.Duration {
+	if level < 1 || level > 4 {
+		return 0
+	}
+	switch {
+	case gpus <= 4:
+		return dcgmLevelBudgets4[level]
+	case gpus <= 8:
+		return dcgmLevelBudgets8[level]
+	default:
+		return dcgmLevelBudgets8[level] * time.Duration((gpus+7)/8)
+	}
+}
+
+var dcgmLevelNames = map[string]int{
+	"1": 1, "2": 2, "3": 3, "4": 4,
+	"short": 1, "quick": 1, "medium": 2, "long": 3, "xlong": 4,
+}
+
+// RefuseDCGMDurationBelowLevel rejects a dcgm-diag test whose literal
+// BURNIN_DCGM_LEVEL needs more time than the test's durationSeconds, before any
+// node is touched. The runner makes the same check at start-up as a backstop
+// (and again once it has counted the GPUs); this is the early one, so a
+// profile that could never complete refuses instead of occupying a node.
+//
+// gpus is the target's GPU count, or 0 when it is not known at plan time, in
+// which case the 4-GPU basis applies and the runner rescales on the node. An
+// unset duration (0) is never refused: the runner bounds itself. A level that
+// is not a literal env value, or not recognised, is left to the runner, which
+// owns the spelling rules. Soak tests are skipped: their per-pod duration is
+// segmented.
+func RefuseDCGMDurationBelowLevel(tests []Test, gpus int) error {
+	for _, t := range tests {
+		if t.Spec.Kind != api.KindDCGMDiag || t.Spec.DurationSeconds <= 0 ||
+			t.Spec.Soak != nil || t.Spec.Runner == nil {
+			continue
+		}
+		for _, e := range t.Spec.Runner.Env {
+			if e.Name != "BURNIN_DCGM_LEVEL" || e.ValueFrom != nil {
+				continue
+			}
+			level, ok := dcgmLevelNames[strings.ToLower(strings.TrimSpace(e.Value))]
+			if !ok {
+				continue
+			}
+			have := time.Duration(t.Spec.DurationSeconds) * time.Second
+			if need := DCGMLevelBudget(level, gpus); have < need {
+				return fmt.Errorf(
+					"test %q asks for DCGM level %d, which needs at least %s (NVIDIA's documented runtime on a "+
+						"%s), but durationSeconds is %s: raise the duration or lower the level — the runner "+
+						"never downgrades a level for you, and the run is refused before any node is touched",
+					t.Name, level, need, dcgmBasis(gpus), have)
+			}
+		}
+	}
+	return nil
+}
+
+func dcgmBasis(gpus int) string {
+	if gpus <= 0 {
+		return "4-GPU node; the target's GPU count is not known at plan time"
+	}
+	return fmt.Sprintf("%d-GPU node", gpus)
 }
 
 // RefuseMisplacedRedfish rejects a profile whose spec.redfish and kind

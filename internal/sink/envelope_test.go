@@ -572,3 +572,33 @@ func TestCheckpointDeltaCarriesOnlyChangedMetrics(t *testing.T) {
 		t.Fatal("terminal envelope must release the run's checkpoint state")
 	}
 }
+
+// A predicted gate's provenance survives the crossing from the stored verdict
+// into the envelope, per gate, and the envelope says the pass is provisional
+// (#767). Without both, a pass against bars derived from a datasheet reaches a
+// consumer looking exactly like a pass against a measured baseline.
+func TestEnvelopeMarksPredictedGates(t *testing.T) {
+	run := sampleRun()
+	env := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, PhaseKey(run.Status.Phase), time.Unix(1750000100, 0), nil, false, nil)
+	if env.ProvisionalThresholds {
+		t.Fatal("a run with no predicted gate is marked provisional")
+	}
+
+	run.Status.Results[0].Applied = []burninv1alpha1.AppliedGate{
+		{Index: 0, Metric: "hostToDeviceBandwidthGBs", Comparison: "GreaterThanOrEqual", Value: "32", Provenance: "predicted"},
+	}
+	run.Status.Results[0].Violations = []burninv1alpha1.Violation{
+		{Index: 1, Metric: "peerReadBandwidthGBs", Cause: "Measurement", Kind: "Unsatisfied", Provenance: "predicted"},
+	}
+	env = EnvelopeFor(run, "p", contract.ReasonPhaseChanged, PhaseKey(run.Status.Phase), time.Unix(1750000100, 0), nil, false, nil)
+	if !env.ProvisionalThresholds {
+		t.Error("a satisfied predicted gate did not mark the envelope provisional")
+	}
+	r := env.Results[0]
+	if r.Applied[0].Provenance != "predicted" || r.Violations[0].Provenance != "predicted" {
+		t.Errorf("per-gate provenance dropped in conversion: applied %+v violations %+v", r.Applied, r.Violations)
+	}
+	if err := env.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

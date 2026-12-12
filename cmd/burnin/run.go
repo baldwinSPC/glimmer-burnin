@@ -60,6 +60,19 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --allow-host-path extra host directory a test may mount from (repeatable).
+                    Defaults: /dev /sys /opt /mnt. /, /etc, /root, /boot, /proc,
+                    /run, /var/run, container-runtime state and *.sock files
+                    are refused whatever is allowed
+  --pull            always|missing|never (default missing). never is refused
+                    for an image not pinned by digest
+  --allow-image     a tag-pinned image reference to accept as written
+                    (repeatable). Any other image must be name@sha256:<digest>
+  --cosign-key      verify every image's signature with this cosign public key
+  --cosign-identity, --cosign-identity-regexp, --cosign-issuer
+                    verify keyless signatures instead. Verification shells out
+                    to cosign and refuses to run without it; the image that
+                    runs is the verified digest, not the tag
   --nodes a,b,c     with plan / --dry-run: preview each pairSchedule test's
                     pairs and waves over these nodes, as a cluster would plan
                     them (Bipartite sides are chosen by node label in-cluster
@@ -81,6 +94,32 @@ FLAGS
                     sealed --results-dir into ATTESTATION.dsse.json and every
                     --sink-url delivery into its Burnin-Attestation header
                     (check with "burnin verify --key PUB.pem DIR")
+  --detach          run in the background, in a session of its own, so a
+                    dropped SSH connection does not end it (needs --results-dir)
+  --log FILE        where a detached run writes its output
+                    (default: <results-dir>.log)
+  --max-interruptions N
+                    a soak's interruption budget: segments lost to a reboot, a
+                    crash or a stop, paid for before --retry-on-error (default 0)
+
+SOAKS THAT OUTLIVE THE SESSION
+
+  With --results-dir (and no --role or --rank) the run keeps a journal in the
+  results directory, fsync'd and replaced atomically, and a test with
+  spec.soak runs as the operator runs it: one container per segment, each
+  folded into the aggregate and sealed before the next starts. After a
+  reboot, a crash or a stop:
+
+    burnin resume DIR
+
+  continues at the next segment. The lost segment is charged as a
+  HostInterrupted interruption, the time the host sat idle is recorded as a gap
+  (continuity: maxLoadGapSeconds, loadDutyPct), and a host whose accelerators
+  or architecture changed is refused. A hangup (SIGHUP) does not stop a run.
+  To run under systemd instead of --detach:
+
+    systemd-run --unit burnin-soak --collect --same-dir \
+      burnin run -f suite.yaml --results-dir /var/lib/burnin/soak1
 
 VARIANTS
 
@@ -93,11 +132,18 @@ ACCELERATOR VISIBILITY
   There is no flag to request fewer accelerators than the machine has: an
   accelerator runner always gets --gpus all / --device nvidia.com/gpu=all
   (whichever the detected runtime prefers), so every device on the box is
-  visible inside the container. A multi-device runner (gpu-burn, thermal-soak,
+  visible inside the container. On an AMD host that means /dev/kfd plus the
+  render node of every AMD GPU (not other vendors' nodes), and the container
+  joins the host's numeric render/video/device-owner groups. A multi-device runner (gpu-burn, thermal-soak,
   clockprobe, compute-smoke, gemm-sweep — docs/dev/multi-device.md) measures
   every one of them and gates on the worst; a partial-allocation refusal
   (device_fold.h's budget check) never fires here, because "all" genuinely IS
   the allocation on bare metal.
+
+  For the same reason, a runner that reaches fewer devices than the PCI bus
+  lists for its vendor (or none, and skips) is a FAIL with the reason
+  ExpectedHardwareAbsent: a device the bus lists and the runtime cannot reach
+  has fallen off the bus or lost its driver.
 
 PROGRESS
 
@@ -136,16 +182,17 @@ N MACHINES (Group-scope tests)
   and BURNIN_ROLE is deliberately never set, so a runner cannot mistake rank 4
   for a client.
 
-    spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --node spark-a --results-dir r/
-    spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --root 10.0.0.11 \
+    spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --collective-id "$ID" --node spark-a --results-dir r/
+    spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --collective-id "$ID" --root 10.0.0.11 \
                         --node spark-b --results-dir r/
 
+  --collective-id s one string, identical on every rank of this run and new for
+                    each run (for example from uuidgen). Required with --rank.
+                    burnin merge refuses records whose ids are missing or
+                    differ, and derives the merged run's identity from it
   --rank i          this machine's 0-based rank
   --nranks n        how many ranks the collective has
   --root <ip|host>  rank 0's address; required on every rank but 0
-  --collective-id   a label shared by every rank of this collective (recommended).
-                    burnin merge refuses records whose ids differ, and derives
-                    the merged run's identity from it
 
   START RANK 0 FIRST, wait for its listener, then start the rest. There is no
   scheduler here to gate on readiness, so the ordering is yours.
@@ -175,7 +222,12 @@ type runFlags struct {
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
-	signKey    string
+	policy     policyFlags
+
+	detach           bool
+	logPath          string
+	maxInterruptions int
+	signKey          string
 }
 
 type multiFlag []string
@@ -183,7 +235,11 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
-func runRun(args []string) error {
+func runRun(args []string) error { return runRunWith(args, nil) }
+
+// runRunWith is `burnin run`, or a `burnin resume` of one: res is the journal
+// an earlier session left, re-opened and checked, or nil for a fresh run.
+func runRunWith(args []string, res *resumeRun) error {
 	var f runFlags
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -205,17 +261,36 @@ func runRun(args []string) error {
 	fs.StringVar(&f.pair.peerNode, "peer-node", "", "the peer's name, for messages only")
 	fs.IntVar(&f.group.rank, "rank", 0, "this machine's 0-based rank, for a Group-scope collective")
 	fs.IntVar(&f.group.nranks, "nranks", 0, "how many ranks the collective has")
-	fs.StringVar(&f.group.collective, "collective-id", "", "an id every rank of one collective shares; `burnin merge` refuses records with different ids")
+	fs.StringVar(&f.group.collective, "collective-id", "", "with --rank: an id every rank of this run shares; `burnin merge` refuses records whose ids are missing or differ")
 	fs.StringVar(&f.group.root, "root", "", "rank 0's address, which every other rank dials")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the envelope here when the run finishes")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
 	fs.StringVar(&f.sink.hmacKeyFile, "sink-hmac-key-file", "", "file holding a shared key (32+ bytes) for the Burnin-Signature-256 header")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
+	fs.BoolVar(&f.detach, "detach", false, "run in the background, surviving the session")
+	fs.StringVar(&f.logPath, "log", "", "where a detached run writes its output")
+	fs.IntVar(&f.maxInterruptions, "max-interruptions", 0, "a soak's interruption budget")
 	fs.StringVar(&f.signKey, "sign-key", "", "private key that signs the results and deliveries")
+
+	f.policy.register(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if res != nil {
+		// The directory the person named is the one being resumed, wherever
+		// the first session was told to write.
+		f.resultsDir = res.dir
+	}
+	if f.maxInterruptions < 0 {
+		return exitWith(exitError, fmt.Errorf("--max-interruptions must not be negative"))
+	}
+	if f.detach && os.Getenv(detachedEnv) == "" {
+		if f.resultsDir == "" {
+			return exitWith(exitError, fmt.Errorf("--detach needs --results-dir: a run nobody is watching must file its results somewhere"))
+		}
+		return startDetached(append([]string{"run"}, withoutDetach(args)...), f.resultsDir, f.logPath)
 	}
 	if len(f.files) == 0 {
 		fs.Usage()
@@ -243,6 +318,13 @@ func runRun(args []string) error {
 	rz, err := f.rendezvous(node)
 	if err != nil {
 		return exitWith(exitError, err)
+	}
+	if f.group.isGroup() {
+		if err := checkCollectiveID(f.group.collective); err != nil {
+			return exitWith(exitError, err)
+		}
+	} else if f.group.collective != "" {
+		return exitWith(exitError, fmt.Errorf("--collective-id is for --rank runs; nothing else records one"))
 	}
 
 	// The sink is built BEFORE anything runs. A missing token file or a
@@ -314,7 +396,15 @@ func runRun(args []string) error {
 	// hardware hours later.
 	lintPlan(resolved)
 
+	policy, err := f.policy.build()
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+
 	if f.dryRun {
+		if err := checkPolicy(resolved, policy); err != nil {
+			return exitWith(exitError, err)
+		}
 		printPlan(resolved)
 		printPairSchedules(os.Stdout, resolved, splitNodes(f.nodes))
 		return nil
@@ -323,13 +413,34 @@ func runRun(args []string) error {
 		return exitWith(exitError, fmt.Errorf("--nodes only previews a pair schedule; use it with burnin plan or --dry-run"))
 	}
 
+	for _, t := range resolved.Tests {
+		if spec, err := localrun.Translate(resolved, t); err == nil && spec.GPUAccess == localrun.GPUAMD {
+			if err := amdPreflight(); err != nil {
+				return exitWith(exitError, fmt.Errorf("%s: %w", t.Name, err))
+			}
+			break
+		}
+	}
+
 	rt, err := resolveRuntime(f.runtime)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
 
+	// Every image and mount is checked, and every image verified, before the
+	// first container starts: a refusal in the first second, not after the
+	// first test of a long suite has run.
+	if err := verifyPolicy(context.Background(), resolved, policy); err != nil {
+		return exitWith(exitError, err)
+	}
+	rt.Policy = policy
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A hangup is not a request to stop. An SSH session that drops sends one,
+	// and before #759 it ended the CLI while the container ran on with nobody
+	// to harvest it. A write to a terminal that is gone must not end it either.
+	survivesHangup()
 
 	fmt.Fprintf(os.Stderr, "burnin: %d test(s) on %s via %s\n", len(resolved.Tests), node, rt.Name())
 	if rz != nil && rz.Role == localrun.RoleServer {
@@ -340,9 +451,35 @@ func runRun(args []string) error {
 	// checkpoint and the final verdict carry it, so a consumer can join a
 	// soak's progress to its outcome — which is the entire point of publishing
 	// progress at all.
-	id, err := NewRunIdentity(node)
-	if err != nil {
-		return exitWith(exitError, err)
+	var id *RunIdentity
+	var journal *fileJournal
+	journalled := f.resultsDir != "" && rz == nil
+	if res != nil {
+		journal = res.j
+		if digest, err := planDigest(resolved); err != nil || digest != journal.st.PlanDigest {
+			return exitWith(exitError, fmt.Errorf("the suite no longer resolves to the plan this run started with "+
+				"(it was edited, or a variant or image changed); a soak cannot be continued under a different test"))
+		}
+		id = runIdentityOf(journal.st.Node, journal.st.RunUID, journal.st.Fingerprint)
+		if f := journal.st.InFlight; f != nil && f.Container != "" {
+			// A session that was killed outright never stopped its container;
+			// it must not burn alongside the segment that replaces it.
+			report, _ := rt.StopContainer(f.Container)
+			res.note.StoppedContainer = report
+		}
+		if err := journal.startSession(res.host, res.note); err != nil {
+			return exitWith(exitError, fmt.Errorf("opening a new session: %w", err))
+		}
+	} else {
+		if id, err = NewRunIdentity(node); err != nil {
+			return exitWith(exitError, err)
+		}
+		if journalled {
+			if journal, err = openFreshJournal(f.resultsDir, resolved, id, node, args, int32(f.maxInterruptions)); err != nil {
+				return exitWith(exitError, err)
+			}
+			defer journal.unlock()
+		}
 	}
 	// Every container carries the run's id, and one still running when the
 	// run is interrupted is stopped, with a line saying whether that was
@@ -359,13 +496,36 @@ func runRun(args []string) error {
 	}
 	hooks.OnCheckpoint = checkpointHook(ctx, os.Stderr, id, resolved, sender, rz)
 
-	report, runErr := localrun.Run(ctx, resolved, rt, hooks)
+	opts := localrun.Options{MaxInterruptions: int32(f.maxInterruptions)}
+	if journal != nil {
+		opts.Journal = journal
+		opts.MaxInterruptions = journal.st.MaxInterruptions
+		if res != nil {
+			opts.Resume = journal.resumeState(res.cause, res.from)
+		}
+	}
+	report, runErr := localrun.RunWithOptions(ctx, resolved, rt, hooks, opts)
+	if journal != nil {
+		end, finished := "completed", runErr == nil && ctx.Err() == nil
+		switch {
+		case ctx.Err() != nil:
+			end = "stopped: " + stopReason()
+		case runErr != nil:
+			end = "stopped: " + runErr.Error()
+		}
+		if err := journal.endSession(end, finished); err != nil {
+			warn("the journal could not record how this session ended: %v", err)
+		}
+		if !finished {
+			fmt.Fprintf(os.Stderr, "burnin: the run is not over; continue it with: burnin resume %s\n", f.resultsDir)
+		}
+	}
 	if runErr != nil && ctx.Err() == nil {
 		return exitWith(exitError, runErr)
 	}
 
 	if f.resultsDir != "" {
-		fileResults(f.resultsDir, report, rz, resolved, signer)
+		fileResultsAs(f.resultsDir, id, report, rz, resolved, signer)
 	}
 
 	if sender != nil {
@@ -629,6 +789,13 @@ func printSummary(rep localrun.Report) {
 		rep.Phase, rep.Summary.Passed, rep.Summary.Failed, rep.Summary.Errored, rep.Summary.Skipped)
 
 	for _, r := range rep.Results {
+		if s := r.Segments; s != nil {
+			// Whether a passing soak was a soak: how much of it burned, and how
+			// continuously.
+			c := s.Continuity
+			fmt.Printf("\n%s: %d/%d segment(s) of %ds; %d interruption(s); longest gap in load %ds; load duty %s%%\n",
+				r.Name, s.Completed, s.Required, s.SegmentSeconds, c.Interruptions, c.MaxLoadGapSeconds, orDash(c.LoadDutyPct))
+		}
 		if r.Phase == api.RunPassed || r.Phase == api.RunSkipped {
 			continue
 		}
@@ -642,6 +809,13 @@ func printSummary(rep localrun.Report) {
 			fmt.Printf("  [%s] %s — %s\n", v.Cause, v.Metric, v.Reason)
 		}
 	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // writeResults lays out a results directory.
@@ -662,7 +836,18 @@ func requiredNames(p localrun.Plan) map[string]bool {
 // step's failure is a warning, never a changed verdict: the run happened, and
 // what is missing — unsealed, unsigned — is visible to 'burnin verify'.
 func fileResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan, signer attest.Signer) {
-	if err := writeResults(dir, rep, rz, p); err != nil {
+	id, err := NewRunIdentity(rep.Node)
+	if err != nil {
+		warn("results were not written: %v", err)
+		return
+	}
+	fileResultsAs(dir, id, rep, rz, p, signer)
+}
+
+// fileResultsAs writes, seals and (with a signer) signs a run's results under
+// the identity its checkpoints and delivered verdict carry.
+func fileResultsAs(dir string, id *RunIdentity, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan, signer attest.Signer) {
+	if err := writeResultsAs(dir, id, rep, rz, p); err != nil {
 		warn("results were not written: %v", err)
 		return
 	}
@@ -694,9 +879,23 @@ func thresholdsByName(p localrun.Plan) map[string][]api.Threshold {
 }
 
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
+	id, err := NewRunIdentity(rep.Node)
+	if err != nil {
+		return err
+	}
+	return writeResultsAs(dir, id, rep, rz, p)
+}
+
+// writeResultsAs files a run's results under the identity its checkpoints and
+// its delivered verdict carry, so the filed envelope is about the SAME run —
+// across every session of a resumed one, too.
+func writeResultsAs(dir string, id *RunIdentity, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
-	if err := os.MkdirAll(filepath.Join(dir, "raw"), 0o755); err != nil {
+	if err := privateDir(dir); err != nil {
+		return err
+	}
+	if err := privateSubdir(filepath.Join(dir, "raw")); err != nil {
 		return err
 	}
 
@@ -760,7 +959,7 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 		return writeJSON(filepath.Join(dir, "sidecar", "server-record.json"), rec)
 	}
 
-	env, err := EnvelopeFor(rep)
+	env, err := id.Final(rep)
 	if err != nil {
 		return err
 	}
@@ -768,12 +967,13 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 }
 
 func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return writePrivateFile(path, append(b, '\n'))
 }
+
+// amdPreflight checks the host for AMD device nodes. A variable so a test that
+// simulates an AMD machine (internal/simdevice) can supply its own answer.
+var amdPreflight = localrun.AMDPreflight

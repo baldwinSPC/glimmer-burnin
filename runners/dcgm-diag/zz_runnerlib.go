@@ -76,6 +76,30 @@ func metric(key, value string) {
 	fmt.Printf("%s=%s\n", key, sanitize(value))
 }
 
+// heartbeat is a loop's proof of progress: heartbeatSeq, a counter the loop
+// doing the work prints once per iteration (one window, one pass). The
+// operator's watchdog, and `burnin run`'s, read it while the runner is live and
+// record the attempt as an Error (HeartbeatLost) once it stops advancing for
+// longer than the test's heartbeatTimeoutSeconds — so a wedged loop costs one
+// bound instead of the rest of the deadline.
+//
+// It is a counter the LOOP advances, deliberately not a ticker goroutine: a
+// goroutine keeps ticking while the loop it vouches for is stuck in a hung
+// syscall or a tool that never returns, which is exactly the case the watchdog
+// exists to see. A loop iterating faster than every few seconds should beat on
+// a coarser boundary of its own; the counter has no clock so that this file
+// stays free of one. Not safe for concurrent use.
+type heartbeat struct{ seq int64 }
+
+// beat prints the next heartbeatSeq.
+func (h *heartbeat) beat() {
+	if h == nil {
+		return
+	}
+	h.seq++
+	metric("heartbeatSeq", strconv.FormatInt(h.seq, 10))
+}
+
 // envInt reads a positive integer from the environment, or falls back — and
 // says so on stderr, because a silently substituted default turns a typo in a
 // profile into a different test that reports under the intended test's name.

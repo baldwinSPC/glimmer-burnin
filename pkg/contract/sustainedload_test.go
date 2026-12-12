@@ -32,6 +32,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindVRAMPattern, true, "streams nearly all of device memory through write and read passes for its window; the retention pause is a small part of each round"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
 		{contract.KindCPUSoak, true, "every allowed core under a checked integer/FMA kernel for the whole window"},
+		{contract.KindHPLMxP, true, "a dense solve over every accelerator of every target node, repeated for the window: the rack-level worst case"},
 		{contract.KindDCGMDiag, true, "levels 3 and 4 run targeted_stress and sm_stress for ~15 min, and the level is a runner env var this operator must not read"},
 
 		{contract.KindComputeSmoke, false, "one GEMM in milliseconds; burst-only"},
@@ -43,6 +44,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindDiskSoak, false, "holds the DRIVE under load; the declaration serves a watchdog judging the accelerator and the CPU package, which it does not heat"},
 		{contract.KindNCCL, false, "a collective bandwidth measurement over the fabric"},
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
+		{contract.KindFabricBW, false, "the same right-now link question as ib-write-bw, asked through libfabric over any provider"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
 		{contract.KindTCPBaseline, false, "a plain-TCP throughput measurement, and one that refuses the management path"},
 		{contract.KindRedfishOOB, false, "an out-of-band Redfish read of the BMC; it touches no device on the node and applies no load"},
@@ -78,6 +80,8 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindCPUBench:        true,
 		contract.KindCPUSoak:         true,
 		contract.KindDiskSoak:        true,
+		contract.KindHPLMxP:          true,
+		contract.KindFabricBW:        true,
 		contract.KindRedfishOOB:      true,
 		contract.KindNodeCycle:       true,
 	}
@@ -122,6 +126,7 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		// Fill their window, but report no elapsed window yet, so the implicit
 		// elapsedS floor would fail every segment. A later decision.
 		contract.KindCPUSoak: false, contract.KindDiskSoak: false,
+		contract.KindHPLMxP: false, contract.KindFabricBW: false,
 		// No load at all: an out-of-band BMC read, and a reboot/power/link cycle.
 		contract.KindRedfishOOB: false, contract.KindNodeCycle: false,
 		// Holds load for its window, but its rounds are a pattern sweep with no

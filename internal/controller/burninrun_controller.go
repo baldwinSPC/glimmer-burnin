@@ -122,6 +122,10 @@ type BurnInRunReconciler struct {
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
 
+	// heartbeats is the heartbeat watchdog's soft state (see watchdog.go).
+	// Losing it on a restart delays a stall's detection and never causes one.
+	heartbeats heartbeatWatch
+
 	// FingerprintNamespace is where NodeFingerprints live, so a run can read the
 	// accelerator vendor of a node it is about to test and pick that vendor's
 	// runner image.
@@ -1292,6 +1296,9 @@ func (r *BurnInRunReconciler) advance(
 		if !launch {
 			return advancePending, none, nil
 		}
+		if paused, changed := r.pauseSegment(ctx, run, res, nodes); paused {
+			return advancePending, advanceEffect{dirty: changed}, nil
+		}
 		// The facility interlock. This is the single place a run can add load
 		// to the room, and the cap is enforced here rather than by slicing the
 		// target list up front so that it is honoured across tests, across
@@ -1301,6 +1308,8 @@ func (r *BurnInRunReconciler) advance(
 		if !oob && !w.admits(busy, nodes) {
 			return advancePending, none, nil
 		}
+		// Admitted: a soak resumed from an earlier run opens its result now.
+		r.resumeSoak(ctx, run, t, nodes)
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
 		r.expectAccelerators(ctx, node, newPod)
 		setRunNodeCount(newPod, len(p.Targets))
@@ -1310,6 +1319,13 @@ func (r *BurnInRunReconciler) advance(
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+		// Segment N runs on its own operands and compares its reference against the
+		// last segment that used the same ones. Prepended so
+		// an explicit spec.runner.env still wins.
+		if carry := segmentRunnerEnv(string(run.UID), &t.Spec, res); len(carry) > 0 && len(newPod.Spec.Containers) > 0 {
+			c := &newPod.Spec.Containers[0]
+			c.Env = append(carry, c.Env...)
 		}
 		if oob {
 			refusal, oobErr := r.prepareOutOfBand(ctx, run, p, t, newPod)
@@ -1419,6 +1435,13 @@ func (r *BurnInRunReconciler) advance(
 			// Scheduled but not executing. Nothing has been tested yet, so no
 			// result is opened and StartedAt stays unset.
 			return advanceRunning, none, nil
+		}
+		if verdict, ended := r.liveVerdict(ctx, t, nodes, &pod); ended {
+			// Recorded now, destroyed by step once the record is durable —
+			// the overdue rule, for a node lost or a runner hung under load.
+			stalled := pod
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, verdict)
+			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{&stalled}}, nil
 		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, &pod)
 		checkpointed := r.checkpoint(ctx, run, t, node, &pod)
@@ -1783,6 +1806,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	if podName != "" {
 		a.PodName = podName
 	}
+	recordContinuity(res, a, now)
 
 	// Only ever grows the history it is given, so it must run after the last
 	// write through `a` above and before anything can return.
@@ -1827,6 +1851,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	case burninv1alpha1.RunPassed:
 		if res.SegmentsRequired > 0 {
 			foldSegment(res, parsed)
+			publishContinuity(res)
 			if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
 				if final == burninv1alpha1.RunPassed {
 					// The one repeat a segmented test owes is the soak itself.
@@ -1909,6 +1934,14 @@ func (r *BurnInRunReconciler) completeAttempt(
 			})
 			return
 		}
+		if chargeInterruption(t, res, message) {
+			// The cluster took this segment, not the hardware: it is paid for
+			// from the soak's interruption budget and resumes at the SAME index,
+			// exactly as a retry would (see SoakSpec.MaxInterruptions).
+			res.Message = fmt.Sprintf("segment %d interrupted (%s); resuming (%d of %d interruption(s) allowed)",
+				res.SegmentsCompleted+1, message, res.Continuity.Interruptions, maxInterruptions(&t.Spec))
+			return
+		}
 		if res.ErrorRetries < retryOnErrorLimit(run) {
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
@@ -1959,7 +1992,9 @@ func (r *BurnInRunReconciler) completeAttempt(
 // attempt truncation and a controller restart mid-soak safe.
 func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
 	res.SegmentsCompleted++
+	prior := res.SegmentsCompleted - 1
 	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
+	res.AggregatedMetrics = foldSlopes(res.AggregatedMetrics, parsed.Metrics, deviceSeries(parsed.Artifacts), prior, res.SegmentSeconds)
 	res.Unmeasurable = foldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, res.AggregatedMetrics)
 	// A reader mid-soak wants the accumulated numbers, not the last window's:
 	// the soak is the thing being measured, and the window is an implementation
@@ -2325,11 +2360,12 @@ func violationsFor(out verdict.Outcome) []burninv1alpha1.Violation {
 	violations := make([]burninv1alpha1.Violation, 0, len(out.Violations))
 	for _, v := range out.Violations {
 		violations = append(violations, burninv1alpha1.Violation{
-			Index:  int32(v.Index),
-			Metric: v.Metric,
-			Cause:  string(v.Cause),
-			Kind:   string(v.Kind),
-			Reason: v.Reason,
+			Index:      int32(v.Index),
+			Metric:     v.Metric,
+			Cause:      string(v.Cause),
+			Kind:       string(v.Kind),
+			Reason:     v.Reason,
+			Provenance: string(v.Provenance),
 		})
 	}
 	return violations
@@ -2349,6 +2385,7 @@ func appliedFor(out verdict.Outcome) []burninv1alpha1.AppliedGate {
 			Metric:     a.Metric,
 			Comparison: string(a.Comparison),
 			Value:      a.Value,
+			Provenance: string(a.Provenance),
 		})
 	}
 	return applied

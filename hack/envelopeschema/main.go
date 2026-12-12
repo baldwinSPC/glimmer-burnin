@@ -50,9 +50,10 @@ type obj = map[string]any
 // testdata/envelopes holds one per release and the validator test enforces it.
 // A reader treats their absence as "not observed", never as zero.
 var addedAfterFirstRelease = map[string]bool{
-	"Envelope.baseline": true,
-	"Summary.errored":   true,
-	"Summary.skipped":   true,
+	"Envelope.baseline":              true,
+	"Envelope.provisionalThresholds": true,
+	"Summary.errored":                true,
+	"Summary.skipped":                true,
 }
 
 var timeType = reflect.TypeOf(time.Time{})

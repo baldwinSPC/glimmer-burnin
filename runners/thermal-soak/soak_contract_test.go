@@ -516,6 +516,72 @@ func rawFor(m map[string]string, want string) string {
 	return ""
 }
 
+// TestExtendedTelemetryKeysLandOnRegisteredNames pins the NVML telemetry the
+// soak engine reads beyond its sampled fields (#652): each raw key it can print
+// must canonicalise, in every soak kind, to the registry name below, and the
+// printed-key table must list exactly the keys the fold table folds, or a
+// metric would be folded and never printed (or the reverse).
+func TestExtendedTelemetryKeysLandOnRegisteredNames(t *testing.T) {
+	want := map[string]string{
+		"peak_mem_temp_c":         "peakMemTempC",
+		"min_thermal_margin_c":    "minThermalMarginC",
+		"peak_fan_speed_pct":      "peakFanSpeedPct",
+		"power_violation_s":       "powerViolationS",
+		"thermal_violation_s":     "thermalViolationS",
+		"board_limit_violation_s": "boardLimitViolationS",
+		"reliability_violation_s": "reliabilityViolationS",
+		"min_pcie_link_gen":       "minPcieLinkGen",
+		"min_pcie_link_width":     "minPcieLinkWidth",
+		"max_pcie_link_gen":       "maxPcieLinkGen",
+		"max_pcie_link_width":     "maxPcieLinkWidth",
+		"pcie_replay_count":       "pcieReplayErrors",
+		"enforced_power_limit_w":  "enforcedPowerLimitW",
+		"default_power_limit_w":   "defaultPowerLimitW",
+		"power_limit_ratio_pct":   "powerLimitRatioPct",
+	}
+	for _, kind := range []string{"thermal-soak", "gpu-burn", "power-swing"} {
+		for raw, canon := range want {
+			res := runner.Parse(kind, raw+"=1\n", 0)
+			if _, ok := res.Metrics[canon]; !ok || len(res.Metrics) != 1 {
+				t.Errorf("%s: %q parsed to %v, want exactly %q", kind, raw, res.Metrics, canon)
+			}
+			na := runner.Parse(kind, raw+"=n/a\n", 0)
+			if !na.IsUnmeasurable(canon) {
+				t.Errorf("%s: %q=n/a was not recorded as unmeasurable", kind, raw)
+			}
+			if _, ok := contract.Lookup(canon); !ok {
+				t.Errorf("%q is not registered", canon)
+			}
+		}
+	}
+
+	src, err := os.ReadFile(filepath.Join(thermalSoakDir, "soak_core.cuh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fold := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\{"([a-z0-9_]+)", devices::Fold::(?:Min|Max|Sum)\}`).FindAllStringSubmatch(string(src), -1) {
+		if _, ok := want[m[1]]; ok {
+			fold[m[1]] = true
+		}
+	}
+	printed := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\{"([a-z0-9_]+)=", "([a-z0-9_]+)=", \d, kSrc\w+, (?:true|false)\}`).FindAllStringSubmatch(string(src), -1) {
+		printed[m[1]] = true
+		if m[2] != m[1]+"_worst_device_index" {
+			t.Errorf("%s: worst-device key is %q, want %s_worst_device_index", m[1], m[2], m[1])
+		}
+	}
+	for raw := range want {
+		if !fold[raw] {
+			t.Errorf("%s is not in kTelemetryFold", raw)
+		}
+		if !printed[raw] {
+			t.Errorf("%s is not in kTeleOut, so it would be folded and never printed", raw)
+		}
+	}
+}
+
 // TestPowerSwingRocmSpeaksTheSameSwingVocabulary holds the AMD power-swing image
 // to the NVIDIA one's duty-cycle keys. Both are selected for ONE kind through
 // imagesByVendor and parsed by ONE alias table, so a swing key spelled

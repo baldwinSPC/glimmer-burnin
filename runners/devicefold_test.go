@@ -64,7 +64,11 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"compute-smoke-sm10x": true,
 		"gemm-sweep":          true,
 		"power-swing-rocm":    true,
-		"gemm-sweep-rocm":     true,
+		// hpl-mxp's solver binary reads its allocation through the header
+		// (probe) and folds every device's power and temperature through it
+		// (watch); the solve itself is one MPI rank per allocated device.
+		"hpl-mxp":         true,
+		"gemm-sweep-rocm": true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
@@ -85,6 +89,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"host-health":       "a node-wide, read-only probe: NVML per GPU already, loads nothing, reports devices_visible rather than claiming deviceCount",
 		"fingerprint-probe": "READS ABOUT accelerators over sysfs and never opens one",
 		"nccl":              "one rank per pod is the measurement at Pair and Group scope; Node scope over all visible devices is its own design (P0.2)",
+		"hpl-mxp-rocm":      "the collective over every allocated accelerator IS the measurement: one MPI rank per render node the pod was given, budget read from BURNIN_RESOURCE_LIMITS and refused (exit 3) when it differs from what is visible; the solve is one number for the whole grid, and the per-node power and temperature are already the worst device",
 		"gpudirect-rdma":    "a Pair kind: one endpoint per pod IS the measurement",
 		"ib-write-bw":       "no accelerator; RDMA verbs over the wire",
 		"fabric-soak":       "no accelerator; iterates ib_write_bw over the wire",
@@ -95,6 +100,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"cpu-soak":          "no accelerator; host CPU",
 		"disk-soak":         "no accelerator; storage",
 		"tcp-baseline":      "no accelerator; the kernel TCP stack",
+		"fabric-bw":         "no accelerator; libfabric over the wire",
 		"redfish-oob":       "no accelerator; reads a BMC over the network",
 		"node-cycle":        "no accelerator; cycles the node or a link, and the inventory comparison is the fingerprint probe's",
 	}

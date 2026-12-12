@@ -202,6 +202,12 @@ type Violation struct {
 	Kind string `json:"kind"`
 	// Reason is the human-readable detail.
 	Reason string `json:"reason,omitempty"`
+	// Provenance is the threshold's own provenance: "predicted" when the bar
+	// was derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise. A Measurement violation of a predicted bar is
+	// still a part below a deliberately loose floor, but the floor is a
+	// prediction, and the fix may be the prediction.
+	Provenance string `json:"provenance,omitempty"`
 }
 
 // AppliedGate is one threshold that was evaluated and satisfied.
@@ -220,6 +226,45 @@ type AppliedGate struct {
 	Comparison string `json:"comparison"`
 	// Value is the threshold's own comparison value, as written in the profile.
 	Value string `json:"value"`
+	// Provenance is the threshold's own provenance: "predicted" when Value was
+	// derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise. See TestResult.ProvisionalThresholds.
+	Provenance string `json:"provenance,omitempty"`
+}
+
+// ProvisionalThresholds reports whether any gate this result satisfied was a
+// predicted one. A Passed result for which this is true passed against bars
+// nobody has measured on this part, and is reported as VerdictPassedProvisional.
+func (r *TestResult) ProvisionalThresholds() bool {
+	for _, a := range r.Applied {
+		if a.Provenance == string(ProvenancePredicted) {
+			return true
+		}
+	}
+	return false
+}
+
+// AnyProvisionalThresholds reports whether any result satisfied a predicted
+// gate. It is how Envelope.ProvisionalThresholds is computed, by every producer.
+func AnyProvisionalThresholds(results []TestResult) bool {
+	for i := range results {
+		if results[i].ProvisionalThresholds() {
+			return true
+		}
+	}
+	return false
+}
+
+// VerdictLabel is how a report names a phase. It is the phase itself, except
+// that a Passed run whose gates included predicted ones is "Passed (provisional
+// thresholds)": the hardware cleared every bar, and some of those bars were
+// derived from specifications rather than measured on this part. The phase a
+// consumer switches on is still Passed; this is the words a human reads.
+func VerdictLabel(phase string, provisional bool) string {
+	if phase == string(PhasePassed) && provisional {
+		return VerdictPassedProvisional
+	}
+	return phase
 }
 
 // ArtifactRef points at one piece of non-metric evidence a runner returned.
@@ -398,6 +443,15 @@ type Envelope struct {
 	// out, so a consumer cannot tell an absent key from an operator that predates
 	// the field, and reads it as unknown gating (glimmer#5206).
 	Baseline bool `json:"baseline"`
+	// ProvisionalThresholds says at least one gate a result satisfied was
+	// PREDICTED: derived from catalog specifications for a part nobody has
+	// measured yet, rather than from a measured baseline. A Passed run with this
+	// set is "Passed (provisional thresholds)". The phase is still Passed,
+	// because every bar was cleared; what is provisional is the bars. Which
+	// gates were predicted is each result's applied[].provenance.
+	//
+	// Sent when false, for the reason Baseline is.
+	ProvisionalThresholds bool `json:"provisionalThresholds"`
 	// DeliveryID is the idempotency key. It is DERIVED, not random: a retry of
 	// the same delivery carries the same ID, so a receiver that has already
 	// applied it can discard the duplicate. See NewDeliveryID.

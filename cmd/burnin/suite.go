@@ -138,6 +138,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 	}
 }
 
+// probeHost reads the machine the CLI is running on. A variable so a test can
+// hand it a simulated machine (internal/simdevice) instead: the vendor that
+// picks a runner image, and the fingerprint an envelope carries, both come from
+// here, and a test that could only ever see the CI runner's own hardware could
+// exercise neither for any part that runner is not.
+var probeHost = func() hostinfo.Host { return hostinfo.Probe(hostinfo.Options{}) }
+
 // buildPlan resolves a profile into something localrun can execute.
 func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.Rendezvous) (localrun.Plan, []string, error) {
 	profile, err := s.profile(profileName)
@@ -149,11 +156,12 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// alternative — probing inside Translate — would make translation depend on
 	// the machine it happens to run on, and would re-answer the same question
 	// per test.
-	h := hostinfo.Probe(hostinfo.Options{})
+	h := probeHost()
 	p := localrun.Plan{
 		Node:              node,
 		Vendors:           vendorsOf(h),
 		HostIP:            h.PrimaryIP,
+		PCIAccelerators:   acceleratorsByVendor(h),
 		FailFast:          profile.Spec.FailFast,
 		MinimumEvidence:   minimumEvidence(profile.Spec.MinimumEvidence),
 		RetryOnErrorLimit: retries,
@@ -223,6 +231,11 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// And the operator's refusal of capabilities without uid 0 (#567), which
 	// means as little under --cap-add as under a pod's securityContext.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	// A dcgm-diag level that cannot fit its durationSeconds, refused before a
+	// container starts. GPU count is unknown here, so the 4-GPU basis.
+	if err := plan.RefuseDCGMDurationBelowLevel(p.Tests, 0); err != nil {
 		return localrun.Plan{}, nil, err
 	}
 	// fromBaseline resolves here, before anything runs, through the same
@@ -355,7 +368,7 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 		if rz == nil || rz.Rank == nil {
 			out = append(out, fmt.Sprintf(
 				"%s is Group-scope and no --rank was given: it will run with BURNIN_RANK unset, which a "+
-					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
+					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n --collective-id ID on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
 	case api.ScopeRack:
@@ -393,6 +406,18 @@ func unresolvableEnvWarnings(p localrun.Plan, name string, spec api.BurnInTestSp
 		out = append(out, fmt.Sprintf(
 			"%s declares env %s, which has no meaning outside a cluster: it will be UNSET rather than "+
 				"empty, so a runner can tell it apart from a variable the cluster set to nothing", name, v))
+	}
+	return out
+}
+
+// acceleratorsByVendor counts the accelerators the PCI bus lists, per vendor.
+func acceleratorsByVendor(h hostinfo.Host) map[string]int {
+	if len(h.Accelerators) == 0 {
+		return nil
+	}
+	out := map[string]int{}
+	for _, a := range h.Accelerators {
+		out[a.Vendor]++
 	}
 	return out
 }

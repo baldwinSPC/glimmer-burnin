@@ -541,6 +541,13 @@ func WithoutDefault() []contract.TestKind {
 		contract.KindCPUBench,
 		// #760: source in tree, no published tag and no hardware run yet.
 		contract.KindCPUSoak, contract.KindDiskSoak,
+		// #684: runner sources exist for both vendors (runners/hpl-mxp,
+		// runners/hpl-mxp-rocm); neither has run on hardware, and no tag is
+		// published.
+		contract.KindHPLMxP,
+		// #685: source and a CI-built image, never run on hardware. No pin
+		// until a tag has been verified on a real fabric.
+		contract.KindFabricBW,
 		// #680: source and fixture tests against DMTF mockups only; no BMC has
 		// been read by it and no tag exists.
 		contract.KindRedfishOOB,

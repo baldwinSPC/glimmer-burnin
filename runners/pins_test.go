@@ -952,6 +952,7 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"cpu-soak":          "loads the HOST CPU with plain goroutines running a checked integer/FMA kernel; never opens an accelerator",
 		"disk-soak":         "loads storage through direct I/O against a declared path, as disk-io does; no accelerator is involved",
 		"tcp-baseline":      "measures the kernel TCP stack through iperf3; it is the accelerator-free half of the fabric story and runs on nodes with no GPU at all",
+		"fabric-bw":         "measures the wire through libfabric over whichever provider the node lands on; never opens an accelerator (no FI_HMEM interface is built into the image)",
 		"redfish-oob":       "reads a BMC or rack manager over Redfish on the network; it opens no device on the node it runs on",
 		"node-cycle":        "resets a node through its BMC, asks systemd to reboot, or flaps a network link; it opens no accelerator",
 	}
@@ -971,6 +972,7 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"nccl-rocm":          "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
 		"thermal-soak-rocm":  "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
 		"gpu-burn-rocm":      "holds a HIP SGEMM and checks it bitwise; same device-plugin path, no NVIDIA driver injection",
+		"hpl-mxp-rocm":       "runs rocHPL-MxP through HIP and rocBLAS; same device-plugin path, no NVIDIA driver injection",
 		"power-swing-rocm":   "duty-cycles a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
 		"gemm-sweep-rocm":    "runs one HIP matrix-instruction GEMM per precision; same device-plugin path, no NVIDIA driver injection",
 	}
@@ -1055,7 +1057,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 	// the kind, and every vendor's image for a group-capable kind has to speak
 	// the rendezvous for that gate to be honest — so a variant directory is held
 	// to exactly the same requirement as the base one.
-	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true, burninv1alpha1.KindPowerSwing: true}
+	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true, burninv1alpha1.KindHPLMxP: true, burninv1alpha1.KindPowerSwing: true}
 
 	// BURNIN_ROOT_HOST is the discriminator, and picking the right one mattered:
 	// a first attempt keyed on BURNIN_RANK/BURNIN_NRANKS and failed, because
@@ -1296,7 +1298,7 @@ func sortedKeys(m map[string]bool) []string {
 func TestPairServerDoesNotRequireAPeerHost(t *testing.T) {
 	// Runners that speak the Pair rendezvous. A runner that refuses Pair
 	// entirely has no peer host to guard and is not listed.
-	pairRunners := []string{"ib-write-bw", "gpudirect-rdma", "nccl", "fabric-soak", "tcp-baseline"}
+	pairRunners := []string{"ib-write-bw", "gpudirect-rdma", "nccl", "fabric-soak", "tcp-baseline", "fabric-bw"}
 
 	checked := 0
 	for _, r := range pairRunners {
