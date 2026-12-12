@@ -32,11 +32,13 @@ var GoDirs = []string{"host-health", "memory-stress", "memory-retention", "disk-
 // HeaderName is the header's file name inside each kmsg/ directory.
 const HeaderName = "kernsig_table.h"
 
-// HeaderDirs are the kmsg/ directories (under runners/) that carry the header,
-// the same seven that carry kmsg_watch.h: the six soak runners, and cpu-bench.
+// HeaderDirs are the kmsg/ directories (under runners/) that the generator
+// writes the header into: the six soak runners, cpu-bench, and
+// vram-pattern-rocm (#953). The NVIDIA memory runners' copies (#952) are held
+// to these by runners/sharedsource_test.go.
 var HeaderDirs = []string{
 	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
-	"power-swing-rocm/kmsg", "cpu-bench/kmsg",
+	"power-swing-rocm/kmsg", "cpu-bench/kmsg", "vram-pattern-rocm/kmsg",
 }
 
 // MachineCheckHeaderName is the host machine-check table, carried only where a

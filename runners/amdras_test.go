@@ -122,3 +122,56 @@ func TestAMDRASKeysAreRegisteredSums(t *testing.T) {
 		}
 	}
 }
+
+// kmsgWatchingROCmMemoryRunners are the -rocm memory runners that watch the
+// kernel log over their own window (#953): HIP surfaces an uncorrectable error
+// only when a call happens to return hipErrorECCNotCorrectable, so the driver's
+// own fatal lines are read too. memory-bw-rocm joins this list when it carries
+// the watch.
+var kmsgWatchingROCmMemoryRunners = []string{"vram-pattern-rocm"}
+
+// TestROCmMemoryRunnersWatchTheKernelLog holds those runners to carrying the
+// soak family's kmsg/ headers, copying them into the image, attributing amdgpu
+// lines to the devices under test and failing on a fatal one there.
+func TestROCmMemoryRunnersWatchTheKernelLog(t *testing.T) {
+	copyLine := regexp.MustCompile(`(?m)^COPY [^\n]*\bkmsg/kmsg_watch\.h\b[^\n]*\bkmsg/kernsig_table\.h\b[^\n]*/src/kmsg/\s*$`)
+	for _, dir := range kmsgWatchingROCmMemoryRunners {
+		for _, h := range []string{"kmsg_watch.h", "kernsig_table.h"} {
+			if _, err := os.Stat(filepath.Join(dir, "kmsg", h)); err != nil {
+				t.Errorf("%s must carry kmsg/%s: %v", dir, h, err)
+			}
+		}
+		docker, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+		if err != nil {
+			t.Fatalf("%s/Dockerfile: %v", dir, err)
+		}
+		if !copyLine.Match(docker) {
+			t.Errorf("%s/Dockerfile must COPY kmsg/kmsg_watch.h and kmsg/kernsig_table.h into /src/kmsg/", dir)
+		}
+		matches, _ := filepath.Glob(filepath.Join(dir, "*.cc"))
+		var src strings.Builder
+		for _, m := range matches {
+			if strings.HasSuffix(m, "_test.cc") {
+				continue
+			}
+			b, err := os.ReadFile(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.Write(b)
+		}
+		s := src.String()
+		for _, want := range []string{
+			`#include "kmsg/kmsg_watch.h"`,
+			"ObserveAmdgpu(",
+			"FatalOn(",
+			`"xid_source=%s\n"`,
+			`"xid_fatal_count=%ld\n"`,
+			"codes.push_back(kExitFail)",
+		} {
+			if !strings.Contains(s, want) {
+				t.Errorf("%s: source lacks %q (the kernel-log watch and its verdict)", dir, want)
+			}
+		}
+	}
+}
