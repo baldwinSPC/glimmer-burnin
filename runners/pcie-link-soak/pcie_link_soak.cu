@@ -423,7 +423,7 @@ int main() {
   // Xid line before it is anything else.
   kmsg::Watch watch;
   kmsg::Tally tally;
-  auto drain = [&]() { watch.Collect([&](const std::string &line) { tally.ObserveNvidia(line); }); };
+  auto drain = [&]() { watch.Collect([&](const kmsg::Record &r) { tally.ObserveNvidia(r); }); };
   std::vector<DeviceResult> results(plan.count);
   std::atomic<int> running{1};
   std::thread worker([&]() {

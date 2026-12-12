@@ -589,11 +589,11 @@ struct KernelWatch {
   bool amd = false;
 
   void drain() {
-    watch.Collect([this](const std::string &line) {
+    watch.Collect([this](const burnin::kmsg::Record &r) {
       if (amd)
-        tally.ObserveAmdgpu(line);
+        tally.ObserveAmdgpu(r);
       else
-        tally.ObserveNvidia(line);
+        tally.ObserveNvidia(r);
     });
   }
 
