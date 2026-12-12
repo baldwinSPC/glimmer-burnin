@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -260,6 +261,40 @@ func TestTheGuidesAreReachable(t *testing.T) {
 	for _, g := range guides {
 		if !strings.Contains(readme, "](docs/"+g+")") {
 			t.Errorf("README.md's documentation table does not link docs/%s", g)
+		}
+	}
+}
+
+// openPRs is every pull request the pages cite as open, and what it adds. It is
+// checked in, not fetched, so the test runs without network: when one of these
+// merges, delete its entry, and the test then names every page still calling
+// it open.
+var openPRs = map[int]string{
+	884: "a fault watch that spans the whole run",
+}
+
+// prCitation matches "PR #1", "open PRs #1 and #2", "pull request #1, #2".
+var prCitation = regexp.MustCompile(`(?i)\b(?:PRs?|pull requests?)\s+(#\d+(?:(?:\s*,\s*|\s+and\s+|,\s+and\s+)#\d+)*)`)
+
+// Every pull request a page cites is in openPRs, and every entry in openPRs is
+// still cited somewhere.
+func TestCitedPullRequestsAreOpen(t *testing.T) {
+	num := regexp.MustCompile(`#(\d+)`)
+	cited := map[int]bool{}
+	for _, p := range loadPages(t) {
+		for _, m := range prCitation.FindAllStringSubmatch(p.text, -1) {
+			for _, n := range num.FindAllStringSubmatch(m[1], -1) {
+				pr, _ := strconv.Atoi(n[1])
+				cited[pr] = true
+				if _, ok := openPRs[pr]; !ok {
+					t.Errorf("%s: cites pull request #%d, which is not in openPRs; if it merged, say what is on main instead", p.name, pr)
+				}
+			}
+		}
+	}
+	for pr := range openPRs {
+		if !cited[pr] {
+			t.Errorf("openPRs lists #%d, which no page cites; delete the entry", pr)
 		}
 	}
 }
