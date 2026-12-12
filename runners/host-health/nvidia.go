@@ -676,16 +676,6 @@ func minOf(v []float64) float64 {
 	return m
 }
 
-func maxOf(v []float64) float64 {
-	m := v[0]
-	for _, x := range v[1:] {
-		if x > m {
-			m = x
-		}
-	}
-	return m
-}
-
 // linkDeficit is the worst (max - current) across the node's GPUs. Zero means
 // every device trained to the maximum its own silicon reports.
 func (t *gpuTable) linkDeficit(curField, maxField string) (float64, counterState) {
