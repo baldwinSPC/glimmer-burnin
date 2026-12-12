@@ -257,6 +257,37 @@ func TestCopyAxes(t *testing.T) {
 	}
 }
 
+// #302: SYSLOG is the only capability a runner may add. The CRD enum refuses
+// anything else in-cluster; this is the same refusal for `burnin run`, where
+// nothing else stands between a profile and `--cap-add`.
+func TestRefuseUnsupportedCapabilities(t *testing.T) {
+	withCaps := func(caps ...api.Capability) []Test {
+		return []Test{{Name: "hh", Spec: api.BurnInTestSpec{
+			Kind:   api.KindHostHealth,
+			Runner: &api.RunnerSpec{RunAsUser: ptr(int64(0)), Capabilities: caps},
+		}}}
+	}
+	if err := RefuseUnsupportedCapabilities(withCaps(api.CapabilitySYSLOG)); err != nil {
+		t.Errorf("SYSLOG refused: %v", err)
+	}
+	if err := RefuseUnsupportedCapabilities(withCaps()); err != nil {
+		t.Errorf("no capabilities refused: %v", err)
+	}
+	if err := RefuseUnsupportedCapabilities([]Test{{Name: "bare"}}); err != nil {
+		t.Errorf("no runner refused: %v", err)
+	}
+	for _, c := range []api.Capability{"SYS_ADMIN", "NET_ADMIN", "ALL", "CAP_SYSLOG", "syslog"} {
+		err := RefuseUnsupportedCapabilities(withCaps(api.CapabilitySYSLOG, c))
+		if err == nil {
+			t.Errorf("%q accepted — only SYSLOG may be added", c)
+			continue
+		}
+		if !strings.Contains(err.Error(), string(c)) || !strings.Contains(err.Error(), `test "hh"`) {
+			t.Errorf("refusal for %q does not name the value and the test: %v", c, err)
+		}
+	}
+}
+
 func dcgmTest(level string, seconds int32) Test {
 	return Test{Name: "dcgm", Spec: api.BurnInTestSpec{
 		Kind: api.KindDCGMDiag, DurationSeconds: seconds,

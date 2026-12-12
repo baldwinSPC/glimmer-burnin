@@ -654,6 +654,41 @@ spec:
 	}
 }
 
+// #302: the CRD enum admits SYSLOG and nothing else, but `burnin run` has no
+// apiserver in front of it. A value the operator would refuse at apply time
+// must not reach a bare host as --cap-add, even with runAsUser: 0.
+func TestUnsupportedCapabilityIsRefusedAsTheCRDRefusesIt(t *testing.T) {
+	for _, c := range []string{"SYS_ADMIN", "NET_ADMIN", "ALL"} {
+		t.Run(c, func(t *testing.T) {
+			body := `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: p
+spec:
+  tests:
+    - testRef: hh
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: hh
+spec:
+  kind: host-health
+  runner:
+    image: example.invalid/hh:test
+    runAsUser: 0
+    capabilities: [` + c + `]
+`
+			s, _ := loadSuite([]string{writeSuite(t, body)})
+			_, _, err := s.buildPlan("", "n1", 0, nil)
+			if err == nil || !strings.Contains(err.Error(), c) {
+				t.Fatalf("buildPlan accepted capabilities: [%s]: %v", c, err)
+			}
+		})
+	}
+}
+
 // #680: redfish-oob is cluster-only for now — its credential comes from a
 // labelled Secret bare metal does not have — and spec.redfish on any other
 // kind is refused here as the operator refuses it.

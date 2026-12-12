@@ -220,6 +220,9 @@ func buildPlanWithLabels(
 	if err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseUnsupportedCapabilities(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}

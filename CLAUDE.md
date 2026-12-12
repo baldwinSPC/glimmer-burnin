@@ -92,6 +92,32 @@ toolchain is used at build time only, and the Dockerfile fails the build if
 `ldd` finds `libcuda`/`libcudart`/`libnv` in the final binary. `libcuda.so.1`
 is injected at runtime from the host driver by the NVIDIA Container Toolkit.
 
+That rule is about NVIDIA-licensed redistributables. **AMD's ROCm Validation
+Suite is not one**: RVS is MIT (AMD) and its `mem` module is University of
+Illinois/NCSA. Its `babel` module is BabelStream code under a non-OSI,
+STREAM-derived licence and is **not shipped**: the build deletes it from the
+image (HBM bandwidth is `memory-bw-rocm`'s job).
+`runners/rvs-diag` builds RVS from source at a pinned commit and **bundles it**,
+by maintainer decision, with each licence text in the image under
+`/usr/share/licenses/rocm-validation-suite/` and an entry in `NOTICE`. Every
+RVS binary links **libpci (GPL-2.0-or-later)**, which the paragraphs above
+would otherwise forbid; it is accepted on these terms, and only these:
+
+- it is the distro's unmodified package (Ubuntu `libpci3`), **dynamically
+  linked**, never compiled or vendored in, so its corresponding source is the
+  distro archive's, and the image records the exact package version
+  (`libpci-SOURCE.txt`);
+- our own code never links it (the Go wrapper runs `rvs` as a separate
+  process);
+- the build asserts the licence facts `NOTICE` states and fails if one changes.
+
+This is a decision about RVS, not a precedent. Any other copyleft library in a
+runner image is a new decision for the maintainer, and `hack/licenses-allowed.txt`
+is unchanged by it: that list governs the Go module graph, which this does not
+touch. In particular it does **not** lift the perftest pin (`ib-write-bw` and
+`gpudirect-rdma` stay below v4.5, whose configure hard-requires the same
+libpci): that would be the same kind of decision, taken separately.
+
 ---
 
 ## Build, test, lint
@@ -308,6 +334,10 @@ pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      NO Kubernetes dependency (hack/invariants asserts it).
 pkg/hostinfo/        describes a machine that is not a cluster member (the
                      provisioning-time stand-in for NodeFingerprint)
+pkg/nodeagent/       the optional per-host agent behind `burnin agent`:
+                     kernel log, inventory, telemetry, a heartbeat that
+                     survives a reboot, served on a unix socket. Evidence,
+                     never a verdict. Stdlib + pkg/hostinfo only.
 pkg/stats/           mean/SD/CV, type-7 quantile, MAD, bootstrap, Welch interval,
                      Holm correction, prediction interval, split-half
                      steady-state test, Theil-Sen trend
@@ -1103,11 +1133,37 @@ the invariants; the playbook is the procedure, and it does not restate them.
 - Runner images are published **manually** via the `publish-runner` workflow
   (`workflow_dispatch`), never automatically. A runner image is executed by a
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
-  only after the kernel has been verified on real hardware.
+  with `mode=verified` (the default) only after the kernel has been verified
+  on real hardware.
+- **`mode=unverified` publishes an image nobody has run on hardware**, for a
+  site to opt into with `spec.runner.image`. The tag is `<version>-unverified`
+  (the suffix is added by `hack/publish/resolve-runners.sh`; never type it into
+  `version`), the index and manifests carry the annotation
+  `ai.glimmer.burnin.hardware-verification=unverified-on-hardware`, and signing
+  and attestation are identical to a verified publish. Neither mode ever tags
+  `latest`. **Never pin an `-unverified` tag as a default** in
+  `pkg/runnerimages`: a default is a hardware-verification claim
+  (`TestNoDefaultIsAnUnverifiedTag`). The `runners` input publishes a list, or
+  `all` (unverified mode only, `xpu-diag` excluded), in one dispatch; each
+  runner keeps its own all-or-nothing tag. The dispatch's decisions live in
+  `hack/publish/resolve-runners.sh` so `hack/publish/resolve_test.go` can run
+  them on every PR; edit the amd64-only list there and in `ci.yml` together.
 - The chart is published **manually** via `publish-chart.yml`, after the
   operator image of the same tag exists, at a chart version equal to the tag
   without its `v`. It follows the same publish-path rules as the other publish
   workflows and is covered by `hack/releaseworkflow`.
+- **An operator release is one tag-driven pipeline** (`release.yml`, on `v*`
+  tags): notes (read-only; no `CHANGELOG.md` section for the tag stops the run
+  before anything is published) -> operator image -> chart -> CLI. The stages
+  are `publish-operator.yml`, `publish-chart.yml` and `release-cli.yml`
+  *called* (`workflow_call`), not copies, so every publish-path rule applies to
+  each stage, and each stays dispatchable by hand. `release-cli.yml` does not
+  trigger on a tag push itself (the tag would run it twice). Each calling job
+  grants exactly the union of the callee's job permissions. **A tag never
+  publishes a runner image**: `release.yml` neither calls nor dispatches
+  `publish-runner.yml`, and `hack/releaseworkflow` fails if it does. The
+  operator's stale-pin affirmation is always `false` on a tag run, so republish
+  stale runners by hand and merge their pins before tagging.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.

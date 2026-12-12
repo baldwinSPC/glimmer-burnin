@@ -74,6 +74,20 @@ const (
 	// spike's own recommendation.
 	KindXPUDiag TestKind = "xpu-diag"
 
+	// KindRVSDiag wraps AMD's ROCm Validation Suite (`rvs`) — the vendor's own
+	// diagnostic modules, the role dcgm-diag fills for NVIDIA. Vendor-named on
+	// purpose, for the same reason: the suite is AMD's artifact and the verdict
+	// is AMD's opinion about AMD silicon.
+	//
+	// UNVERIFIED on hardware: the runner in runners/rvs-diag builds and its
+	// decision logic is tested against fixtures built from RVS's documented
+	// result schema, but it has not run against a real part, has no published
+	// image, and pkg/runnerimages carries no default for it. The image builds
+	// RVS from source at a pinned commit and carries it, with its licence
+	// texts (MIT, NCSA) and the distro libpci it links, minus the babel module; see
+	// runners/rvs-diag/README.md, "Licensing".
+	KindRVSDiag TestKind = "rvs-diag"
+
 	KindThermalSoak TestKind = "thermal-soak"   // Node: hold load, assert no throttle/trip
 	KindNCCL        TestKind = "nccl"           // Pair/Group: all-reduce bus-bandwidth over the fabric
 	KindIBWriteBW   TestKind = "ib-write-bw"    // Pair: perftest ib_write_bw across the RDMA link
@@ -414,6 +428,7 @@ var BuiltInKinds = []TestKind{
 	KindGemmSweep,
 	KindDCGMDiag,
 	KindXPUDiag,
+	KindRVSDiag,
 	KindThermalSoak,
 	KindPowerSwing,
 	KindNCCL,
@@ -560,6 +575,13 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// runner's own heat as a cooling fault. Revisit once real hardware exists
 	// to measure instead of infer.
 	KindXPUDiag: true,
+
+	// UNVERIFIED, declared true by the worst case like KindDCGMDiag: the
+	// opt-in stress modules (gst, iet, tst) drive the part to a power or
+	// temperature target, and a runner must not be read as cooling-fault
+	// evidence by the thermal watchdog on the strength of a level that happens
+	// to omit them.
+	KindRVSDiag: true,
 
 	// The whole point of the kind: every accelerator of every target node at
 	// full dense-solve load, repeated for the window (#684).

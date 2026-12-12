@@ -34,6 +34,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -331,6 +332,40 @@ func SortedAxisKeys(axes map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// RefuseUnsupportedCapabilities rejects a profile whose
+// spec.runner.capabilities names anything outside api.SupportedCapabilities
+// (#302: SYSLOG, and nothing else).
+//
+// In-cluster the CRD's enum already refuses such a value at apply time, so
+// this is the operator's backstop. For `burnin run` it is the ONLY check:
+// the CLI decodes YAML into the Go types with no apiserver in front of it,
+// so without this a `capabilities: [SYS_ADMIN]` the operator would never
+// admit became a `--cap-add SYS_ADMIN` on a bare host.
+func RefuseUnsupportedCapabilities(tests []Test) error {
+	var bad []string
+	for _, t := range tests {
+		if t.Spec.Runner == nil {
+			continue
+		}
+		for _, c := range t.Spec.Runner.Capabilities {
+			if !slices.Contains(api.SupportedCapabilities, c) {
+				bad = append(bad, fmt.Sprintf("test %q: %q", t.Name, c))
+			}
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	allowed := make([]string, 0, len(api.SupportedCapabilities))
+	for _, c := range api.SupportedCapabilities {
+		allowed = append(allowed, string(c))
+	}
+	return fmt.Errorf(
+		"%d spec.runner.capabilities value(s) are not supported, so the run is refused before any node is "+
+			"touched — the only capability a runner may add is %s: %s",
+		len(bad), strings.Join(allowed, ", "), strings.Join(bad, "; "))
 }
 
 // RefuseCapabilitiesWithoutRunAsUserZero rejects a profile that sets

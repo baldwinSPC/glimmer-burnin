@@ -44,3 +44,80 @@ Bare-metal GPU access covers all visible GPUs of the requested vendor.
 For tests that span vendors, each image entry can declare its own resource
 requirements. Start without a bandwidth threshold, then measure a baseline for
 each SKU and topology. [Mixed-fleet sample](../../config/samples/mixed-fleet.yaml)
+
+`rvs-diag`, a ROCm Validation Suite wrapper, is in tree and unverified on
+hardware. RVS is built from source and bundled in the image; see its
+[licensing](../../runners/rvs-diag/README.md#licensing).
+
+**AGFHC is proprietary** and cannot be redistributed here. A site that has
+licensed it wraps it in an image and points a kind at it, the same pattern
+`dcgm-diag` uses for site-supplied DCGM. See [AGFHC: a site-built
+image](#agfhc-a-site-built-image) below.
+
+The upstreams behind the AMD images are permissively licensed:
+
+| Tool | Licence | Becomes |
+|---|---|---|
+| ROCm Validation Suite (RVS) | MIT; its `mem` module NCSA; links the distro's GPL libpci; `babel` (BabelStream) left out — see [`rvs-diag`](../../runners/rvs-diag/README.md#licensing) | `rvs-diag` (RVS bundled) |
+| rccl-tests | BSD-3-Clause | the `nccl` AMD image |
+| TransferBench | MIT | the `memory-bw` AMD image |
+
+## AGFHC: a site-built image
+
+AMD's AGFHC is the vendor's qualification suite for Instinct parts. It is
+proprietary: this project neither bundles nor redistributes it, no image here
+contains it, and none ever will (the licence policy is permissive-only). What
+follows is the shape a **site** builds for itself, once it holds the licence. It
+is a recipe for the wrapper, not a wrapper: this repository holds no AGFHC
+binary, documentation or output sample, so it cannot say how AGFHC is invoked or
+what it prints, and **the mapping below is the site's to write and verify**.
+
+1. **Base the image on the site's own AGFHC install**, in a registry the site
+   controls, and keep it private. Nothing about it may reach a public registry.
+2. **Add an entrypoint that speaks the runner contract**, and nothing else is
+   required of the image:
+
+   | exit | meaning |
+   |---|---|
+   | `0` | AGFHC ran and every test it was asked for passed |
+   | `1` | AGFHC ran and a test failed — a verdict about the part |
+   | `2` | the suite does not apply to this part, **and** stdout carries a line starting `AGFHC_SKIP:` |
+   | `3` | anything else: AGFHC absent, crashed, timed out, no results, results unreadable |
+
+   Metrics are `key=value` lines on stdout before one final marker line
+   (`AGFHC_PASS`, `AGFHC_FAIL: <reason>`, `AGFHC_ERROR: <reason>`). The rules that
+   matter are the ones [`dcgm-diag`](../../runners/dcgm-diag/README.md) and
+   [`rvs-diag`](../../runners/rvs-diag/README.md) learned:
+   - **Never trust the process exit code alone.** Decide from the suite's own
+     result records, and treat "exit 0, no records for a requested test" as `3`.
+   - **Never pass on missing output.** A test that wrote nothing, a truncated
+     result file, or a device with no result is `3`, not `0`.
+   - **Exit 1 is only for something measured about the part.** A missing
+     licence file, no device node, a driver error or a timeout is `3`: the
+     operator never retries a `Fail`, so a wrong `1` indicts a healthy node.
+   - **Declare a skip, do not just exit it.** Exit 2 without an `AGFHC_SKIP:`
+     line is an Error.
+   - Bound the run at `BURNIN_DURATION_SECONDS` yourself, so the pod's deadline
+     never `SIGKILL`s it with its results unwritten.
+3. **Point a kind at it**, per vendor:
+
+   ```yaml
+   spec:
+     kind: custom            # or a profile entry that selects the image by vendor
+     runner:
+       image: registry.example.com/site-agfhc-wrapper:1.0
+       hostPaths:
+         - {path: /dev/kfd, mountPath: /dev/kfd, readOnly: false, type: CharDevice}
+         - {path: /dev/dri, mountPath: /dev/dri, readOnly: false, type: Directory}
+     resources:
+       limits:
+         amd.com/gpu: 8
+   ```
+
+4. **Prove the wrapper before trusting it**: run it against a healthy node, a
+   node with a deliberately broken input (no `/dev/kfd`, an unreadable result
+   file) and a kill mid-run, and check each lands on the exit code above. A
+   wrapper that has only ever seen a healthy node has not been tested.
+
+Thresholds do not port to or from this suite either: start without them and
+measure a baseline, as for any other AMD test.

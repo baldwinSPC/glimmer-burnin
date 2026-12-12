@@ -34,6 +34,7 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindComputeSmoke:     {"FP4_GEMM_SKIP", "WMMA_GEMM_SKIP"},
 	contract.KindDCGMDiag:         {"DCGM_DIAG_SKIP"},
 	contract.KindXPUDiag:          {},
+	contract.KindRVSDiag:          {}, // no skip marker: rvs-diag fails closed
 	contract.KindCPUSoak:          {}, // no skip: every node has a CPU
 	contract.KindDiskSoak:         {"DISK_SOAK_SKIP"},
 	contract.KindHPLMxP:           {}, // no skip: a node with no accelerator is exit 3
