@@ -301,7 +301,7 @@ func (r *BurnInRunReconciler) startGroup(
 
 	pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[groupRootRank], r.vendorFor(ctx, nodes[groupRootRank]), run.Spec.Target,
 		groupRendezvous(groupRootRank, nodes, svc.Name))
-	withNodeAgent(pod, p.NodeAgent, t.Name, attempt)
+	withNodeAgent(pod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt)
 	r.expectAccelerators(ctx, nodes[groupRootRank], pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
@@ -414,7 +414,7 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		}
 		pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[rank], r.vendorFor(ctx, nodes[rank]), run.Spec.Target,
 			groupRendezvous(rank, nodes, service))
-		withNodeAgent(pod, p.NodeAgent, t.Name, attempt)
+		withNodeAgent(pod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt)
 		r.expectAccelerators(ctx, nodes[rank], pod)
 		setRunNodeCount(pod, len(p.Targets))
 		if buildErr != nil {

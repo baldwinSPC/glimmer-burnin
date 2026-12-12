@@ -129,6 +129,7 @@ func reapOrphanedCordon(
 	node.Spec.Unschedulable = prior
 	delete(node.Annotations, burninv1alpha1.AnnotationCordonOwnerKey())
 	delete(node.Annotations, burninv1alpha1.AnnotationLoadedSinceKey())
+	delete(node.Annotations, burninv1alpha1.AnnotationLoadPercentKey())
 	delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulableKey())
 	dropHeatExpected(ctx, node, owner.uid)
 	if updErr := patchNode(ctx, c, orig, node); updErr != nil {

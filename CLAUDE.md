@@ -187,7 +187,9 @@ turn unrelated work red the moment one runner's source outpaces its pin.
 `publish-operator.yml` runs the same check as a **blocking** job before every
 release, because a release is the one moment the question is load-bearing — its
 whole claim is "these pins are what you get" — with an `acknowledge_stale_pins`
-input for the deliberate case. v0.9.0 shipped with eight known-stale pins on
+input for the deliberate case. The input covers stale pins (exit 1) only: a
+pinned tag that is missing, has moved off its pinned digest, or cannot be read
+exits 2 and always stops the release. v0.9.0 shipped with eight known-stale pins on
 purpose: republishing a runner image without re-verifying its kernel on real
 hardware is the one thing this project's history says never to do, and eight
 verifications is not one session's work (#509). **Never bulk-repin to silence
@@ -422,6 +424,12 @@ Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):
 pkg/plan/            profile entry -> executions: variant expansion, the axis
                      vocabulary, and the refusal of an axis a runner could
                      never receive
+pkg/engine/          one runner execution -> phase, message, evidence
+                     (Outcome, Gate, InterruptedFailure): the attempt verdict
+                     both attemptOutcome and localrun's outcome call (#646).
+                     The two keep their own message Wording; the phase and
+                     evidence cannot differ. pkg/engine/enginetest is the
+                     table both dispatchers' tests run through their own path
 ```
 
 **`pkg/verdict` was not Kubernetes-free until #274 was fixed, and this file has

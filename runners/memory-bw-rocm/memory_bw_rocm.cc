@@ -72,6 +72,18 @@
 // per-link floor (peer_matrix.h); a link under it is a Fail. Fewer than two
 // devices, or no pair with peer access, is DECLARED UNMEASURABLE (n/a).
 //
+// ECC AND THE KERNEL LOG (#953). A copy or a triad that reads back clean is not
+// proof the memory was: HIP reports an uncorrectable error only when a call
+// happens to return it. So amd_ras.h reads the amdgpu RAS counters per block,
+// and the retired-page list, around the whole run, and the kernel log is
+// watched over the device windows and the peer matrix through the soak
+// family's kmsg/kmsg_watch.h, as in vram-pattern-rocm. The watch prints the
+// NVIDIA sibling's keys (xid_source, xid_count, xid_fatal_count, ...): one
+// kind, one vocabulary. A fatal amdgpu line on a device under test is a Fail
+// even when every byte read back clean. A watch that could not open /dev/kmsg
+// says xid_source=none and omits the counts, so a gate on them fails closed;
+// on an Error or Skip only that evidence is printed, never a count.
+//
 // OUTPUT CONTRACT
 //   metrics as key=value lines, ALWAYS printed before the decision, then one of
 //     MEMORY_BW_PASS               exit 0
@@ -95,11 +107,13 @@
 #include "bw_stats.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "kmsg/kmsg_watch.h"
 #include "peer_matrix.h"
 
 namespace {
 
 namespace devices = burnin::devices;
+namespace kmsg = burnin::kmsg;
 
 constexpr int kExitPass = 0;
 constexpr int kExitFail = 1;
@@ -683,6 +697,67 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 	return rep;
 }
 
+// KernelLog is what the kernel-log watch saw over the device windows and the
+// peer matrix, collected before the verdict and printed after it.
+struct KernelLog {
+	bool available = false, clean = false;
+	std::string why;
+	long xidCount = 0, fatalOnTest = 0, fatalElsewhere = 0;
+	std::string fatalLabel;
+};
+
+// watchedDevices lists the PCI addresses of the devices this run drove. An
+// EMPTY list means some address is unknown, which Tally reads as "count every
+// fatal line": the fail-closed direction, as in vram-pattern-rocm.
+std::vector<std::string> watchedDevices(const std::vector<DeviceResult> &results) {
+	std::vector<std::string> out;
+	for (const auto &r : results) {
+		if (!r.identityRead || r.pciAddress.empty()) return {};
+		out.push_back(r.pciAddress);
+	}
+	return out;
+}
+
+KernelLog collectKernelLog(kmsg::Watch *watch, kmsg::Tally *tally, const std::vector<DeviceResult> &results) {
+	watch->Collect([&](const kmsg::Record &r) { tally->ObserveAmdgpu(r); });
+	KernelLog k;
+	k.available = watch->Available();
+	k.clean = k.available && !watch->Dropped();
+	k.why = watch->Why();
+	k.xidCount = tally->xidCount;
+	const std::vector<std::string> under = watchedDevices(results);
+	k.fatalOnTest = tally->FatalOn(under);
+	k.fatalElsewhere = tally->FatalElsewhere(under);
+	k.fatalLabel = tally->FatalLabel();
+	return k;
+}
+
+// printKernelLog prints the NVIDIA sibling's Xid block (mem_health.h's xidKeys)
+// with its discipline: a count only from a watch that saw the whole window,
+// and the reason when it did not. amdgpu lines carry no Xid code, so there is
+// never a last_xid_code here. `judged` is false on an Error or Skip: the
+// measurands are then left out and only the evidence is printed.
+void printKernelLog(const KernelLog &k, bool judged) {
+	std::printf("xid_source=%s\n", k.available ? "kmsg" : "none");
+	if (k.available && !k.clean) {
+		std::printf("xid_log_dropped=1\n");
+	} else if (!k.available && !k.why.empty()) {
+		std::printf("xid_source_detail=%s\n", devices::sanitizeValue(k.why).c_str());
+	}
+	const bool counted = k.clean || k.fatalOnTest > 0 || k.fatalElsewhere > 0;
+	if (judged) {
+		std::printf("xid_windows_watched=%d\n", k.clean ? 1 : 0);
+		if (k.clean) std::printf("xid_count=%ld\n", k.xidCount);
+		if (counted) std::printf("xid_fatal_count=%ld\n", k.fatalOnTest);
+	}
+	if (counted) {
+		std::printf("xid_fatal_other_devices=%ld\n", k.fatalElsewhere);
+		if (!k.fatalLabel.empty()) {
+			std::printf("kernel_fatal_devices=%s\n", devices::sanitizeValue(k.fatalLabel).c_str());
+		}
+	}
+}
+
 }  // namespace
 
 static int runMain() {
@@ -763,6 +838,13 @@ static int runMain() {
 	std::printf("device_window_s=%ld\n", windowS);
 	std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
+	// The kernel-log watch is positioned at the tail of /dev/kmsg here, just
+	// before the first device window, so only what the driver logs while this
+	// run drives the devices (and the peer matrix after them) is attributed to
+	// them (kmsg/kmsg_watch.h).
+	kmsg::Watch xidWatch;
+	kmsg::Tally xidTally;
+
 	// ── run every device ─────────────────────────────────────────────────────
 	std::vector<DeviceResult> results(planCount);
 	if (conc.mode == devices::Concurrency::All) {
@@ -808,6 +890,7 @@ static int runMain() {
 			std::printf("%s\n", burnin::devices::sanitizeValue(peermatrix::cellLine(c)).c_str());
 		}
 	}
+	const KernelLog klog = collectKernelLog(&xidWatch, &xidTally, results);
 	const peermatrix::Summary ps = peermatrix::summarize(peer.cells);
 	if (ps.readMeasured) {
 		std::printf("peer_read_bandwidth_gbs=%.2f\npeerReadBandwidthMaxGBs=%.2f\n", ps.readMin, ps.readMax);
@@ -972,7 +1055,18 @@ static int runMain() {
 	std::vector<int> codes;
 	for (auto &r : results) codes.push_back(r.exitCode);
 	codes.push_back(peer.exitCode);
+	// A fatal amdgpu kernel-log line on a device under test during the run is a
+	// measured fact about the hardware: it fails the node even when every byte
+	// read back clean, and outranks an Error, as on NVIDIA.
+	std::string klogFail;
+	if (klog.fatalOnTest > 0) {
+		klogFail = std::to_string(klog.fatalOnTest) +
+		           " fatal kernel-log event(s) on the devices under test during the run (" +
+		           devices::sanitizeValue(klog.fatalLabel) + ")";
+		codes.push_back(kExitFail);
+	}
 	const int combined = devices::combineExitCodes(codes);
+	printKernelLog(klog, combined == kExitPass || combined == kExitFail);
 
 	if (combined == kExitPass) return pass();
 
@@ -990,6 +1084,7 @@ static int runMain() {
 		if (!reasons.empty()) reasons += "; ";
 		reasons += peer.reason;
 	}
+	if (combined == kExitFail && !klogFail.empty()) reasons += (reasons.empty() ? "" : "; ") + klogFail;
 	if (reasons.empty()) reasons = "no device could be measured";
 	if (combined == kExitFail) return fail(reasons);
 	if (combined == kExitSkip) return skip(reasons);

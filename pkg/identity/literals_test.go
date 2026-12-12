@@ -38,6 +38,7 @@ var deprecatedConstants = map[string]bool{
 	"api/v1alpha1.AnnotationFailureHold":        true,
 	"api/v1alpha1.AnnotationHeatExpected":       true,
 	"api/v1alpha1.AnnotationLoadedSince":        true,
+	"api/v1alpha1.AnnotationLoadPercent":        true,
 	"api/v1alpha1.AnnotationNodePowerWatts":     true,
 	"api/v1alpha1.AnnotationPowerFeeds":         true,
 	"api/v1alpha1.AnnotationPriorUnschedulable": true,

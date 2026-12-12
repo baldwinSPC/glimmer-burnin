@@ -29,6 +29,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/engine"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
@@ -427,7 +428,9 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	// It answers the question maxConcurrentNodes cannot: not "how many nodes is
 	// THIS run driving" but "is anybody else already driving these". See
 	// admission.go.
-	admitted, res, err := r.admit(ctx, run, targets, profileSinks(profile))
+	// share is the most of a node's full-load draw this run's tests put on it
+	// at once, for the facility power budget (powershare.go).
+	admitted, res, err := r.admit(ctx, run, targets, profileSinks(profile), powerPercent(tests))
 	if err != nil || !admitted {
 		return res, err
 	}
@@ -1354,7 +1357,7 @@ func (r *BurnInRunReconciler) advance(
 		// Admitted: a soak resumed from an earlier run opens its result now.
 		r.resumeSoak(ctx, run, t, nodes)
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
-		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt) // see nodeagent.go
+		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt) // see nodeagent.go
 		r.expectAccelerators(ctx, node, newPod)
 		setRunNodeCount(newPod, len(p.Targets))
 		if buildErr != nil {
@@ -1961,19 +1964,14 @@ func (r *BurnInRunReconciler) completeAttempt(
 			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
 		}
 		if len(proven) > 0 {
-			out := verdict.Outcome{Violations: proven}
-			msg := fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
-				"no retry could retract: %s", attempt, message, proven[0].Reason)
-			if more := out.ViolationSummary(); more != "" {
-				msg = strings.TrimSpace(msg + " [" + more + "]")
-			}
+			msg, violations := engine.InterruptedFailure(attempt, message, proven)
 			metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
 			if res.SegmentsRequired > 0 {
 				metrics = foldMetrics(res.Kind, res.AggregatedMetrics, res.InterruptedFaults)
 				unmeasurable = res.Unmeasurable
 			}
 			settle(burninv1alpha1.RunFailed, msg, metrics, attemptEvidence{
-				violations:   violationsFor(out),
+				violations:   violations,
 				unmeasurable: unmeasurable,
 			})
 			return
@@ -2156,28 +2154,8 @@ func segmentVerdict(
 	return true, burninv1alpha1.RunFailed, message, ev
 }
 
-// emptyHarvestMessage is what an execution that produced no runner output at
-// all is recorded as. It says what actually happened — the runner measured
-// nothing — rather than naming whichever threshold happened to be evaluated
-// first, which is what made this failure mode so misleading to read.
-// undeclaredSkipMessage explains an Error that arrived wearing the skip code.
-//
-// pkg/runner sets Result.UndeclaredSkip when a runner exits 2 without printing a
-// skip declaration. The phase is already right — Error, hardware unjudged,
-// retryable — and this is only about the record, which is kept for years after
-// the Event that accompanied it has expired.
-//
-// Without it the stored message is the runner's last non-key=value line, and for
-// a Go panic that is a stack frame: "/src/main.go:132 +0x1d". Someone reading the
-// status a month later sees an Error explained by a file path and an instruction
-// offset, with nothing saying the runner exited 2, never declared a skip, or
-// most likely crashed. The flag was added for exactly this and nothing read it.
-const undeclaredSkipMessage = "runner exited 2 (the skip code) without declaring a skip — it never " +
-	"reported that this test does not apply to this hardware. An unrecovered Go panic exits 2, as does " +
-	"every Go runtime fatal error (out of memory, concurrent map writes, stack exhaustion), so the " +
-	"likeliest cause is a crashed runner: the hardware is UNJUDGED, not out of scope"
-
-// undeclaredSkipBrief is the same statement compressed for a Pair summary.
+// undeclaredSkipBrief is engine.OperatorWording.UndeclaredSkip compressed for a
+// Pair summary.
 //
 // The Pair path does NOT go through attemptOutcome — pairSide.summary() builds
 // its own line and pairMessage composes TWO of them into one verdict about the
@@ -2185,22 +2163,6 @@ const undeclaredSkipMessage = "runner exited 2 (the skip code) without declaring
 // that survives being said twice in one message. It already carries the role,
 // node, verdict and exit code, so this states only what those cannot.
 const undeclaredSkipBrief = "exited 2 without declaring a skip — likely a crashed runner, hardware unjudged"
-
-// explainUndeclaredSkip leads with the explanation and DEMOTES the runner's own
-// last line to context rather than dropping it.
-//
-// For a panic that line is the tail of the trace, which is the only clue to what
-// actually died and is worth keeping — it is simply not an explanation on its
-// own. The bracketed form matches how this function already reports contract-
-// rejected metric names, so a reader meets one shape rather than two.
-func explainUndeclaredSkip(runnerSaid string) string {
-	if s := strings.TrimSpace(runnerSaid); s != "" {
-		return undeclaredSkipMessage + " [runner said: " + s + "]"
-	}
-	return undeclaredSkipMessage
-}
-
-const emptyHarvestMessage = "runner exited 0 but reported no metrics at all — it measured nothing, so the test's %d threshold(s) could not be evaluated; no verdict (a runner killed or evicted before it printed looks like this)"
 
 // attemptOutcome converts one runner execution into a phase.
 //
@@ -2213,14 +2175,15 @@ const emptyHarvestMessage = "runner exited 0 but reported no metrics at all — 
 // week-long soak on fifteen minutes — while also making the answer depend on how
 // finely the soak happened to be sliced, which is a scheduling decision and not
 // a property of the hardware. completeAttempt applies them once, to the
-// aggregate, through gateOutcome. Note that the EMPTY-HARVEST rule below still
+// aggregate, through gateOutcome. Note that the EMPTY-HARVEST rule still
 // reads the test's real thresholds and still fires: a segment that exits 0
 // having printed nothing measured nothing, and counting it as a completed
 // segment would quietly shorten the soak by every interruption it suffered.
 //
 // This is the single choke point where a runner.Result becomes a phase, for
-// Node and Pair scope alike, which is why the empty-harvest rule below lives
-// here rather than beside the log-fetch rule in each caller. It is also why the
+// Node and Pair scope alike, which is why the empty-harvest rule lives here
+// (in pkg/engine, shared with pkg/localrun) rather than beside the log-fetch
+// rule in each caller. It is also why the
 // returned violations are identical in shape for both scopes: a link measured
 // from one end is not measured, and a link reported from one end is not
 // reported either.
@@ -2229,121 +2192,7 @@ const emptyHarvestMessage = "runner exited 0 but reported no metrics at all — 
 // runner's own exit-1 is its assertion about the hardware, not a threshold
 // verdict, so it carries none — there is no gate to point at.
 func attemptOutcome(t plannedTest, parsed runner.Result) (burninv1alpha1.RunPhase, string, attemptEvidence) {
-	var phase burninv1alpha1.RunPhase
-	var ev attemptEvidence
-	message := parsed.Message
-
-	// The runner's own declarations survive whatever the thresholds decide.
-	// "This part cannot produce this measurement" is a claim about the HARDWARE
-	// and it is true of a passing run as much as a failing one, so it is recorded
-	// on every phase rather than only where a gate happened to notice it.
-	for name := range parsed.Unmeasurable {
-		ev.unmeasurable = append(ev.unmeasurable, name)
-	}
-	sort.Strings(ev.unmeasurable)
-
-	switch parsed.Verdict {
-	case runner.VerdictPass:
-		switch {
-		case len(t.Spec.Thresholds) > 0 && parsed.ReportedNothing():
-			// Exit 0 and not one key=value line, with an acceptance bar to
-			// clear. The runner did not measure this hardware — a SIGTERM, an
-			// eviction or a controller replacement mid-run all land exactly
-			// here — so there is nothing for the thresholds to judge. Handing
-			// an empty map to fail-closed evaluation manufactures a hardware
-			// verdict out of an absence, and condemns a healthy node for the
-			// machinery's fault. Error means "we do not know", and we do not.
-			//
-			// THIS DOES NOT RELAX FAIL-CLOSED, and it must never be widened
-			// until it does. A runner that reported SOME metrics and omitted a
-			// gated one still Fails below: it looked at the hardware, and a
-			// measurement it owed and did not produce is exactly the silence
-			// that must never satisfy acceptance. Only the TOTAL absence of
-			// output qualifies, because that is not evidence of anything.
-			//
-			// Error is also the retryable phase, so retryOnErrorLimit now
-			// re-runs such an execution instead of settling a hardware verdict
-			// on the first interrupted attempt. That is the desired behaviour:
-			// an interrupted test is precisely the thing worth running again,
-			// and a genuine hardware fault will still be there next time.
-			phase = burninv1alpha1.RunError
-			message = fmt.Sprintf(emptyHarvestMessage, len(t.Spec.Thresholds))
-			if parsed.Message != "" {
-				// The last non-metric line, when there was one. A runner that
-				// died saying "CUDA driver version is insufficient" has told us
-				// the actual cause, and it must not be dropped on the floor.
-				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
-			}
-
-		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
-			// The same absence with NO acceptance bar — a baseline or
-			// evidence-only test. With no threshold there was nothing for
-			// fail-closed evaluation to catch, so a runner killed before its
-			// first line used to settle Passed. A pass marker is enough here
-			// (there is no gate needing a number), but silence is not: it is the
-			// same "we do not know" as above, and the same retryable Error.
-			phase = burninv1alpha1.RunError
-			message = runner.SilentPassMessage
-			if parsed.Message != "" {
-				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
-			}
-
-		default:
-			// Exit 0 says the runner is content; the thresholds are the
-			// profile's own acceptance bar. A segmented soak passes none here —
-			// gateOutcome is called once, later, on the aggregate.
-			gates := t.Spec.Thresholds
-			if segmentSeconds(&t.Spec) > 0 {
-				gates = nil
-			}
-			var gateEv attemptEvidence
-			phase, message, gateEv = gateOutcome(parsed.Metrics, parsed.Unmeasurable, gates, parsed.Message)
-			ev.violations = gateEv.violations
-			ev.notEvaluated = gateEv.notEvaluated
-			ev.applied = gateEv.applied
-		}
-
-	case runner.VerdictFail:
-		// Exit 1 is the runner's OWN assertion that this hardware failed, and
-		// it is honoured whether or not any metric came with it. The empty
-		// harvest above is a guard against a Fail this operator invented; it is
-		// not licence to overturn one the runner reported. A runner that
-		// detects a fault and dies before printing has still detected a fault,
-		// and erasing that into a retryable Error would lose it.
-		phase = burninv1alpha1.RunFailed
-	case runner.VerdictSkip:
-		// Exit 2 is likewise the runner's own declaration, made after looking
-		// at the device: this test does not apply here. Zero metrics is the
-		// NORMAL shape of a skip — there was nothing to measure — and no
-		// threshold is evaluated on this path, so there is no invented Fail to
-		// prevent. Applying the empty-harvest rule here would turn every clean
-		// skip into a retried Error, which is the "skip must stay distinct"
-		// invariant broken in a new direction.
-		phase = burninv1alpha1.RunSkipped
-	default:
-		phase = burninv1alpha1.RunError
-		if parsed.UndeclaredSkip {
-			message = explainUndeclaredSkip(message)
-		}
-	}
-
-	if len(parsed.InvalidNames) > 0 {
-		// The COUNT is exact and the LIST is bounded. A Group execution
-		// concatenates every rank's names, and pkg/runner adds one per offending
-		// line — so an unbounded join grows as ranks x samples and lands in a
-		// status written once per attempt per retry. Naming a handful is enough
-		// to go and fix the runner; naming two thousand loses the verdict.
-		shown := parsed.InvalidNames
-		suffix := ""
-		if len(shown) > maxNamedInvalidMetrics {
-			shown = shown[:maxNamedInvalidMetrics]
-			suffix = fmt.Sprintf(", and %d more", len(parsed.InvalidNames)-maxNamedInvalidMetrics)
-		}
-		message = strings.TrimSpace(message + fmt.Sprintf(
-			" [runner emitted %d metric name(s) the contract rejects: %s%s]",
-			len(parsed.InvalidNames), strings.Join(shown, ", "), suffix))
-	}
-	return phase, message, ev
+	return evidenceOf(engine.Outcome(t.Spec, parsed, segmentSeconds(&t.Spec) > 0, engine.OperatorWording))
 }
 
 // gateOutcome applies a set of thresholds to a set of metrics and returns the
@@ -2367,55 +2216,7 @@ func gateOutcome(
 	thresholds []burninv1alpha1.Threshold,
 	runnerSaid string,
 ) (burninv1alpha1.RunPhase, string, attemptEvidence) {
-	var ev attemptEvidence
-	phase := burninv1alpha1.RunPassed
-	message := runnerSaid
-
-	out := verdict.Evaluate(metrics, unmeasurable, thresholds)
-	if !out.Passed {
-		phase = burninv1alpha1.RunFailed
-		// THE RUNNER'S OWN MESSAGE IS KEPT, not replaced. Overwriting it was
-		// invisible at Node scope, where runnerSaid is one runner's last line —
-		// but a Pair or Group result's message is CONSTRUCTED by this operator
-		// and carries things nothing else says: the clause stating that the
-		// verdict is about the LINK or the COLLECTIVE rather than about any one
-		// node, each end's or each rank's own report, and the note that ranks
-		// disagreed about a metric. An 8-rank group failing a bandwidth gate lost
-		// all of it and stored a bare threshold line beside eight node names,
-		// which is exactly the misattribution the lead clause exists to prevent.
-		message = out.Message
-		if prior := strings.TrimSpace(runnerSaid); prior != "" {
-			message = strings.TrimSpace(message + " [" + prior + "]")
-		}
-		ev.violations = violationsFor(out)
-		// Message names the first gate only, and that field is frozen. Without
-		// this tail a node that missed three gates reads as a node that missed
-		// one, and an engineer replaces one part per burn-in cycle. The summary
-		// names the CAUSE of each, because a broken threshold and a thermal
-		// ceiling arrive here as the same Failed test and only one is a reason to
-		// walk to a rack.
-		if more := out.ViolationSummary(); more != "" {
-			message = strings.TrimSpace(message + " [" + more + "]")
-		}
-	}
-	// A RequiredIfMeasurable gate the hardware cannot measure was not applied,
-	// and the report has to say so. Appending it to the message puts it on the
-	// TestResult and therefore in the delivered envelope: a Passed test whose ECC
-	// gate never ran must never be indistinguishable from one whose ECC gate ran
-	// and was satisfied.
-	for _, n := range out.NotEvaluated {
-		ev.notEvaluated = append(ev.notEvaluated, burninv1alpha1.NotEvaluated{
-			Metric: n.Metric, Reason: n.Reason,
-		})
-	}
-	if why := out.NotEvaluatedMessage(); why != "" {
-		message = strings.TrimSpace(message + " [" + why + "]")
-	}
-	// Unconditional, like NotEvaluated above and unlike Violations: a Failed
-	// test still cleared some OTHER gates, and those are as real a fact about
-	// this attempt as the gate that failed it (#262).
-	ev.applied = appliedFor(out)
-	return phase, message, ev
+	return evidenceOf(engine.Gate(metrics, unmeasurable, thresholds, runnerSaid))
 }
 
 // attemptEvidence is the structured half of an outcome — everything a consumer
@@ -2428,49 +2229,22 @@ type attemptEvidence struct {
 	unmeasurable []string
 }
 
-// violationsFor maps an evaluated outcome onto the API's own violation shape.
-//
-// The two types are mirrored rather than shared because pkg/verdict imports the
-// API package, so importing it back would be a cycle. This function is the ONE
-// place that crossing happens; keep it that way, or the API and the evaluator
-// will drift and a violation will exist that an operator cannot see.
-func violationsFor(out verdict.Outcome) []burninv1alpha1.Violation {
-	if len(out.Violations) == 0 {
-		return nil
+// evidenceOf adapts pkg/engine's outcome to this package's attemptEvidence.
+func evidenceOf(phase burninv1alpha1.RunPhase, message string, ev engine.Evidence) (burninv1alpha1.RunPhase, string, attemptEvidence) {
+	return phase, message, attemptEvidence{
+		violations:   ev.Violations,
+		notEvaluated: ev.NotEvaluated,
+		applied:      ev.Applied,
+		unmeasurable: ev.Unmeasurable,
 	}
-	violations := make([]burninv1alpha1.Violation, 0, len(out.Violations))
-	for _, v := range out.Violations {
-		violations = append(violations, burninv1alpha1.Violation{
-			Index:      int32(v.Index),
-			Metric:     v.Metric,
-			Cause:      string(v.Cause),
-			Kind:       string(v.Kind),
-			Reason:     v.Reason,
-			Provenance: string(v.Provenance),
-		})
-	}
-	return violations
 }
 
-// appliedFor maps an evaluated outcome's satisfied thresholds onto the API's
-// own shape (#262), the same crossing violationsFor makes for Violations and
-// for the same reason: pkg/verdict cannot import this package back.
-func appliedFor(out verdict.Outcome) []burninv1alpha1.AppliedGate {
-	if len(out.Applied) == 0 {
-		return nil
-	}
-	applied := make([]burninv1alpha1.AppliedGate, 0, len(out.Applied))
-	for _, a := range out.Applied {
-		applied = append(applied, burninv1alpha1.AppliedGate{
-			Index:      int32(a.Index),
-			Metric:     a.Metric,
-			Comparison: string(a.Comparison),
-			Value:      a.Value,
-			Provenance: string(a.Provenance),
-		})
-	}
-	return applied
-}
+// violationsFor maps an evaluated outcome onto the API's own violation shape;
+// engine.ViolationsFor is the one place that crossing happens.
+func violationsFor(out verdict.Outcome) []burninv1alpha1.Violation { return engine.ViolationsFor(out) }
+
+// appliedFor is violationsFor's counterpart for the satisfied gates (#262).
+func appliedFor(out verdict.Outcome) []burninv1alpha1.AppliedGate { return engine.AppliedFor(out) }
 
 // triggerFor says why the next execution of an already-open result is
 // happening. It is derived from the previous attempt's phase rather than
@@ -3525,10 +3299,6 @@ func (r *BurnInRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // the apiserver refuses would lose the whole verdict rather than the tail of one
 // sentence — so it is truncated visibly rather than trusted.
 const maxPodDetail = 512
-
-// maxNamedInvalidMetrics bounds how many rejected metric names a message spells
-// out. The count is always exact.
-const maxNamedInvalidMetrics = 8
 
 // runnerChoseExitCode reports whether an exit code is one the runner contract
 // defines, i.e. whether the runner picked it.

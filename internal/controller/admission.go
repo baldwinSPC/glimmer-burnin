@@ -349,6 +349,7 @@ func (r *BurnInRunReconciler) admit(
 	run *burninv1alpha1.BurnInRun,
 	targets []string,
 	sinks []string,
+	share int,
 ) (bool, ctrl.Result, error) {
 	// The operator's policy first: whether this namespace may drive these nodes
 	// at all is a question that comes before whether somebody else already is.
@@ -391,7 +392,7 @@ func (r *BurnInRunReconciler) admit(
 	}
 
 	if policy != nil {
-		v, err := r.checkFacility(ctx, policy, run, targets)
+		v, err := r.checkFacility(ctx, policy, run, targets, share)
 		if err != nil {
 			return false, ctrl.Result{}, err
 		}

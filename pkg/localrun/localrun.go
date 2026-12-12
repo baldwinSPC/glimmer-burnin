@@ -46,6 +46,7 @@ import (
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/engine"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
@@ -804,13 +805,9 @@ func runTest(
 			// attempt errored break a gate no retry could retract, so the
 			// test is Failed with the retry budget unspent.
 			if proven := verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds); len(proven) > 0 {
-				out := verdict.Outcome{Violations: proven}
-				message = fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
-					"no retry could retract: %s", attempt, message, proven[0].Reason)
-				if more := out.ViolationSummary(); more != "" {
-					message = strings.TrimSpace(message + " [" + more + "]")
-				}
-				ev = evidence{violations: ViolationsFor(out), unmeasurable: ev.unmeasurable}
+				var violations []api.Violation
+				message, violations = engine.InterruptedFailure(attempt, message, proven)
+				ev = evidence{violations: violations, unmeasurable: ev.unmeasurable}
 				return settle(api.RunFailed), nil
 			}
 			if segmented && InterruptionCause(message) != "" {
@@ -1035,122 +1032,24 @@ func devicesSeen(m map[string]string) (int, bool) {
 	return 0, false
 }
 
-// outcome decides one attempt's phase, mirroring attemptOutcome.
+// outcome decides one attempt's phase through engine.Outcome, the rules
+// internal/controller's attemptOutcome applies too.
 //
 // gatesAtEnd is set for one window of a segmented soak, which passes no gate
 // here: they are applied once, to the aggregate, after the last window.
 func outcome(t PlannedTest, parsed runner.Result, gatesAtEnd bool) (api.RunPhase, string, evidence) {
-	var phase api.RunPhase
-	var ev evidence
-	message := parsed.Message
-
-	// The runner's own declarations survive whatever the thresholds decide.
-	// "This part cannot produce this measurement" is a claim about the HARDWARE,
-	// true of a passing run as much as a failing one.
-	for name := range parsed.Unmeasurable {
-		ev.unmeasurable = append(ev.unmeasurable, name)
-	}
-	sort.Strings(ev.unmeasurable)
-
-	switch parsed.Verdict {
-	case runner.VerdictPass:
-		switch {
-		case len(t.Spec.Thresholds) > 0 && parsed.ReportedNothing():
-			// Exit 0, not one key=value line, and an acceptance bar to clear.
-			// The runner did not measure this hardware, so there is nothing for
-			// the thresholds to judge, and handing an empty map to fail-closed
-			// evaluation manufactures a hardware verdict out of an absence.
-			//
-			// THIS DOES NOT RELAX FAIL-CLOSED. A runner that reported SOME
-			// metrics and omitted a gated one still Fails below: it looked at
-			// the hardware, and a measurement it owed and did not produce is
-			// exactly the silence that must never satisfy acceptance. Only the
-			// TOTAL absence of output qualifies.
-			phase = api.RunError
-			message = fmt.Sprintf(
-				"runner exited 0 but reported nothing, with %d threshold(s) to evaluate — "+
-					"the hardware was not measured and is UNJUDGED", len(t.Spec.Thresholds))
-			if parsed.Message != "" {
-				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
-			}
-		case parsed.Silent() && runner.OutputRequired(t.Spec.Kind, t.Spec.RequireOutput):
-			// The same absence with no threshold at all, mirroring
-			// attemptOutcome: nothing printed and no pass marker is not a pass
-			// for a kind that owes output, gate or no gate.
-			phase = api.RunError
-			message = runner.SilentPassMessage
-			if parsed.Message != "" {
-				message = strings.TrimSpace(message + " [runner said: " + parsed.Message + "]")
-			}
-		default:
-			gates := t.Spec.Thresholds
-			if gatesAtEnd {
-				gates = nil
-			}
-			out := verdict.Evaluate(parsed.Metrics, parsed.Unmeasurable, gates)
-			if out.Passed {
-				phase = api.RunPassed
-			} else {
-				phase = api.RunFailed
-				// The runner's own message is KEPT, not replaced.
-				message = out.Message
-				if prior := strings.TrimSpace(parsed.Message); prior != "" {
-					message = strings.TrimSpace(message + " [" + prior + "]")
-				}
-				ev.violations = ViolationsFor(out)
-				if more := out.ViolationSummary(); more != "" {
-					message = strings.TrimSpace(message + " [" + more + "]")
-				}
-			}
-			for _, n := range out.NotEvaluated {
-				ev.notEvaluated = append(ev.notEvaluated, api.NotEvaluated{Metric: n.Metric, Reason: n.Reason})
-			}
-			if why := out.NotEvaluatedMessage(); why != "" {
-				message = strings.TrimSpace(message + " [" + why + "]")
-			}
-			// Unconditional like NotEvaluated above and unlike violations: a
-			// Failed attempt still cleared some OTHER gates (#262).
-			ev.applied = AppliedFor(out)
-		}
-
-	case runner.VerdictFail:
-		// Exit 1 is the runner's OWN assertion that this hardware failed, and it
-		// is honoured whether or not any metric came with it. A runner that
-		// detects a fault and dies before printing has still detected a fault.
-		phase = api.RunFailed
-
-	case runner.VerdictSkip:
-		// Zero metrics is the NORMAL shape of a skip, and no threshold is
-		// evaluated on this path, so the empty-harvest rule must not apply here.
-		phase = api.RunSkipped
-
-	default:
-		phase = api.RunError
-		if parsed.UndeclaredSkip {
-			message = strings.TrimSpace(
-				"runner exited 2 (the skip code) without declaring a skip — an unrecovered Go panic " +
-					"exits 2, as does every Go runtime fatal error, so the likeliest cause is a crashed " +
-					"runner: the hardware is UNJUDGED, not out of scope" + bracket(message))
-		}
-	}
-
-	if len(parsed.InvalidNames) > 0 {
-		shown := parsed.InvalidNames
-		suffix := ""
-		if len(shown) > maxNamedInvalidMetrics {
-			shown = shown[:maxNamedInvalidMetrics]
-			suffix = fmt.Sprintf(", and %d more", len(parsed.InvalidNames)-maxNamedInvalidMetrics)
-		}
-		message = strings.TrimSpace(message + fmt.Sprintf(
-			" [runner emitted %d metric name(s) the contract rejects: %s%s]",
-			len(parsed.InvalidNames), strings.Join(shown, ", "), suffix))
-	}
-
-	return phase, message, ev
+	return evidenceOf(engine.Outcome(t.Spec, parsed, gatesAtEnd, engine.LocalWording))
 }
 
-// maxNamedInvalidMetrics bounds the list in a message. The count stays exact.
-const maxNamedInvalidMetrics = 5
+// evidenceOf adapts pkg/engine's outcome to this package's evidence.
+func evidenceOf(phase api.RunPhase, message string, ev engine.Evidence) (api.RunPhase, string, evidence) {
+	return phase, message, evidence{
+		violations:   ev.Violations,
+		notEvaluated: ev.NotEvaluated,
+		applied:      ev.Applied,
+		unmeasurable: ev.Unmeasurable,
+	}
+}
 
 func bracket(s string) string {
 	if strings.TrimSpace(s) == "" {
@@ -1195,41 +1094,10 @@ func firstLine(s string) string {
 
 // ViolationsFor converts an Outcome's violations to the stored shape. Exported so
 // `burnin merge` records a merged collective's gates exactly as a run does.
-func ViolationsFor(out verdict.Outcome) []api.Violation {
-	if len(out.Violations) == 0 {
-		return nil
-	}
-	vs := make([]api.Violation, 0, len(out.Violations))
-	for _, v := range out.Violations {
-		vs = append(vs, api.Violation{
-			Index:      int32(v.Index),
-			Metric:     v.Metric,
-			Cause:      string(v.Cause),
-			Kind:       string(v.Kind),
-			Reason:     v.Reason,
-			Provenance: string(v.Provenance),
-		})
-	}
-	return vs
-}
+func ViolationsFor(out verdict.Outcome) []api.Violation { return engine.ViolationsFor(out) }
 
 // AppliedFor is ViolationsFor's counterpart for the satisfied gates.
-func AppliedFor(out verdict.Outcome) []api.AppliedGate {
-	if len(out.Applied) == 0 {
-		return nil
-	}
-	ag := make([]api.AppliedGate, 0, len(out.Applied))
-	for _, a := range out.Applied {
-		ag = append(ag, api.AppliedGate{
-			Index:      int32(a.Index),
-			Metric:     a.Metric,
-			Comparison: string(a.Comparison),
-			Value:      a.Value,
-			Provenance: string(a.Provenance),
-		})
-	}
-	return ag
-}
+func AppliedFor(out verdict.Outcome) []api.AppliedGate { return engine.AppliedFor(out) }
 
 // triggerFor records why an attempt happened, so the rule is auditable from a
 // stored result long after the run.

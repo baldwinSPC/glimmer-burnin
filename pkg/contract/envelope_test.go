@@ -374,14 +374,44 @@ func TestValidateRefusesNewerSchemaMajor(t *testing.T) {
 		SentAt: time.Unix(1, 0), Run: RunRef{UID: "u"},
 	}
 	if err := base.Validate(); err != nil {
-		t.Fatalf("absent major (older operator) must be readable: %v", err)
+		t.Fatalf("absent schemaVersion (older release) must be readable: %v", err)
 	}
-	base.SchemaVersionMajor = SchemaMajor
+	base.SchemaVersion = SchemaVersion
 	if err := base.Validate(); err != nil {
-		t.Fatalf("current major must be readable: %v", err)
+		t.Fatalf("current schemaVersion must be readable: %v", err)
 	}
-	base.SchemaVersionMajor = SchemaMajor + 1
-	if err := base.Validate(); err == nil || !strings.Contains(err.Error(), "schemaVersionMajor") {
-		t.Fatalf("newer major must be refused, got %v", err)
+	for _, v := range []string{"v" + strconv.Itoa(SchemaMajor+1), "v10", "2", "v", "v0", "v01", "v1.1", "V1", "v-1", "v99999999999999999999"} {
+		base.SchemaVersion = v
+		if err := base.Validate(); err == nil || !strings.Contains(err.Error(), "schemaVersion") {
+			t.Errorf("schemaVersion %q must be refused, got %v", v, err)
+		}
+	}
+}
+
+func TestParseSchemaMajor(t *testing.T) {
+	for in, want := range map[string]int{"": 1, "v1": 1, "v2": 2, "v12": 12} {
+		got, err := ParseSchemaMajor(in)
+		if err != nil || got != want {
+			t.Errorf("ParseSchemaMajor(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	if SchemaVersion != "v"+strconv.Itoa(SchemaMajor) {
+		t.Fatalf("SchemaVersion %q and SchemaMajor %d disagree", SchemaVersion, SchemaMajor)
+	}
+}
+
+// DecodeEnvelope is the reader every consumer should use: it ignores unknown
+// fields and refuses a newer major instead of half-reading it.
+func TestDecodeEnvelopeRejectsUnknownMajor(t *testing.T) {
+	doc := func(v string) []byte {
+		return []byte(`{"version":"` + Version + `","schemaVersion":"` + v + `","deliveryId":"d","reason":"Checkpoint",` +
+			`"sentAt":"2026-01-02T03:04:05Z","run":{"namespace":"n","name":"r","uid":"u"},"phase":"Running",` +
+			`"summary":{"passed":0,"failed":0,"errored":0,"skipped":0},"futureField":1}`)
+	}
+	if _, err := DecodeEnvelope(doc(SchemaVersion)); err != nil {
+		t.Fatalf("a current envelope with an unknown field must decode: %v", err)
+	}
+	if _, err := DecodeEnvelope(doc("v2")); err == nil {
+		t.Fatal("a v2 envelope decoded; a reader of v1 must refuse it")
 	}
 }

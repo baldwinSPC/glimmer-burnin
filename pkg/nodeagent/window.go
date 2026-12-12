@@ -30,7 +30,8 @@ import (
 // the same numbers `burnin run` folds into an attempt's metrics. While a
 // window is open its series (the node-telemetry.jsonl format) can be read.
 //
-//	POST /v1/windows?test=T&attempt=N   open; 201 and a WindowResult with ID
+//	POST /v1/windows?test=T&attempt=N[&since=RFC3339]
+//	                                    open; 201 and a WindowResult with ID
 //	GET  /v1/windows/{id}/series        the window's series so far, as JSONL
 //	POST /v1/windows/{id}/close         close; the WindowResult with aggregates
 //
@@ -39,6 +40,10 @@ import (
 // oldest, whose close then answers 410 Gone), and each one's series is cut at
 // SeriesLimit bytes, which SeriesTruncated says. The aggregates do not depend
 // on the series, so a cut series never changes them.
+//
+// since is the run's start. Given it, a closed window also reports
+// UncleanStopsMetric from the agent's boot record (boots.go), or omits it
+// with the reason when the record does not cover the run.
 
 // WindowSchema names the WindowResult wire format.
 const WindowSchema = "glimmer-burnin.nodeagent.window/v1"
@@ -52,11 +57,13 @@ const (
 
 // WindowResult is one window as the agent reports it.
 type WindowResult struct {
-	Schema  string    `json:"schema"`
-	ID      string    `json:"id"`
-	Test    string    `json:"test,omitempty"`
-	Attempt int32     `json:"attempt,omitempty"`
-	Opened  time.Time `json:"opened"`
+	Schema  string `json:"schema"`
+	ID      string `json:"id"`
+	Test    string `json:"test,omitempty"`
+	Attempt int32  `json:"attempt,omitempty"`
+	// Since is the run start the window was opened with; zero when none.
+	Since  time.Time `json:"since,omitzero"`
+	Opened time.Time `json:"opened"`
 	// Closed is zero while the window is open.
 	Closed    time.Time `json:"closed,omitzero"`
 	IntervalS float64   `json:"sampleIntervalS"`
@@ -85,13 +92,15 @@ type windows struct {
 	open   []*window // oldest first
 	closed []*window // oldest first, at most keepClosed
 	byID   map[string]*window
+	// boots returns the agent's boot record; nil reports none.
+	boots func() BootHistory
 }
 
-func newWindows(s *nodetelemetry.Sampler, now func() time.Time, maxOpen, limit int) *windows {
-	return &windows{s: s, now: now, max: maxOpen, limit: limit, byID: map[string]*window{}}
+func newWindows(s *nodetelemetry.Sampler, now func() time.Time, maxOpen, limit int, boots func() BootHistory) *windows {
+	return &windows{s: s, now: now, max: maxOpen, limit: limit, byID: map[string]*window{}, boots: boots}
 }
 
-func (ws *windows) openWindow(test string, attempt int32) (WindowResult, error) {
+func (ws *windows) openWindow(test string, attempt int32, since time.Time) (WindowResult, error) {
 	id, err := newID()
 	if err != nil {
 		return WindowResult{}, err
@@ -110,7 +119,7 @@ func (ws *windows) openWindow(test string, attempt int32) (WindowResult, error) 
 	buf := &cappedBuffer{limit: ws.limit}
 	w := &window{
 		res: WindowResult{
-			Schema: WindowSchema, ID: id, Test: test, Attempt: attempt,
+			Schema: WindowSchema, ID: id, Test: test, Attempt: attempt, Since: since.UTC(),
 			Opened: ws.now().UTC(), IntervalS: ws.s.Interval().Seconds(),
 		},
 		series: buf,
@@ -139,6 +148,7 @@ func (ws *windows) closeWindow(id string) (WindowResult, error) {
 	w.res.Samples, w.res.Unreadable = agg.Samples, agg.Unreadable
 	w.res.Metrics, w.res.Reasons = agg.Metrics, agg.Reasons
 	w.res.SeriesTruncated = w.series.truncated()
+	ws.addUncleanStops(&w.res)
 	for i, o := range ws.open {
 		if o == w {
 			ws.open = append(ws.open[:i], ws.open[i+1:]...)
@@ -151,6 +161,30 @@ func (ws *windows) closeWindow(id string) (WindowResult, error) {
 		ws.closed = ws.closed[1:]
 	}
 	return w.res, nil
+}
+
+// addUncleanStops reports the boot record's count for the run, or omits it
+// with the reason. Never zero for a run it cannot cover.
+func (ws *windows) addUncleanStops(res *WindowResult) {
+	if res.Since.IsZero() {
+		return // a consumer that asked for no run evidence
+	}
+	var h BootHistory
+	if ws.boots != nil {
+		h = ws.boots()
+	}
+	n, why := h.UncleanStopsSince(res.Since)
+	if why != "" {
+		if res.Reasons == nil {
+			res.Reasons = map[string]string{}
+		}
+		res.Reasons[UncleanStopsMetric] = "omitted, so a gate on it fails closed: " + why
+		return
+	}
+	if res.Metrics == nil {
+		res.Metrics = map[string]string{}
+	}
+	res.Metrics[UncleanStopsMetric] = strconv.Itoa(n)
 }
 
 func (ws *windows) seriesOf(id string) ([]byte, bool) {
@@ -222,7 +256,15 @@ func (ws *windows) register(mux *http.ServeMux) {
 				return
 			}
 		}
-		res, err := ws.openWindow(test, int32(attempt))
+		var since time.Time
+		if s := q.Get("since"); s != "" {
+			var err error
+			if since, err = time.Parse(time.RFC3339, s); err != nil {
+				http.Error(w, "since is not an RFC 3339 time", http.StatusBadRequest)
+				return
+			}
+		}
+		res, err := ws.openWindow(test, int32(attempt), since)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -279,9 +321,13 @@ func (c Client) http() *http.Client {
 	}
 }
 
-// OpenWindow opens a window for one attempt of a test.
-func (c Client) OpenWindow(ctx context.Context, test string, attempt int32) (WindowResult, error) {
+// OpenWindow opens a window for one attempt of a test. A nonzero since, the
+// run's start, asks the closed window for the run's UncleanStopsMetric too.
+func (c Client) OpenWindow(ctx context.Context, test string, attempt int32, since time.Time) (WindowResult, error) {
 	q := url.Values{"test": {test}, "attempt": {strconv.Itoa(int(attempt))}}
+	if !since.IsZero() {
+		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
 	return c.post(ctx, "/v1/windows?"+q.Encode(), http.StatusCreated)
 }
 

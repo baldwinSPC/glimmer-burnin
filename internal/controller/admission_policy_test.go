@@ -290,7 +290,7 @@ func TestPolicy_TheFacilityPowerBudgetIsEnforcedAcrossRuns(t *testing.T) {
 	}
 	// run2 is behind run1 in admission order and overlaps it, so it is busy;
 	// the facility check is exercised directly against it instead.
-	v, err := h.r.checkFacility(t.Context(), facility2policy(facility), h.run("run2"), []string{"spark-a", "spark-b"})
+	v, err := h.r.checkFacility(t.Context(), facility2policy(facility), h.run("run2"), []string{"spark-a", "spark-b"}, fullShare)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,56 @@
+# Keeps the apiserver's ConfigMap param informer running. Apply it with
+# limits.yaml and do NOT delete it when you remove the limits.
+#
+# kube-apiserver before 1.38 stops the informer behind `paramKind: ConfigMap` the
+# first time a policy refresh (every second) finds no ConfigMap-param policy
+# bound, and cannot start it again
+# (https://github.com/kubernetes/kubernetes/pull/141015). From then until the
+# apiserver restarts, every binding made afterwards denies with "no params
+# found", because the informer never sees the ConfigMap. So removing the limit
+# bindings and applying them again (helm uninstall then install, toggling
+# admissionPolicies.enabled, kubectl delete then apply) leaves every burn-in
+# test and profile write refused.
+#
+# This policy is bound to no namespace and allows everything, but it uses
+# ConfigMap params, so while it is bound the informer is never stopped. The
+# chart keeps it on uninstall (helm.sh/resource-policy). It cannot repair an
+# informer that was already stopped, for example by another ConfigMap-param
+# policy in the cluster losing its last binding; that needs an apiserver
+# restart. See docs/tenancy.md.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: burnin-param-informer-anchor
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Ignore
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["burnin.glimmer.ai"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE"]
+        resources: ["burnintests"]
+  validations:
+    - expression: "true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: burnin-param-informer-anchor
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: burnin-param-informer-anchor
+  validationActions: [Deny]
+  paramRef:
+    selector: {}
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        burnin.glimmer.ai/param-informer-anchor: matches-no-namespace

@@ -113,6 +113,14 @@ func TestAMDRASKeysAreRegisteredSums(t *testing.T) {
 				}
 			}
 		}
+		// The retired-page growth amd_ras.h prints beside the blocks is
+		// host-health's amdBadPagesWindow: one name, one meaning, a Sum.
+		if got := canonicalFor(t, dir, "amd_bad_pages_window"); got != "amdBadPagesWindow" {
+			t.Errorf("%s: amd_bad_pages_window parses to %q, want amdBadPagesWindow", dir, got)
+		} else if m, ok := contract.Lookup(got); !ok || m.Aggregation != contract.AggSum ||
+			m.ThresholdUse != contract.ThresholdUseAcceptance {
+			t.Errorf("%s: amdBadPagesWindow must be registered, Sum, Acceptance; got %+v (registered %v)", dir, m, ok)
+		}
 		parsed := runner.Parse(string(kind), "amd_ras_worst_card=0000:c1:00.0\n", 0)
 		if parsed.Metrics["amdRasWorstCard"] != "0000:c1:00.0" {
 			t.Errorf("%s: amd_ras_worst_card did not parse to amdRasWorstCard: %v", dir, parsed.Metrics)
@@ -126,9 +134,8 @@ func TestAMDRASKeysAreRegisteredSums(t *testing.T) {
 // kmsgWatchingROCmMemoryRunners are the -rocm memory runners that watch the
 // kernel log over their own window (#953): HIP surfaces an uncorrectable error
 // only when a call happens to return hipErrorECCNotCorrectable, so the driver's
-// own fatal lines are read too. memory-bw-rocm joins this list when it carries
-// the watch.
-var kmsgWatchingROCmMemoryRunners = []string{"vram-pattern-rocm"}
+// own fatal lines are read too.
+var kmsgWatchingROCmMemoryRunners = []string{"vram-pattern-rocm", "memory-bw-rocm"}
 
 // TestROCmMemoryRunnersWatchTheKernelLog holds those runners to carrying the
 // soak family's kmsg/ headers, copying them into the image, attributing amdgpu

@@ -304,6 +304,30 @@ func TestTheChartShipsTheAdmissionLimits(t *testing.T) {
 	}
 }
 
+// The anchor that keeps the apiserver's ConfigMap param informer running ships
+// in the chart unchanged, is rendered with the limits, and is kept on uninstall.
+// Deleting it with the limits is exactly the gap that stops the informer, after
+// which reinstalled limits deny every write until the apiserver restarts.
+func TestTheChartKeepsTheParamInformerAnchor(t *testing.T) {
+	shipped := read(t, "config/admission/param-informer-anchor.yaml")
+	if got := read(t, "deploy/charts/glimmer-burnin/admission/param-informer-anchor.yaml"); got != shipped {
+		t.Error("the chart's admission/param-informer-anchor.yaml differs from " +
+			"config/admission/param-informer-anchor.yaml. Copy the config/ file over it.")
+	}
+	if !strings.Contains(read(t, "deploy/charts/glimmer-burnin/templates/admissionpolicies.yaml"),
+		`.Files.Get "admission/param-informer-anchor.yaml"`) {
+		t.Error("templates/admissionpolicies.yaml does not render admission/param-informer-anchor.yaml")
+	}
+	if n := strings.Count(shipped, "    helm.sh/resource-policy: keep\n"); n != 2 {
+		t.Errorf("the anchor policy and its binding must both carry helm.sh/resource-policy: keep; %d do", n)
+	}
+	for _, want := range []string{"kind: ConfigMap\n", "failurePolicy: Ignore\n", "parameterNotFoundAction: Allow\n"} {
+		if !strings.Contains(shipped, want) {
+			t.Errorf("config/admission/param-informer-anchor.yaml lacks %q", want)
+		}
+	}
+}
+
 // readmeSection returns the body of a "## " section of the chart README, from
 // its heading up to the next one.
 func readmeSection(t *testing.T, readme, heading string) string {

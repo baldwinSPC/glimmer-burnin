@@ -25,6 +25,7 @@ func exportedKeys() map[string]func() string {
 		"burnin.glimmer.ai/requalify":           LabelRequalifyKey,
 		"burnin.glimmer.ai/power-watts":         AnnotationNodePowerWattsKey,
 		"burnin.glimmer.ai/loaded-since":        AnnotationLoadedSinceKey,
+		"burnin.glimmer.ai/load-percent":        AnnotationLoadPercentKey,
 		"burnin.glimmer.ai/tray":                LabelTrayKey,
 	}
 }
@@ -71,6 +72,7 @@ func TestDeprecatedConstantsMatchTheDefaultDomain(t *testing.T) {
 		AnnotationFailureHold:        AnnotationFailureHoldKey,
 		AnnotationHeatExpected:       AnnotationHeatExpectedKey,
 		AnnotationLoadedSince:        AnnotationLoadedSinceKey,
+		AnnotationLoadPercent:        AnnotationLoadPercentKey,
 		AnnotationNodePowerWatts:     AnnotationNodePowerWattsKey,
 		AnnotationPowerFeeds:         AnnotationPowerFeedsKey,
 		AnnotationPriorUnschedulable: AnnotationPriorUnschedulableKey,

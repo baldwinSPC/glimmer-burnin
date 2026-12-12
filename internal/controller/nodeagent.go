@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -60,7 +61,14 @@ const (
 
 // withNodeAgent adds the window sidecar to a runner pod. A nil spec leaves
 // the pod untouched.
-func withNodeAgent(pod *corev1.Pod, na *burninv1alpha1.NodeAgentSpec, test string, attempt int32) {
+//
+// since is the run's start. The sidecar passes it to the agent, whose window
+// then also reports nodeUncleanStops: the boots of this node that ended
+// without a clean stop since the run began (pkg/nodeagent/boots.go), so a
+// node that hard-locked mid-run and came back carries that into every later
+// test. With no start, or a record that does not cover the run, the metric
+// is omitted and a gate on it fails closed.
+func withNodeAgent(pod *corev1.Pod, na *burninv1alpha1.NodeAgentSpec, test string, attempt int32, since *metav1.Time) {
 	if pod == nil || na == nil {
 		return
 	}
@@ -83,14 +91,18 @@ func withNodeAgent(pod *corev1.Pod, na *burninv1alpha1.NodeAgentSpec, test strin
 		Name:         nodeAgentVolume,
 		VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: dir, Type: &dirType}},
 	})
+	command := []string{"/burnin", "agent", "window",
+		"--socket=" + path.Join(dir, "agent.sock"),
+		"--test=" + test,
+		"--attempt=" + strconv.Itoa(int(attempt)),
+	}
+	if since != nil && !since.IsZero() {
+		command = append(command, "--since="+since.UTC().Format(time.RFC3339))
+	}
 	pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{
-		Name:  nodeAgentContainer,
-		Image: na.Image,
-		Command: []string{"/burnin", "agent", "window",
-			"--socket=" + path.Join(dir, "agent.sock"),
-			"--test=" + test,
-			"--attempt=" + strconv.Itoa(int(attempt)),
-		},
+		Name:          nodeAgentContainer,
+		Image:         na.Image,
+		Command:       command,
 		RestartPolicy: &always,
 		// The default, stated: the result travels in this file.
 		TerminationMessagePath:   corev1.TerminationMessagePathDefault,

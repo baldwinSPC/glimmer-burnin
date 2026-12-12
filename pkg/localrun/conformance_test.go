@@ -26,9 +26,10 @@ import (
 // repeat/retry rules and attemptOutcome for the phase rules.
 //
 // Extracting a state machine both dispatchers consume is the right long-term
-// answer and is deliberately deferred. This is the cheap thing that catches the
-// drift today, and a cheap thing that runs beats an elegant thing that is
-// planned.
+// answer (#646). Its first slice is pkg/engine: the phase rules below now run
+// through one engine.Outcome in both dispatchers, and engine_test.go runs
+// pkg/engine/enginetest's table through this package's path. The repeat/retry
+// rows still mirror completeAttempt, which each dispatcher keeps.
 
 // fakeRuntime replays scripted executions, so the engine can be exercised with
 // no container runtime present.

@@ -282,6 +282,7 @@ const (
 	PairRailByRail                                   = v1alpha1.PairRailByRail
 	KindPCIeLinkSoak                                 = v1alpha1.KindPCIeLinkSoak
 	KindGPUDirectStorage                             = v1alpha1.KindGPUDirectStorage
+	AnnotationLoadPercent                            = v1alpha1.AnnotationLoadPercent
 )
 
 // Label, annotation and taint keys follow the configured label domain

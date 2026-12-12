@@ -3,7 +3,7 @@ name: Release
 # One tag, one operator release. Pushing a v* tag runs the operator release in
 # order, each stage waiting for the one before it:
 #
-#   notes -> operator image -> chart -> CLI
+#   tag + notes -> operator image -> chart -> CLI -> verify
 #
 # Before this workflow a release was several manual, unlinked steps, and the
 # order lived in a maintainer's head: v0.2.1 and v0.2.2 were tagged against a
@@ -78,6 +78,54 @@ jobs:
           fi
           echo "releasing ${REF#refs/tags/}"
 
+  # ── tag: the tag still names the commit this run builds ──────────────────────
+  #
+  # Tags can be deleted and re-pushed. A run started by the first push of a tag
+  # would otherwise publish images and a chart for a commit the tag no longer
+  # names, and the final check below would be the first to notice. Asked of the
+  # remote itself, before anything is published. FAILS CLOSED: a remote that
+  # cannot be read, or that has no such tag, stops the release.
+  tag:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag names the commit this run builds
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          if ! refs=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}" 2>&1); then
+            echo "::error::could not read refs/tags/${TAG} from the remote, so refusing to release: ${refs}"
+            exit 1
+          fi
+          # An annotated tag lists the tag object and, with ^{}, the commit it
+          # peels to. A lightweight tag lists the commit only.
+          commit=$(awk -v r="refs/tags/${TAG}^{}" '$2 == r { print $1 }' <<<"${refs}")
+          if [ -z "${commit}" ]; then
+            commit=$(awk -v r="refs/tags/${TAG}" '$2 == r { print $1 }' <<<"${refs}")
+          fi
+          if ! printf '%s' "${commit}" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "::error::the remote has no tag ${TAG}, or its answer could not be read: ${refs}"
+            exit 1
+          fi
+          if [ "${commit}" != "${SHA}" ]; then
+            echo "::error::${TAG} now names ${commit}, but this run builds ${SHA}. The tag moved after it was pushed; refusing to release."
+            exit 1
+          fi
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+          echo "${TAG} names ${commit}"
+
   # ── notes: the release notes come from CHANGELOG.md, and exist first ─────────
   #
   # Before anything is published. A tag whose changelog section is missing or
@@ -125,7 +173,7 @@ jobs:
   # publish-operator.yml's pins job therefore refuses a tree whose pins lag
   # their source, and the release stops here with nothing pushed.
   operator:
-    needs: [guard, notes]
+    needs: [guard, tag, notes]
     permissions:
       contents: read
       packages: write
@@ -160,3 +208,163 @@ jobs:
     uses: ./.github/workflows/release-cli.yml
     with:
       release_notes_artifact: release-notes
+
+  # ── verify: every artifact of the release exists and names the tag's commit ──
+  #
+  # Each stage checks its own inputs before it publishes. This asks, once all of
+  # them say they are done, whether the release a consumer will see is whole:
+  # the operator image at the tag, built from the tag's commit and signed; the
+  # chart at the tag's version, signed; and a published GitHub release carrying
+  # every CLI archive with its signature, certificate and SBOM, and the signed
+  # checksums. It re-reads the tag from the remote too, so a tag moved while the
+  # release ran is caught here rather than by a consumer.
+  #
+  # FAILS CLOSED: an artifact that cannot be read counts as missing. Everything
+  # here is read-only, so a failure cannot be undone by this job. It turns the
+  # release red, and the remedy is a new tag, never a re-push of an old one.
+  verify:
+    needs: [tag, operator, chart, cli]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: The tag still names the commit this run built
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ needs.tag.outputs.commit }}
+        run: |
+          set -uo pipefail
+          if ! refs=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}" 2>&1); then
+            echo "::error::could not read refs/tags/${TAG} from the remote, so refusing to release: ${refs}"
+            exit 1
+          fi
+          # An annotated tag lists the tag object and, with ^{}, the commit it
+          # peels to. A lightweight tag lists the commit only.
+          commit=$(awk -v r="refs/tags/${TAG}^{}" '$2 == r { print $1 }' <<<"${refs}")
+          if [ -z "${commit}" ]; then
+            commit=$(awk -v r="refs/tags/${TAG}" '$2 == r { print $1 }' <<<"${refs}")
+          fi
+          if ! printf '%s' "${commit}" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "::error::the remote has no tag ${TAG}, or its answer could not be read: ${refs}"
+            exit 1
+          fi
+          if [ "${commit}" != "${SHA}" ]; then
+            echo "::error::${TAG} now names ${commit}, but this run builds ${SHA}. The tag moved after it was pushed; refusing to release."
+            exit 1
+          fi
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+          echo "${TAG} names ${commit}"
+
+      - name: The operator image and chart exist, are signed, and name the tag's commit
+        env:
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ needs.tag.outputs.commit }}
+        run: |
+          set -uo pipefail
+          crane() { go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 "$@"; }
+          owner=$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/${owner}/glimmer-burnin"
+          chart="ghcr.io/${owner}/charts/glimmer-burnin"
+          if ! printf '%s' "${TOKEN}" | crane auth login ghcr.io -u "${ACTOR}" --password-stdin >/dev/null 2>&1; then
+            echo "::error::could not log in to ghcr.io to read the release, so nothing was verified"
+            exit 1
+          fi
+          failed=0
+          # stderr is kept apart from what a read returns: the first `go run`
+          # prints its module downloads there, which must not become a digest.
+          err="$(mktemp)"
+
+          # A digest for ref, or nothing. cosign keyless signatures (cosign v2)
+          # live at the tag sha256-<hex>.sig beside the signed digest.
+          signed() {
+            local repo="$1" digest="$2"
+            crane digest "${repo}:${digest/:/-}.sig" >/dev/null 2>&1
+          }
+
+          if ! digest=$(crane digest "${image}:${TAG}" 2>"${err}"); then
+            echo "::error::the operator image ${image}:${TAG} is missing or unreadable: $(tail -1 "${err}")"
+            failed=1
+          else
+            if ! cfg=$(crane config "${image}@${digest}" 2>"${err}"); then
+              echo "::error::could not read the config of ${image}@${digest}: $(tail -1 "${err}")"
+              failed=1
+            else
+              rev=$(jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' <<<"${cfg}" 2>/dev/null)
+              if [ "${rev}" != "${SHA}" ]; then
+                echo "::error::${image}:${TAG} was built from '${rev:-no recorded commit}', not ${SHA}, the commit ${TAG} names"
+                failed=1
+              else
+                echo "${image}:${TAG} (${digest}) was built from ${SHA}"
+              fi
+            fi
+            if ! signed "${image}" "${digest}"; then
+              echo "::error::${image}@${digest} has no cosign signature"
+              failed=1
+            fi
+          fi
+
+          if ! cdigest=$(crane digest "${chart}:${TAG#v}" 2>"${err}"); then
+            echo "::error::the chart ${chart}:${TAG#v} is missing or unreadable: $(tail -1 "${err}")"
+            failed=1
+          elif ! signed "${chart}" "${cdigest}"; then
+            echo "::error::${chart}@${cdigest} has no cosign signature"
+            failed=1
+          else
+            echo "${chart}:${TAG#v} (${cdigest}) exists and is signed"
+          fi
+          exit "${failed}"
+
+      - name: The CLI release is published with every asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -uo pipefail
+          err="$(mktemp)"
+          if ! rel=$(gh release view "${TAG}" --json isDraft,assets 2>"${err}"); then
+            echo "::error::there is no readable GitHub release for ${TAG}: $(tail -1 "${err}")"
+            exit 1
+          fi
+          if ! names=$(jq -r '.assets[].name' <<<"${rel}" 2>/dev/null); then
+            echo "::error::could not read the asset list of the ${TAG} release"
+            exit 1
+          fi
+          if [ "$(jq -r '.isDraft' <<<"${rel}")" != "false" ]; then
+            echo "::error::the ${TAG} release is still a draft"
+            exit 1
+          fi
+          # .goreleaser.yaml: four archives, each signed with its certificate
+          # and an SBOM, and the checksum file signed the same way.
+          version="${TAG#v}"
+          want="checksums.txt checksums.txt.sig checksums.txt.pem"
+          for os in linux darwin; do
+            for arch in amd64 arm64; do
+              a="burnin_${version}_${os}_${arch}.tar.gz"
+              want="${want} ${a} ${a}.sig ${a}.pem ${a}.spdx.sbom.json"
+            done
+          done
+          failed=0
+          for w in ${want}; do
+            if ! grep -qxF "${w}" <<<"${names}"; then
+              echo "::error::the ${TAG} release has no ${w}"
+              failed=1
+            fi
+          done
+          if [ "${failed}" -eq 0 ]; then
+            echo "the ${TAG} release carries every CLI asset"
+          fi
+          exit "${failed}"

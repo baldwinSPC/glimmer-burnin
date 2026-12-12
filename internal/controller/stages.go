@@ -46,8 +46,9 @@ import (
 // the node, and the rest find the node already busy and already loaded, so the
 // concurrency cap, the rack gate and budget, the facility ceiling and the
 // BurnInPolicy all count the node once, at its declared full-load draw
-// (power-watts / nodeWatts). That figure is the whole node under load, which is
-// what a combined load is; the API has no per-test power figure to sum.
+// (power-watts / nodeWatts), scaled by the run's power share: the sum of the
+// members' spec.powerPercent, capped at 100, and 100 when any member sets none
+// (powershare.go).
 
 // inStage stamps a profile entry's stage onto every cell it expanded to.
 func inStage(stage string, cells []plannedTest) []plannedTest {
