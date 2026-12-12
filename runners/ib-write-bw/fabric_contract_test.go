@@ -107,6 +107,24 @@ var fabricFiles = []fabricFile{
 			"both or the next reader assumes one of them is stale.",
 	},
 	{
+		name:     "zz_fabriccounters.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
+		reason: "the fabric counter reader (#948), generated from internal/fabriccounters by " +
+			"`go run ./hack/fabriccountersstamp`. internal/fabriccountersstamp's test holds every " +
+			"copy byte-identical to the source; listed here because this table enumerates every " +
+			"shared file, as for zz_runnerlib.go.",
+	},
+	{
+		name:     "zz_fabriccounters_ethtool_linux.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
+		reason:   "the SIOCETHTOOL half of the fabric counter reader; stamped as zz_fabriccounters.go is.",
+	},
+	{
+		name:     "zz_fabriccounters_ethtool_other.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
+		reason:   "the off-Linux refusal of the fabric counter reader; stamped as zz_fabriccounters.go is.",
+	},
+	{
 		name:     "rdma.go",
 		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir, fabricBWDir},
 		reason: "device discovery, single-port selection and GID resolution are one implementation, " +

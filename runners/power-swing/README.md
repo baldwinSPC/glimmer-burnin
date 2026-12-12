@@ -568,5 +568,5 @@ grid, attribution, self-check reference and verdict order are unit-tested in
 ## Telemetry series and clock drift
 
 This runner shares `soak_core.cuh` and `soak_series.h` with thermal-soak, so it
-emits the same `telemetry.jsonl` artifact (#546) and `smClockSteadyStateDeltaPct`
-(#547). See `runners/thermal-soak/README.md`.
+emits the same `telemetry.jsonl` artifact (#546), from which `burnin compare
+--drift` fits the clock's drift. See `runners/thermal-soak/README.md`.

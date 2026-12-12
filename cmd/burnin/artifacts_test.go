@@ -5,11 +5,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
@@ -106,5 +108,160 @@ func TestAnUnsafeTestNameIsRefusedNotRewritten(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "artifacts")); !os.IsNotExist(err) {
 		t.Errorf("a refused test name still created artifacts/: %v", err)
+	}
+}
+
+// soakTelemetryStdout is a thermal-soak log whose one device's clock slides
+// 3 % over 200 post-warm-up samples.
+func soakTelemetryStdout() string {
+	var b strings.Builder
+	b.WriteString("samples_taken=200\n")
+	b.WriteString("-----BEGIN BURNIN ARTIFACT telemetry.jsonl application/x-ndjson-----\n")
+	b.WriteString("{\"sampleIntervalS\": 0.250, \"devices\": 1, \"linesPerDeviceMax\": 1599}\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&b, "{\"device\": 0, \"t\": %.2f, \"warmup\": false, \"smMHz\": %.0f}\n",
+			float64(i)/4, 2400-0.36*float64(i))
+	}
+	b.WriteString("-----END BURNIN ARTIFACT-----\n")
+	return b.String()
+}
+
+// fileSoakTelemetry files one attempt of a thermal-soak test the way burnin run
+// does (through the OnAttempt hook) and returns the filed telemetry's path and
+// the payload the runner fenced.
+func fileSoakTelemetry(t *testing.T, dir, test string, attempt int32) (path, payload string) {
+	t.Helper()
+	res := runner.Parse("thermal-soak", soakTelemetryStdout(), 0)
+	if len(res.Artifacts) != 1 || res.Artifacts[0].Name != "telemetry.jsonl" {
+		t.Fatalf("parsed artifacts %+v", res.Artifacts)
+	}
+	artifactHook(dir, nil)(test, attempt, res)
+	return filepath.Join(dir, "artifacts", test, fmt.Sprintf("attempt-%d", attempt), "telemetry.jsonl"), res.Artifacts[0].Payload
+}
+
+// THE GAP THIS CLOSES for drift: a bare-metal soak's telemetry.jsonl now
+// reaches the results directory, so `burnin compare --drift` can read it from
+// there, keyed by the test's name rather than the file's (every soak's
+// artifact is called telemetry.jsonl).
+func TestAFiledTelemetryArtifactIsSealedAndFeedsDrift(t *testing.T) {
+	dir := t.TempDir()
+	tel, payload := fileSoakTelemetry(t, dir, "soak", 1)
+	if err := writeResults(dir, sampleReport(), nil,
+		localrun.Plan{Tests: []localrun.PlannedTest{{Name: "compute-smoke", Required: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sealDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := os.ReadFile(tel)
+	if err != nil {
+		t.Fatalf("the telemetry artifact was not filed: %v", err)
+	}
+	if string(body) != payload {
+		t.Errorf("filed telemetry is not byte-identical to the fenced payload")
+	}
+
+	// Sealed like everything else the run wrote, and an edit is caught.
+	if problems := mustVerify(t, dir); len(problems) != 0 {
+		t.Fatalf("verify: %v", problems)
+	}
+	sums, err := os.ReadFile(filepath.Join(dir, sumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"artifacts/soak/attempt-1/telemetry.jsonl", "artifacts/soak/attempt-1/index.json"} {
+		if !strings.Contains(string(sums), "  "+rel+"\n") {
+			t.Errorf("SHA256SUMS does not cover %s:\n%s", rel, sums)
+		}
+	}
+
+	// compare --drift reads it from there, keyed by the test's name.
+	series, err := driftSeries(nil, []string{tel})
+	if err != nil || len(series) != 1 || series[0].Key != "soak/smMHz[device=0]" {
+		t.Fatalf("drift series %+v (%v)", series, err)
+	}
+	if err := runCompare([]string{"--drift", "--telemetry", tel}); err != nil {
+		t.Errorf("--drift --telemetry on a filed artifact: %v", err)
+	}
+
+	if err := os.WriteFile(tel, append(body, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if problems := mustVerify(t, dir); len(problems) == 0 {
+		t.Error("an edited artifact verified clean")
+	}
+}
+
+// The attestation signs SHA256SUMS's digest, so a filed artifact is covered by
+// the signature through the seal: an edit after signing fails attest verify.
+func TestASignedRunsAttestationCoversItsArtifacts(t *testing.T) {
+	keyPath, _, pub := testKeys(t)
+	signer, err := attest.LoadSigner(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	tel, _ := fileSoakTelemetry(t, dir, "soak", 1)
+	fileResults(dir, sampleReport(), nil, localrun.Plan{Tests: []localrun.PlannedTest{{Name: "compute-smoke", Required: true}}}, signer)
+	att := filepath.Join(dir, attestFile)
+	if p := attestProblems(t, dir, att, pub); len(p) != 0 {
+		t.Fatalf("a freshly signed run does not verify: %v", p)
+	}
+	if err := os.WriteFile(tel, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p := attestProblems(t, dir, att, pub); len(p) == 0 {
+		t.Error("an artifact edited after signing still verifies against the attestation")
+	}
+}
+
+func TestATelemetryFileInASanitisedResultIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	tel, _ := fileSoakTelemetry(t, dir, "soak", 1)
+	if err := os.WriteFile(filepath.Join(dir, sanitizedMarker), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driftSeries(nil, []string{tel}); err == nil {
+		t.Error("a telemetry artifact three levels inside a sanitised result was compared")
+	}
+}
+
+func TestTwoTelemetryFilesUnderOneKeyAreRefused(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	ta, _ := fileSoakTelemetry(t, a, "soak", 1)
+	tb, _ := fileSoakTelemetry(t, b, "soak", 1)
+	// Two attempts of one test in one run report under one key too.
+	tc, _ := fileSoakTelemetry(t, a, "soak", 2)
+	for _, pair := range [][]string{{ta, tb}, {ta, tc}} {
+		_, err := driftSeries(nil, pair)
+		if err == nil || !strings.Contains(err.Error(), "separate invocations") {
+			t.Errorf("%v under one key: %v", pair, err)
+		}
+	}
+}
+
+func TestTelemetryName(t *testing.T) {
+	for p, want := range map[string]string{
+		"/r/artifacts/soak/attempt-1/telemetry.jsonl":  "soak",
+		"/r/artifacts/soak/attempt-12/telemetry.jsonl": "soak",
+		"/r/artifacts/soak/attempt-x/telemetry.jsonl":  "telemetry",
+		"/r/other/soak/attempt-1/telemetry.jsonl":      "telemetry",
+		"/logs/node-a-soak.log":                        "node-a-soak",
+	} {
+		if got := telemetryName(filepath.FromSlash(p)); got != want {
+			t.Errorf("telemetryName(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+func TestSafePathElement(t *testing.T) {
+	for s, want := range map[string]bool{
+		"telemetry.jsonl": true, "per-device.json": true, "soak_1": true,
+		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, "a b": false, "é": false,
+	} {
+		if got := safePathElement(s); got != want {
+			t.Errorf("safePathElement(%q) = %v, want %v", s, got, want)
+		}
 	}
 }

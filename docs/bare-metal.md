@@ -162,22 +162,33 @@ NOT_COMPARABLE with the fields named, which doubles as a version-symmetry check.
 each metric across them, oldest first (by the terminal envelope's send time),
 one step per run. Given `--telemetry` with a soak runner's `telemetry.jsonl`
 artifact (thermal-soak, gpu-burn, power-swing, clockprobe and the ROCm forms
-emit it; a runner log holding the fenced block also works), it cuts each
-device's post-warm-up SM clock into 16 window means and fits the slope over the
-windows: the same question the runners' split-half `smClockSteadyStateDeltaPct`
-answers, with a slope and an interval. Window means rather than raw samples,
-because neighbouring samples are correlated and a trend test on them flags
-noise. A metric is DRIFT only with at least 8 points, a Sen interval that
-excludes zero, a Mann-Kendall p that survives the same Holm correction over
-everything in the invocation, and a change across the series beyond
-`--tolerance`; otherwise STEADY. Runs whose fingerprints differ are
+emit one of the SM clock, fabric-soak one of each window's bandwidth; a runner
+log holding the fenced block also works), it cuts each device's post-warm-up
+series into 16 window means and fits the slope over the windows. Window means
+rather than raw samples, because neighbouring samples are correlated and a
+trend test on them flags noise. This replaced the split-half
+`smClockSteadyStateDeltaPct` and `bandwidthSteadyStateDeltaPct` the runners
+used to print; images built before that still print them, and they stay
+registered as Evidence. A metric is DRIFT only with at least 8 points, a Sen
+interval that excludes zero, a Mann-Kendall p that survives the same Holm
+correction over everything in the invocation, and a change across the series
+beyond `--tolerance`; otherwise STEADY. Runs whose fingerprints differ are
 NOT_COMPARABLE, since a trend across a kernel change is the change. Simulated
 with no trend, one series is flagged 3 to 5 % of the time and a family of 24
 at most about 5 %; a soak with strongly correlated samples about 6 %. Drift is
-evidence and is never enforced. On a cluster the artifact is in the ConfigMap
-the result's `artifacts` entry names. `burnin run` does not yet keep runner
-artifacts in its results directory, so a bare-host soak's telemetry cannot be
-given to `--drift` until it does.
+evidence and is never enforced.
+
+Where the artifact is: on a cluster, in the ConfigMap the result's `artifacts`
+entry names. On bare metal, `burnin run --results-dir DIR` files every
+attempt's artifacts as `DIR/artifacts/<test>/attempt-<N>/<name>`, beside an
+`index.json` (see "Each attempt's artifacts are filed under the seal" above),
+so `SHA256SUMS`, and a `--sign-key` attestation through it, covers them. So a
+bare-host soak's drift is
+`burnin compare --drift --telemetry DIR/artifacts/<test>/attempt-<N>/telemetry.jsonl`,
+and its series are keyed by the test's name. Every attempt of one test reports
+under that one name, so two attempts (or two runs' copies of one test) are
+refused in one invocation; compare them separately. A file inside a sanitised
+result, at any depth, is refused.
 
 A comparison is not a verdict. REGRESSION says a number moved; thresholds
 still decide Pass and Fail, because a baseline can itself be wrong. Only

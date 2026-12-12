@@ -241,6 +241,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
+| [`docs/hardware/day-one.md`](docs/hardware/day-one.md) | the day-one runbook per platform (RTX PRO 6000, HGX B300, MI355X, GB300 NVL72, Helios): prerequisites, images, profile order, captures, measured thresholds, rack power guards, and the needs-hardware ticket each step validates |
 | [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled, and which images are published unverified |
 | [`docs/api-versioning.md`](docs/api-versioning.md) | the API versions, what each promises, conversion, the storage version, and how a version is retired |
 | [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |

@@ -24,6 +24,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Added
 
+- Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
+  versioned field set, covering CPU package temperature, throttle counts,
+  frequency and RAPL power, EDAC ce/ue, NVMe composite temperature and alarm,
+  NIC hwmon, thermal zones and amdgpu hwmon. `burnin run` files each test's
+  window as `raw/<test>/node-telemetry.jsonl`
+  (`--node-telemetry-interval`, default 1s), and the window's `node*`
+  aggregates join the test's metrics before the verdict. An unreadable field
+  is omitted and counted, never zeroed. See `docs/node-telemetry.md`.
 - `spec.preflight`: opt-in checks before a run takes its targets (node exists,
   Ready, hostname label, not held, devices allocatable, fabric prerequisites of
   Pair/Group tests, device count against the NodeFingerprint, runner images

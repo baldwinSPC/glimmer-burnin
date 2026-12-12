@@ -1,0 +1,156 @@
+# Node telemetry
+
+One sampler reads the node during every test: CPU, DRAM (EDAC), NVMe, NIC,
+thermal zones and the accelerators' hwmon devices. Each test's window of that
+series is filed with its results, and window aggregates join the test's metrics
+so a profile can gate them (#949).
+
+The GPU soak runners still sample their own devices every 250 ms into their
+`telemetry.jsonl` artifact. This is the node's series beside it, and it runs
+under every test, including the Go soaks (`memory-stress`, `memory-retention`,
+`fabric-soak`) that keep no series of their own.
+
+## Where it runs
+
+| Dispatcher | Status |
+|---|---|
+| `burnin run` | One sampler per run, every `--node-telemetry-interval` (default `1s`; `0` disables it). Each attempt's window is appended to `raw/<test>/node-telemetry.jsonl`. |
+| Node agent (#906) | Not wired yet. The agent will embed the same `pkg/nodetelemetry` sampler. |
+| Operator (fault-watch pod, #884) | Not wired yet. The operator does not publish the `node*` metrics, so a profile that gates one fails closed in a cluster until it is. |
+
+## Record format, version 1
+
+`node-telemetry.jsonl` holds one or more windows. A retry or a soak's next
+segment appends another window. Each window has three parts.
+
+**Header.** One line:
+
+```json
+{"schema":"glimmer.node-telemetry","version":1,"test":"thermal-soak","attempt":1,
+ "sampleIntervalS":1,"start":"2026-12-11T10:00:00Z",
+ "fields":[{"name":"cpu.packageTempC","kind":"gauge","instance":"package","fold":"Max","metric":"nodeCpuPackageTempC"}, ...]}
+```
+
+**Samples.** One line per sample:
+
+```json
+{"seq":42,"ts":"2026-12-11T10:00:41.000Z","t":41.0,
+ "v":{"cpu.packageTempC[package=0]":71,"edac.correctedErrors[mc=0]":4},"omitted":3}
+```
+
+- `seq` counts the sampler's samples across the whole run. A gap in `seq`
+  between two windows is time no test was running.
+- `ts` is wall-clock time. Every window open at the same moment shares it,
+  which is the one time base concurrent runners need.
+- `t` is seconds since this window opened.
+- `v` holds the values read. A per-instance value is keyed
+  `field[label=id]`, the shape `compare` uses for per-device series.
+- `omitted` is how many readings this sample could not take.
+
+**Summary.** One line at the end of the window:
+
+```json
+{"summary":{"samples":300,"metrics":{"nodeCpuPackageTempC":"78.5","nodeNvmeTempC":"n/a", ...},
+ "reasons":{"nodeNvmeTempC":"no NVMe controller on this node"},
+ "unreadable":{"nvme.compositeTempC":{"count":300,"reason":"no NVMe controller on this node"}}}}
+```
+
+**Unreadable is never zero.** A field the node could not read is left out of
+`v`, counted in `omitted`, and listed in the summary's `unreadable` with its
+reason and how many samples missed it. A zero temperature would pass every
+ceiling, so a missing reading is never written as a value.
+
+**Versioning.** `version` changes when a field changes meaning or a record
+changes shape. Adding a field does not change it. A reader keys values by
+name and ignores names it does not know.
+
+## Fields
+
+| Field | Kind | Instance | Source | Window metric |
+|---|---|---|---|---|
+| `cpu.packageTempC` | gauge | package | hwmon `coretemp` "Package id N", or `k10temp` Tdie (else Tctl) | `nodeCpuPackageTempC` (Max) |
+| `cpu.coreThrottleEvents` | counter | cpu | `cpuN/thermal_throttle/core_throttle_count` (Intel) | `nodeCpuCoreThrottleEvents` (Sum of increase) |
+| `cpu.packageThrottleEvents` | counter | package | `package_throttle_count`, first CPU of each package | `nodeCpuPackageThrottleEvents` (Sum of increase) |
+| `cpu.freqMinMHz` | gauge | — | lowest `cpufreq/scaling_cur_freq` | `nodeCpuFreqMinMHz` (Min) |
+| `cpu.freqMedianMHz` | gauge | — | median `scaling_cur_freq` | series only |
+| `cpu.packagePowerW` | gauge | package | powercap `intel-rapl:N/energy_uj` increase over the interval, wrap-corrected | `nodeCpuPackagePowerW` (Max) |
+| `edac.correctedErrors` | counter | mc | `edac/mc/mcN/ce_count` | `nodeEdacCorrectedErrors` (Sum of increase) |
+| `edac.uncorrectedErrors` | counter | mc | `edac/mc/mcN/ue_count` | `nodeEdacUncorrectedErrors` (Sum of increase) |
+| `nvme.compositeTempC` | gauge | nvme | `nvme` hwmon, label Composite (no `CAP_SYS_ADMIN`) | `nodeNvmeTempC` (Max) |
+| `nvme.tempAlarm` | gauge | nvme | `nvme` hwmon `temp1_alarm` | `nodeNvmeTempAlarm` (Max) |
+| `nic.tempC` | gauge | netdev | hwmon under `/sys/class/net/<dev>/device` | `nodeNicTempC` (Max) |
+| `thermal.zoneTempC` | gauge | zone | `/sys/class/thermal/thermal_zoneN/temp` | `nodeThermalZoneTempC` (Max) |
+| `gpu.edgeTempC` | gauge | device | `amdgpu` hwmon, label edge | series only |
+| `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction | `nodeGpuJunctionTempC` (Max) |
+| `gpu.memTempC` | gauge | device | `amdgpu` hwmon, label mem | `nodeGpuMemTempC` (Max) |
+| `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input` | `nodeGpuPowerW` (Max) |
+
+Every window also publishes `nodeTelemetrySamples` (the heartbeat: how many
+samples fell in the window) and `nodeTelemetryUnreadable` (how many readings
+were omitted).
+
+NVIDIA devices are listed as unreadable, with a reason, until an in-process
+NVML reader is wired in. Optic (DOM) temperature needs `ethtool -m` and is not
+read yet.
+
+## How the verdict reads it
+
+At the end of each attempt, the window is folded and merged into the attempt's
+metrics before thresholds are evaluated. The result is attributed to the test
+whose window the samples fell in.
+
+- **Counters** count their increase inside the window, summed over instances.
+  A counter that goes down was reset, and only what it counted after the reset
+  is added. A counter read fewer than twice in a window has no increase to
+  measure, so it is `n/a`.
+- **Temperatures and power** take the window's maximum. Frequency takes its
+  minimum.
+- **Unreadable fields.** A metric with no readable instance in the window is
+  `n/a`, and is listed among the test's unmeasurable metrics. Gate node
+  metrics with `applicability: RequiredIfMeasurable` unless every node in the
+  fleet has the source. The default, `Required`, fails closed on `n/a`.
+- **Runner metrics take precedence.** A runner that reported nothing is not
+  given node metrics. Its attempt stays unmeasured. A metric the runner
+  reported itself is never overwritten.
+- **Segmented soaks.** Each segment's aggregates fold across segments by the
+  metric's registered aggregation (`Max`, `Min` or `Sum`), like any other
+  metric.
+
+```yaml
+thresholds:
+  - metric: nodeEdacUncorrectedErrors
+    comparison: Equal
+    value: "0"
+    applicability: RequiredIfMeasurable
+  - metric: nodeCpuPackageTempC
+    comparison: LessThanOrEqual
+    value: "95"
+    applicability: RequiredIfMeasurable
+```
+
+## Adding a source
+
+`pkg/nodetelemetry/registry.go` is the extension point:
+
+```go
+type Collector interface {
+	Name() string
+	Collect(ctx context.Context, env Env, s *Sample)
+}
+```
+
+A source adds three files and edits no shared table:
+
+1. `pkg/nodetelemetry/<source>.go`. Its `init` calls `RegisterField` for each
+   field and `RegisterCollector` once. `Collect` reports every field once per
+   instance, either with `s.Set(field, id, value)` or with
+   `s.Unread(field, id, reason)`. A source the node does not have is one
+   `Unread` with `id ""`.
+2. `pkg/contract/metrics_node_<source>.go`. Its `init` calls
+   `registerNodeMetrics` for each field's window metric.
+3. `pkg/contract/metrics_node_<source>_test.go`. It calls `promiseNodeMetrics`
+   with each metric's unit, threshold use and aggregation.
+
+`TestFieldMetricsAreRegistered`, `TestEveryFieldHasACollector`,
+`TestEmptyNodeIsUnreadableNeverZero` and `TestNodeMetricsConsumersDependOn`
+check that the three files agree.

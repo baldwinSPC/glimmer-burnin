@@ -89,6 +89,7 @@
 #include <vector>
 
 #include "collective_bw.h"
+#include "fabric_counters.h"
 #include "gfx_offload.h"
 #include "rccl_transport.h"
 
@@ -552,7 +553,7 @@ int syncAll(const std::vector<int> &devList, std::vector<hipStream_t> &streams) 
 // HARDWARE verdict for a run that measured nothing.
 int printOutcome(const burnin::Sweep &sweep, const burnin::SoakStats &soak, burnin::RunMode mode,
                  const std::vector<burnin::SweepPoint> &points, long long wrong, double elapsed,
-                 const std::string &what) {
+                 const std::string &what, const std::string &fabricBroken = "") {
 	std::printf("elapsed_s=%.2f\n", elapsed);
 	std::printf("wrong_count=%lld\n", wrong);
 	emitTransport();
@@ -578,6 +579,11 @@ int printOutcome(const burnin::Sweep &sweep, const burnin::SoakStats &soak, burn
 	if (wrong > 0) {
 		return fail("the " + what + " returned incorrect data at " + std::to_string(wrong) +
 		            " element(s): every element should equal its expected value");
+	}
+	// A fabric counter that went backwards or vanished: no delta exists over
+	// the run. After a miscompare, which is a measurement and outranks it.
+	if (!fabricBroken.empty()) {
+		return errored(fabricBroken);
 	}
 	return pass();
 }
@@ -1123,6 +1129,11 @@ int main() {
 	std::fprintf(stderr, "rccl_pair: joined a clique of %d rank(s): %d node(s) x %d device(s); mode=%s\n",
 	             c.totalRanks, nranks, c.perRank, burnin::RunModeName(mode));
 
+	// This node's RDMA port counters across the collective (#948), every
+	// ACTIVE port: RCCL may stripe over any of them. See fabric_counters.h.
+	const std::string fabricSysfs = fabriccounters::SysfsRoot();
+	const fabriccounters::Reading fabricBefore = fabriccounters::Read(fabricSysfs);
+
 	burnin::Sweep sweep;
 	burnin::SoakStats soak;
 	std::vector<burnin::SweepPoint> points;
@@ -1198,5 +1209,10 @@ int main() {
 	}
 	::close(readyFd);
 
-	return printOutcome(sweep, soak, mode, points, wrong, elapsedNow(), "all-reduce");
+	// A Pair's server reports serverFabricErrorDelta, which the merge keeps
+	// beside the client's own; Group ranks combine fabricErrorDelta by Sum.
+	const fabriccounters::Delta fabricDelta = fabriccounters::Diff(fabricBefore, fabriccounters::Read(fabricSysfs));
+	std::fputs(fabriccounters::MetricLines(fabricDelta, role == "server").c_str(), stdout);
+	return printOutcome(sweep, soak, mode, points, wrong, elapsedNow(), "all-reduce",
+	                    fabriccounters::BrokenReason(fabricDelta));
 }
