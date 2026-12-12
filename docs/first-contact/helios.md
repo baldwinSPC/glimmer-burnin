@@ -27,15 +27,21 @@ Each row is what the linked AMD page states, and nothing more.
 | Cooling | direct liquid cooling | [Introducing CDNA 5 and Helios][amd-helios-blog] |
 | Rack form factor | OCP Open Rack Wide | [Introducing CDNA 5 and Helios][amd-helios-blog] |
 | Management | AMD Rack Infrastructure Manager, Redfish-based power, thermal and health telemetry; AMD Fabric Manager for the fabric | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| LLVM `gfx` target | `gfx1250` (CDNA 5), which AMD's ROCm build system names "AMD Instinct MI450/MI450X/MI455X CDNA" | [TheRock `therock_amdgpu_targets.cmake`][therock-targets], [ROCm/llvm-project#4823][rocm-llvm-4823] |
+| ROCm support status | `gfx1250`: build passing and sanity tested on ROCm's development branch, **not** release-ready; absent from the ROCm 10.2.0 compatibility matrix (Instinct rows: gfx950, gfx942, gfx90a, gfx908) | [TheRock `SUPPORTED_GPUS.md`][therock-gpus], [ROCm compatibility matrix][rocm-matrix] |
 
 AMD's own pages name the GPU MI455X; one AMD brochure says MI450X. Record the
 name the device reports (`product_name` in sysfs, `amd-smi static`) and use
 that.
 
 **Unconfirmed**, and used below with that label: GPUs per compute tray (72
-over 18 trays suggests four, but no AMD page consulted says so), the LLVM
-`gfx` target of the GPU, the per-GPU power envelope, and every Redfish
-resource name below the service root.
+over 18 trays suggests four, but no AMD page consulted says so), **the first
+ROCm release that supports `gfx1250`** (ROCm 10.2.0's release notes mention
+`gfx1250` in hipBLASLt, Composable Kernel and the profilers, but its
+compatibility matrix does not list it, and LLVM's processor table lists its
+example products as TBA), what `gfx1251` is, the per-GPU power envelope, and
+every Redfish resource name below the service root. Confirm the target on the
+device with `amd-smi static` or `rocminfo` all the same.
 
 ## Capture, in order
 
@@ -83,15 +89,28 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
    kind through `spec.runner.image`, as [the vendor page](../vendors/amd.md)
    describes.
 5. The `-rocm` runners **only after** they are rebuilt with `GPU_TARGETS`
-   naming the device's own `gfx` target. Their default builds target
-   `gfx1151 gfx1100 gfx942`; a part whose target is not in that list gets no
-   device code (HIP has no JIT fallback), and the runner reports an error
-   (hardware unjudged), never a measurement.
+   naming the device's own `gfx` target. No default build includes
+   `gfx1250`; a part whose target is not in the list gets no device code (HIP
+   has no JIT fallback), and the runner reports an error (hardware unjudged),
+   never a measurement. `runners/memory-bw-rocm/gfx_offload_test.cc` holds
+   that refusal for `gfx1250`. Adding `gfx1250` to the defaults waits for a
+   ROCm release whose compatibility matrix lists it, and on the base image
+   moving to that release. Until then, a site build is
+   `--build-arg GPU_TARGETS="gfx1250"` on a base image whose `hipcc` accepts
+   it. The kernel-selection tables also need a `gfx1250` row before the
+   matrix runners can measure it: `compute-smoke-rocm/gfx_gate.h` (no matrix
+   path, so an Error today), `gemm-sweep-rocm/gfx_precision.h` and
+   `thermal-soak-rocm/thermal_ceiling.h` (no row).
+6. `power-swing` at Group scope across trays, once a budget is agreed (see
+   [the runner](../../runners/power-swing/README.md#across-a-rack-group-scope)):
+   `power-swing-rocm` meets at the same start barrier as the CUDA image, in
+   its soak swing, so every tray's ramps land together.
 
 ## Open questions
 
-- **GPU `gfx` target.** Needed before any `-rocm` image can be built for the
-  rack; read it from `amd-smi static` or `rocminfo` on first contact.
+- **ROCm release for `gfx1250`.** The target is known (above); the first
+  ROCm release that supports it is not. Read the target from `amd-smi static`
+  or `rocminfo` on first contact to confirm it.
 - **GPUs per compute tray**, and tray-to-switch cabling, from the inventory.
 - **UALoE link telemetry**: per-link state and error counters, and where they
   live (Fabric Manager, switch tray BMC, in-band sysfs, or `amd-smi`).
@@ -131,6 +150,10 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
   reserved) flag, on first contact.
 
 [#776]: https://github.com/baldwinSPC/glimmer-burnin/issues/776
+[therock-targets]: https://github.com/ROCm/TheRock/blob/main/cmake/therock_amdgpu_targets.cmake
+[therock-gpus]: https://github.com/ROCm/TheRock/blob/main/SUPPORTED_GPUS.md
+[rocm-llvm-4823]: https://github.com/ROCm/llvm-project/pull/4823
+[rocm-matrix]: https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html
 [amd-helios]: https://www.amd.com/en/products/rackscale-solutions/helios.html
 [amd-helios-blog]: https://rocm.blogs.amd.com/ecosystems-and-partners/cdna5-helios/README.html
 [dmtf-guide]: https://redfish.dmtf.org/schemas/v1/DSP2046_2025.3.html

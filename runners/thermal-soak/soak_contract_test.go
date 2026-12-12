@@ -582,3 +582,45 @@ func containsString(list []string, want string) bool {
 	}
 	return false
 }
+
+// TestBothPowerSwingImagesShareTheRackBarrier holds the Group-scope start
+// barrier to ONE implementation. Both power-swing images are dispatched for
+// one Group test, and the ranks of a mixed group speak this protocol to each
+// other, so a fix in one copy and not the other is two images that cannot
+// rendezvous — or, worse, that agree on a start computed two ways. The
+// generic guard in runners/sharedsource_test.go would also catch drift; this
+// one names the pair, so deleting a copy fails rather than passes.
+//
+// Each image must also print the barrier's figures under the same names in
+// its soak swing, so a Group result folds them whichever vendor ran.
+func TestBothPowerSwingImagesShareTheRackBarrier(t *testing.T) {
+	const name = "rack_barrier.h"
+	a, err := os.ReadFile(filepath.Join(powerSwingDir, name))
+	if err != nil {
+		t.Fatalf("reading power-swing/%s: %v", name, err)
+	}
+	b, err := os.ReadFile(filepath.Join(powerSwingRocmDir, name))
+	if err != nil {
+		t.Fatalf("reading power-swing-rocm/%s: %v", name, err)
+	}
+	if string(a) != string(b) {
+		t.Errorf("%s has drifted between runners/power-swing and runners/power-swing-rocm (%d vs %d bytes); "+
+			"copy one over the other", name, len(a), len(b))
+	}
+
+	for _, c := range []struct {
+		image string
+		dir   string
+		files []string
+	}{
+		{"power-swing (soak)", powerSwingDir, []string{"power_swing.cu"}},
+		{"power-swing-rocm", powerSwingRocmDir, []string{"power_swing_rocm.cc"}},
+	} {
+		byRaw := canonicalise(t, "power-swing", emittedKeys(t, c.dir, c.files...))
+		for _, want := range []string{"syncBarrierRanks", "syncBarrierSkewBoundMs", "syncBarrierClockOffsetMaxMs", "syncBarrierWaitMs"} {
+			if !containsValue(byRaw, want) {
+				t.Errorf("%s does not emit %q at Group scope", c.image, want)
+			}
+		}
+	}
+}
