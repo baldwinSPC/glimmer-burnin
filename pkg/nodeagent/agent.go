@@ -108,6 +108,8 @@ type Agent struct {
 	klog    *kernelLog
 	sampler *nodetelemetry.Sampler
 	windows *windows
+	// kmsgMu serialises GET /v1/kmsg drains (kmsgread.go).
+	kmsgMu sync.Mutex
 
 	mu   sync.Mutex
 	snap Snapshot
@@ -228,11 +230,13 @@ func persist(dir string, s Snapshot) error {
 //	GET /v1/snapshot  the latest Snapshot as JSON
 //	GET /healthz      200 while samples are fresh, 503 once three intervals
 //	                  pass without one
+//	GET /v1/kmsg      the kernel log, drained afresh (kmsgread.go)
 //
 // and the test-window API in window.go.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.windows.register(mux)
+	mux.HandleFunc("GET /v1/kmsg", a.serveKmsg)
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(a.Snapshot())

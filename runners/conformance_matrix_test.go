@@ -4,11 +4,17 @@
 package runners
 
 import (
+	"encoding/json"
+	"net"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nodeagent"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -537,6 +543,22 @@ var conformanceMatrix = map[string]conformance{
 				values: map[string]string{"xid_count": "1"},
 			},
 			{
+				// The agent's socket is mounted, the agent answers, but the
+				// kernel overwrote records between its two reads. The direct
+				// log is readable and clean, and must not be read instead.
+				id: caseTruncatedOutput, name: "node agent answers with a gap in the kernel log",
+				env: withEnv(hostHealthEnv("{dir}/kmsg", "{dir}/absent-smi"),
+					"BURNIN_NODE_AGENT_SOCKET", "agent.sock"), // relative to the runner's cwd, {dir}
+				setup: func(t *testing.T, c *caseDirs) {
+					emptyKmsg(t, c)
+					gappyNodeAgent(t, c)
+				},
+				want:   runner.VerdictError,
+				marker: `^HOST_HEALTH_ERROR: .*node agent`,
+				values: map[string]string{"xid_source": "agent"},
+				absent: []string{"xid_count"},
+			},
+			{
 				id: caseSIGTERM, name: "SIGTERM during the observation window",
 				env:    withEnv(hostHealthEnv("{dir}/kmsg", "{dir}/absent-smi"), "BURNIN_DURATION_SECONDS", "10"),
 				setup:  emptyKmsg,
@@ -971,6 +993,42 @@ func hostHealthEnv(kmsg, smi string) map[string]string {
 		"BURNIN_KERN_LOG_PATHS":   "{dir}/absent-kern.log",
 		"BURNIN_SYSFS_ROOT":       "{dir}/sys",
 		"BURNIN_NVIDIA_SMI":       smi,
+		// Never the host's own agent, on a host that runs one.
+		"BURNIN_NODE_AGENT_SOCKET": "{dir}/absent-agent.sock",
+	}
+}
+
+// gappyNodeAgent serves a node agent at {dir}/agent.sock whose second answer
+// starts past the end of its first: records were overwritten in between.
+// The socket itself lives in a short directory, because a unix socket path is
+// limited to 104 bytes on darwin; {dir}/agent.sock is a link to it.
+func gappyNodeAgent(t *testing.T, c *caseDirs) {
+	t.Helper()
+	short, err := os.MkdirTemp("", "hh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	sock := filepath.Join(short, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		oldest, records := 1, []string{"6,1,1,-;a", "6,2,2,-;b"}
+		if calls.Add(1) > 1 {
+			oldest, records = 10, []string{"6,10,10,-;c", "6,11,11,-;d"}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"schema": nodeagent.KmsgSchema, "source": "/dev/kmsg",
+			"oldest": oldest, "newest": oldest + 1, "records": records,
+		})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	if err := os.Symlink(sock, filepath.Join(c.dir, "agent.sock")); err != nil {
+		t.Fatal(err)
 	}
 }
 

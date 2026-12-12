@@ -38,6 +38,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   merges the window's `node*` metrics before the verdict, so `node*` gates work
   in a cluster. With no agent, or one that is unreachable, no `node*` metric is
   merged and such a gate still fails closed.
+- host-health reads the kernel log through the node agent (#647): with the
+  agent's socket mounted (`BURNIN_NODE_AGENT_SOCKET`, default
+  `/run/glimmer-burnin/agent.sock`), it asks the agent's new `GET /v1/kmsg`
+  for its two reads instead of opening `/dev/kmsg`, so its pod needs no
+  `privileged: true` or `runAsUser: 0` for Xid, MCE, EDAC and AER records.
+  `xidSource` is `agent`. An agent that is unreachable or answers with an
+  error, an overrun or a gap leaves the node unjudged (Error), with no
+  fallback to another source. With no socket, nothing changes.
 
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,

@@ -6,7 +6,9 @@ things no single runner can:
 - **Kernel-log capture.** It follows `/dev/kmsg` and keeps the most recent
   records at warning or worse (`--kmsg-level`, `--kmsg-keep`), with overruns
   counted rather than hidden. Reading the kernel log needs uid 0 and a device
-  grant. With the agent holding that grant, runners can stay unprivileged.
+  grant. With the agent holding that grant, runners can stay unprivileged:
+  host-health reads its kernel records through the agent
+  ([below](#kernel-records-for-host-health)).
 - **Device inventory.** It probes once at start, through the same
   `pkg/hostinfo` probe `burnin run` uses on a bare host.
 - **Continuous telemetry.** Every `--interval` (10 s by default) it reads
@@ -97,6 +99,51 @@ unprivileged runner read it:
 2. Give the runner that gid as a supplemental group.
 3. Mount `/run/glimmer-burnin` into the runner.
 
+## Kernel records for host-health
+
+`host-health` reads the kernel log for Xid, MCE, EDAC, AER, amdgpu and GHES
+records. Reading `/dev/kmsg` itself needs `privileged: true` and
+`runAsUser: 0`. When the agent's socket is mounted into it, it asks the agent
+instead and needs neither:
+
+```yaml
+spec:
+  kind: host-health
+  runner:
+    hostPaths:
+      - path: /run/glimmer-burnin
+        mountPath: /run/glimmer-burnin
+        type: Directory
+    supplementalGroups: [2001] # the agent's --socket-gid
+```
+
+```sh
+curl --unix-socket /run/glimmer-burnin/agent.sock http://agent/v1/kmsg            # every record the ring holds
+curl --unix-socket /run/glimmer-burnin/agent.sock 'http://agent/v1/kmsg?after=N'  # only records after sequence number N
+```
+
+Each request opens `/dev/kmsg` afresh and drains it to the end. It returns every
+record at every level, verbatim, in `pkg/nodeagent.KmsgResult` (schema
+`glimmer-burnin.nodeagent.kmsg/v1`). `oldest` and `newest` are the ring's
+bounds. A reader that asked for records after `N` and gets `oldest` above
+`N+1` knows records were overwritten before it asked. `overrun` says the
+kernel overwrote records during the drain. A log that cannot be opened, or a
+record that does not parse, answers `503` with the reason. The follower behind
+`/v1/snapshot` is not used here: it keeps only warning and worse, and only the
+last `--kmsg-keep`.
+
+host-health makes the same two reads it makes of `/dev/kmsg`, so its counters
+mean the same on either path, and it reports `xidSource=agent`. With the
+socket mounted, the agent is its only kernel-log source. An agent that cannot
+be reached, or whose answer has an error, another schema, an overrun or a gap,
+leaves the node unjudged (Error). It is never quietly replaced by a narrower
+source. The details are in
+[`runners/host-health/README.md`](../runners/host-health/README.md#the-kernel-log-through-the-node-agent).
+
+The operator does not add this mount for you: `spec.nodeAgent` gives the
+mount and group to the window sidecar only. The NVMe SMART log is not served
+by the agent, so host-health still needs `CAP_SYS_ADMIN` for those keys.
+
 ## Test windows: node* metrics in a cluster
 
 The agent runs the same `pkg/nodetelemetry` sampler that `burnin run` runs,
@@ -176,11 +223,10 @@ it does for every window it does not merge.
 
 This is part of #647. Each item below is a follow-up:
 
-- **Kernel records and the heartbeat as run evidence.** host-health could read
-  kernel records from the agent instead of needing its own privileged grant.
-  The operator could treat a stale heartbeat, or a previous boot without a
-  clean stop, as evidence on the run. Today only the node-telemetry windows
-  are read.
+- **The heartbeat as run evidence.** The operator could treat a stale
+  heartbeat, or a previous boot without a clean stop, as evidence on the run.
+  Today it reads only the node-telemetry windows; host-health reads the
+  kernel records itself (above).
 - **In-process NVML** for host-health counters on large nodes, moved here from
   #624. It needs `dlopen`, which Go only gets through cgo. That is a build and
   image decision, so it is not taken here.
