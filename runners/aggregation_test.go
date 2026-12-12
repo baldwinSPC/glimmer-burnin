@@ -75,6 +75,12 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"host-health", "kernlog.go", "xid_count", `out.setInt(keyXidCount, k.win.xid)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},
 		{"host-health", "sysfs.go", "nic_link_down", `out.setInt(keyNICLinkDown, d)`},
+		// The shared fabric counter reader (#948): DiffFabric's per-counter
+		// delta over the measurement, summed by Summarize.
+		{"ib-write-bw", "zz_fabriccounters.go", "fabricErrorDelta", `pd.Moved[n] = av - bv`},
+		{"fabric-soak", "zz_fabriccounters.go", "serverFabricErrorDelta", `name = "serverFabricErrorDelta"`},
+		{"nccl", "zz_fabriccounters.go", "fabricFecUncorrectableBlocksDelta", `s.FecUncorrectable += v`},
+		{"nccl-rocm", "fabric_counters.h", "fabricErrorDelta", `const unsigned long long v = av->second - c.second;`},
 	}
 	lifetimes := []row{
 		// host-health's damage counters are the part's history (#628).

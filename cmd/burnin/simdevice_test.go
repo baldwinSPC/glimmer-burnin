@@ -17,6 +17,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
 )
 
 // simImage is the image a simulated suite names for one kind and vendor.
@@ -107,6 +108,11 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 		return hostinfo.Probe(hostinfo.Options{SysfsRoot: n.SysfsRoot(), ProcRoot: n.ProcRoot(), EtcRoot: n.EtcRoot()})
 	}
 	t.Cleanup(func() { probeHost = saved })
+	savedEnv := nodeTelemetryEnv
+	nodeTelemetryEnv = func() nodetelemetry.Env {
+		return nodetelemetry.Env{SysfsRoot: n.SysfsRoot(), ProcRoot: n.ProcRoot()}
+	}
+	t.Cleanup(func() { nodeTelemetryEnv = savedEnv })
 	// The simulated machine's AMD devices are its fake runtime's, not this
 	// host's /dev: the preflight would refuse every AMD part on a CI runner.
 	savedPreflight := amdPreflight
@@ -115,7 +121,7 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 
 	results := t.TempDir()
 	args := []string{"-f", writeSuite(t, simSuite(n.Part)), "--node", "sim-" + n.Part.Name,
-		"--runtime", "docker", "--results-dir", results}
+		"--runtime", "docker", "--results-dir", results, "--node-telemetry-interval", "5ms"}
 	// The simulated images are tag references by construction; accept each
 	// exactly, as an operator would on a host with its own tags (#869).
 	for ref := range images {
@@ -141,7 +147,50 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 		t.Fatal(err)
 	}
 	a, _ := os.ReadFile(simdevice.ArgvLog(docker))
+	checkNodeTelemetry(t, results, n)
 	return code, env, string(a)
+}
+
+// #949: every test's window of the node series is filed as
+// raw/<test>/node-telemetry.jsonl: a versioned header, the samples, and a
+// summary whose unreadable fields carry their reasons. The simulated node has
+// accelerators on its PCI bus and no hwmon, so the GPU fields are unreadable
+// for a stated reason, never zero.
+func checkNodeTelemetry(t *testing.T, results string, n *simdevice.Node) {
+	t.Helper()
+	for _, k := range simKinds(n.Part) {
+		b, err := os.ReadFile(filepath.Join(results, "raw", string(k.Kind), "node-telemetry.jsonl"))
+		if err != nil {
+			t.Errorf("%s: no node-telemetry.jsonl: %v", k.Kind, err)
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		var head struct {
+			Schema  string `json:"schema"`
+			Version int    `json:"version"`
+			Test    string `json:"test"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &head); err != nil || head.Schema != nodetelemetry.SchemaName ||
+			head.Version != nodetelemetry.SchemaVersion || head.Test != string(k.Kind) {
+			t.Errorf("%s: header %s (%v)", k.Kind, lines[0], err)
+		}
+		var tail struct {
+			Summary struct {
+				Metrics map[string]string `json:"metrics"`
+				Reasons map[string]string `json:"reasons"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &tail); err != nil {
+			t.Errorf("%s: summary %s (%v)", k.Kind, lines[len(lines)-1], err)
+			continue
+		}
+		if got := tail.Summary.Metrics["nodeGpuJunctionTempC"]; got != nodetelemetry.NotAvailable {
+			t.Errorf("%s: nodeGpuJunctionTempC = %q on a node with no hwmon, want n/a", k.Kind, got)
+		}
+		if tail.Summary.Reasons["nodeGpuJunctionTempC"] == "" {
+			t.Errorf("%s: an n/a node metric without a reason", k.Kind)
+		}
+	}
 }
 
 // #771: `burnin run` from plan to verdict on every supported part, for every

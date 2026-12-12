@@ -87,17 +87,33 @@ func WindowMeans(x []float64, k int) []float64 {
 	return out
 }
 
-// telemetryPoint is one line of the soak family's telemetry.jsonl artifact
-// (runners/*/soak_series.h renderArtifact), or of p2p-link-soak's, whose lines
-// name a directed link and its window bandwidth instead of a device and its
-// clock (runners/p2p-link-soak/p2p_soak.h renderTelemetry).
+// telemetryPoint is one line of a soak runner's telemetry.jsonl artifact: the
+// GPU soak family's (runners/*/soak_series.h renderArtifact), fabric-soak's
+// (runners/fabric-soak/telemetry.go), which share the header line and the
+// device/t/warmup fields and differ in the quantity each point carries, or
+// p2p-link-soak's, whose lines name a directed link and its window bandwidth
+// instead of a device (runners/p2p-link-soak/p2p_soak.h renderTelemetry).
 type telemetryPoint struct {
-	Device *int     `json:"device"`
-	T      float64  `json:"t"`
-	Warmup bool     `json:"warmup"`
-	SmMHz  *float64 `json:"smMHz"`
-	Link   *string  `json:"link"`
-	BwGBs  *float64 `json:"bwGBs"`
+	Device        *int     `json:"device"`
+	T             float64  `json:"t"`
+	Warmup        bool     `json:"warmup"`
+	SmMHz         *float64 `json:"smMHz"`
+	BandwidthGbps *float64 `json:"bandwidthGbps"`
+	Link          *string  `json:"link"`
+	BwGBs         *float64 `json:"bwGBs"`
+}
+
+// telemetryField is one quantity a telemetry point can carry, and the registry
+// metric whose direction says which way is worse.
+type telemetryField struct {
+	name   string
+	metric string
+	get    func(*telemetryPoint) *float64
+}
+
+var telemetryFields = []telemetryField{
+	{"smMHz", "smClockMHz", func(p *telemetryPoint) *float64 { return p.SmMHz }},
+	{"bandwidthGbps", "minBandwidthGbps", func(p *telemetryPoint) *float64 { return p.BandwidthGbps }},
 }
 
 const (
@@ -106,18 +122,21 @@ const (
 )
 
 // TelemetrySeries reads a soak runner's telemetry.jsonl artifact (thermal-soak,
-// gpu-burn, power-swing and clockprobe, and their ROCm forms, all emit it) and
-// returns, per device, the post-warm-up SM clock cut into DriftWindows window
-// means, keyed name/smMHz[device=N]. This is the within-soak drift the runners
-// summarise as the split-half smClockSteadyStateDeltaPct; here it is a slope
-// over windows with an interval. p2p-link-soak's artifact yields, per directed
-// link, its window bandwidths, keyed name/bwGBs[link=S->D], judged in the
-// direction of p2pLinkMinBandwidthGBs (falling is worse).
+// gpu-burn, power-swing and clockprobe, their ROCm forms, fabric-soak and
+// p2p-link-soak) and returns, per device and per quantity (the SM clock, or a
+// link's per-window bandwidth), the post-warm-up values cut into DriftWindows
+// window means, keyed name/smMHz[device=N] or name/bandwidthGbps[device=N].
+// p2p-link-soak's artifact yields, per directed link, its window bandwidths,
+// keyed name/bwGBs[link=S->D], judged in the direction of
+// p2pLinkMinBandwidthGBs (falling is worse). This is the within-soak drift
+// test: a slope over windows with an interval, which replaced the runners'
+// split-half smClockSteadyStateDeltaPct and bandwidthSteadyStateDeltaPct.
 //
 // The input may be the artifact itself (one JSON object per line, the first a
 // header) or a runner log holding the fenced block, from which only the block
-// is read. Any line inside that is not a JSON object is an error: a series
-// with silently missing points would bias the slope it is read for.
+// is read. Any line inside that is not a JSON object, or a point that carries
+// no finite quantity, is an error: a series with silently missing points would
+// bias the slope it is read for.
 func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 	var lines []string
 	fenced, inBlock := false, false
@@ -164,8 +183,17 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 		if p.Device == nil {
 			continue // the header line
 		}
-		if p.SmMHz == nil || math.IsNaN(*p.SmMHz) || math.IsInf(*p.SmMHz, 0) {
-			return nil, fmt.Errorf("%s: telemetry line %d has no finite smMHz", name, i+1)
+		has := false
+		for _, f := range telemetryFields {
+			if v := f.get(&p); v != nil {
+				if math.IsNaN(*v) || math.IsInf(*v, 0) {
+					return nil, fmt.Errorf("%s: telemetry line %d has a non-finite %s", name, i+1, f.name)
+				}
+				has = true
+			}
+		}
+		if !has {
+			return nil, fmt.Errorf("%s: telemetry line %d has no smMHz or bandwidthGbps", name, i+1)
 		}
 		if !p.Warmup {
 			byDev[*p.Device] = append(byDev[*p.Device], p)
@@ -179,20 +207,27 @@ func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
 		devs = append(devs, d)
 	}
 	sort.Ints(devs)
-	out := make([]Series, 0, len(devs))
+	var out []Series
 	for _, d := range devs {
 		pts := byDev[d]
 		sort.SliceStable(pts, func(i, j int) bool { return pts[i].T < pts[j].T })
-		x := make([]float64, len(pts))
-		for i, p := range pts {
-			x[i] = *p.SmMHz
+		for _, f := range telemetryFields {
+			var x []float64
+			for i := range pts {
+				if v := f.get(&pts[i]); v != nil {
+					x = append(x, *v)
+				}
+			}
+			if len(x) == 0 {
+				continue
+			}
+			out = append(out, Series{
+				Key:    name + "/" + f.name + "[device=" + strconv.Itoa(d) + "]",
+				Metric: f.metric,
+				Step:   "window",
+				Values: WindowMeans(x, DriftWindows),
+			})
 		}
-		out = append(out, Series{
-			Key:    name + "/smMHz[device=" + strconv.Itoa(d) + "]",
-			Metric: "smClockMHz",
-			Step:   "window",
-			Values: WindowMeans(x, DriftWindows),
-		})
 	}
 	links := make([]string, 0, len(byLink))
 	for l := range byLink {

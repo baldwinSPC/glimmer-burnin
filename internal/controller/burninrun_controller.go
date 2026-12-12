@@ -809,6 +809,11 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	// manager's outbox lost — goes back into the outbox before anything else
 	// is sent, and a settled one has its marker cleared.
 	r.replayCheckpoint(ctx, run, p)
+	// The same for a Running or TestCompleted envelope still owed, and a
+	// settled one is struck off (issue #635).
+	if err := r.replayPendingDeliveries(ctx, run, p); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	pass, err := r.execute(ctx, run, p, !suspended(run))
 	if err != nil {
@@ -2902,8 +2907,11 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[pendingDeliveryAnnotation] = string(phase)
-	// The verdict supersedes any checkpoint still owed.
+	// The verdict supersedes any checkpoint still owed, and every Running or
+	// TestCompleted envelope still owed: the terminal envelope carries them.
+	// The list is cleared in memory here and written with the verdict below.
 	r.dropCheckpoints(run, sinks)
+	dropPendingDeliveries(run)
 	if holds {
 		run.Annotations[terminatingAnnotation] = string(phase)
 	}

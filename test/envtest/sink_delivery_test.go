@@ -238,6 +238,7 @@ type switchableReceiver struct {
 	hits    atomic.Int32
 	mu      sync.Mutex
 	seqs    []int64
+	ids     map[string]bool
 }
 
 func newSwitchableReceiver(t *testing.T) *switchableReceiver {
@@ -250,11 +251,15 @@ func newSwitchableReceiver(t *testing.T) *switchableReceiver {
 		}
 		var env contract.Envelope
 		_ = json.NewDecoder(req.Body).Decode(&env)
+		r.mu.Lock()
 		if env.Reason == contract.ReasonCheckpoint {
-			r.mu.Lock()
 			r.seqs = append(r.seqs, int64(env.CheckpointSequence))
-			r.mu.Unlock()
 		}
+		if r.ids == nil {
+			r.ids = map[string]bool{}
+		}
+		r.ids[env.DeliveryID] = true
+		r.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(r.Close)
@@ -270,6 +275,107 @@ func (r *switchableReceiver) gotCheckpoint(seq string) bool {
 		}
 	}
 	return false
+}
+
+func (r *switchableReceiver) got(deliveryID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ids[deliveryID]
+}
+
+// Issue #635, against a real apiserver: the Running change and a
+// TestCompleted owed when the manager goes away are recorded in
+// status.pendingDeliveries through the real status subresource and CRD
+// schema, survive the restart, and are re-sent by a new reconciler with a new,
+// empty outbox under the same deliveryId — without moving the run.
+func TestSinkDelivery_OwedEnvelopesReplayedAfterRestart(t *testing.T) {
+	ns := newNamespace(t)
+	done, busy := nodeName(t, "owed-done"), nodeName(t, "owed-busy")
+	newNode(t, done)
+	newNode(t, busy)
+	recv := newSwitchableReceiver(t)
+
+	create(t,
+		webhookSinkObj(ns, "results", recv.URL, nil),
+		customTest(ns, "a", nil),
+		profile(ns, "acceptance", []string{"results"}, burninv1alpha1.ProfileTest{TestRef: "a"}),
+		runFor(ns, "run", "acceptance", []string{done, busy}, nil),
+	)
+	d := newDriver(t, ns)
+	d.script("a@"+done, script{stdout: "miscompares=0\n"})
+	d.script("a@"+busy, script{stdout: "miscompares=0\n", linger: true})
+	r := d.reconcilerOver(admin)
+	r.Outbox = &controller.DeliveryOutbox{
+		Client:      admin,
+		Policy:      sink.TransportPolicy{AllowPlainHTTP: true},
+		BaseBackoff: time.Hour, MaxBackoff: time.Hour, // one attempt, then it waits
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { _ = r.Outbox.Start(ctx); close(stopped) }()
+	t.Cleanup(func() { stop(); <-stopped })
+
+	completed := "a/" + done
+	owes := func(run *burninv1alpha1.BurnInRun, reason, key string) bool {
+		for _, pd := range run.Status.PendingDeliveries {
+			if pd.Reason == reason && pd.Key == key {
+				return true
+			}
+		}
+		return false
+	}
+	var run *burninv1alpha1.BurnInRun
+	for i := 0; i < 20; i++ {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile %d: %v", i, err)
+		}
+		d.playKubelet("run")
+		run = getRun(t, ns, "run")
+		if owes(run, string(contract.ReasonTestCompleted), completed) {
+			break
+		}
+	}
+	if run.Status.Phase != burninv1alpha1.RunRunning {
+		t.Fatalf("phase = %q, want Running while %s lingers: %s", run.Status.Phase, busy, summarise(run))
+	}
+	if !owes(run, string(contract.ReasonPhaseChanged), "Running") || !owes(run, string(contract.ReasonTestCompleted), completed) {
+		t.Fatalf("status.pendingDeliveries = %+v, want Running and %s owed while the sink is down",
+			run.Status.PendingDeliveries, completed)
+	}
+	if c := meta.FindStatusCondition(run.Status.Conditions, "SinkDeliveryPending"); c == nil || c.Status != metav1.ConditionTrue {
+		t.Errorf("SinkDeliveryPending = %+v, want True while deliveries are owed", c)
+	}
+	eventually(t, "the first manager to try the sink", func() bool { return recv.hits.Load() > 0 })
+
+	// The manager goes away; the sink recovers while nobody is running.
+	stop()
+	<-stopped
+	recv.healthy.Store(true)
+
+	r2 := d.reconcilerOver(admin)
+	r2.Outbox = &controller.DeliveryOutbox{Client: admin, Policy: sink.TransportPolicy{AllowPlainHTTP: true}}
+	startOutbox(t, r2.Outbox)
+	eventually(t, "the owed envelopes to land and be struck off", func() bool {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		return len(getRun(t, ns, "run").Status.PendingDeliveries) == 0
+	})
+	run = getRun(t, ns, "run")
+	for _, id := range []string{
+		contract.NewDeliveryID(string(run.UID), contract.ReasonPhaseChanged, "Running"),
+		contract.NewDeliveryID(string(run.UID), contract.ReasonTestCompleted, completed),
+	} {
+		if !recv.got(id) {
+			t.Errorf("deliveryId %s was struck off but never accepted by the sink", id)
+		}
+	}
+	if run.Status.Phase != burninv1alpha1.RunRunning {
+		t.Errorf("phase = %q; replaying a delivery must not move the run", run.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(run.Status.Conditions, "SinkDeliveryPending"); c == nil || c.Status != metav1.ConditionFalse {
+		t.Errorf("SinkDeliveryPending = %+v, want False once everything settled", c)
+	}
 }
 
 // A checkpoint owed when the manager goes away survives the restart, against

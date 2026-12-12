@@ -365,6 +365,16 @@ its duration by less than one segment. A short remainder segment would be below
 the floor and — worse — a counter summed over a ten-second window is not
 comparable to the same counter summed over a fifteen-minute one.
 
+### The node's own series
+
+`burnin run` samples the node (CPU package temperature and throttling, EDAC,
+NVMe and NIC temperature, thermal zones and the accelerators' hwmon) once a
+second under every test. It files each segment's window in
+`raw/<test>/node-telemetry.jsonl`, and folds the window into `node*` metrics
+that a profile can gate. Gate them with `RequiredIfMeasurable`. The operator
+does not publish these metrics yet. The format, the fields and the folding
+rules are in [node-telemetry.md](node-telemetry.md).
+
 ### A hung runner, and interruptions
 
 **The heartbeat watchdog.** A runner that prints a progress counter —

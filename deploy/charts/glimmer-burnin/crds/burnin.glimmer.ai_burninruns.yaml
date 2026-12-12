@@ -1183,6 +1183,35 @@ spec:
               passed:
                 format: int32
                 type: integer
+              pendingDeliveries:
+                description: |-
+                  PendingDeliveries are the Running and TestCompleted envelopes not yet
+                  settled at every sink. Recorded in the same write as the result they
+                  announce, so an operator restart re-sends them; cleared once they
+                  settle or the run reaches a verdict, whose envelope carries them.
+                items:
+                  description: PendingDelivery is one envelope a run still owes its
+                    sinks.
+                  properties:
+                    key:
+                      description: Key is the event key the envelope's deliveryId
+                        is derived from.
+                      type: string
+                    reason:
+                      description: Reason is the envelope's reason.
+                      type: string
+                    since:
+                      description: Since is when it became owed; the delivery max
+                        age counts from it.
+                      format: date-time
+                      type: string
+                  required:
+                  - key
+                  - reason
+                  - since
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               phase:
                 default: Pending
                 description: |-
@@ -3482,6 +3511,35 @@ spec:
               passed:
                 format: int32
                 type: integer
+              pendingDeliveries:
+                description: |-
+                  PendingDeliveries are the Running and TestCompleted envelopes not yet
+                  settled at every sink. Recorded in the same write as the result they
+                  announce, so an operator restart re-sends them; cleared once they
+                  settle or the run reaches a verdict, whose envelope carries them.
+                items:
+                  description: PendingDelivery is one envelope a run still owes its
+                    sinks.
+                  properties:
+                    key:
+                      description: Key is the event key the envelope's deliveryId
+                        is derived from.
+                      type: string
+                    reason:
+                      description: Reason is the envelope's reason.
+                      type: string
+                    since:
+                      description: Since is when it became owed; the delivery max
+                        age counts from it.
+                      format: date-time
+                      type: string
+                  required:
+                  - key
+                  - reason
+                  - since
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               phase:
                 default: Pending
                 description: |-

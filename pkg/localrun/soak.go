@@ -139,6 +139,9 @@ type Options struct {
 	MaxInterruptions int32
 	// Clock replaces time.Now, for tests.
 	Clock Clock
+	// NodeTelemetry, when set, files the node sampler's series for each
+	// attempt's window and merges its aggregates into the verdict (#949).
+	NodeTelemetry *NodeTelemetry
 }
 
 // RunWithOptions executes a plan as Run does, journalled and resumable.
