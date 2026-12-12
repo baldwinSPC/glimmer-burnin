@@ -2,13 +2,14 @@ package controller
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
-	"sort"
 	"strconv"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // ─── Segmented soaks ──────────────────────────────────────────────────────────
@@ -100,6 +101,72 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 	return defaultDurationSeconds
 }
 
+// ─── Reference carry and operand seeds ────────────────────────────────────────
+
+const (
+	referenceDigestEnv = "BURNIN_SOAK_REFERENCE_DIGEST"
+	segmentSeedEnv     = "BURNIN_SOAK_SEGMENT_SEED"
+)
+
+// maxReferenceDigest is the largest value the runner emits: 52 bits, so the
+// digest is an exact integer in a float64 and survives the metric pipeline.
+const maxReferenceDigest = uint64(1)<<52 - 1
+
+// seedVariants is how many distinct operand sets a soak cycles through. A
+// digest is only comparable with one computed from the SAME operands, so the
+// seed repeats every seedVariants segments and each segment is compared with
+// the last one that used its seed. It has to stay below the passing attempts
+// the history keeps (keptPassingSegments) or the previous same-seed segment
+// would already be truncated away.
+const seedVariants = 2
+
+// segmentSeed derives a segment's operand seed from the run's identity and the
+// segment index. Stable across a retry of the same segment, different between
+// runs, and never 0 (0 means "the original operands" to a runner).
+func segmentSeed(uid string, index int32) uint32 {
+	h := fnv.New32a()
+	_, _ = fmt.Fprintf(h, "%s/%d", uid, index%seedVariants)
+	if v := h.Sum32(); v != 0 {
+		return v
+	}
+	return 1
+}
+
+// segmentRunnerEnv is the env a segmented soak's next pod gets: this segment's
+// operand seed, and the digest the last segment with the SAME seed produced.
+//
+// The reference GEMM is recomputed from deterministic operands in every pod, so
+// within one process it can only agree with itself; carrying it across
+// segments is what lets a part that starts computing a different answer be seen
+// at all, and varying the operands stops a part passing by being good at one
+// fixed matrix. The digest is read from the attempt history (each attempt
+// records the seed it ran), so an errored segment, which contributes nothing,
+// leaves its retry comparing against the same prior.
+//
+// A digest that does not parse is not carried: handing a runner something it
+// cannot read would turn a bookkeeping gap into an Error, and the missing
+// comparison already fails closed at a gate on referenceChecked.
+func segmentRunnerEnv(uid string, spec *burninv1alpha1.BurnInTestSpec, res *burninv1alpha1.TestResult) []corev1.EnvVar {
+	if res == nil || segmentSeconds(spec) == 0 {
+		return nil
+	}
+	seed := segmentSeed(uid, res.SegmentsCompleted)
+	seedStr := strconv.FormatUint(uint64(seed), 10)
+	env := []corev1.EnvVar{{Name: segmentSeedEnv, Value: seedStr}}
+	for i := len(res.Attempts) - 1; i >= 0; i-- {
+		a := res.Attempts[i]
+		if a.Phase != burninv1alpha1.RunPassed || a.Metrics["referenceSeed"] != seedStr {
+			continue
+		}
+		v, err := strconv.ParseUint(a.Metrics["referenceDigest"], 10, 64)
+		if err == nil && v <= maxReferenceDigest {
+			env = append(env, corev1.EnvVar{Name: referenceDigestEnv, Value: strconv.FormatUint(v, 10)})
+		}
+		break
+	}
+	return env
+}
+
 // ─── Folding ──────────────────────────────────────────────────────────────────
 
 // foldMetrics combines one clean segment's metrics into the running aggregate.
@@ -123,139 +190,10 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 // status and handed to the evaluator, and sharing it with whatever the caller
 // passed in would let a later parse rewrite a verdict's inputs.
 func foldMetrics(kind contract.TestKind, agg, next map[string]string) map[string]string {
-	if len(next) == 0 {
-		return agg
-	}
-	out := make(map[string]string, len(agg)+len(next))
-	for name, raw := range agg {
-		out[name] = raw
-	}
-	moves := attributionMoves(kind, agg, next)
-	for name, raw := range next {
-		rule := contract.AggregationFor(name)
-		if rule == contract.AggAttribution {
-			continue // foldAttribution, below, as a set
-		}
-		prior, seen := out[name]
-		if !seen {
-			out[name] = raw
-			continue
-		}
-		out[name] = combineMetric(rule, prior, raw)
-	}
-	if moves {
-		foldAttribution(out, next)
-	}
-	return out
-}
-
-// foldAttribution replaces the aggregate's attribution with this window's, AS A
-// SET: a name this window did not report is removed rather than left behind, or
-// an index from one window would sit beside a bus address from another and the
-// two would name different slots.
-func foldAttribution(out, next map[string]string) {
-	for name := range out {
-		if contract.AggregationFor(name) == contract.AggAttribution {
-			if _, ok := next[name]; !ok {
-				delete(out, name)
-			}
-		}
-	}
-	for name, raw := range next {
-		if contract.AggregationFor(name) == contract.AggAttribution {
-			out[name] = raw
-		}
-	}
-}
-
-// attributionMoves reports whether this window's attribution replaces the
-// aggregate's: whether this window's reading of the kind's attribution subject
-// is the one the aggregate now keeps.
-//
-// The rule mirrors combineMetric so the two can never disagree about which
-// window won. A strictly lower reading under Min (higher under Max) moves it; a
-// tie keeps the earlier window, as combineMetric keeps the earlier string; a
-// non-finite reading poisons the subject from this window and so moves it, and
-// once poisoned nothing moves it again. A window that did not report the
-// subject cannot have set it and moves nothing — unless no window ever has, in
-// which case there is no figure to follow and the attribution is simply the
-// latest, which is the Last behaviour a kind with no subject gets too.
-func attributionMoves(kind contract.TestKind, agg, next map[string]string) bool {
-	subject, ok := contract.AttributionSubject(kind)
-	if !ok {
-		return true
-	}
-	rule := contract.AggregationFor(subject)
-	if rule != contract.AggMin && rule != contract.AggMax {
-		return true
-	}
-	b, nextHas := next[subject]
-	a, aggHas := agg[subject]
-	switch {
-	case !nextHas:
-		return !aggHas
-	case !aggHas:
-		return true
-	}
-	av, aOK := finiteValue(a)
-	if !aOK {
-		return false
-	}
-	bv, bOK := finiteValue(b)
-	if !bOK {
-		return true
-	}
-	if rule == contract.AggMin {
-		return bv < av
-	}
-	return bv > av
-}
-
-// combineMetric applies one aggregation rule to two readings of one metric.
-//
-// Min and Max return one of the two ORIGINAL STRINGS rather than a reformatted
-// number, so a runner's own spelling of its measurement survives the fold and a
-// stored verdict still shows the value the runner printed.
-//
-// A value that is not a FINITE number poisons the metric for Sum, Min and Max,
-// and the poison is deliberately sticky: a segment that produced something
-// nothing can add or order has broken the evidence for that metric, and letting
-// a later clean segment launder it away would turn a broken measurement into an
-// acceptance. verdict.Evaluate fails such a value closed under every comparison,
-// which is where the poison is meant to land. Last is exempt because Last means
-// last — it is the rule for a nameplate or a lifetime total the runner reports
-// absolutely, and there the newest reading is the answer.
-func combineMetric(rule contract.Aggregation, prior, next string) string {
-	switch rule {
-	case contract.AggSum, contract.AggMin, contract.AggMax:
-	default:
-		return next
-	}
-
-	a, aOK := finiteValue(prior)
-	if !aOK {
-		return prior
-	}
-	b, bOK := finiteValue(next)
-	if !bOK {
-		return next
-	}
-
-	switch rule {
-	case contract.AggSum:
-		return strconv.FormatFloat(a+b, 'f', -1, 64)
-	case contract.AggMin:
-		if b < a {
-			return next
-		}
-		return prior
-	case contract.AggMax:
-		if b > a {
-			return next
-		}
-		return prior
-	}
-	return next
+	// The fold itself is pkg/contract's, shared with `burnin run`, which folds
+	// a journalled soak per container. Two implementations would be two
+	// answers about the same soak.
+	return contract.FoldMetrics(kind, agg, next)
 }
 
 func finiteValue(raw string) (float64, bool) {
@@ -275,25 +213,7 @@ func finiteValue(raw string) (float64, bool) {
 // which would be this operator inventing a contradiction out of two honest
 // readings of two different windows.
 func foldUnmeasurable(prior []string, declared map[string]bool, agg map[string]string) []string {
-	set := make(map[string]bool, len(prior)+len(declared))
-	for _, name := range prior {
-		set[name] = true
-	}
-	for name := range declared {
-		set[name] = true
-	}
-	out := make([]string, 0, len(set))
-	for name := range set {
-		if _, measured := agg[name]; measured {
-			continue
-		}
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return contract.FoldUnmeasurable(prior, declared, agg)
 }
 
 // unmeasurableSet is the evaluator's shape of the accumulated declaration.
@@ -370,7 +290,7 @@ func monotoneBreach(agg map[string]string, th burninv1alpha1.Threshold) bool {
 			// Only once the sum is PAST the value. Short of it, the next segment
 			// can still land on it exactly — which is the ordinary case for
 			// `Equal 0`, where any sum above zero is already unreachable.
-			got, gotOK := finiteValue(agg[th.Metric])
+			got, gotOK := finiteValue(agg[contract.MeasuredKey(th.Metric, agg, nil)])
 			want, wantOK := finiteValue(th.Value)
 			return gotOK && wantOK && got > want
 		}

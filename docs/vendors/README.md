@@ -152,6 +152,10 @@ example: it needed
 4. `make generate manifests`, and the chart's CRD mirror kept in sync
    (`hack/chart` guards that).
 
+A new **architecture** from a vendor already named is a different change: a
+build target and the tables that read it. For AMD,
+[Enabling a new ROCm architecture](rocm-new-arch.md) is the checklist.
+
 Nothing in `internal/controller` needed to change, and that is the point:
 `vendorFromDomain` looks the publishing domain up in that table
 (`accel.habana.ai/gaudi` → "habana") with no branch on the value. A vendor

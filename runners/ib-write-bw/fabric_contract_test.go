@@ -51,9 +51,10 @@ const (
 	gpudirectDir  = "../gpudirect-rdma"
 	ncclDir       = "../nccl"
 	fabricSoakDir = "../fabric-soak"
+	fabricBWDir   = "../fabric-bw"
 )
 
-var fabricRunnerDirs = []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir}
+var fabricRunnerDirs = []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir}
 
 // fabricFile is one filename that exists in more than one fabric runner.
 //
@@ -83,7 +84,7 @@ var fabricFiles = []fabricFile{
 	},
 	{
 		name:     "groupscope_test.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricBWDir},
 		reason: "the Group-scope guard, and nccl is a DELIBERATE FORK of it. All three runners once " +
 			"read an absent BURNIN_ROLE as a Node-scope run and declared a SKIP for a collective " +
 			"that never executed (#118); ib-write-bw and gpudirect-rdma still refuse Group scope " +
@@ -93,11 +94,12 @@ var fabricFiles = []fabricFile{
 			"a well-formed BURNIN_RANK/BURNIN_NRANKS/BURNIN_ROOT_HOST contract is ACCEPTED and a " +
 			"malformed one is an Error. The two files must not be resynced — doing so would either " +
 			"make nccl refuse a collective it can run, or make the link runners claim one they " +
-			"cannot.",
+			"cannot. fabric-bw (#685) shares the link runners' copy: a libfabric bandwidth figure is " +
+			"just as much a property of one link.",
 	},
 	{
 		name:     "zz_runnerlib.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
 		reason: "the repo-wide runner helper stamp, generated from hack/runnerlib/runnerlib.go.src " +
 			"by `go run ./hack/runnerlib`. runners/runnerlib_test.go already holds every copy " +
 			"byte-identical to the source across ALL Go runners; this entry exists because this " +
@@ -106,7 +108,7 @@ var fabricFiles = []fabricFile{
 	},
 	{
 		name:     "rdma.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir, fabricBWDir},
 		reason: "device discovery, single-port selection and GID resolution are one implementation, " +
 			"shared because ib-write-bw, gpudirect-rdma and fabric-soak all answer the same " +
 			"single-link question — which ONE local RDMA port reaches this peer — and a fork would " +
@@ -120,11 +122,14 @@ var fabricFiles = []fabricFile{
 			"classification with no per-HCA GID-index syntax to lean on) alongside the same " +
 			"discoverPorts/selectPort/resolveGID the other three runners still use unchanged — a " +
 			"node with no qualifying multi-rail subnet falls straight through to the identical " +
-			"single-device answer this file has always given.",
+			"single-device answer this file has always given. fabric-bw (#685) shares the copy for " +
+			"readTrimmed, the sysfs value normaliser its link check reads ports through, and leaves the " +
+			"device selection unused because libfabric picks its own domain; .golangci.yml excludes " +
+			"that file from `unused` for that reason.",
 	},
 	{
 		name:     "peers.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
 		reason: "the scheduled-peer allowlist every dial goes through: the rendezvous names one peer, " +
 			"and a runner that dials anything else has been handed an address by some other route. " +
 			"One rule for every fabric runner (tcp-baseline carries the same copy, held by " +
@@ -132,7 +137,7 @@ var fabricFiles = []fabricFile{
 	},
 	{
 		name:     "peers_test.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
 		reason:   "the tests for the above, kept with it so each runner's copy is exercised in its own build.",
 	},
 	{
@@ -152,7 +157,7 @@ var fabricFiles = []fabricFile{
 	},
 	{
 		name:     "rendezvous.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricBWDir},
 		reason: "the server/client control channel. nccl's copy is a DELIBERATE fork: perftest runs " +
 			"two phases over the link (bandwidth and latency) and nccl_pair runs exactly one " +
 			"(a collective sweep inside a single communicator, because rebuilding the communicator " +
@@ -163,17 +168,20 @@ var fabricFiles = []fabricFile{
 			"ib_write_bw invocation the wrapper already orchestrates — the channel exists purely to " +
 			"let the server learn its peer's address from the accepted connection, one hello, nothing " +
 			"else. Three different reasons to diverge is not a coincidence to resolve; it is three " +
-			"runners with three different relationships to the link they measure.",
+			"runners with three different relationships to the link they measure. fabric-bw (#685) " +
+			"SHARES ib-write-bw's copy unchanged: it runs the same two phases, bandwidth then latency, " +
+			"and carries fabtests' transfer window in the qps field, which plays the same role.",
 	},
 	{
 		name:     "memlock.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir, fabricBWDir},
 		reason: "RLIMIT_MEMLOCK handling. nccl's copy is a DELIBERATE fork, and the divergence is a " +
 			"measured fact rather than a style choice: the perftest runners own every byte they " +
 			"register, so they SIZE THEMSELVES TO FIT the limit and still measure the link; NCCL's " +
 			"registration is internal and no NCCL_BUFFSIZE or NCCL_MAX_NCHANNELS setting makes it " +
 			"fit, so its copy REFUSES with an Error naming the two cluster-side remedies. fabric-soak " +
-			"sizes itself to fit exactly like the perftest runners it shares this copy with. Every " +
+			"sizes itself to fit exactly like the perftest runners it shares this copy with, and so does " +
+			"fabric-bw (#685), trading fabtests' window for queue pairs. Every " +
 			"copy must still carry the containerd lesson — see " +
 			"TestEveryFabricMemlockKeepsTheContainerdLesson.",
 	},

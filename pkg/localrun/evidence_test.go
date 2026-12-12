@@ -12,7 +12,7 @@ import (
 
 // ─── The evidence rule (mirrors the controller's finalize, #611) ─────────────
 
-func runPlan(t *testing.T, p Plan, rt *fakeRuntime) Report {
+func runEvidencePlan(t *testing.T, p Plan, rt *fakeRuntime) Report {
 	t.Helper()
 	clock := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	rep, err := runWithClock(context.Background(), p, rt, Hooks{}, func() time.Time {
@@ -50,7 +50,7 @@ func TestConformance_EvidenceRule(t *testing.T) {
 				{Name: "a", Spec: testSpec(), Required: r.required[0]},
 				{Name: "b", Spec: testSpec(), Required: r.required[1]},
 			}}
-			rep := runPlan(t, p, &fakeRuntime{steps: r.steps})
+			rep := runEvidencePlan(t, p, &fakeRuntime{steps: r.steps})
 			if rep.Phase != r.want {
 				t.Fatalf("phase = %s, want %s (results %+v)", rep.Phase, r.want, rep.Results)
 			}

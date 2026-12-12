@@ -46,6 +46,7 @@ COMMANDS
   plan       resolve a suite and print what would run
   plan estimate  wall-clock, node-hours and energy for a profile
   run        execute a profile on this machine
+  resume     continue a run after a reboot, a crash or a stop
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
   library    build the per-model baseline library from sealed runs
@@ -61,6 +62,7 @@ COMMANDS
   history    keep envelopes in a local store; trends and a fleet dashboard
   rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
+  predict    print predicted thresholds for a part nobody has measured
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -84,6 +86,8 @@ func main() {
 		// A dry run under its own name, because "show me what this would do" is
 		// a question people ask before they trust a tool with their hardware.
 		err = runRun(append([]string{"--dry-run"}, os.Args[2:]...))
+	case "resume":
+		err = runResume(os.Args[2:])
 	case "merge":
 		err = runMerge(os.Args[2:])
 	case "report":
@@ -114,6 +118,8 @@ func main() {
 		err = runRMA(os.Args[2:])
 	case "release":
 		err = runRelease(os.Args[2:])
+	case "predict":
+		err = runPredict(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

@@ -1,0 +1,3 @@
+---
+fi_rdm_pingpong -p tcp -b=18523 -S 8 -I 10000 -m -d eth0 10.0.0.2 :
+- { xfer_size: 8, iterations: 10000, total: 160000, time: 0.312000, MB/sec: 0.512821, usec/xfer: 15.600000, Mxfers/sec: 0.064103 }

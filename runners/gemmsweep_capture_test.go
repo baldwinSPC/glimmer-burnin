@@ -174,3 +174,23 @@ func TestTheCaptureRecordsWhichSiliconItCameFrom(t *testing.T) {
 			"path ran rather than an emulated one", got)
 	}
 }
+
+func TestWallThroughputAndThrottleKeysAreRegistered(t *testing.T) {
+	// The keys gemm-sweep prints for real-load accounting (#657) were not in
+	// the GB10 captures above, so this pins their spelling against the registry:
+	// an unregistered key is silently unthresholdable.
+	out := "gemm_precision=bf16\nachieved_tflops=400\nwall_tflops=310.5\nkernel_duty_pct=77.6\n" +
+		"samples_taken=48\nthrottled_samples=0\nthrottle_events=0\npower_cap_samples=12\n" +
+		"gemm_shape=5120x5120x1024\nGEMM_SWEEP_PASS\n"
+	res := runner.Parse("gemm-sweep", out, 0)
+	for _, want := range []string{"wallTflops", "kernelDutyPct", "samplesTaken", "throttledSamples",
+		"throttleEvents", "powerCapSamples", "gemmShape"} {
+		if _, ok := res.Metrics[want]; !ok {
+			t.Errorf("%s missing from %v", want, res.Metrics)
+			continue
+		}
+		if _, known := contract.Lookup(want); !known {
+			t.Errorf("%q is not registered", want)
+		}
+	}
+}

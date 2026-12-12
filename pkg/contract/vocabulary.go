@@ -143,6 +143,16 @@ const (
 	// delta measured across the run rather than the NIC's lifetime total.
 	KindFabricSoak TestKind = "fabric-soak"
 
+	// KindFabricBW is a Pair-scope link bandwidth and latency measurement
+	// through libfabric (fabtests fi_rdm_bw / fi_rdm_pingpong), over whichever
+	// provider the node lands on — verbs, efa, cxi, tcp, or an Ultra Ethernet
+	// provider — rather than over verbs only, as ib-write-bw is. The provider
+	// is reported as evidence, and the link fails when it differs from
+	// BURNIN_FABRIC_EXPECT_PROVIDER: a node whose fast provider did not load
+	// falls back to tcp and still "works". Each end also reports what the port
+	// under its libfabric domain negotiated, from sysfs (#685).
+	KindFabricBW TestKind = "fabric-bw"
+
 	// KindFingerprintProbe reports what the hardware says about itself: PCI
 	// vendor and device IDs read from a read-only sysfs mount.
 	//
@@ -307,6 +317,34 @@ const (
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
 
+	// KindHPLMxP is a rack-level sustained MIXED load (#684): an HPL-MxP
+	// class solve — a low-precision LU factorisation followed by FP64
+	// iterative refinement — distributed across every accelerator of every
+	// target node, repeated until the duration budget is spent.
+	//
+	// It is the one kind that drives CPUs, accelerators, memory and the
+	// interconnect TOGETHER across many nodes, which is the worst case for a
+	// room's power and cooling and a load no single-node kind can produce: a
+	// rack whose PDUs, CDUs or busbars hold eight nodes at full thermal-soak
+	// can still trip when the same eight are also driving the fabric and
+	// the host memory system in lock-step. Group scope is its native form;
+	// Node scope runs the same solve over one node's accelerators.
+	//
+	// Its correctness signal is the RESIDUAL, and a residual failure is a
+	// hardware verdict (exit 1): the solve completed and produced a wrong
+	// answer somewhere in the collective. Throughput (hplMxpGflops) is a
+	// figure for a profile's thresholds to judge; there is no calibrated
+	// floor yet. Per-node power and temperature over the window are reported
+	// by every rank so a group result names the hottest tray.
+	//
+	// The vendor-neutral name is deliberate (see nccl): it names the
+	// measurand, a mixed-precision dense solve with a residual check. The two
+	// images reach it differently: runners/hpl-mxp-rocm wraps rocHPL-MxP, and
+	// runners/hpl-mxp (NVIDIA) runs this project's own CUTLASS-based solver,
+	// because every upstream NVIDIA implementation links cuBLAS, which a
+	// runner image may not redistribute.
+	KindHPLMxP TestKind = "hpl-mxp"
+
 	// KindRedfishOOB is a Node-scope OUT-OF-BAND read (#680): the runner talks
 	// to a BMC or rack manager over Redfish, not to the node's devices, and
 	// polls power-supply, power-shelf, fan, sensor, CDU, coolant and
@@ -366,6 +404,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryBW,
 	KindDiskIO,
 	KindFabricSoak,
+	KindFabricBW,
 	KindFingerprintProbe,
 	KindHostHealth,
 	KindClockProbe,
@@ -373,6 +412,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryRetention,
 	KindVRAMPattern,
 	KindCPUBench,
+	KindHPLMxP,
 	KindRedfishOOB,
 	KindNodeCycle,
 }
@@ -495,6 +535,10 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// runner's own heat as a cooling fault. Revisit once real hardware exists
 	// to measure instead of infer.
 	KindXPUDiag: true,
+
+	// The whole point of the kind: every accelerator of every target node at
+	// full dense-solve load, repeated for the window (#684).
+	KindHPLMxP: true,
 }
 
 // DrivesSustainedLoad reports whether this kind's runner holds the part under
@@ -687,7 +731,31 @@ type Threshold struct {
 	// +kubebuilder:default=Required
 	// +optional
 	Applicability Applicability `json:"applicability,omitempty"`
+
+	// Provenance says where Value came from when it was not measured on this
+	// hardware. The only value is "predicted": a bound derived from the
+	// hardware catalog for a part nobody has captured a baseline on yet (see
+	// pkg/hwcatalog/predict). Empty means the author stands behind the number.
+	//
+	// It changes NOTHING about evaluation (a predicted gate fails closed like
+	// any other) and everything about what a pass is worth: every applied gate
+	// and violation carries it into the verdict, and a passing result that a
+	// predicted gate helped decide is reported as "Passed (provisional
+	// thresholds)". A predicted value is replaced by a measured one, never
+	// tightened in place.
+	// +kubebuilder:validation:Enum=predicted
+	// +optional
+	Provenance ThresholdProvenance `json:"provenance,omitempty"`
 }
+
+// ThresholdProvenance says where a threshold's value came from. See
+// Threshold.Provenance. A named string, so an unrecognised value from a newer
+// producer decodes rather than erroring (the open-world rule in verdictwords.go).
+type ThresholdProvenance string
+
+// ProvenancePredicted marks a value derived from catalog specifications rather
+// than measured on the part it gates.
+const ProvenancePredicted ThresholdProvenance = "predicted"
 
 // DeepCopyInto is hand-written, and deliberately not generated.
 //

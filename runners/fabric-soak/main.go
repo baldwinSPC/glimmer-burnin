@@ -500,7 +500,11 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 // later window would repeat.
 func soakWindows(s *soak, rot *rotation, wr windowRunner, deadline time.Time, memlockSoft uint64) string {
 	lastEmit := time.Now()
+	var hb heartbeat
 	for n := 0; time.Now().Before(deadline); n++ {
+		// Beaten from the loop itself, once per window, so it stops when a
+		// window wedges — see heartbeat in zz_runnerlib.go.
+		hb.beat()
 		sl := rot.at(n)
 		pair, dir := rot.pairs[rot.slots[sl].pair], rot.slots[sl].dir
 		out, retries, err := wr.run(pair, dir)

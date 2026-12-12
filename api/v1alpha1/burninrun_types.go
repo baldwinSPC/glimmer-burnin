@@ -310,6 +310,28 @@ type BurnInRunSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	DeadlineSeconds *int32 `json:"deadlineSeconds,omitempty"`
 
+	// ResumeFrom names an earlier BurnInRun in this namespace whose
+	// segmented soaks this run continues instead of starting over.
+	//
+	// For each segmented test, on each node, the earlier run's result is
+	// imported when its first segment would launch: the segments it completed,
+	// their aggregate and its continuity record (with the gap between the two
+	// runs counted as a gap in load). It is imported ONLY when the earlier run
+	// has finished, the result is the same test and kind on the same node
+	// with the same segment length and count, and the result ended in Error or
+	// Cancelled — a soak the machinery stopped. A Failed soak is never resumed
+	// (a fault is a verdict and a new run does not retract it) and a Passed
+	// one has nothing left to run; either starts from segment 1, as does any
+	// result that does not match, and the result's message says why.
+	//
+	// It exists because a soak can outlive its run: a run that hit its
+	// deadline, exhausted its retries during a datacenter outage, or was
+	// cancelled for maintenance on day five held five days of measurement
+	// that a fresh run would have to burn again.
+	//
+	// +optional
+	ResumeFrom string `json:"resumeFrom,omitempty"`
+
 	// Suspend pauses the run: no new test pods are launched. Executions
 	// already in flight are left alone to finish and record their results —
 	// suspending is not a reason to discard evidence.
@@ -804,6 +826,11 @@ type TestResult struct {
 	// +kubebuilder:validation:Minimum=0
 	TruncatedAttempts int32 `json:"truncatedAttempts,omitempty"`
 
+	// Continuity says how continuously a segmented soak actually held its
+	// load: how often it was interrupted, and the gaps between segments. Nil
+	// for an unsegmented test.
+	// +optional
+	Continuity *SoakContinuity `json:"continuity,omitempty"`
 	// Cycle is a node-cycle test's progress through its loop. The loop spans
 	// reboots of the node and so many reconciles; this is where it survives
 	// them. Nil for every other kind.
@@ -942,6 +969,11 @@ type Violation struct {
 	// Reason is the full sentence explaining this violation. For the first
 	// violation it is exactly the leading text of Message.
 	Reason string `json:"reason,omitempty"`
+	// Provenance is the threshold's own provenance: "predicted" when the bar
+	// was derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise.
+	// +optional
+	Provenance string `json:"provenance,omitempty"`
 }
 
 // AppliedGate is one threshold that was evaluated and satisfied — the
@@ -962,6 +994,12 @@ type AppliedGate struct {
 
 	// Value is the threshold's own comparison value, as written in the profile.
 	Value string `json:"value"`
+	// Provenance is the threshold's own provenance: "predicted" when Value was
+	// derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise. A Passed result that applied one is
+	// reported as "Passed (provisional thresholds)".
+	// +optional
+	Provenance string `json:"provenance,omitempty"`
 }
 
 const (

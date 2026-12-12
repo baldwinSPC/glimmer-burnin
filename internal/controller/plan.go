@@ -225,6 +225,10 @@ func buildPlanWithLabels(
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}
+	// GPU count unknown here, so the 4-GPU basis; the runner rescales on the node.
+	if err := burninplan.RefuseDCGMDurationBelowLevel(tests, 0); err != nil {
+		return nil, err
+	}
 	// Host access no runner may have, for objects stored before the CRD's CEL
 	// rules existed. See pkg/plan/hostaccess.go.
 	if err := burninplan.RefuseUnsafeHostAccess(tests); err != nil {
@@ -550,6 +554,11 @@ func validateGroupTopology(t plannedTest, targets []string, nodeCap int) error {
 // the operator, and the operator and its default images ship together.
 var groupCapableKinds = map[burninv1alpha1.TestKind]bool{
 	burninv1alpha1.KindNCCL: true,
+	// runners/hpl-mxp and runners/hpl-mxp-rocm both speak the Group contract
+	// (#684). The kind has no default image yet, so this entry changes nothing
+	// until one is published: a Group test of this kind must name
+	// spec.runner.image (or imagesByVendor) either way.
+	burninv1alpha1.KindHPLMxP: true,
 	// Pulse mode's start barrier (runners/power-swing/rack_barrier.h) reads
 	// BURNIN_RANK, BURNIN_NRANKS and BURNIN_ROOT_HOST. power-swing has no
 	// published default image yet, so today this only stops the plan-time
