@@ -231,9 +231,28 @@ void testExactInputValue() {
 	check(pos && neg, "inputs cover both signs");
 }
 
+void testMatrixPath() {
+	check(matrixPathFor(parseGfx("gfx1151")) == MatrixPath::Wmma32, "gfx1151 -> WMMA");
+	check(matrixPathFor(parseGfx("gfx1100")) == MatrixPath::Wmma32, "gfx1100 -> WMMA");
+	check(matrixPathFor(parseGfx("gfx90a:sramecc+:xnack-")) == MatrixPath::Mfma64, "gfx90a -> MFMA");
+	check(matrixPathFor(parseGfx("gfx942:sramecc+:xnack-")) == MatrixPath::Mfma64, "gfx942 -> MFMA");
+	check(matrixPathFor(parseGfx("gfx950")) == MatrixPath::Mfma64, "gfx950 -> MFMA");
+	// In scope for matrix cores, but no kernel here: must be None (an Error),
+	// not a path that compiles out.
+	check(matrixPathFor(parseGfx("gfx908")) == MatrixPath::None, "gfx908 has no bf16_1k MFMA");
+	check(matrixPathFor(parseGfx("gfx1200")) == MatrixPath::None, "gfx12 has other WMMA builtins");
+	check(matrixPathFor(parseGfx("gfx1030")) == MatrixPath::None, "gfx1030 -> None");
+	check(matrixPathFor(parseGfx("gfx906")) == MatrixPath::None, "gfx906 -> None");
+	check(matrixPathFor(parseGfx("nonsense")) == MatrixPath::None, "unparseable -> None");
+	check(waveSizeOf(MatrixPath::Wmma32) == 32, "WMMA is wave32");
+	check(waveSizeOf(MatrixPath::Mfma64) == 64, "MFMA is wave64");
+	check(waveSizeOf(MatrixPath::None) == 0, "no path has no wave size");
+}
+
 }  // namespace
 
 int main() {
+	testMatrixPath();
 	testParseGfx();
 	testFamily();
 	testScope();

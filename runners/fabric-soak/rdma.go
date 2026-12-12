@@ -155,14 +155,23 @@ func netdevOf(dev string) string {
 // about. Everything else is a fallback for a node whose fabric addresses are not
 // the ones the peer is named by, and each fallback is reported in the log so a
 // surprising choice is visible rather than silent.
-func selectPort(ports []rdmaPort, peerIP net.IP) (rdmaPort, string, error) {
+//
+// The route lookup is held to the scheduled-peer allowlist (peers.go): an
+// address that is not the rendezvous peer is not looked up, and the refusal is
+// named in the reason the fallback reports.
+func selectPort(ports []rdmaPort, peers *peerAllowlist, peerIP net.IP) (rdmaPort, string, error) {
 	if len(ports) == 0 {
 		return rdmaPort{}, "", errNoRDMA
 	}
 
 	// Preferred: the device carrying the route to the peer.
+	refused := ""
 	if peerIP != nil {
-		if localIP, err := localSourceIP(peerIP); err == nil {
+		localIP, err := localSourceIP(peers, peerIP)
+		if err != nil && errors.Is(err, errPeerRefused) {
+			refused = fmt.Sprintf(" (%v)", err)
+		}
+		if err == nil {
 			if nd, err := netdevForIP(localIP); err == nil {
 				for _, p := range ports {
 					if p.NetDev != nd || !p.active() {
@@ -185,7 +194,7 @@ func selectPort(ports []rdmaPort, peerIP net.IP) (rdmaPort, string, error) {
 		}
 		resolveGID(&p, nil)
 		if p.LinkLayer != linkLayerEthernet || p.GIDIndex >= 0 {
-			return p, "selected as the first ACTIVE port; the route to the peer did not land on an RDMA netdev", nil
+			return p, "selected as the first ACTIVE port; the route to the peer did not land on an RDMA netdev" + refused, nil
 		}
 	}
 
@@ -272,13 +281,15 @@ func ipv4OfGID(gid string) net.IP {
 // localSourceIP asks the kernel which local address it would use to reach the
 // peer. The UDP socket is never sent on: connect() on a datagram socket only
 // performs the route lookup and binds the source address, which is exactly the
-// question, and it needs no privilege and no external command.
-func localSourceIP(peer net.IP) (net.IP, error) {
-	c, err := net.Dial("udp", net.JoinHostPort(peer.String(), "9"))
+// question, and it needs no privilege and no external command. The peer must be
+// on the scheduled-peer allowlist; anything else is refused before the socket
+// is opened.
+func localSourceIP(peers *peerAllowlist, peer net.IP) (net.IP, error) {
+	c, err := peers.dial("udp", peer.String(), 9, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	ua, ok := c.LocalAddr().(*net.UDPAddr)
 	if !ok {
 		return nil, fmt.Errorf("unexpected local address type %T", c.LocalAddr())

@@ -288,3 +288,32 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// A pair matrix renders as a node-by-node table with the fold stated in words.
+func TestMarkdownRendersThePairMatrix(t *testing.T) {
+	e := envelope("Failed",
+		contract.TestResult{Name: "ib-pair-1", Kind: "ib-write-bw", Phase: "Passed", Scope: "Pair", Nodes: []string{"a", "b"}},
+		contract.TestResult{Name: "ib-pair-2", Kind: "ib-write-bw", Phase: "Failed", Scope: "Pair", Nodes: []string{"a", "c"}},
+		contract.TestResult{Name: "ib-pair-3", Kind: "ib-write-bw", Phase: "Failed", Scope: "Pair", Nodes: []string{"b", "c"}},
+	)
+	e.PairMatrix = []contract.PairMatrixSummary{{
+		Test: "ib", Pattern: "AllPairs", Pairs: 3, Waves: 3, Settled: 3,
+		SuspectNodes: []string{"c"}, Metric: "bandwidthGbps",
+		WorstLink: "a<->c", WorstValue: "41.2", BestValue: "99.6", SpreadPercent: "58.6",
+		Links: []contract.PairMatrixLink{
+			{Server: "a", Client: "b", Phase: "Passed", Value: "99.6"},
+			{Server: "a", Client: "c", Phase: "Failed", Value: "41.2"},
+			{Server: "b", Client: "c", Phase: "Failed"},
+		},
+	}}
+	m := md(t, in(e))
+	for _, want := range []string{
+		"## Pair matrices", "`ib` (AllPairs)", "3 of 3 pairs settled",
+		"Worst `bandwidthGbps` on `a<->c` = 41.2", "Suspect nodes: `c`", "Suspect links: none",
+		"| | `a` | `b` | `c` |", "| `a` | · | 99.6",
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("markdown lacks %q:\n%s", want, m)
+		}
+	}
+}

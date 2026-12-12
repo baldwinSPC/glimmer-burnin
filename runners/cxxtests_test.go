@@ -40,6 +40,10 @@ func TestCxxUnitTests(t *testing.T) {
 	}
 
 	cxx := compiler(t)
+	// BURNIN_CXX_SANITIZE=1 rebuilds every test under AddressSanitizer and
+	// UndefinedBehaviorSanitizer (CI sets it). Off by default so a laptop
+	// without the sanitizer runtimes still runs the plain suite.
+	sanitize := os.Getenv("BURNIN_CXX_SANITIZE") != ""
 	for _, src := range tests {
 		t.Run(src, func(t *testing.T) {
 			dir, file := filepath.Split(src)
@@ -47,7 +51,15 @@ func TestCxxUnitTests(t *testing.T) {
 
 			// The same invocation each file documents in its own header, so a
 			// developer running it by hand sees what CI saw.
-			build := exec.Command(cxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-o", bin, file)
+			args := []string{"-std=c++17", "-O1", "-Wall", "-Wextra"}
+			if sanitize {
+				// A UBSan report is a failure, not a log line: without
+				// -fno-sanitize-recover the program carries on and exits 0.
+				args = append(args, "-g", "-fno-omit-frame-pointer",
+					"-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+			}
+			args = append(args, "-o", bin, file)
+			build := exec.Command(cxx, args...)
 			build.Dir = dir
 			if out, err := build.CombinedOutput(); err != nil {
 				// A compile error fails as loudly as a wrong answer: a header

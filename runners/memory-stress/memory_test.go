@@ -268,3 +268,81 @@ func TestThreadOverrideWins(t *testing.T) {
 		t.Errorf("threads = %d, want 3", p.threads)
 	}
 }
+
+func TestAvailableCoverageIsMeasuredAgainstMemAvailable(t *testing.T) {
+	cfg, err := loadConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := sysInfo{memTotalBytes: 128 * 1024 * mib, memAvailableBytes: 100 * 1024 * mib, cpus: 8}
+	p, err := planRun(cfg, sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.availableCoveredPct < 69.9 || p.availableCoveredPct > 70.1 {
+		t.Errorf("availableCoveredPct = %.2f, want 70 (the default fraction of MemAvailable)", p.availableCoveredPct)
+	}
+	if err := checkCoverage(cfg, sys, p); err != nil {
+		t.Errorf("default sizing must clear the default floor: %v", err)
+	}
+}
+
+// The case the floor exists for: a pod limited to 8 GiB on a node with 1 TiB
+// available tests under 1% of the RAM, clears the 256 MiB minimum region, and
+// used to pass.
+func TestCoverageFloorRefusesASliverOfRAM(t *testing.T) {
+	cfg, err := loadConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := sysInfo{
+		memTotalBytes: 1024 * 1024 * mib, memAvailableBytes: 1000 * 1024 * mib,
+		limitBytes: 8 * 1024 * mib, cpus: 64,
+	}
+	p, err := planRun(cfg, sys)
+	if err != nil {
+		t.Fatalf("planRun: %v", err)
+	}
+	err = checkCoverage(cfg, sys, p)
+	var re *runnerError
+	if !errors.As(err, &re) {
+		t.Fatalf("checkCoverage = %v, want a runnerError", err)
+	}
+	if re.code != exitError {
+		t.Errorf("exit code = %d, want exitError: the hardware was not judged, so neither Pass nor Fail", re.code)
+	}
+	if !strings.Contains(re.msg, "spec.resources.limits.memory") || !strings.Contains(re.msg, "not judged") {
+		t.Errorf("message %q should name the limit and say the node was not judged", re.msg)
+	}
+
+	// An explicit size is subject to the floor too.
+	cfg.memoryMB = 1024
+	sys.limitBytes = 0
+	p, _ = planRun(cfg, sys)
+	if err := checkCoverage(cfg, sys, p); err == nil {
+		t.Error("an explicit 1 GiB on a 1000 GiB node was accepted")
+	}
+
+	// And 0 switches the refusal off.
+	cfg.minCoveragePct = 0
+	if err := checkCoverage(cfg, sys, p); err != nil {
+		t.Errorf("a floor of 0 must disable the refusal: %v", err)
+	}
+}
+
+func TestCoverageFloorIsConfigurable(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{"BURNIN_MEMORY_MIN_COVERAGE_PCT": "90"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.minCoveragePct != 90 {
+		t.Errorf("minCoveragePct = %v, want 90", cfg.minCoveragePct)
+	}
+	if _, err := loadConfig(env(map[string]string{"BURNIN_MEMORY_MIN_COVERAGE_PCT": "150"})); err == nil {
+		t.Error("a floor above 100 percent was accepted")
+	}
+	cfg, _ = loadConfig(env(nil))
+	if cfg.minCoveragePct != defaultMinCoveragePct {
+		t.Errorf("default floor = %v, want %v", cfg.minCoveragePct, defaultMinCoveragePct)
+	}
+}

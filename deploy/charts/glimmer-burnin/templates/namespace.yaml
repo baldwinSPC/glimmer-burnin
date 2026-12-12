@@ -1,0 +1,19 @@
+{{- if .Values.namespace.create }}
+{{/*
+Pod Security Admission, restricted profile: the same labels config/manager
+carries. The manager Pod meets restricted; runner Pods are created in their
+BurnInRun's namespace and are refused here, so runs belong elsewhere.
+*/}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Namespace }}
+  labels:
+    control-plane: burnin-controller
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    # Never delete the namespace on uninstall: that deletes every BurnInRun in it.
+    helm.sh/resource-policy: keep
+{{- end }}

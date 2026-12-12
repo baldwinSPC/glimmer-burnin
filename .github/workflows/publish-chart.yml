@@ -1,0 +1,326 @@
+name: Publish Helm chart
+
+# The chart, pushed to ghcr.io/<owner>/charts/glimmer-burnin as an OCI artifact
+# at a chart version equal to the release tag, signed by digest.
+#
+# Manual, like publish-operator.yml, for the same reason: the chart's default
+# image is the operator image at appVersion, so a chart must not exist before
+# the image it pulls does. Dispatch this AFTER publish-operator.yml has
+# published the same version, on that release tag (or on main).
+#
+# The publish-path rules from publish-operator.yml apply unchanged: a guard job,
+# a gated environment on the one privileged job, exact permissions per job, SHA
+# pinned actions, no expressions inside run: scripts, keyless signing by digest.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag to publish the chart for (e.g. v0.10.5). Must equal the chart version (without the v) and appVersion in Chart.yaml, and must not already exist.'
+        required: true
+        type: string
+
+# Nothing is granted at the workflow level; every job states what it uses.
+permissions:
+  contents: read
+
+# One publish per version at a time, queued and never cancelled: the existence
+# check below is a read followed later by a write, and a cancelled push is how a
+# half-published tag happens.
+concurrency:
+  group: publish-chart-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  # ── guard: only main and release tags may publish ────────────────────────────
+  #
+  # Refuse any other ref before any job holds a token, and before the
+  # environment asks a reviewer to approve a run that was never allowed. The ref
+  # and the version reach the scripts through env:, so a hostile branch name is
+  # data and not code.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Only main and release tags may publish
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "${REF}" in
+            refs/heads/main | refs/tags/v[0-9]*) echo "publishing from ${REF}" ;;
+            *)
+              echo "::error::refusing to publish from '${REF}'. Dispatch this workflow on main or on a release tag (v*)."
+              exit 1
+              ;;
+          esac
+
+      - name: The version is a release tag, and the ref agrees with it
+        # A chart version is SemVer and the tag is "v" + that version. Anything
+        # else is refused here, before a script interpolates it anywhere. When
+        # dispatched on a tag, that tag IS the version: publishing v0.10.5's
+        # chart from the v0.10.4 tag would sign a mismatch under this
+        # workflow's name.
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" \
+               | grep -qE '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version '${VERSION}' is not a release tag (vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+          case "${REF}" in
+            refs/tags/*)
+              if [ "${REF#refs/tags/}" != "${VERSION}" ]; then
+                echo "::error::dispatched on '${REF}' but asked to publish '${VERSION}'; the tag and the version must be the same"
+                exit 1
+              fi
+              ;;
+          esac
+
+  # ── check: does the chart in this tree say what the tag says? ────────────────
+  #
+  # Read-only, no registry credentials. "Which chart" and "which operator" are
+  # one question, so the chart version, appVersion and the manifest's pinned
+  # operator image must all be the release being published, or the run fails.
+  check:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Chart version, appVersion and manifest pin equal the tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          chart=deploy/charts/glimmer-burnin/Chart.yaml
+          want="${VERSION#v}"
+          got_version="$(sed -n 's/^version:[[:space:]]*//p' "${chart}" | tr -d '"' | head -1)"
+          got_app="$(sed -n 's/^appVersion:[[:space:]]*//p' "${chart}" | tr -d '"' | head -1)"
+          pinned="$(grep -oE 'ghcr\.io/[a-z0-9._-]+/glimmer-burnin:[A-Za-z0-9._-]+' config/manager/manager.yaml \
+                      | head -1 | sed 's/.*://')"
+          fail=0
+          if [ "${got_version}" != "${want}" ]; then
+            echo "::error::${chart} has version '${got_version}' but the tag ${VERSION} requires '${want}'"
+            fail=1
+          fi
+          if [ "${got_app}" != "${VERSION}" ]; then
+            echo "::error::${chart} has appVersion '${got_app}' but the tag ${VERSION} requires '${VERSION}'"
+            fail=1
+          fi
+          if [ "${pinned}" != "${VERSION}" ]; then
+            echo "::error::config/manager/manager.yaml pins operator image tag '${pinned}', not '${VERSION}'"
+            fail=1
+          fi
+          exit "${fail}"
+
+      - name: The chart and the shipped manifests agree
+        run: go test ./hack/chart/...
+
+      - name: Install helm (checksum-verified) and lint and render
+        # Same pinned version and sha256 as ci.yml. To bump: take the new sha256
+        # from https://get.helm.sh/helm-<version>-linux-amd64.tar.gz.sha256sum
+        run: |
+          set -euo pipefail
+          HELM_VERSION=v3.22.2
+          HELM_SHA256=ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
+          curl -fsSLo "${RUNNER_TEMP}/helm.tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  ${RUNNER_TEMP}/helm.tgz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/helm.tgz" -C "${RUNNER_TEMP}" linux-amd64/helm
+          sudo install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm" /usr/local/bin/helm
+          helm lint deploy/charts/glimmer-burnin
+          helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system >/dev/null
+
+  # ── publish: package, push, sign, attest ─────────────────────────────────────
+  publish:
+    needs: [guard, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Reviewers are a repository setting (Settings > Environments > publish),
+    # not part of this file. Until required reviewers and a deployment-branch
+    # rule are configured this is a label, not a gate.
+    environment: publish
+    permissions:
+      contents: read
+      # Push the chart and its attestation.
+      packages: write
+      # KEYLESS SIGNING: a short-lived certificate bound to THIS workflow, in
+      # THIS repository, at THIS ref. No private key exists. Scoped to this job.
+      id-token: write
+      # Store the SLSA build provenance attestation.
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve chart reference
+        # github.repository_owner keeps the account's mixed case; registry
+        # references must be lowercase. Do NOT name these RUNNER_* or GITHUB_*.
+        id: ref
+        env:
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          chart_version="${VERSION#v}"
+          registry="ghcr.io/${OWNER,,}/charts"
+          chart="${registry}/glimmer-burnin"
+          operator="ghcr.io/${OWNER,,}/glimmer-burnin:${VERSION}"
+          if ! printf '%s' "${chart}:${chart_version}" \
+               | grep -qE '^ghcr\.io/[a-z0-9._-]+/charts/glimmer-burnin:[A-Za-z0-9._+-]+$'; then
+            echo "::error::refusing to use malformed reference '${chart}:${chart_version}'"
+            exit 1
+          fi
+          {
+            echo "registry=oci://${registry}"
+            echo "chart=${chart}"
+            echo "chart_version=${chart_version}"
+            echo "ref=${chart}:${chart_version}"
+            echo "operator=${operator}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "publishing ${chart}:${chart_version}"
+
+      - name: Install helm (checksum-verified)
+        run: |
+          set -euo pipefail
+          HELM_VERSION=v3.22.2
+          HELM_SHA256=ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
+          curl -fsSLo "${RUNNER_TEMP}/helm.tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  ${RUNNER_TEMP}/helm.tgz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/helm.tgz" -C "${RUNNER_TEMP}" linux-amd64/helm
+          sudo install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm" /usr/local/bin/helm
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: The operator image this chart pulls exists
+        # The chart's default image is the operator at appVersion. A chart that
+        # points at a tag nothing pushed can never start its manager, so refuse
+        # to publish one. Fails closed: any answer but a manifest is a stop.
+        env:
+          OPERATOR: ${{ steps.ref.outputs.operator }}
+        run: |
+          set -euo pipefail
+          if ! out="$(docker buildx imagetools inspect "${OPERATOR}" 2>&1)"; then
+            echo "::error::could not confirm ${OPERATOR} exists, so refusing to publish a chart that pulls it. Run publish-operator.yml for this version first: ${out}"
+            exit 1
+          fi
+          echo "${OPERATOR} exists"
+
+      - name: Refuse to overwrite an existing chart version
+        # Published versions are immutable. FAILS CLOSED: only an explicit
+        # "not found" counts as free; a denial, a timeout or anything
+        # unrecognised stops the run. crane is fetched from the module proxy,
+        # the same way publish-operator.yml does after login.
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          set -uo pipefail
+          if out=$(go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 digest "${REF}" 2>&1); then
+            echo "::error::${REF} already exists (${out}) — pick a new version"
+            exit 1
+          fi
+          if grep -qiE 'not found|manifest unknown|name unknown' <<<"${out}"; then
+            echo "${REF} is free"
+            exit 0
+          fi
+          echo "::error::could not tell whether ${REF} exists, so refusing to publish: ${out}"
+          exit 1
+
+      - name: Package and push
+        id: push
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ steps.ref.outputs.registry }}
+          REF: ${{ steps.ref.outputs.ref }}
+          VERSION: ${{ steps.ref.outputs.chart_version }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/chart"
+          mkdir -p "${out}"
+          helm package deploy/charts/glimmer-burnin --destination "${out}"
+          tgz="${out}/glimmer-burnin-${VERSION}.tgz"
+          if [ ! -f "${tgz}" ]; then
+            echo "::error::helm package did not produce ${tgz}"
+            exit 1
+          fi
+          printf '%s' "${GH_TOKEN}" | helm registry login ghcr.io -u "${GH_ACTOR}" --password-stdin
+          helm push "${tgz}" "${REGISTRY}" 2>&1 | tee "${out}/push.log"
+          digest="$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' "${out}/push.log" | head -1)"
+          if [ -z "${digest}" ]; then
+            echo "::error::helm push reported no digest; refusing to sign nothing"
+            exit 1
+          fi
+          # Cross-check against what the registry serves for the tag, so the
+          # digest that is signed is the one a consumer will resolve.
+          served="$(go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 digest "${REF}")"
+          if [ "${served}" != "${digest}" ]; then
+            echo "::error::helm reported ${digest} but the registry serves ${served} for ${REF}"
+            exit 1
+          fi
+          {
+            echo "digest=${digest}"
+            echo "tgz_sha256=$(sha256sum "${tgz}" | cut -d' ' -f1)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.6
+
+      - name: Sign the chart
+        # The DIGEST, never the tag: a signature over a tag is a signature over
+        # a pointer that can move.
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          CHART: ${{ steps.ref.outputs.chart }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DIGEST}" ]; then
+            echo "::error::the push step produced no digest; refusing to sign nothing"
+            exit 1
+          fi
+          cosign sign --yes "${CHART}@${DIGEST}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.ref.outputs.chart }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Report digest
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TGZ: ${{ steps.push.outputs.tgz_sha256 }}
+        run: |
+          {
+            echo "### Published chart"
+            echo '```'
+            echo "chart:   ${REF}"
+            echo "digest:  ${DIGEST}"
+            echo "tgz sha256: ${TGZ}"
+            echo "signed:  cosign keyless + SLSA provenance (see docs/verifying-images.md)"
+            echo '```'
+            echo "Record the digest in the release notes. Install pinned by digest:"
+            echo '`helm install burnin oci://...@'"${DIGEST}"'`'
+            echo "NOTE: a newly created GHCR package is PRIVATE. Set the package"
+            echo "visibility to Public before anyone tries to install this."
+          } >> "${GITHUB_STEP_SUMMARY}"

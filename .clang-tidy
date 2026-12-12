@@ -1,0 +1,23 @@
+# clang-tidy for the HOST-ONLY C++ under runners/: the headers and *_test.cc
+# programs that cxxtests_test.go builds without CUDA, HIP or a GPU. Device code
+# (.cu, .cuh, and the HIP .cc/.h that include <hip/...>) is out of scope: it does
+# not parse without a vendor toolchain.
+#
+# Deliberately short. A long default set buries the handful of findings that
+# matter here (use-after-move, dangling views, sizeof mistakes, ownership
+# errors in the manual malloc/free paths) under style noise nobody will fix.
+# Grow it one check at a time, each with the findings it surfaced fixed.
+Checks: >
+  -*,
+  bugprone-dangling-handle,
+  bugprone-sizeof-expression,
+  bugprone-string-constructor,
+  bugprone-undefined-memory-manipulation,
+  bugprone-unused-return-value,
+  bugprone-use-after-move,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  clang-analyzer-unix.Malloc,
+  clang-analyzer-unix.MallocSizeof
+HeaderFilterRegex: 'runners/.*\.h$'
+WarningsAsErrors: '*'

@@ -63,7 +63,8 @@ func (p RunPhase) IsTerminal() bool {
 const (
 	// ConditionRunAdmitted says whether this run was allowed to take its
 	// targets. False with reason TargetsBusy means another run already holds
-	// one of them; the message names it.
+	// one of them; the message names it, or says only that it is in another
+	// namespace when it is.
 	ConditionRunAdmitted = "Admitted"
 
 	// ReasonRunAdmitted: the targets were free (or the run was forced).
@@ -74,7 +75,52 @@ const (
 	ReasonRunForced = "AdmittedByForce"
 	// ReasonTargetsBusy: refused, because an already-active run holds a target.
 	ReasonTargetsBusy = "TargetsBusy"
+	// ReasonAcceleratorModeUndeclared: refused, because a target's
+	// NodeFingerprint records an accelerator mode (MIG, CC, vGPU, an AMD
+	// partition) the profile's spec.acceleratorModes does not accept. The
+	// message names every such node and mode.
+	ReasonAcceleratorModeUndeclared = "AcceleratorModeUndeclared"
+	// ReasonEvictionNotGranted: refused, because spec.target.drain.mode is
+	// Evict and this operator was installed without the permission to evict
+	// (the chart's drain.allowEviction, which also sets --allow-eviction).
+	// Refused before anything is held, rather than discovered as a Forbidden
+	// on a node the run has already cordoned.
+	ReasonEvictionNotGranted = "EvictionNotGranted"
+
+	// ConditionAcceleratorModesVerified says whether every target's accelerator
+	// mode was known when the run was admitted. False with reason
+	// ModesNotRecorded lists the targets whose NodeFingerprint records no mode:
+	// they were NOT refused — absence is not a declaration — but the plan-time
+	// check said nothing about them, and only host-health, if the profile runs
+	// it, checks them at all.
+	ConditionAcceleratorModesVerified = "AcceleratorModesVerified"
+	// ReasonModesAccepted: every target recorded modes the profile accepts.
+	ReasonModesAccepted = "ModesAccepted"
+	// ReasonModesNotRecorded: at least one target recorded no mode.
+	ReasonModesNotRecorded = "ModesNotRecorded"
+	// ReasonNotPermitted: refused, because the BurnInPolicy does not let this
+	// run's namespace do what the run asks — target one of its nodes, exceed a
+	// namespace ceiling, or set spec.force.
+	ReasonNotPermitted = "NotPermittedByPolicy"
+	// ReasonFacilityCeiling: refused, because admitting the run would take all
+	// admitted runs together past a BurnInPolicy facility ceiling.
+	ReasonFacilityCeiling = "FacilityCeilingReached"
 )
+
+// AdmittedCeilings are the policy ceilings a run was admitted under. They are
+// status, not spec, because they are the operator's decision rather than the
+// run author's: whoever can edit the run's spec must not be able to widen
+// them after admission.
+type AdmittedCeilings struct {
+	// MaxConcurrentNodes caps spec.maxConcurrentNodes for the run's whole
+	// life. Lowering the spec still takes effect; raising it past this does not.
+	// +optional
+	MaxConcurrentNodes *int32 `json:"maxConcurrentNodes,omitempty"`
+	// DeadlineSeconds caps spec.deadlineSeconds, and is the run's deadline
+	// when the spec sets none.
+	// +optional
+	DeadlineSeconds *int32 `json:"deadlineSeconds,omitempty"`
+}
 
 // CancelPolicy decides what happens to work already in flight when a run is
 // cancelled.
@@ -99,10 +145,20 @@ const (
 // BurnInRunSpec is one execution of a BurnInProfile against a target.
 type BurnInRunSpec struct {
 	// ProfileRef names the BurnInProfile to run (same namespace).
+	//
+	// Immutable once the run has started (status.startedAt is set): the plan is
+	// pinned from the profile this names, and the delivery envelope reports this
+	// field as the profile that produced the verdict, so an edit would make every
+	// later envelope name a profile that never ran.
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
 	ProfileRef string `json:"profileRef"`
 
-	// Target selects the node(s) under test.
+	// Target selects the node(s) under test. Immutable once the run has
+	// started, for the same reason as ProfileRef: the verdict is about the
+	// nodes resolved at start, and a target edited afterwards would describe
+	// hardware the run never touched.
 	// +kubebuilder:validation:Required
 	Target TargetSelector `json:"target"`
 
@@ -131,8 +187,13 @@ type BurnInRunSpec struct {
 	// conditions as one measured alone. A bandwidth or clock verdict taken
 	// under contention is not comparable to one taken sequentially.
 	//
+	// The ceiling is Kubernetes' own documented scalability limit for one
+	// cluster. It is not a recommendation; it exists so a typo (10000 for 10)
+	// is refused by the apiserver instead of being read as "no cap".
+	//
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=5000
 	MaxConcurrentNodes *int32 `json:"maxConcurrentNodes,omitempty"`
 
 	// Force admits this run even when one of its targets is already held by
@@ -164,8 +225,34 @@ type BurnInRunSpec struct {
 	// finds — a forced overlap must not be able to launder another run's cordon
 	// into permanent prior state.
 	//
+	// Immutable: admission is decided once, and a force added afterwards would
+	// claim a deliberate overlap nobody decided on at the time.
+	//
 	// +kubebuilder:default=false
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="force is immutable; create a new BurnInRun to change it"
 	Force *bool `json:"force,omitempty"`
+
+	// Admission is what this run does when another active run already holds
+	// one of its targets: Refuse (the default when empty) ends it at once in
+	// Error; Queue leaves it Pending, with status.queuePosition, and admits it
+	// first-come first-served per node as the runs ahead of it finish. Force
+	// still wins over both.
+	// +optional
+	Admission AdmissionPolicy `json:"admission,omitempty"`
+
+	// StartingDeadlineSeconds bounds how long a queued run may wait, measured
+	// from its creation. Past it the run is refused in Error exactly as Refuse
+	// would have refused it, so a queue can never hold a run indefinitely
+	// behind a wedged one. Unset waits as long as it takes. Ignored unless
+	// Admission is Queue.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	StartingDeadlineSeconds *int32 `json:"startingDeadlineSeconds,omitempty"`
+
+	// Racks bounds burn-in load per rack, across every run. See RackPolicy.
+	// Unset uses the operator's defaults, which by default bound nothing.
+	// +optional
+	Racks *RackPolicy `json:"racks,omitempty"`
 
 	// RetryOnErrorLimit is how many extra attempts a test gets after an ERROR.
 	// Default 0 — no retries.
@@ -193,8 +280,12 @@ type BurnInRunSpec struct {
 	// a node that only passes after three retries is visible as such, not
 	// indistinguishable from one that passed first time.
 	//
+	// Immutable: a retry budget raised mid-run would let a run keep re-rolling
+	// a node until the arithmetic came out differently.
+	//
 	// +kubebuilder:default=0
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="retryOnErrorLimit is immutable; create a new BurnInRun to change it"
 	RetryOnErrorLimit *int32 `json:"retryOnErrorLimit,omitempty"`
 
 	// DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
@@ -275,7 +366,11 @@ type BurnInRunSpec struct {
 	// before the cancel keep their real results; tests that had not run are
 	// left unjudged rather than being marked failed.
 	//
+	// The apiserver enforces the one-way rule: once true, cancel cannot be set
+	// back to false.
+	//
 	// +kubebuilder:default=false
+	// +kubebuilder:validation:XValidation:rule="self || !oldSelf",message="cancel is one-way; a cancelled run cannot be resumed — create a new BurnInRun"
 	Cancel *bool `json:"cancel,omitempty"`
 
 	// CancelPolicy decides the fate of in-flight executions when Cancel is
@@ -294,7 +389,40 @@ type BurnInRunSpec struct {
 	// TTLSecondsAfterFinished garbage-collects the run (and its pods) this long
 	// after it reaches a terminal phase. 0 keeps it.
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
+
+	// Preflight checks the targets before the run cordons anything, and
+	// refuses the run when a check fails. Unset runs no checks. See
+	// PreflightSpec.
+	// +optional
+	Preflight *PreflightSpec `json:"preflight,omitempty"`
+
+	// OnFailure decides what a run that settles Failed does with the nodes it
+	// failed. Unset keeps them cordoned until `burnin release` (KeepCordoned);
+	// `onFailure: {action: Release}` restores the old behaviour. See
+	// FailurePolicy.
+	// +optional
+	OnFailure *FailurePolicy `json:"onFailure,omitempty"`
 }
+
+// The run conditions that say whether it has FINISHED and whether it
+// SUCCEEDED, so tooling can wait on a condition (kubectl wait
+// --for=condition=Complete) instead of polling and string-matching the phase.
+//
+// They are derived from status.phase on every status write and never decide
+// anything themselves: the phase is the verdict, and these are a second
+// spelling of it in the shape Kubernetes tooling expects. Their reasons are the
+// phase names.
+const (
+	// ConditionComplete is True once the run has reached a terminal phase
+	// (Passed, Failed, Error or Cancelled), and False while it is Pending or
+	// Running.
+	ConditionComplete = "Complete"
+	// ConditionSucceeded is True only for Passed, False for any other terminal
+	// phase, and Unknown while the run is still going. A Cancelled run is NOT
+	// succeeded and NOT a hardware verdict: read the reason before treating
+	// False as a failure.
+	ConditionSucceeded = "Succeeded"
+)
 
 // AttemptTrigger says why an execution happened. It is what keeps the repeat
 // rule and the retry rule from being confused for one another after the fact.
@@ -372,8 +500,84 @@ type TestAttempt struct {
 	// dipped, which is the run that mattered.
 	Metrics map[string]string `json:"metrics,omitempty"`
 
-	// Message is a human-readable outcome for this execution.
+	// Message is a human-readable outcome for this execution. The controller
+	// clamps it to this bound before writing, so the schema never refuses a
+	// status write over a long message.
+	// +kubebuilder:validation:MaxLength=8192
+	// +optional
 	Message string `json:"message,omitempty"`
+}
+
+// PairMatrixSummary folds one PairSchedule test's settled pair results into
+// per-node attribution.
+//
+// A failing pair is a fact about a LINK and stays recorded as one — every pair
+// keeps its own TestResult, named "<test>-pair-<k>", naming both nodes. What a
+// matrix adds is the ability to compare a node's links with each other: a node
+// whose links fail with two or more DISTINCT partners is the common factor and
+// is a suspect; a node that fails with exactly one partner is not condemned on
+// that alone. The full rule is in docs/pair-matrix.md.
+type PairMatrixSummary struct {
+	// Test is the PairSchedule test's name (the prefix of its pairs' names).
+	Test string `json:"test"`
+	// Rail is the rail this summary covers, for a RailByRail schedule; each
+	// rail is folded on its own, because a node bad on one rail is not bad on
+	// the others.
+	Rail string `json:"rail,omitempty"`
+	// Pattern is the schedule that produced the pairs.
+	Pattern PairPattern `json:"pattern,omitempty"`
+	// Pairs is how many pairs the schedule planned; Waves how many node-disjoint
+	// waves they were grouped into; Settled how many pairs have a terminal
+	// result so far. Settled < Pairs means the fold is partial.
+	Pairs   int32 `json:"pairs"`
+	Waves   int32 `json:"waves"`
+	Settled int32 `json:"settled"`
+	// SuspectNodes are the endpoints the failing links point at.
+	SuspectNodes []string `json:"suspectNodes,omitempty"`
+	// SuspectLinks are failing pairs ("server<->client") that neither endpoint's
+	// other links explain — the cable, port or transceiver between them, or a
+	// fault the matrix cannot yet localise.
+	SuspectLinks []string `json:"suspectLinks,omitempty"`
+	// Nodes is the per-node evidence the fold was computed from.
+	Nodes []PairMatrixNode `json:"nodes,omitempty"`
+
+	// Metric is the measurement the matrix compares links on: the test's
+	// first threshold with an ordering comparison (>= or <=), whose direction
+	// decides which link is worst. Empty when the test has no such gate, and
+	// then the fields below are empty too — the matrix will not guess which
+	// way is better.
+	Metric string `json:"metric,omitempty"`
+	// Links are the settled pairs and the metric each reported.
+	Links []PairMatrixLink `json:"links,omitempty"`
+	// WorstLink and WorstValue are the measured link furthest in the wrong
+	// direction, BestValue the best; SpreadPercent is (best-worst)/|best| as a
+	// percentage. Strings, as every measured value in this API is.
+	WorstLink     string `json:"worstLink,omitempty"`
+	WorstValue    string `json:"worstValue,omitempty"`
+	BestValue     string `json:"bestValue,omitempty"`
+	SpreadPercent string `json:"spreadPercent,omitempty"`
+	// Artifact is the full node-by-node matrix, written to the run's artifact
+	// ConfigMap once every pair has settled.
+	// +optional
+	Artifact *ArtifactRef `json:"artifact,omitempty"`
+}
+
+// PairMatrixLink is one settled pair of a matrix.
+type PairMatrixLink struct {
+	Server string   `json:"server"`
+	Client string   `json:"client"`
+	Phase  RunPhase `json:"phase"`
+	// Value is the pair's Metric, absent when the pair did not report it.
+	Value string `json:"value,omitempty"`
+}
+
+// PairMatrixNode is one node's links within a pair matrix. Partners whose pair
+// errored or skipped appear in neither list: those links were not measured.
+type PairMatrixNode struct {
+	Node       string   `json:"node"`
+	FailedWith []string `json:"failedWith,omitempty"`
+	PassedWith []string `json:"passedWith,omitempty"`
+	Suspect    bool     `json:"suspect,omitempty"`
 }
 
 // TestResult is the outcome of one test within a run, aggregated over its
@@ -439,6 +643,10 @@ type TestResult struct {
 	Metrics map[string]string `json:"metrics,omitempty"`
 
 	// Message is a human-readable outcome (a failing threshold, the real error).
+	// The controller clamps it to this bound before writing, so the schema
+	// never refuses a status write over a long message.
+	// +kubebuilder:validation:MaxLength=8192
+	// +optional
 	Message string `json:"message,omitempty"`
 
 	// Violations lists EVERY threshold the deciding attempt did not satisfy, in
@@ -571,6 +779,19 @@ type TestResult struct {
 	// fail-closed evaluation of the absence at the end is the correct outcome.
 	AggregatedMetrics map[string]string `json:"aggregatedMetrics,omitempty"`
 
+	// InterruptedFaults sums the windowed counts (miscompares, xidEvents,
+	// kernelFatalErrors and the like; see pkg/verdict.IsWindowedCount) that
+	// segments reported before they ended in Error.
+	//
+	// An errored segment contributes nothing to AggregatedMetrics and does not
+	// advance SegmentsCompleted, because it did not measure a whole window. A
+	// fault it counted before it was cut short still happened, though, and a
+	// retry must not erase it. It is kept here, apart from the aggregate, so it
+	// can only ever count AGAINST the part: it is added to the aggregate only
+	// for a gate a count can break beyond retraction (LessThanOrEqual, or Equal
+	// once passed), and never for a floor that more counted work could clear.
+	InterruptedFaults map[string]string `json:"interruptedFaults,omitempty"`
+
 	// TruncatedAttempts counts the passing segments dropped from Attempts to
 	// keep the status writable.
 	//
@@ -583,8 +804,39 @@ type TestResult struct {
 	// +kubebuilder:validation:Minimum=0
 	TruncatedAttempts int32 `json:"truncatedAttempts,omitempty"`
 
+	// Cycle is a node-cycle test's progress through its loop. The loop spans
+	// reboots of the node and so many reconciles; this is where it survives
+	// them. Nil for every other kind.
+	// +optional
+	Cycle *CycleProgress `json:"cycle,omitempty"`
+
+	// RunnerImages are the runner images this test actually executed: the
+	// kubelet's imageID for every runner container that started, across every
+	// attempt and every pod of the unit (both ends of a Pair, every rank of a
+	// Group), sorted and de-duplicated.
+	//
+	// ---
+	//
+	// Read from pod status, not from the spec, because the spec names a tag and
+	// a tag can move: what a signed verdict must name is the digest that ran.
+	// Absent where no runner container ever started.
+	// +optional
+	RunnerImages []string `json:"runnerImages,omitempty"`
+
 	// Attempts is the per-execution history, in order.
 	Attempts []TestAttempt `json:"attempts,omitempty"`
+
+	// NodeMetrics is each node's OWN readings for a Pair or Group execution,
+	// keyed by node and then by registered metric name (issue #121). It is
+	// never serialised into a run's status: the controller carries it in
+	// memory from the harvest to the BurnInResult records, where it is stored
+	// as BurnInResult.spec.nodeMetrics on each node's own record.
+	NodeMetrics map[string]map[string]string `json:"-"`
+
+	// Elided marks an in-memory stand-in for a settled result whose detail is
+	// held only in its BurnInResult record: name, kind, scope, nodes and the
+	// phase recorded in status.settled, and nothing else. Never serialised.
+	Elided bool `json:"-"`
 }
 
 // The names of the two SYNTHETIC results — results the controller mints about
@@ -761,8 +1013,57 @@ const (
 	ReasonUnsoundThresholds = "UnsoundThresholds"
 )
 
+// Evidence condition.
+//
+// Like admission, a run without enough evidence settles Error rather than
+// taking a phase of its own, and the condition is what makes the cause
+// machine-readable. It is set only when the rule fires: a condition every
+// passing run carried would be one nobody reads.
+const (
+	// ConditionEvidenceSufficient False means no required test failed or
+	// errored, but on at least one target node fewer required tests settled
+	// Passed than spec.minimumEvidence asks for — typically because every
+	// required test skipped there. The message names the nodes.
+	ConditionEvidenceSufficient = "EvidenceSufficient"
+
+	// ReasonNoEvidence is the only reason ConditionEvidenceSufficient carries.
+	// Equal to pkg/verdict.ReasonNoEvidence, which the CLI reports.
+	ReasonNoEvidence = "NoEvidence"
+)
+
 // BurnInRunStatus tracks execution and the exported verdict.
+// RunEstimate is the arithmetic of docs/soaks.md, computed once when the plan
+// is pinned. It is a floor: scheduling, image pulls and cordon time are not
+// modelled, and a retry is costed as a full extra execution.
+type RunEstimate struct {
+	// TotalSeconds is the best-case wall-clock of the whole run.
+	TotalSeconds int64 `json:"totalSeconds"`
+	// WorstCaseSeconds spends the whole retry budget on every test.
+	// +optional
+	WorstCaseSeconds int64 `json:"worstCaseSeconds,omitempty"`
+	// NodeHours is every target node's time under load, across all tests.
+	NodeHours string `json:"nodeHours"`
+	// EnergyKWh is set only when the run carries the
+	// burnin.glimmer.ai/node-power-watts annotation.
+	// +optional
+	EnergyKWh string `json:"energyKWh,omitempty"`
+	// Tests is a short per-test breakdown, capped at 16 entries.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	Tests []TestEstimate `json:"tests,omitempty"`
+}
+
+// TestEstimate is one test's share of a RunEstimate.
+type TestEstimate struct {
+	Name    string `json:"name"`
+	Waves   int32  `json:"waves"`
+	Seconds int64  `json:"seconds"`
+}
+
 type BurnInRunStatus struct {
+	// Estimate is computed once when the plan is pinned.
+	// +optional
+	Estimate *RunEstimate `json:"estimate,omitempty"`
 	// +kubebuilder:default=Pending
 	Phase RunPhase `json:"phase,omitempty"`
 	// Fingerprint is the NodeFingerprint captured at run start (what hardware
@@ -770,9 +1071,43 @@ type BurnInRunStatus struct {
 	Fingerprint map[string]string `json:"fingerprint,omitempty"`
 	StartedAt   *metav1.Time      `json:"startedAt,omitempty"`
 	FinishedAt  *metav1.Time      `json:"finishedAt,omitempty"`
-	Results     []TestResult      `json:"results,omitempty"`
-	Passed      int32             `json:"passed,omitempty"`
-	Failed      int32             `json:"failed,omitempty"`
+	// Results is per-execution detail, one entry per test per node (per link
+	// at Pair scope, per collective at Group scope).
+	//
+	// DEPRECATED as the place to read SETTLED detail: read the run's
+	// BurnInResult objects instead (issue #630). Kept populated in the same
+	// shape for v1alpha1 clients, but BOUNDED: every execution still in flight
+	// and every synthetic result is always here, and settled ones are kept
+	// while they fit what is left of a 128 KiB budget for status and
+	// annotations together. Past it, settled executions are left out — Passed
+	// and Skipped first, Failed last — and ResultsElided counts them. A run of
+	// up to roughly 150 executions keeps every one. Every settled execution's
+	// PHASE is always in Settled, and its detail is always in a BurnInResult.
+	Results []TestResult `json:"results,omitempty"`
+
+	// ResultsElided counts settled executions left out of Results to keep this
+	// status writable. Their phases are in Settled and their detail is in the
+	// run's BurnInResult objects.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	ResultsElided int32 `json:"resultsElided,omitempty"`
+
+	// Settled is the durable record of every settled execution's phase, one
+	// entry per planned test that has any, in plan order. It is what the
+	// verdict is decided from when Results has been bounded, so it is never
+	// truncated.
+	//
+	// Phases holds one character per execution unit, in the pinned plan's
+	// unit order — the plan's target order at Node scope, a single character
+	// at Pair and Group scope: P Passed, F Failed, E Error, S Skipped,
+	// C Cancelled, and "." for an execution that has not settled.
+	// +listType=map
+	// +listMapKey=test
+	// +optional
+	Settled []SettledTest `json:"settled,omitempty"`
+
+	Passed int32 `json:"passed,omitempty"`
+	Failed int32 `json:"failed,omitempty"`
 	// Errored counts tests that produced no verdict because the machinery
 	// malfunctioned. It is counted separately from Failed and must never be
 	// folded into it: a summary that shows "0 failed" while eight tests never
@@ -783,6 +1118,14 @@ type BurnInRunStatus struct {
 	// failed it.
 	Skipped int32 `json:"skipped,omitempty"`
 
+	// PairMatrix is the per-node fold over each PairSchedule test's settled
+	// pairs: which ENDPOINT the failing links point at. It is ATTRIBUTION, not
+	// a verdict — the run's phase is decided by the pair results, exactly as
+	// for any other Pair test, and nothing here changes it. See
+	// docs/pair-matrix.md.
+	// +optional
+	PairMatrix []PairMatrixSummary `json:"pairMatrix,omitempty"`
+
 	// CordonedNodes are the nodes this run cordoned and therefore owes an
 	// uncordon. It is the durable record the cleanup path works from: without
 	// it, a controller restart between cordoning a node and finishing the run
@@ -791,6 +1134,49 @@ type BurnInRunStatus struct {
 	// itself cordoned are listed, so a node an administrator had already
 	// cordoned is never uncordoned on the run's way out.
 	CordonedNodes []string `json:"cordonedNodes,omitempty"`
+
+	// NodeCount is how many nodes this run concerns: every target recorded in
+	// PriorUnschedulable at start, plus any node a result names. It backs the
+	// Nodes column.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	NodeCount int32 `json:"nodeCount,omitempty"`
+
+	// NodeSummaries is a BOUNDED per-node rollup of Results: how many of each
+	// node's executions settled in each phase. It is recomputed from Results on
+	// every status write and decides nothing.
+	//
+	// It deliberately carries counts and no per-node phase. Whether a node's
+	// failure fails the run depends on whether the test was required, which
+	// lives in the pinned plan; a per-node "Failed" written without it would
+	// condemn a node over an informational test.
+	//
+	// At most 512 entries. Nodes with a Failed or Error execution come first,
+	// then by name, so a large run never truncates the node somebody needs to
+	// look at; NodeSummariesTruncated counts the rest.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=512
+	// +optional
+	NodeSummaries []NodeSummary `json:"nodeSummaries,omitempty"`
+	// NodeSummariesTruncated counts nodes left out of NodeSummaries by its cap.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	NodeSummariesTruncated int32 `json:"nodeSummariesTruncated,omitempty"`
+
+	// FailingTests names the executions that settled Failed, as
+	// "<test>/<node>[+<node>...]" (the name alone for a result naming no node),
+	// in result order. At most 32; FailingTestsTruncated counts the rest.
+	// Error is not listed: it is not a verdict, and is counted in Errored and
+	// per node instead.
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=1024
+	// +optional
+	FailingTests []string `json:"failingTests,omitempty"`
+	// FailingTestsTruncated counts Failed executions left out of FailingTests.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	FailingTestsTruncated int32 `json:"failingTestsTruncated,omitempty"`
 
 	// PriorUnschedulable is each target node's schedulability AS THE RUN FOUND
 	// IT, keyed by node name, captured once when the run starts and never
@@ -815,20 +1201,95 @@ type BurnInRunStatus struct {
 	// reading the node, which is the old behaviour and no worse than it.
 	PriorUnschedulable map[string]bool `json:"priorUnschedulable,omitempty"`
 
+	// DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
+	// on each node, keyed by node name. It is what the drain's timeout is
+	// counted from, and it is durable so a manager restart does not restart the
+	// clock. An entry is removed once that node's drain completes or expires.
+	// +optional
+	DrainStartedAt map[string]metav1.Time `json:"drainStartedAt,omitempty"`
+	// QueuePosition is, while the run is queued, how many active runs are
+	// ahead of it on its targets: 1 means it is next. Zero (absent) once it is
+	// admitted, and for a run that was never queued.
+	// +optional
+	QueuePosition int32 `json:"queuePosition,omitempty"`
+
+	// RackVerdicts holds one verdict per (Rack-scope test, rack), derived
+	// from the trays' results. Absent when the profile has no Rack-scope test.
+	// +optional
+	RackVerdicts []RackVerdict `json:"rackVerdicts,omitempty"`
+
+	// TopologyVerdicts rolls the same Rack-scope trays up by scale-up domain,
+	// fabric rail and power feed: one verdict per (test, kind, name), over
+	// the targeted trays that node labels and annotations place there.
+	// Absent when no target names any of them.
+	// +optional
+	TopologyVerdicts []TopologyVerdict `json:"topologyVerdicts,omitempty"`
+
+	// AdmittedCeilings are the BurnInPolicy ceilings this run was admitted
+	// under, held for its whole life. Absent when no policy was in force.
+	// +optional
+	AdmittedCeilings *AdmittedCeilings `json:"admittedCeilings,omitempty"`
+
 	// SinkStatus records the last export attempt per sink.
-	SinkStatus         map[string]string  `json:"sinkStatus,omitempty"`
-	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
-	Conditions         []metav1.Condition `json:"conditions,omitempty"`
+	SinkStatus         map[string]string `json:"sinkStatus,omitempty"`
+	ObservedGeneration int64             `json:"observedGeneration,omitempty"`
+	// Conditions are keyed by type, which the controller already guarantees
+	// (it only ever sets them through meta.SetStatusCondition).
+	// +listType=map
+	// +listMapKey=type
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// SettledTest is one planned test's line in BurnInRunStatus.Settled.
+type SettledTest struct {
+	// Test is the planned test's name.
+	// +kubebuilder:validation:MinLength=1
+	Test string `json:"test"`
+	// Phases is one character per execution unit of the test, in plan order.
+	// See BurnInRunStatus.Settled for the alphabet.
+	Phases string `json:"phases"`
+}
+
+// NodeSummary is one node's line in BurnInRunStatus.NodeSummaries: how many of
+// the executions naming this node settled in each phase. A Pair or Group
+// execution counts once for every node it names.
+type NodeSummary struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+	// +kubebuilder:validation:Minimum=0
+	Passed int32 `json:"passed,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	Failed int32 `json:"failed,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	Errored int32 `json:"errored,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	Skipped int32 `json:"skipped,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	Cancelled int32 `json:"cancelled,omitempty"`
+	// Unfinished counts executions still Pending or Running.
+	// +kubebuilder:validation:Minimum=0
+	Unfinished int32 `json:"unfinished,omitempty"`
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bir,categories=burnin
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.startedAt) || (self.spec.profileRef == oldSelf.spec.profileRef && self.spec.target == oldSelf.spec.target)",message="spec.profileRef and spec.target are immutable once the run has started"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.startedAt) || ((has(self.spec.baseline) && self.spec.baseline) == (has(oldSelf.spec.baseline) && oldSelf.spec.baseline) && (has(self.spec.force) && self.spec.force) == (has(oldSelf.spec.force) && oldSelf.spec.force))",message="spec.baseline and spec.force are immutable once the run has started"
 // +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.spec.profileRef`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Baseline",type=boolean,JSONPath=`.spec.baseline`,priority=1
+// +kubebuilder:printcolumn:name="Nodes",type=integer,JSONPath=`.status.nodeCount`
+// +kubebuilder:printcolumn:name="Queue",type=integer,JSONPath=`.status.queuePosition`,priority=1
 // +kubebuilder:printcolumn:name="Passed",type=integer,JSONPath=`.status.passed`
 // +kubebuilder:printcolumn:name="Failed",type=integer,JSONPath=`.status.failed`
+// +kubebuilder:printcolumn:name="Errored",type=integer,JSONPath=`.status.errored`
+// +kubebuilder:printcolumn:name="Skipped",type=integer,JSONPath=`.status.skipped`
+// +kubebuilder:printcolumn:name="Estimate",type=integer,JSONPath=`.status.estimate.totalSeconds`,description="Best-case wall-clock in seconds"
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // BurnInRun is one execution of a BurnInProfile against a target.

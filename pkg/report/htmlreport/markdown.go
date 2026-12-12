@@ -2,8 +2,10 @@ package htmlreport
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report"
 )
 
@@ -42,8 +44,12 @@ func (MarkdownRenderer) ContentType() string { return "text/markdown; charset=ut
 
 func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 	p := build(report.BuildView(in))
+	addTimeSections(&p, in)
 	var b strings.Builder
 
+	if p.StatusBanner != "" {
+		fmt.Fprintf(&b, "> **%s.**\n\n", p.StatusBanner)
+	}
 	fmt.Fprintf(&b, "# Burn-in report — `%s/%s`\n\n", p.Run.Namespace, p.Run.Name)
 
 	// The banner. Every qualifier that changes what the phase MEANS goes on the
@@ -120,6 +126,8 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 		}
 	}
 
+	writePairMatrices(&b, p.PairMatrix)
+
 	if len(p.Nodes) > 0 {
 		b.WriteString("## Test detail\n\n")
 		for _, n := range p.Nodes {
@@ -134,6 +142,76 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 					fmt.Fprintf(&b, "%s\n\n", oneLine(tst.Message))
 				}
 				writeDetail(&b, tst.Metrics, tst.Violations, tst.Notes)
+			}
+		}
+	}
+
+	if len(p.History) > 0 {
+		b.WriteString("## Checkpoint history\n\n")
+		b.WriteString("| Checkpoint | Sent | Phase | Passed | Failed | Errored | Skipped | Progress |\n|---|---|---|---|---|---|---|---|\n")
+		for _, h := range p.History {
+			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %s |\n",
+				escape(h.Seq), escape(h.SentAt), h.Word, h.Passed, h.Failed, h.Errored, h.Skipped, orDash(h.Progress))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(p.Faults) > 0 {
+		b.WriteString("## Fault timeline\n\n")
+		b.WriteString("The first checkpoint in which each fault counter rose. The checkpoint bounds the fault; it does not time it.\n\n")
+		b.WriteString("| Node | Test | Counter | Checkpoint | Sent | From | To | Note |\n|---|---|---|---|---|---|---|---|\n")
+		for _, f := range p.Faults {
+			fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | %s | %s | %s | %s |\n",
+				escape(f.Node), escape(f.Test), escape(f.Counter), escape(f.Checkpoint), escape(f.At), f.From, f.To, orDash(f.Note))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(p.Charts) > 0 {
+		b.WriteString("## Metrics over time\n\n")
+		b.WriteString("Each value is the metric folded over everything measured up to a checkpoint, not a raw sample.\n\n")
+		for _, c := range p.Charts {
+			fmt.Fprintf(&b, "### %s\n\n", escape(c.Title))
+			b.WriteString("| Series | Points | Min | Max | First | Last |\n|---|---|---|---|---|---|\n")
+			for _, s := range c.Stats {
+				fmt.Fprintf(&b, "| `%s` | %d | %s | %s | %s | %s |\n", escape(s.Label), s.Points, s.Min, s.Max, s.First, s.Last)
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	if len(p.Devices) > 0 {
+		b.WriteString("## Per-GPU breakdown\n\n")
+		b.WriteString("A node verdict is gated on its worst device.\n\n")
+		for _, d := range p.Devices {
+			fmt.Fprintf(&b, "### `%s` — %s\n\n", escape(d.Node), escape(d.Test))
+			for _, f := range d.Folded {
+				fmt.Fprintf(&b, "- %s: `%s`\n", escape(f.Key), escape(f.Value))
+			}
+			if len(d.Folded) > 0 {
+				b.WriteString("\n")
+			}
+			if d.Note != "" {
+				fmt.Fprintf(&b, "> %s\n\n", oneLine(d.Note))
+			}
+			for _, t := range d.Tables {
+				fmt.Fprintf(&b, "**%s**\n\n| GPU | Bus | Model |", escape(t.Title))
+				for _, c := range t.Columns {
+					fmt.Fprintf(&b, " %s |", escape(c))
+				}
+				b.WriteString("\n|---|---|---|" + strings.Repeat("---|", len(t.Columns)) + "\n")
+				for _, r := range t.Rows {
+					idx := r.Index
+					if r.Worst {
+						idx += " (worst)"
+					}
+					fmt.Fprintf(&b, "| %s | %s | %s |", idx, orDash(r.Bus), orDash(r.Name))
+					for _, c := range r.Cells {
+						fmt.Fprintf(&b, " %s |", c)
+					}
+					b.WriteString("\n")
+				}
+				b.WriteString("\n")
 			}
 		}
 	}
@@ -162,6 +240,79 @@ func (MarkdownRenderer) Render(in report.Input) ([]report.Output, error) {
 	fmt.Fprintf(&b, ". %s\n", p.Meta.Notice)
 
 	return []report.Output{{Filename: "burnin-report.md", Data: []byte(b.String())}}, nil
+}
+
+// writePairMatrices renders each pair matrix as a node-by-node table: a row
+// that is bad end to end is a node, a single bad cell is a link. The cell is
+// the pair's metric when it reported one, else its phase word, and "·" where
+// the schedule did not pair the two nodes. The suspects are stated in words
+// first, with the rule, because a table invites a reader to pick a culprit by
+// eye and the fold is the rule for doing that honestly.
+func writePairMatrices(b *strings.Builder, ms []contract.PairMatrixSummary) {
+	if len(ms) == 0 {
+		return
+	}
+	b.WriteString("## Pair matrices\n\n")
+	b.WriteString("> Each cell is one link verdict, already listed under Links. A node is named a " +
+		"**suspect** only when it failed with two or more distinct partners, or with its only " +
+		"measured partner while that partner passed elsewhere. One failing link condemns neither end.\n\n")
+	for _, m := range ms {
+		title := m.Test
+		if m.Rail != "" {
+			title += " — rail " + m.Rail
+		}
+		fmt.Fprintf(b, "### `%s` (%s)\n\n", escape(title), escape(orDash(m.Pattern)))
+		fmt.Fprintf(b, "%d of %d pairs settled, in %d waves.", m.Settled, m.Pairs, m.Waves)
+		if m.WorstLink != "" {
+			fmt.Fprintf(b, " Worst `%s` on `%s` = %s (best %s, spread %s%%).",
+				escape(m.Metric), escape(m.WorstLink), escape(m.WorstValue), escape(m.BestValue), escape(m.SpreadPercent))
+		}
+		b.WriteString("\n\n")
+		fmt.Fprintf(b, "- Suspect nodes: %s\n", listOrNone(m.SuspectNodes))
+		fmt.Fprintf(b, "- Suspect links: %s\n\n", listOrNone(m.SuspectLinks))
+
+		seen := map[string]bool{}
+		var nodes []string
+		cell := map[[2]string]string{}
+		for _, l := range m.Links {
+			for _, n := range []string{l.Server, l.Client} {
+				if !seen[n] {
+					seen[n] = true
+					nodes = append(nodes, n)
+				}
+			}
+			c := wordFor(l.Phase)
+			if l.Value != "" {
+				c = l.Value + " " + c
+			}
+			cell[[2]string{l.Server, l.Client}], cell[[2]string{l.Client, l.Server}] = c, c
+		}
+		sort.Strings(nodes)
+		if len(nodes) == 0 {
+			continue
+		}
+		b.WriteString("| | `" + strings.Join(escapeAll(nodes), "` | `") + "` |\n")
+		b.WriteString("|---" + strings.Repeat("|---", len(nodes)) + "|\n")
+		for _, r := range nodes {
+			fmt.Fprintf(b, "| `%s` |", escape(r))
+			for _, c := range nodes {
+				v, ok := cell[[2]string{r, c}]
+				if !ok {
+					v = "·"
+				}
+				fmt.Fprintf(b, " %s |", escape(v))
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+}
+
+func listOrNone(xs []string) string {
+	if len(xs) == 0 {
+		return "none"
+	}
+	return "`" + strings.Join(escapeAll(xs), "`, `") + "`"
 }
 
 // writeDetail lays out the parts every test and every link share.

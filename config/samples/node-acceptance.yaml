@@ -21,7 +21,7 @@
 #
 # KINDS THAT STILL NEED AN EXPLICIT spec.runner.image (generated — do not edit
 # by hand; the guard above compares this line against runnerimages.WithoutDefault):
-#   cpu-bench, custom, fabric-soak, fingerprint-probe, memory-retention, power-swing, xpu-diag
+#   cpu-bench, custom, fabric-soak, fingerprint-probe, memory-retention, node-cycle, power-swing, redfish-oob, vram-pattern, xpu-diag
 #
 # ─── THRESHOLDS FAIL CLOSED ───────────────────────────────────────────────────
 #
@@ -314,6 +314,15 @@ spec:
   # Re-measure before reusing these on any other SKU. On GB10 the host and
   # device share one physical memory pool over NVLink-C2C, so these numbers
   # describe unified-memory bandwidth and do not transfer to a discrete part.
+  #
+  # Pinned against ONE configuration. #456 saw host<->device read 51.3-51.6
+  # GB/s on these same nodes 20 days after the baseline above; a re-measure on
+  # 2026-09-28 read ~58.7 GB/s again. The runner is not the variable: it runs
+  # nvbandwidth at nvbandwidth's own defaults (pinned host memory, 512 MiB
+  # buffer, 3 samples) every time, so a shift of this size came from the node
+  # (kernel, container-injection path or similar), not from how memory-bw
+  # measures. Record the kernel and driver beside any floor you pin, and use
+  # `burnin compare` to tell a configuration change from a regression.
   thresholds:
     - metric: hostToDeviceBandwidthGBs
       comparison: GreaterThanOrEqual
@@ -361,14 +370,29 @@ spec:
     - metric: miscompares
       comparison: Equal
       value: "0"
+    # A pass is worth what was tested. The runner already refuses (Error) below
+    # BURNIN_MEMORY_MIN_COVERAGE_PCT of MemAvailable; this states the floor in
+    # the profile so it is visible and can be raised. A pod limited to a few GiB
+    # on a large host used to pass on a sliver of the RAM.
+    - metric: memoryAvailableCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "50"
+    # On a multi-node host one stressapptest runs bound to each NUMA node; the
+    # minimum is over every node, so a node that was skipped reads 0. n/a on a
+    # kernel with no NUMA topology, so it is RequiredIfMeasurable. If binding is
+    # not permitted the runner omits it and this fails closed, by design.
+    - metric: memoryNodeMinCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "50"
+      applicability: RequiredIfMeasurable
 ---
 # Passive: applies no load and measures no throughput, so it is cheap enough to
 # run in every profile. Its value is that these counters move while every
 # performance test still passes — a link retraining or a row being remapped is a
 # part on its way out.
 #
-# NOTE on eccErrors and remappedRows: these two gates are RequiredIfMeasurable,
-# and the distinction is the reason that value exists.
+# NOTE on the eccUncorrectedLifetime gate: it is RequiredIfMeasurable, and the
+# distinction is the reason that value exists.
 #
 #   - On a GB10 / DGX Spark there is NO ECC to read. The unified LPDDR5X has
 #     on-die ECC only, so nvidia-smi returns [N/A] for every ECC and row-remap
@@ -456,11 +480,24 @@ spec:
     - metric: pcieReplayErrors
       comparison: Equal
       value: "0"
-    - metric: eccErrors
+    - metric: eccUncorrectedLifetime
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    - metric: remappedRows
+    # The row remapper is gated on its two ACTIONABLE states, not on history.
+    # `remappedRows Equal 0` failed a node forever for one historical correctable
+    # remap, which is the repair mechanism working, on every periodic
+    # re-verification. A FAILED remap (no spare rows left) and a PENDING one (a
+    # reset is needed) are the states that need action. AMD parts have no row
+    # remapper and GB10 has no ECC, so both declare these `n/a` and the gates are
+    # not evaluated there. The lifetime remappedRows is evidence; to bound it,
+    # add a threshold for your part model (see docs/thresholds.md):
+    #   - { metric: remappedRows, comparison: LessThanOrEqual, value: "<N>" }
+    - metric: remappedRowsFailure
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: remappedRowsPending
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -93,6 +94,29 @@ type BurnInScheduleReconciler struct {
 
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
+
+	// DefaultRunTTL is the ttlSecondsAfterFinished given to a run whose
+	// schedule's template sets none. The manager defaults it to a week
+	// (--schedule-run-ttl); zero leaves it unset, so the run is kept until
+	// history GC removes it. A template's own value, including an explicit 0, always
+	// wins: that is a decision somebody wrote down. Issue #645.
+	DefaultRunTTL time.Duration
+}
+
+// runTTL is the TTL a created run carries: the template's, else the default.
+func (r *BurnInScheduleReconciler) runTTL(tpl *burninv1alpha1.BurnInRunTemplate) *int32 {
+	if tpl.TTLSecondsAfterFinished != nil {
+		return copyInt32(tpl.TTLSecondsAfterFinished)
+	}
+	secs := int64(r.DefaultRunTTL / time.Second)
+	if secs <= 0 {
+		return nil
+	}
+	if secs > math.MaxInt32 {
+		secs = math.MaxInt32
+	}
+	v := int32(secs)
+	return &v
 }
 
 func (r *BurnInScheduleReconciler) now() time.Time {
@@ -106,8 +130,8 @@ func (r *BurnInScheduleReconciler) now() time.Time {
 // must never create or delete a BurnInSchedule. Runs are created and deleted
 // (history GC), which is stated here rather than inherited from the run
 // reconciler's markers so the grant is visible where it is exercised.
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules,verbs=get;list;watch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules/status,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninschedules/finalizers,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;delete
 
@@ -297,12 +321,29 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			MaxConcurrentNodes:      &maxConcurrent,
 			RetryOnErrorLimit:       &retryOnError,
 			DeadlineSeconds:         copyInt32(tpl.DeadlineSeconds),
-			TTLSecondsAfterFinished: copyInt32(tpl.TTLSecondsAfterFinished),
+			TTLSecondsAfterFinished: r.runTTL(&tpl),
 			// Written explicitly for the same reason the two above are: whether
 			// a run measured or certified is exactly the thing an audit reads
 			// off the object months later, and inheriting it silently from a
 			// template that has since been edited would leave that unanswerable.
 			Baseline: copyBool(tpl.Baseline),
+			// The node policy rides along deep-copied, so an unattended schedule
+			// checks its targets and holds a failed node exactly as a hand-made
+			// run with the same template would. The drain needs no line here:
+			// it lives in Target, copied whole above.
+			Preflight: tpl.Preflight.DeepCopy(),
+			OnFailure: tpl.OnFailure.DeepCopy(),
+			// A scheduled run QUEUES behind a run holding one of its nodes
+			// unless the template says otherwise: nobody is at the keyboard at
+			// 03:00 to re-create a refused tick, and a refusal there is a tick
+			// silently lost. The wait is bounded by the schedule's own starting
+			// deadline — a run that cannot start within it is a missed tick,
+			// which is what that field already means for a tick the controller
+			// was down for. Written explicitly, like the fields above, so the
+			// run object says how it was admitted.
+			Admission:               scheduledAdmission(tpl.Admission),
+			StartingDeadlineSeconds: positiveInt32(sched.Spec.StartingDeadlineSeconds),
+			Racks:                   tpl.Racks.DeepCopy(),
 		},
 	}
 	// The owner reference is what makes the Owns() watch, history GC and
@@ -413,7 +454,12 @@ func (r *BurnInScheduleReconciler) collectHistory(
 	if err := r.deleteBeyond(ctx, passed, int32OrDefault(sched.Spec.SuccessfulRunsHistoryLimit, defaultSuccessfulRunsHistoryLimit)); err != nil {
 		return err
 	}
-	return r.deleteBeyond(ctx, notPassed, int32OrDefault(sched.Spec.FailedRunsHistoryLimit, defaultFailedRunsHistoryLimit))
+	failedLimit := int32OrDefault(sched.Spec.FailedRunsHistoryLimit, defaultFailedRunsHistoryLimit)
+	if failedLimit < minFailedRunsHistory {
+		// The CRD refuses it, and this holds an object that predates that.
+		failedLimit = minFailedRunsHistory
+	}
+	return r.deleteBeyond(ctx, notPassed, failedLimit)
 }
 
 // deleteBeyond removes all but the newest limit runs. runs must be sorted
@@ -446,8 +492,72 @@ func (r *BurnInScheduleReconciler) writeStatus(
 	return nil
 }
 
-// parseSchedule resolves spec.schedule and spec.timeZone into a cron schedule.
+// scheduleMinInterval is the shortest gap a schedule may leave between two
+// ticks. Every tick cordons its targets and drives them to their power and
+// thermal limits, and every run is created by the operator on the schedule
+// author's behalf: "@every 1s" would be a run a second against real hardware,
+// and a burn-in profile does not finish in under an hour anyway.
+const scheduleMinInterval = time.Hour
+
+// scheduleIntervalScan bounds how many ticks the interval check walks. A
+// pattern that fires too often does so within its first thousand ticks — even
+// one that fires only on 29 February is reached by Next in one step and caught
+// on the second.
+const scheduleIntervalScan = 1000
+
+// scheduleIntervalFrom is where the interval check starts walking. Fixed, so
+// whether a spec is valid does not depend on when it was evaluated.
+var scheduleIntervalFrom = time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// minFailedRunsHistory is the floor on failedRunsHistoryLimit. A schedule
+// author could otherwise set it to 0 and have the operator, under its own
+// identity, delete the evidence of every failing run the schedule produced —
+// including runs the author could not have deleted themselves.
+const minFailedRunsHistory int32 = 1
+
+// parseSchedule resolves spec.schedule and spec.timeZone into a cron schedule,
+// refusing one that ticks more often than scheduleMinInterval.
 func parseSchedule(sched *burninv1alpha1.BurnInSchedule) (cron.Schedule, error) {
+	cronSchedule, err := parseCron(sched)
+	if err != nil {
+		return nil, err
+	}
+	if gap, ok := shortestInterval(cronSchedule); ok && gap < scheduleMinInterval {
+		return nil, fmt.Errorf("spec.schedule %q fires as often as every %v; the minimum interval between burn-ins "+
+			"is %v, because every tick cordons its targets and loads them to their limits",
+			strings.TrimSpace(sched.Spec.Schedule), gap, scheduleMinInterval)
+	}
+	return cronSchedule, nil
+}
+
+// shortestInterval is the shortest gap between consecutive ticks, found by
+// walking up to scheduleIntervalScan ticks. ok is false for a schedule that
+// never fires twice.
+func shortestInterval(s cron.Schedule) (time.Duration, bool) {
+	if c, isConstant := s.(cron.ConstantDelaySchedule); isConstant {
+		return c.Delay, true
+	}
+	prev := s.Next(scheduleIntervalFrom)
+	if prev.IsZero() {
+		return 0, false
+	}
+	var shortest time.Duration
+	found := false
+	for i := 0; i < scheduleIntervalScan; i++ {
+		next := s.Next(prev)
+		if next.IsZero() {
+			break
+		}
+		if gap := next.Sub(prev); !found || gap < shortest {
+			shortest, found = gap, true
+		}
+		prev = next
+	}
+	return shortest, found
+}
+
+// parseCron resolves spec.schedule and spec.timeZone into a cron schedule.
+func parseCron(sched *burninv1alpha1.BurnInSchedule) (cron.Schedule, error) {
 	spec := strings.TrimSpace(sched.Spec.Schedule)
 	if spec == "" {
 		return nil, fmt.Errorf("spec.schedule is empty")
@@ -623,6 +733,25 @@ func boolOrDefault(p *bool, def bool) bool {
 		return def
 	}
 	return *p
+}
+
+// scheduledAdmission is the admission policy a scheduled run gets: the
+// template's, else Queue.
+func scheduledAdmission(p burninv1alpha1.AdmissionPolicy) burninv1alpha1.AdmissionPolicy {
+	if p == "" {
+		return burninv1alpha1.AdmissionQueue
+	}
+	return p
+}
+
+// positiveInt32 copies p when it is set and above zero. A schedule's starting
+// deadline may be 0, which a run's may not: a queued run with no time at all to
+// start is a refused run, and Admission Refuse already says that.
+func positiveInt32(p *int32) *int32 {
+	if p == nil || *p <= 0 {
+		return nil
+	}
+	return copyInt32(p)
 }
 
 func copyInt32(p *int32) *int32 {

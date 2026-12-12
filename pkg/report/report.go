@@ -75,7 +75,17 @@ type Input struct {
 
 	// Meta is provenance. It is mandatory in every rendered document.
 	Meta Meta
+
+	// FromStatus says the envelope was built from a live run's status because
+	// nothing had been delivered, so it is NOT a delivered record. A renderer
+	// that can carry a banner must say so prominently; one that cannot must not
+	// be given such an input without the caller's explicit consent.
+	FromStatus bool
 }
+
+// StatusBanner is the sentence every document built from a FromStatus input
+// carries, so every format words it identically.
+const StatusBanner = "Built from live run status, not from a delivered envelope — not a certification record"
 
 // Meta identifies what produced a document, so a reader can tell a report this
 // project generated from one a vendor's own tool did.

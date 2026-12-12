@@ -1,0 +1,275 @@
+package compare
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/stats"
+)
+
+// Drift outcomes. A drift result says whether a metric is trending, not
+// whether it differs from a reference, so it has its own two words; MISSING,
+// NOT_COMPARABLE and INSUFFICIENT_PRECISION keep their meanings.
+const (
+	// Drifting: the Theil-Sen slope's interval excludes zero, the Mann-Kendall
+	// p-value survives the Holm correction, and the change across the series
+	// is beyond the tolerance.
+	Drifting Outcome = "DRIFT"
+	// Steady: no trend that clears all three.
+	Steady Outcome = "STEADY"
+)
+
+// MinDriftPoints is the fewest points a series needs before its trend is
+// tested. stats.TheilSen's interval and p-value come from the normal
+// approximation to Kendall's S, which is poor below about eight points.
+const MinDriftPoints = 8
+
+// DriftWindows is how many windows a sampled series is cut into before the
+// slope is fitted (see WindowMeans).
+const DriftWindows = 16
+
+// Series is one metric's values in time order, the input to Drift.
+type Series struct {
+	Key    string
+	Metric string    // the registry name, for the direction of "worse"
+	Step   string    // what one step of the slope is: "run", "window"
+	Values []float64 // in time order, equally spaced in steps
+	// NotComparable, when set, is why the points are not one population's
+	// trend (the runs were on different configurations).
+	NotComparable string
+}
+
+// RunSeries is each metric's values across a node's successive runs, in the
+// order Collect put them (the terminal envelopes' send times). A metric the
+// latest run could not measure cleanly keeps its earlier clean values: a drift
+// is about the values, and an errored run contributes none. If the runs'
+// fingerprints differ, every series is NOT_COMPARABLE: a trend across a
+// kernel or driver change is the change, not the part.
+func RunSeries(s *Side) []Series {
+	var why string
+	for _, f := range s.RunFingerprints {
+		if d := DifferingFields(s.RunFingerprints[0], f); len(d) > 0 {
+			why = "the runs' fingerprints differ: " + strings.Join(d, ", ")
+			break
+		}
+	}
+	out := make([]Series, 0, len(s.Metrics))
+	for key, o := range s.Metrics {
+		out = append(out, Series{Key: key, Metric: metricOf(key), Step: "run",
+			Values: append([]float64(nil), o.Values...), NotComparable: why})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// WindowMeans cuts a sampled series into k consecutive windows of (as nearly
+// as possible) equal size and returns each window's mean. Neighbouring samples
+// of a soak are strongly correlated, and a trend test on raw samples treats
+// them as independent and flags noise; window means are much closer to
+// independent, which is what the issue asked for: a slope over windows. With
+// fewer than k samples, each sample is its own window.
+func WindowMeans(x []float64, k int) []float64 {
+	n := len(x)
+	if n <= k {
+		return append([]float64(nil), x...)
+	}
+	out := make([]float64, k)
+	for w := 0; w < k; w++ {
+		lo, hi := w*n/k, (w+1)*n/k
+		out[w] = stats.Mean(x[lo:hi])
+	}
+	return out
+}
+
+// telemetryPoint is one line of the soak family's telemetry.jsonl artifact
+// (runners/*/soak_series.h renderArtifact).
+type telemetryPoint struct {
+	Device *int     `json:"device"`
+	T      float64  `json:"t"`
+	Warmup bool     `json:"warmup"`
+	SmMHz  *float64 `json:"smMHz"`
+}
+
+const (
+	telemetryBegin = "-----BEGIN BURNIN ARTIFACT telemetry.jsonl"
+	artifactEnd    = "-----END BURNIN ARTIFACT-----"
+)
+
+// TelemetrySeries reads a soak runner's telemetry.jsonl artifact (thermal-soak,
+// gpu-burn, power-swing and clockprobe, and their ROCm forms, all emit it) and
+// returns, per device, the post-warm-up SM clock cut into DriftWindows window
+// means, keyed name/smMHz[device=N]. This is the within-soak drift the runners
+// summarise as the split-half smClockSteadyStateDeltaPct; here it is a slope
+// over windows with an interval.
+//
+// The input may be the artifact itself (one JSON object per line, the first a
+// header) or a runner log holding the fenced block, from which only the block
+// is read. Any line inside that is not a JSON object is an error: a series
+// with silently missing points would bias the slope it is read for.
+func TelemetrySeries(name string, r io.Reader) ([]Series, error) {
+	var lines []string
+	fenced, inBlock := false, false
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		l := strings.TrimSpace(sc.Text())
+		switch {
+		case strings.HasPrefix(l, telemetryBegin):
+			fenced, inBlock = true, true
+			lines = lines[:0]
+		case inBlock && l == artifactEnd:
+			inBlock = false
+		case inBlock || !fenced:
+			lines = append(lines, l)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if fenced && inBlock {
+		return nil, fmt.Errorf("%s: the telemetry.jsonl block is not terminated", name)
+	}
+	byDev := map[int][]telemetryPoint{}
+	for i, l := range lines {
+		if l == "" {
+			continue
+		}
+		var p telemetryPoint
+		dec := json.NewDecoder(strings.NewReader(l))
+		if err := dec.Decode(&p); err != nil {
+			return nil, fmt.Errorf("%s: telemetry line %d is not a JSON object: %w", name, i+1, err)
+		}
+		if p.Device == nil {
+			continue // the header line
+		}
+		if p.SmMHz == nil || math.IsNaN(*p.SmMHz) || math.IsInf(*p.SmMHz, 0) {
+			return nil, fmt.Errorf("%s: telemetry line %d has no finite smMHz", name, i+1)
+		}
+		if !p.Warmup {
+			byDev[*p.Device] = append(byDev[*p.Device], p)
+		}
+	}
+	if len(byDev) == 0 {
+		return nil, fmt.Errorf("%s: no post-warm-up telemetry points", name)
+	}
+	devs := make([]int, 0, len(byDev))
+	for d := range byDev {
+		devs = append(devs, d)
+	}
+	sort.Ints(devs)
+	out := make([]Series, 0, len(devs))
+	for _, d := range devs {
+		pts := byDev[d]
+		sort.SliceStable(pts, func(i, j int) bool { return pts[i].T < pts[j].T })
+		x := make([]float64, len(pts))
+		for i, p := range pts {
+			x[i] = *p.SmMHz
+		}
+		out = append(out, Series{
+			Key:    name + "/smMHz[device=" + strconv.Itoa(d) + "]",
+			Metric: "smClockMHz",
+			Step:   "window",
+			Values: WindowMeans(x, DriftWindows),
+		})
+	}
+	return out, nil
+}
+
+// Drift tests every series for a monotone trend and reports the Theil-Sen
+// slope with its Sen interval at 1-Alpha. All the series tested in one call are
+// one family, Holm-corrected together exactly as a comparison's metrics are, so
+// a call over many metrics does not flag one by chance. A series is DRIFT only
+// if all three hold: its Holm-adjusted Mann-Kendall p is at most Alpha, its
+// slope interval excludes zero, and the change across the series
+// (slope x (points-1), relative to the series' median) is beyond the metric's
+// tolerance. Otherwise it is STEADY. Fewer than MinDriftPoints points is
+// INSUFFICIENT_PRECISION.
+//
+// RelDelta is that change across the series; Reference is the median and
+// Current the last point. A DRIFT's Cause says which way it went and, for a
+// metric with a direction, whether that is the worse way. Drift is evidence,
+// never enforced: a soak can settle, and a fleet's runs can trend for reasons
+// a single node does not explain.
+func Drift(series []Series, o Options) []Result {
+	out := make([]Result, 0, len(series))
+	type pending struct {
+		idx    int
+		p      float64
+		excl0  bool
+		change float64 // relative, NaN when the median is zero
+		slope  float64
+		tol    float64
+		dir    Direction
+	}
+	var fam []pending
+	for _, s := range series {
+		r := Result{Key: s.Key, Method: "theil_sen"}
+		n := len(s.Values)
+		if n > 0 {
+			r.Current = fp(s.Values[n-1])
+		}
+		switch {
+		case n == 0:
+			r.Outcome, r.Cause = Missing, "no clean values"
+		case s.NotComparable != "":
+			r.Outcome, r.Cause = NotComparable, s.NotComparable
+		case n < MinDriftPoints:
+			r.Outcome, r.Cause = InsufficientPrecision, fmt.Sprintf(
+				"%d point(s): a trend needs at least %d", n, MinDriftPoints)
+		default:
+			slope, lo, hi, p, ok := stats.TheilSen(s.Values, 1-o.Alpha)
+			if !ok {
+				r.Outcome, r.Cause = UnusableInput, "the series is not finite"
+				break
+			}
+			med := stats.Median(s.Values)
+			r.Reference = fp(med)
+			r.Slope = fp(slope)
+			r.Points = n
+			r.Step = s.Step
+			r.Interval = []float64{lo, hi}
+			change := math.NaN()
+			if med != 0 {
+				change = slope * float64(n-1) / math.Abs(med)
+				r.RelDelta = fp(change)
+			}
+			fam = append(fam, pending{idx: len(out), p: p, excl0: lo > 0 || hi < 0, change: change,
+				slope: slope, tol: o.tolFor(s.Key), dir: DirectionOf(s.Metric)})
+		}
+		out = append(out, r)
+	}
+	ps := make([]float64, len(fam))
+	for i, f := range fam {
+		ps[i] = f.p
+	}
+	adj := stats.HolmAdjust(ps)
+	for i, f := range fam {
+		r := &out[f.idx]
+		r.P, r.AdjustedP = fp(f.p), fp(adj[i])
+		withinTol := !math.IsNaN(f.change) && math.Abs(f.change) <= f.tol
+		if adj[i] > o.Alpha || !f.excl0 || withinTol || f.slope == 0 {
+			r.Outcome = Steady
+			continue
+		}
+		r.Outcome = Drifting
+		way := "rising"
+		if f.slope < 0 {
+			way = "falling"
+		}
+		switch {
+		case f.dir == Neutral:
+			r.Cause = way
+		case (f.slope < 0) == (f.dir == HigherIsBetter):
+			r.Cause = way + ", the worse direction"
+		default:
+			r.Cause = way + ", the better direction"
+		}
+	}
+	return sortResults(out)
+}

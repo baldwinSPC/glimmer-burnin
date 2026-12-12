@@ -1,0 +1,109 @@
+# node-cycle (#764): cold boots, reboots and link retrains — where a marginal
+# DIMM, riser or accelerator fails to enumerate and no soak ever finds it.
+#
+# DISRUPTIVE, so three bounds hold whatever this file says:
+#   1. The operator must be started with the method allowed, e.g.
+#        --allow-node-cycling=power-cycle,reboot,link-flap
+#      (Helm: extraArgs). Without it a run of this profile is refused at start.
+#   2. Every action is taken only on a node that is cordoned at that moment.
+#      The run cordons the node itself; it does NOT drain it, so drain anything
+#      you care about first.
+#   3. spec.cycle.cycles is at most 50.
+#
+# PowerCycle and Reboot run the probe named by probeTest before the first
+# cycle and after every cycle; a device, slot, drive, CPU or memory present in
+# the baseline and missing afterwards fails the test. LinkFlap runs on the
+# host network and refuses the interface carrying the default route or any of
+# the node's Kubernetes addresses.
+#
+# No node-cycle or fingerprint-probe image is published yet: build
+# runners/node-cycle and runners/fingerprint-probe and name them below.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: cycle-probe
+spec:
+  kind: fingerprint-probe
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-fingerprint-probe:REPLACE-ME
+    hostPaths:
+      - path: /sys
+        mountPath: /host/sys
+        readOnly: true
+        type: Directory
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: reboot-loop
+spec:
+  kind: node-cycle
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-node-cycle:REPLACE-ME
+  cycle:
+    # An orderly systemd reboot from a privileged host-PID pod on the node.
+    method: Reboot
+    cycles: 5
+    probeTest: cycle-probe
+    readyTimeoutSeconds: 1800
+  thresholds:
+    # A slow return is worth a gate of its own; the number is the fleet's.
+    - metric: cycleReadyMaxS
+      comparison: LessThanOrEqual
+      value: "900"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: power-cycle-loop
+spec:
+  kind: node-cycle
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-node-cycle:REPLACE-ME
+  # The BMC to reset. The credential Secret must carry
+  # burnin.glimmer.ai/bmc-credential: "true" (see redfish-oob.yaml); the reset
+  # is sent from an off-node pod whose egress is pinned to this host.
+  redfish:
+    endpoint: https://{node}-bmc.example.invalid
+    credentialsSecret: bmc-credentials
+  cycle:
+    method: PowerCycle
+    # PowerCycle (DC), FullPowerCycle (AC, Redfish 2022.3+) or ForceRestart.
+    # A value the BMC does not advertise is refused, never substituted.
+    resetType: PowerCycle
+    cycles: 3
+    probeTest: cycle-probe
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: fabric-link-flap
+spec:
+  kind: node-cycle
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-node-cycle:REPLACE-ME
+  cycle:
+    method: LinkFlap
+    cycles: 20
+    # A fabric or data interface. Never the management one: refused anyway.
+    interface: enp1s0f1
+    holdDownSeconds: 5
+    linkTimeoutSeconds: 60
+  thresholds:
+    - metric: linkRetrainMaxS
+      comparison: LessThanOrEqual
+      value: "30"
+    - metric: linkErrorsDelta
+      comparison: Equal
+      value: "0"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: node-cycle
+spec:
+  tests:
+    - testRef: cycle-probe
+    - testRef: fabric-link-flap
+    - testRef: reboot-loop
+    - testRef: power-cycle-loop

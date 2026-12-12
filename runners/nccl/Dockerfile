@@ -35,9 +35,9 @@
 # at all — so the "no NVIDIA library ships here" guard at the end can be an
 # unconditional assertion instead of an exception list.
 
-ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:12.9.1-devel-ubuntu24.04
-ARG GO_IMAGE=golang:1.26-bookworm
-ARG RUNTIME_IMAGE=ubuntu:24.04
+ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:12.9.1-devel-ubuntu24.04@sha256:020bc241a628776338f4d4053fed4c38f6f7f3d7eb5919fecb8de313bb8ba47c
+ARG GO_IMAGE=golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
+ARG RUNTIME_IMAGE=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # ── NCCL, from source ─────────────────────────────────────────────────────────
 FROM ${CUDA_IMAGE} AS nccl-build
@@ -150,6 +150,7 @@ COPY --from=nccl-build /nccl/build/lib/     /opt/nccl/lib/
 COPY --from=nccl-build /nccl/LICENSE.txt    /opt/nccl/LICENSE.txt
 
 COPY nccl_pair.cu /src/nccl_pair.cu
+COPY device_handles.h /src/device_handles.h
 COPY collective/collective.h /src/collective/collective.h
 
 # -cudart static and -lnccl_static: everything NVIDIA travels INSIDE the binary,

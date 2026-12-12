@@ -57,17 +57,21 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"power-swing":        true,
 		"gpu-burn-rocm":      true,
 		"thermal-soak-rocm":  true,
+		"power-swing-rocm":   true,
 		"clockprobe":         true,
 		"clockprobe-rocm":    true,
 		"compute-smoke":      true,
 		"compute-smoke-rocm": true,
 		"gemm-sweep":         true,
+		"gemm-sweep-rocm":    true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
 		// got the full per-device conversion, mirroring clockprobe-rocm.
-		"memory-bw":      true,
-		"memory-bw-rocm": true,
+		"memory-bw":         true,
+		"memory-bw-rocm":    true,
+		"vram-pattern":      true,
+		"vram-pattern-rocm": true,
 	}
 
 	exempt := map[string]string{
@@ -84,6 +88,8 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"disk-io":           "no accelerator; storage",
 		"cpu-bench":         "no accelerator; host CPU and host memory",
 		"tcp-baseline":      "no accelerator; the kernel TCP stack",
+		"redfish-oob":       "no accelerator; reads a BMC over the network",
+		"node-cycle":        "no accelerator; cycles the node or a link, and the inventory comparison is the fingerprint probe's",
 	}
 
 	// PENDING: every CUDA/HIP kernel that today takes device 0. Each names the
@@ -225,8 +231,8 @@ func TestDeviceFoldAllowSetsAgreeWithTheCLI(t *testing.T) {
 // Two dimensions, deliberately: Aggregation is ACROSS WINDOWS, the table is
 // ACROSS DEVICES, and they agree exactly where Aggregation names a direction
 // (Min, Max, Sum). A registered Last metric is the class where Aggregation
-// says nothing about direction — a lifetime counter such as eccErrors is Last
-// across windows and SUMS across devices; a label is Last and is emitted Once
+// says nothing about direction — a lifetime counter such as remappedRows is
+// Last across windows and SUMS across devices; a label is Last and is emitted Once
 // — so a Last metric is not checked against the table's direction, and an
 // unregistered key is not checked at all (nothing declared it). Once entries
 // are never checked.
@@ -301,7 +307,7 @@ func TestDeviceFoldTablesAgreeWithTheRegistry(t *testing.T) {
 					continue
 				}
 				reg, registered := contract.Lookup(canonical)
-				if !registered || reg.Aggregation == contract.AggLast {
+				if !registered || reg.Aggregation == contract.AggLast || reg.Aggregation == contract.AggAttribution {
 					continue // no direction to agree with; see the doc comment
 				}
 				got := reg.Aggregation

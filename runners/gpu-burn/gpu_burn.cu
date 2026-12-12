@@ -67,9 +67,11 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"throttle_events", devices::Fold::Sum},
     {"errors", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
-    // ecc_errors is Last across windows in the registry (an NVML lifetime
-    // total) but Sum across DEVICES, per device_fold.h's Last allowlist.
+    // ecc_errors is a per-window delta: Sum across devices and across windows
+    // — see thermal_soak.cu's identical comment.
     {"ecc_errors", devices::Fold::Sum},
+    {"ecc_corrected", devices::Fold::Sum},
+    {"ecc_uncorrected", devices::Fold::Sum},
 };
 
 // The stdout vocabulary for this kind. These spellings are not free: the
@@ -97,7 +99,7 @@ const soak::Keys kKeys = {
 int main() {
   soak::Measurement m;
   const int rc = soak::run(kKeys, kDeviceFold, &m);
-  if (rc != 0) return rc; // Skip or Error; the marker is already printed.
+  if (rc != 0) return rc; // Skip, Error, or a fault latched mid-soak; the marker is already printed.
 
   // Every metric is already on stdout, so each branch from here leaves a
   // complete record behind it.
@@ -119,10 +121,11 @@ int main() {
   // Only when a real delta was computed. A part that declared it has no ECC
   // subsystem reported the "n/a" sentinel instead, and is judged on the
   // miscompare count alone — which is the whole reason this test exists on such
-  // a part.
-  if (m.eccKnown && m.eccErrors > 0) {
-    std::snprintf(reason, sizeof(reason), "%llu ECC error(s) accumulated during the burn",
-                  m.eccErrors);
+  // a part. Only UNCORRECTED errors fail the runner: a corrected error is ECC
+  // doing its job, reported as ecc_corrected for a profile to gate if it wants.
+  if (m.eccKnown && m.eccUncorrected > 0) {
+    std::snprintf(reason, sizeof(reason), "%llu uncorrected ECC error(s) accumulated during the burn",
+                  m.eccUncorrected);
     return soak::fail(kKeys, reason);
   }
 

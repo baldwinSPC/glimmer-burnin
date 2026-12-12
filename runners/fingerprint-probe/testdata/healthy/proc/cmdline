@@ -1,0 +1,1 @@
+BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro quiet intel_iommu=on isolcpus=2-3 hugepages=4

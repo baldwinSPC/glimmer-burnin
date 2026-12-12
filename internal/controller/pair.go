@@ -151,15 +151,47 @@ func (r *BurnInRunReconciler) advancePair(
 	t plannedTest,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
+) (advanceState, advanceEffect, error) {
+	state, effect, err := r.advancePairUnit(ctx, run, p, index, t, launch, busy, w)
+	if err == nil && state == advanceHarvested && t.Matrix != "" {
+		// A pair of a matrix just settled: refold. Attribution only — the
+		// pair's own result is already the verdict and this cannot change it.
+		run.Status.PairMatrix = pairMatrixSummaries(run, p)
+		r.storePairMatrixArtifacts(ctx, run)
+		effect.dirty = true
+	}
+	return state, effect, err
+}
+
+// pairEndpoints is a Pair unit's (server, client). A pair of a PairSchedule
+// carries its own, pinned when the schedule was expanded; a plain Pair test is
+// the run's two targets.
+//
+// Roles come from the PINNED plan either way, so they are stable across
+// reconciles and across a manager restart. If they were re-derived from a live
+// selector, a node list that reordered would swap server and client mid-test
+// and orphan both pods.
+func pairEndpoints(p *plan, t plannedTest) (string, string) {
+	if len(t.PairNodes) == 2 {
+		return t.PairNodes[0], t.PairNodes[1]
+	}
+	return p.Targets[0], p.Targets[1]
+}
+
+func (r *BurnInRunReconciler) advancePairUnit(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	p *plan,
+	index int,
+	t plannedTest,
+	launch bool,
+	busy map[string]bool,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
-	// Roles come from the PINNED plan's target order, so they are stable across
-	// reconciles and across a manager restart. If they were re-derived from a
-	// live selector, a node list that reordered would swap server and client
-	// mid-test and orphan both pods.
-	serverNode, clientNode := p.Targets[0], p.Targets[1]
+	serverNode, clientNode := pairEndpoints(p, t)
 	nodes := []string{serverNode, clientNode}
 
 	res := resultFor(run, t.Name, serverNode)
@@ -177,6 +209,22 @@ func (r *BurnInRunReconciler) advancePair(
 		return advancePending, none, err
 	}
 
+	// Issue #627: each end must be the pod this pair planned on that node. A
+	// pod found under the name but placed for another node is some other
+	// execution's, so it is neither held, harvested nor killed.
+	for _, end := range []struct {
+		pod  *corev1.Pod
+		node string
+	}{{serverPod, serverNode}, {clientPod, clientNode}} {
+		if end.pod != nil && !podOnNode(end.pod, end.node) {
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
+				Verdict: runner.VerdictError,
+				Message: collisionMessage(end.pod, end.node),
+			})
+			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+	}
+
 	// A pair in flight holds BOTH of its nodes, even in the window where only
 	// one pod exists. That is not bookkeeping generosity: the client's node is
 	// committed from the moment the server starts, it must not be handed to
@@ -188,11 +236,26 @@ func (r *BurnInRunReconciler) advancePair(
 
 	switch {
 	case serverPod == nil:
-		return r.startPair(ctx, run, p, index, attempt, t, nodes, launch, busy, capNodes)
+		return r.startPair(ctx, run, p, index, attempt, t, nodes, launch, busy, w)
 	case clientPod == nil:
 		return r.gateClientOnServer(ctx, run, p, index, attempt, t, nodes, serverPod, launch)
 	default:
-		return r.harvestPair(ctx, run, p, t, nodes, attempt, serverPod, clientPod)
+		kept := passedAttempts(resultFor(run, t.Name, serverNode))
+		state, effect, err := r.harvestPair(ctx, run, p, t, nodes, attempt, serverPod, clientPod)
+		if err == nil && state == advanceHarvested {
+			podsOf := func(a int32) []string {
+				return []string{
+					podNameForRole(run, index, serverNode, a, pairRoleServer),
+					podNameForRole(run, index, clientNode, a, pairRoleClient),
+				}
+			}
+			// Issue #765, both ends of every dropped segment.
+			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, serverNode), podsOf)
+			// Issue #645, when enabled: this attempt's Service, and its pods
+			// if it passed.
+			effect = r.reapRendezvous(run, index, attempt, t.Name, serverNode, effect, podsOf)
+		}
+		return state, effect, err
 	}
 }
 
@@ -221,7 +284,7 @@ func (r *BurnInRunReconciler) startPair(
 	nodes []string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 	serverNode, clientNode := nodes[0], nodes[1]
@@ -230,15 +293,14 @@ func (r *BurnInRunReconciler) startPair(
 		return advancePending, none, nil
 	}
 
-	need := 0
-	if !busy[serverNode] {
-		need++
-	}
-	if !busy[clientNode] {
-		need++
-	}
-	if len(busy)+need > capNodes {
+	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
+	}
+	// #761: start jitter and the facility ceiling, for the whole unit. See
+	// loadshaping.go.
+	gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, nil)
+	if gateErr != nil || gate.wait > 0 {
+		return advancePending, gate.effect(), gateErr
 	}
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
@@ -256,6 +318,7 @@ func (r *BurnInRunReconciler) startPair(
 		peerRole: pairRoleClient,
 		peerNode: clientNode,
 	})
+	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
 		// and it is machinery, not hardware.
@@ -273,6 +336,11 @@ func (r *BurnInRunReconciler) startPair(
 	if cordonErr != nil {
 		return advancePending, advanceEffect{dirty: cordoned}, cordonErr
 	}
+	proceed, state, effect, drainErr := r.drainBeforeLoad(ctx, run, p, t, nodes, attempt, busy, cordoned)
+	if !proceed {
+		return state, effect, drainErr
+	}
+	cordoned = effect.dirty
 	if err := controllerutil.SetControllerReference(run, pod, r.Scheme); err != nil {
 		return advancePending, advanceEffect{dirty: cordoned}, err
 	}
@@ -282,7 +350,7 @@ func (r *BurnInRunReconciler) startPair(
 	// Both nodes are spoken for from this moment, even though only one has a
 	// pod: the client's slot was admitted with the server's.
 	busy[serverNode], busy[clientNode] = true, true
-	return advanceRunning, advanceEffect{dirty: cordoned, rendezvous: true}, nil
+	return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty, rendezvous: true}, nil
 }
 
 // gateClientOnServer is the ready gate: the client pod is created only once the
@@ -359,6 +427,7 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 		peerRole: pairRoleServer,
 		peerNode: serverNode,
 	})
+	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,
 			runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
@@ -401,6 +470,7 @@ func (r *BurnInRunReconciler) harvestPair(
 			// takes its peer down with it, because a pair is one unit. All the
 			// more reason the record must be durable first: losing it restarts
 			// the whole unit and destroys a server that was measuring fine.
+			noteRunnerImages(ensureResult(run, t, nodes), clientPod)
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, runner.Result{
 				Verdict: runner.VerdictError,
 				Message: fmt.Sprintf(
@@ -418,8 +488,11 @@ func (r *BurnInRunReconciler) harvestPair(
 	}
 
 	// The client has reported. Open the result if the server was never observed
-	// running — the execution plainly happened.
-	r.beginAttempt(run, t, nodes, attempt, serverPod)
+	// running — the execution plainly happened. completeAttempt notes the
+	// server's image; the client's is noted here, because the client is the
+	// end that measured.
+	res, _ := r.beginAttempt(run, t, nodes, attempt, serverPod)
+	noteRunnerImages(res, clientPod)
 
 	clientParsed, clientLogErr := r.harvestPod(ctx, t, clientPod)
 	client := pairSide{role: pairRoleClient, node: clientNode, pod: clientPod.Name, result: &clientParsed}
@@ -458,6 +531,7 @@ func (r *BurnInRunReconciler) harvestPair(
 
 	combined := combinePair(server, client, logErr, &t.Spec)
 	r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, combined)
+	logsRead := logErr == nil
 	// BOTH ends. A pair is one verdict about a link, but the two pods are two
 	// separate stdouts, and evidence from the server end is exactly what
 	// explains a client-side "connection refused".
@@ -465,7 +539,7 @@ func (r *BurnInRunReconciler) harvestPair(
 	if server.result != nil {
 		r.harvestArtifacts(ctx, run, t.Name, nodes, serverPod.Name, server.result.Artifacts)
 	}
-	return advanceHarvested, advanceEffect{dirty: true, kill: condemned}, nil
+	return advanceHarvested, advanceEffect{dirty: true, kill: condemned, logsRead: logsRead}, nil
 }
 
 // pairPod fetches one endpoint's pod. A missing pod is (nil, nil): not existing
@@ -505,6 +579,9 @@ func combinePair(server, client pairSide, logErr error, spec *burninv1alpha1.Bur
 			out.Metrics[k] = v
 		}
 		invalid = append(invalid, s.result.InvalidNames...)
+		// Either end's pass marker counts, as either end's metric does: Silent
+		// is about TOTAL absence.
+		out.DeclaredPass = out.DeclaredPass || s.result.DeclaredPass
 	}
 	// A declaration of unmeasurability never overwrites a real measurement: if
 	// one end measured the quantity, it was measurable on this link.
@@ -526,6 +603,18 @@ func combinePair(server, client pairSide, logErr error, spec *burninv1alpha1.Bur
 	// once per attempt per retry. The SET is the finding; how many times it was
 	// printed is not.
 	out.InvalidNames = dedupeStrings(invalid)
+
+	// Each end's own readings, kept apart from the merged map the gates read
+	// (issue #121): the merge is right for judging the link and wrong for
+	// saying what either end measured.
+	for _, s := range []pairSide{server, client} {
+		if m := registeredReadings(s.result); m != nil {
+			if out.PerNode == nil {
+				out.PerNode = map[string]map[string]string{}
+			}
+			out.PerNode[s.node] = m
+		}
+	}
 
 	verdict, exit := pairVerdict(server, client)
 	out.Verdict = verdict

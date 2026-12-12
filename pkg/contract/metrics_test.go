@@ -27,6 +27,8 @@ func TestUnitOf(t *testing.T) {
 		{"latencyUs", UnitMicroseconds},
 		{"gpuTempC", UnitCelsius},
 		{"powerDrawW", UnitWatts},
+		// A coolant flow is a flow, not a count (#680).
+		{"coolantFlowMinLpm", UnitLitersPerMinute},
 		{"throughputTflops", UnitTeraflops},
 		{"utilisationPct", UnitPercent},
 		{"durationS", UnitSeconds},
@@ -63,6 +65,8 @@ func TestUnitOf(t *testing.T) {
 		{"testsWarned", UnitNone},
 		{"lastXidCode", UnitNone},
 		{"remappedRows", UnitNone},
+		{"remappedRowsFailure", UnitNone},
+		{"remappedRowsPending", UnitNone},
 		{"pcieReplayErrors", UnitNone},
 		{"nicLinkDownEvents", UnitNone},
 		{"tcpRetransmits", UnitNone},
@@ -121,7 +125,7 @@ func TestRegistryIsSelfConsistent(t *testing.T) {
 		// forgets the field must be caught here rather than silently inheriting
 		// whichever answer the zero value happens to encode.
 		switch m.Aggregation {
-		case AggSum, AggMin, AggMax, AggLast:
+		case AggSum, AggMin, AggMax, AggLast, AggAttribution:
 		case AggUnspecified:
 			t.Errorf("registered metric %q does not declare an Aggregation; say how it combines when the same test runs twice", name)
 		default:
@@ -149,16 +153,29 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		// Dimensional.
 		"algBandwidthGBs":            {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"busBandwidthGBs":            {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"busBandwidthPlateauGBs":     {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"busBandwidthKneeBytes":      {UnitNone, ThresholdUseAcceptance},
+		"bandwidthPlateauGbps":       {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"bandwidthKneeBytes":         {UnitNone, ThresholdUseAcceptance},
 		"ranks":                      {UnitNone, ThresholdUseEvidence},
 		"ncclTransport":              {UnitNone, ThresholdUseEvidence},
+		"ncclTransportMatches":       {UnitNone, ThresholdUseAcceptance},
 		"hostToDeviceBandwidthGBs":   {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"deviceToHostBandwidthGBs":   {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"deviceToDeviceBandwidthGBs": {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"memoryBandwidthGBs":         {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"messageBytes":               {UnitNone, ThresholdUseEvidence},
+		"queuePairs":                 {UnitNone, ThresholdUseEvidence},
+		"bandwidthWindowS":           {UnitSeconds, ThresholdUseEvidence},
+		"memlockReduced":             {UnitNone, ThresholdUseEvidence},
 		"bandwidthGbps":              {UnitGigabitsPerSecond, ThresholdUseAcceptance},
 		"peerReadBandwidthGBs":       {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"minBandwidthGbps":           {UnitGigabitsPerSecond, ThresholdUseAcceptance},
 		"p1BandwidthGbps":            {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"forwardMinBandwidthGbps":    {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"reverseMinBandwidthGbps":    {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"directionImbalancePct":      {UnitPercent, ThresholdUseAcceptance},
+		"railBandwidthSpreadPct":     {UnitPercent, ThresholdUseAcceptance},
 		"meanBandwidthGbps":          {UnitGigabitsPerSecond, ThresholdUseEvidence},
 		"bandwidthStdDevGbps":        {UnitGigabitsPerSecond, ThresholdUseEvidence},
 		"peerWriteBandwidthGBs":      {UnitGigabytesPerSecond, ThresholdUseAcceptance},
@@ -179,10 +196,17 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"durationRequestedS":         {UnitSeconds, ThresholdUseEvidence},
 		"warmupS":                    {UnitSeconds, ThresholdUseEvidence},
 		"sampleWindowS":              {UnitSeconds, ThresholdUseEvidence},
+		"loadRampS":                  {UnitSeconds, ThresholdUseEvidence},
+		"loadRampSteps":              {UnitNone, ThresholdUseEvidence},
 		"sustainedClockPct":          {UnitPercent, ThresholdUseAcceptance},
 		"minSmClockPct":              {UnitPercent, ThresholdUseAcceptance},
 		"maxSmClockPct":              {UnitPercent, ThresholdUseEvidence},
 		"memClockPct":                {UnitPercent, ThresholdUseEvidence},
+		"powerLimitCatalogPct":       {UnitPercent, ThresholdUseAcceptance},
+		"smClockCatalogPct":          {UnitPercent, ThresholdUseAcceptance},
+		"memClockCatalogPct":         {UnitPercent, ThresholdUseAcceptance},
+		"smAppClockDefaultPct":       {UnitPercent, ThresholdUseAcceptance},
+		"memAppClockDefaultPct":      {UnitPercent, ThresholdUseAcceptance},
 		"clockFloorPct":              {UnitPercent, ThresholdUseEvidence},
 		"thermalClockFloorPct":       {UnitPercent, ThresholdUseEvidence},
 		"clockFloorAppliedPct":       {UnitPercent, ThresholdUseEvidence},
@@ -196,6 +220,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"ratedMemClockMHz":           {UnitMegahertz, ThresholdUseEvidence},
 		"gpuTempC":                   {UnitCelsius, ThresholdUseAcceptance},
 		"meanTempUnderLoadC":         {UnitCelsius, ThresholdUseAcceptance},
+		"tempJunctionMaxC":           {UnitCelsius, ThresholdUseAcceptance},
+		"tempMemMaxC":                {UnitCelsius, ThresholdUseAcceptance},
 		"tempAtMinClockC":            {UnitCelsius, ThresholdUseEvidence},
 		"thermalTempThresholdC":      {UnitCelsius, ThresholdUseEvidence},
 		"powerDrawW":                 {UnitWatts, ThresholdUseAcceptance},
@@ -216,20 +242,77 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"maxAbsRef":                  {UnitNone, ThresholdUseEvidence},
 		"totalKernelMs":              {UnitMilliseconds, ThresholdUseEvidence},
 		"eccErrors":                  {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrectedLifetime":     {UnitNone, ThresholdUseAcceptance},
+		"eccCorrected":               {UnitNone, ThresholdUseAcceptance},
+		"eccUncorrected":             {UnitNone, ThresholdUseAcceptance},
 		"memoryErrors":               {UnitNone, ThresholdUseAcceptance},
+		"edacCeDelta":                {UnitNone, ThresholdUseAcceptance},
+		"edacUeDelta":                {UnitNone, ThresholdUseAcceptance},
+		"edacControllers":            {UnitNone, ThresholdUseEvidence},
+		"memoryCoveredPct":           {UnitPercent, ThresholdUseEvidence},
+		"memoryAvailableCoveredPct":  {UnitPercent, ThresholdUseAcceptance},
+		"memoryNumaNodes":            {UnitNone, ThresholdUseEvidence},
+		"memoryNodesCovered":         {UnitNone, ThresholdUseAcceptance},
+		"memoryNodeMinCoveredPct":    {UnitPercent, ThresholdUseAcceptance},
+		"retentionNumaNodes":         {UnitNone, ThresholdUseEvidence},
+		"retentionNodesCovered":      {UnitNone, ThresholdUseAcceptance},
+		"retentionNodeMinCoveredPct": {UnitPercent, ThresholdUseAcceptance},
+		"retentionCoveredPct":        {UnitPercent, ThresholdUseAcceptance},
+		"fmaCoreMinGflops":           {UnitGigaflops, ThresholdUseAcceptance},
+		"fmaCoreMedianGflops":        {UnitGigaflops, ThresholdUseAcceptance},
+		"fmaCoreSpreadPct":           {UnitPercent, ThresholdUseAcceptance},
+		"fmaSlowestCore":             {UnitNone, ThresholdUseEvidence},
+		"fmaCoreMismatches":          {UnitNone, ThresholdUseAcceptance},
+		"memoryDimmsPopulated":       {UnitNone, ThresholdUseAcceptance},
+		"memoryChannelsPopulated":    {UnitNone, ThresholdUseAcceptance},
+		"memoryChannelSource":        {UnitNone, ThresholdUseEvidence},
+		"hostStreamPerChannelGBs":    {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"retentionBitFlips":          {UnitNone, ThresholdUseAcceptance},
 		"retentionBytesFlipped":      {UnitNone, ThresholdUseAcceptance},
 		"retentionPatternsCompleted": {UnitNone, ThresholdUseEvidence},
 		"retentionFirstFlipOffset":   {UnitNone, ThresholdUseEvidence},
 		"retentionFirstFlipPattern":  {UnitNone, ThresholdUseEvidence},
 		"retentionMemoryLocked":      {UnitNone, ThresholdUseEvidence},
+		"vramMiscompares":            {UnitNone, ThresholdUseAcceptance},
+		"vramBitFlips":               {UnitNone, ThresholdUseAcceptance},
+		"vramCoveragePct":            {UnitPercent, ThresholdUseAcceptance},
+		"vramTestedGB":               {UnitGigabytes, ThresholdUseEvidence},
+		"vramPatternRounds":          {UnitNone, ThresholdUseEvidence},
+		"vramFaultyRanges":           {UnitNone, ThresholdUseEvidence},
+		"vramFirstFaultDevice":       {UnitNone, ThresholdUseEvidence},
+		"vramFirstFaultOffset":       {UnitNone, ThresholdUseEvidence},
+		"vramFirstFaultBit":          {UnitNone, ThresholdUseEvidence},
+		"vramFirstFaultPattern":      {UnitNone, ThresholdUseEvidence},
 		"xidEvents":                  {UnitNone, ThresholdUseAcceptance},
+		"deviceLost":                 {UnitNone, ThresholdUseAcceptance},
+		"xidFatalEvents":             {UnitNone, ThresholdUseAcceptance},
+		"amdgpuFatalEvents":          {UnitNone, ThresholdUseAcceptance},
+		"xidFatalOtherDevices":       {UnitNone, ThresholdUseEvidence},
+		"xidCodes":                   {UnitNone, ThresholdUseEvidence},
+		"amdgpuSignatures":           {UnitNone, ThresholdUseEvidence},
+		"kernelFatalDevices":         {UnitNone, ThresholdUseEvidence},
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
 		"lastXidCode":                {UnitNone, ThresholdUseEvidence},
 		"remappedRows":               {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsFailure":        {UnitNone, ThresholdUseAcceptance},
+		"remappedRowsPending":        {UnitNone, ThresholdUseAcceptance},
 		"pcieReplayErrors":           {UnitNone, ThresholdUseAcceptance},
 		"nicLinkDownEvents":          {UnitNone, ThresholdUseAcceptance},
+		"nicRxErrors":                {UnitNone, ThresholdUseAcceptance},
+		"nicTxErrors":                {UnitNone, ThresholdUseAcceptance},
+		"nicRxCrcErrors":             {UnitNone, ThresholdUseAcceptance},
+		"nicRxMissedErrors":          {UnitNone, ThresholdUseAcceptance},
+		"nicTempC":                   {UnitCelsius, ThresholdUseAcceptance},
 		"tcpRetransmits":             {UnitNone, ThresholdUseAcceptance},
+		"tcpRetransmitRate":          {UnitNone, ThresholdUseAcceptance},
+		"tcpStreams":                 {UnitNone, ThresholdUseEvidence},
+		"tcpStreamImbalancePct":      {UnitPercent, ThresholdUseEvidence},
+		"serverLinkErrorEvents":      {UnitNone, ThresholdUseAcceptance},
+		"serverFabricRailsRead":      {UnitNone, ThresholdUseEvidence},
+		"fabricRailsRead":            {UnitNone, ThresholdUseEvidence},
+		"railsSoaked":                {UnitNone, ThresholdUseEvidence},
+		"railMinBandwidths":          {UnitNone, ThresholdUseEvidence},
+		"worstRail":                  {UnitNone, ThresholdUseEvidence},
 		"ioErrors":                   {UnitNone, ThresholdUseAcceptance},
 		"soakFailedIterations":       {UnitNone, ThresholdUseAcceptance},
 		"soakConnectFailures":        {UnitNone, ThresholdUseAcceptance},
@@ -277,6 +360,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pciDeviceIds":           {UnitNone, ThresholdUseEvidence},
 		"acceleratorVendors":     {UnitNone, ThresholdUseEvidence},
 		"acceleratorDrivers":     {UnitNone, ThresholdUseEvidence},
+		"acceleratorModels":      {UnitNone, ThresholdUseEvidence},
+		"acceleratorArchTargets": {UnitNone, ThresholdUseEvidence},
 		"tcpMgmtInterface":       {UnitNone, ThresholdUseEvidence},
 		"computeCap":             {UnitNone, ThresholdUseEvidence},
 		"pciBusId":               {UnitNone, ThresholdUseEvidence},
@@ -291,15 +376,55 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"idleClockLockSuspected": {UnitNone, ThresholdUseEvidence},
 		"gfxTarget":              {UnitNone, ThresholdUseEvidence},
 		"clockFloorBasis":        {UnitNone, ThresholdUseEvidence},
+		// power-swing pulse mode.
+		"powerSwingMode":            {UnitNone, ThresholdUseEvidence},
+		"pulseSync":                 {UnitNone, ThresholdUseEvidence},
+		"pulsePeriodMs":             {UnitMilliseconds, ThresholdUseEvidence},
+		"pulseDutyPct":              {UnitPercent, ThresholdUseEvidence},
+		"pulseSteps":                {UnitNone, ThresholdUseEvidence},
+		"pulseMissedSteps":          {UnitNone, ThresholdUseEvidence},
+		"pulseEdgesPerSecond":       {UnitNone, ThresholdUseEvidence},
+		"pulseStepLagMaxMs":         {UnitMilliseconds, ThresholdUseEvidence},
+		"pulseStepLagMeanMs":        {UnitMilliseconds, ThresholdUseEvidence},
+		"pulsePowerOnW":             {UnitWatts, ThresholdUseEvidence},
+		"pulsePowerOffW":            {UnitWatts, ThresholdUseEvidence},
+		"pulsePowerDeltaW":          {UnitWatts, ThresholdUseEvidence},
+		"pulsePowerDeltaMinDeviceW": {UnitWatts, ThresholdUseEvidence},
+		"pulseMinClockPct":          {UnitPercent, ThresholdUseEvidence},
+		"pulseLostDevices":          {UnitNone, ThresholdUseAcceptance},
+		"pulseCudaErrors":           {UnitNone, ThresholdUseEvidence},
+		"pulseXidEvents":            {UnitNone, ThresholdUseAcceptance},
+		"pulseXidUnattributed":      {UnitNone, ThresholdUseEvidence},
+		"pulseEccUncorrected":       {UnitNone, ThresholdUseAcceptance},
+		"pulsePowerCapDrops":        {UnitNone, ThresholdUseAcceptance},
+		"pulseHwSlowdownEvents":     {UnitNone, ThresholdUseAcceptance},
+		// power-swing pulse mode, Group start barrier.
+		"syncBarrierRanks":            {UnitNone, ThresholdUseEvidence},
+		"syncBarrierSkewBoundMs":      {UnitMilliseconds, ThresholdUseEvidence},
+		"syncBarrierClockOffsetMaxMs": {UnitMilliseconds, ThresholdUseEvidence},
+		"syncBarrierWaitMs":           {UnitMilliseconds, ThresholdUseEvidence},
 		// power-swing.
 		"swingTransitions":             {UnitNone, ThresholdUseEvidence},
 		"swingWorstPostRampClockPct":   {UnitPercent, ThresholdUseEvidence},
 		"swingPeakRampPowerW":          {UnitWatts, ThresholdUseEvidence},
 		"swingNewThrottleEvents":       {UnitNone, ThresholdUseEvidence},
 		"swingNewThrottleReasons":      {UnitNone, ThresholdUseEvidence},
+		"syncSteps":                    {UnitNone, ThresholdUseEvidence},
+		"syncStepLagMaxMs":             {UnitMilliseconds, ThresholdUseEvidence},
+		"syncStepLagMeanMs":            {UnitMilliseconds, ThresholdUseEvidence},
+		"syncClockEstErrorMs":          {UnitMilliseconds, ThresholdUseEvidence},
+		"syncClockMaxErrorMs":          {UnitMilliseconds, ThresholdUseEvidence},
 		"fabricCountersSaturated":      {UnitNone, ThresholdUseAcceptance},
 		"fabricSaturatedCounters":      {UnitNone, ThresholdUseEvidence},
 		"fabricCounterStatus":          {UnitNone, ThresholdUseEvidence},
+		"nicDrivers":                   {UnitNone, ThresholdUseEvidence},
+		"rdmaHwCounters":               {UnitNone, ThresholdUseEvidence},
+		"devlinkStatus":                {UnitNone, ThresholdUseEvidence},
+		"devlinkReporters":             {UnitNone, ThresholdUseEvidence},
+		"devlinkReportersUnhealthy":    {UnitNone, ThresholdUseAcceptance},
+		"devlinkUnhealthyReporters":    {UnitNone, ThresholdUseEvidence},
+		"devlinkHealthErrors":          {UnitNone, ThresholdUseAcceptance},
+		"devlinkHealthRecoveries":      {UnitNone, ThresholdUseEvidence},
 		"eccMode":                      {UnitNone, ThresholdUseEvidence},
 		"eccSource":                    {UnitNone, ThresholdUseEvidence},
 		"eccVendorConflict":            {UnitNone, ThresholdUseEvidence},
@@ -318,6 +443,18 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"managedTriadStatus":           {UnitNone, ThresholdUseEvidence},
 		"fmaSingleCoreGflops":          {UnitGigaflops, ThresholdUseAcceptance},
 		"fmaAllCoreGflops":             {UnitGigaflops, ThresholdUseAcceptance},
+		"fmaAvx512SingleCoreGflops":    {UnitGigaflops, ThresholdUseAcceptance},
+		"fmaAvx512AllCoreGflops":       {UnitGigaflops, ThresholdUseAcceptance},
+		"cpuBenchIsa":                  {UnitNone, ThresholdUseEvidence},
+		"numaNodes":                    {UnitNone, ThresholdUseEvidence},
+		"fmaNodeMinGflops":             {UnitGigaflops, ThresholdUseAcceptance},
+		"fmaNodeMaxGflops":             {UnitGigaflops, ThresholdUseEvidence},
+		"fmaNodeSpreadPct":             {UnitPercent, ThresholdUseAcceptance},
+		"hostStreamTriadNodeMinGBs":    {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"hostStreamTriadNodeMaxGBs":    {UnitGigabytesPerSecond, ThresholdUseEvidence},
+		"hostStreamTriadNodeSpreadPct": {UnitPercent, ThresholdUseAcceptance},
+		"cpuPackagePowerW":             {UnitWatts, ThresholdUseEvidence},
+		"cpuPackageTempPeakC":          {UnitCelsius, ThresholdUseAcceptance},
 		"hostStreamCopyGBs":            {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"hostStreamScaleGBs":           {UnitGigabytesPerSecond, ThresholdUseAcceptance},
 		"hostStreamAddGBs":             {UnitGigabytesPerSecond, ThresholdUseAcceptance},
@@ -333,8 +470,121 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"cpuCount":                     {UnitNone, ThresholdUseAcceptance},
 		"performanceCoreCount":         {UnitNone, ThresholdUseAcceptance},
 		"memoryTotalGB":                {UnitGigabytes, ThresholdUseAcceptance},
+		"hcaCount":                     {UnitNone, ThresholdUseAcceptance},
+		"driverBoundDeviceCount":       {UnitNone, ThresholdUseEvidence},
 		"nvmeCount":                    {UnitNone, ThresholdUseAcceptance},
+		"writeSteadyStateMBs":          {UnitMegabytesPerSecond, ThresholdUseAcceptance},
+		"writeSteadyStateCov":          {UnitNone, ThresholdUseEvidence},
+		"nvmeSmartDrives":              {UnitNone, ThresholdUseEvidence},
+		"nvmeCriticalWarning":          {UnitNone, ThresholdUseAcceptance},
+		"nvmeMediaErrors":              {UnitNone, ThresholdUseEvidence},
+		"nvmeMediaErrorsDelta":         {UnitNone, ThresholdUseAcceptance},
+		"nvmeTempC":                    {UnitCelsius, ThresholdUseAcceptance},
+		"nvmeWearPct":                  {UnitPercent, ThresholdUseAcceptance},
+		"nvmeAvailableSparePct":        {UnitPercent, ThresholdUseAcceptance},
+		"nvmeUnsafeShutdowns":          {UnitNone, ThresholdUseEvidence},
+		"nvmeErrorLogEntries":          {UnitNone, ThresholdUseEvidence},
+		"nvmeFirmwareRevisions":        {UnitNone, ThresholdUseEvidence},
 		"nvmeTotalCapacityGB":          {UnitGigabytes, ThresholdUseAcceptance},
+		"pcieGpuLinksDegraded":         {UnitNone, ThresholdUseAcceptance},
+		"pcieGpuLinkSpeedBelowMax":     {UnitNone, ThresholdUseEvidence},
+		"pcieNicLinksDegraded":         {UnitNone, ThresholdUseAcceptance},
+		"pcieNicLinkSpeedBelowMax":     {UnitNone, ThresholdUseEvidence},
+		"pcieNvmeLinksDegraded":        {UnitNone, ThresholdUseAcceptance},
+		"pcieNvmeLinkSpeedBelowMax":    {UnitNone, ThresholdUseEvidence},
+		"pcieLinksDegraded":            {UnitNone, ThresholdUseAcceptance},
+		"pcieLinkDetail":               {UnitNone, ThresholdUseEvidence},
+		"ethPortCount":                 {UnitNone, ThresholdUseAcceptance},
+		"ethPortsDown":                 {UnitNone, ThresholdUseAcceptance},
+		"ethPortSpeedMinGbps":          {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"ibPortCount":                  {UnitNone, ThresholdUseAcceptance},
+		"ibPortsNotActive":             {UnitNone, ThresholdUseAcceptance},
+		"ibPortsNotLinkUp":             {UnitNone, ThresholdUseAcceptance},
+		"ibPortRateMinGbps":            {UnitGigabitsPerSecond, ThresholdUseAcceptance},
+		"ibPortWidthMin":               {UnitNone, ThresholdUseAcceptance},
+		"portsBelowExpectedSpeed":      {UnitNone, ThresholdUseAcceptance},
+		"portDetail":                   {UnitNone, ThresholdUseEvidence},
+		"pcieUpstreamLinksDegraded":    {UnitNone, ThresholdUseAcceptance},
+		"pcieDevicesAerFatal":          {UnitNone, ThresholdUseAcceptance},
+		"pcieDevicesAerNonfatal":       {UnitNone, ThresholdUseAcceptance},
+		"pcieAerCorrectableTotal":      {UnitNone, ThresholdUseAcceptance},
+		"pcieLinksBelowExpectedWidth":  {UnitNone, ThresholdUseAcceptance},
+		"pcieUpstreamDetail":           {UnitNone, ThresholdUseEvidence},
+		"pcieAerDetail":                {UnitNone, ThresholdUseEvidence},
+		"pcieExpectedWidthDetail":      {UnitNone, ThresholdUseEvidence},
+		"ethRxCrcErrorsDelta":          {UnitNone, ThresholdUseAcceptance},
+		"ethRxErrorsDelta":             {UnitNone, ThresholdUseAcceptance},
+		"ethTxErrorsDelta":             {UnitNone, ThresholdUseAcceptance},
+		"ibSymbolErrorsDelta":          {UnitNone, ThresholdUseAcceptance},
+		"ibLinkErrorRecoveryDelta":     {UnitNone, ThresholdUseAcceptance},
+		"ibLinkDownedDelta":            {UnitNone, ThresholdUseAcceptance},
+		"ibPortRcvErrorsDelta":         {UnitNone, ThresholdUseAcceptance},
+		"ethRxCrcErrorsTotal":          {UnitNone, ThresholdUseEvidence},
+		"ibSymbolErrorsTotal":          {UnitNone, ThresholdUseEvidence},
+		"phyWindowS":                   {UnitSeconds, ThresholdUseEvidence},
+		"phyErrorDetail":               {UnitNone, ThresholdUseEvidence},
+		"cablingMismatches":            {UnitNone, ThresholdUseAcceptance},
+		"cablingPortsChecked":          {UnitNone, ThresholdUseAcceptance},
+		"cablingPortsUnverified":       {UnitNone, ThresholdUseAcceptance},
+		"cablingDetail":                {UnitNone, ThresholdUseEvidence},
+		"fecCorrectedBitsDelta":        {UnitNone, ThresholdUseAcceptance},
+		"fecPcsSymbolErrorsDelta":      {UnitNone, ThresholdUseAcceptance},
+		"fecCorrectedBlocksDelta":      {UnitNone, ThresholdUseAcceptance},
+		"fecUncorrectableBlocksDelta":  {UnitNone, ThresholdUseAcceptance},
+		"preFecBer":                    {UnitNone, ThresholdUseAcceptance},
+		"fecPortsRead":                 {UnitNone, ThresholdUseEvidence},
+		"fecPortsSkipped":              {UnitNone, ThresholdUseEvidence},
+		"opticModulesRead":             {UnitNone, ThresholdUseAcceptance},
+		"opticTempMaxC":                {UnitCelsius, ThresholdUseAcceptance},
+		"opticVccMinV":                 {UnitNone, ThresholdUseAcceptance},
+		"opticRxPowerMinDbm":           {UnitNone, ThresholdUseAcceptance},
+		"opticTxPowerMinDbm":           {UnitNone, ThresholdUseAcceptance},
+		"opticTxBiasMaxMa":             {UnitNone, ThresholdUseAcceptance},
+		"opticAlarms":                  {UnitNone, ThresholdUseAcceptance},
+		"opticWarnings":                {UnitNone, ThresholdUseAcceptance},
+		"opticModulesWithoutLaneData":  {UnitNone, ThresholdUseEvidence},
+		"opticDetail":                  {UnitNone, ThresholdUseEvidence},
+		"clockSynchronized":            {UnitNone, ThresholdUseAcceptance},
+		"clockOffsetAbsUs":             {UnitMicroseconds, ThresholdUseAcceptance},
+		"cmdlineMitigationsOff":        {UnitNone, ThresholdUseAcceptance},
+		"cmdlineIsolcpus":              {UnitNone, ThresholdUseAcceptance},
+		"cmdlineHugepagesSet":          {UnitNone, ThresholdUseAcceptance},
+		"cmdlineIommuOn":               {UnitNone, ThresholdUseAcceptance},
+		"cmdline":                      {UnitNone, ThresholdUseEvidence},
+		"cmdlineDigest":                {UnitNone, ThresholdUseEvidence},
+		"acceleratorsNumaUnbound":      {UnitNone, ThresholdUseAcceptance},
+		"cpuBoostEnabled":              {UnitNone, ThresholdUseAcceptance},
+		"cpuGovernors":                 {UnitNone, ThresholdUseEvidence},
+		"cpuGovernorsDistinct":         {UnitNone, ThresholdUseAcceptance},
+		"cpuMicrocode":                 {UnitNone, ThresholdUseEvidence},
+		"cpuMicrocodeDistinct":         {UnitNone, ThresholdUseAcceptance},
+		"cpuMicrocodeMin":              {UnitNone, ThresholdUseAcceptance},
+		"cpuModel":                     {UnitNone, ThresholdUseEvidence},
+		"cpuOfflineCount":              {UnitNone, ThresholdUseAcceptance},
+		"cpuOnlineCount":               {UnitNone, ThresholdUseAcceptance},
+		"cpuPerformanceGovernorCount":  {UnitNone, ThresholdUseAcceptance},
+		"cpuSocketCount":               {UnitNone, ThresholdUseAcceptance},
+		"cpuStepping":                  {UnitNone, ThresholdUseEvidence},
+		"dimmConfiguredSpeeds":         {UnitNone, ThresholdUseEvidence},
+		"dimmCount":                    {UnitNone, ThresholdUseAcceptance},
+		"dimmManufacturers":            {UnitNone, ThresholdUseEvidence},
+		"dimmPartNumbers":              {UnitNone, ThresholdUseEvidence},
+		"dimmSerialDigests":            {UnitNone, ThresholdUseEvidence},
+		"dimmSizesMB":                  {UnitNone, ThresholdUseEvidence},
+		"dimmSlotCount":                {UnitNone, ThresholdUseAcceptance},
+		"dimmTotalGB":                  {UnitGigabytes, ThresholdUseAcceptance},
+		"dimmsBelowRatedSpeed":         {UnitNone, ThresholdUseAcceptance},
+		"hugepageSizeKiB":              {UnitNone, ThresholdUseEvidence},
+		"hugepagesFree":                {UnitNone, ThresholdUseAcceptance},
+		"hugepagesReservedGB":          {UnitGigabytes, ThresholdUseAcceptance},
+		"hugepagesTotal":               {UnitNone, ThresholdUseAcceptance},
+		"kernelTaintFaultBits":         {UnitNone, ThresholdUseAcceptance},
+		"kernelTaintFlags":             {UnitNone, ThresholdUseEvidence},
+		"kernelTaintMask":              {UnitNone, ThresholdUseAcceptance},
+		"numaNodeCount":                {UnitNone, ThresholdUseAcceptance},
+		"numaNodeCpusMin":              {UnitNone, ThresholdUseAcceptance},
+		"smtActive":                    {UnitNone, ThresholdUseAcceptance},
+		"transparentHugepages":         {UnitNone, ThresholdUseEvidence},
 		"nvmeModels":                   {UnitNone, ThresholdUseEvidence},
 		"nvmePciAddresses":             {UnitNone, ThresholdUseEvidence},
 		// gemm-sweep. The two labels are Evidence because their values are
@@ -349,6 +599,160 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"hostHealthVersion": {UnitNone, ThresholdUseEvidence},
 		"hostHealthStage":   {UnitNone, ThresholdUseEvidence},
 		"hostHealthPanic":   {UnitNone, ThresholdUseEvidence},
+		// redfish-oob (#680). The labels are Evidence; every count and reading
+		// a profile gates on is Acceptance.
+		"psuCount":                         {UnitNone, ThresholdUseAcceptance},
+		"psuUnhealthy":                     {UnitNone, ThresholdUseAcceptance},
+		"psuRedundancyDegraded":            {UnitNone, ThresholdUseAcceptance},
+		"psuImbalancePct":                  {UnitPercent, ThresholdUseAcceptance},
+		"powerShelfUnhealthy":              {UnitNone, ThresholdUseAcceptance},
+		"fanUnhealthy":                     {UnitNone, ThresholdUseAcceptance},
+		"inletTempMaxC":                    {UnitCelsius, ThresholdUseAcceptance},
+		"sensorsCritical":                  {UnitNone, ThresholdUseAcceptance},
+		"leakDetectorCount":                {UnitNone, ThresholdUseAcceptance},
+		"leakDetectorsTriggered":           {UnitNone, ThresholdUseAcceptance},
+		"leakDetectorFaults":               {UnitNone, ThresholdUseAcceptance},
+		"cduUnhealthy":                     {UnitNone, ThresholdUseAcceptance},
+		"coolantFlowMinLpm":                {UnitLitersPerMinute, ThresholdUseAcceptance},
+		"coolantDeltaTMaxC":                {UnitCelsius, ThresholdUseAcceptance},
+		"coolantSupplyTempMaxC":            {UnitCelsius, ThresholdUseAcceptance},
+		"selCriticalNew":                   {UnitNone, ThresholdUseAcceptance},
+		"selWarningNew":                    {UnitNone, ThresholdUseAcceptance},
+		"redfishSamples":                   {UnitNone, ThresholdUseAcceptance},
+		"redfishSampleFailures":            {UnitNone, ThresholdUseAcceptance},
+		"redfishOffHostLinks":              {UnitNone, ThresholdUseEvidence},
+		"redfishVersion":                   {UnitNone, ThresholdUseEvidence},
+		"redfishFirmwareInventory":         {UnitNone, ThresholdUseEvidence},
+		"redfishFirmwareComponents":        {UnitNone, ThresholdUseEvidence},
+		"redfishFirmwareInventoryUnstable": {UnitNone, ThresholdUseEvidence},
+		"redfishOemVendors":                {UnitNone, ThresholdUseEvidence},
+		// node-cycle (#764).
+		"cyclesCompleted":    {UnitNone, ThresholdUseAcceptance},
+		"cycleFailures":      {UnitNone, ThresholdUseAcceptance},
+		"cycleReadyMaxS":     {UnitSeconds, ThresholdUseAcceptance},
+		"linkFlapsCompleted": {UnitNone, ThresholdUseAcceptance},
+		"linkFlapFailures":   {UnitNone, ThresholdUseAcceptance},
+		"linkRetrainMaxS":    {UnitSeconds, ThresholdUseAcceptance},
+		"linkRetrainMeanS":   {UnitSeconds, ThresholdUseAcceptance},
+		"linkErrorsDelta":    {UnitNone, ThresholdUseAcceptance},
+		// Accelerator modes: host-health judges them against
+		// BURNIN_ACCELERATOR_MODES, fingerprint-probe records the sysfs half.
+		// Labels and evidence counts, never gates.
+		"ccMode":                       {UnitNone, ThresholdUseEvidence},
+		"virtualizationMode":           {UnitNone, ThresholdUseEvidence},
+		"computePartition":             {UnitNone, ThresholdUseEvidence},
+		"memoryPartition":              {UnitNone, ThresholdUseEvidence},
+		"acceleratorModesUndeclared":   {UnitNone, ThresholdUseEvidence},
+		"acceleratorComputePartitions": {UnitNone, ThresholdUseEvidence},
+		"acceleratorMemoryPartitions":  {UnitNone, ThresholdUseEvidence},
+		"acceleratorVirtualFunctions":  {UnitNone, ThresholdUseEvidence},
+		"acceleratorSriovVfsEnabled":   {UnitNone, ThresholdUseEvidence},
+		"deviceParts":                  {UnitNone, ThresholdUseEvidence},
+	}
+	// Firmware inventory and manifest conformance (fingerprint-probe,
+	// pkg/verdict.ApplyManifest). Assigned rather than listed above: the
+	// literal is long-lived and widely edited, and nvmeFirmwareRevisions is
+	// also listed there by the disk-io NVMe change, where a duplicate key in
+	// a map literal would not compile. See metrics_shared.go.
+	for _, name := range []string{
+		"biosVersion",
+		"biosVendor",
+		"biosDate",
+		"systemVendor",
+		"systemProductName",
+		"boardVendor",
+		"boardName",
+		"systemSerialDigest",
+		"boardSerialDigest",
+		"bmcFirmwareVersion",
+		"gpuVbiosVersions",
+		"gpuInforomVersions",
+		"gpuSerialDigests",
+		"gpuBoardPartNumbers",
+		"cudaVersion",
+		"nicFirmwareVersions",
+		"nvmeFirmwareRevisions",
+		"manifestDetail",
+		"gpuUuidDigests",
+		"biosSettingsNotReadable",
+		"inventoryChangeDetail",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseEvidence}
+	}
+	for _, name := range []string{
+		"gpuVbiosMixed",
+		"gpuInforomMixed",
+		"nicFirmwareMixed",
+		"nvmeFirmwareMixed",
+		"manifestNonConformant",
+		"biosVersionConformant",
+		"bmcFirmwareVersionConformant",
+		"gpuVbiosVersionsConformant",
+		"gpuInforomVersionsConformant",
+		"nicFirmwareVersionsConformant",
+		"nvmeFirmwareRevisionsConformant",
+		"uefiBoot",
+		"inventoryChangedComponents",
+		"fingerprintDrifted",
+		"secureBootEnabled",
+		"secureBootSetupMode",
+		"iommuEnabled",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseAcceptance}
+	}
+	// Firmware inventory and manifest conformance (fingerprint-probe,
+	// pkg/verdict.ApplyManifest). Assigned rather than listed above: the
+	// literal is long-lived and widely edited, and nvmeFirmwareRevisions is
+	// also listed there by the disk-io NVMe change, where a duplicate key in
+	// a map literal would not compile. See metrics_shared.go.
+	for _, name := range []string{
+		"biosVersion",
+		"biosVendor",
+		"biosDate",
+		"systemVendor",
+		"systemProductName",
+		"boardVendor",
+		"boardName",
+		"systemSerialDigest",
+		"boardSerialDigest",
+		"bmcFirmwareVersion",
+		"gpuVbiosVersions",
+		"gpuInforomVersions",
+		"gpuSerialDigests",
+		"gpuBoardPartNumbers",
+		"cudaVersion",
+		"nicFirmwareVersions",
+		"nvmeFirmwareRevisions",
+		"manifestDetail",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseEvidence}
+	}
+	for _, name := range []string{
+		"gpuVbiosMixed",
+		"gpuInforomMixed",
+		"nicFirmwareMixed",
+		"nvmeFirmwareMixed",
+		"manifestNonConformant",
+		"biosVersionConformant",
+		"bmcFirmwareVersionConformant",
+		"gpuVbiosVersionsConformant",
+		"gpuInforomVersionsConformant",
+		"nicFirmwareVersionsConformant",
+		"nvmeFirmwareRevisionsConformant",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseAcceptance}
 	}
 
 	for name, w := range want {
@@ -469,32 +873,58 @@ func TestAggregationOfTheEasilyMistakenMetrics(t *testing.T) {
 		// remapped rows reads as 12 after a three-segment soak and is condemned
 		// for damage it does not have. runners/host-health/README.md is the
 		// source: "Damage is lifetime, events are windowed."
-		"eccErrors":    {AggLast, "NVML reports the aggregate since reset, not the window"},
-		"remappedRows": {AggLast, "likewise a lifetime total"},
+		"eccUncorrectedLifetime": {AggLast, "NVML reports the aggregate since reset, not the window"},
+		"remappedRows":           {AggLast, "likewise a lifetime total"},
+
+		// The soak family's eccErrors is the OTHER measurand: the difference of
+		// the volatile counters across its own load window (#628, #752). Last
+		// would show a segmented soak only its final window's errors.
+		"eccErrors":           {AggSum, "a per-window delta, so segments add"},
+		"eccCorrected":        {AggSum, "its corrected half, a delta too"},
+		"eccUncorrected":      {AggSum, "its uncorrected half, a delta too"},
+		"remappedRowsFailure": {AggLast, "current state, not an event: summing windows would count one outstanding failure once per window"},
+		"remappedRowsPending": {AggLast, "current state, not an event"},
 
 		// WINDOWED events from the same runner, which DO sum.
-		"xidEvents":            {AggSum, "counted from the kernel log over the window"},
-		"testsWarned":          {AggSum, "a count of subtests, summed across the node"},
-		"lastXidCode":          {AggLast, "a state, not a count: the last code the device reports"},
-		"pcieReplayErrors":     {AggSum, "differenced over the window"},
-		"nicLinkDownEvents":    {AggSum, "differenced over the window"},
-		"tcpRetransmits":       {AggSum, "a per-window count of retransmitted segments"},
-		"ioErrors":             {AggSum, "a per-window count of I/O errors"},
-		"soakFailedIterations": {AggSum, "windows that failed, summed across segments"},
-		"soakConnectFailures":  {AggSum, "windows refused at the control port, summed across segments"},
-		"soakConnectRetries":   {AggSum, "refused attempts a later try recovered, summed across segments"},
-		"soakIterations":       {AggSum, "windows attempted, summed across segments"},
-		"soakServerRestarts":   {AggSum, "likewise, from the server end"},
-		"linkErrorEvents":      {AggSum, "a per-window DELTA, so segments add"},
-		"minBandwidthGbps":     {AggMin, "the worst window across the whole soak"},
-		"p1BandwidthGbps":      {AggMin, "likewise, one percentile up"},
-		"meanBandwidthGbps":    {AggLast, "a mean of means is not a mean; the last segment's is the honest one"},
-		"bandwidthStdDevGbps":  {AggMax, "the widest spread any segment saw"},
-		"acceleratorCount":     {AggLast, "an inventory fact, not a per-window count"},
+		"xidEvents":               {AggSum, "counted from the kernel log over the window"},
+		"testsWarned":             {AggSum, "a count of subtests, summed across the node"},
+		"lastXidCode":             {AggLast, "a state, not a count: the last code the device reports"},
+		"pcieReplayErrors":        {AggSum, "differenced over the window"},
+		"nicLinkDownEvents":       {AggSum, "differenced over the window"},
+		"tcpRetransmits":          {AggSum, "a per-window count of retransmitted segments"},
+		"tcpRetransmitRate":       {AggMax, "a ceiling: the worst window's rate describes the path, and a mean would average a bad window away"},
+		"tcpStreams":              {AggLast, "context for the last window's throughput; summing it multiplies the stream count"},
+		"serverLinkErrorEvents":   {AggSum, "a per-window delta, so segments add"},
+		"fabricRailsRead":         {AggLast, "how many rails the last window read; summing it multiplies the node's rails"},
+		"serverFabricRailsRead":   {AggLast, "how many server rails were read; summing it multiplies the node's rails"},
+		"ioErrors":                {AggSum, "a per-window count of I/O errors"},
+		"soakFailedIterations":    {AggSum, "windows that failed, summed across segments"},
+		"soakConnectFailures":     {AggSum, "windows refused at the control port, summed across segments"},
+		"soakConnectRetries":      {AggSum, "refused attempts a later try recovered, summed across segments"},
+		"soakIterations":          {AggSum, "windows attempted, summed across segments"},
+		"soakServerRestarts":      {AggSum, "likewise, from the server end"},
+		"linkErrorEvents":         {AggSum, "a per-window DELTA, so segments add"},
+		"minBandwidthGbps":        {AggMin, "the worst window across the whole soak"},
+		"p1BandwidthGbps":         {AggMin, "likewise, one percentile up"},
+		"meanBandwidthGbps":       {AggLast, "a mean of means is not a mean; the last segment's is the honest one"},
+		"bandwidthStdDevGbps":     {AggMax, "the widest spread any segment saw"},
+		"acceleratorCount":        {AggLast, "an inventory fact, not a per-window count"},
+		"nicRxErrors":             {AggSum, "differenced over the window"},
+		"nicTxErrors":             {AggSum, "differenced over the window"},
+		"nicRxCrcErrors":          {AggSum, "differenced over the window"},
+		"nicRxMissedErrors":       {AggSum, "differenced over the window"},
+		"nicTempC":                {AggMax, "the hottest window describes the part"},
+		"forwardMinBandwidthGbps": {AggMin, "the worst forward window across the whole soak"},
+		"reverseMinBandwidthGbps": {AggMin, "likewise, in the other direction"},
+		"directionImbalancePct":   {AggMax, "a ceiling: the widest gap any segment saw between the directions"},
+		"railBandwidthSpreadPct":  {AggMax, "a ceiling: the widest spread across rails any segment saw"},
+		"railsSoaked":             {AggLast, "how many rail pairs the last segment rotated across; summing multiplies the node's rails"},
+		"worstRail":               {AggLast, "names the LAST segment's worst rail"},
 		// The device fold happens INSIDE a window; across windows these are
 		// facts about the last one, and the spreads are ceilings.
-		"deviceCount":             {AggLast, "how many devices the last window measured — a Sum would multiply the board by the segment count"},
-		"worstDeviceIndex":        {AggLast, "names the LAST window's worst device; no ArgMin exists to name the aggregate's"},
+		"deviceCount":             {AggMin, "a device missing from ANY window was not burned in for the whole soak; Last would hide it unless it was the final window, Sum would multiply the board"},
+		"worstDeviceIndex":        {AggAttribution, "names the device behind the aggregate's figure, from the same window"},
+		"worstDevicePciBusId":     {AggAttribution, "travels with worstDeviceIndex, or the slot and the index disagree"},
 		"deviceWindowS":           {AggLast, "one device's window, the same every segment"},
 		"sustainedClockSpreadPct": {AggMax, "the worst window's spread describes the board"},
 		"gemmThroughputSpreadPct": {AggMax, "likewise"},
@@ -584,5 +1014,59 @@ func TestSpreadMetricsAreRegisteredCeilings(t *testing.T) {
 		if strings.HasSuffix(name, "SpreadPct") && !IsSpreadMetric(name) {
 			t.Errorf("%q is registered and named like a spread but is not in SpreadMetrics; the applicability lint would not see it", name)
 		}
+	}
+}
+
+// TestAttributionSubjectsAreOrderedRegisteredMetrics holds the attribution
+// table to the registry. A subject that is unregistered, or that has no order
+// (Last), would give the soak fold nothing to follow, and the attribution
+// would silently fall back to naming the last window's device.
+func TestAttributionSubjectsAreOrderedRegisteredMetrics(t *testing.T) {
+	for kind, name := range attributionSubjects {
+		m, ok := Lookup(name)
+		if !ok {
+			t.Errorf("AttributionSubject(%q) = %q, which is not registered", kind, name)
+			continue
+		}
+		switch m.Aggregation {
+		case AggMin, AggMax:
+		case AggSum:
+			// compute-smoke's subject is a count, and compute-smoke is
+			// burst-only, so it is never folded across windows. A kind that can
+			// be segmented must attribute an ordered figure.
+			if !kind.BurstOnly() {
+				t.Errorf("AttributionSubject(%q) = %q aggregates Sum; a segmentable kind needs a Min or Max subject for the attribution to follow", kind, name)
+			}
+		default:
+			t.Errorf("AttributionSubject(%q) = %q aggregates %q; an attribution can only follow a Min or a Max", kind, name, m.Aggregation)
+		}
+	}
+	for _, name := range Registered() {
+		m, _ := Lookup(name)
+		if m.Aggregation == AggAttribution && m.ThresholdUse != ThresholdUseEvidence {
+			t.Errorf("%q aggregates Attribution but is %q; an identity is evidence, never a gate", name, m.ThresholdUse)
+		}
+	}
+}
+
+// TestRetiredNamesPointAtRegisteredReplacements: the linter tells an author to
+// write the replacement instead, so the replacement must be a name the
+// registry knows and the retired one must not be what the kind still emits.
+func TestRetiredNamesPointAtRegisteredReplacements(t *testing.T) {
+	for kind, names := range retiredNames {
+		for old, repl := range names {
+			if _, ok := Lookup(repl); !ok {
+				t.Errorf("%s: retired %q points at %q, which is not registered", kind, old, repl)
+			}
+			if old == repl {
+				t.Errorf("%s: %q is retired in favour of itself", kind, old)
+			}
+		}
+	}
+	if r, ok := ReplacementFor(KindHostHealth, "eccErrors"); !ok || r != "eccUncorrectedLifetime" {
+		t.Errorf("ReplacementFor(host-health, eccErrors) = %q, %v; want eccUncorrectedLifetime", r, ok)
+	}
+	if _, ok := ReplacementFor(KindGPUBurn, "eccErrors"); ok {
+		t.Error("eccErrors is retired for gpu-burn, which still emits it as its window delta")
 	}
 }

@@ -10,9 +10,11 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
@@ -132,7 +134,31 @@ func podNameForRole(run *burninv1alpha1.BurnInRun, testIndex int, node string, a
 		readable = "-" + role
 	}
 	h := sha256.Sum256([]byte(seed))
-	return fmt.Sprintf("%s-t%d-a%d%s-%s", truncate(run.Name, 36), testIndex, attempt, readable, hex.EncodeToString(h[:4]))
+	return fmt.Sprintf("%s-t%d-a%d%s-%s", truncate(run.Name, 36), testIndex, attempt, readable, hex.EncodeToString(h[:podNameHashBytes(run)]))
+}
+
+// podNameSchemeAnnotation records that a run's pod names carry a 64-bit hash
+// rather than a 32-bit one — issue #627.
+//
+// Every execution of a run with the same test index and attempt differs ONLY in
+// the hash, so 32 bits was the whole of the uniqueness between nodes, and a
+// collision handed one node's pod to another node's execution. The width is
+// chosen when the plan is pinned and read from the run thereafter, because a
+// run in flight across an operator upgrade must keep finding the pods it
+// already created: changing the width under it would look exactly like every
+// pod vanishing at once.
+const podNameSchemeAnnotation = "burnin.glimmer.ai/pod-name-scheme"
+
+// podNameSchemeWide is the only value podNameSchemeAnnotation takes.
+const podNameSchemeWide = "hash64"
+
+// podNameHashBytes is how many bytes of the identity hash a pod name carries:
+// eight for a run pinned by this version, four for one pinned before.
+func podNameHashBytes(run *burninv1alpha1.BurnInRun) int {
+	if run.Annotations[podNameSchemeAnnotation] == podNameSchemeWide {
+		return 8
+	}
+	return 4
 }
 
 // rendezvousServiceName is the headless Service one multi-pod attempt
@@ -417,6 +443,10 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 			VolumeMounts: []corev1.VolumeMount{{
 				Name: name, MountPath: prepareStagingPath,
 			}},
+			// A copy needs no capability, no escalation and no writable root.
+			// See prepareSecurityContext.
+			SecurityContext: prepareSecurityContext(),
+			Resources:       prepareResources(),
 		})
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      name,
@@ -458,6 +488,51 @@ func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, er
 	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
 }
 
+// cpuBenchDefaultCPURequest is what a cpu-bench pod asks for when the test says
+// nothing about CPU. A request makes the scheduler place the pod where a core is
+// actually free, instead of a BestEffort pod landing on a node that is busy.
+//
+// There is deliberately NO default limit. cpu-bench pins one thread per CPU in
+// its affinity mask, and a CFS quota below that many CPUs throttles the pinned
+// threads, which reads as a slow core and condemns healthy hardware. A profile
+// that wants a limit, or the exclusive cores a Guaranteed pod gets under the
+// static CPU manager policy, sets spec.resources itself and is obeyed.
+var cpuBenchDefaultCPURequest = resource.MustParse("1")
+
+// kindDefaultResources fills in CPU for a kind that measures the CPU, only where
+// the test set neither a CPU request nor a CPU limit. Everything the test did
+// set is copied through untouched.
+func kindDefaultResources(kind burninv1alpha1.TestKind, in corev1.ResourceRequirements) corev1.ResourceRequirements {
+	if kind != burninv1alpha1.KindCPUBench {
+		return in
+	}
+	if _, ok := in.Requests[corev1.ResourceCPU]; ok {
+		return in
+	}
+	if _, ok := in.Limits[corev1.ResourceCPU]; ok {
+		return in // a limit alone already becomes the request
+	}
+	out := *in.DeepCopy()
+	if out.Requests == nil {
+		out.Requests = corev1.ResourceList{}
+	}
+	out.Requests[corev1.ResourceCPU] = cpuBenchDefaultCPURequest.DeepCopy()
+	return out
+}
+
+// setRunNodeCount tells the runner how many nodes the run selected, from the
+// PINNED plan's target list. Applied by every caller that holds the plan rather
+// than threaded through podForTest, whose signature a dozen tests share. It
+// interprets nothing: the count is a fact about the run, and what a runner makes
+// of it (an explained skip, today) is the runner's business.
+func setRunNodeCount(pod *corev1.Pod, nodes int) {
+	if pod == nil || len(pod.Spec.Containers) == 0 {
+		return
+	}
+	c := &pod.Spec.Containers[0]
+	c.Env = append(c.Env, corev1.EnvVar{Name: contract.EnvRunNodeCount, Value: strconv.Itoa(nodes)})
+}
+
 // podForTest builds the pod that executes one attempt of one test on one node.
 //
 // rv is nil for a Node-scope execution and names this pod's place in the
@@ -495,7 +570,7 @@ func podForTest(
 	container := corev1.Container{
 		Name:      "runner",
 		Image:     image,
-		Resources: spec.Resources,
+		Resources: kindDefaultResources(spec.Kind, spec.Resources),
 		// Runners that honour a duration read it from the environment; ones
 		// that do not are still bounded by the pod's activeDeadlineSeconds.
 		Env: []corev1.EnvVar{{
@@ -544,6 +619,11 @@ func podForTest(
 		container.Env = append(container.Env, rv.env(run.Namespace)...)
 	}
 
+	// redfish-oob (#680): the endpoint for THIS node and the credential as
+	// secretKeyRef references — see redfish.go. Contract-owned names, so
+	// spec.runner.env cannot override them (refuseReservedEnvOverride).
+	container.Env = append(container.Env, redfishEnv(spec.Redfish, node)...)
+
 	var volumes []corev1.Volume
 	var initContainers []corev1.Container
 	if spec.Runner != nil {
@@ -554,42 +634,6 @@ func podForTest(
 		// and stays true of the rendezvous variables.
 		container.Env = append(container.Env, spec.Runner.Env...)
 		container.ReadinessProbe = spec.Runner.ReadinessProbe
-		if spec.Runner.Privileged || spec.Runner.RunAsUser != nil || len(spec.Runner.Capabilities) > 0 {
-			container.SecurityContext = &corev1.SecurityContext{}
-			if spec.Runner.Privileged {
-				t := true
-				container.SecurityContext.Privileged = &t
-			}
-			// Separate from Privileged, because Linux drops the effective
-			// capability set when a process switches away from root: a privileged
-			// container running as a non-root uid does NOT hold CAP_SYSLOG, which
-			// is what reading /dev/kmsg needs wherever kernel.dmesg_restrict=1.
-			// Granting one and assuming the other is issue #134.
-			if spec.Runner.RunAsUser != nil {
-				uid := *spec.Runner.RunAsUser
-				container.SecurityContext.RunAsUser = &uid
-				// RunAsNonRoot defaults on some clusters via PodSecurity or a
-				// mutating admission policy, and it REFUSES a pod whose uid is 0
-				// — with an error about the image, not about this field. Saying
-				// so explicitly makes the intent legible and the failure legible
-				// if a policy still refuses it.
-				nonRoot := uid != 0
-				container.SecurityContext.RunAsNonRoot = &nonRoot
-			}
-			// #302: the narrower alternative to Privileged for the one grant that
-			// keeps needing exactly one capability rather than the whole
-			// device-cgroup. refuseCapabilitiesWithoutRunAsUserZero (plan.go)
-			// already refused this at plan time if RunAsUser is not 0, so by the
-			// time a pod is built here the combination is known to mean
-			// something rather than silently doing nothing.
-			if len(spec.Runner.Capabilities) > 0 {
-				adds := make([]corev1.Capability, 0, len(spec.Runner.Capabilities))
-				for _, c := range spec.Runner.Capabilities {
-					adds = append(adds, corev1.Capability(c))
-				}
-				container.SecurityContext.Capabilities = &corev1.Capabilities{Add: adds}
-			}
-		}
 		// Host mounts. This runs for EVERY scope and, at Pair scope, for both
 		// roles: podForTest is the one place a runner pod is built, so the server
 		// and the client of a pair get identical host access by construction
@@ -611,6 +655,16 @@ func podForTest(
 		container.VolumeMounts = append(container.VolumeMounts, prepMounts...)
 	}
 
+	// Every grant the test did not name is withheld; see podsecurity.go for
+	// the per-kind table and the reasoning.
+	var readOnlyRoot bool
+	container.SecurityContext, readOnlyRoot = runnerSecurityContext(spec.Kind, spec.Runner)
+	if readOnlyRoot {
+		scratch, scratchMount := scratchVolume(container.VolumeMounts)
+		volumes = append(volumes, scratch...)
+		container.VolumeMounts = append(container.VolumeMounts, scratchMount...)
+	}
+
 	labels := map[string]string{
 		labelRun:     run.Name,
 		labelTest:    testName,
@@ -626,6 +680,7 @@ func podForTest(
 		}
 	}
 
+	noToken := false
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      podNameForRole(run, testIndex, node, attempt, role),
@@ -673,21 +728,25 @@ func podForTest(
 			// that asked for none gets a pod with no initContainers at all —
 			// same reasoning as Volumes below.
 			InitContainers: initContainers,
-			// Nil unless the test declared host mounts or Prepare steps, so a
-			// test that asked for neither gets a pod with no volumes whatsoever.
+			// Nil unless the test declared host mounts or Prepare steps, or its
+			// kind runs with a read-only root (which gets a /tmp emptyDir), so
+			// a test that asked for no host access gets no hostPath volume.
 			Volumes: volumes,
+			// No runner talks to the apiserver: the runner contract is an exit
+			// code and stdout. A token nothing uses is a token anything can
+			// steal.
+			AutomountServiceAccountToken: &noToken,
+			// seccomp RuntimeDefault, plus supplementalGroups (#535) when the
+			// test names any.
+			SecurityContext: podSecurityContext(spec.Runner),
 		},
 	}
 
-	// #535: membership of a host device's own group, the least-privilege way
-	// to open a group-only device node such as AMD's /dev/kfd. Pod-level
-	// because that is where Kubernetes puts it, which also covers Prepare's
-	// initContainers. Nil unless the test asked, so a test that declared none
-	// gets no PodSecurityContext at all.
-	if spec.Runner != nil && len(spec.Runner.SupplementalGroups) > 0 {
-		pod.Spec.SecurityContext = &corev1.PodSecurityContext{
-			SupplementalGroups: append([]int64(nil), spec.Runner.SupplementalGroups...),
-		}
+	if spec.Redfish != nil {
+		// The one runner holding a credential has no use for a
+		// ServiceAccount token as well; it talks to a BMC, not the apiserver.
+		automount := false
+		pod.Spec.AutomountServiceAccountToken = &automount
 	}
 
 	if rv != nil {
@@ -877,6 +936,81 @@ func pendingDetail(pod *corev1.Pod) string {
 	return ""
 }
 
+// interruptedByDeletion reports whether something deleted this pod before its
+// runner finished — issue #617.
+//
+// A pod carrying a deletion timestamp is on its way out: a drain, a taint
+// eviction, the pod garbage collector or a person with kubectl. While it is
+// still running, whatever it reports next is a runner being SIGTERMed, not a
+// measurement. Once it has terminated it may still have finished FIRST (a pod
+// deleted after it exited, which is harmless), and that is told apart from one
+// killed mid-run by when deletion was requested: the deletion timestamp is the
+// END of the grace period, so the request was that minus the grace seconds. A
+// runner that cannot be shown to have exited before then is treated as
+// interrupted — fail closed, since the alternative reads a SIGTERM-trapping
+// exit 0 as a pass.
+//
+// This operator never deletes the pod of an attempt that is still open: killPods
+// runs only after the attempt's Error is durable, and deleteLivePods only after
+// the run is terminal. So a deletion seen here came from outside.
+func interruptedByDeletion(pod *corev1.Pod) bool {
+	if pod.DeletionTimestamp == nil {
+		return false
+	}
+	if _, terminated, _, _ := podOutcome(pod); !terminated {
+		return true
+	}
+	requested := pod.DeletionTimestamp.Time
+	if g := pod.DeletionGracePeriodSeconds; g != nil {
+		requested = requested.Add(-time.Duration(*g) * time.Second)
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != "runner" {
+			continue
+		}
+		if term := cs.State.Terminated; term != nil && !term.FinishedAt.IsZero() {
+			return !term.FinishedAt.Time.Before(requested)
+		}
+	}
+	return true
+}
+
+// interruptionDetail is what the pod says about why it is being deleted, for
+// the Error message: the DisruptionTarget condition the eviction API, the
+// taint manager and the pod GC set, else the pod-level reason. Empty when the
+// deleter said nothing, which a bare kubectl delete does.
+func interruptionDetail(pod *corev1.Pod) string {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
+			d := c.Reason
+			if m := strings.TrimSpace(c.Message); m != "" {
+				d += ": " + m
+			}
+			return clampPodDetail(d)
+		}
+	}
+	if pod.Status.Reason != "" {
+		d := pod.Status.Reason
+		if m := strings.TrimSpace(pod.Status.Message); m != "" {
+			d += ": " + m
+		}
+		return clampPodDetail(d)
+	}
+	return ""
+}
+
+// podOnNode reports whether a fetched pod is really the one this execution
+// created on node — issue #627.
+//
+// A pod NAME is only a hash of the execution's coordinates, and AlreadyExists is
+// tolerated on create (a retried create after a lost response is ordinary), so
+// a name collision would otherwise hand one node's pod to another node's
+// execution and record its result as theirs. The node label and the hostname
+// selector are what podForTest wrote; both must name the node we expect.
+func podOnNode(pod *corev1.Pod, node string) bool {
+	return pod.Labels[labelNode] == node && pod.Spec.NodeSelector[corev1.LabelHostname] == node
+}
+
 // podLive reports whether a pod is still occupying its node.
 //
 // This is the unit MaxConcurrentNodes is enforced in, so it must answer the
@@ -917,6 +1051,48 @@ func podStarted(pod *corev1.Pod) bool {
 	default:
 		return false
 	}
+}
+
+// runnerImageID is the image the kubelet says the pod's runner container ran,
+// or "" when that container never started. The value is the runtime's own
+// report, normally "registry/repo@sha256:…"; the "docker-pullable://" and
+// "docker://" scheme prefixes some runtimes add are dropped so one image reads
+// the same whichever runtime ran it.
+func runnerImageID(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != "runner" {
+			continue
+		}
+		id := strings.TrimPrefix(cs.ImageID, "docker-pullable://")
+		return strings.TrimPrefix(id, "docker://")
+	}
+	return ""
+}
+
+// noteRunnerImages adds what each pod's runner container ran to
+// res.RunnerImages, keeping the list sorted and de-duplicated. It only ever
+// adds: an image that ran in an earlier attempt still ran. Reports whether the
+// result changed.
+func noteRunnerImages(res *burninv1alpha1.TestResult, pods ...*corev1.Pod) bool {
+	changed := false
+	for _, pod := range pods {
+		id := runnerImageID(pod)
+		if id == "" {
+			continue
+		}
+		i := sort.SearchStrings(res.RunnerImages, id)
+		if i < len(res.RunnerImages) && res.RunnerImages[i] == id {
+			continue
+		}
+		res.RunnerImages = append(res.RunnerImages, "")
+		copy(res.RunnerImages[i+1:], res.RunnerImages[i:])
+		res.RunnerImages[i] = id
+		changed = true
+	}
+	return changed
 }
 
 // attemptStart is when an execution began: the kubelet's own StartTime when it

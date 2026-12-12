@@ -15,8 +15,8 @@
 #                           carries are unmodified upstream and are not
 #                           linked into our binary. See README "Licensing".
 
-ARG GO_IMAGE=golang:1.26
-ARG BASE_IMAGE=gcr.io/distroless/static-debian13
+ARG GO_IMAGE=golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
+ARG BASE_IMAGE=gcr.io/distroless/static-debian13@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 
 # ── build ─────────────────────────────────────────────────────────────────────
 # BUILDPLATFORM + GOOS/GOARCH: a pure-Go binary with no cgo and no external

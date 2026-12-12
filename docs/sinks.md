@@ -33,6 +33,28 @@ verdict should not have to pull in client-go to do it.
    mode and sends `false`. An absent key is an operator or CLI before v0.10.4,
    which left `false` out. See [below](#baseline--a-passed-that-certifies-nothing).
 
+## What each terminal run phase means
+
+A run's phase is derived from its **required** tests only. A test with
+`required: false` still appears in `results[]`, but it cannot move the run's
+phase. Where required tests disagree, the precedence is **Failed beats Error
+beats Passed**:
+
+- **`Failed`** — at least one required test settled `Failed`, which means it
+  measured a failure (a threshold was not met, or the runner reported a fault).
+  An errored sibling does not weaken it. `status.errored` is context for the
+  run, not a reason to call the hardware unjudged.
+- **`Error`** — no required test failed, and at least one required test errored.
+  That test was never measured, so the hardware is unjudged. This includes a
+  result the operator could not resolve from the run's own spec.
+- **`Passed`** — no required test failed or errored. A skipped test counts toward
+  neither outcome: a test the hardware cannot take is not evidence either way,
+  so a required test that skipped does not stop the run passing.
+
+The Pair rule (`Error` > `Fail`, see [invariants §3](dev/invariants.md)) is about
+the two ends of one Pair test. It says nothing about how a run settles. Across
+the devices of one test the precedence is `Fail` > `Error`.
+
 ---
 
 ## A worked envelope
@@ -102,15 +124,15 @@ the block.
       "startedAt": "2026-08-08T04:07:35Z",
       "finishedAt": "2026-08-08T04:08:02Z",
       "metrics": { "xidEvents": "0", "pcieReplayErrors": "0" },
-      "message": "ECC is not exposed by NVML on this part [not evaluated: eccErrors is unmeasurable on this hardware]",
+      "message": "ECC is not exposed by NVML on this part [not evaluated: eccUncorrectedLifetime is unmeasurable on this hardware]",
       "notEvaluated": [
-        { "metric": "eccErrors", "reason": "unmeasurable on this hardware" }
+        { "metric": "eccUncorrectedLifetime", "reason": "unmeasurable on this hardware" }
       ],
       "applied": [
         { "index": 0, "metric": "xidEvents", "comparison": "Equal", "value": "0" },
         { "index": 1, "metric": "pcieReplayErrors", "comparison": "Equal", "value": "0" }
       ],
-      "unmeasurable": ["eccErrors"]
+      "unmeasurable": ["eccUncorrectedLifetime"]
     },
     {
       "name": "dcgm-diagnostics",
@@ -152,7 +174,7 @@ What is worth reading closely:
   only the first violation and is frozen at that behaviour; `violations` is the
   complete list. A test that missed three different gates delivers one sentence
   about the first. Never parse `message`.
-- **`host-fault-counters` passed with a gate that never ran.** `eccErrors` is in
+- **`host-fault-counters` passed with a gate that never ran.** `eccUncorrectedLifetime` is in
   `unmeasurable` because the runner positively declared it cannot measure ECC on
   this part, so the profile's `RequiredIfMeasurable` gate on it appears in
   `notEvaluated` instead of being applied. That is *not* the same as a passing
@@ -170,6 +192,35 @@ What is worth reading closely:
 
 ---
 
+## S3 sink
+
+`type: S3` PUTs each envelope as `<prefix>runs/<run uid>/<deliveryId>.json` in an
+S3-compatible bucket (path-style, `https` only). The key is derived from the
+envelope, so a retry overwrites its own object. Requests are signed with AWS
+Signature V4, implemented on the standard library; credentials are read from the
+Secret named by `credentialsSecretRef`, keys `accessKeyId`, `secretAccessKey` and
+optionally `sessionToken`. The Secret must be labelled
+`burnin.glimmer.ai/sink-credential: "true"`; an unlabelled one is refused with a
+permanent error naming the label. `burnin history ingest` reads a synced copy of the
+bucket as it is.
+
+```yaml
+spec:
+  type: S3
+  s3:
+    endpoint: https://s3.eu-west-1.amazonaws.com
+    bucket: burnin-history
+    region: eu-west-1
+    prefix: fleet-a/
+    credentialsSecretRef: {name: burnin-s3}
+```
+
+```sh
+kubectl create secret generic burnin-s3 --from-literal=accessKeyId=... --from-literal=secretAccessKey=...
+kubectl label secret burnin-s3 burnin.glimmer.ai/sink-credential=true
+```
+
+
 ## The envelope, field by field
 
 ### Top level
@@ -185,6 +236,7 @@ What is worth reading closely:
 | `cancelReason` | Present only when `phase` is `Cancelled`. Distinguishes an operator-requested stop from a deadline expiry — opposite meanings about the hardware. |
 | `checkpointSequence` | Present only when `reason` is `Checkpoint`. The ordering key for a run's progress record; checkpoints can arrive out of order and this is what puts them back. |
 | `progress` | The operator's planned executions and the nodes under test: `plannedExecutions` (results the pinned plan owes: one per target node for a Node-scope test, one per Pair or Group test; repeats count once), `nodes` (the plan's targets, in plan order) and `currentNodes` (nodes with an execution in flight now, in `nodes` order; empty on a terminal delivery). Absent from an operator that does not send it, which a consumer reads as not observed, never as zero. Never sent by the `burnin` CLI. |
+| `pairMatrix` | Optional and additive. Present only when the run had a `pairSchedule` test. It holds one entry per matrix, or one per rail for `RailByRail`, with: `pairs`, `waves`, `settled`, the per-node fold (`nodes[]` with `failedWith`/`passedWith`/`suspect`, plus `suspectNodes` and `suspectLinks`), the compared `metric` with each pair's value in `links[]`, `worstLink`/`worstValue`/`bestValue`/`spreadPercent`, and the `artifact` ref of the node-by-node matrix once every pair has settled. It is ATTRIBUTION, never a verdict: each pair is already an entry in `results` naming both nodes. Absence means the run had no matrix, never that it had no suspects. Never sent by the `burnin` CLI. See [pair-matrix.md](pair-matrix.md). |
 | `run` | Which run this describes. See below. |
 | `producer` | The build that produced this envelope: `name` (`glimmer-burnin-operator` or `burnin`), `version` (the stamped release, or `(devel)` for an unstamped build — never guessed) and `commit`. When a runner or verdict defect is found later, this is how a consumer finds which of its stored results came from the affected build. |
 | `cluster` | Which cluster it came from. Optional; see below. |
@@ -233,6 +285,7 @@ until anybody aggregates, replays or archives envelopes.
 | `artifacts` | Non-metric evidence, **by reference**. The payload is not in the envelope. |
 | `variantAxes` | The matrix labels this cell came from — `{"precision": "fp4"}`. Group a sweep by these rather than by splitting test names on a hyphen, which works until a variant is called `fp8-dense` and then works wrongly and silently. |
 | `segments` | Present **only for a segmented soak**, absent for an ordinary execution. See below. |
+| `runnerImages` | The runner images this test **executed**, sorted, across every attempt and pod (both ends of a Pair, every rank of a Group). In-cluster, the kubelet's `imageID` (normally `repo@sha256:…`, the digest that ran); from `burnin run`, the reference handed to the container runtime. Absent when no container started — read that as "unknown", never as "the default image". A signed verdict's predicate names these. |
 
 ### Synthetic results — a run that never got as far as hardware
 
@@ -400,10 +453,14 @@ Two ordering facts that follow from the code and are worth designing around:
 
 | | |
 |---|---|
-| **In-process retry** | 2 attempts, ~1 s apart, bounded by a 15 s timeout that covers the *whole fan-out across every sink named by the profile*. Size your handler accordingly. |
-| **Non-terminal deliveries** | Not re-scheduled. A missed `Running` phase change or a missed `TestCompleted` is not replayed; the next checkpoint and the terminal envelope carry the cumulative state anyway. |
-| **Checkpoints** | Deliberately not retried. Each carries the whole cumulative state, so a retry would only queue a stale snapshot behind a fresher one. |
-| **The terminal envelope** | **Is** retried, because it is the one delivery with no later transition to carry it. The run records it as pending on itself and re-sends every 5 minutes until a sink accepts. |
+| **Off the reconcile path** | Deliveries are queued to a bounded in-memory outbox and sent by its own workers, one entry per sink. A slow or black-holed endpoint never delays a run's reconcile — not its own, and not any other run's pod kill or cordon release. |
+| **Retry** | Each attempt to each sink is bounded by 15 s on its own. Transient failures (transport errors, 5xx, 408, 429) are retried with per-delivery exponential backoff from 2 s up to 2 min, for up to 6 attempts. Permanent failures are not retried. |
+| **Non-terminal deliveries** | Retried within those 6 attempts, then dropped. A missed `Running` phase change or a missed `TestCompleted` is not replayed after that; the next checkpoint and the terminal envelope carry the cumulative state anyway. |
+| **Checkpoints** | A newer checkpoint *replaces* an older one still waiting in the outbox, so a stale snapshot is never queued behind a fresher one. The latest undelivered checkpoint's sequence is kept on the run (annotation `burnin.glimmer.ai/pending-checkpoint-delivery`, one integer), so a manager restart re-sends it rather than losing it; the envelope re-sent carries the run's state at that moment under the same `deliveryId`. The marker is cleared when the checkpoint settles or the run reaches a verdict, which supersedes it. |
+| **The terminal envelope** | **Is** retried until a sink accepts it or the maximum age passes, because it is the one delivery with no later transition to carry it. The run records it as pending on itself — durably, so a manager restart that loses the in-memory outbox loses nothing — and re-submits it every 5 minutes; the outbox wakes the run as soon as it settles. A permanent failure is recorded on the run as a `TerminalDeliveryFailed` condition (reason `PermanentSinkError`) and Event, and not retried. |
+| **Maximum age** | A delivery still failing transiently `--sink-delivery-max-age` (default 24 h) after it became owed is given up — never silently: it is logged and counted, and for the terminal envelope the run gets `TerminalDeliveryFailed` with reason `DeliveryMaxAgeExceeded` and an Event, and stops owing it, so its TTL is no longer held by a dead sink. The age counts from the run's `finishedAt` (terminal) or the checkpoint's window, so a manager restart does not reset it. The verdict itself is never affected. |
+| **Circuit breaker** | Per sink. `--sink-breaker-threshold` (default 5) consecutive transient failures open it; while open nothing is sent to that sink and waiting deliveries spend no attempts. After `--sink-breaker-cooldown` (default 1 min) one delivery goes through as a probe: success closes the breaker, a transient failure opens it for another cooldown. Permanent failures neither trip nor reset it. The state is on the BurnInSink as the `CircuitOpen` condition (`True`/`Open` or `HalfOpen`, `False`/`Closed`) and as `CircuitOpen`/`CircuitHalfOpen`/`CircuitClosed` Events on the sink. |
+| **Metrics** | On the manager's `/metrics`: `burnin_operator_sink_outbox_depth` (deliveries not yet settled), `burnin_operator_sink_outbox_attempts_total{namespace,sink,result}` (`success`, `transient`, `permanent`), `burnin_operator_sink_outbox_failures_total{namespace,sink,reason}` (`permanent`, `exhausted`, `expired`) and `burnin_operator_sink_circuit_state{namespace,sink}` (0 closed, 1 half-open, 2 open). |
 | **A failed delivery never fails the run.** | A broken webhook must not stop hardware acceptance. The error lands on the BurnInSink's `status.lastError`, and `status.lastDelivery` records the last success — that is where an operator looks for delivery health, not the controller log. |
 
 ---
@@ -449,7 +506,7 @@ its verdict lives only on the BurnInRun object.
 
 | Type | Direction | Use it for | Hard limit |
 |---|---|---|---|
-| `Webhook` | push, over HTTPS | The real integration. An external control plane, an ingest service, anything that must not lose a verdict. | Your endpoint must answer within the 15 s fan-out budget. |
+| `Webhook` | push, over HTTPS | The real integration. An external control plane, an ingest service, anything that must not lose a verdict. | Your endpoint must answer one attempt within 15 s. |
 | `ConfigMap` | write, in-cluster | Fleets with no egress. | ~900 KiB for the **whole ConfigMap**, across every run delivering to it. |
 | `Prometheus` | pull, scraped | Dashboards and alerts. | Not durable. Never gate acceptance on it. |
 
@@ -483,19 +540,76 @@ How the operator reads your response status:
 | other 4xx | **permanent**. Retrying sends identical bytes and gets an identical answer while hiding the cause behind attempt counts. Bad credentials land here, which is exactly the case worth surfacing on attempt one rather than attempt six. |
 | 5xx, transport failure (DNS, refused, timeout) | retryable |
 
-Up to 2048 bytes of your response body are quoted back in the operator's error
-message and onto the sink's `status.lastError`, so a useful error string is
+Up to 256 bytes of your response body are quoted back in the operator's error
+message and onto the sink's `status.lastError` — control characters removed and
+the bearer token scrubbed should you echo it — so a short, useful error string is
 worth returning.
 
-`insecureSkipVerify: true` disables TLS verification and exists for development.
-It is a field on the CRD rather than a hidden flag so that using it is visible
-in the object anybody can read.
+**Signatures.** With the operator started with `--envelope-signing-key` (Helm:
+`envelopeSigning.secretName`), every POST also carries `Burnin-Attestation`,
+a base64 DSSE attestation over the exact body; see
+[bare-metal.md](bare-metal.md) for how to check it. For a receiver that cannot
+verify DSSE, set `hmacSecretRef` to a Secret key holding a shared key of at
+least 32 bytes:
+
+```yaml
+  webhook:
+    url: https://results.example.com/api/v1/burnin
+    hmacSecretRef:
+      name: burnin-webhook-hmac
+      key: key
+```
+
+Every POST then carries `Burnin-Signature-256: sha256=<hex HMAC-SHA256 of the
+body>`, with the key's bytes used exactly as stored (a trailing newline is part
+of the key). Compare it in constant time over the raw body before parsing. It
+proves the sender holds a key you also hold: it authenticates the channel, not
+the verdict's origin, which only the attestation does. A missing Secret or a
+key shorter than 32 bytes is a permanent error; the sink never falls back to
+sending without the header.
+
+
+**Transport security is the operator's call, not the sink author's.**
+
+| | Default | Operator flag |
+|---|---|---|
+| `https://` | allowed | — |
+| `http://` with no credential | **refused** | `--sink-allow-plain-http` |
+| `http://` with `tokenSecretRef`, or userinfo in the URL | **refused** | none: a credential is never sent in clear text |
+| `insecureSkipVerify: true` | **refused** (not silently ignored) | `--sink-allow-insecure-skip-verify` |
+
+A refusal is a permanent error on the sink's `status.lastError`, and the token
+Secret is not even read. Pass the flags through the chart's `extraArgs`.
+
+**URLs are redacted to scheme and host** everywhere the operator writes about a
+sink — `status.lastError`, Events, logs and the CLI's output — because a path,
+query string or userinfo frequently carries a credential of its own.
 
 **A misconfigured sink fails immediately, not slowly.** A `Webhook` type with no
 `webhook` block, a Secret that does not exist, a missing key, or an empty value
 is a permanent error at build time, reported on the sink's `status.lastError` on
 the first attempt: a sink pointing at a Secret that does not exist will not start
 working because the operator asked again.
+
+### OTLP
+
+```yaml
+spec:
+  type: OTLP
+  otlp:
+    endpoint: https://collector.example:4318   # base URL, no signal path
+    tokenSecretRef: {name: otlp-token, key: token}   # optional
+```
+
+POSTs OTLP/HTTP JSON: metrics to `<endpoint>/v1/metrics` on every delivery, and
+logs to `<endpoint>/v1/logs` for verdict events only (`burnin.test.settled` on a
+TestCompleted delivery, `burnin.run.settled` on a terminal phase change).
+Metric names and the Error/Failed distinction are described in
+[reports](./reports.md#ocp-diag-and-otlp). Status handling matches the webhook.
+
+A bearer token is **refused at build time with a plain `http` endpoint**: no
+credential is ever sent unencrypted. Endpoints must be `http`/`https` with a
+host and no embedded credentials.
 
 ### ConfigMap
 
@@ -506,14 +620,36 @@ spec:
     name: burnin-results
 ```
 
-Each envelope is stored as one entry keyed by its `deliveryId`, in the sink's
-namespace. That makes it idempotent by construction — a redelivery overwrites
-the same key rather than appending a duplicate.
+Each phase or test envelope is stored as one entry keyed by its `deliveryId`, in
+the sink's namespace. That makes it idempotent by construction — a redelivery
+overwrites the same key rather than appending a duplicate.
+
+Checkpoints are different: each carries the whole cumulative state, so a run
+keeps ONE entry, `checkpoint-<run uid>`, that every checkpoint overwrites. A
+checkpoint is also evictable. If a phase or test delivery would not fit, the
+sink deletes checkpoints (any run's) to make room, so a long soak's mid-flight
+evidence can never cause its final verdict to be refused.
+
+With the operator started with `--envelope-signing-key`, each entry is signed:
+`binaryData["<deliveryId>.dsse.json"]` holds the same DSSE attestation a
+webhook delivery carries, as JSON. It is in `binaryData` so that `data` still
+holds nothing but envelopes. To check a sink:
+
+```sh
+kubectl get configmap burnin-results -o json > cm.json
+burnin verify --key PUB.pem --configmap cm.json [--entry DELIVERY_ID]
+```
+
+An unsigned entry, an entry changed since it was signed, a signed verdict that
+disagrees with its entry, an attestation whose entry has been deleted, and an
+empty ConfigMap each fail (exit 1). An entry is never stored unsigned while a
+signing key is configured: a signing failure is retried.
 
 The limit is the one to plan for. etcd caps an object at about 1 MiB, and this
-sink refuses **permanently** once the ConfigMap would exceed ~900 KiB, with an
-error telling you to rotate or shard it. It fails loudly rather than writing an
-object the apiserver will reject or silently dropping a verdict to make room.
+sink refuses **permanently** once the ConfigMap would exceed ~900 KiB even after
+every checkpoint is evicted, with an error telling you to rotate or shard it. It
+fails loudly rather than writing an object the apiserver will reject or silently
+dropping a verdict to make room.
 The ConfigMap is not owned by any run, so it accumulates across runs until
 something rotates it. Point long-lived or high-volume profiles at separate
 sinks.
@@ -549,7 +685,12 @@ The series (all gauges):
 | `burnin_test_metric` | `namespace`, `run`, `test`, `kind`, `scope`, `node`, `metric`, `unit`, `threshold_use` |
 
 Plus `burnin_exporter_runs_tracked`, `burnin_exporter_runs_evicted_total` and
-`burnin_exporter_metrics_dropped_total{reason=…}` for the exporter's own health.
+`burnin_exporter_metrics_dropped_total{reason=…}` for the exporter's own health,
+and `burnin_run_stuck{namespace,run}`, which is 1 while a run has decided its
+terminal phase but cannot write it to status (its pods and cordons are released
+regardless; the run's `burnin.glimmer.ai/terminating` annotation names the
+phase). It is set by the controller, not from an envelope, and is absent
+otherwise. Alert on it. The run also gets a Warning Event `StatusWriteFailing`.
 
 Four things that will surprise you if nobody says them:
 
@@ -601,6 +742,29 @@ both read would change acceptance reporting for both.
 **What a consumer should do with a field it does not recognise: ignore it.** A
 new field is not a schema break and does not warrant rejecting the envelope.
 Reject on `version` alone.
+
+**Compatibility rules within a version.**
+
+- Fields are only **added**. A field is never removed, renamed, retyped or
+  given a new meaning without a new `version`.
+- A new optional field is `omitempty` and its absence means *not observed*.
+- A reader **ignores unknown fields** and rejects on `version` alone.
+  `pkg/contract` decodes tolerantly, and `TestEnvelopeDecodeIgnoresUnknownFields`
+  pins it.
+- The JSON Schema for the envelope is generated from the Go types and committed
+  at [`pkg/contract/schema/envelope.schema.json`](../pkg/contract/schema/envelope.schema.json).
+  Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
+  fails when the committed copy is stale. The schema does not set
+  `additionalProperties: false`, on purpose.
+- `schemaVersionMajor` is an integer, currently `1`, that increments only on a
+  breaking change. Refuse an envelope whose value is greater than the one you
+  understand; treat an absent value as `1`. `burnin report` and `burnin compare`
+  follow exactly this rule ([reports.md](reports.md)). The string `version` is
+  unchanged.
+- A `checkpoint` envelope may carry `delta`: the metrics that changed since
+  checkpoint `delta.sinceSequence`. The envelope is still sent in full, so a
+  consumer may ignore `delta`. It is absent on the first checkpoint and after an
+  operator restart; absent means "not computed", never "nothing changed".
 
 **What a consumer should do with a field it expected and did not get:** treat
 absence as absence, not as zero. Every optional field here is `omitempty`, and
@@ -722,6 +886,8 @@ sets.
 - [docs/concepts.md](concepts.md) — the CRDs, the scopes, how a run proceeds
 - [docs/thresholds.md](thresholds.md) — authoring gates, applicability, the linter
 - [docs/reports.md](reports.md) — turning stored envelopes into a report
+- [docs/integrations.md](integrations.md) — `burnin integrate`: writing a verdict into NetBox, Nautobot,
+  MAAS, Ironic, Kubernetes or Metal3
 - [docs/runner-contract.md](runner-contract.md) — where the metrics, the
   `n/a` sentinel and the artifact fences come from
 - [docs/dev/invariants.md](dev/invariants.md) — the rules this page describes the

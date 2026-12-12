@@ -1,0 +1,86 @@
+{
+  "version": "burnin.glimmer.ai/v1alpha1",
+  "baseline": true,
+  "deliveryId": "fixture-delivery",
+  "reason": "RunPhaseChanged",
+  "sentAt": "2025-06-15T14:26:40Z",
+  "run": {
+    "namespace": "burnin",
+    "name": "run-1",
+    "uid": "uid-1",
+    "profile": "acceptance"
+  },
+  "cluster": {
+    "name": "c",
+    "uid": "cu"
+  },
+  "phase": "Failed",
+  "fingerprint": {
+    "gpuModel": "NVIDIA GB10"
+  },
+  "results": [
+    {
+      "name": "fp4",
+      "kind": "compute-smoke",
+      "scope": "Node",
+      "phase": "Failed",
+      "nodes": [
+        "n1"
+      ],
+      "startedAt": "2025-06-15T14:20:00Z",
+      "finishedAt": "2025-06-15T14:26:00Z",
+      "metrics": {
+        "throughputTflops": "108.77"
+      },
+      "message": "below",
+      "violations": [
+        {
+          "index": 0,
+          "metric": "throughputTflops",
+          "cause": "Measurement",
+          "kind": "Below",
+          "reason": "r"
+        }
+      ],
+      "notEvaluated": [
+        {
+          "metric": "m",
+          "reason": "r"
+        }
+      ],
+      "applied": [
+        {
+          "index": 1,
+          "metric": "a",
+          "comparison": "\u003e=",
+          "value": "1"
+        }
+      ],
+      "unmeasurable": [
+        "eccErrors"
+      ],
+      "artifacts": [
+        {
+          "name": "dcgmi",
+          "mediaType": "application/json",
+          "sizeBytes": 1,
+          "digest": "sha256:0"
+        }
+      ],
+      "variantAxes": {
+        "precision": "fp4"
+      },
+      "segments": {
+        "completed": 1,
+        "required": 2,
+        "segmentSeconds": 60
+      }
+    }
+  ],
+  "summary": {
+    "passed": 0,
+    "failed": 1,
+    "errored": 0,
+    "skipped": 0
+  }
+}

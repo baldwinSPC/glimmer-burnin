@@ -104,7 +104,7 @@ func TestHandshakeEndToEndOnAFabricLikeAddress(t *testing.T) {
 		errCh <- err
 	}()
 
-	v, err := dialGuard("127.0.0.1", port, 5*time.Second)
+	v, err := dialGuard(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second)
 	if err != nil {
 		t.Fatalf("dialGuard: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestHandshakeRelaysARefusalToTheClient(t *testing.T) {
 	port := freePort(t)
 	go func() { _, _ = runGuardListener(port, 5*time.Second, "wlan0", "wlan0", netnsHost) }()
 
-	v, err := dialGuard("127.0.0.1", port, 5*time.Second)
+	v, err := dialGuard(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second)
 	if err != nil {
 		t.Fatalf("dialGuard: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestServeGuardIgnoresABareProbeConnection(t *testing.T) {
 
 	// The listener's own goroutine start-up is otherwise a race; wait for it
 	// exactly as a real client would (waitForListener, from main.go).
-	if err := waitForListener("127.0.0.1", port, 2*time.Second); err != nil {
+	if err := waitForListener(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second); err != nil {
 		t.Fatalf("guard listener never came up: %v", err)
 	}
 
@@ -164,7 +164,7 @@ func TestServeGuardIgnoresABareProbeConnection(t *testing.T) {
 	probe.Close()
 
 	// The real client, after the probe.
-	v, err := dialGuard("127.0.0.1", port, 5*time.Second)
+	v, err := dialGuard(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second)
 	if err != nil {
 		t.Fatalf("dialGuard after a bare probe: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestDialGuardRetriesAcrossTheOrderingGap(t *testing.T) {
 	}()
 
 	start := time.Now()
-	v, err := dialGuard("127.0.0.1", port, 10*time.Second)
+	v, err := dialGuard(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 10*time.Second)
 	if err != nil {
 		t.Fatalf("dialGuard: %v", err)
 	}

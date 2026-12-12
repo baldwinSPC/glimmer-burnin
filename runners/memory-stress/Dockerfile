@@ -24,13 +24,13 @@
 # This runner never touches the accelerator, so unlike compute-smoke it sets no
 # NVIDIA_* environment and needs no GPU.
 
-ARG SAT_BUILD_IMAGE=debian:bookworm-slim
-ARG GO_IMAGE=golang:1.26-bookworm
+ARG SAT_BUILD_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+ARG GO_IMAGE=golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
 # The runtime base is the SAME Debian release as the stressapptest build stage,
 # so the glibc the binary was linked against is the glibc it runs on.  Moving
 # one without the other is how a runner starts failing with GLIBC_2.xx errors on
 # every node at once.
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
 
 # ── stressapptest: built from source, never vendored ──────────────────────────
 FROM ${SAT_BUILD_IMAGE} AS sat-build

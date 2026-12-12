@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -95,13 +96,14 @@ func serveGuard(guardPort int, within time.Duration) (guardResult, error) {
 // these tests run on, the same reason classifyRoute (mgmtguard.go) takes its
 // inputs rather than reading them.
 func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string, ns netnsKind) (guardResult, error) {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", guardPort))
 	if err != nil {
 		return guardResult{}, fmt.Errorf("could not bind the guard rendezvous port :%d (%v): the "+
 			"accept-then-classify handshake needs it to learn which interface the peer actually reaches "+
 			"this node through", guardPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	deadline := time.Now().Add(within)
 	for {
@@ -124,7 +126,7 @@ func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string
 
 		local, isHello := readHello(conn)
 		if !isHello {
-			conn.Close()
+			_ = conn.Close()
 			continue // a health probe or stray connection; keep waiting for the real peer
 		}
 
@@ -140,7 +142,7 @@ func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string
 		}
 
 		respondGuard(conn, result)
-		conn.Close()
+		_ = conn.Close()
 		return result, nil
 	}
 }
@@ -197,13 +199,16 @@ func respondGuard(conn net.Conn, result guardResult) {
 // waitForListener does not trust iperf3's own start-up ordering below), and
 // read what the server decided about ITS OWN path — the half of the guard
 // this client cannot establish any other way.
-func dialGuard(host string, guardPort int, within time.Duration) (guardVerdict, error) {
+func dialGuard(peers *peerAllowlist, host string, guardPort int, within time.Duration) (guardVerdict, error) {
 	deadline := time.Now().Add(within)
 	addr := net.JoinHostPort(host, strconv.Itoa(guardPort))
 
 	var lastErr error
 	for attempt := 1; ; attempt++ {
-		v, err := tryGuardHandshake(addr)
+		v, err := tryGuardHandshake(peers, host, guardPort)
+		if errors.Is(err, errPeerRefused) {
+			return guardVerdict{}, err
+		}
 		if err == nil {
 			if attempt > 1 {
 				logf("tcp-baseline: guard handshake with %s succeeded after %d attempt(s)", addr, attempt)
@@ -218,12 +223,12 @@ func dialGuard(host string, guardPort int, within time.Duration) (guardVerdict, 
 	}
 }
 
-func tryGuardHandshake(addr string) (guardVerdict, error) {
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+func tryGuardHandshake(peers *peerAllowlist, host string, guardPort int) (guardVerdict, error) {
+	conn, err := peers.dial("tcp", host, guardPort, 5*time.Second)
 	if err != nil {
 		return guardVerdict{}, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	if _, err := fmt.Fprintf(conn, "%s\n", guardHello); err != nil {

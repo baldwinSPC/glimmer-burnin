@@ -13,7 +13,9 @@
 
 #include "collective_bw.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace burnin;
@@ -99,6 +101,53 @@ void testSweep() {
 	      "the alg figure comes from the peak's own row, not from a separate maximum");
 }
 
+// The messageBytes axis (#352): the same refusals and the same metric names as
+// the NVIDIA runner (runners/nccl/msgsweep_nccl_test.go asserts the Go side
+// against pkg/contract; these expectations are the same table).
+void testSweepAxis() {
+	std::string tok;
+	check(SizeToken(8, &tok) && tok == "8B", "8 is 8B");
+	check(SizeToken(4096, &tok) && tok == "4KiB", "4096 is 4KiB");
+	check(SizeToken(65536, &tok) && tok == "64KiB", "65536 is 64KiB");
+	check(SizeToken(256ull << 20, &tok) && tok == "256MiB", "256 MiB");
+	check(SizeToken(4ull << 30, &tok) && tok == "4GiB", "4 GiB is the bound");
+	check(!SizeToken(8ull << 30, &tok) && !SizeToken(1000, &tok) && !SizeToken(0, &tok),
+	      "past the bound, not a power of two, and zero have no name");
+
+	std::vector<std::uint64_t> sizes;
+	std::string err;
+	check(ParseSweepSizes("", "", &sizes, &err) && sizes.empty(), "an unset axis is no sweep");
+	check(ParseSweepSizes(" 1048576, 8,65536 ", "", &sizes, &err) && sizes.size() == 3 && sizes[0] == 8 &&
+	          sizes[2] == 1048576,
+	      "the axis parses and sorts");
+	for (const char *bad : {"64KiB", "4096,abc", "0", "-4", "1000", "2", "4096,4096", "8589934592",
+	                        "4,8,16,32,64,128,256,512,1024", ""}) {
+		if (std::string(bad).empty()) continue;
+		check(!ParseSweepSizes(bad, "", &sizes, &err) && !err.empty(), bad);
+	}
+	check(!ParseSweepSizes("65536", "1048576", &sizes, &err), "the axis and BURNIN_NCCL_SIZES together are refused");
+	check(ParseSweepSizes("", "8,1048576", &sizes, &err) && sizes.empty(),
+	      "BURNIN_NCCL_SIZES alone is not this parser's business");
+
+	// The default-sweep fixture msgsweep_nccl_test.go uses, same expectations.
+	const std::vector<SweepPoint> pts = {{8, 0.0002, 41.18},
+	                                     {1048576, 8.7381, 120.0},
+	                                     {8388608, 11.6508, 720.0},
+	                                     {67108864, 11.9410, 5620.0},
+	                                     {268435456, 11.9838, 22400.0}};
+	const std::string lines = SweepMetricLines(pts);
+	for (const char *want : {"busBandwidthAt8BGBs=0.00\n", "busBandwidthAt1MiBGBs=8.74\n",
+	                         "busBandwidthAt256MiBGBs=11.98\n", "latencyAt8BUs=41.18\n",
+	                         "latencyAt256MiBUs=22400.00\n", "busBandwidthPlateauGBs=11.86\n",
+	                         "busBandwidthKneeBytes=1048576\n"}) {
+		check(lines.find(want) != std::string::npos, want);
+	}
+	double plateau = 0;
+	std::uint64_t knee = 0;
+	check(!SweepShape({pts[0], pts[1]}, &plateau, &knee), "two points have no shape");
+	check(SweepMetricLines({{1000, 1, 1}}).empty(), "a size with no family name gets no line");
+}
+
 void testParseCollective() {
 	Collective c;
 	check(ParseCollective("", &c) && c == Collective::AllReduce, "empty string is the default, AllReduce");
@@ -175,7 +224,14 @@ void testDecideNodeScope() {
 	for (int devs : {2, 3, 8}) {
 		NodeScopeDecision d = DecideNodeScope(devs);
 		check(!d.Skip, "two or more devices: does not skip");
+		check(!DecideNodeScope(devs, 1).Skip, "a node count never turns a capable node into a skip");
 	}
+	check(DecideNodeScope(1, 1).Reason.find("only one node in scope for a collective; nothing to pair with") != std::string::npos,
+	      "one node in scope: the reason says so");
+	check(DecideNodeScope(1, 0).Reason.find("only one node in scope") == std::string::npos,
+	      "unknown node count: the reason claims nothing about nodes");
+	check(DecideNodeScope(1, 4).Reason.find("only one node in scope") == std::string::npos,
+	      "four nodes in scope: the reason does not claim one");
 }
 
 // simulateAllToAll and testSeedPlanMustMatchUsePlan mirror
@@ -225,12 +281,37 @@ void testSeedPlanMustMatchUsePlan() {
 	      "the same holds at the largest size, where the bug was invisible");
 }
 
+void testTransport() {
+	using burnin::ClassifyTransport;
+	const std::string nvl = "Pattern 4, crossNic 0, nChannels 16, bw 40.0/40.0, type NVL/PIX, sameChannels 1\n";
+	const std::string pcie = "Pattern 4, crossNic 0, nChannels 2, bw 12.0/12.0, type PHB/PIX, sameChannels 1\n";
+	const std::string p2p = "Channel 00/0 : 0[0] -> 1[1] via P2P/CUMEM\n";
+	check(ClassifyTransport(nvl + p2p) == "nvlink", "P2P over an NVL-typed graph is nvlink");
+	check(ClassifyTransport("Pattern 4, crossNic 0, nChannels 2, bw 9.0/9.0, type XGMI/PIX, sameChannels 1\n" + p2p) == "nvlink",
+	      "RCCL's XGMI-typed graph is nvlink");
+	check(ClassifyTransport(pcie + p2p) == "p2p", "P2P over a PCIe-typed graph is p2p");
+	check(ClassifyTransport(nvl) == "", "a graph dump alone is not a transport claim");
+	check(ClassifyTransport("Channel 00 : 0[0] -> 1[1] via SHM/direct\n") == "shm", "shm");
+	check(ClassifyTransport("Channel 00/0 : 0[0] -> 1[1] [send] via NET/IB/0/GDRDMA\n") == "rdma", "IB is rdma");
+	check(ClassifyTransport("[receive] via NET/IBext_v8/0\n") == "rdma", "IBext is rdma");
+	check(ClassifyTransport("[send] via NET/IB/0\n[send] via NET/Socket/0\n") == "tcp", "any Socket line is tcp");
+	check(ClassifyTransport("[send] via NET/Foo/0\n") == "net", "unknown NET plugin is net");
+	check(ClassifyTransport("nothing here") == "", "no anchor means unknown");
+	check(burnin::NormalizeExpectedTransport(" Fabric ") == "fabric" && burnin::NormalizeExpectedTransport("bogus").empty(),
+	      "expectation normalisation");
+	check(burnin::TransportMatches("tcp", "fabric") && !burnin::TransportMatches("tcp", "rdma") &&
+	          !burnin::TransportMatches("nvlink", "fabric"),
+	      "fabric covers rdma/tcp/net; rdma and tcp are distinct");
+}
+
 }  // namespace
 
 int main() {
+	testTransport();
 	testBusBandwidthFactor();
 	testAlgBandwidth();
 	testSweep();
+	testSweepAxis();
 	testParseCollective();
 	testBusBandwidthScale();
 	testPlanBuffers();

@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/modelbaseline"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
@@ -32,9 +34,15 @@ import (
 type suite struct {
 	Profiles map[string]*api.BurnInProfile
 	Tests    map[string]*api.BurnInTest
+	// ConfigMaps are kept only so a profile's spec.manifestRef resolves from
+	// the same file it does in a cluster.
+	ConfigMaps map[string]*corev1.ConfigMap
 	// Order records the order profiles appeared, so "the only profile" and "the
 	// first profile" are answerable without a map iteration.
 	Order []string
+	// library is the per-model baseline library fromBaseline thresholds read
+	// (--baseline-library). Empty means none was given.
+	library string
 }
 
 // typeMeta is the minimum needed to route a document to its type.
@@ -46,8 +54,9 @@ type typeMeta struct {
 // loadSuite reads one or more YAML files.
 func loadSuite(paths []string) (*suite, error) {
 	s := &suite{
-		Profiles: map[string]*api.BurnInProfile{},
-		Tests:    map[string]*api.BurnInTest{},
+		Profiles:   map[string]*api.BurnInProfile{},
+		Tests:      map[string]*api.BurnInTest{},
+		ConfigMaps: map[string]*corev1.ConfigMap{},
 	}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -55,7 +64,7 @@ func loadSuite(paths []string) (*suite, error) {
 			return nil, fmt.Errorf("opening %s: %w", p, err)
 		}
 		err = s.readAll(f, p)
-		f.Close()
+		_ = f.Close() // read side
 		if err != nil {
 			return nil, err
 		}
@@ -110,6 +119,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 			}
 			s.Tests[t.Name] = &t
 
+		case "ConfigMap":
+			var cm corev1.ConfigMap
+			if err := yaml.Unmarshal(raw, &cm); err != nil {
+				return fmt.Errorf("%s: ConfigMap: %w", name, err)
+			}
+			s.ConfigMaps[cm.Name] = &cm
+
 		case "":
 			return fmt.Errorf("%s: document %d has no kind — is it a Kubernetes object?", name, i+1)
 
@@ -139,6 +155,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		Vendor:            vendorOf(h),
 		HostIP:            h.PrimaryIP,
 		FailFast:          profile.Spec.FailFast,
+		MinimumEvidence:   minimumEvidence(profile.Spec.MinimumEvidence),
 		RetryOnErrorLimit: retries,
 		Rendezvous:        rz,
 	}
@@ -198,6 +215,50 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// And the operator's refusal of capabilities without uid 0 (#567), which
 	// means as little under --cap-add as under a pod's securityContext.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	// fromBaseline resolves here, before anything runs, through the same
+	// function the operator calls (#699): the plan holds plain values from
+	// then on, and the library is not read again.
+	if err := plan.ResolveFromBaseline(p.Tests, s.baselineSource()); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	for _, t := range p.Tests {
+		if len(t.Spec.FleetGates) > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"test %s has fleetGates, which judge a node against its peers: this run is one node, so they are applied by `burnin outliers` over every node's results", t.Name))
+		}
+	}
+	// spec.redfish on the wrong kind is refused here exactly as in-cluster.
+	if err := plan.RefuseMisplacedRedfish(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	// And redfish-oob itself is cluster-only for now (#680): its credential
+	// comes from a Secret carrying the bmc-credential opt-in, and bare metal
+	// has no Secret to read or label to check. Refusing says so; running it
+	// would exit 3 on every host for want of credentials.
+	if err := plan.RefuseMisplacedCycle(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	for _, t := range p.Tests {
+		// node-cycle reboots or power-cycles the host it would be running on,
+		// and only the operator can drive a loop across that (#764).
+		if t.Spec.Kind == api.KindNodeCycle {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q is kind %s, which `burnin run` does not support: a loop that reboots or power-cycles "+
+					"the machine cannot be driven from that machine — run it through the operator",
+				t.Name, api.KindNodeCycle)
+		}
+		if t.Spec.Kind == api.KindRedfishOOB {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+
+					"Kubernetes Secret labelled %s, and there is none on bare metal — run it through the operator",
+				t.Name, api.KindRedfishOOB, api.BMCCredentialLabel)
+		}
+	}
+	// And the host-access deny-lists, which nothing else checks here: these
+	// files never pass an apiserver's CEL rules.
+	if err := plan.RefuseUnsafeHostAccess(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
 	return p, warnings, nil
@@ -264,6 +325,16 @@ func (s *suite) profileNames() []string {
 func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendezvous) []string {
 	var out []string
 
+	if spec.PairSchedule != nil {
+		// A matrix is a SCHEDULE over many machines, and this process is one
+		// machine. Said rather than silently ignored, because the author
+		// believes N(N-1)/2 links are about to be measured.
+		out = append(out, fmt.Sprintf(
+			"%s has a %s pairSchedule, which only a cluster can execute: here it runs as ONE link, "+
+				"between this machine and --peer. Preview the full schedule with `burnin plan --nodes a,b,c`",
+			name, spec.PairSchedule.Pattern))
+	}
+
 	switch spec.Scope {
 	case api.ScopePair:
 		if rz == nil {
@@ -279,6 +350,15 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
+	case api.ScopeRack:
+		out = append(out, fmt.Sprintf(
+			"%s is Rack-scope: here it runs on this machine as one tray, and no rack verdict is formed — "+
+				"that needs the operator, which places every tray in its rack", name))
+	}
+	if spec.ScaleUpDomain == api.ScaleUpDomainSame && (spec.Scope == api.ScopePair || spec.Scope == api.ScopeGroup) {
+		out = append(out, fmt.Sprintf(
+			"%s sets scaleUpDomain: Same, which nothing here checks — make sure the machines you pair or "+
+				"group share one scale-up domain", name))
 	}
 
 	if spec.Runner != nil && spec.Runner.ReadinessProbe != nil && spec.Scope != api.ScopePair {
@@ -332,4 +412,37 @@ func vendorOf(h hostinfo.Host) string {
 		}
 	}
 	return ""
+}
+
+// baselineSource reads fromBaseline entries from --baseline-library by key,
+// newest revision, or is nil when no library was given.
+func (s *suite) baselineSource() plan.BaselineSource {
+	if s.library == "" {
+		return nil
+	}
+	return func(key string) (*modelbaseline.Entry, string, error) {
+		revs, err := modelbaseline.Revisions(s.library, key)
+		if err != nil || len(revs) == 0 {
+			return nil, "", err
+		}
+		// Read once: the digest recorded in the plan is of the bytes decoded.
+		data, err := os.ReadFile(revs[len(revs)-1])
+		if err != nil {
+			return nil, "", err
+		}
+		e, err := modelbaseline.DecodeEntry(data)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: %w", revs[len(revs)-1], err)
+		}
+		return e, modelbaseline.ContentDigest(data), nil
+	}
+}
+
+// minimumEvidence resolves spec.minimumEvidence; unset is zero, which
+// localrun.MissingEvidence reads as the default of one.
+func minimumEvidence(v *int32) int32 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }

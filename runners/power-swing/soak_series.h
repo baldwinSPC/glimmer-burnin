@@ -66,6 +66,27 @@ class Series {
   long seen_ = 0;
 };
 
+// UtilTally accumulates NVML device utilization over the samples taken while
+// the load was ON. power-swing alternates load and idle, and idle samples read
+// ~0%: averaged in, the default 10 s on / 10 s off sits on the 50% credibility
+// floor and any longer off phase errors every run. A run with no duty cycle
+// has the load on for every sample, so this is the plain mean for it.
+struct UtilTally {
+  long n = 0;
+  double gpuSum = 0.0;
+  double memSum = 0.0;
+
+  void add(unsigned int gpu, unsigned int mem, bool loadOn) {
+    if (!loadOn) return;
+    n++;
+    gpuSum += gpu;
+    memSum += mem;
+  }
+  bool known() const { return n > 0; }
+  double meanGpu() const { return n > 0 ? gpuSum / n : 0.0; }
+  double meanMem() const { return n > 0 ? memSum / n : 0.0; }
+};
+
 // smClockDriftPct is the split-half steady-state test on the SM clock over the
 // post-warm-up points: 100·(mean of the second half − mean of the first half)
 // / max(|first|, |second|), the middle point of an odd count in neither half.
