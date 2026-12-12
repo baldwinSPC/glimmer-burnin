@@ -28,6 +28,21 @@ on:
         required: false
         default: false
         type: boolean
+  # Called by release.yml, which passes the same two inputs. Everything below
+  # (guard, environment, permissions, signing identity) applies to a called run
+  # exactly as it does to a dispatch: the caller's ref is github.ref here, and a
+  # called workflow's jobs cannot hold more than the permissions it declares.
+  workflow_call:
+    inputs:
+      version:
+        description: 'Image tag to publish (e.g. v0.3.0).'
+        required: true
+        type: string
+      acknowledge_stale_pins:
+        description: 'See the workflow_dispatch input of the same name.'
+        required: false
+        default: false
+        type: boolean
 
 # Nothing is granted at the workflow level. Every job below states the exact
 # permissions it uses, because a job-level block replaces this one entirely and

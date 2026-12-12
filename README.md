@@ -128,12 +128,20 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Thirteen more built-in kinds have a runner in the tree but **no published image**, so
+Fourteen more built-in kinds have a runner in the tree but **no published image**, so
 a test of that kind must name `spec.runner.image` explicitly:
 `fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
-`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
 [roadmap](docs/roadmap.md#the-test-matrix).
+
+**Some runner images are also published unverified**, as
+`<runner>:<version>-unverified`, annotated
+`ai.glimmer.burnin.hardware-verification=unverified-on-hardware`: signed and
+attested like every other image, but never run on real hardware by this
+project. No default ever points at one. Use one only by naming it in
+`spec.runner.image`; [`docs/verifying-images.md`](docs/verifying-images.md#unverified-images)
+lists which runners are verified, which are not, and how to opt in.
 
 | Kind | Scope | What it gates | Built on |
 |------|-------|---------------|----------|
@@ -233,7 +241,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
-| [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled |
+| [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled, and which images are published unverified |
 | [`docs/api-versioning.md`](docs/api-versioning.md) | the API versions, what each promises, conversion, the storage version, and how a version is retired |
 | [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed in every release, newest first |

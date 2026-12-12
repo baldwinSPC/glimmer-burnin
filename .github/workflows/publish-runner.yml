@@ -1,8 +1,20 @@
 name: Publish runner image
 
 # Publishing is deliberate and manual: a runner image is what a node's readiness
-# gate executes, so a bad tag silently degrades a whole fleet. Trigger this only
-# after the runner has been verified on real hardware.
+# gate executes, so a bad tag silently degrades a whole fleet. A `verified`
+# publish (the default) is triggered only after the runner has been verified on
+# real hardware.
+#
+# An `unverified` publish exists so an image can be PULLED before anyone has run
+# it on silicon — by a site that opts in with spec.runner.image, accepting that
+# nobody here has watched it pass. It is the same publish in every respect that
+# protects a consumer (signed, attested, immutable, every declared platform or
+# no tag at all) and differs in exactly two things: the tag is
+# `<version>-unverified`, and the image carries the annotation
+# ai.glimmer.burnin.hardware-verification=unverified-on-hardware. It never
+# creates `latest`, and nothing it publishes may be pinned as a default in
+# pkg/runnerimages (TestNoDefaultIsAnUnverifiedTag). See
+# docs/verifying-images.md, "Unverified images".
 #
 # The options list must name every directory under runners/ that has a
 # Dockerfile, or that runner cannot be published at all — and a default runner
@@ -12,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'Which runner to publish (a directory under runners/)'
+        description: 'Which runner to publish (a directory under runners/). Ignored when runners is set.'
         required: true
         default: compute-smoke
         type: choice
@@ -27,6 +39,11 @@ on:
           - compute-smoke-sm10x
           - clockprobe
           - dcgm-diag
+          # UNVERIFIED on hardware (RVS is built into the image; see
+          # runners/rvs-diag/README.md). linux/amd64 only, like the other ROCm
+          # runners. Do not publish until a real run has produced the captures
+          # the README asks for.
+          - rvs-diag
           - host-health
           - memory-bw
           - memory-stress
@@ -51,10 +68,9 @@ on:
           - redfish-oob
           - node-cycle
           # amd64-only (ROCm toolchain and every AMD accelerator host are
-          # amd64). The prepare job's "Determine which platforms this runner
-          # builds" step reads this same fact from a hardcoded list that
-          # mirrors ci.yml's runner-images matrix `exclude:` — keep both in
-          # step (#319).
+          # amd64). hack/publish/resolve-runners.sh's amd64_only reads this
+          # same fact from a hardcoded list that mirrors ci.yml's
+          # runner-images matrix `exclude:` — keep both in step (#319).
           - clockprobe-rocm
           - compute-smoke-rocm
           - memory-bw-rocm
@@ -71,16 +87,43 @@ on:
           # workflow_dispatch for xpu-diag until docs/dev/spike-intel-xpu-manager.md's
           # recommendation changes; see runners/xpu-diag/README.md.
           - xpu-diag
+      runners:
+        description: >-
+          Optional. Publish SEVERAL runners in one dispatch: a comma- or
+          space-separated list of directories under runners/, or `all`
+          (unverified mode only; every runner except xpu-diag). When set, the
+          `runner` choice above is ignored. Each runner gets its own tag and
+          its own platform set (the ROCm runners are amd64-only), and each tag
+          is all-or-nothing on its own: one runner failing to build does not
+          stop the others being tagged.
+        required: false
+        default: ''
+        type: string
       version:
-        description: 'Image tag to publish (e.g. v0.1.0). Must not already exist.'
+        description: >-
+          Image tag to publish (e.g. v0.1.0). Must not already exist. In
+          unverified mode give the BARE version: the tag becomes
+          <version>-unverified.
         required: true
         type: string
+      mode:
+        description: >-
+          `verified` (default): the runner has run on real hardware, and the
+          tag is <version>. `unverified`: it has not; the tag is
+          <version>-unverified and the image is annotated
+          unverified-on-hardware. Signing and attestations are identical in
+          both modes. Neither mode ever tags `latest`.
+        required: true
+        default: verified
+        type: choice
+        options: [verified, unverified]
       cuda_arch:
         description: >-
           GPU gencode for the runners that compile device code (compute-smoke,
           gemm-sweep, nccl, memory-bw). This is the GPU axis and is INDEPENDENT
           of the host architecture: the image is always built for linux/amd64
-          AND linux/arm64. `default` uses each Dockerfile's PER-PLATFORM default
+          AND linux/arm64 (amd64 only for the ROCm runners). Must be
+          `default` when publishing more than one runner. `default` uses each Dockerfile's PER-PLATFORM default
           (compute-smoke and gemm-sweep arm64 sm_121a / amd64 sm_120a; nccl
           arm64 sm_121 / amd64 sm_90) and is almost always what you want — an explicit value is
           applied to BOTH platforms, so sm_121a here produces an amd64 image
@@ -113,24 +156,31 @@ on:
 # permissions it uses: a job-level block replaces this one entirely, so a job
 # that forgot to say would otherwise inherit whatever the workflow gave. Keyless
 # signing (id-token) exists only in the merge job; see publish-operator.yml for
-# why there is no private key.
+# why there is no private key. The certificate binds the signature to this
+# workflow, in this repository, at this ref — so the identity a consumer
+# verifies IS the CI that built it.
 permissions:
   contents: read
 
-# One publish per runner and version at a time. The registry check in prepare
-# and merge is a read followed by a write; without this, two dispatches of the
-# same version can both read "free". Queued, never cancelled: cancelling midway
+# One publish per version at a time. The registry check in prepare and merge is
+# a read followed by a write; without this, two dispatches of the same version
+# can both read "free". Keyed on the version alone rather than on the runner,
+# because a dispatch may now name many runners and two overlapping lists would
+# otherwise race for the same tags. Queued, never cancelled: cancelling midway
 # through a merge is how a half-tagged manifest happens.
 concurrency:
-  group: publish-runner-${{ inputs.runner }}-${{ inputs.version }}
+  group: publish-runner-${{ inputs.version }}
   cancel-in-progress: false
 
-# Three jobs, and the split is not cosmetic.
+# Five jobs, and the split is not cosmetic.
 #
-# ONE JOB PER PLATFORM, EACH ON ITS OWN ARCHITECTURE, so nothing is emulated.
-# The previous single-job form built both platforms on one host, which meant one
-# of them ran under QEMU: nccl took 2h38m in CI that way. This repository is
-# public, so the arm64 hosted runners are free, and the same build is minutes.
+# guard refuses any ref but main and a release tag before any job holds a token.
+#
+# ONE BUILD JOB PER PLATFORM, EACH ON ITS OWN ARCHITECTURE, so nothing is
+# emulated. The previous single-job form built both platforms on one host,
+# which meant one of them ran under QEMU: nccl took 2h38m in CI that way. This
+# repository is public, so the arm64 hosted runners are free, and the same
+# build is minutes.
 #
 # The tag is created ONLY by the merge job, and that is a safety property worth
 # stating. Each build pushes by DIGEST — content, no tag — so a build that fails
@@ -139,19 +189,35 @@ concurrency:
 # immutable version number that nothing can reuse. Publishing is now
 # all-or-nothing by construction.
 #
+# NO TAG BEFORE A SCAN. The scan job reads every pushed digest before anything
+# points at it, and merge tags a runner only if that runner's scan passed.
+#
 # "ONE JOB PER PLATFORM" assumed two platforms for every runner, and that broke
 # the moment a ROCm runner needed publishing: the ROCm toolchain and every AMD
 # accelerator host this fleet could measure with it are amd64-only, so an
 # arm64 leg would build an image for a machine that does not exist — and the
 # merge job's own both-platforms assertion would then refuse to tag a correct,
 # complete amd64-only publish. The prepare job now resolves a PER-RUNNER
-# platform list (`platform_matrix`, `want_platforms`, `platform_count`), the
-# build job's matrix is generated from it instead of hardcoded, and the merge
-# job's assertions check against it instead of a literal two. Which runners are
+# platform list (`want` and `count` in its `runners` output), the build job's
+# matrix is generated from it instead of hardcoded, and the merge job's
+# assertions check against it instead of a literal two. Which runners are
 # amd64-only is the SAME hardcoded list ci.yml's runner-images matrix already
-# excludes arm64 for — see "Determine which platforms this runner builds" below
-# — kept as one list, not two, because a second copy is a second place to drift
+# excludes arm64 for — see amd64_only in hack/publish/resolve-runners.sh — kept
+# as one list, not two, because a second copy is a second place to drift
 # (#319).
+#
+# MANY RUNNERS PER DISPATCH. The `runners` input publishes a list (or `all`, in
+# unverified mode) in one run. The build matrix is then (runner x platform), and
+# scan and merge are each a matrix over runners, so every runner keeps its own
+# all-or-nothing tag: one runner's failed build or failed scan leaves THAT
+# runner untagged without blocking the rest. Because a matrix job's result is
+# the aggregate of all its legs, a merge leg cannot read "my runner's scan
+# passed" from needs.scan.result. Each scan leg instead uploads a result
+# artifact named scan_<runner> only when it passed, listing the exact digests
+# it scanned, and each merge leg refuses to tag unless that artifact exists,
+# says pass, names its runner, and lists exactly the digests it is about to tag.
+# Missing, failed or mismatched all mean no tag (hack/releaseworkflow/
+# runnerscan_test.go).
 jobs:
   # Only main and release tags may publish. workflow_dispatch offers every
   # branch, and a signature from an arbitrary branch would carry the same
@@ -186,52 +252,69 @@ jobs:
             echo "::error::version '${VERSION}' is not a plain image tag ([A-Za-z0-9._-]+)"
             exit 1
           fi
-
   prepare:
     needs: guard
     runs-on: ubuntu-latest
-    # Read access to the registry, for the immutability check, and nothing else.
+    # Checkout, for the resolution script and the runner directories it
+    # validates names against; and read access to the registry, for the
+    # immutability check. Nothing else.
     permissions:
+      contents: read
       packages: read
     outputs:
-      package: ${{ steps.ref.outputs.package }}
-      image: ${{ steps.ref.outputs.image }}
-      ref: ${{ steps.ref.outputs.ref }}
-      arch: ${{ steps.arch.outputs.value }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      verification: ${{ steps.resolve.outputs.verification }}
+      arch: ${{ steps.resolve.outputs.arch }}
+      # One object per runner: {runner, package, image, ref, want, count}.
+      # The scan and merge jobs' matrix.
+      runners: ${{ steps.resolve.outputs.runners }}
+      # One object per (runner, platform): {runner, image, platform, host,
+      # arch}. The build job's matrix.
+      builds: ${{ steps.resolve.outputs.builds }}
       nccl_gencode: ${{ steps.nccl_gencode.outputs.value }}
-      platform_matrix: ${{ steps.platforms.outputs.matrix }}
-      want_platforms: ${{ steps.platforms.outputs.want }}
-      platform_count: ${{ steps.platforms.outputs.count }}
     steps:
-      - name: Resolve image reference
-        # github.repository_owner preserves the account's mixed case
-        # ("baldwinSPC"), but registry references must be lowercase or buildx
-        # rejects the tag outright. Lowercase once here so the tag and the job
-        # summary cannot drift apart.
-        id: ref
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve runners, tag and platforms
+        # Everything that decides WHAT this dispatch publishes is in
+        # hack/publish/resolve-runners.sh rather than inline here, because this
+        # workflow runs by hand and rarely and hack/publish/resolve_test.go runs
+        # that script on every PR. It decides:
+        #
+        #   - the tag: <version>, or <version>-unverified in unverified mode;
+        #     never `latest`, and never a version that already says
+        #     "unverified";
+        #   - the runner list: the `runner` choice, or the `runners` list, or
+        #     `all` (unverified mode only, xpu-diag excluded);
+        #   - each runner's platforms. Every runner here is two-platform EXCEPT
+        #     the ROCm ones and xpu-diag, which are amd64-only — the SAME list
+        #     ci.yml's runner-images matrix excludes arm64 for (#319). `want`
+        #     is the platform list the merge job's final assertion must see
+        #     served, in full, and nothing else; `count` is the exact number of
+        #     per-platform digests scan and merge require before a manifest
+        #     list is created at all;
+        #   - the CUDA_ARCH build arg. `default` is the sentinel for "each
+        #     Dockerfile's per-platform default", which the Dockerfiles spell
+        #     as an EMPTY CUDA_ARCH, and an explicit gencode is refused for a
+        #     multi-runner dispatch.
+        #
+        # Registry references must be lowercase, and github.repository_owner
+        # preserves the account's mixed case ("baldwinSPC"); the script
+        # lowercases it once so the tag and the job summary cannot drift apart.
+        id: resolve
         env:
           # Do NOT name any of these RUNNER_* or GITHUB_*: those prefixes are
           # reserved by Actions and a job-level env: cannot override them, so
           # the value silently becomes the Actions runner's own (which produced
-          # the tag "glimmer-burnin-GitHub Actions 1000000847").
+          # the tag "glimmer-burnin-GitHub Actions 1000000847"). RUNNER and
+          # RUNNERS are bare names, not prefixes, and are safe.
           OWNER: ${{ github.repository_owner }}
-          KIND: ${{ inputs.runner }}
+          RUNNER: ${{ inputs.runner }}
+          RUNNERS: ${{ inputs.runners }}
           VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          package="glimmer-burnin-${KIND}"
-          image="ghcr.io/${OWNER,,}/${package}"
-          # Guard against any future expansion producing something the registry
-          # will reject, rather than discovering it minutes into a build.
-          if ! printf '%s' "${image}:${VERSION}" \
-               | grep -qE '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+:[A-Za-z0-9._-]+$'; then
-            echo "::error::refusing to build malformed reference '${image}:${VERSION}'"
-            exit 1
-          fi
-          echo "package=${package}" >> "$GITHUB_OUTPUT"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "ref=${image}:${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "publishing ${image}:${VERSION}"
+          MODE: ${{ inputs.mode }}
+          CUDA_ARCH: ${{ inputs.cuda_arch }}
+        run: bash hack/publish/resolve-runners.sh
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -242,6 +325,7 @@ jobs:
       - name: Refuse to overwrite an existing tag
         # An image tag that a readiness gate pins must be immutable: silently
         # republishing it would change every node's verdict with no audit trail.
+        # Checked for EVERY runner in the dispatch before anything builds.
         #
         # FAILS CLOSED, against the registry itself. This used to list versions
         # through the user-scoped packages API, which a repository token cannot
@@ -250,44 +334,33 @@ jobs:
         # endpoint is the registry's own answer to "does this tag exist". Only an
         # explicit "not found" counts as free; a denial, a timeout or anything
         # unrecognised stops the run, because "could not check" must not read as
-        # "checked and clear". Repeated in the merge job, which is the one that
+        # "checked and clear". Repeated in each merge leg, which is the one that
         # actually creates the tag, after a build that can take hours.
         env:
-          REF: ${{ steps.ref.outputs.ref }}
+          RUNNERS_JSON: ${{ steps.resolve.outputs.runners }}
         run: |
           set -uo pipefail
-          if out=$(docker buildx imagetools inspect "${REF}" 2>&1); then
-            echo "::error::${REF} already exists — pick a new version"
+          refused=""
+          for REF in $(jq -r '.[].ref' <<<"${RUNNERS_JSON}"); do
+            if out=$(docker buildx imagetools inspect "${REF}" 2>&1); then
+              echo "::error::${REF} already exists — pick a new version"
+              refused="${refused} ${REF}"
+              continue
+            fi
+            if grep -qiE 'not found|manifest unknown|name unknown' <<<"${out}"; then
+              echo "${REF} is free"
+              continue
+            fi
+            echo "::error::could not tell whether ${REF} exists, so refusing to publish: ${out}"
+            refused="${refused} ${REF}"
+          done
+          if [ -n "${refused}" ]; then
+            echo "::error::refusing to publish anything in this dispatch:${refused}"
             exit 1
-          fi
-          if grep -qiE 'not found|manifest unknown|name unknown' <<<"${out}"; then
-            echo "${REF} is free"
-            exit 0
-          fi
-          echo "::error::could not tell whether ${REF} exists, so refusing to publish: ${out}"
-          exit 1
-
-      - name: Resolve the gencode build arg
-        # `default` is the sentinel for "each Dockerfile's per-platform default",
-        # and the Dockerfiles spell that as an EMPTY CUDA_ARCH. It is resolved in
-        # a step rather than inline, because GitHub's `a && b || c` expression
-        # idiom cannot yield an empty string: '' is falsy, so the `||` branch
-        # would fire and pass the literal word "default" through to nvcc.
-        id: arch
-        env:
-          IN: ${{ inputs.cuda_arch }}
-        run: |
-          set -euo pipefail
-          if [ "${IN}" = default ]; then
-            echo "value=" >> "$GITHUB_OUTPUT"
-            echo "cuda_arch=default: each Dockerfile picks its own per-platform gencode"
-          else
-            echo "value=${IN}" >> "$GITHUB_OUTPUT"
-            echo "::warning::cuda_arch=${IN} is applied to BOTH linux/amd64 and linux/arm64. Check it is a gencode that exists on both, or publish one platform at a time."
           fi
 
       - name: Resolve the NCCL gencode build arg
-        # Same sentinel convention as the step above: `default` is an EMPTY
+        # Same sentinel convention as CUDA_ARCH in resolve-runners.sh: `default` is an EMPTY
         # NCCL_GENCODE, which the nccl Dockerfile reads as "this platform's
         # default". Spelled out here so the choice list stays short and no free
         # text reaches a build arg.
@@ -308,56 +381,6 @@ jobs:
           echo "value=${out}" >> "$GITHUB_OUTPUT"
           echo "nccl_gencode=${IN} -> NCCL_GENCODE='${out}'"
 
-      - name: Determine which platforms this runner builds
-        # Every runner here is two-platform EXCEPT the ROCm ones: AMD publishes
-        # the ROCm apt toolchain for linux/amd64 only, and every AMD accelerator
-        # host this fleet could measure with it (Strix Halo APUs, Instinct) is
-        # amd64 too — an arm64 leg would build an image for a machine that does
-        # not exist, exactly as ci.yml's runner-images job already reasons for
-        # its own matrix.
-        #
-        # This is that SAME list, copied verbatim rather than derived some other
-        # way, because ci.yml's own `exclude:` is itself a hardcoded list, not a
-        # marker file or a naming-convention check — reusing its shape here
-        # means one list to update when a future amd64-only runner is added,
-        # instead of two that can silently disagree about which runners those
-        # are. If this drifts from ci.yml, the drift is between two hardcoded
-        # lists in two files; nothing enforces that today, so keep them beside
-        # each other under review (#319).
-        #
-        # The three outputs are what the rest of this workflow needed to stop
-        # assuming two platforms: `matrix` is the build job's `strategy.matrix
-        # .include` (one entry for amd64-only, two otherwise); `want` is the
-        # space-separated platform list the merge job's final assertion must
-        # see served, in full, and nothing else; `count` is the exact number of
-        # per-platform digests the merge job requires before it will create a
-        # manifest list at all.
-        id: platforms
-        env:
-          KIND: ${{ inputs.runner }}
-        run: |
-          set -euo pipefail
-          case "${KIND}" in
-            clockprobe-rocm|compute-smoke-rocm|memory-bw-rocm|nccl-rocm|thermal-soak-rocm|gpu-burn-rocm|hpl-mxp-rocm|power-swing-rocm|gemm-sweep-rocm|vram-pattern-rocm)
-              echo "::notice::${KIND} is amd64-only (ROCm); publishing linux/amd64 alone, no arm64 leg"
-              echo 'matrix=[{"platform":"linux/amd64","host":"ubuntu-latest","arch":"amd64"}]' >> "$GITHUB_OUTPUT"
-              echo "want=linux/amd64" >> "$GITHUB_OUTPUT"
-              echo "count=1" >> "$GITHUB_OUTPUT"
-              ;;
-            xpu-diag)
-              echo "::notice::${KIND} is amd64-only (Intel Data Center GPU hosts, and this Dockerfile's Level Zero .deb URLs are amd64-specific); publishing linux/amd64 alone, no arm64 leg"
-              echo 'matrix=[{"platform":"linux/amd64","host":"ubuntu-latest","arch":"amd64"}]' >> "$GITHUB_OUTPUT"
-              echo "want=linux/amd64" >> "$GITHUB_OUTPUT"
-              echo "count=1" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "${KIND} builds both platforms"
-              echo 'matrix=[{"platform":"linux/amd64","host":"ubuntu-latest","arch":"amd64"},{"platform":"linux/arm64","host":"ubuntu-24.04-arm","arch":"arm64"}]' >> "$GITHUB_OUTPUT"
-              echo "want=linux/amd64 linux/arm64" >> "$GITHUB_OUTPUT"
-              echo "count=2" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
-
   build:
     needs: [guard, prepare]
     runs-on: ${{ matrix.host }}
@@ -372,16 +395,17 @@ jobs:
     # backstop against a hung build, not a target.
     timeout-minutes: 120
     strategy:
-      # Both platforms are attempted even if one fails (for a runner that
-      # builds both at all), so a publish reports which half is broken rather
-      # than only that something is.
+      # Every leg is attempted even if one fails, so a publish reports which
+      # runner and which half is broken rather than only that something is.
       fail-fast: false
-      # Generated by the prepare job's "Determine which platforms this runner
-      # builds" step rather than hardcoded here, so an amd64-only runner (see
-      # that step) gets a single-entry matrix instead of an arm64 leg that
-      # would build an image for a host that cannot run it.
+      # Generated by the prepare job's "Resolve runners, tag and platforms"
+      # step rather than hardcoded here, so an amd64-only runner (see that
+      # step) gets a single entry instead of an arm64 leg that would build an
+      # image for a host that cannot run it.
+      #
+      # One entry per (runner, platform), across every runner in the dispatch.
       matrix:
-        include: ${{ fromJSON(needs.prepare.outputs.platform_matrix) }}
+        include: ${{ fromJSON(needs.prepare.outputs.builds) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -418,16 +442,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Build and push by digest (${{ matrix.platform }}, native)
+      - name: Build and push by digest (${{ matrix.runner }}, ${{ matrix.platform }}, native)
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: runners/${{ inputs.runner }}
+          context: runners/${{ matrix.runner }}
           platforms: ${{ matrix.platform }}
           # push-by-digest publishes CONTENT and no tag. The merge job below is
           # the only thing that creates the version tag, which is what makes a
           # half-finished publish leave no tag rather than a broken one.
-          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           provenance: true
           sbom: true
           build-args: |
@@ -438,17 +462,27 @@ jobs:
           # the INPUT, which for `default` means "each platform's own". The
           # authoritative per-platform record is the runner's own first line of
           # output; compute-smoke prints built_cuda_arch= before any gate.
+          # hardware-verification is the mode this was published in, and is
+          # also an annotation (below, and on the index in the merge job), so it
+          # is visible both to `docker inspect` and to a registry-side policy.
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=Runner image for the glimmer-burnin ${{ inputs.runner }} TestKind
+            org.opencontainers.image.description=Runner image for the glimmer-burnin ${{ matrix.runner }} TestKind
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.revision=${{ github.sha }}
             ai.glimmer.burnin.cuda-arch=${{ inputs.cuda_arch }}
+            ai.glimmer.burnin.hardware-verification=${{ needs.prepare.outputs.verification }}
             ai.glimmer.burnin.nccl-gencode=${{ inputs.nccl_gencode }}
+          # OCI annotation on each platform's image manifest. The merge job puts
+          # the same annotation on the index the tag points at, and asserts it
+          # is there before reporting success.
+          annotations: |
+            manifest:ai.glimmer.burnin.hardware-verification=${{ needs.prepare.outputs.verification }}
 
       - name: Export digest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+          KIND: ${{ matrix.runner }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
@@ -460,34 +494,60 @@ jobs:
           # the documented buildx pattern and it keeps the merge step a simple
           # glob over a directory.
           touch "/tmp/digests/${DIGEST#sha256:}"
-          echo "${PLATFORM} -> ${DIGEST}"
+          echo "${KIND} ${PLATFORM} -> ${DIGEST}"
 
+      # digest_<runner>_<arch>: scan and merge download digest_<runner>_*, and
+      # the underscore is what keeps `nccl` from also collecting nccl-rocm's
+      # digest — a runner name cannot contain one (resolve-runners.sh).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digest-${{ matrix.arch }}
+          name: digest_${{ matrix.runner }}_${{ matrix.arch }}
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
 
-  # ── scan: no tag exists until every pushed digest has been scanned ──────────
+  # ── scan: no tag exists until that runner's pushed digests have been scanned ─
   #
   # The build jobs push by digest, so at this point the images are in the
-  # registry but no tag points at them. Scanning here, and making merge need this
-  # job, means a vulnerable image never becomes a tag. It holds a read-only
-  # registry token and no OIDC token, because it runs a scanner fetched from the
-  # module proxy.
+  # registry but no tag points at them. Scanning here, and making each merge leg
+  # require ITS runner's scan result, means a vulnerable image never becomes a
+  # tag. It holds a read-only registry token and no OIDC token, because it runs
+  # a scanner fetched from the module proxy.
+  #
+  # One leg per runner, and each runs even if ANOTHER runner's build failed: a
+  # leg whose own runner did not push every platform fails its count check and
+  # uploads no result, which leaves that runner, and only that runner, untagged.
   scan:
     needs: [guard, prepare, build]
+    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.runners) }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
-          pattern: digest-*
+          pattern: digest_${{ matrix.runner }}_*
           merge-multiple: true
+
+      - name: Every platform of this runner pushed
+        # A runner whose build failed left no artifact, so the directory may not
+        # exist at all. That is this check failing, not a different error.
+        env:
+          EXPECTED_COUNT: ${{ matrix.count }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/digests
+          count=$(find /tmp/digests -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "${count}" -ne "${EXPECTED_COUNT}" ]; then
+            echo "::error::expected ${EXPECTED_COUNT} per-platform digest(s) for this runner, found ${count}. Nothing to scan, and nothing will be tagged."
+            ls -la /tmp/digests; exit 1
+          fi
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -521,7 +581,7 @@ jobs:
         # emphatically not one. A scanner that cannot find a binary must not
         # report a clean image, and must not report a dirty one either.
         env:
-          IMAGE: ${{ needs.prepare.outputs.image }}
+          IMAGE: ${{ matrix.image }}
         run: |
           set -euo pipefail
 
@@ -579,9 +639,44 @@ jobs:
           for f in /tmp/digests/*; do
             scan_one "${IMAGE}@sha256:$(basename "${f}")"
           done
+      - name: Record that this runner's scan passed
+        # Runs only if every step above passed: a failed or skipped scan writes
+        # nothing, and the merge leg treats a missing result as a failed one.
+        # The file names the runner and the exact digests scanned, so a merge
+        # leg can refuse a result that belongs to another runner or to a
+        # different set of images than the one it is about to tag.
+        env:
+          KIND: ${{ matrix.runner }}
+          DIGESTS: /tmp/digests
+          OUT: /tmp/scan/result
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "${OUT}")"
+          {
+            echo "runner=${KIND}"
+            echo "result=pass"
+            for f in "${DIGESTS}"/*; do
+              echo "digest=sha256:$(basename "${f}")"
+            done
+          } > "${OUT}"
+          cat "${OUT}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan_${{ matrix.runner }}
+          path: /tmp/scan/result
+          if-no-files-found: error
+          retention-days: 1
 
   merge:
     needs: [guard, prepare, build, scan]
+    # One merge per runner, and each runs even if ANOTHER runner's build or scan
+    # failed: in a multi-runner dispatch one broken Dockerfile must not stop
+    # every other runner being tagged. That is safe because each leg checks its
+    # OWN runner's scan result and digest count (below) and refuses to tag a
+    # runner whose builds did not all push or whose scan did not pass. It does
+    # NOT run when guard or prepare failed, or when the run was cancelled.
+    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     environment: publish
     permissions:
@@ -591,12 +686,58 @@ jobs:
       # Keyless signing, and the provenance attestation's certificate.
       id-token: write
       attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.runners) }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
-          pattern: digest-*
+          pattern: digest_${{ matrix.runner }}_*
           merge-multiple: true
+
+      # By exact name: a runner whose scan failed or never ran has no such
+      # artifact, and this download then fails the leg before anything is
+      # tagged.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scan_${{ matrix.runner }}
+          path: /tmp/scan
+
+      - name: This runner's scan passed, over exactly these digests
+        # THE GATE between scan and tag for this runner. Fails closed: no
+        # result file, a result that is not "pass", a result for another
+        # runner, or a digest set that differs from the one about to be tagged
+        # all stop this leg before `imagetools create`.
+        env:
+          KIND: ${{ matrix.runner }}
+          DIGESTS: /tmp/digests
+          RESULT: /tmp/scan/result
+        run: |
+          set -euo pipefail
+          if [ ! -f "${RESULT}" ]; then
+            echo "::error::no scan result for ${KIND}. Its scan failed or never ran, so it will not be tagged."
+            exit 1
+          fi
+          if ! grep -qxF "runner=${KIND}" "${RESULT}"; then
+            echo "::error::the scan result is not for ${KIND}; refusing to tag."
+            cat "${RESULT}"; exit 1
+          fi
+          if ! grep -qxF "result=pass" "${RESULT}"; then
+            echo "::error::${KIND}'s scan did not pass; refusing to tag."
+            cat "${RESULT}"; exit 1
+          fi
+          mkdir -p "${DIGESTS}"
+          want=$(find "${DIGESTS}" -mindepth 1 -maxdepth 1 -exec basename {} \; | sed 's/^/digest=sha256:/' | sort)
+          got=$(grep '^digest=' "${RESULT}" | sort || true)
+          if [ -z "${want}" ] || [ "${want}" != "${got}" ]; then
+            echo "::error::${KIND}'s scan covered a different set of digests from the one about to be tagged; refusing to tag."
+            echo "scanned:"; echo "${got}"
+            echo "to tag:"; echo "${want}"
+            exit 1
+          fi
+          echo "${KIND}: scan passed over exactly the digests being tagged"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -611,7 +752,7 @@ jobs:
         # the step that creates the tag, so it asks again; same rule, same
         # fail-closed handling of anything that is not an explicit "not found".
         env:
-          REF: ${{ needs.prepare.outputs.ref }}
+          REF: ${{ matrix.ref }}
         run: |
           set -uo pipefail
           if out=$(docker buildx imagetools inspect "${REF}" 2>&1); then
@@ -624,16 +765,17 @@ jobs:
           fi
           echo "::error::could not tell whether ${REF} exists, so refusing to tag it: ${out}"
           exit 1
-
       - name: Create the manifest list
         env:
-          IMAGE: ${{ needs.prepare.outputs.image }}
-          REF: ${{ needs.prepare.outputs.ref }}
-          # From the prepare job's "Determine which platforms this runner
-          # builds": 1 for an amd64-only ROCm runner, 2 for everything else.
-          EXPECTED_COUNT: ${{ needs.prepare.outputs.platform_count }}
+          IMAGE: ${{ matrix.image }}
+          REF: ${{ matrix.ref }}
+          # From the prepare job's "Resolve runners, tag and platforms": 1 for
+          # an amd64-only ROCm runner, 2 for everything else.
+          EXPECTED_COUNT: ${{ matrix.count }}
+          VERIFICATION: ${{ needs.prepare.outputs.verification }}
         run: |
           set -euo pipefail
+          mkdir -p /tmp/digests
           cd /tmp/digests
           count=$(ls -1 | wc -l)
           if [ "${count}" -ne "${EXPECTED_COUNT}" ]; then
@@ -649,10 +791,14 @@ jobs:
           # bare manifest, and the assertion would then report "not a manifest
           # list" — which reads as a broken image, not as this flag having moved
           # under us.
+          #
+          # The index carries the hardware-verification annotation: the tag a
+          # node references is the index, so that is where a consumer (or an
+          # admission policy) reads whether this image ever ran on hardware.
           # shellcheck disable=SC2046
           docker buildx imagetools create --prefer-index=true -t "${REF}" \
+            --annotation "index:ai.glimmer.burnin.hardware-verification=${VERIFICATION}" \
             $(printf "${IMAGE}@sha256:%s " *)
-
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
           cosign-release: v2.6.6
@@ -672,9 +818,14 @@ jobs:
         #
         # Digests throughout. A signature over a tag would still verify after
         # the tag moved, which is exactly the situation it exists to detect.
+        #
+        # Unconditional, in both modes. An unverified image is one nobody has
+        # run on hardware, not one whose origin is in doubt; a site that opts in
+        # to it should be able to gate on the signature exactly as for any
+        # other (hack/publish/resolve_test.go refuses an `if:` here).
         env:
-          IMAGE: ${{ needs.prepare.outputs.image }}
-          REF: ${{ needs.prepare.outputs.ref }}
+          IMAGE: ${{ matrix.image }}
+          REF: ${{ matrix.ref }}
         run: |
           set -euo pipefail
 
@@ -697,14 +848,13 @@ jobs:
           for f in /tmp/digests/*; do
             cosign sign --yes "${IMAGE}@sha256:$(basename "${f}")"
           done
-
       - name: Attest build provenance
         # A GitHub-signed SLSA attestation for the manifest list digest, stored
         # beside the image. Verify with `gh attestation verify`; see
-        # docs/verifying-images.md.
+        # docs/verifying-images.md. Unconditional, in both modes.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ needs.prepare.outputs.image }}
+          subject-name: ${{ matrix.image }}
           subject-digest: ${{ steps.sign.outputs.list_digest }}
           push-to-registry: true
 
@@ -721,7 +871,7 @@ jobs:
         # unless every platform this runner is DECLARED to build actually pushed.
         #
         # DECLARED, not hardcoded to two: an amd64-only ROCm runner (see the
-        # prepare job's "Determine which platforms this runner builds") is
+        # prepare job's "Resolve runners, tag and platforms") is
         # correct with exactly linux/amd64 and no arm64 leg at all, so this step
         # checks WANT — the space-separated platform list that step resolved —
         # rather than the literal pair every runner used to be held to. Two
@@ -752,10 +902,10 @@ jobs:
         # the same distinction the operator draws between Fail and Error, for the
         # same reason.
         env:
-          REF: ${{ needs.prepare.outputs.ref }}
+          REF: ${{ matrix.ref }}
           # From the prepare job: "linux/amd64" for an amd64-only ROCm runner,
           # "linux/amd64 linux/arm64" for everything else.
-          WANT: ${{ needs.prepare.outputs.want_platforms }}
+          WANT: ${{ matrix.want }}
         run: |
           set -euo pipefail
 
@@ -850,15 +1000,57 @@ jobs:
 
           echo "exactly the declared platforms are present in ${REF}: ${WANT}"
 
+      - name: Assert the tag says whether it was verified on hardware
+        # A CONFIRMATION, like the platform assertion above: the annotation was
+        # requested on `imagetools create`, and this reads it back from the
+        # registry. An unverified image that lost its annotation would read as
+        # an ordinary publish to anything that inspects the image rather than
+        # the tag name, and a site's admission policy may be keyed on it.
+        #
+        # The tag-name half is checked here as well, from the same inputs, so
+        # the two can never disagree on a published image: `-unverified` if and
+        # only if the annotation says unverified-on-hardware, and never
+        # `latest` in either mode.
+        env:
+          REF: ${{ matrix.ref }}
+          VERIFICATION: ${{ needs.prepare.outputs.verification }}
+        run: |
+          set -euo pipefail
+          tag="${REF##*:}"
+          case "${VERIFICATION}:${tag}" in
+            *:latest)
+              echo "::error::${REF} is a latest tag. This workflow must never create one."; exit 1 ;;
+            unverified-on-hardware:*-unverified|hardware-verified:*) ;;
+            *)
+              echo "::error::${REF} was published as ${VERIFICATION} but its tag does not say -unverified"; exit 1 ;;
+          esac
+          if [ "${VERIFICATION}" = hardware-verified ] && [ "${tag%-unverified}" != "${tag}" ]; then
+            echo "::error::${REF} says -unverified but was published as hardware-verified"; exit 1
+          fi
+
+          if ! raw=$(docker buildx imagetools inspect "${REF}" --raw); then
+            echo "::error::could not inspect ${REF}. The tag was pushed but cannot be read back, so its annotation is UNCHECKED — this is not a statement that it is wrong."
+            exit 1
+          fi
+          got=$(jq -r '.annotations["ai.glimmer.burnin.hardware-verification"] // "absent"' <<<"${raw}")
+          if [ "${got}" != "${VERIFICATION}" ]; then
+            echo "::error::${REF}'s index annotation ai.glimmer.burnin.hardware-verification is '${got}', want '${VERIFICATION}'. The tag exists and is immutable; supersede it rather than repushing."
+            jq '.annotations // {}' <<<"${raw}"
+            exit 1
+          fi
+          echo "${REF}: ai.glimmer.burnin.hardware-verification=${got}"
+
       - name: Report
         env:
-          REF: ${{ needs.prepare.outputs.ref }}
+          REF: ${{ matrix.ref }}
+          VERIFICATION: ${{ needs.prepare.outputs.verification }}
         run: |
           set -euo pipefail
           {
-            echo "### Published"
+            echo "### Published ${REF##*/}"
             echo '```'
             echo "image: ${REF}"
+            echo "hardware-verification: ${VERIFICATION}"
             docker buildx imagetools inspect "${REF}" | sed -n '1,12p'
             echo '```'
             echo "NOTE: a newly created GHCR package is PRIVATE. Agents pull anonymously,"

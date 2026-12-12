@@ -430,16 +430,37 @@ spec:
 
 Prefer the second where a site can arrange it: it needs no capability, no root,
 and no privileged container, and it is the configuration a hardened node will
-still permit. `spec.runner.capabilities` (`[SYSLOG]`) cannot substitute for
-either configuration above — measured, in #302: it clears the capability gate
-alone but not the device-cgroup one, so `/dev/kmsg` still reads EPERM without
-`privileged: true` too.
+still permit.
 
-One residual gap, unchanged by this field: if a node needs the reader to be
-**root** rather than merely to hold `CAP_SYSLOG`, the reconciler still cannot
-express it. It sets `privileged` but no `runAsUser`, and the image's
-`USER 65532:65532` wins. Expect `xid_source=none` there, and reach for the text
-kernel log instead.
+**The least-privilege `/dev/kmsg` recipe, and where it works.**
+`spec.runner.capabilities` adds Linux capabilities to the runner container
+without making it privileged. `SYSLOG` is the only value it accepts — by
+decision (#302), not as a first entry in a list to grow: the CRD refuses any
+other value at apply time, and `burnin run` refuses it before starting a
+container. It must be paired with `runAsUser: 0`; both dispatchers refuse it
+otherwise.
+
+```yaml
+# 3. Least privilege: uid 0 + CAP_SYSLOG + the device node, no privileged.
+#    Works under `burnin run` on a bare host. NOT in-cluster today — see below.
+spec:
+  runner:
+    runAsUser: 0
+    capabilities: [SYSLOG]
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+```
+
+Under `burnin run`, `type: CharDevice` becomes `docker run --device`, which
+grants the device cgroup, and this is the three-part combination #134's truth
+table measured as sufficient under `docker run`. **In-cluster it is not
+enough**, measured on GB10 in #302: the pod's securityContext does carry
+`CAP_SYSLOG` (CapEff bit 34 set, `klogctl` works), but a Kubernetes hostPath
+volume adds no device-cgroup rule, runc's default allowlist does not include
+`/dev/kmsg` (`1:11`), and the open still fails `EPERM`. In-cluster, use
+configuration 1 or 2 until the operator has a way to grant a single device.
 
 **Without the mount the runner degrades honestly, and that is the whole point.**
 It reports `xid_source=none` and **omits** `xidEvents` rather than printing a

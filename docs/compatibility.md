@@ -146,6 +146,7 @@ whose field-id header is checked at build time. Regenerate with
 | nccl | 12.9.1 | - | 2.27.7-1 | - | - |
 | power-swing-rocm | - | 7.14.0 | - | - | - |
 | power-swing | 13.0.1 | - | - | - | - |
+| rvs-diag | - | 7.2.4 | - | - | - |
 | thermal-soak-rocm | - | 7.14.0 | - | - | - |
 | thermal-soak | 13.0.1 | - | - | - | - |
 | vram-pattern-rocm | - | 7.14.0 | - | - | - |

@@ -57,6 +57,7 @@ COMMANDS
   verify     check that a sealed results directory is unchanged
   attest     sign or verify results with an Ed25519 key (DSSE + in-toto)
   sanitize   write a copy of a result that can leave the site
+  agent      run the per-host node agent (systemd unit or DaemonSet)
   integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic, Kubernetes or Metal3
   gate       answer pass, fail or unknown for a hardware serial, from history
   history    keep envelopes in a local store; trends and a fleet dashboard
@@ -108,6 +109,8 @@ func main() {
 		err = runAttest(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
+	case "agent":
+		err = runAgent(os.Args[2:])
 	case "integrate":
 		err = runIntegrate(os.Args[2:])
 	case "gate":
