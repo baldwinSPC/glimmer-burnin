@@ -278,6 +278,10 @@ type Report struct {
 	Results    []TestResult
 	// Summary counts executions, matching the envelope's units.
 	Summary Summary
+	// Stages are the folded verdicts of the plan's mixed-load stages on this
+	// host, one per stage whose members all have a result; nil for a plan
+	// without stages. See stage.go.
+	Stages []api.StageResult
 }
 
 // Summary counts results by phase.
@@ -390,11 +394,54 @@ func runPlan(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Cloc
 		tests[i] = ft
 	}
 
-	for _, t := range tests {
+	// Stages are validated and their combined windows pinned before anything
+	// runs, through the operator's rules.
+	if err := plan.PlanStages(tests); err != nil {
+		return rep, err
+	}
+	if spans := plan.StageSpans(tests); len(spans) > 0 && o.Journal != nil {
+		if _, ok := o.Journal.(StageJournal); !ok {
+			return rep, fmt.Errorf("stage %q: this run's journal cannot record a stage's members in flight together, "+
+				"so a resume could not stop them all; no stage runs under it", spans[0].Name)
+		}
+	}
+
+	for i := 0; i < len(tests); i++ {
+		t := tests[i]
 		if err := ctx.Err(); err != nil {
 			rep.FinishedAt = now()
 			rep.Phase = runPhase(p, rep.Results)
 			return rep, err
+		}
+
+		if t.Stage != "" {
+			last := i
+			for last+1 < len(tests) && tests[last+1].Stage == t.Stage {
+				last++
+			}
+			members := tests[i : last+1]
+			i = last
+			for _, m := range members {
+				h.testStart(m.Name)
+			}
+			results, err := runStage(ctx, p, members, rt, h, now, rep.StartedAt, o, settled)
+			if err != nil {
+				return rep, err
+			}
+			stop := false
+			for j, res := range results {
+				rep.Results = append(rep.Results, res)
+				h.testComplete(res)
+				if p.FailFast && members[j].Required && res.Phase != api.RunPassed {
+					stop = true
+				}
+			}
+			if stop {
+				// Every member ran: they started together. What FailFast
+				// spares is everything after the stage.
+				break
+			}
+			continue
 		}
 
 		h.testStart(t.Name)
@@ -437,6 +484,13 @@ func runPlan(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Cloc
 	rep.FinishedAt = now()
 	rep.Summary = tally(rep.Results)
 	rep.Phase = runPhase(p, rep.Results)
+	rep.Stages = foldStages(tests, rep.Results, p.Node, rep.FinishedAt)
+	if rep.Phase != api.RunFailed && requiredStageError(tests, rep.Stages) {
+		// Failed outranks Error, as it does for results. A required stage
+		// whose members never ran together judged nothing about the combined
+		// load, and neither Passed nor "nothing judged" may stand for it.
+		rep.Phase = api.RunError
+	}
 	return rep, nil
 }
 
