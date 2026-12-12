@@ -418,8 +418,9 @@ exists to stop. Measure it with the procedure above, then pin:
       applicability: RequiredIfMeasurable
 ```
 
-`RequiredIfMeasurable` is there for unified-memory parts. GB10's NVML answers
-`NOT_SUPPORTED` for the memory clock, and an AMD card with no `pp_dpm_mclk`
+`RequiredIfMeasurable` is there for unified-memory parts. GB10's NVML is
+expected to answer `NOT_SUPPORTED` for the memory clock (not yet confirmed on a
+Spark: any other answer makes every GB10 an `Error`), and an AMD card with no `pp_dpm_mclk`
 publishes no memory ladder, so the runner reports `memClockPct=n/a` and the gate
 is not evaluated there. Everywhere else it still fails closed: a rated memory
 clock that cannot be read is a runner `Error`, and an achieved clock that was
