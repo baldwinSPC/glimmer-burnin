@@ -146,7 +146,11 @@ func waitEnforced(t *testing.T, probe client.Object) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if d, _ := denied(probe); d {
+		// A binding whose params object the policy's informer has not seen yet
+		// denies everything with "no params found". That is not enforcement of
+		// the limits, and a test that admits right after it would race the
+		// informer, so keep waiting until the denial is the policy's own.
+		if d, msg := denied(probe); d && !strings.Contains(msg, "no params found") {
 			return
 		}
 		if time.Now().After(deadline) {
