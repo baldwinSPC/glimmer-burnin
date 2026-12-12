@@ -21,8 +21,9 @@ differs here:
   `p2pLinkUncorrectedErrors` at 0.
 - **Fatal kernel events** are the amdgpu rows of the shared kernel-signature
   table (ring timeout, GPU reset, RAS poison, uncorrectable error, …).
-- **Offload targets** `gfx942 gfx950 gfx90a gfx1100`; a part outside the list is
-  refused before any launch (`gfx_offload.h`), an Error.
+- **Offload targets** are the shared `rocm_targets` list every `-rocm` image
+  carries (checked at build time by `check_offload.sh`); a part outside the
+  list is refused before any launch (`gfx_offload.h`), an Error.
 - **linux/amd64 only**, like every ROCm runner.
 
 The pod needs the GPUs (`amd.com/gpu: <all of them>`), `/sys` readable (the
