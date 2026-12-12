@@ -87,7 +87,7 @@ func TestRocmDockerfilesShareOneReleaseAndOneList(t *testing.T) {
 			t.Errorf("%s: GPU_TARGETS must default to empty (the shared rocm_targets list), not a literal", d)
 		}
 		wants := []string{"rocm_targets", "check_offload.sh"}
-		if d == "nccl-rocm" {
+		if hostCodeOnlyROCm[d] != "" {
 			wants = wants[:1]
 		}
 		for _, want := range wants {
@@ -95,9 +95,7 @@ func TestRocmDockerfilesShareOneReleaseAndOneList(t *testing.T) {
 				t.Errorf("%s: Dockerfile never copies %s into the build", d, want)
 			}
 		}
-		// nccl-rocm's binary is host code calling RCCL, with no device code of its
-		// own to check; its Dockerfile asserts RCCL's code objects instead.
-		if d != "nccl-rocm" && !strings.Contains(df, "sh check_offload.sh ") {
+		if hostCodeOnlyROCm[d] == "" && !strings.Contains(df, "sh check_offload.sh ") {
 			t.Errorf("%s: the build never checks the code objects it produced", d)
 		}
 		if strings.Contains(df, "repo.radeon.com/rocm/apt") {
@@ -225,4 +223,13 @@ func TestNcclRocmRefusesUnbuiltArchBeforeBootstrap(t *testing.T) {
 			t.Errorf("nccl-rocm/Dockerfile lacks %s", want)
 		}
 	}
+}
+
+// hostCodeOnlyROCm are the -rocm runners whose binary is host code with no
+// device code of its own, so there are no code objects for check_offload.sh to
+// find. A hipcc build with offload targets and no kernel embeds none, and the
+// check would fail the image.
+var hostCodeOnlyROCm = map[string]string{
+	"nccl-rocm":           "host code calling RCCL; its Dockerfile asserts RCCL's code objects instead",
+	"pcie-link-soak-rocm": "every byte it moves is a hipMemcpyAsync on the DMA engines; it launches no kernel",
 }

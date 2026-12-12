@@ -19,18 +19,10 @@
 ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04:7.14.0-full@sha256:439edaa8f0c4be4a3728e528f87b8a2ea1f051f34cf10b27caa4bd94f562eda7
 FROM ${ROCM_IMAGE} AS build
 
-# The offload targets: the shared rocm_targets list unless GPU_TARGETS
-# overrides it, as every -rocm image. The runner launches no kernel of its own
-# (every byte it moves is a hipMemcpyAsync on the DMA engines), but it is still
-# compiled as HIP for the same list, so the image's fat binary names exactly the
-# parts every other -rocm image does and check_offload.sh can prove it.
-#
-#   gfx1151  Strix Halo / Ryzen AI Max
-#   gfx1100  RDNA3 dGPU (7900 class)
-#   gfx90a   Instinct MI210/MI250X
-#   gfx942   Instinct MI300X/MI325X
-#   gfx950   Instinct MI350X/MI355X
-ARG GPU_TARGETS=""
+# No offload targets: the runner launches no kernel of its own. Every byte it
+# moves is a hipMemcpyAsync on the DMA engines, which the runtime executes on any
+# part it enumerates, so there is no code object a part could lack and nothing
+# for check_offload.sh to find (as nccl-rocm's host code).
 
 RUN set -eu; \
     hipcc=/opt/rocm/bin/hipcc; \
@@ -43,20 +35,15 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY pcie_link_soak_rocm.cc pcie_link.h device_fold.h amd_ras.h amd_health.h rocm_targets check_offload.sh /src/
+# rocm_targets is carried as in every -rocm image (and kept byte-identical), but
+# this host-code build compiles no offload list and runs no check_offload.sh.
+COPY pcie_link_soak_rocm.cc pcie_link.h device_fold.h amd_ras.h amd_health.h rocm_targets /src/
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
-# The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
-# binary is then asked what code it actually carries: check_offload.sh fails the
-# build when any listed target is missing from the code objects.
 RUN set -eu; \
     mkdir -p /out; cd /src; \
-    targets="${GPU_TARGETS:-$(grep -v '^[[:space:]]*#' rocm_targets | xargs)}"; \
-    [ -n "$targets" ] || { echo "ERROR: no offload targets selected." >&2; exit 1; }; \
     /opt/rocm/bin/hipcc \
-      -x hip -std=c++17 -O2 \
-      $(for t in ${targets}; do printf -- '--offload-arch=%s ' "$t"; done) \
-      -o /out/pcie-link-soak-rocm pcie_link_soak_rocm.cc; \
-    sh check_offload.sh /out/pcie-link-soak-rocm ${targets}
+      -std=c++17 -O2 \
+      -o /out/pcie-link-soak-rocm pcie_link_soak_rocm.cc
 
 RUN LD_LIBRARY_PATH=/opt/rocm/lib ldd /out/pcie-link-soak-rocm | tee /out/ldd.txt \
     && grep -q libamdhip64 /out/ldd.txt \
