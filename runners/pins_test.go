@@ -1072,12 +1072,18 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 
 	// groupRefusers are images of a group-capable kind that do not implement
 	// that kind's Group form and refuse Group scope with an Error instead.
-	groupRefusers := map[string]string{
-		"power-swing-rocm": "no pulse mode, so no rack start barrier; only the CUDA power-swing joins a Group",
-	}
+	// Empty since power-swing-rocm joined the rack start barrier; kept so the
+	// next image that cannot join says so here rather than going unchecked.
+	groupRefusers := map[string]string{}
+
+	// mustJoin are the images this test exists to hold to the contract by
+	// name, so that a rename or a deleted directory cannot make it pass by
+	// checking nothing. Both power-swing images meet at rack_barrier.h.
+	mustJoin := map[string]bool{"nccl": false, "power-swing": false, "power-swing-rocm": false}
 
 	for _, d := range runnerDirs(t) {
 		var reads bool
+		var carriers []string // non-test sources naming rootVar, relative to d
 		root, rootErr := os.OpenRoot(d)
 		if rootErr != nil {
 			t.Fatalf("opening %s: %v", d, rootErr)
@@ -1102,13 +1108,27 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 				return rerr
 			}
 			if strings.Contains(string(body), rootVar) {
-				reads = true
+				rel, _ := filepath.Rel(d, path)
+				carriers = append(carriers, filepath.ToSlash(rel))
 			}
 			return nil
 		})
 		_ = root.Close()
 		if err != nil {
 			t.Fatalf("walking %s: %v", d, err)
+		}
+		// A source only counts if it reaches the image: the Dockerfile copies
+		// it, and a header is included by another source. A copy of
+		// rack_barrier.h sitting unused beside a runner is not a runner that
+		// joins the barrier.
+		for _, rel := range carriers {
+			if shipsSource(t, d, rel) {
+				reads = true
+				break
+			}
+		}
+		if _, named := mustJoin[filepath.Base(d)]; named {
+			mustJoin[filepath.Base(d)] = reads
 		}
 
 		kind, _ := kindForDir(d)
@@ -1133,6 +1153,35 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 				"and to the mirror in this test.", d, rootVar, kind)
 		}
 	}
+	for _, name := range sortedKeys(mustJoin) {
+		if !mustJoin[name] {
+			t.Errorf("runners/%s must speak the Group contract (a shipped source reading %s), and does not — "+
+				"or the directory is gone", name, rootVar)
+		}
+	}
+}
+
+// shipsSource reports whether runners/<dir>/<rel> reaches the image: the
+// Dockerfile names it (a *.go glob covers a Go file), and a header is also
+// #included by another source in the directory.
+func shipsSource(t *testing.T, dir, rel string) bool {
+	t.Helper()
+	df, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+	if err != nil {
+		return false
+	}
+	docker := string(df)
+	if filepath.Ext(rel) == ".go" {
+		return strings.Contains(docker, rel) || strings.Contains(docker, "*.go")
+	}
+	if !strings.Contains(docker, rel) {
+		return false
+	}
+	switch filepath.Ext(rel) {
+	case ".h", ".cuh":
+		return sourceMentions(t, dir, `#include "`+rel+`"`)
+	}
+	return true
 }
 
 // TestAPinRefusalDiagnosesTheAnnotatedTagTrap holds every pin assertion to the
