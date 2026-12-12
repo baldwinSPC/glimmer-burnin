@@ -9,7 +9,7 @@
 # looked. That is exactly how it happened: a dependency bump raised go.mod to
 # 1.26, this line stayed at 1.24, and every subsequent push to main failed on
 # `go mod download` with GOTOOLCHAIN=local refusing to fetch a newer toolchain.
-FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /workspace
