@@ -524,8 +524,10 @@ func soakChecked(t PlannedTest) (PlannedTest, error) {
 
 // runTest executes one test to a verdict, applying the repeat and retry rules.
 //
-// This is the loop that mirrors completeAttempt. Every branch below names the
-// controller behaviour it reproduces.
+// The rules themselves are pkg/engine's Loop, which completeAttempt applies
+// too; what is here is this dispatcher's I/O around them — launching the
+// container, harvesting its stdout, journalling the open test — and the
+// evidence each step settles with.
 //
 // seed is the test's result as an earlier session recorded it, and lost the
 // attempt that session had running when it ended; both nil for a fresh test.
@@ -708,10 +710,7 @@ func runTest(
 			ended = &e
 		}
 
-		trigger := triggerFor(res, attempt)
-		if segmented && trigger == api.AttemptRepeat {
-			trigger = api.AttemptSegment
-		}
+		trigger := triggerFor(res, attempt, segmented)
 		finished := started
 		if ended != nil {
 			finished = *ended
@@ -746,104 +745,77 @@ func runTest(
 			res.Unmeasurable = ev.unmeasurable
 			return res
 		}
-		settle := func(final api.RunPhase) TestResult {
-			return settleWith(final, message, parsed.Metrics, ev)
+		// What the attempt means for the test is pkg/engine's decision, shared
+		// with completeAttempt. What stays here is the evidence each step
+		// settles with, and making an open test's progress durable.
+		var proven []verdict.Violation
+		if phase != api.RunPassed && phase != api.RunFailed && phase != api.RunSkipped {
+			// Faults the runner counted before the attempt errored break a
+			// gate no retry could retract.
+			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
+		}
+		step := loopOf(res, p, o, segmented).Next(engine.Executed{
+			Attempt:     attempt,
+			Phase:       phase,
+			Message:     message,
+			Proven:      proven,
+			Interrupted: InterruptionCause(message) != "",
+		}, engine.LocalRules)
+		applyLoop(&res, step)
+		if step.Charged {
+			res.Segments.Continuity.LastInterruption = message
 		}
 
-		switch phase {
-		case api.RunPassed:
-			if segmented {
-				// foldSegment, then segmentVerdict: the aggregate is the soak,
-				// and the gates are applied to it once, after the last window.
-				s := res.Segments
-				s.Completed++
-				s.Aggregated = contract.FoldMetrics(t.Spec.Kind, s.Aggregated, parsed.Metrics)
-				res.Unmeasurable = contract.FoldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, s.Aggregated)
-				if len(s.Aggregated) > 0 {
-					res.Metrics = s.Aggregated
-				}
-				if s.Completed >= s.Required {
-					final, msg, aggEv := gateAggregate(t, s.Aggregated, res.Unmeasurable, parsed.Message)
-					prefix := fmt.Sprintf("%d segment(s) of %ds completed", s.Completed, s.SegmentSeconds)
-					if rest := strings.TrimSpace(msg); rest != "" {
-						prefix += "; " + rest
-					}
-					if final == api.RunPassed {
-						// The one repeat a segmented test owes is the soak itself.
-						res.RepeatsCompleted = res.RepeatsRequired
-					}
-					return settleWith(final, prefix, s.Aggregated, aggEv), nil
-				}
-				res.Message = fmt.Sprintf("segment %d/%d complete", s.Completed, s.Required)
-				if err := record(); err != nil {
-					return res, err
-				}
-				continue
+		switch step.Reason {
+		case engine.SegmentCompleted:
+			// foldSegment, then segmentVerdict: the aggregate is the soak,
+			// and the gates are applied to it once, after the last window.
+			s := res.Segments
+			s.Aggregated = contract.FoldMetrics(t.Spec.Kind, s.Aggregated, parsed.Metrics)
+			res.Unmeasurable = contract.FoldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, s.Aggregated)
+			if len(s.Aggregated) > 0 {
+				res.Metrics = s.Aggregated
 			}
-			res.RepeatsCompleted++
-			if res.RepeatsCompleted >= res.RepeatsRequired {
-				return settle(api.RunPassed), nil
+			if step.SoakComplete {
+				final, msg, aggEv := gateAggregate(t, s.Aggregated, res.Unmeasurable, parsed.Message)
+				concluded := step.Loop.Conclude(final, engine.SoakSummary(s.Completed, s.SegmentSeconds, msg))
+				applyLoop(&res, concluded)
+				return settleWith(concluded.Final, concluded.Message, s.Aggregated, aggEv), nil
 			}
-			// More repeats owed. Sequential, because two concurrent copies on
-			// one machine would contend for the very resource under test.
-			res.Message = fmt.Sprintf("attempt %d/%d passed", res.RepeatsCompleted, res.RepeatsRequired)
+			res.Message = step.Message
+			if err := record(); err != nil {
+				return res, err
+			}
+			continue
 
-		case api.RunFailed:
-			// Settles immediately with the retry budget UNSPENT. Re-running a
-			// measurement until it comes out clean launders a hardware fault
-			// into an acceptance. A segment that fails settles the soak, at
-			// whatever hour it happened.
-			return settle(api.RunFailed), nil
+		case engine.RepeatPassed:
+			res.Message = step.Message
 
-		case api.RunSkipped:
-			// The test does not apply to this hardware. Repeating it will not
-			// make it start applying, and retrying will not either.
-			return settle(api.RunSkipped), nil
+		case engine.FaultsProven:
+			ev = evidence{violations: step.Violations, unmeasurable: ev.unmeasurable}
+			return settleWith(step.Final, step.Message, parsed.Metrics, ev), nil
+
+		case engine.SegmentInterrupted, engine.ErrorRetry:
+			// An errored attempt measured nothing, so it consumes neither a
+			// repeat nor a segment.
+			res.Message = step.Message
+			if err := record(); err != nil {
+				return res, err
+			}
+			continue
+
+		case engine.SoakKeptOnError:
+			// AN ERROR AT THE END DOES NOT DISCARD THE SOAK: what the clean
+			// segments measured stays the result's evidence.
+			return settleWith(step.Final, step.Message, res.Segments.Aggregated,
+				evidence{unmeasurable: res.Unmeasurable}), nil
 
 		default:
-			// completeAttempt's rule: faults the runner counted before the
-			// attempt errored break a gate no retry could retract, so the
-			// test is Failed with the retry budget unspent.
-			if proven := verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds); len(proven) > 0 {
-				var violations []api.Violation
-				message, violations = engine.InterruptedFailure(attempt, message, proven)
-				ev = evidence{violations: violations, unmeasurable: ev.unmeasurable}
-				return settle(api.RunFailed), nil
-			}
-			if segmented && InterruptionCause(message) != "" {
-				// chargeInterruption: counted always, paid for from the
-				// interruption budget while it lasts, and the soak resumes at
-				// the SAME segment index — nothing measured is lost and nothing
-				// unmeasured is counted.
-				c := &res.Segments.Continuity
-				covered := c.Interruptions < o.MaxInterruptions
-				c.Interruptions++
-				c.LastInterruption = message
-				if covered {
-					res.Message = fmt.Sprintf("segment %d interrupted (%s); running it again", res.Segments.Completed+1, message)
-					if err := record(); err != nil {
-						return res, err
-					}
-					continue
-				}
-			}
-			if res.ErrorRetries < p.RetryOnErrorLimit {
-				res.ErrorRetries++
-				// An errored attempt measured nothing, so it consumes neither
-				// a repeat nor a segment.
-				res.Message = fmt.Sprintf("attempt %d errored (%s); retrying", attempt, message)
-				if err := record(); err != nil {
-					return res, err
-				}
-				continue
-			}
-			if segmented && len(res.Segments.Aggregated) > 0 {
-				// AN ERROR AT THE END DOES NOT DISCARD THE SOAK: what the clean
-				// segments measured stays the result's evidence.
-				return settleWith(api.RunError, message, res.Segments.Aggregated,
-					evidence{unmeasurable: res.Unmeasurable}), nil
-			}
-			return settle(api.RunError), nil
+			// RepeatsDone, AttemptFailed, AttemptSkipped, Errored: settled with
+			// this attempt's own evidence. A Failed attempt settles with the
+			// retry budget UNSPENT, at whatever hour it happened; a Skipped one
+			// will not start applying by being repeated.
+			return settleWith(step.Final, step.Message, parsed.Metrics, ev), nil
 		}
 		if err := record(); err != nil {
 			return res, err
@@ -1101,14 +1073,38 @@ func AppliedFor(out verdict.Outcome) []api.AppliedGate { return engine.AppliedFo
 
 // triggerFor records why an attempt happened, so the rule is auditable from a
 // stored result long after the run.
-func triggerFor(res TestResult, attempt int32) api.AttemptTrigger {
-	if attempt == 1 {
-		return api.AttemptInitial
+func triggerFor(res TestResult, attempt int32, segmented bool) api.AttemptTrigger {
+	return engine.Trigger(attempt == 1,
+		len(res.Attempts) > 0 && res.Attempts[len(res.Attempts)-1].Phase == api.RunError,
+		segmented)
+}
+
+// loopOf is a result's attempt bookkeeping in pkg/engine's shape.
+func loopOf(res TestResult, p Plan, o Options, segmented bool) engine.Loop {
+	l := engine.Loop{
+		RepeatsRequired:  res.RepeatsRequired,
+		RepeatsCompleted: res.RepeatsCompleted,
+		ErrorRetries:     res.ErrorRetries,
+		RetryLimit:       p.RetryOnErrorLimit,
 	}
-	if len(res.Attempts) > 0 && res.Attempts[len(res.Attempts)-1].Phase == api.RunError {
-		return api.AttemptErrorRetry
+	if s := res.Segments; segmented && s != nil {
+		l.SegmentsRequired = s.Required
+		l.SegmentsCompleted = s.Completed
+		l.Interruptions = s.Continuity.Interruptions
+		l.MaxInterruptions = o.MaxInterruptions
+		l.Aggregated = len(s.Aggregated) > 0
 	}
-	return api.AttemptRepeat
+	return l
+}
+
+// applyLoop writes a step's bookkeeping back onto the result.
+func applyLoop(res *TestResult, step engine.Step) {
+	res.RepeatsCompleted = step.Loop.RepeatsCompleted
+	res.ErrorRetries = step.Loop.ErrorRetries
+	if s := res.Segments; s != nil && step.Loop.Segmented() {
+		s.Completed = step.Loop.SegmentsCompleted
+		s.Continuity.Interruptions = step.Loop.Interruptions
+	}
 }
 
 func repeatCount(spec api.BurnInTestSpec) int32 {

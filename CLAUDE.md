@@ -428,8 +428,12 @@ pkg/engine/          one runner execution -> phase, message, evidence
                      (Outcome, Gate, InterruptedFailure): the attempt verdict
                      both attemptOutcome and localrun's outcome call (#646).
                      The two keep their own message Wording; the phase and
-                     evidence cannot differ. pkg/engine/enginetest is the
-                     table both dispatchers' tests run through their own path
+                     evidence cannot differ. Loop.Next is the repeat / retry /
+                     segment / interruption loop both completeAttempt and
+                     runTest act on (Rules names where they still differ);
+                     run-level folding stays per dispatcher (see doc.go).
+                     pkg/engine/enginetest holds the outcome and loop tables
+                     both dispatchers' tests run through their own path
 ```
 
 **`pkg/verdict` was not Kubernetes-free until #274 was fixed, and this file has

@@ -1771,7 +1771,10 @@ func (r *BurnInRunReconciler) beginAttempt(
 // completeAttempt records the outcome of one execution and decides what it
 // means for the test as a whole.
 //
-// The two rules that live here are the ones the whole design hangs off:
+// The rules it applies are pkg/engine's Loop, shared with pkg/localrun's
+// runTest; this function is the operator's I/O around them (the result in
+// status, the aggregate, the delivery). They are the ones the whole design
+// hangs off:
 //
 //   - REPEATS ARE AN AND. Every execution demanded by RepeatCount must pass.
 //     The first Failed attempt settles the test as Failed and no further pass
@@ -1883,70 +1886,12 @@ func (r *BurnInRunReconciler) completeAttempt(
 		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
 	}
 
-	switch phase {
-	case burninv1alpha1.RunPassed:
-		if res.SegmentsRequired > 0 {
-			foldSegment(res, parsed)
-			publishContinuity(res)
-			if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
-				if isThermalCycle(&t.Spec) && res.SegmentsCompleted >= res.SegmentsRequired {
-					// A thermal cycling soak (#943) still owes the last
-					// window's cool-down and health check, and the gates may
-					// read the loop's own metrics (thermalSwingMinC), which
-					// do not exist yet: concludeThermalCycle renders this same
-					// segmentVerdict once they do. AbortEarly, which fires
-					// before the last window, still settles here.
-					res.Message = fmt.Sprintf("segment %d/%d complete; the last cool-down and health check are next",
-						res.SegmentsCompleted, res.SegmentsRequired)
-					break
-				}
-				if final == burninv1alpha1.RunPassed {
-					// The one repeat a segmented test owes is the soak itself.
-					res.RepeatsCompleted = res.RepeatsRequired
-				}
-				settle(final, msg, res.AggregatedMetrics, aggEv)
-				return
-			}
-			res.Message = fmt.Sprintf("segment %d/%d complete", res.SegmentsCompleted, res.SegmentsRequired)
-			break
-		}
-		res.RepeatsCompleted++
-		if res.RepeatsCompleted >= res.RepeatsRequired {
-			settle(burninv1alpha1.RunPassed, message, parsed.Metrics, ev)
-			return
-		}
-		// More repeats owed. The test stays open and the next pass starts the
-		// next execution; repeats are sequential because two concurrent copies
-		// on one node would contend for the very resource under test.
-		res.Message = fmt.Sprintf("attempt %d/%d passed", res.RepeatsCompleted, res.RepeatsRequired)
-
-	case burninv1alpha1.RunFailed:
-		// A SEGMENT THAT EXITS 1 SETTLES THE SOAK, at whatever hour it happened.
-		// A fault observed at hour six is a fault; continuing to burn is not
-		// evidence-gathering, it is hoping. Nothing folds it into the aggregate
-		// either — the verdict is the runner's own assertion about the hardware,
-		// and the metrics that explain it are this window's.
-		settle(burninv1alpha1.RunFailed, message, parsed.Metrics, ev)
-
-	case burninv1alpha1.RunSkipped:
-		// A SKIP AFTER THE SOAK HAS MEASURED IS A LOST DEVICE. The runner skips
-		// when it can see no accelerator, and on segment one that means the
-		// test does not apply. On segment forty, after the devices were there
-		// and measured, it means they went away under load — and settling
-		// Skipped would let the run pass on the segments before.
-		if res.SegmentsRequired > 0 && soakMeasured(res) {
-			settle(burninv1alpha1.RunFailed,
-				fmt.Sprintf(devicesLostMessage, res.SegmentsCompleted+1, res.SegmentsRequired,
-					strings.TrimSpace(message), res.SegmentsCompleted),
-				res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
-			return
-		}
-		// The test does not apply to this hardware. Repeating it will not make
-		// it start applying, retrying it will not either, and neither will
-		// burning another 287 windows of it.
-		settle(burninv1alpha1.RunSkipped, message, parsed.Metrics, ev)
-
-	default:
+	// What the attempt means for the test is pkg/engine's decision (Loop.Next),
+	// shared with pkg/localrun. What stays here is this dispatcher's evidence:
+	// the fault counts an errored segment adds to the soak, the aggregate a
+	// clean one folds into, and which of them a settled result carries.
+	var proven []verdict.Violation
+	if phase != burninv1alpha1.RunPassed && phase != burninv1alpha1.RunFailed && phase != burninv1alpha1.RunSkipped {
 		// A FAULT COUNTED BEFORE THE ERROR IS STILL A FAULT. An Error is
 		// retryable because it says the hardware was not judged, but a runner
 		// that counted miscompares or Xids before it crashed, hung or was
@@ -1956,72 +1901,107 @@ func (r *BurnInRunReconciler) completeAttempt(
 		// test's retry re-measures the whole test, so only this attempt's
 		// counts are read. Either way, only a gate the counts break beyond
 		// retraction fails the test (see verdict.InterruptedFaults).
-		var proven []verdict.Violation
 		if res.SegmentsRequired > 0 {
 			foldInterrupted(res, parsed.Metrics)
 			proven = interruptedBreaches(t, res)
 		} else {
 			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
 		}
-		if len(proven) > 0 {
-			msg, violations := engine.InterruptedFailure(attempt, message, proven)
-			metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
-			if res.SegmentsRequired > 0 {
-				metrics = foldMetrics(res.Kind, res.AggregatedMetrics, res.InterruptedFaults)
-				unmeasurable = res.Unmeasurable
+	}
+	step := loopOf(run, t, res).Next(engine.Executed{
+		Attempt:     attempt,
+		Phase:       phase,
+		Message:     message,
+		Proven:      proven,
+		Interrupted: interruptionCause(message) != "",
+	}, engine.OperatorRules)
+	applyLoop(res, step)
+	if step.Charged {
+		continuityOf(res).LastInterruption = message
+	}
+
+	switch step.Reason {
+	case engine.SegmentCompleted:
+		foldSegment(res, parsed)
+		publishContinuity(res)
+		if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
+			if isThermalCycle(&t.Spec) && step.SoakComplete {
+				// A thermal cycling soak (#943) still owes the last
+				// window's cool-down and health check, and the gates may
+				// read the loop's own metrics (thermalSwingMinC), which
+				// do not exist yet: concludeThermalCycle renders this same
+				// segmentVerdict once they do. AbortEarly, which fires
+				// before the last window, still settles here.
+				res.Message = fmt.Sprintf("segment %d/%d complete; the last cool-down and health check are next",
+					res.SegmentsCompleted, res.SegmentsRequired)
+				break
 			}
-			settle(burninv1alpha1.RunFailed, msg, metrics, attemptEvidence{
-				violations:   violations,
-				unmeasurable: unmeasurable,
-			})
+			concluded := step.Loop.Conclude(final, msg)
+			applyLoop(res, concluded)
+			settle(concluded.Final, concluded.Message, res.AggregatedMetrics, aggEv)
 			return
 		}
-		if chargeInterruption(t, res, message) {
-			// The cluster took this segment, not the hardware: it is paid for
-			// from the soak's interruption budget and resumes at the SAME index,
-			// exactly as a retry would (see SoakSpec.MaxInterruptions).
-			res.Message = fmt.Sprintf("segment %d interrupted (%s); resuming (%d of %d interruption(s) allowed)",
-				res.SegmentsCompleted+1, message, res.Continuity.Interruptions, maxInterruptions(&t.Spec))
-			return
+		res.Message = step.Message
+
+	case engine.RepeatPassed:
+		// The test stays open and the next pass starts the next execution.
+		res.Message = step.Message
+
+	case engine.RepeatsDone:
+		settle(step.Final, step.Message, parsed.Metrics, ev)
+		return
+
+	case engine.AttemptFailed, engine.AttemptSkipped:
+		// A failed segment's verdict is the runner's own assertion about the
+		// hardware, and the metrics that explain it are this window's: nothing
+		// folds it into the aggregate.
+		settle(step.Final, step.Message, parsed.Metrics, ev)
+
+	case engine.DevicesLost:
+		settle(step.Final, step.Message, res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
+		return
+
+	case engine.FaultsProven:
+		metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
+		if res.SegmentsRequired > 0 {
+			metrics = foldMetrics(res.Kind, res.AggregatedMetrics, res.InterruptedFaults)
+			unmeasurable = res.Unmeasurable
 		}
-		if res.ErrorRetries < retryLimitFor(run, t) { // a stage member: never (stages.go)
-			res.ErrorRetries++
-			// An errored attempt measured nothing, so it consumes neither a
-			// repeat nor a segment: RepeatsCompleted and SegmentsCompleted are
-			// both deliberately untouched here, which is what makes the retry
-			// re-run THE SAME segment index and contribute nothing to the
-			// aggregate.
-			res.Message = fmt.Sprintf("attempt %d errored (%s); retrying", attempt, message)
-			return
-		}
+		settle(step.Final, step.Message, metrics, attemptEvidence{
+			violations:   step.Violations,
+			unmeasurable: unmeasurable,
+		})
+		return
+
+	case engine.SegmentInterrupted, engine.ErrorRetry:
+		// The cluster took this segment (paid for from the soak's
+		// interruption budget, see SoakSpec.MaxInterruptions), or the
+		// machinery errored (paid for from retryOnErrorLimit; a stage member
+		// is never retried, stages.go). Either way nothing was measured, so
+		// RepeatsCompleted and SegmentsCompleted are untouched and the next
+		// attempt re-runs THE SAME segment index.
+		res.Message = step.Message
+		return
+
+	case engine.SoakKeptOnError:
 		// AN ERROR AT THE END DOES NOT DISCARD THE SOAK.
 		//
 		// settle overwrites the result's evidence with the deciding attempt's,
 		// which is right for a Pass and for a Fail: both are assertions about the
 		// hardware, and the window that made the assertion is what explains it.
-		// An Error asserts nothing about hardware. It says this attempt produced
-		// no measurement — which is not a reason to throw away the attempts that
-		// did.
+		// An Error asserts nothing about hardware. An evicted or unschedulable
+		// pod prints nothing at all, so a six-day soak that errored in its last
+		// hour would report Error with no metrics whatsoever; res.Metrics is the
+		// field consumers read and the envelope carries.
 		//
-		// The loss is worst exactly where segmentation is most valuable. An
-		// evicted or unschedulable pod prints nothing at all, so parsed.Metrics is
-		// empty, and a six-day soak that errored in its last hour reported Error
-		// with no metrics whatsoever. AggregatedMetrics still held the evidence,
-		// but res.Metrics is the field consumers read and the envelope carries, so
-		// six days of measurement was unreachable outside the object.
-		//
-		// The folded Unmeasurable set goes the same way and for the same reason: a
-		// runner positively established that this part has no ECC to read, and an
-		// eviction two windows later is not new information about that. Violations
-		// and NotEvaluated are deliberately NOT carried across — a segmented soak
-		// gates only at the end, so there are none to carry, and synthesising some
-		// here would report gate outcomes for a test that never reached its gate.
-		if res.SegmentsRequired > 0 && len(res.AggregatedMetrics) > 0 {
-			settle(burninv1alpha1.RunError, message, res.AggregatedMetrics,
-				attemptEvidence{unmeasurable: res.Unmeasurable})
-			return
-		}
-		settle(burninv1alpha1.RunError, message, parsed.Metrics, ev)
+		// The folded Unmeasurable set goes the same way and for the same reason.
+		// Violations and NotEvaluated are deliberately NOT carried across — a
+		// segmented soak gates only at the end, so there are none to carry.
+		settle(step.Final, step.Message, res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
+		return
+
+	default: // engine.Errored
+		settle(step.Final, step.Message, parsed.Metrics, ev)
 	}
 	recount(run)
 }
@@ -2069,8 +2049,10 @@ func (r *BurnInRunReconciler) settleResult(
 // segment measured nothing and a failed one is the verdict itself, so neither
 // contributes. The aggregate is persisted on the result, which is what makes
 // attempt truncation and a controller restart mid-soak safe.
+//
+// res.SegmentsCompleted already counts this segment: advancing it is
+// engine.Loop.Next's decision, applied by applyLoop before the fold.
 func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
-	res.SegmentsCompleted++
 	prior := res.SegmentsCompleted - 1
 	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	res.AggregatedMetrics = foldSlopes(res.AggregatedMetrics, parsed.Metrics, deviceSeries(parsed.Artifacts), prior, res.SegmentSeconds)
@@ -2115,15 +2097,8 @@ func segmentVerdict(
 			}
 		}
 		ev.unmeasurable = append([]string(nil), res.Unmeasurable...)
-		// How much was actually burned in leads the message, because it is the
-		// first thing anyone reading a soak's verdict wants and the only place
-		// it is stated in words.
-		prefix := fmt.Sprintf("%d segment(s) of %ds completed",
-			res.SegmentsCompleted, segmentSeconds(&t.Spec))
-		if rest := strings.TrimSpace(message); rest != "" {
-			prefix += "; " + rest
-		}
-		return true, phase, prefix, ev
+		// How much was actually burned in leads the message.
+		return true, phase, engine.SoakSummary(res.SegmentsCompleted, segmentSeconds(&t.Spec), message), ev
 	}
 
 	if !abortEarly(&t.Spec) {
@@ -2251,21 +2226,46 @@ func appliedFor(out verdict.Outcome) []burninv1alpha1.AppliedGate { return engin
 // tracked separately, so the recorded history cannot disagree with what
 // actually caused the attempt.
 func triggerFor(res *burninv1alpha1.TestResult) burninv1alpha1.AttemptTrigger {
-	if len(res.Attempts) == 0 {
-		return burninv1alpha1.AttemptInitial
+	first := len(res.Attempts) == 0
+	// Segmented is derived from SegmentsRequired, which is pinned onto the
+	// result, so the history cannot disagree with the plan.
+	return engine.Trigger(first,
+		!first && res.Attempts[len(res.Attempts)-1].Phase == burninv1alpha1.RunError,
+		res.SegmentsRequired > 0)
+}
+
+// loopOf is a result's attempt bookkeeping in pkg/engine's shape. Built at the
+// moment of the decision, so Measured and Aggregated read the soak as it stood
+// before this attempt folded anything into it.
+func loopOf(run *burninv1alpha1.BurnInRun, t plannedTest, res *burninv1alpha1.TestResult) engine.Loop {
+	l := engine.Loop{
+		RepeatsRequired:   res.RepeatsRequired,
+		RepeatsCompleted:  res.RepeatsCompleted,
+		ErrorRetries:      res.ErrorRetries,
+		RetryLimit:        retryLimitFor(run, t), // a stage member: never (stages.go)
+		SegmentsRequired:  res.SegmentsRequired,
+		SegmentsCompleted: res.SegmentsCompleted,
+		MaxInterruptions:  maxInterruptions(&t.Spec),
 	}
-	if res.Attempts[len(res.Attempts)-1].Phase == burninv1alpha1.RunError {
-		return burninv1alpha1.AttemptErrorRetry
-	}
-	// A soak's next window, not a repeat. The distinction is the point of the
-	// field: the previous execution succeeded AND folded into the aggregate this
-	// test's one verdict will be read from, where a repeat is the whole test run
-	// again for a verdict of its own. Derived from SegmentsRequired, which is
-	// pinned onto the result, so the history cannot disagree with the plan.
 	if res.SegmentsRequired > 0 {
-		return burninv1alpha1.AttemptSegment
+		l.Measured = soakMeasured(res)
+		l.Aggregated = len(res.AggregatedMetrics) > 0
+		if res.Continuity != nil {
+			l.Interruptions = res.Continuity.Interruptions
+		}
 	}
-	return burninv1alpha1.AttemptRepeat
+	return l
+}
+
+// applyLoop writes a step's bookkeeping back onto the result. The continuity
+// block is created only for an attempt the step charged as an interruption.
+func applyLoop(res *burninv1alpha1.TestResult, step engine.Step) {
+	res.RepeatsCompleted = step.Loop.RepeatsCompleted
+	res.ErrorRetries = step.Loop.ErrorRetries
+	res.SegmentsCompleted = step.Loop.SegmentsCompleted
+	if step.Charged {
+		continuityOf(res).Interruptions = step.Loop.Interruptions
+	}
 }
 
 // nextAttempt is the attempt number the (test, node) execution is currently on,

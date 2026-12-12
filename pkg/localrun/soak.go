@@ -3,8 +3,6 @@ package localrun
 import (
 	"context"
 	"crypto/rand"
-	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -167,24 +165,13 @@ func segmentedHere(o Options, t PlannedTest) bool {
 // with its session, whose end nobody saw.
 func recordContinuity(s *Segments, started time.Time, ended *time.Time) {
 	c := &s.Continuity
-	if c.LastLoadEndedAt != nil {
-		if gap := int64(started.Sub(*c.LastLoadEndedAt) / time.Second); gap > c.MaxLoadGapSeconds {
-			c.MaxLoadGapSeconds = gap
-		}
-	}
-	end := started
-	if ended != nil {
-		end = *ended
-		c.LoadSeconds += int64(end.Sub(started) / time.Second)
-	}
-	end = end.UTC()
+	load := engine.Load{
+		Seconds: c.LoadSeconds, MaxGapSeconds: c.MaxLoadGapSeconds,
+		DutyPct: c.LoadDutyPct, LastEndedAt: c.LastLoadEndedAt,
+	}.Record(c.SoakStartedAt, started, ended)
+	end := load.LastEndedAt.UTC()
+	c.LoadSeconds, c.MaxLoadGapSeconds, c.LoadDutyPct = load.Seconds, load.MaxGapSeconds, load.DutyPct
 	c.LastLoadEndedAt = &end
-	if c.SoakStartedAt != nil {
-		if wall := end.Sub(*c.SoakStartedAt).Seconds(); wall > 0 {
-			pct := math.Min(100, 100*float64(c.LoadSeconds)/wall)
-			c.LoadDutyPct = strconv.FormatFloat(pct, 'f', 1, 64)
-		}
-	}
 }
 
 // gateAggregate applies a soak's gates ONCE to its aggregate through
