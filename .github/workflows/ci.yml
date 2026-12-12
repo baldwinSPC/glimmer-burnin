@@ -242,6 +242,7 @@ jobs:
           sudo install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm" /usr/local/bin/helm
           helm lint deploy/charts/glimmer-burnin
           helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system >/dev/null
+          helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system --set nodeAgent.enabled=true >/dev/null
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0

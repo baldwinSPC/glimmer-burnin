@@ -123,7 +123,7 @@ A profile turns this on for the operator:
 spec:
   nodeAgent:
     image: ghcr.io/baldwinspc/glimmer-burnin:v0.10.4  # the operator's image: it carries /burnin
-    socketGroup: 2001                                  # the agent's --socket-gid
+    # socketGroup: 2001                                # the agent's --socket-gid; the default
     # socketDir: /run/glimmer-burnin                   # the default
 ```
 
@@ -143,7 +143,7 @@ the whole runner, it merges **no** `node*` metric, and a gate on one fails
 closed exactly as it does with no agent installed. That covers an agent that
 is absent or unreachable, a missing or unreadable message, a sidecar that
 restarted, and a window that opened after the runner started. The reason goes
-to the operator's log, and the sidecar's own log (`kubectl logs <pod> -c
+into the test's result message and the operator's log, and the sidecar's own log (`kubectl logs <pod> -c
 node-telemetry`) holds the full answer with every `n/a` reason.
 
 The sidecar is granted only what reading the socket needs:
@@ -157,9 +157,20 @@ The sidecar is granted only what reading the socket needs:
 The runner container gets neither the mount nor the group. A namespace that
 enforces the Pod Security `baseline` level refuses `hostPath`, so the run's
 namespace must allow it, as it must for any test that declares `hostPaths`.
-Start the agent with `--socket-gid` set to the profile's `socketGroup`. The
-shipped DaemonSet sets no group, because which gid to share is the site's
-choice.
+The agent's `--socket-gid` and the profile's `socketGroup` must match. Both
+default to `2001`: the shipped DaemonSet passes `--socket-gid=2001`, the chart
+installs the agent with `nodeAgent.enabled=true` and passes
+`nodeAgent.socketGroup` (default `2001`), and `socketGroup` defaults to `2001`.
+A site that changes one changes both. `hack/chart` fails if the shipped
+defaults disagree.
+
+The sidecar's whole message must fit the kubelet's 4096-byte cap on a
+termination message. It holds one value per `node*` metric, folded across
+every device, so its size does not grow with the device count. Today's full
+set fits uncompressed, and the message is gzipped when it would not. If even
+that does not fit, the sidecar reports the window as truncated. The operator
+then merges nothing and writes the reason into the test's result message, as
+it does for every window it does not merge.
 
 ## Not yet
 

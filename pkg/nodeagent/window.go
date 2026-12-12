@@ -2,8 +2,10 @@ package nodeagent
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -349,10 +352,23 @@ func EncodeTermination(t Termination) []byte {
 	if err == nil && len(b) <= MaxTerminationBytes {
 		return b
 	}
-	b, _ = json.Marshal(Termination{Schema: TerminationSchema, Opened: t.Opened,
-		Unavailable: "the window's aggregates do not fit a termination message"})
+	// Metric names share long prefixes and compress about threefold, which
+	// keeps a much larger field set than today's within the cap.
+	if err == nil {
+		if z, ok := gzipBase64(b); ok && len(terminationGzipPrefix)+len(z) <= MaxTerminationBytes {
+			return append([]byte(terminationGzipPrefix), z...)
+		}
+	}
+	b, _ = json.Marshal(Termination{Schema: TerminationSchema, Opened: t.Opened, Unavailable: TerminationTruncated})
 	return b
 }
+
+// TerminationTruncated is the Unavailable reason of a window whose metrics
+// would not fit MaxTerminationBytes. The operator records it on the result.
+// The message carries one value per node* METRIC, folded across every
+// device, so its size does not grow with the device count; past the cap it
+// is compressed first (TestTerminationFitsTheWholeNodeMetricSet).
+const TerminationTruncated = "node telemetry truncated: the window's aggregates exceed the kubelet's 4096-byte termination message, so none were reported"
 
 func clampReason(s string) string {
 	const limit = 1024
@@ -369,8 +385,15 @@ func DecodeTermination(msg string) (Termination, error) {
 	if msg == "" {
 		return Termination{}, errors.New("the window sidecar left no termination message")
 	}
+	raw := []byte(msg)
+	if z, ok := strings.CutPrefix(msg, terminationGzipPrefix); ok {
+		var err error
+		if raw, err = gunzipBase64(z); err != nil {
+			return Termination{}, fmt.Errorf("the window sidecar's compressed termination message does not decode: %w", err)
+		}
+	}
 	var t Termination
-	if err := json.Unmarshal([]byte(msg), &t); err != nil {
+	if err := json.Unmarshal(raw, &t); err != nil {
 		return Termination{}, fmt.Errorf("the window sidecar's termination message does not parse: %w", err)
 	}
 	if t.Schema != TerminationSchema {
@@ -380,4 +403,47 @@ func DecodeTermination(msg string) (Termination, error) {
 		return Termination{}, errors.New("the window sidecar's termination message holds no metrics and no reason")
 	}
 	return t, nil
+}
+
+// terminationGzipPrefix marks a message that is base64 of gzipped JSON.
+const terminationGzipPrefix = "gz:"
+
+func gzipBase64(b []byte) ([]byte, bool) {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, false
+	}
+	if _, err := zw.Write(b); err != nil {
+		return nil, false
+	}
+	if err := zw.Close(); err != nil {
+		return nil, false
+	}
+	out := make([]byte, base64.StdEncoding.EncodedLen(buf.Len()))
+	base64.StdEncoding.Encode(out, buf.Bytes())
+	return out, true
+}
+
+// gunzipBase64 is bounded: a message is at most 4 KiB, and what it expands to
+// is read only up to 64 KiB.
+func gunzipBase64(s string) ([]byte, error) {
+	z, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil, err
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(z))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = zr.Close() }()
+	const limit = 64 << 10
+	b, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > limit {
+		return nil, errors.New("expands past 64 KiB")
+	}
+	return b, nil
 }

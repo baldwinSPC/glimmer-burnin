@@ -161,3 +161,27 @@ func TestNodeAgentWindowMergesOnlyAWindowThatCoveredTheRunner(t *testing.T) {
 		t.Error("merged from a pod the operator gave no sidecar")
 	}
 }
+
+// A window not merged says why on the result, so a failed-closed node* gate
+// reads "truncated" or "agent unreachable", not only "metric missing".
+func TestANodeAgentWindowNotMergedIsRecordedOnTheResult(t *testing.T) {
+	base := nodeAgentPod(t, &burninv1alpha1.NodeAgentSpec{Image: "img", SocketGroup: 2001})
+	start := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	truncated := string(nodeagent.EncodeTermination(nodeagent.Termination{Unavailable: nodeagent.TerminationTruncated}))
+	got := mergeNodeAgentWindow(context.Background(), finishedWithWindow(base, truncated, 0, start),
+		runner.Result{Verdict: runner.VerdictPass, Metrics: map[string]string{"tflops": "100"}, Message: "done"})
+	if !strings.Contains(got.Message, "truncated") || !strings.HasPrefix(got.Message, "done [") {
+		t.Errorf("message = %q, want the runner's own then the truncation", got.Message)
+	}
+	if _, ok := got.Metrics["nodeEdacCorrectedErrors"]; ok {
+		t.Error("merged from a truncated window")
+	}
+}
+
+// A spec that skipped CRD defaulting still gets the shipped socket group.
+func TestNodeAgentSocketGroupDefaults(t *testing.T) {
+	pod := nodeAgentPod(t, &burninv1alpha1.NodeAgentSpec{Image: "img"})
+	if g := pod.Spec.InitContainers[0].SecurityContext.RunAsGroup; g == nil || *g != burninv1alpha1.DefaultNodeAgentSocketGroup {
+		t.Errorf("runAsGroup = %v, want %d", g, burninv1alpha1.DefaultNodeAgentSocketGroup)
+	}
+}

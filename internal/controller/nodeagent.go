@@ -45,6 +45,10 @@ import (
 // --socket-gid, the socket being 0660), drops every capability and cannot
 // escalate. The runner container gets neither the mount nor the group.
 
+// nodeAgentNotTaken prefixes the note a result carries when its window was
+// not merged.
+const nodeAgentNotTaken = "node telemetry window not merged, so no node* metric was reported: "
+
 // nodeAgentContainer is the sidecar's container name.
 const nodeAgentContainer = "node-telemetry"
 
@@ -71,6 +75,10 @@ func withNodeAgent(pod *corev1.Pod, na *burninv1alpha1.NodeAgentSpec, test strin
 	always := corev1.ContainerRestartPolicyAlways
 	f, t := false, true
 	uid, gid := nodeAgentUID, na.SocketGroup
+	if gid <= 0 {
+		// The CRD defaults it; a spec that bypassed defaulting gets the same.
+		gid = burninv1alpha1.DefaultNodeAgentSocketGroup
+	}
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
 		Name:         nodeAgentVolume,
 		VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: dir, Type: &dirType}},
@@ -192,7 +200,16 @@ func mergeNodeAgentWindow(ctx context.Context, pod *corev1.Pod, parsed runner.Re
 	}
 	agg, why := nodeAgentWindow(pod)
 	if agg == nil {
+		// Recorded on the result, not only logged: a gate on a node* metric
+		// then fails closed with the reason beside it (a truncated message,
+		// an unreachable agent) instead of only "metric missing".
 		log.FromContext(ctx).Info("node telemetry window not taken; node* metrics omitted", "pod", pod.Name, "reason", why)
+		note := nodeAgentNotTaken + why
+		if parsed.Message == "" {
+			parsed.Message = note
+		} else {
+			parsed.Message += " [" + note + "]"
+		}
 		return parsed
 	}
 	metrics := maps.Clone(parsed.Metrics)

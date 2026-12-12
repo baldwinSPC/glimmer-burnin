@@ -114,6 +114,7 @@ type (
 )
 
 const (
+	DefaultNodeAgentSocketGroup                      = v1alpha1.DefaultNodeAgentSocketGroup
 	AnnotationCordonOwner                            = v1alpha1.AnnotationCordonOwner
 	AnnotationHeatExpected                           = v1alpha1.AnnotationHeatExpected
 	AnnotationPriorUnschedulable                     = v1alpha1.AnnotationPriorUnschedulable

@@ -192,6 +192,21 @@ networkPolicy:
   extraIngress: []
   extraEgress: []
 
+# The node agent (`burnin agent`, docs/node-agent.md): a privileged DaemonSet
+# from the operator's own image that serves kernel-log capture, inventory, a
+# heartbeat and node-telemetry windows on a host socket. Off by default: it is
+# the one privileged workload this chart can install.
+#
+# socketGroup is the gid the socket (mode 0660) is handed to. It must match a
+# profile's spec.nodeAgent.socketGroup, whose default is this same 2001, so a
+# profile that sets only spec.nodeAgent.image works against the default
+# install. hack/chart holds the two equal.
+nodeAgent:
+  enabled: false
+  socketGroup: 2001
+  # Restrict the agent to accelerator nodes here if wanted.
+  nodeSelector: {}
+
 # Extra args appended to the manager. --cluster-name is the common one: it names
 # the fleet in every delivered envelope, so a consumer aggregating several
 # clusters can tell them apart.

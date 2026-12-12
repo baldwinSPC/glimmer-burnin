@@ -146,11 +146,19 @@ type NodeAgentSpec struct {
 	SocketDir string `json:"socketDir,omitempty"`
 	// SocketGroup is the group the agent hands its socket to (its
 	// --socket-gid). The socket is mode 0660, so the sidecar runs with this
-	// as its group and with no other grant.
+	// as its group and with no other grant. The default is the group the
+	// shipped DaemonSet and the chart's nodeAgent.socketGroup use.
+	// +kubebuilder:default=2001
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=2147483647
-	SocketGroup int64 `json:"socketGroup"`
+	// +optional
+	SocketGroup int64 `json:"socketGroup,omitempty"`
 }
+
+// DefaultNodeAgentSocketGroup is NodeAgentSpec.SocketGroup's default, and the
+// --socket-gid the shipped DaemonSet and the chart start the agent with.
+// hack/chart holds the three to one value.
+const DefaultNodeAgentSocketGroup int64 = 2001
 
 // AcceleratorModePolicy lists, per mode dimension, the values a profile
 // accepts. An empty list keeps that dimension's whole-device default; "any"

@@ -5,15 +5,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
 )
 
@@ -237,13 +240,14 @@ func TestTerminationRoundTripAndBounds(t *testing.T) {
 	// Too large to fit the kubelet's limit: reported unavailable, never cut.
 	big := map[string]string{}
 	for i := 0; i < 400; i++ {
-		big["nodeMetric"+strings.Repeat("x", 10)+string(rune('a'+i%26))+time.Duration(i).String()] = "1"
+		// Incompressible: distinct pseudo-random values.
+		big["nodeMetric"+strconv.Itoa(i)] = strconv.FormatUint(uint64(i)*0x9E3779B97F4A7C15, 36)
 	}
 	enc := EncodeTermination(Termination{Metrics: big})
 	if len(enc) > MaxTerminationBytes {
 		t.Fatalf("encoded %d bytes, limit %d", len(enc), MaxTerminationBytes)
 	}
-	if o, err := DecodeTermination(string(enc)); err != nil || o.Unavailable == "" || len(o.Metrics) != 0 {
+	if o, err := DecodeTermination(string(enc)); err != nil || o.Unavailable != TerminationTruncated || len(o.Metrics) != 0 {
 		t.Errorf("oversize = %+v, %v; want unavailable", o, err)
 	}
 
@@ -259,3 +263,46 @@ func TestTerminationRoundTripAndBounds(t *testing.T) {
 }
 
 func noSMI(context.Context) (map[string]smiReading, error) { return nil, nil }
+
+// The worst case the kubelet's 4096-byte cap must hold: every registered
+// node* metric at once, each with the longest value a float renders as. The
+// aggregates are one value per METRIC, folded across every device (FoldMax,
+// FoldMin, FoldIncrease summed), so a node with 8 or 64 accelerators, 512
+// CPUs or 32 NVMe drives produces the same set of keys as a node with one.
+// The device count therefore cannot push it past the cap; only a new metric
+// can, and this test is where that shows.
+func TestTerminationFitsTheWholeNodeMetricSet(t *testing.T) {
+	all := map[string]string{}
+	for _, name := range contract.NodeTelemetryMetrics() {
+		all[name] = strconv.FormatFloat(-math.MaxFloat64/3, 'f', -1, 64)[:24] // longer than any reading
+	}
+	if len(all) == 0 {
+		t.Fatal("no node metrics registered")
+	}
+	opened := time.Date(2026, 12, 12, 10, 0, 0, 123456789, time.UTC)
+	enc := EncodeTermination(Termination{Opened: opened, Closed: opened.Add(7 * 24 * time.Hour), Samples: math.MaxInt32, Metrics: all})
+	got, err := DecodeTermination(string(enc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Unavailable != "" || len(got.Metrics) != len(all) {
+		t.Fatalf("the full node* set (%d metrics) does not fit %d bytes: %d encoded, %q", len(all), MaxTerminationBytes, len(enc), got.Unavailable)
+	}
+	t.Logf("worst case: %d metrics in %d of %d bytes", len(all), len(enc), MaxTerminationBytes)
+
+	// Headroom: three times today's set, under fresh names, still fits once
+	// compressed. Past whatever does not, the reason is truncation, never a cut.
+	tripled := map[string]string{}
+	for k, v := range all {
+		for _, suffix := range []string{"", "Second", "Third"} {
+			tripled[k+suffix] = v
+		}
+	}
+	enc = EncodeTermination(Termination{Opened: opened, Samples: math.MaxInt32, Metrics: tripled})
+	if len(enc) > MaxTerminationBytes {
+		t.Fatalf("encoded %d bytes past the cap", len(enc))
+	}
+	if got, err := DecodeTermination(string(enc)); err != nil || got.Unavailable != "" || len(got.Metrics) != len(tripled) {
+		t.Fatalf("three times the node* set: %d bytes, %v, unavailable %q", len(enc), err, got.Unavailable)
+	}
+}
