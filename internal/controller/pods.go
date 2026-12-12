@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
@@ -480,6 +481,19 @@ func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, er
 	// same hardware, which is precisely the drift pkg/runnerimages exists to
 	// prevent and which its own package comment already records once.
 	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
+}
+
+// setRunNodeCount tells the runner how many nodes the run selected, from the
+// PINNED plan's target list. Applied by every caller that holds the plan rather
+// than threaded through podForTest, whose signature a dozen tests share. It
+// interprets nothing: the count is a fact about the run, and what a runner makes
+// of it (an explained skip, today) is the runner's business.
+func setRunNodeCount(pod *corev1.Pod, nodes int) {
+	if pod == nil || len(pod.Spec.Containers) == 0 {
+		return
+	}
+	c := &pod.Spec.Containers[0]
+	c.Env = append(c.Env, corev1.EnvVar{Name: contract.EnvRunNodeCount, Value: strconv.Itoa(nodes)})
 }
 
 // podForTest builds the pod that executes one attempt of one test on one node.

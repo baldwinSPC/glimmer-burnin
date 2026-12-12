@@ -647,8 +647,10 @@ int main() {
 			// — never the mere absence of BURNIN_ROLE/BURNIN_NRANKS. See
 			// DecideNodeScope's own doc comment.
 			int devCount = 0;
+			int runNodes = 0;  // wording only; see DecideNodeScope
+			if (!envInt("BURNIN_RUN_NODE_COUNT", 0, &runNodes)) runNodes = 0;
 			if (hipGetDeviceCount(&devCount) != hipSuccess) devCount = 0;
-			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devCount);
+			const burnin::NodeScopeDecision decision = burnin::DecideNodeScope(devCount, runNodes);
 			if (decision.Skip) return skip(decision.Reason);
 
 			burnin::Collective collective;

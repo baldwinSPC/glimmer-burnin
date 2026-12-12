@@ -1465,6 +1465,93 @@ func TestRun_RunnerExitTwoIsTheOnlySkip(t *testing.T) {
 	assertNoEvidence(t, run, "spark-a")
 }
 
+// A collective on a run that selected ONE node is a declared skip, never a pass
+// and never a failure (#570). The single-AMD-node case is decided by the runner
+// from what it can see — nccl-rocm prints NCCL_PAIR_SKIP and exits 2 when HIP
+// reports fewer than two devices — and the operator's only job is to carry that
+// through unchanged: Skipped on the result, the reason intact, counted apart
+// from Passed, and no retry. The controller deliberately special-cases no vendor
+// (see TestRun_ControllerSpecialCasesNoVendor), so this is asserted from the
+// runner's captured output rather than from a node label.
+func TestRun_CollectiveOnOneNodeIsASkipWithItsReason(t *testing.T) {
+	const reason = "only one node in scope for a collective; nothing to pair with. no BURNIN_ROLE and no BURNIN_NRANKS: this is a Node-scope run, and this node has 1 accelerator(s) — an all-reduce needs at least two ranks"
+	nccl := &burninv1alpha1.BurnInTest{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "nccl"},
+		Spec: burninv1alpha1.BurnInTestSpec{
+			Kind:   burninv1alpha1.KindNCCL,
+			Scope:  burninv1alpha1.ScopeNode,
+			Runner: &burninv1alpha1.RunnerSpec{Image: "example.invalid/nccl-rocm:v1"},
+		},
+	}
+	h := newHarness(t,
+		gb10Node("halo-a"),
+		nccl,
+		profile("acceptance", nil, false, testRef("nccl")),
+		newRun("run1", "acceptance", "halo-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	h.finishPod(h.pods("run1")["halo-a"], 2, "NCCL_PAIR_SKIP: "+reason+"\n", "Error")
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	res := run.Status.Results[0]
+	if res.Phase != burninv1alpha1.RunSkipped {
+		t.Fatalf("phase = %q, want Skipped (message %q)", res.Phase, res.Message)
+	}
+	if !strings.Contains(res.Message, "only one node in scope for a collective; nothing to pair with") {
+		t.Errorf("the skip reason was lost on its way to the status: %q", res.Message)
+	}
+	if run.Status.Skipped != 1 || run.Status.Passed != 0 || run.Status.Failed != 0 || run.Status.Errored != 0 {
+		t.Errorf("counters passed/failed/errored/skipped = %d/%d/%d/%d, want 0/0/0/1 — a skip must stay distinct from all three",
+			run.Status.Passed, run.Status.Failed, run.Status.Errored, run.Status.Skipped)
+	}
+	// A skip is not a failure, and not a pass either: the node's only required
+	// test skipped, so nothing measured it and the run settles Error with the
+	// EvidenceSufficient condition naming it (finalize).
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Errorf("run phase = %q, want Error — a node no required test measured is not certified", run.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionEvidenceSufficient); c == nil || c.Status != metav1.ConditionFalse {
+		t.Errorf("EvidenceSufficient = %+v, want False", c)
+	}
+	if len(res.Attempts) != 1 {
+		t.Errorf("attempts = %d, want 1 — a skip is never retried", len(res.Attempts))
+	}
+}
+
+// BURNIN_RUN_NODE_COUNT is the run's selected node count on every pod at every
+// scope, so a runner can say WHY it skipped. One node, one pod.
+func TestRun_PodsCarryTheRunNodeCount(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("halo-a"),
+		smokeTest("fp4"),
+		profile("acceptance", nil, false, testRef("fp4")),
+		newRun("run1", "acceptance", "halo-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	if got := envOf(h.pods("run1")["halo-a"], "BURNIN_RUN_NODE_COUNT"); got != "1" {
+		t.Errorf("BURNIN_RUN_NODE_COUNT = %q, want 1", got)
+	}
+}
+
+func TestGroup_RanksCarryTheRunNodeCount(t *testing.T) {
+	nodes := []string{"spark-a", "spark-b", "spark-c"}
+	h := newHarness(t,
+		gb10Node("spark-a"), gb10Node("spark-b"), gb10Node("spark-c"),
+		groupTest("nccl-group"),
+		profile("acceptance", nil, false, testRef("nccl-group")),
+		groupRun("run1", "acceptance", nodes...),
+	)
+	h.startGroup("run1", len(nodes))
+	for rank := range nodes {
+		if got := envOf(h.rankPod("run1", rank), "BURNIN_RUN_NODE_COUNT"); got != "3" {
+			t.Errorf("rank %d: BURNIN_RUN_NODE_COUNT = %q, want 3", rank, got)
+		}
+	}
+}
+
 // ─── Facility interlock: maxConcurrentNodes ───────────────────────────────────
 
 // The default is 1, and it is a safety default rather than a performance one:

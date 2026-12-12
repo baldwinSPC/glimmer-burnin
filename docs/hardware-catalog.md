@@ -5,8 +5,29 @@ by the PCI vendor and device ID the device itself reports (`/sys/bus/pci/devices
 and `device`). Before it existed, these facts were spread across Dockerfile
 comments, samples and docs, and only for parts someone had run.
 
-It is a library only. Nothing in the operator, the CLI or the runners reads it
-yet; wiring it into the fingerprint and the runners is follow-up work.
+Two things read it:
+
+- **The `fingerprint-probe` runner** emits `acceleratorModels` and
+  `acceleratorArchTargets`, parallel to `pciAddresses`, with `unknown` in the
+  position of any ID the catalog does not hold, and logs those IDs. A runner
+  image cannot import a repository package, so the runner carries a generated
+  projection (model and arch target only) as `zz_hwcatalog.go`. Regenerate it
+  with `go run ./hack/hwcatalogstamp` after changing the catalog; a test in the
+  runner fails when the copy drifts.
+- **The NodeFingerprint controller** takes a GPU's model and arch from the
+  catalog when the node publishes its PCI IDs, replacing a label publisher's
+  spelling. The IDs come from Node Feature Discovery's PCI labels,
+  `feature.node.kubernetes.io/pci-<class>_<vendor>_<device>.present`, which
+  need `sources.pci.deviceLabelFields: [class, vendor, device]` (NFD's default,
+  class and vendor, names no device). All five fields are accepted too; other
+  layouts are ambiguous and ignored. The labels stand when an ID is not in the
+  catalog, or when one vendor has two different parts on a node, because then
+  which GPU is which cannot be told.
+- **The same PCI labels decide each GPU's vendor**, which selects the runner
+  image. A GPU group whose label domain names a vendor with no
+  accelerator-class device (PCI class 0300, 0302, 0380 or 1200) on the node
+  becomes `unknown`. A group with no vendor takes the vendor the PCI IDs name,
+  if they name exactly one. Without PCI labels the label-derived vendor stands.
 
 ## What an entry holds
 

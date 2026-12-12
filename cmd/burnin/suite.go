@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -33,6 +34,9 @@ import (
 type suite struct {
 	Profiles map[string]*api.BurnInProfile
 	Tests    map[string]*api.BurnInTest
+	// ConfigMaps are kept only so a profile's spec.manifestRef resolves from
+	// the same file it does in a cluster.
+	ConfigMaps map[string]*corev1.ConfigMap
 	// Order records the order profiles appeared, so "the only profile" and "the
 	// first profile" are answerable without a map iteration.
 	Order []string
@@ -50,8 +54,9 @@ type typeMeta struct {
 // loadSuite reads one or more YAML files.
 func loadSuite(paths []string) (*suite, error) {
 	s := &suite{
-		Profiles: map[string]*api.BurnInProfile{},
-		Tests:    map[string]*api.BurnInTest{},
+		Profiles:   map[string]*api.BurnInProfile{},
+		Tests:      map[string]*api.BurnInTest{},
+		ConfigMaps: map[string]*corev1.ConfigMap{},
 	}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -113,6 +118,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 				return fmt.Errorf("%s: two tests named %q", name, t.Name)
 			}
 			s.Tests[t.Name] = &t
+
+		case "ConfigMap":
+			var cm corev1.ConfigMap
+			if err := yaml.Unmarshal(raw, &cm); err != nil {
+				return fmt.Errorf("%s: ConfigMap: %w", name, err)
+			}
+			s.ConfigMaps[cm.Name] = &cm
 
 		case "":
 			return fmt.Errorf("%s: document %d has no kind — is it a Kubernetes object?", name, i+1)

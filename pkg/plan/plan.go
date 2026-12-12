@@ -40,6 +40,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // Test is one execution: a test name, the spec pinned as it was when the plan
@@ -81,6 +82,17 @@ type Test struct {
 	Wave   int    `json:"wave,omitempty"`
 	// Rail is the rail a RailByRail pair measures (also its "rail" axis).
 	Rail string `json:"rail,omitempty"`
+
+	// Manifest is the profile's expected inventory, read once when the run
+	// starts and pinned with the test, so editing the ConfigMap mid-run cannot
+	// change what a result is compared with. Nil when the profile declares none.
+	// Applied to every result of the test by ApplyManifest.
+	Manifest *verdict.Manifest `json:"manifest,omitempty"`
+
+	// ManifestsByModel is the per-model form (spec.manifestRef.perModel),
+	// keyed by ModelKey of the catalog model. Pinned like Manifest; at most
+	// one of the two is set.
+	ManifestsByModel map[string]verdict.Manifest `json:"manifestsByModel,omitempty"`
 }
 
 // ExpandVariants turns one profile entry into one Test per cell.

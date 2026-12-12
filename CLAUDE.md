@@ -11,6 +11,10 @@ tests against accelerator nodes (compute smoke, thermal soak, NCCL, RDMA
 bandwidth, DCGM diagnostics), evaluates the results against declared
 thresholds, and exports verdicts to an external consumer.
 
+A human-readable design overview, derived from the same rules, is in
+[`docs/design/`](docs/design/README.md); the invariants and the failure behind
+each are in [`docs/dev/invariants.md`](docs/dev/invariants.md).
+
 It is a standalone project, published under **Apache-2.0**. It is designed to be
 useful to anyone running GPU fleets, not only to its first consumer.
 
@@ -222,7 +226,11 @@ publish workflow; every runner either reading `BURNIN_DURATION_SECONDS` or its
 kind declaring itself burst-only; no Dockerfile defining a fault-injection
 macro), `api/v1alpha1/samples_test.go` (every sample decodes strictly, every
 sample threshold survives the linter, and no sample asks a burst-only kind for a
-duration), the shared-source drift guards described below, and
+duration), `api/v1alpha1/predicted_profiles_test.go` (every
+`config/samples/predicted-*.yaml` profile, written from vendor spec figures
+before first contact, is self-contained, lints clean and carries
+`burnin.glimmer.ai/provenance: predicted` plus a `burnin.glimmer.ai/basis`
+annotation on every object), the shared-source drift guards described below, and
 `runners/cxxtests_test.go`, which compiles and runs every `*_test.cc` in the
 tree. That last one is how a C++/CUDA runner gets unit tests at all: the part
 worth testing is never the part needing a GPU, so it is kept in a CUDA-free
@@ -252,6 +260,12 @@ internal/metrics/    Prometheus exposition of run state, registered on
                      controller-runtime's registry
 internal/hwcatalogc/ renders the pkg/hwcatalog values a C++ runner needs as a
                      checked-in header, with a drift test
+internal/hwcatalogstamp/ renders pkg/hwcatalog's model and arch target as the
+                     zz_hwcatalog.go copy fingerprint-probe carries (restamp
+                     with go run ./hack/hwcatalogstamp; a runner test holds it)
+internal/kernsigstamp/ renders pkg/kernsig as host-health's Go copy and the soak
+                     family's kmsg/kernsig_table.h (go run ./hack/kernsigstamp;
+                     a test here holds both byte-identical)
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
@@ -288,13 +302,15 @@ pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      NO Kubernetes dependency (hack/invariants asserts it).
 pkg/hostinfo/        describes a machine that is not a cluster member (the
                      provisioning-time stand-in for NodeFingerprint)
-pkg/stats/           mean/SD/CV, type-7 quantile, MAD, bootstrap, prediction
-                     interval, split-half steady-state test
+pkg/stats/           mean/SD/CV, type-7 quantile, MAD, bootstrap, Welch interval,
+                     Holm correction, prediction interval, split-half
+                     steady-state test, Theil-Sen trend
 pkg/history/         a local, append-only store of delivery envelopes and the
                      fleet queries over them (a node's trend, a model's pass
                      rate, repeat failures); outlives BurnInRun objects
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
-                     node-vs-node comparison. A comparison is NOT a verdict:
+                     node-vs-node comparison; Theil-Sen drift across runs
+                     and over a soak's telemetry windows. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
 cmd/burnin/calibrate*.go  `burnin calibrate`: predicted/generated profile + N
@@ -305,8 +321,13 @@ cmd/burnin/calibrate*.go  `burnin calibrate`: predicted/generated profile + N
                      cmd/burnin/testdata/calibrate (UPDATE_GOLDEN=1 rewrites).
 pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
                      every value carries provenance and a source, and an ID
-                     not in the table is unknown, never guessed
+                     not in the table is unknown, never guessed.
+                     fingerprint-probe carries a generated projection
+                     (zz_hwcatalog.go): restamp with go run ./hack/hwcatalogstamp
                      NO Kubernetes dependency (hack/invariants).
+pkg/kernsig/         the single table of kernel-log signatures: what a line
+                     means, how bad it is, which PCI device it is about.
+                     Runners carry generated copies (internal/kernsigstamp)
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):
@@ -390,7 +411,7 @@ disagree about the same hardware. One brain, two dispatchers.
 - **Every new `TestKind`** ships with a result parser (an alias table entry in
   `pkg/runner/parse.go` where the runner's keys are not merely a different
   spelling of the canonical names) and a unit test for that parser. It gets a
-  `defaultRunnerImages` entry in `internal/controller/pods.go` once a runner
+  `defaults` entry in `pkg/runnerimages/images.go` once a runner
   image exists for it; a kind with no runner source in this repo deliberately
   has none, so it fails fast at plan time asking for an explicit
   `spec.runner.image` instead of pull-failing per node.
@@ -638,7 +659,12 @@ disagree about the same hardware. One brain, two dispatchers.
   shorten the soak by every interruption it suffered, which is the failure this
   feature exists to prevent, reintroduced as bookkeeping. A segment exiting 1
   settles the test `Failed` immediately, because a fault observed at hour six is a
-  fault and continuing to burn is hoping. A metric no segment reported stays
+  fault and continuing to burn is hoping. The interruption must not hide a fault
+  either: an errored segment's windowed fault counts go to `InterruptedFaults`
+  (never the aggregate) and count only under a ceiling (`verdict.InterruptedFaults`),
+  a segment exiting 0 below 95% of its window is interrupted rather than
+  completed, and a Skip after the soak has measured is `Failed`
+  (`DevicesLostDuringSoak`). A metric no segment reported stays
   ABSENT from the aggregate and fails closed at the end. `AbortEarly` may fire only
   where the aggregation is monotone IN THE GATED DIRECTION (`Sum` under `LTE`, or
   under `EQ` once the sum has passed the value; `Min` under a `GTE` floor; `Max`
@@ -778,6 +804,22 @@ disagree about the same hardware. One brain, two dispatchers.
   `make test`); `runners/devicefold_test.go` holds every runner to
   CONVERTED / EXEMPT-with-reason / PENDING-with-step, so a new accelerator
   runner cannot regress to device 0 silently.
+- **An accelerator mode the profile did not declare is refused, never passed
+  and never skipped.** MIG, vGPU, confidential computing and AMD compute/NPS
+  partitions change what a runner measures without changing the part.
+  The profile declares what it accepts in `spec.acceleratorModes` (default:
+  only the whole-device mode). A run whose profile touches an accelerator
+  refuses at START, before any cordon, every target whose
+  `NodeFingerprint.status.acceleratorModes` is undeclared (`plan.go`,
+  `admitAcceleratorModes`) — `Error`, not `Fail`: the mode is configuration and
+  `Fail` is never retried. The same policy reaches host-health as
+  `BURNIN_ACCELERATOR_MODES`, which refuses live. A mode that could not be READ
+  — a target with none recorded — is NOT refused, and the run's
+  `AcceleratorModesVerified` condition says so. The modes are NOT in the
+  fingerprint digest; adding them is a digest-scheme decision. The mode
+  metrics are Evidence labels: a mode is declared in the profile, never in a
+  threshold.
+  Per-kind behaviour and what is still open: `docs/dev/accelerator-modes.md`.
 - **A runner pod is never safely evictable, and that is not a knob.** Every
   runner pod carries `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`
   unconditionally, at every scope. It is holding a node this operator CORDONED

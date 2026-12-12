@@ -117,7 +117,7 @@ Two more facts must appear on every format because they change what a phase
 
 ---
 
-## The four formats
+## The formats
 
 | Format | `-o` | Files | Content type | Reader |
 |---|---|---|---|---|
@@ -125,8 +125,12 @@ Two more facts must appear on every format because they change what a phase
 | HTML | `html` (default) | `burn-in-report.html` | `text/html; charset=utf-8` | A person accepting a delivery, or assembling a warranty claim |
 | Markdown | `markdown` | `burnin-report.md` | `text/markdown; charset=utf-8` | An issue comment, a CI post, a terminal over SSH |
 | NVVS-schema JSON | `nvvs-json` | `diag-<node>.json` per node, plus `diag-unassigned.json` when needed | `application/json` | Vendor-shaped ingest, and an engineer who already reads `dcgmi diag -j` |
+| OCP diag JSONL | `ocp` | `ocp-diag.jsonl` | `application/x-ndjson` | Hardware-vendor and DCIM ingest of the Open Compute Project Test and Validation output spec (v2.0) |
+| OTLP/JSON metrics | `otlp-json` | `otlp-metrics.json` | `application/json` | An OpenTelemetry collector (`POST /v1/metrics` body) |
 
-All four are pure functions of the assembled input and none of them performs I/O.
+`--format` is accepted as a long spelling of `-o`.
+
+All of them are pure functions of the assembled input and none of them performs I/O.
 A renderer that could read a file or call an API would produce documents that
 depend on when they were rendered, and a burn-in report's whole value is that it
 describes one moment that has already passed. A renderer also must not mutate its
@@ -562,6 +566,47 @@ metrics to a remote backend is covered by the OTLP format in #816.
 `deploy/grafana/burnin-fleet.json` is a reference Grafana dashboard over the
 operator's own `/metrics`. Those series last only as long as the exporter holds
 the run, and carry no model label, so it shows rates by profile.
+
+## OCP diag and OTLP
+
+Both are converters from the same assembled input as every other format, with
+no new dependency (the OTLP JSON shape is emitted directly).
+
+### `ocp` — OCP Test and Validation output spec v2.0
+
+One JSON object per line: `schemaVersion`, `testRunStart`, then per result a
+test step, then `testRunEnd`.
+
+| Burn-in | ocp-diag |
+|---|---|
+| run | `testRunStart` / `testRunEnd`; `dutInfo` from supplied node inventory only |
+| result | test step named `<test> @ <nodes>` |
+| `Passed` | step `COMPLETE`, diagnosis `PASS` |
+| `Failed` | step `COMPLETE`, one diagnosis `FAIL` per violation (`verdict` = `violation-<metric>`) |
+| `Error`, unrecognised phase | step `ERROR` with an `error` artifact and **no diagnosis** |
+| `Skipped` | step `SKIP` |
+| metrics | `measurement`; satisfied gates become `validators` |
+| artifacts | `file` (`configmap://<name>/<key>`) |
+| `notEvaluated` | step `log` at `WARNING` |
+
+Run-level result: `COMPLETE`+`PASS` only when the run is final, not a baseline,
+and nothing failed or errored. Any failure is `COMPLETE`+`FAIL`. A non-final run,
+or one with an errored test and no failure, is `ERROR`+`NOT_APPLICABLE`. A
+baseline sweep that would pass is `SKIP`+`NOT_APPLICABLE` with a warning, since
+it gated nothing. Error is never reported as a failure, and nothing unjudged is
+reported as a pass. Timestamps come from the record (test start/finish, else the
+delivery time), never from the clock, so output is reproducible. Fields that were
+not captured (serials, units) are omitted.
+
+### `otlp-json` — OpenTelemetry metrics
+
+An `ExportMetricsServiceRequest` in OTLP/JSON, gauges only:
+`burnin.test.result` (1 per result, phase in `burnin.test.phase`),
+`burnin.test.duration` (s), `burnin.test.metric` (numeric runner metrics, name in
+`burnin.metric.name`) and `burnin.run.tests` (summary counts). Run identity,
+`final` and `baseline` are resource attributes. Non-numeric or uncaptured metrics
+produce no point (absence is not zero); `Error` and `Failed` stay distinct values.
+Events/logs are not exported.
 
 ## What a report does not claim
 

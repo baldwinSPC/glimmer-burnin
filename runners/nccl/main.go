@@ -151,7 +151,7 @@ func run() int {
 	// its own named function rather than inline here.
 	if role == "" {
 		if skip, reason := nodeScopeDecision(gpus); skip {
-			return fin(exitSkip, "%s", reason)
+			return fin(exitSkip, "%s", singleNodeLead(envInt("BURNIN_RUN_NODE_COUNT", 0))+reason)
 		}
 		return runNodeScope(gpus)
 	}
@@ -279,6 +279,17 @@ func nodeScopeDecision(gpus int) (skip bool, reason string) {
 			gpus, minGPUsForNodeScope)
 	}
 	return false, ""
+}
+
+// singleNodeLead is BURNIN_RUN_NODE_COUNT's one use: when the run selected a
+// single node, a skip says so. Wording only — nodeScopeDecision still decides
+// from the device count alone, so an unset or odd value changes nothing but the
+// message.
+func singleNodeLead(runNodes int) string {
+	if runNodes == 1 {
+		return "only one node in scope for a collective; nothing to pair with. "
+	}
+	return ""
 }
 
 // ncclCollectives is every value BURNIN_VARIANT_COLLECTIVE accepts, in the

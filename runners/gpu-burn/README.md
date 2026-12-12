@@ -134,7 +134,11 @@ of the burn so far.
 **Fail (exit 1)**, in order: `miscompares > 0`, then `nonfiniteCount > 0`, then
 `eccUncorrected > 0` — the last only when a real ECC delta could be computed.
 Corrected ECC errors never fail the runner: they are ECC doing its job, and are
-reported as `eccCorrected` for a profile to gate if it wants to.
+reported as `eccCorrected` for a profile to gate if it wants to. The
+first wrong or non-finite element, and a device that stops responding after it
+has completed an iteration, end the burn at once with exit 1 and a `fault:` line,
+rather than waiting for the window to close (the soak engine is shared; see
+thermal-soak's README).
 
 **Skip (exit 2)**: no accelerator visible; MIG enabled.
 
@@ -371,9 +375,9 @@ Both are outside this directory:
 1. `gpu-burn` must be added to the `runner` choice list in
    `.github/workflows/publish-runner.yml`, or the image cannot be built by the
    workflow at all.
-2. A `defaultRunnerImages` entry in `internal/controller/pods.go`, once a tag
-   exists. Until then the kind deliberately has none, so it fails fast at plan
-   time asking for an explicit `spec.runner.image`.
+2. A `defaults` entry in `pkg/runnerimages/images.go`, once a tag exists. (It
+   has one now; before that the kind deliberately had none, so it failed fast at
+   plan time asking for an explicit `spec.runner.image`.)
 
 ---
 

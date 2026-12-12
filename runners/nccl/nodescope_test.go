@@ -31,6 +31,17 @@ func TestNodeScopeDecision(t *testing.T) {
 	}
 }
 
+func TestSingleNodeLead(t *testing.T) {
+	if got := singleNodeLead(1); !strings.Contains(got, "only one node in scope for a collective; nothing to pair with") {
+		t.Errorf("one node: %q", got)
+	}
+	for _, n := range []int{0, 2, 4} {
+		if got := singleNodeLead(n); got != "" {
+			t.Errorf("run node count %d must say nothing about a single node, got %q", n, got)
+		}
+	}
+}
+
 func mustReason(t *testing.T, gpus int) string {
 	t.Helper()
 	_, reason := nodeScopeDecision(gpus)

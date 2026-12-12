@@ -42,7 +42,7 @@ rule that came out of it is to ship thresholdless, measure the fleet, then pin.
 
 ## Where it is today
 
-Node, Pair and Group scopes all execute. Eleven runner images and the operator
+Node, Pair and Group scopes all execute. Fourteen runner images (see `pkg/runnerimages/images.go`) and the operator
 publish for `linux/amd64` and `linux/arm64`. Verdicts carry every violated
 threshold classified by cause, so a reader can tell a hardware shortfall from an
 unusable report from a broken gate. Thresholds are linted at three surfaces:
@@ -104,7 +104,7 @@ scarce resource, which is time on silicon.
 | `gpu-burn` | Sustained compute, SDC detection | Node | shipped | later | — | shipped |
 | `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | later | — | shipped |
 | `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
-| `power-swing` | Load transients, VRM/PSU behaviour | Node | planned | — | — | [#166] |
+| `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | — | — | in tree, not hardware-verified · [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | in tree, unpublished | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
@@ -112,6 +112,7 @@ scarce resource, which is time on silicon.
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
 | `rvs-diag` | AMD vendor diagnostic suite | Node | — | planned | — | [#169] |
 | `xpu-diag` | Intel vendor diagnostic suite | Node | — | — | parked (unverified, unpublished) | [#172] · [#474] · [#695] |
+| `memory-retention` | DRAM retention: hold a pattern untouched, then verify | Node | in tree | in tree | in tree | in tree (vendor-free) |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
 | `nccl` | Collective bandwidth | Pair, Group | shipped | in tree, unpublished | later | shipped · [#118] · [#170] |
@@ -120,6 +121,8 @@ scarce resource, which is time on silicon.
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
+| `redfish-oob` | BMC view over Redfish: PSUs, fans, leak detectors, coolant, SEL | Node (off-node) | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#680] |
+| `node-cycle` | Reboot, power-cycle or link-flap loops, with recovery timed | Node | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#764] |
 
 Beyond the kinds themselves, the matrix has axes: **variants** ([#155]) express
 one test across precisions, message sizes or duration classes; **baseline mode**
@@ -329,6 +332,8 @@ because a runner image is executed by a node's readiness gate and a bad tag
 degrades a whole fleet at once. Published tags are immutable; a fix is a new
 version, never a re-push.
 
+[#764]: https://github.com/baldwinSPC/glimmer-burnin/issues/764
+[#680]: https://github.com/baldwinSPC/glimmer-burnin/issues/680
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139
 [#140]: https://github.com/baldwinSPC/glimmer-burnin/issues/140

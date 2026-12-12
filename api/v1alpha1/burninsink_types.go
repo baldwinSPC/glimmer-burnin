@@ -12,7 +12,7 @@ import (
 // a webhook, so a control plane — or Prometheus, or a customer's own system —
 // consumes burn-in verdicts without a code dependency. That standalone contract
 // is what makes this repo publishable on its own.
-// +kubebuilder:validation:Enum=Webhook;Prometheus;ConfigMap;S3
+// +kubebuilder:validation:Enum=Webhook;Prometheus;ConfigMap;S3;OTLP
 type SinkType string
 
 const (
@@ -25,6 +25,8 @@ const (
 	// SinkS3 writes each delivery as an object in an S3-compatible bucket, for a
 	// durable history that outlives the run, the ConfigMap cap and the exporter.
 	SinkS3 SinkType = "S3"
+	// SinkOTLP pushes metrics and verdict-event logs to an OTLP/HTTP JSON endpoint.
+	SinkOTLP SinkType = "OTLP"
 )
 
 // BurnInSinkSpec configures a result export target.
@@ -48,6 +50,22 @@ type BurnInSinkSpec struct {
 	ConfigMap *ConfigMapSink `json:"configMap,omitempty"`
 	// S3 config (Type=S3).
 	S3 *S3Sink `json:"s3,omitempty"`
+	// OTLP config (Type=OTLP).
+	OTLP *OTLPSink `json:"otlp,omitempty"`
+}
+
+// OTLPSink pushes to an OTLP/HTTP endpoint using the JSON encoding: metrics to
+// <endpoint>/v1/metrics and verdict-event logs to <endpoint>/v1/logs.
+type OTLPSink struct {
+	// Endpoint is the collector's base URL, without the signal path. A bearer
+	// token is only ever sent over https.
+	// +kubebuilder:validation:Required
+	Endpoint string `json:"endpoint"`
+	// TokenSecretRef references a Secret key holding a bearer token (optional).
+	// Refused with a plain http endpoint.
+	TokenSecretRef *corev1.SecretKeySelector `json:"tokenSecretRef,omitempty"`
+	// InsecureSkipVerify disables TLS verification (dev only).
+	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
 }
 
 // S3Sink writes each envelope as one object. Requests are signed with AWS
