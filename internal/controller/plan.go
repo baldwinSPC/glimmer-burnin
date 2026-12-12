@@ -123,6 +123,10 @@ type plan struct {
 	// the BurnInTest it names mid-run cannot change what a watcher already
 	// running is judged against. See faultwatch.go.
 	FaultWatch *plannedTest `json:"faultWatch,omitempty"`
+	// NodeAgent is the profile's spec.nodeAgent at start (#647), or nil.
+	// Pinned so a profile edited mid-run cannot change which pods read the
+	// agent, nor the image they read it with. See nodeagent.go.
+	NodeAgent *burninv1alpha1.NodeAgentSpec `json:"nodeAgent,omitempty"`
 }
 
 // minimumEvidence resolves spec.minimumEvidence. Unset is zero, which
@@ -274,6 +278,7 @@ func buildPlanWithLabels(
 		// Pinned like everything else here: the advisory it feeds describes the
 		// plan this run is executing, not whatever the profile says later.
 		ProfileEntries: len(profile.Spec.Tests),
+		NodeAgent:      profile.Spec.NodeAgent.DeepCopy(),
 	}
 	for _, t := range tests {
 		// Result identity is (test name, node). A duplicate name would make

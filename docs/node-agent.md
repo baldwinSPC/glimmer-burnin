@@ -35,8 +35,9 @@ the reason. An empty kernel-record list next to `kernelLog.unavailable` says
 nothing about the host.
 
 **The agent produces evidence, not verdicts.** Nothing it serves passes or
-fails a node. The operator and `burnin run` do not use it yet (see "Not yet"
-below). Installing it changes no run's outcome.
+fails a node. The one thing the operator reads from it is each test's
+node-telemetry window, and only when a profile asks for it with
+`spec.nodeAgent` (below). Installing the agent alone changes no run's outcome.
 
 ## On bare metal: systemd
 
@@ -96,20 +97,85 @@ unprivileged runner read it:
 2. Give the runner that gid as a supplemental group.
 3. Mount `/run/glimmer-burnin` into the runner.
 
+## Test windows: node* metrics in a cluster
+
+The agent runs the same `pkg/nodetelemetry` sampler that `burnin run` runs,
+every `--node-telemetry-interval` (default `1s`), for as long as it is up. A
+consumer cuts that series into test windows:
+
+```sh
+curl --unix-socket /run/glimmer-burnin/agent.sock -X POST 'http://agent/v1/windows?test=soak&attempt=1'
+curl --unix-socket /run/glimmer-burnin/agent.sock http://agent/v1/windows/<id>/series   # node-telemetry.jsonl so far
+curl --unix-socket /run/glimmer-burnin/agent.sock -X POST http://agent/v1/windows/<id>/close
+```
+
+Closing returns the window's `node*` aggregates, the same numbers `burnin run`
+merges into an attempt's metrics, in `pkg/nodeagent.WindowResult` (schema
+`glimmer-burnin.nodeagent.window/v1`). A metric the node could not measure is
+`n/a` with its reason. Windows live in memory only. At most 32 are open at once;
+opening another evicts the oldest, whose close then answers `410 Gone`. Each
+window keeps at most 1 MiB of series, and `seriesTruncated` says when it was
+cut. The aggregates do not depend on the series.
+
+A profile turns this on for the operator:
+
+```yaml
+spec:
+  nodeAgent:
+    image: ghcr.io/baldwinspc/glimmer-burnin:v0.10.4  # the operator's image: it carries /burnin
+    socketGroup: 2001                                  # the agent's --socket-gid
+    # socketDir: /run/glimmer-burnin                   # the default
+```
+
+Every runner pod of the run then gets a native sidecar (an initContainer with
+`restartPolicy: Always`, Kubernetes 1.29 or later) running `burnin agent
+window`. It opens a window as the pod starts. The kubelet stops it only after
+the runner has exited, and it then closes the window and leaves the aggregates
+as its termination message. The pod is terminal only once the sidecar has
+stopped, so the operator finds the message in the pod status it already reads.
+It needs no log read, no socket of its own and no new RBAC. The operator
+merges the metrics the way `burnin run` does. It never overwrites a name the
+runner reported, it merges `n/a` as unmeasurable, and it merges nothing into a
+runner that reported nothing.
+
+**Absent, never zero.** If the operator cannot show that the window covered
+the whole runner, it merges **no** `node*` metric, and a gate on one fails
+closed exactly as it does with no agent installed. That covers an agent that
+is absent or unreachable, a missing or unreadable message, a sidecar that
+restarted, and a window that opened after the runner started. The reason goes
+to the operator's log, and the sidecar's own log (`kubectl logs <pod> -c
+node-telemetry`) holds the full answer with every `n/a` reason.
+
+The sidecar is granted only what reading the socket needs:
+
+| Grant | Why |
+|---|---|
+| `socketDir` as a read-only `hostPath` (type `DirectoryOrCreate`) | Where the socket is. On a node with no agent the kubelet creates the empty directory, as the agent's DaemonSet would. The runner still runs, and only the window is reported unavailable. |
+| `runAsUser: 65532`, `runAsGroup: <socketGroup>` | The socket is `0660` to the agent's `--socket-gid`. |
+| Nothing else | No capability (`drop: [ALL]`), no privilege escalation, a read-only root and no service account token. |
+
+The runner container gets neither the mount nor the group. A namespace that
+enforces the Pod Security `baseline` level refuses `hostPath`, so the run's
+namespace must allow it, as it must for any test that declares `hostPaths`.
+Start the agent with `--socket-gid` set to the profile's `socketGroup`. The
+shipped DaemonSet sets no group, because which gid to share is the site's
+choice.
+
 ## Not yet
 
-This is the first part of #647. Each item below is a follow-up:
+This is part of #647. Each item below is a follow-up:
 
-- **Runners and the operator consuming the socket.** For example, host-health
-  could read kernel records from the agent instead of needing its own
-  privileged grant, and the operator could treat a stale heartbeat or a
-  previous boot without a clean stop as evidence on the run. Today nothing
-  reads the socket except a person or a tool.
+- **Kernel records and the heartbeat as run evidence.** host-health could read
+  kernel records from the agent instead of needing its own privileged grant.
+  The operator could treat a stale heartbeat, or a previous boot without a
+  clean stop, as evidence on the run. Today only the node-telemetry windows
+  are read.
 - **In-process NVML** for host-health counters on large nodes, moved here from
   #624. It needs `dlopen`, which Go only gets through cgo. That is a build and
-  image decision tied to the implementation-language record (#698), so it is
-  not taken here.
-- **The implementation language.** The agent is written in Go because the rest
-  of the project is, and the sampler spike showed Go is viable. If #698 decides
-  otherwise, the socket API and the `Snapshot` schema are the contract a
-  rewrite keeps.
+  image decision, so it is not taken here.
+
+The implementation language is settled: the decision record
+([docs/dev/adr-implementation-language.md](dev/adr-implementation-language.md),
+#902) keeps the operator and this agent in Go. The socket API and the
+`Snapshot` and `WindowResult` schemas are the contract any later rewrite of a
+host-level component keeps.

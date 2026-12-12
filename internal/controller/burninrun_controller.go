@@ -1327,6 +1327,7 @@ func (r *BurnInRunReconciler) advance(
 		// Admitted: a soak resumed from an earlier run opens its result now.
 		r.resumeSoak(ctx, run, t, nodes)
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
+		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt) // see nodeagent.go
 		r.expectAccelerators(ctx, node, newPod)
 		setRunNodeCount(newPod, len(p.Targets))
 		if buildErr != nil {
@@ -1563,7 +1564,9 @@ func collisionMessage(pod *corev1.Pod, planned string) string {
 func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod *corev1.Pod) (runner.Result, error) {
 	exitCode, _, reason, detail := podOutcome(pod)
 	stdout, logErr := r.fetchLogs(ctx, pod)
-	parsed := r.applyManifest(ctx, t, pod.Spec.NodeName, runner.Parse(string(t.Spec.Kind), stdout, exitCode)) // see manifest.go
+	parsed := runner.Parse(string(t.Spec.Kind), stdout, exitCode)
+	parsed = mergeNodeAgentWindow(ctx, pod, parsed)             // see nodeagent.go
+	parsed = r.applyManifest(ctx, t, pod.Spec.NodeName, parsed) // see manifest.go
 	if parsed.Verdict == runner.VerdictError {
 		// THE KUBELET'S OWN DETAIL, and it is the whole point of carrying it
 		// (#52). A container that never started produces no stdout at all, so

@@ -621,6 +621,7 @@ func (r *BurnInRunReconciler) cycleActionPod(
 	if err != nil {
 		return nil, fmt.Sprintf("the %s pod could not be built: %v — no verdict", c.Method, err), nil
 	}
+	withNodeAgent(pod, p.NodeAgent, t.Name, attempt)
 	// Named before prepareOutOfBand, which names the egress policy after it.
 	pod.Name = name
 	pod.Labels[labelCycleStep] = role

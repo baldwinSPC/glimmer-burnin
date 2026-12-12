@@ -291,7 +291,10 @@ func TestNoThirdPartyImports(t *testing.T) {
 		t.Skipf("go list unavailable: %v", err)
 	}
 	for _, dep := range strings.Fields(string(out)) {
-		if dep == self || dep == "github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo" {
+		// The module's own packages are listed by `go list -deps` together with
+		// everything THEY import, so a third-party import anywhere below them
+		// still fails here.
+		if dep == self || strings.HasPrefix(dep, "github.com/baldwinSPC/glimmer-burnin/") {
 			continue
 		}
 		first, _, _ := strings.Cut(dep, "/")

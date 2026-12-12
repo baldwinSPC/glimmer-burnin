@@ -248,6 +248,9 @@ type script struct {
 	// notReady leaves the pod Running but not Ready, which is what gates the
 	// client half of a Pair rendezvous.
 	notReady bool
+	// nodeTelemetry is the termination message the node-agent window sidecar
+	// leaves, for a pod that has one (spec.nodeAgent, #647).
+	nodeTelemetry string
 }
 
 // driver runs one BurnInRun to completion, playing kubelet in between
@@ -413,6 +416,18 @@ func (d *driver) playKubelet(runName string) {
 					FinishedAt: now,
 				}},
 			}}
+			// A native sidecar is stopped after the runner exits, and the pod
+			// is terminal only once it has: its message is already there.
+			for _, ic := range pod.Spec.InitContainers {
+				if ic.RestartPolicy != nil && *ic.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+					pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, corev1.ContainerStatus{
+						Name: ic.Name,
+						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+							Reason: "Completed", Message: s.nodeTelemetry, FinishedAt: now,
+						}},
+					})
+				}
+			}
 			if err := d.kube.Status().Update(ctx, &pod); err != nil && !apierrors.IsNotFound(err) {
 				d.t.Fatalf("finish pod %s: %v", pod.Name, err)
 			}

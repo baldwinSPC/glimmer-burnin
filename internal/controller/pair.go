@@ -325,6 +325,7 @@ func (r *BurnInRunReconciler) startPair(
 		peerRole: pairRoleClient,
 		peerNode: clientNode,
 	})
+	withNodeAgent(pod, p.NodeAgent, t.Name, attempt)
 	r.expectAccelerators(ctx, serverNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
@@ -435,6 +436,7 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 		peerRole: pairRoleServer,
 		peerNode: serverNode,
 	})
+	withNodeAgent(pod, p.NodeAgent, t.Name, attempt)
 	r.expectAccelerators(ctx, clientNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {

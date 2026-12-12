@@ -227,3 +227,24 @@ func (w *Window) reasonFor(f Field, someRead bool) string {
 	}
 	return strings.Join(reasons, "; ")
 }
+
+// MergeInto adds the window's metrics to what a runner reported: a value as a
+// metric, NotAvailable as unmeasurable, never a zero. A name the runner
+// reported itself, as a value or as unmeasurable, is never overwritten. Both
+// maps must be non-nil.
+//
+// The caller decides whether to merge at all: a runner that reported nothing
+// is judged unmeasured, and node readings must not turn it into one that said
+// something. `burnin run` (pkg/localrun) and the operator share this rule.
+func MergeInto(metrics map[string]string, unmeasurable map[string]bool, agg map[string]string) {
+	for name, v := range agg {
+		if _, ok := metrics[name]; ok || unmeasurable[name] {
+			continue
+		}
+		if v == NotAvailable {
+			unmeasurable[name] = true
+			continue
+		}
+		metrics[name] = v
+	}
+}
