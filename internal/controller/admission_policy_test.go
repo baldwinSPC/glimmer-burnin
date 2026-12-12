@@ -205,13 +205,20 @@ func TestPolicy_ForceIsRefusedUnlessTheNamespaceIsAllowedIt(t *testing.T) {
 
 // A run with no deadline is given the namespace's; one asking for longer is
 // refused.
+//
+// A run with no spec.deadlineSeconds still gets a default derived from its plan
+// (pinEffectiveDeadline), and the ceiling bounds that default rather than
+// replacing it. The test is two hours long so the derived default exceeds the
+// one-hour ceiling and the ceiling is the bound in force.
 func TestPolicy_MaxRunSecondsBoundsTheRunDeadline(t *testing.T) {
 	entry := poolEntry("burnin", "burnin")
 	entry.MaxRunSeconds = i32(3600)
+	long := smokeTest("fp4")
+	long.Spec.DurationSeconds = 7200
 
 	h := newHarness(t,
 		pooledNode("spark-a", "burnin"),
-		smokeTest("fp4"),
+		long,
 		profile("acceptance", nil, false, testRef("fp4")),
 		newRun("run1", "acceptance", "spark-a"),
 		withDeadline(newRun("run2", "acceptance", "spark-a"), 7200),

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
@@ -81,11 +83,37 @@ func EnvelopeFor(
 	for _, r := range run.Status.Results {
 		env.Results = append(env.Results, testResult(r))
 	}
+	for _, st := range run.Status.Stages {
+		env.Stages = append(env.Stages, stageResult(st))
+	}
 	for _, m := range run.Status.PairMatrix {
 		env.PairMatrix = append(env.PairMatrix, pairMatrix(m))
 	}
 	applyDelta(env, run)
+	env.ProvisionalThresholds = contract.AnyProvisionalThresholds(env.Results)
 	return env
+}
+
+func stageResult(st burninv1alpha1.StageResult) contract.StageResult {
+	at := func(t *metav1.Time) *time.Time {
+		if t == nil {
+			return nil
+		}
+		u := t.Time.UTC()
+		return &u
+	}
+	return contract.StageResult{
+		Name:           st.Name,
+		Node:           st.Node,
+		Phase:          string(st.Phase),
+		Tests:          append([]string(nil), st.Tests...),
+		WindowSeconds:  st.WindowSeconds,
+		OverlapSeconds: st.OverlapSeconds,
+		OverlapStart:   at(st.OverlapStartedAt),
+		OverlapEnd:     at(st.OverlapEndedAt),
+		FinishedAt:     at(st.FinishedAt),
+		Message:        st.Message,
+	}
 }
 
 func pairMatrix(m burninv1alpha1.PairMatrixSummary) contract.PairMatrixSummary {
@@ -219,11 +247,13 @@ func testResult(r burninv1alpha1.TestResult) contract.TestResult {
 	for _, v := range r.Violations {
 		out.Violations = append(out.Violations, contract.Violation{
 			Index: v.Index, Metric: v.Metric, Cause: v.Cause, Kind: v.Kind, Reason: v.Reason,
+			Provenance: v.Provenance,
 		})
 	}
 	for _, a := range r.Applied {
 		out.Applied = append(out.Applied, contract.AppliedGate{
 			Index: a.Index, Metric: a.Metric, Comparison: a.Comparison, Value: a.Value,
+			Provenance: a.Provenance,
 		})
 	}
 	for _, a := range r.Artifacts {

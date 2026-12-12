@@ -138,6 +138,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 	}
 }
 
+// probeHost reads the machine the CLI is running on. A variable so a test can
+// hand it a simulated machine (internal/simdevice) instead: the vendor that
+// picks a runner image, and the fingerprint an envelope carries, both come from
+// here, and a test that could only ever see the CI runner's own hardware could
+// exercise neither for any part that runner is not.
+var probeHost = func() hostinfo.Host { return hostinfo.Probe(hostinfo.Options{}) }
+
 // buildPlan resolves a profile into something localrun can execute.
 func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.Rendezvous) (localrun.Plan, []string, error) {
 	profile, err := s.profile(profileName)
@@ -149,11 +156,12 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// alternative — probing inside Translate — would make translation depend on
 	// the machine it happens to run on, and would re-answer the same question
 	// per test.
-	h := hostinfo.Probe(hostinfo.Options{})
+	h := probeHost()
 	p := localrun.Plan{
 		Node:              node,
-		Vendor:            vendorOf(h),
+		Vendors:           vendorsOf(h),
 		HostIP:            h.PrimaryIP,
+		PCIAccelerators:   acceleratorsByVendor(h),
 		FailFast:          profile.Spec.FailFast,
 		MinimumEvidence:   minimumEvidence(profile.Spec.MinimumEvidence),
 		RetryOnErrorLimit: retries,
@@ -181,6 +189,14 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		// Every check below (the duplicate-name check, the cluster-only
 		// warnings) then applies PER CELL, which is what makes a cell's name a
 		// result identity here as well.
+		if pt.Stage != "" {
+			// Said rather than refused: each member still runs and is still
+			// judged on its own, which is true here too. What is NOT reproduced
+			// is the combined load, and a report must not imply it was.
+			warnings = append(warnings, fmt.Sprintf(
+				"%s: stage %q runs its members concurrently only under the operator; burnin run executes them "+
+					"one after another, so no mixed load is applied", name, pt.Stage))
+		}
 		for _, cell := range plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants) {
 			// Test name is result identity, and the operator enforces
 			// uniqueness at plan time. Enforced here too, or two results would
@@ -215,6 +231,11 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// And the operator's refusal of capabilities without uid 0 (#567), which
 	// means as little under --cap-add as under a pod's securityContext.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	// A dcgm-diag level that cannot fit its durationSeconds, refused before a
+	// container starts. GPU count is unknown here, so the 4-GPU basis.
+	if err := plan.RefuseDCGMDurationBelowLevel(p.Tests, 0); err != nil {
 		return localrun.Plan{}, nil, err
 	}
 	// fromBaseline resolves here, before anything runs, through the same
@@ -347,7 +368,7 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 		if rz == nil || rz.Rank == nil {
 			out = append(out, fmt.Sprintf(
 				"%s is Group-scope and no --rank was given: it will run with BURNIN_RANK unset, which a "+
-					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
+					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n --collective-id ID on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
 	case api.ScopeRack:
@@ -389,29 +410,25 @@ func unresolvableEnvWarnings(p localrun.Plan, name string, spec api.BurnInTestSp
 	return out
 }
 
-// vendorOf is this machine's accelerator vendor, read off the PCI bus.
-//
-// It decides which image a test resolves to, so the operator and this path must
-// answer the same question from equally authoritative sources: the operator asks
-// a NodeFingerprint, which derives the vendor from the DNS domain of a device
-// plugin's label or resource; here there is no apiserver, so it is read from the
-// hardware itself.
-//
-// EMPTY IS THE HONEST ANSWER when nothing is found, and it is not a mismatch —
-// pkg/runnerimages.Resolve treats an unknown vendor exactly as it did before
-// vendors existed. Only the FIRST accelerator is consulted, matching the
-// operator's own vendorOf; a host with two vendors' cards in it is a case
-// neither side handles yet and neither should pretend to.
-//
-// It takes an ALREADY-PROBED host so buildPlan can take the vendor and the
-// primary IP from one probe rather than two.
-func vendorOf(h hostinfo.Host) string {
-	for _, a := range h.Accelerators {
-		if a.Vendor != "" {
-			return a.Vendor
-		}
+// acceleratorsByVendor counts the accelerators the PCI bus lists, per vendor.
+func acceleratorsByVendor(h hostinfo.Host) map[string]int {
+	if len(h.Accelerators) == 0 {
+		return nil
 	}
-	return ""
+	out := map[string]int{}
+	for _, a := range h.Accelerators {
+		out[a.Vendor]++
+	}
+	return out
+}
+
+// vendorsOf preserves the PCI inventory so a profile can select either GPU on a hybrid host.
+func vendorsOf(h hostinfo.Host) []string {
+	var vendors []string
+	for _, a := range h.Accelerators {
+		vendors = append(vendors, a.Vendor)
+	}
+	return vendors
 }
 
 // baselineSource reads fromBaseline entries from --baseline-library by key,

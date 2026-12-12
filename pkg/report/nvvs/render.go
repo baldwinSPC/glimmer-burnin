@@ -86,6 +86,12 @@ func (r Renderer) document(in report.Input, verdict *contract.Envelope, final bo
 		doc.Warning = "BASELINE RUN: this profile carried no thresholds. " +
 			"It measured the hardware and certified nothing."
 	}
+	if verdict.ProvisionalThresholds || contract.AnyProvisionalThresholds(verdict.Results) {
+		// Appended for the reason the incomplete note is: a reader needs every
+		// qualifier on what the pass is worth.
+		doc.Warning = strings.TrimSpace(doc.Warning + " PROVISIONAL THRESHOLDS: at least one gate " +
+			"was predicted from catalog specifications, not measured on this hardware.")
+	}
 	if note := incompleteNote(verdict); note != "" {
 		// Appended rather than replacing, because a baseline run can also be a
 		// partial one and a reader needs both facts.

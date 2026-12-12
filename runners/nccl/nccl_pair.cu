@@ -84,6 +84,7 @@
 #include <nccl.h>
 
 #include "collective/collective.h"
+#include "cuda_arch_gate.h"
 #include "device_handles.h"
 
 namespace {
@@ -383,6 +384,14 @@ int runBenchmark(const Options &o) {
 	cudaDeviceProp prop{};
 	CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
 	std::fprintf(stderr, "nccl_pair: rank %d of %d on %s (sm_%d%d)\n", o.rank, o.nranks, prop.name, prop.major, prop.minor);
+	// Before any NCCL call: a part NCCL has no kernels for fails deep inside the
+	// first collective, under transport logging. See cuda_arch_gate.h.
+	if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, prop.major, prop.minor, prop.name,
+	                                              "NCCL_GENCODE");
+	    !why.empty()) {
+		std::fprintf(stderr, "nccl_pair: %s\n", why.c_str());
+		return kError;
+	}
 
 	int major = 0, minor = 0, patch = 0;
 	ncclGetVersion(&major);
@@ -559,6 +568,12 @@ int runLocalMultiGpu(const Options &o) {
 		CUDA_CHECK(cudaGetDeviceProperties(&prop, i));
 		std::fprintf(stderr, "nccl_pair: device %d of %d: %s (sm_%d%d)\n", i, devices, prop.name, prop.major,
 		             prop.minor);
+		if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, prop.major, prop.minor, prop.name,
+		                                              "NCCL_GENCODE");
+		    !why.empty()) {
+			std::fprintf(stderr, "nccl_pair: %s\n", why.c_str());
+			return kError;
+		}
 	}
 	int nvVer = 0;
 	ncclGetVersion(&nvVer);

@@ -3,7 +3,6 @@ package localrun
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -60,6 +59,9 @@ type Execution struct {
 	// exiting. Kept distinct because a killed runner reported no verdict, and
 	// the engine must not read the kill signal's exit code as one.
 	TimedOut bool
+	// HeartbeatLost says the container was stopped because its heartbeat stood
+	// still (see heartbeatWatch); Stderr then leads with the cause.
+	HeartbeatLost bool
 }
 
 // CLIRuntime drives docker, podman or nerdctl through os/exec.
@@ -82,6 +84,10 @@ type CLIRuntime struct {
 	// Logf receives one line for each container stopped because its run's
 	// context ended, saying whether the stop was confirmed. Nil discards them.
 	Logf func(format string, args ...any)
+	// Policy, when set, is applied to every spec before a container starts:
+	// image and mount checks, and signature verification if configured. Nil
+	// applies nothing.
+	Policy *Policy
 }
 
 // LabelRun is the label naming the run a container belongs to: the key the
@@ -221,11 +227,36 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 		defer cancel()
 	}
 
-	name := containerName()
+	if r.Policy != nil {
+		var err error
+		if spec, err = r.Policy.Apply(ctx, spec); err != nil {
+			return Execution{}, fmt.Errorf("refused by policy: %w", err)
+		}
+	}
+
+	// The heartbeat watchdog cancels its own child of the deadline context, so
+	// the stop below handles a hang exactly as it handles a deadline kill.
+	var hb *heartbeatWatch
+	if spec.HeartbeatTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		hb = newHeartbeatWatch(spec.HeartbeatTimeout, spec.Kind, time.Now)
+		defer hb.start(cancel)()
+	}
+
+	name := spec.Name
+	if name == "" {
+		name = containerName()
+	}
 	args := r.args(spec, name)
 	cmd := exec.CommandContext(ctx, r.Binary, args...)
+	// The runtime's client runs in its own process group, so a hangup or ^C
+	// delivered to the terminal's group reaches this process, which decides,
+	// and not the client, which would relay it into the container (#759).
+	cmd.SysProcAttr = ownProcessGroup()
 
-	stdout := &liveBuffer{notify: onOutput}
+	stdout := &liveBuffer{notify: onOutput, observe: hb.observe}
 	var stderr bytes.Buffer
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
@@ -253,6 +284,17 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 	switch {
 	case err == nil:
 		out.ExitCode = 0
+
+	case hb.lost() != "" && ctx.Err() != nil:
+		// Stopped by the heartbeat watchdog. Like a deadline kill, the exit
+		// code is the signal's and is replaced with one no runner can produce.
+		out.HeartbeatLost = true
+		out.ExitCode = -1
+		msg := hb.lost()
+		if !stopConfirmed {
+			msg += " [" + stopped + "]"
+		}
+		out.Stderr = strings.TrimSpace(msg + "\n" + out.Stderr)
 
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		// Killed at its deadline. The exit code here is the signal, not a
@@ -294,9 +336,14 @@ type liveBuffer struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
 	notify func(string)
+	// observe, when set, sees each fragment as written (the heartbeat watch).
+	observe func([]byte)
 }
 
 func (b *liveBuffer) Write(p []byte) (int, error) {
+	if b.observe != nil {
+		b.observe(p)
+	}
 	b.mu.Lock()
 	n, err := b.buf.Write(p)
 	var snapshot string
@@ -323,7 +370,14 @@ func (b *liveBuffer) String() string {
 // containerName is a name for one container, unique to it, so a stop can name
 // exactly the container this runtime started and nothing else.
 func containerName() string {
-	return "burnin-" + strings.ToLower(rand.Text())
+	return NewContainerName()
+}
+
+// StopContainer stops a container an earlier session of this run started and
+// may have left running — a CLI that was SIGKILLed never stopped its own. It
+// says what it established, and whether that stop was confirmed.
+func (r *CLIRuntime) StopContainer(name string) (report string, confirmed bool) {
+	return r.stop(name)
 }
 
 // stop ends a container started here whose run's context ended, and says what
@@ -389,6 +443,9 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRun+"="+r.RunID)
 	}
+	if r.Policy != nil && r.Policy.Pull != "" {
+		args = append(args, "--pull", r.Policy.Pull)
+	}
 
 	if spec.HostNetwork {
 		args = append(args, "--network", "host")
@@ -435,19 +492,36 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 			args = append(args, "--gpus", "all")
 		}
 	case GPUAMD:
-		// AMD is device nodes rather than a runtime integration.
-		args = append(args, "--device", "/dev/kfd", "--device", "/dev/dri")
+		// AMD is device nodes rather than a runtime integration: /dev/kfd and
+		// the render nodes of this host's AMD GPUs, plus their numeric gids.
+		devs, gids := amdAccess()
+		if !spec.Privileged {
+			for _, d := range devs {
+				args = append(args, "--device", d)
+			}
+		}
+		for _, g := range gids {
+			args = append(args, "--group-add", strconv.FormatInt(g, 10))
+		}
 	}
 
 	for _, m := range spec.Mounts {
-		v := m.Source + ":" + m.Target
-		if m.ReadOnly {
-			v += ":ro"
+		if runtimeCreatesNode(spec, m) {
+			continue
 		}
-		args = append(args, "-v", v)
+		// --mount names each field, so a path holding ':' cannot add options
+		// the way it could in -v's source:target:opts. Policy.Check refuses
+		// the commas that would do the same here.
+		v := "type=bind,source=" + m.Source + ",target=" + m.Target
+		if m.ReadOnly {
+			v += ",readonly"
+		}
+		args = append(args, "--mount", v)
 	}
-	for _, d := range spec.Devices {
-		args = append(args, "--device", d)
+	if !spec.Privileged {
+		for _, d := range spec.Devices {
+			args = append(args, "--device", d)
+		}
 	}
 	for _, g := range spec.GroupAdd {
 		args = append(args, "--group-add", strconv.FormatInt(g, 10))
@@ -468,6 +542,35 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	}
 	args = append(args, spec.Args...)
 	return args
+}
+
+// isDeviceNode reports whether a host path is a block or character device.
+var isDeviceNode = func(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeDevice != 0
+}
+
+// runtimeCreatesNode reports whether the runtime creates a mount's target as a
+// device node itself, so the bind mount would name that container path twice.
+//
+// --privileged adds every host device node to the spec, and --device adds the
+// one it names. youki creates the mounts first and then mknods each device,
+// and fails the create on EEXIST; runc ignores EEXIST. The node the runtime
+// creates is the same device, and a read-only bind mount does not stop writes
+// to a device node, so dropping the mount loses nothing (#986).
+func runtimeCreatesNode(spec RunSpec, m Mount) bool {
+	if m.Source != m.Target {
+		return false
+	}
+	if spec.Privileged {
+		return isDeviceNode(m.Source)
+	}
+	for _, d := range spec.Devices {
+		if d == m.Target {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedKeys(m map[string]string) []string {

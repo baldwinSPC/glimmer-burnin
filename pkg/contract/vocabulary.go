@@ -143,6 +143,16 @@ const (
 	// delta measured across the run rather than the NIC's lifetime total.
 	KindFabricSoak TestKind = "fabric-soak"
 
+	// KindFabricBW is a Pair-scope link bandwidth and latency measurement
+	// through libfabric (fabtests fi_rdm_bw / fi_rdm_pingpong), over whichever
+	// provider the node lands on — verbs, efa, cxi, tcp, or an Ultra Ethernet
+	// provider — rather than over verbs only, as ib-write-bw is. The provider
+	// is reported as evidence, and the link fails when it differs from
+	// BURNIN_FABRIC_EXPECT_PROVIDER: a node whose fast provider did not load
+	// falls back to tcp and still "works". Each end also reports what the port
+	// under its libfabric domain negotiated, from sysfs (#685).
+	KindFabricBW TestKind = "fabric-bw"
+
 	// KindFingerprintProbe reports what the hardware says about itself: PCI
 	// vendor and device IDs read from a read-only sysfs mount.
 	//
@@ -307,6 +317,52 @@ const (
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
 
+	// KindCPUSoak is a Node-scope SUSTAINED load on the host CPU (#760): one
+	// worker per allowed CPU, each running a deterministic integer and FMA
+	// kernel whose answer is checked against a reference on every iteration,
+	// for the whole window. cpu-bench measures how fast the cores are; this
+	// asks whether they stay correct and keep their throughput while hot,
+	// which is what a mixed-load stage needs beside a GPU soak. It reports the
+	// miscompares and the worst window's throughput as a share of the best.
+	KindCPUSoak TestKind = "cpu-soak"
+
+	// KindDiskSoak is a Node-scope SUSTAINED storage load (#760): write, fsync
+	// and read back a file of its own under a declared path, with the page
+	// cache bypassed, pass after pass for the whole window, verifying every
+	// block it reads. disk-io measures throughput once; this finds the drive
+	// that slows or corrupts once its controller is warm. Same safety rules as
+	// disk-io: no declared path means no test, and it only writes a file it
+	// created.
+	KindDiskSoak TestKind = "disk-soak"
+
+	// KindHPLMxP is a rack-level sustained MIXED load (#684): an HPL-MxP
+	// class solve — a low-precision LU factorisation followed by FP64
+	// iterative refinement — distributed across every accelerator of every
+	// target node, repeated until the duration budget is spent.
+	//
+	// It is the one kind that drives CPUs, accelerators, memory and the
+	// interconnect TOGETHER across many nodes, which is the worst case for a
+	// room's power and cooling and a load no single-node kind can produce: a
+	// rack whose PDUs, CDUs or busbars hold eight nodes at full thermal-soak
+	// can still trip when the same eight are also driving the fabric and
+	// the host memory system in lock-step. Group scope is its native form;
+	// Node scope runs the same solve over one node's accelerators.
+	//
+	// Its correctness signal is the RESIDUAL, and a residual failure is a
+	// hardware verdict (exit 1): the solve completed and produced a wrong
+	// answer somewhere in the collective. Throughput (hplMxpGflops) is a
+	// figure for a profile's thresholds to judge; there is no calibrated
+	// floor yet. Per-node power and temperature over the window are reported
+	// by every rank so a group result names the hottest tray.
+	//
+	// The vendor-neutral name is deliberate (see nccl): it names the
+	// measurand, a mixed-precision dense solve with a residual check. The two
+	// images reach it differently: runners/hpl-mxp-rocm wraps rocHPL-MxP, and
+	// runners/hpl-mxp (NVIDIA) runs this project's own CUTLASS-based solver,
+	// because every upstream NVIDIA implementation links cuBLAS, which a
+	// runner image may not redistribute.
+	KindHPLMxP TestKind = "hpl-mxp"
+
 	// KindRedfishOOB is a Node-scope OUT-OF-BAND read (#680): the runner talks
 	// to a BMC or rack manager over Redfish, not to the node's devices, and
 	// polls power-supply, power-shelf, fan, sensor, CDU, coolant and
@@ -366,6 +422,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryBW,
 	KindDiskIO,
 	KindFabricSoak,
+	KindFabricBW,
 	KindFingerprintProbe,
 	KindHostHealth,
 	KindClockProbe,
@@ -373,6 +430,9 @@ var BuiltInKinds = []TestKind{
 	KindMemoryRetention,
 	KindVRAMPattern,
 	KindCPUBench,
+	KindCPUSoak,
+	KindDiskSoak,
+	KindHPLMxP,
 	KindRedfishOOB,
 	KindNodeCycle,
 }
@@ -477,6 +537,10 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// this test working (#542).
 	KindCPUBench: true,
 
+	// Every allowed core under a checked integer/FMA kernel for the whole
+	// window: the CPU package is held hot on purpose.
+	KindCPUSoak: true,
+
 	// Levels 3 and 4 run DCGM's targeted_stress and sm_stress plugins for
 	// ~15 minutes, and the level is a runner env var. Whether THIS execution
 	// drives load is therefore not a property of the kind — so it is declared
@@ -495,6 +559,10 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// runner's own heat as a cooling fault. Revisit once real hardware exists
 	// to measure instead of infer.
 	KindXPUDiag: true,
+
+	// The whole point of the kind: every accelerator of every target node at
+	// full dense-solve load, repeated for the window (#684).
+	KindHPLMxP: true,
 }
 
 // DrivesSustainedLoad reports whether this kind's runner holds the part under
@@ -687,7 +755,31 @@ type Threshold struct {
 	// +kubebuilder:default=Required
 	// +optional
 	Applicability Applicability `json:"applicability,omitempty"`
+
+	// Provenance says where Value came from when it was not measured on this
+	// hardware. The only value is "predicted": a bound derived from the
+	// hardware catalog for a part nobody has captured a baseline on yet (see
+	// pkg/hwcatalog/predict). Empty means the author stands behind the number.
+	//
+	// It changes NOTHING about evaluation (a predicted gate fails closed like
+	// any other) and everything about what a pass is worth: every applied gate
+	// and violation carries it into the verdict, and a passing result that a
+	// predicted gate helped decide is reported as "Passed (provisional
+	// thresholds)". A predicted value is replaced by a measured one, never
+	// tightened in place.
+	// +kubebuilder:validation:Enum=predicted
+	// +optional
+	Provenance ThresholdProvenance `json:"provenance,omitempty"`
 }
+
+// ThresholdProvenance says where a threshold's value came from. See
+// Threshold.Provenance. A named string, so an unrecognised value from a newer
+// producer decodes rather than erroring (the open-world rule in verdictwords.go).
+type ThresholdProvenance string
+
+// ProvenancePredicted marks a value derived from catalog specifications rather
+// than measured on the part it gates.
+const ProvenancePredicted ThresholdProvenance = "predicted"
 
 // DeepCopyInto is hand-written, and deliberately not generated.
 //
@@ -898,6 +990,7 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
+	EnvExpectedAccelerators:   {},
 
 	// The redfish-oob contract (#680). The operator renders these from
 	// spec.redfish, and the credentials only ever from a Secret that carries
@@ -921,6 +1014,13 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_CYCLE_LINK_TIMEOUT_SECONDS": {},
 	"BURNIN_RUN_NODE_COUNT":             {},
 }
+
+// EnvExpectedAccelerators is how many accelerators the operator knows the node
+// carries (from its NodeFingerprint). A device runner that sees none, or fewer,
+// reports a Fail with ExpectedHardwareAbsent rather than a Skip: a node whose
+// driver injection broke or whose GPUs left the bus is not "not applicable".
+// Absent means unknown, and the runner behaves as it always did.
+const EnvExpectedAccelerators = "BURNIN_EXPECTED_ACCELERATORS"
 
 // EnvRunNodeCount names the variable carrying how many nodes the run selected
 // for a test: the whole target list in a cluster (at every scope), this host

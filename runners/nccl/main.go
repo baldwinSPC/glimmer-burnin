@@ -134,6 +134,9 @@ func run() int {
 	logf("NCCL %s; role=%s peer=%s (node %s) duration=%ds gpus=%d",
 		ncclVersion, role, peerHost, peerNode, duration, gpus)
 
+	if code, done := expectedAcceleratorCheck(gpus); done {
+		return code
+	}
 	if gpus == 0 {
 		return fin(exitSkip, "no NVIDIA accelerator is visible to this pod "+
 			"(%s is absent or empty) — a collective needs one", nvidiaGPUDir)
@@ -244,6 +247,22 @@ type plan struct {
 	iters         int
 	sizes         string
 	peerWait      time.Duration
+}
+
+// expectedAcceleratorCheck turns "fewer accelerators than the node is known to
+// carry" into a Fail, before any of the skips below can excuse it. The operator
+// sets BURNIN_EXPECTED_ACCELERATORS from the node's fingerprint; without it
+// (unknown) nothing here changes and a node with none is still an honest skip.
+// done is true when the run is over, with its exit code.
+func expectedAcceleratorCheck(gpus int) (code int, done bool) {
+	msg, err := acceleratorShortfallFromEnv(gpus, "nvidia.com/gpu")
+	if err != nil {
+		return fin(exitError, "%v", err), true
+	}
+	if msg != "" {
+		return fin(exitFail, "%s", msg), true
+	}
+	return 0, false
 }
 
 // countGPUs asks the driver, not CUDA. This runs before any CUDA context exists
@@ -900,6 +919,9 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	logf("NCCL %s; rank=%d/%d root=%s duration=%ds gpus=%d",
 		ncclVersion, rank, nranks, rootHost, duration, gpus)
 
+	if code, done := expectedAcceleratorCheck(gpus); done {
+		return code
+	}
 	if gpus == 0 {
 		// A node with no accelerator genuinely cannot take part, and that is a
 		// property of the hardware rather than of the request. It is the one

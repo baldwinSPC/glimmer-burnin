@@ -309,14 +309,36 @@ func truncate(s string, n int) string {
 // toleration: a node tainted NotReady, or under an administrator's own taint,
 // is still a node the runner should stay off unless the target's own
 // tolerations say otherwise.
+//
+// The two NoExecute tolerations below do not change that — the not-ready and
+// unreachable NoSchedule taints still keep a pod OFF such a node. They only
+// stop the taint manager EVICTING a running runner five minutes into a
+// NotReady (the default tolerationSeconds every pod otherwise gets): the pod
+// stays bound, and this operator decides what the loss means — a node that
+// reported itself NotReady under load is a Fail (NodeLostUnderLoad), one the
+// control plane lost contact with is an interruption (NodeUnreachable), and a
+// runner that stopped answering is HeartbeatLost. An eviction would have
+// erased the distinction and re-created the pod as if nothing had happened.
 func runnerTolerations(fromTarget []corev1.Toleration) []corev1.Toleration {
-	out := make([]corev1.Toleration, 0, len(fromTarget)+1)
+	out := make([]corev1.Toleration, 0, len(fromTarget)+3)
 	out = append(out, fromTarget...)
-	return append(out, corev1.Toleration{
-		Key:      corev1.TaintNodeUnschedulable,
-		Operator: corev1.TolerationOpExists,
-		Effect:   corev1.TaintEffectNoSchedule,
-	})
+	return append(out,
+		corev1.Toleration{
+			Key:      corev1.TaintNodeUnschedulable,
+			Operator: corev1.TolerationOpExists,
+			Effect:   corev1.TaintEffectNoSchedule,
+		},
+		corev1.Toleration{
+			Key:      corev1.TaintNodeNotReady,
+			Operator: corev1.TolerationOpExists,
+			Effect:   corev1.TaintEffectNoExecute,
+		},
+		corev1.Toleration{
+			Key:      corev1.TaintNodeUnreachable,
+			Operator: corev1.TolerationOpExists,
+			Effect:   corev1.TaintEffectNoExecute,
+		},
+	)
 }
 
 // hostPathVolumes turns a runner's declared host mounts into the pod-level
@@ -460,34 +482,6 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 	return volumes, initContainers, mounts
 }
 
-// runnerImage resolves the container image for a test on a node of a given
-// accelerator vendor.
-//
-// Three sources, most specific first:
-//
-//	spec.runner.image                 an explicit pin, which means every node
-//	spec.runner.imagesByVendor[v]     this vendor's image
-//	runnerimages.Default(kind)        the kind's built-in
-//
-// The vendor is a LOOKUP KEY and nothing else. There is no branch on its value
-// here or anywhere else in this package — adding support for an accelerator is
-// a new map entry in a BurnInTest, not a new case in the reconciler, and
-// TestTheReconcilerHasNoVendorBranch asserts that stays true.
-//
-// vendor may be empty, which is the ordinary single-vendor case and every case
-// before this field existed: byVendor is simply skipped and the default answers.
-func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, error) {
-	// THE LADDER LIVES IN pkg/runnerimages, not here, and that is the point.
-	//
-	// The bare-metal dispatcher runs the same runner images on hosts that are not
-	// cluster members. When it kept its own copy of this resolution it went on
-	// answering with the kind's default while the operator correctly answered
-	// with the vendor's — the same TestKind resolving to a DIFFERENT image on the
-	// same hardware, which is precisely the drift pkg/runnerimages exists to
-	// prevent and which its own package comment already records once.
-	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
-}
-
 // cpuBenchDefaultCPURequest is what a cpu-bench pod asks for when the test says
 // nothing about CPU. A request makes the scheduler place the pod where a core is
 // actually free, instead of a BestEffort pod landing on a node that is busy.
@@ -548,14 +542,11 @@ func podForTest(
 	// test's definition — they are which CELL of it this pod is.
 	axes map[string]string,
 	node string,
-	// vendor is the accelerator vendor of `node`, from its NodeFingerprint. It
-	// selects an image from spec.runner.imagesByVendor and is used for NOTHING
-	// else — no behaviour in this function branches on it.
-	vendor string,
+	vendors []string,
 	target burninv1alpha1.TargetSelector,
 	rv *rendezvous,
 ) (*corev1.Pod, error) {
-	image, err := runnerImage(spec, vendor)
+	selection, err := runnerimages.ResolveTest(spec, vendors)
 	if err != nil {
 		return nil, err
 	}
@@ -569,8 +560,8 @@ func podForTest(
 
 	container := corev1.Container{
 		Name:      "runner",
-		Image:     image,
-		Resources: kindDefaultResources(spec.Kind, spec.Resources),
+		Image:     selection.Image,
+		Resources: kindDefaultResources(spec.Kind, selection.Resources),
 		// Runners that honour a duration read it from the environment; ones
 		// that do not are still bounded by the pod's activeDeadlineSeconds.
 		Env: []corev1.EnvVar{{
@@ -594,7 +585,7 @@ func podForTest(
 	// way variantEnv copies an axis — because which resource name is the
 	// accelerator is vendor knowledge, and that lives in the runner image.
 	// See docs/dev/multi-device.md.
-	if limits := resourceLimitsEnv(spec.Resources); limits != "" {
+	if limits := resourceLimitsEnv(selection.Resources); limits != "" {
 		container.Env = append(container.Env, corev1.EnvVar{
 			Name:  "BURNIN_RESOURCE_LIMITS",
 			Value: limits,
@@ -707,10 +698,19 @@ func podForTest(
 			// Never restart: the exit code IS the verdict, and a restarted
 			// container would overwrite the evidence.
 			RestartPolicy: corev1.RestartPolicyNever,
-			// Pin via the scheduler (nodeSelector on the hostname label), not
-			// spec.nodeName: direct assignment bypasses scheduler accounting
-			// for the extended resources (nvidia.com/gpu) the test requests.
-			NodeSelector: map[string]string{corev1.LabelHostname: node},
+			// Pin via the scheduler, not spec.nodeName: direct assignment
+			// bypasses scheduler accounting for the extended resources
+			// (nvidia.com/gpu) the test requests.
+			//
+			// By the node's NAME (a metadata.name field match), not by the
+			// kubernetes.io/hostname label. The label is whatever the kubelet
+			// was started with and is not equal to the node name on every
+			// distribution; a pod pinned to a hostname no node carries, or to
+			// one a different node carries, sits Pending or lands on the wrong
+			// hardware. The name is what status.targets holds and what the
+			// cordon is applied to, so it is the only identifier that is
+			// guaranteed to be the node this run holds.
+			Affinity: pinToNodeName(node),
 			// The target's own tolerations let the runner land on a node that
 			// carries taints of its own; runnerTolerations adds the one this
 			// operator cannot do without.
@@ -1005,10 +1005,26 @@ func interruptionDetail(pod *corev1.Pod) string {
 // A pod NAME is only a hash of the execution's coordinates, and AlreadyExists is
 // tolerated on create (a retried create after a lost response is ordinary), so
 // a name collision would otherwise hand one node's pod to another node's
-// execution and record its result as theirs. The node label and the hostname
-// selector are what podForTest wrote; both must name the node we expect.
+// execution and record its result as theirs. The node label and the node-name
+// pin are what podForTest wrote; both must name the node we expect.
 func podOnNode(pod *corev1.Pod, node string) bool {
-	return pod.Labels[labelNode] == node && pod.Spec.NodeSelector[corev1.LabelHostname] == node
+	return pod.Labels[labelNode] == node && pinnedNodeName(pod) == node
+}
+
+// pinnedNodeName is the node a pod is pinned to by pinToNodeName, or "" when it
+// carries no such pin. A pod created before the pin replaced the hostname
+// selector is read by that selector instead.
+func pinnedNodeName(pod *corev1.Pod) string {
+	if a := pod.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		for _, term := range a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+			for _, f := range term.MatchFields {
+				if f.Key == "metadata.name" && f.Operator == corev1.NodeSelectorOpIn && len(f.Values) == 1 {
+					return f.Values[0]
+				}
+			}
+		}
+	}
+	return pod.Spec.NodeSelector[corev1.LabelHostname]
 }
 
 // podLive reports whether a pod is still occupying its node.
@@ -1182,4 +1198,23 @@ func priorityClassOf(spec *burninv1alpha1.BurnInTestSpec) string {
 		return ""
 	}
 	return spec.Runner.PriorityClassName
+}
+
+// pinToNodeName requires scheduling onto the node with exactly this name.
+//
+// matchFields on metadata.name is the one selector the scheduler offers for a
+// node's own name; it is still a scheduler decision, so extended-resource
+// accounting applies, which spec.nodeName would bypass.
+func pinToNodeName(node string) *corev1.Affinity {
+	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+				MatchFields: []corev1.NodeSelectorRequirement{{
+					Key:      "metadata.name",
+					Operator: corev1.NodeSelectorOpIn,
+					Values:   []string{node},
+				}},
+			}},
+		},
+	}}
 }

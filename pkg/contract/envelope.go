@@ -202,6 +202,12 @@ type Violation struct {
 	Kind string `json:"kind"`
 	// Reason is the human-readable detail.
 	Reason string `json:"reason,omitempty"`
+	// Provenance is the threshold's own provenance: "predicted" when the bar
+	// was derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise. A Measurement violation of a predicted bar is
+	// still a part below a deliberately loose floor, but the floor is a
+	// prediction, and the fix may be the prediction.
+	Provenance string `json:"provenance,omitempty"`
 }
 
 // AppliedGate is one threshold that was evaluated and satisfied.
@@ -220,6 +226,45 @@ type AppliedGate struct {
 	Comparison string `json:"comparison"`
 	// Value is the threshold's own comparison value, as written in the profile.
 	Value string `json:"value"`
+	// Provenance is the threshold's own provenance: "predicted" when Value was
+	// derived from catalog specifications rather than measured on this
+	// hardware, absent otherwise. See TestResult.ProvisionalThresholds.
+	Provenance string `json:"provenance,omitempty"`
+}
+
+// ProvisionalThresholds reports whether any gate this result satisfied was a
+// predicted one. A Passed result for which this is true passed against bars
+// nobody has measured on this part, and is reported as VerdictPassedProvisional.
+func (r *TestResult) ProvisionalThresholds() bool {
+	for _, a := range r.Applied {
+		if a.Provenance == string(ProvenancePredicted) {
+			return true
+		}
+	}
+	return false
+}
+
+// AnyProvisionalThresholds reports whether any result satisfied a predicted
+// gate. It is how Envelope.ProvisionalThresholds is computed, by every producer.
+func AnyProvisionalThresholds(results []TestResult) bool {
+	for i := range results {
+		if results[i].ProvisionalThresholds() {
+			return true
+		}
+	}
+	return false
+}
+
+// VerdictLabel is how a report names a phase. It is the phase itself, except
+// that a Passed run whose gates included predicted ones is "Passed (provisional
+// thresholds)": the hardware cleared every bar, and some of those bars were
+// derived from specifications rather than measured on this part. The phase a
+// consumer switches on is still Passed; this is the words a human reads.
+func VerdictLabel(phase string, provisional bool) string {
+	if phase == string(PhasePassed) && provisional {
+		return VerdictPassedProvisional
+	}
+	return phase
 }
 
 // ArtifactRef points at one piece of non-metric evidence a runner returned.
@@ -398,6 +443,15 @@ type Envelope struct {
 	// out, so a consumer cannot tell an absent key from an operator that predates
 	// the field, and reads it as unknown gating (glimmer#5206).
 	Baseline bool `json:"baseline"`
+	// ProvisionalThresholds says at least one gate a result satisfied was
+	// PREDICTED: derived from catalog specifications for a part nobody has
+	// measured yet, rather than from a measured baseline. A Passed run with this
+	// set is "Passed (provisional thresholds)". The phase is still Passed,
+	// because every bar was cleared; what is provisional is the bars. Which
+	// gates were predicted is each result's applied[].provenance.
+	//
+	// Sent when false, for the reason Baseline is.
+	ProvisionalThresholds bool `json:"provisionalThresholds"`
 	// DeliveryID is the idempotency key. It is DERIVED, not random: a retry of
 	// the same delivery carries the same ID, so a receiver that has already
 	// applied it can discard the duplicate. See NewDeliveryID.
@@ -436,6 +490,17 @@ type Envelope struct {
 	// Progress is the run's planned executions and the nodes under test. Optional;
 	// see Progress.
 	Progress *Progress `json:"progress,omitempty"`
+	// Stages are the folded verdicts of the profile's mixed-load stages, one per
+	// (stage, node), present once every member has settled there. Absent for a
+	// profile without stages — absence is the signal, not an empty list.
+	//
+	// Each member also appears in Results with its own verdict. What a stage
+	// adds is the one fact no member result can carry: whether the node was
+	// under every member's load AT THE SAME TIME. A run whose results all
+	// passed can still settle Error because a required stage's members never
+	// overlapped, and without this a consumer would see a run Error with no
+	// result that explains it.
+	Stages []StageResult `json:"stages,omitempty"`
 	// PairMatrix is the per-node fold and link comparison of each pair-schedule
 	// test (see PairMatrixSummary). ADDITIVE and optional: absent when the run
 	// scheduled no matrix, and absent from every envelope an older producer
@@ -447,6 +512,29 @@ type Envelope struct {
 	// Delta is the change since the previous checkpoint. Only on a checkpoint;
 	// see Delta.
 	Delta *Delta `json:"delta,omitempty"`
+}
+
+// StageResult is one mixed-load stage's folded verdict on one node.
+type StageResult struct {
+	// Name is the stage name the profile gave its members.
+	Name string `json:"name"`
+	// Node is the node the stage ran on.
+	Node string `json:"node"`
+	// Phase folds the members with Error > Failed > Cancelled > Skipped >
+	// Passed, and is Error when members that all passed never ran together.
+	Phase string `json:"phase"`
+	// Tests are the members' result names; each is in Results.
+	Tests []string `json:"tests"`
+	// WindowSeconds is the combined window the members were planned to share.
+	WindowSeconds int32 `json:"windowSeconds,omitempty"`
+	// OverlapSeconds is how long every member that applied load was running at
+	// once. Sent when zero: a zero overlap is the measurement that makes a
+	// stage Error, and an absent key would read as "not reported".
+	OverlapSeconds int64      `json:"overlapSeconds"`
+	OverlapStart   *time.Time `json:"overlapStartedAt,omitempty"`
+	OverlapEnd     *time.Time `json:"overlapEndedAt,omitempty"`
+	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
+	Message        string     `json:"message,omitempty"`
 }
 
 // PairMatrixSummary mirrors v1alpha1.PairMatrixSummary; internal/sink's

@@ -1,0 +1,65 @@
+# Aggregated roles for the burn-in CRDs (docs/tenancy.md).
+#
+# Labelled into Kubernetes' built-in view, edit and admin ClusterRoles, so a team
+# that already holds those in its namespace gets the matching access to burn-in
+# objects with no extra binding. The built-ins are not granted to anyone by this
+# file; bind them (or the burnin-* roles below) in the team's namespace.
+#
+# Split by what the operator itself writes. NodeFingerprints and every status
+# subresource are the operator's evidence: tenants read them and never write
+# them. The operator's own ClusterRole (role.yaml) is generated from markers and
+# is untouched.
+#
+#   burnin-view   read everything
+#   burnin-edit   author tests, profiles, sinks, schedules; create runs
+#   burnin-admin  edit, plus delete fingerprints (the operator recaptures them)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: burnin-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["burnin.glimmer.ai"]
+    resources:
+      - burnintests
+      - burninprofiles
+      - burninruns
+      - burninschedules
+      - burninsinks
+      - nodefingerprints
+      - burninruns/status
+      - burninschedules/status
+      - nodefingerprints/status
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: burnin-edit
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["burnin.glimmer.ai"]
+    resources:
+      - burnintests
+      - burninprofiles
+      - burninruns
+      - burninschedules
+      - burninsinks
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: burnin-admin
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["burnin.glimmer.ai"]
+    resources: ["nodefingerprints"]
+    verbs: ["delete", "deletecollection"]

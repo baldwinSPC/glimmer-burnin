@@ -49,11 +49,15 @@ const (
 	KindTCPBaseline      = contract.KindTCPBaseline
 	KindDiskIO           = contract.KindDiskIO
 	KindCPUBench         = contract.KindCPUBench
+	KindCPUSoak          = contract.KindCPUSoak
+	KindDiskSoak         = contract.KindDiskSoak
 	KindRedfishOOB       = contract.KindRedfishOOB
 	KindNodeCycle        = contract.KindNodeCycle
 	KindVRAMPattern      = contract.KindVRAMPattern
 	KindFabricSoak       = contract.KindFabricSoak
+	KindFabricBW         = contract.KindFabricBW
 	KindGemmSweep        = contract.KindGemmSweep
+	KindHPLMxP           = contract.KindHPLMxP
 )
 
 // Comparisons and applicability.

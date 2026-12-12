@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/yaml"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -237,12 +239,17 @@ func TestTheCommandLineIsDeterministicAndCorrectPerRuntime(t *testing.T) {
 	joined := strings.Join(docker, " ")
 	for _, want := range []string{
 		"run --rm", "--network host", "--ulimit memlock=-1:-1",
-		"--gpus all", "-v /dev/kmsg:/dev/kmsg:ro", "--device /dev/kmsg",
+		"--gpus all", "--device /dev/kmsg",
 		"-e A=1 -e B=2", // sorted, so the command is stable and readable
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("docker args missing %q\ngot: %s", want, joined)
 		}
+	}
+	// The grant creates the node, so the mount of it onto itself is not passed
+	// as well: youki fails the create on the second node (#986).
+	if strings.Contains(joined, "target=/dev/kmsg") {
+		t.Errorf("/dev/kmsg is both granted and mounted\ngot: %s", joined)
 	}
 
 	// podman and nerdctl want the CDI form for accelerators.
@@ -258,13 +265,6 @@ func TestTheCommandLineIsDeterministicAndCorrectPerRuntime(t *testing.T) {
 	// read a flag as the image name.
 	if docker[len(docker)-1] != "img:1" {
 		t.Errorf("image is not the final argument: %v", docker[len(docker)-3:])
-	}
-}
-
-func TestAnAMDTestGetsBothDeviceNodes(t *testing.T) {
-	args := strings.Join((&CLIRuntime{Binary: "docker"}).args(RunSpec{Image: "i:1", GPUAccess: GPUAMD}, "burnin-test"), " ")
-	if !strings.Contains(args, "--device /dev/kfd") || !strings.Contains(args, "--device /dev/dri") {
-		t.Errorf("AMD access needs both device nodes: %s", args)
 	}
 }
 
@@ -475,6 +475,51 @@ func (i fakeInfo) Mode() os.FileMode  { return i.e.mode }
 func (i fakeInfo) ModTime() time.Time { return time.Time{} }
 func (i fakeInfo) IsDir() bool        { return i.e.mode.IsDir() }
 func (i fakeInfo) Sys() any           { return nil }
+
+func TestVendorResourcesReachTheRuntime(t *testing.T) {
+	raw, err := os.ReadFile("../../config/samples/mixed-fleet.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var test api.BurnInTest
+	if err := yaml.UnmarshalStrict(raw, &test); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		vendor, flag, value string
+		style               GPUFlagStyle
+	}{
+		{"amd", "--device", "/dev/kfd", GPUFlagDockerNative},
+		{"nvidia", "--gpus", "all", GPUFlagDockerNative},
+		{"nvidia", "--device", "nvidia.com/gpu=all", GPUFlagCDI},
+	} {
+		spec, err := Translate(Plan{Vendors: []string{tc.vendor}}, PlannedTest{Spec: test.Spec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := (&CLIRuntime{GPUFlagStyle: tc.style}).args(spec, "test")
+		command := strings.Join(args, " ")
+		// AMD's render nodes are the host's own (amdRenderNodes), so only
+		// /dev/kfd is certain here; what matters is that neither vendor's
+		// devices leak into the other's container.
+		crossed := strings.Contains(command, "kfd")
+		if tc.vendor == "amd" {
+			crossed = strings.Contains(command, "--gpus") || strings.Contains(command, "nvidia.com/")
+		}
+		if !strings.Contains(command, tc.flag+" "+tc.value+" ") || crossed {
+			t.Errorf("unexpected device arguments for %s: %v", tc.vendor, args)
+		}
+		defaultImage, err := runnerimages.Resolve(test.Spec.Kind, nil, tc.vendor)
+		if err != nil || spec.Image != defaultImage {
+			t.Errorf("image = %q, want %q: %v", spec.Image, defaultImage, err)
+		}
+	}
+	test.Spec.Resources = corev1.ResourceRequirements{Requests: corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")}, Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}}
+	test.Spec.Runner = &api.RunnerSpec{Image: "site/both:v1"}
+	if _, err := Translate(Plan{Vendors: []string{"nvidia", "amd"}}, PlannedTest{Spec: test.Spec}); err == nil {
+		t.Fatal("bare-metal runtime chose one of two requested vendors")
+	}
+}
 
 // --user comes from the per-kind table, never a blanket default, and a kind
 // that needs root keeps it: an explicit runAsUser outranks the table on EVERY

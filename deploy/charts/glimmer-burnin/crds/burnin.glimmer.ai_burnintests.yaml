@@ -224,6 +224,33 @@ spec:
                   - tail
                   type: object
                 type: array
+              heartbeatTimeoutSeconds:
+                description: |-
+                  HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
+                  still before the operator declares the attempt hung, records it as an
+                  Error (HeartbeatLost) and destroys the pod. Unset means 900 seconds; 0
+                  turns the watchdog off; any other value must be at least 60.
+
+                  The heartbeat is a counter the RUNNER prints while its loop is making
+                  progress — heartbeatSeq from the Go runners' shared helper, snapshotSeq
+                  from the CUDA soak engine's periodic snapshot. The watchdog arms only
+                  once it has SEEN one, so a runner that does not heartbeat is never judged
+                  by it; it fires only when a counter that was advancing stops.
+
+                  It is an Error and never a Fail. A heartbeat that stopped says the
+                  runner, its device or its node stopped answering, which is not a
+                  measurement of anything; the next attempt (or segment) re-runs it. The
+                  bound must comfortably exceed the runner's own heartbeat interval — the
+                  CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
+                  and the Go runners once per pass of their own loop. A kernel that hangs
+                  while that loop keeps printing is the soak engine's own watchdog's to
+                  catch (BURNIN_SOAK_HANG_FLOOR_S), not this one's.
+                format: int32
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: heartbeatTimeoutSeconds must be 0 (off) or at least 60
+                  rule: self == 0 || self >= 60
               hostNetwork:
                 description: |-
                   HostNetwork runs the test pod on the host network (needed for direct host
@@ -851,6 +878,71 @@ spec:
                           description: Image is the runner image for that vendor.
                           minLength: 1
                           type: string
+                        resources:
+                          description: |-
+                            Resources replaces spec.resources for this vendor, including when an
+                            explicit runner.image overrides the image. Include any CPU, memory and
+                            fabric requirements here too. With vendor-specific resources, dispatch
+                            requires a matching vendor entry. A matching entry that omits resources
+                            uses spec.resources.
+                          properties:
+                            claims:
+                              description: |-
+                                Claims lists the names of resources, defined in spec.resourceClaims,
+                                that are used by this container.
+
+                                This field depends on the
+                                DynamicResourceAllocation feature gate.
+
+                                This field is immutable. It can only be set for containers.
+                              items:
+                                description: ResourceClaim references one entry in
+                                  PodSpec.ResourceClaims.
+                                properties:
+                                  name:
+                                    description: |-
+                                      Name must match the name of one entry in pod.spec.resourceClaims of
+                                      the Pod where this field is used. It makes that resource available
+                                      inside a container.
+                                    type: string
+                                  request:
+                                    description: |-
+                                      Request is the name chosen for a request in the referenced claim.
+                                      If empty, everything from the claim is made available, otherwise
+                                      only the result of this request.
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - name
+                              x-kubernetes-list-type: map
+                            limits:
+                              additionalProperties:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              description: |-
+                                Limits describes the maximum amount of compute resources allowed.
+                                More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                              type: object
+                            requests:
+                              additionalProperties:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              description: |-
+                                Requests describes the minimum amount of compute resources required.
+                                If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                              type: object
+                          type: object
                         vendor:
                           description: |-
                             Vendor is the accelerator vendor, matching NodeFingerprint's vocabulary.
@@ -1271,6 +1363,30 @@ spec:
                       anything. Fail-closed still applies at the end — a gated metric no segment
                       ever emitted fails the test — but absence mid-soak is not yet an absence.
                     type: boolean
+                  maxInterruptions:
+                    description: |-
+                      MaxInterruptions is a budget for segments lost to the CLUSTER rather
+                      than to the hardware, kept apart from the run's retryOnErrorLimit.
+
+                      A segment that errors because its pod was deleted, evicted or found
+                      hung by the heartbeat watchdog (an Error whose message starts with
+                      PodVanished, PodInterrupted or HeartbeatLost) is charged here first, and
+                      the soak resumes at the SAME segment index — nothing it measured is
+                      lost, and nothing it did not measure is counted. Only once this budget
+                      is spent does an interruption draw on retryOnErrorLimit, as every Error
+                      did before. Other Errors (a runner exit 3, an image pull) are never
+                      charged here: they say the measurement went wrong, and that budget is
+                      the run's.
+
+                      Why a second budget: over a week, the cluster's own housekeeping is the
+                      most likely thing to end a soak, and a per-run error budget that never
+                      resets meant the fourth drain on day six ended a week-long soak as
+                      Error. Unset or 0 keeps that behaviour. Every interruption, and the
+                      longest gap in load between segments, is recorded on the result's
+                      continuity block either way.
+                    format: int32
+                    minimum: 0
+                    type: integer
                   segmentSeconds:
                     description: |-
                       SegmentSeconds is one pod's window. Each segment gets
@@ -1437,6 +1553,22 @@ spec:
                         registry and is enforced at plan time, where a violation refuses the run
                         as a config Error rather than condemning a node.
                       pattern: ^[a-z][a-zA-Z0-9]*$
+                      type: string
+                    provenance:
+                      description: |-
+                        Provenance says where Value came from when it was not measured on this
+                        hardware. The only value is "predicted": a bound derived from the
+                        hardware catalog for a part nobody has captured a baseline on yet (see
+                        pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                        It changes NOTHING about evaluation (a predicted gate fails closed like
+                        any other) and everything about what a pass is worth: every applied gate
+                        and violation carries it into the verdict, and a passing result that a
+                        predicted gate helped decide is reported as "Passed (provisional
+                        thresholds)". A predicted value is replaced by a measured one, never
+                        tightened in place.
+                      enum:
+                      - predicted
                       type: string
                     value:
                       description: |-
@@ -1700,6 +1832,33 @@ spec:
                   - tail
                   type: object
                 type: array
+              heartbeatTimeoutSeconds:
+                description: |-
+                  HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
+                  still before the operator declares the attempt hung, records it as an
+                  Error (HeartbeatLost) and destroys the pod. Unset means 900 seconds; 0
+                  turns the watchdog off; any other value must be at least 60.
+
+                  The heartbeat is a counter the RUNNER prints while its loop is making
+                  progress — heartbeatSeq from the Go runners' shared helper, snapshotSeq
+                  from the CUDA soak engine's periodic snapshot. The watchdog arms only
+                  once it has SEEN one, so a runner that does not heartbeat is never judged
+                  by it; it fires only when a counter that was advancing stops.
+
+                  It is an Error and never a Fail. A heartbeat that stopped says the
+                  runner, its device or its node stopped answering, which is not a
+                  measurement of anything; the next attempt (or segment) re-runs it. The
+                  bound must comfortably exceed the runner's own heartbeat interval — the
+                  CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
+                  and the Go runners once per pass of their own loop. A kernel that hangs
+                  while that loop keeps printing is the soak engine's own watchdog's to
+                  catch (BURNIN_SOAK_HANG_FLOOR_S), not this one's.
+                format: int32
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: heartbeatTimeoutSeconds must be 0 (off) or at least 60
+                  rule: self == 0 || self >= 60
               hostNetwork:
                 description: |-
                   HostNetwork runs the test pod on the host network (needed for direct host
@@ -2327,6 +2486,71 @@ spec:
                           description: Image is the runner image for that vendor.
                           minLength: 1
                           type: string
+                        resources:
+                          description: |-
+                            Resources replaces spec.resources for this vendor, including when an
+                            explicit runner.image overrides the image. Include any CPU, memory and
+                            fabric requirements here too. With vendor-specific resources, dispatch
+                            requires a matching vendor entry. A matching entry that omits resources
+                            uses spec.resources.
+                          properties:
+                            claims:
+                              description: |-
+                                Claims lists the names of resources, defined in spec.resourceClaims,
+                                that are used by this container.
+
+                                This field depends on the
+                                DynamicResourceAllocation feature gate.
+
+                                This field is immutable. It can only be set for containers.
+                              items:
+                                description: ResourceClaim references one entry in
+                                  PodSpec.ResourceClaims.
+                                properties:
+                                  name:
+                                    description: |-
+                                      Name must match the name of one entry in pod.spec.resourceClaims of
+                                      the Pod where this field is used. It makes that resource available
+                                      inside a container.
+                                    type: string
+                                  request:
+                                    description: |-
+                                      Request is the name chosen for a request in the referenced claim.
+                                      If empty, everything from the claim is made available, otherwise
+                                      only the result of this request.
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - name
+                              x-kubernetes-list-type: map
+                            limits:
+                              additionalProperties:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              description: |-
+                                Limits describes the maximum amount of compute resources allowed.
+                                More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                              type: object
+                            requests:
+                              additionalProperties:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              description: |-
+                                Requests describes the minimum amount of compute resources required.
+                                If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                              type: object
+                          type: object
                         vendor:
                           description: |-
                             Vendor is the accelerator vendor, matching NodeFingerprint's vocabulary.
@@ -2747,6 +2971,30 @@ spec:
                       anything. Fail-closed still applies at the end — a gated metric no segment
                       ever emitted fails the test — but absence mid-soak is not yet an absence.
                     type: boolean
+                  maxInterruptions:
+                    description: |-
+                      MaxInterruptions is a budget for segments lost to the CLUSTER rather
+                      than to the hardware, kept apart from the run's retryOnErrorLimit.
+
+                      A segment that errors because its pod was deleted, evicted or found
+                      hung by the heartbeat watchdog (an Error whose message starts with
+                      PodVanished, PodInterrupted or HeartbeatLost) is charged here first, and
+                      the soak resumes at the SAME segment index — nothing it measured is
+                      lost, and nothing it did not measure is counted. Only once this budget
+                      is spent does an interruption draw on retryOnErrorLimit, as every Error
+                      did before. Other Errors (a runner exit 3, an image pull) are never
+                      charged here: they say the measurement went wrong, and that budget is
+                      the run's.
+
+                      Why a second budget: over a week, the cluster's own housekeeping is the
+                      most likely thing to end a soak, and a per-run error budget that never
+                      resets meant the fourth drain on day six ended a week-long soak as
+                      Error. Unset or 0 keeps that behaviour. Every interruption, and the
+                      longest gap in load between segments, is recorded on the result's
+                      continuity block either way.
+                    format: int32
+                    minimum: 0
+                    type: integer
                   segmentSeconds:
                     description: |-
                       SegmentSeconds is one pod's window. Each segment gets
@@ -2913,6 +3161,22 @@ spec:
                         registry and is enforced at plan time, where a violation refuses the run
                         as a config Error rather than condemning a node.
                       pattern: ^[a-z][a-zA-Z0-9]*$
+                      type: string
+                    provenance:
+                      description: |-
+                        Provenance says where Value came from when it was not measured on this
+                        hardware. The only value is "predicted": a bound derived from the
+                        hardware catalog for a part nobody has captured a baseline on yet (see
+                        pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                        It changes NOTHING about evaluation (a predicted gate fails closed like
+                        any other) and everything about what a pass is worth: every applied gate
+                        and violation carries it into the verdict, and a passing result that a
+                        predicted gate helped decide is reported as "Passed (provisional
+                        thresholds)". A predicted value is replaced by a measured one, never
+                        tightened in place.
+                      enum:
+                      - predicted
                       type: string
                     value:
                       description: |-

@@ -84,6 +84,30 @@ func metric(key, value string) {
 	fmt.Printf("%s=%s\n", key, sanitize(value))
 }
 
+// heartbeat is a loop's proof of progress: heartbeatSeq, a counter the loop
+// doing the work prints once per iteration (one window, one pass). The
+// operator's watchdog, and `burnin run`'s, read it while the runner is live and
+// record the attempt as an Error (HeartbeatLost) once it stops advancing for
+// longer than the test's heartbeatTimeoutSeconds — so a wedged loop costs one
+// bound instead of the rest of the deadline.
+//
+// It is a counter the LOOP advances, deliberately not a ticker goroutine: a
+// goroutine keeps ticking while the loop it vouches for is stuck in a hung
+// syscall or a tool that never returns, which is exactly the case the watchdog
+// exists to see. A loop iterating faster than every few seconds should beat on
+// a coarser boundary of its own; the counter has no clock so that this file
+// stays free of one. Not safe for concurrent use.
+type heartbeat struct{ seq int64 }
+
+// beat prints the next heartbeatSeq.
+func (h *heartbeat) beat() {
+	if h == nil {
+		return
+	}
+	h.seq++
+	metric("heartbeatSeq", strconv.FormatInt(h.seq, 10))
+}
+
 // envInt reads a positive integer from the environment, or falls back — and
 // says so on stderr, because a silently substituted default turns a typo in a
 // profile into a different test that reports under the intended test's name.
@@ -106,4 +130,63 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// expectedHardwareAbsent prefixes the message of a Fail that says "the node is
+// known to carry accelerators this runner cannot see". It is the word the
+// operator and the device_fold.h runners use for the same fault.
+const expectedHardwareAbsent = "ExpectedHardwareAbsent"
+
+// acceleratorShortfall decides whether a runner that SAW `visible` accelerators
+// has found a fault instead of a test that does not apply. expectedRaw is
+// BURNIN_EXPECTED_ACCELERATORS (how many the operator knows the node carries;
+// unset or 0 means unknown, and nothing is expected); limitsRaw and
+// limitNames are BURNIN_RESOURCE_LIMITS and this runner's vendor's accelerator
+// resource names, so a pod handed one card of eight is not short seven. Mirrors
+// planIteration in device_fold.h, which the C++ runners use.
+//
+// It returns the Fail message, or "" when nothing is missing. A non-nil error
+// means the expectation itself is garbled: an Error, never a guess.
+func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limitsRaw string, limitNames ...string) (string, error) {
+	expectedRaw = strings.TrimSpace(expectedRaw)
+	if expectedRaw == "" {
+		return "", nil
+	}
+	expected, err := strconv.Atoi(expectedRaw)
+	if err != nil || expected < 0 {
+		return "", fmt.Errorf("BURNIN_EXPECTED_ACCELERATORS=%q is not a whole number; what the node carries cannot be established", expectedRaw)
+	}
+	required := expected
+	if limitsSet {
+		allocated := 0
+		for _, item := range strings.Split(limitsRaw, ",") {
+			name, qty, ok := strings.Cut(item, "=")
+			if !ok {
+				continue
+			}
+			for _, want := range limitNames {
+				if name == want {
+					if n, err := strconv.Atoi(qty); err == nil && n > 0 {
+						allocated += n
+					}
+				}
+			}
+		}
+		if allocated < required {
+			required = allocated
+		}
+	}
+	if required <= visible {
+		return "", nil
+	}
+	return fmt.Sprintf("%s: the node is known to carry %d accelerator(s) (BURNIN_EXPECTED_ACCELERATORS) and this pod should reach %d, "+
+		"but %d are visible; devicesMissing=%d — a device the node carries and the container cannot see is a fault, "+
+		"not a test that does not apply", expectedHardwareAbsent, expected, required, visible, required-visible), nil
+}
+
+// acceleratorShortfallFromEnv is acceleratorShortfall over the process
+// environment.
+func acceleratorShortfallFromEnv(visible int, limitNames ...string) (string, error) {
+	limits, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
+	return acceleratorShortfall(visible, os.Getenv("BURNIN_EXPECTED_ACCELERATORS"), set, limits, limitNames...)
 }

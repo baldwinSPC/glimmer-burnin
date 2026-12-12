@@ -1,0 +1,3 @@
+rank=1
+nranks=3
+NCCL_PAIR_ERROR: the runtime shows 8 device(s) but this pod was allocated 1; a budget is a count, not an identity, so which devices are this pod's cannot be established (legacy-runtime host injecting NVIDIA_VISIBLE_DEVICES=all?) — no device is measured; hardware unjudged

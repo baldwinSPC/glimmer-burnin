@@ -337,6 +337,9 @@
     "progress": {
       "$ref": "#/$defs/Progress"
     },
+    "provisionalThresholds": {
+      "type": "boolean"
+    },
     "reason": {
       "enum": [
         "RunPhaseChanged",
@@ -357,6 +360,9 @@
                   "type": "integer"
                 },
                 "metric": {
+                  "type": "string"
+                },
+                "provenance": {
                   "type": "string"
                 },
                 "value": {
@@ -494,6 +500,9 @@
                 "metric": {
                   "type": "string"
                 },
+                "provenance": {
+                  "type": "string"
+                },
                 "reason": {
                   "type": "string"
                 }
@@ -527,6 +536,57 @@
     "sentAt": {
       "format": "date-time",
       "type": "string"
+    },
+    "stages": {
+      "items": {
+        "properties": {
+          "finishedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "overlapEndedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "overlapSeconds": {
+            "type": "integer"
+          },
+          "overlapStartedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "tests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "windowSeconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "node",
+          "phase",
+          "tests",
+          "overlapSeconds"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "summary": {
       "$ref": "#/$defs/Summary"

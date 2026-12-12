@@ -142,7 +142,7 @@ struct VendorResources {
 
 // The allow-sets, one per vendor image, in ONE place. A runner passes the one
 // for the vendor it is built for. Every exact name and every prefix here must
-// also be in pkg/localrun's vendorResources / vendorResourcePrefixes tables
+// also be in pkg/runnerimages' resourceNames / resourcePrefixes tables
 // (the bare-metal CLI reads the same profile), and runners/devicefold_test.go
 // refuses drift between the two.
 inline VendorResources nvidiaResources() { return {"nvidia.com/", {"nvidia.com/gpu"}, {"nvidia.com/mig-"}}; }
@@ -216,6 +216,48 @@ inline Budget parseBudget(const char *csv, const VendorResources &vendor) {
   return {Budget::Established, total, ""};
 }
 
+// ── Expected accelerators ──────────────────────────────────────────────────
+
+// Expectation is what the operator knows about the NODE, from its fingerprint:
+// how many accelerators it carries. It is not the pod's allocation (that is the
+// Budget) and not what the runtime shows (that is `visible`). A runner that
+// sees fewer than the node is known to carry has found a fault, not a test that
+// does not apply — a driver injection that broke, a card that left the bus, a
+// device node that cannot be opened — and Skip would excuse it: Skip is
+// terminal, never retried, and a run of skips still passes.
+//
+// Absent means the operator did not know, and the runner behaves as it always
+// did. Zero is the same as absent: the operator only sets this when it is
+// positive, and a node with no accelerators has nothing to be missing.
+struct Expectation {
+  enum State {
+    Absent,       // variable unset: unknown, so nothing is expected
+    Established,  // a whole number
+    Malformed,    // set, but not a whole number: say so rather than guess
+  };
+  State state;
+  long count;
+  std::string detail;
+};
+
+constexpr const char *kExpectedEnv = "BURNIN_EXPECTED_ACCELERATORS";
+
+// kExpectedHardwareAbsent prefixes the message of a Fail that says "the node
+// carries hardware the runner cannot see". The operator uses the same word for
+// the fabric kinds (an HCA the fingerprint records and the runner cannot find),
+// so one search finds every such verdict.
+constexpr const char *kExpectedHardwareAbsent = "ExpectedHardwareAbsent";
+
+inline Expectation parseExpected(const char *raw) {
+  if (raw == nullptr) return {Expectation::Absent, 0, ""};
+  long n = 0;
+  if (!detail::parseWhole(raw, &n)) {
+    return {Expectation::Malformed, 0, *raw == '\0' ? "(set but empty)" : std::string(raw)};
+  }
+  if (n == 0) return {Expectation::Absent, 0, ""};
+  return {Expectation::Established, n, ""};
+}
+
 // ── Iteration plan ─────────────────────────────────────────────────────────
 
 // Plan is whether the runner may iterate, and over how many devices.
@@ -224,6 +266,7 @@ struct Plan {
     Iterate,  // over `count` devices, indices 0..count-1
     Skip,     // nothing to measure: no device visible (exit 2, with the marker)
     Error,    // the allocation cannot be established (exit 3)
+    Fail,     // the node is known to carry accelerators the runtime cannot show (exit 1)
   };
   Outcome outcome;
   int count;
@@ -235,8 +278,8 @@ struct Plan {
 // otherwise certify hardware it did not measure or measure hardware it did not
 // own:
 //
-//   - visible == 0: Skip. A node with no accelerator has nothing to test; the
-//     runner prints its own marker.
+//   - Zero visible devices: skip only when the allocation is absent or zero.
+//     An allocated device that the runtime cannot see is a setup error.
 //   - Absent budget: iterate every visible device. Safe where the variable is
 //     absent — bare metal, where `--gpus all` is the allocation.
 //   - budget == visible: iterate them all. The intended configuration.
@@ -250,8 +293,41 @@ struct Plan {
 //   - budget == 0 with devices visible: ERROR — the pod asked for no
 //     accelerator and can see some. That is the leak, named.
 //   - Unrecognised / Malformed: ERROR, naming the resource.
-inline Plan planIteration(int visible, const Budget &b) {
-  if (visible <= 0) return {Plan::Skip, 0, "no accelerator visible to this container"};
+//
+// And one fact the pod cannot know about itself, which the operator passes as
+// an Expectation: how many accelerators the NODE carries. It is checked first
+// among the visible-count rules, against the smaller of that and the pod's own
+// allocation, because a pod handed one card of eight is not short seven:
+//
+//   - fewer visible than expected: FAIL (ExpectedHardwareAbsent), including
+//     zero. The node is known to carry the hardware, so "none visible" is a
+//     fault on the node and not a test that does not apply.
+//   - a Malformed expectation: ERROR. The operator wrote it, so garbage here
+//     is a defect, and guessing would either excuse a fault or invent one.
+inline Plan planIteration(int visible, const Budget &b, const Expectation &e = {Expectation::Absent, 0, ""}) {
+  if (visible < 0) return {Plan::Error, 0, "invalid negative visible device count"};
+  if (e.state == Expectation::Malformed) {
+    return {Plan::Error, 0,
+            std::string(kExpectedEnv) + "=" + e.detail + " is not a whole number; what the node carries cannot be established"};
+  }
+  if (e.state == Expectation::Established) {
+    long required = 0;
+    if (b.state == Budget::Absent) required = e.count;
+    if (b.state == Budget::Established) required = std::min(e.count, b.count);
+    if (required > static_cast<long>(visible)) {
+      char buf[384];
+      std::snprintf(buf, sizeof(buf),
+                    "%s: the node is known to carry %ld accelerator(s) (%s) and this pod should reach %ld, "
+                    "but the runtime shows %d; devicesMissing=%ld — a device the node carries and the "
+                    "container cannot see is a fault (driver injection, a card off the bus, an unopenable "
+                    "device node), not a test that does not apply",
+                    kExpectedHardwareAbsent, e.count, kExpectedEnv, required, visible, required - visible);
+      return {Plan::Fail, 0, buf};
+    }
+  }
+  if (visible == 0 && (b.state == Budget::Absent || (b.state == Budget::Established && b.count == 0))) {
+    return {Plan::Skip, 0, "no accelerator visible to this container"};
+  }
   switch (b.state) {
     case Budget::Absent:
       return {Plan::Iterate, visible, ""};
@@ -603,6 +679,96 @@ inline std::string renderPerDeviceArtifact(const std::vector<DeviceReport> &devs
   }
   s += "\n]\n-----END BURNIN ARTIFACT-----\n";
   return s;
+}
+
+// ── Reference digest ───────────────────────────────────────────────────────
+
+// The soak family recomputes a reference GEMM from deterministic operands in
+// every process, so within one process it can only agree with itself. A digest
+// of it is comparable ACROSS processes: the operator carries the last clean
+// segment's digest into the next segment in BURNIN_SOAK_REFERENCE_DIGEST and
+// the runner reports whether the part still computes the same answer
+// (reference_checked / reference_drift, docs/soaks.md).
+//
+// 52 bits so the value is an exact integer in a float64 and survives the
+// metric pipeline and a threshold's `Equal`.
+constexpr unsigned long long kReferenceDigestMask = (1ULL << 52) - 1;
+
+// splitmix64's finalizer. The ENGINES use the same function on the device to
+// digest the reference; it lives here so the host side is tested.
+inline unsigned long long mixReferenceWord(unsigned long long x) {
+  x += 0x9E3779B97F4A7C15ULL;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
+}
+
+// combineReferenceDigests folds per-device digests into one node digest, in
+// device order, so swapping two devices' results changes it. Empty input has
+// no digest and the caller must not print one.
+inline unsigned long long combineReferenceDigests(const std::vector<unsigned long long> &perDevice) {
+  unsigned long long h = 0xCBF29CE484222325ULL;
+  for (unsigned long long d : perDevice) h = mixReferenceWord(h ^ d);
+  return h & kReferenceDigestMask;
+}
+
+// parseReferenceDigest reads the carried value. Strict: plain decimal digits
+// within 52 bits and nothing else, because a value that is silently misread
+// would turn a drift check into a coin flip. Unset or empty is "nothing
+// carried" and returns true with *present false.
+inline bool parseReferenceDigest(const char *env, unsigned long long *out, bool *present) {
+  *present = false;
+  if (env == nullptr || *env == '\0') return true;
+  unsigned long long v = 0;
+  for (const char *p = env; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9') return false;
+    const unsigned long long digit = static_cast<unsigned long long>(*p - '0');
+    if (v > (kReferenceDigestMask - digit) / 10) return false;
+    v = v * 10 + digit;
+  }
+  *out = v;
+  *present = true;
+  return true;
+}
+
+// The operator derives a per-segment seed (BURNIN_SOAK_SEGMENT_SEED) so that
+// successive segments run on different operands and a part cannot pass by
+// being good at one fixed matrix. The digest is then per seed: the operator
+// carries the digest of the last segment that used the SAME seed, so the
+// comparison is always like with like. Seed 0 (unset) is the original operands.
+inline bool parseSegmentSeed(const char *env, unsigned int *out, bool *present) {
+  *present = false;
+  *out = 0;
+  if (env == nullptr || *env == '\0') return true;
+  unsigned long long v = 0;
+  for (const char *p = env; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9') return false;
+    v = v * 10 + static_cast<unsigned long long>(*p - '0');
+    if (v > 0xFFFFFFFFULL) return false;
+  }
+  *out = static_cast<unsigned int>(v);
+  *present = true;
+  return true;
+}
+
+// operandSeeds maps a segment seed to the two operand fill seeds. Seed 0 gives
+// exactly the constants every earlier image used.
+inline void operandSeeds(unsigned int segmentSeed, unsigned int *a, unsigned int *b) {
+  *a = 0x9E3779B9u ^ segmentSeed;
+  *b = 0x85EBCA6Bu ^ (segmentSeed * 0x9E3779B1u);
+}
+
+// printReferenceDigest writes the keys. The digest is always printed;
+// reference_checked and reference_drift only when something was carried to
+// compare against: a 0 for a comparison that never happened would let a drift
+// gate pass on a run that checked nothing.
+inline void printReferenceDigest(std::FILE *out, unsigned long long digest, unsigned int seed, bool havePrior,
+                                 unsigned long long prior) {
+  std::fprintf(out, "reference_seed=%u\n", seed);
+  std::fprintf(out, "reference_digest=%llu\n", digest);
+  if (!havePrior) return;
+  std::fprintf(out, "reference_checked=1\n");
+  std::fprintf(out, "reference_drift=%d\n", digest == prior ? 0 : 1);
 }
 
 }  // namespace devices

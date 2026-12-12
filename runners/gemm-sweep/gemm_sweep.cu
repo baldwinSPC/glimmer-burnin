@@ -96,6 +96,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -136,10 +137,11 @@ namespace {
 
 namespace devices = burnin::devices;
 
-// One shape for every precision, echoed as gemm_shape= so two throughput
-// figures are only ever compared when they measured the same problem. The same
-// size as compute-smoke: big enough that the tensor cores do real work, small
-// enough that the host reference is seconds rather than minutes.
+// The BASE shape: the problem the host reference is computed for, the same size
+// as compute-smoke — small enough that the host reference is seconds rather than
+// minutes. The TIMED problem is this one replicated along M and N to fill the
+// device (burnin::problemScale) and is echoed as gemm_shape=, so two throughput
+// figures are only ever compared when they measured the same problem.
 constexpr int kM = 1024, kN = 1024, kK = 1024;
 
 // Operands are drawn as INTEGERS in [-2, 2] (TensorFillRandomUniform with
@@ -180,6 +182,7 @@ struct DeviceResult {
   std::map<std::string, double> values;  // nonfinite_count, max_abs_error, max_relative_error,
                                          // total_kernel_ms, gemm_iterations, achieved_tflops
   bool ranGemm = false;                 // false for a device that never reached measureWindow
+  std::string shape;                    // "MxNxK" of the TIMED problem on this device
   double maxAbsRef = 0.0;
   // Throttle reasons seen while the timed loop ran (#544). Not in `values`:
   // a bit mask does not fold by Min/Max/Sum, it unions.
@@ -319,73 +322,287 @@ template <class T> inline double toDouble(T v) {
 
 struct WindowStats {
   long iterations = 0;
-  double totalKernelMs = 0.0;  // event-timed kernel time only, readback excluded
+  double totalKernelMs = 0.0;  // event-timed GEMM kernel time only: no verification, no readback
+  double wallSeconds = 0.0;    // the whole timed loop, launch to final synchronise
   double maxAbsErr = 0.0;      // worst deviation across ALL iterations
   long long nonfinite = 0;     // NaN/Inf across ALL iterations
   double sumAbsFirst = 0.0;    // first iteration's magnitude, for the all-zeros check
 };
 
-// compareIteration folds one device output into the window's statistics. Every
-// iteration is checked — a transient miscompute at minute nine must not be
-// overwritten by a clean minute ten. UNCHANGED from the single-device engine.
-template <class TD>
-void compareIteration(const TD *got, const std::vector<double> &ref, WindowStats &s, bool first) {
-  double sumAbs = 0.0;
-  for (std::size_t i = 0; i < ref.size(); ++i) {
-    const double g = toDouble(got[i]);
-    if (std::isnan(g) || std::isinf(g)) {
-      ++s.nonfinite;
+// ── device-side verification (#657) ──────────────────────────────────────────
+//
+// The output used to be copied to the host and compared there after EVERY
+// launch: 4 MB of readback plus a million-element host loop per iteration, so
+// on a large part the GPU spent most of the window idle and achieved_tflops
+// described launch overhead (the GB10 bf16 capture: 13,329 iterations in 616 ms
+// of kernel time). Now a reduction kernel compares the whole output against the
+// host-computed reference — uploaded once — straight from device memory, and
+// only a 24-byte accumulator ever comes back. Every iteration is still checked
+// in full; what changed is where the comparison runs, not what it compares
+// against: the reference is still the host's double-precision GEMM, which no
+// device path can vouch for.
+//
+// The timed problem can be larger than the problem the host reference was
+// computed for (see burnin::problemScale): its operands repeat the base
+// operands, so output element (i, j) must equal reference element
+// (i % M0, j % N0). The kernel reads the reference through that modulus.
+// The kernel and its accumulator live in a NAMED namespace on purpose: nvcc's
+// generated host stub cannot name a kernel template instantiated with a type
+// from another namespace when the template sits in an anonymous one.
+}  // namespace
+
+namespace gemmverify {
+
+struct VerifyAcc {
+  unsigned long long maxAbsErrBits;  // bit pattern of a non-negative double: orders as an integer
+  unsigned long long nonfinite;
+  double sumAbs;
+};
+
+template <class T> __host__ __device__ inline double devToDouble(T v) {
+  return static_cast<double>(static_cast<float>(v));
+}
+__host__ __device__ inline double devToDouble(double v) { return v; }
+__host__ __device__ inline double devToDouble(float v) { return static_cast<double>(v); }
+
+template <class T>
+__global__ void verifyKernel(const T *got, const double *ref, unsigned int cols,
+                             unsigned int refRows, unsigned int refCols, unsigned long long total,
+                             VerifyAcc *acc) {
+  double maxErr = 0.0, sumAbs = 0.0;
+  unsigned long long bad = 0;
+  const unsigned long long stride = static_cast<unsigned long long>(gridDim.x) * blockDim.x;
+  for (unsigned long long idx = static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x;
+       idx < total; idx += stride) {
+    const unsigned int i = static_cast<unsigned int>(idx / cols);
+    const unsigned int j = static_cast<unsigned int>(idx % cols);
+    const double g = devToDouble(got[idx]);
+    if (isnan(g) || isinf(g)) {
+      ++bad;
       continue;
     }
-    sumAbs += std::fabs(g);
-    const double e = std::fabs(g - ref[i]);
-    if (e > s.maxAbsErr) s.maxAbsErr = e;
+    sumAbs += fabs(g);
+    const double e = fabs(g - ref[static_cast<unsigned long long>(i % refRows) * refCols + (j % refCols)]);
+    maxErr = fmax(maxErr, e);
   }
-  if (first) s.sumAbsFirst = sumAbs;
+  // Every thread reaches here (the loop has no early exit), so the full-warp
+  // shuffles are safe.
+  for (int off = 16; off > 0; off >>= 1) {
+    maxErr = fmax(maxErr, __shfl_down_sync(0xffffffffu, maxErr, off));
+    sumAbs += __shfl_down_sync(0xffffffffu, sumAbs, off);
+    bad += __shfl_down_sync(0xffffffffu, bad, off);
+  }
+  if ((threadIdx.x & 31) == 0) {
+    if (bad != 0) atomicAdd(&acc->nonfinite, bad);
+    if (sumAbs != 0.0) atomicAdd(&acc->sumAbs, sumAbs);
+    if (maxErr > 0.0) atomicMax(&acc->maxAbsErrBits, static_cast<unsigned long long>(__double_as_longlong(maxErr)));
+  }
 }
 
+}  // namespace gemmverify
+
+namespace {
+
+using gemmverify::VerifyAcc;
+using gemmverify::verifyKernel;
+
+// Verifier owns the device copy of the reference and two accumulators: slot 0
+// takes the first iteration alone (the all-zeros check is judged on it), slot 1
+// every later one. RAII: measureWindow returns early on any error.
+class Verifier {
+ public:
+  Verifier() = default;
+  Verifier(const Verifier &) = delete;
+  Verifier &operator=(const Verifier &) = delete;
+  ~Verifier() {
+    if (ref_ != nullptr) cudaFree(ref_);
+    if (acc_ != nullptr) cudaFree(acc_);
+  }
+
+  // init uploads the host reference. Records the error and returns false on any
+  // failure — an allocation that fails here stopped the measurement, it is not
+  // a finding about the part.
+  bool init(const std::vector<double> &ref, unsigned int refRows, unsigned int refCols) {
+    refRows_ = refRows;
+    refCols_ = refCols;
+    const std::size_t bytes = ref.size() * sizeof(double);
+    if (cudaError_t e = cudaMalloc(reinterpret_cast<void **>(&ref_), bytes); e != cudaSuccess) {
+      ref_ = nullptr;
+      cudaErrored("cudaMalloc (device reference)", e);
+      return false;
+    }
+    if (cudaError_t e = cudaMemcpy(ref_, ref.data(), bytes, cudaMemcpyHostToDevice); e != cudaSuccess) {
+      cudaErrored("cudaMemcpy (device reference)", e);
+      return false;
+    }
+    if (cudaError_t e = cudaMalloc(reinterpret_cast<void **>(&acc_), 2 * sizeof(VerifyAcc)); e != cudaSuccess) {
+      acc_ = nullptr;
+      cudaErrored("cudaMalloc (verify accumulators)", e);
+      return false;
+    }
+    if (cudaError_t e = cudaMemset(acc_, 0, 2 * sizeof(VerifyAcc)); e != cudaSuccess) {
+      cudaErrored("cudaMemset (verify accumulators)", e);
+      return false;
+    }
+    return true;
+  }
+
+  // enqueue puts one comparison of `got` (rows x cols, row-major, packed) on the
+  // default stream, behind the GEMM that wrote it. Returns -1 to continue or an
+  // exit code it has already recorded.
+  template <class T>
+  int enqueue(const T *got, unsigned int rows, unsigned int cols, bool first) {
+    const unsigned long long total = static_cast<unsigned long long>(rows) * cols;
+    unsigned long long blocks = (total + 255) / 256;
+    if (blocks > 8192) blocks = 8192;
+    verifyKernel<T><<<static_cast<unsigned int>(blocks), 256>>>(got, ref_, cols, refRows_, refCols_,
+                                                              total, acc_ + (first ? 0 : 1));
+    if (cudaError_t e = cudaGetLastError(); e != cudaSuccess) return cudaErrored("verify kernel launch", e);
+    return -1;
+  }
+
+  // read copies both accumulators back; call after the window has synchronised.
+  bool read(WindowStats *s) {
+    VerifyAcc h[2];
+    if (cudaError_t e = cudaMemcpy(h, acc_, sizeof(h), cudaMemcpyDeviceToHost); e != cudaSuccess) {
+      cudaErrored("cudaMemcpy (verify accumulators)", e);
+      return false;
+    }
+    s->nonfinite = static_cast<long long>(h[0].nonfinite + h[1].nonfinite);
+    s->sumAbsFirst = h[0].sumAbs;
+    double m0 = 0.0, m1 = 0.0;
+    std::memcpy(&m0, &h[0].maxAbsErrBits, sizeof(m0));
+    std::memcpy(&m1, &h[1].maxAbsErrBits, sizeof(m1));
+    s->maxAbsErr = std::fmax(m0, m1);
+    return true;
+  }
+
+ private:
+  double *ref_ = nullptr;
+  VerifyAcc *acc_ = nullptr;
+  unsigned int refRows_ = 1, refCols_ = 1;
+};
+
+// DevArray is a plain device allocation that reports failure instead of
+// throwing: the timed problem's C/D buffers can be hundreds of megabytes.
+template <class T>
+class DevArray {
+ public:
+  DevArray() = default;
+  DevArray(const DevArray &) = delete;
+  DevArray &operator=(const DevArray &) = delete;
+  ~DevArray() {
+    if (p_ != nullptr) cudaFree(p_);
+  }
+  bool alloc(std::size_t count, const char *what) {
+    if (cudaError_t e = cudaMalloc(reinterpret_cast<void **>(&p_), count * sizeof(T)); e != cudaSuccess) {
+      p_ = nullptr;
+      cudaErrored(what, e);
+      return false;
+    }
+    if (cudaError_t e = cudaMemset(p_, 0, count * sizeof(T)); e != cudaSuccess) {
+      cudaErrored(what, e);
+      return false;
+    }
+    return true;
+  }
+  T *get() const { return p_; }
+
+ private:
+  T *p_ = nullptr;
+};
+
+// An RAII CUDA event: measureWindow's many early returns must not leak them.
+struct Event {
+  cudaEvent_t e = nullptr;
+  Event() = default;
+  Event(const Event &) = delete;
+  Event &operator=(const Event &) = delete;
+  ~Event() {
+    if (e != nullptr) cudaEventDestroy(e);
+  }
+};
+
+// Iterations are issued in batches and synchronised once per batch, so the GPU
+// is never waiting on the host between launches. A batch aims at this much wall
+// time, which also bounds how far the window can overshoot.
+constexpr double kBatchTargetMs = 250.0;
+constexpr int kMaxBatch = 64;
+
 // measureWindow runs launch() until the wall-clock window closes (at least
-// once), check()ing every iteration, then records the evidence and judges into
-// `out`. UNCHANGED control flow from the single-device engine: launch()/check()
-// still return -1 to continue or an exit code they have already recorded (via
-// fail/errored/cudaErrored/cutlassErrored, into gCurrent == out) — only the
-// TERMINAL step changed, from printing metrics and a marker to storing them.
+// once), verifying every iteration on the device, then records the evidence and
+// judges into `out`. launch() returns -1 to continue or an exit code it has
+// already recorded (via fail/errored/cudaErrored/cutlassErrored, into gCurrent
+// == out) — only the TERMINAL step stores rather than prints.
+//
+// Two throughputs are recorded and they answer different questions:
+//   achieved_tflops  FLOPs over GEMM kernel time alone: what the silicon
+//                    delivers while it is computing. Unchanged in meaning.
+//   wall_tflops      FLOPs over the whole timed loop, verification included:
+//                    what the part sustained as a load. kernel_duty_pct is the
+//                    ratio, so a figure dominated by non-GEMM time says so.
 //
 // The metrics are recorded BEFORE the decision, so a failing or erroring run
 // still leaves its full evidence behind in `out`.
-template <class LaunchFn, class CheckFn>
+template <class LaunchFn, class VerifyFn>
 void measureWindow(long windowSeconds, double flopsPerIteration, double tolerance,
-                  double maxAbsRef, DeviceResult *out, LaunchFn &&launch, CheckFn &&check) {
-  cudaEvent_t beg, end;
-  if (cudaError_t e = cudaEventCreate(&beg); e != cudaSuccess) { cudaErrored("cudaEventCreate", e); return; }
-  if (cudaError_t e = cudaEventCreate(&end); e != cudaSuccess) { cudaErrored("cudaEventCreate", e); return; }
+                   double maxAbsRef, DeviceResult *out, LaunchFn &&launch, Verifier &ver,
+                   VerifyFn &&verify) {
+  std::vector<Event> beg(kMaxBatch), end(kMaxBatch);
+  for (int i = 0; i < kMaxBatch; ++i) {
+    if (cudaError_t e = cudaEventCreate(&beg[static_cast<std::size_t>(i)].e); e != cudaSuccess) {
+      beg[static_cast<std::size_t>(i)].e = nullptr;
+      cudaErrored("cudaEventCreate", e);
+      return;
+    }
+    if (cudaError_t e = cudaEventCreate(&end[static_cast<std::size_t>(i)].e); e != cudaSuccess) {
+      end[static_cast<std::size_t>(i)].e = nullptr;
+      cudaErrored("cudaEventCreate", e);
+      return;
+    }
+  }
 
   WindowStats s;
   LoadSampler sampler(out);  // watches the timed loop only, not setup
   const auto wallStart = std::chrono::steady_clock::now();
+  int batch = 1;  // the first batch is one iteration: it measures what to size the rest by
   for (;;) {
-    cudaEventRecord(beg);
-    if (int rc = launch(); rc >= 0) { (void)rc; return; }
-    cudaEventRecord(end);
-    if (cudaError_t e = cudaEventSynchronize(end); e != cudaSuccess) {
-      cudaErrored("cudaEventSynchronize", e);
+    for (int b = 0; b < batch; ++b) {
+      cudaEventRecord(beg[static_cast<std::size_t>(b)].e);
+      if (int rc = launch(); rc >= 0) { (void)rc; return; }
+      cudaEventRecord(end[static_cast<std::size_t>(b)].e);
+      if (int rc = verify(s.iterations == 0 && b == 0); rc >= 0) {
+        (void)rc;
+        return;
+      }
+    }
+    // Surfaces any asynchronous fault from the launches and the verifier.
+    if (cudaError_t e = cudaDeviceSynchronize(); e != cudaSuccess) {
+      cudaErrored("cudaDeviceSynchronize", e);
       return;
     }
-    float ms = 0.f;
-    cudaEventElapsedTime(&ms, beg, end);
-    s.totalKernelMs += ms;
-    if (int rc = check(s, s.iterations == 0); rc >= 0) { (void)rc; return; }
-    ++s.iterations;
+    for (int b = 0; b < batch; ++b) {
+      float ms = 0.f;
+      cudaEventElapsedTime(&ms, beg[static_cast<std::size_t>(b)].e, end[static_cast<std::size_t>(b)].e);
+      s.totalKernelMs += ms;
+    }
+    s.iterations += batch;
 
-    const double elapsed =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
-    if (windowSeconds <= 0 || elapsed >= static_cast<double>(windowSeconds)) break;
+    s.wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
+    if (windowSeconds <= 0 || s.wallSeconds >= static_cast<double>(windowSeconds)) break;
+
+    const double perIterMs = std::fmax(s.wallSeconds * 1e3 / static_cast<double>(s.iterations), 1e-3);
+    const double remainingMs = (static_cast<double>(windowSeconds) - s.wallSeconds) * 1e3;
+    const double want = std::fmin(kBatchTargetMs, remainingMs) / perIterMs;
+    batch = want < 1.0 ? 1 : (want > kMaxBatch ? kMaxBatch : static_cast<int>(want));
   }
 
   sampler.finish();
   sampler.env().store(&out->values);
   out->haveReasons = sampler.env().haveMask;
   out->reasonMask = sampler.env().mask;
+
+  if (!ver.read(&s)) return;
 
   const double maxRelError = maxAbsRef > 0.0 ? s.maxAbsErr / maxAbsRef : INFINITY;
   out->ranGemm = true;
@@ -400,6 +617,13 @@ void measureWindow(long windowSeconds, double flopsPerIteration, double toleranc
   if (s.totalKernelMs > 0.0) {
     out->values["achieved_tflops"] =
         flopsPerIteration * static_cast<double>(s.iterations) / (s.totalKernelMs * 1e-3) / 1e12;
+  }
+  if (s.wallSeconds > 0.0) {
+    out->values["wall_tflops"] =
+        flopsPerIteration * static_cast<double>(s.iterations) / s.wallSeconds / 1e12;
+    if (s.totalKernelMs > 0.0) {
+      out->values["kernel_duty_pct"] = 100.0 * (s.totalKernelMs * 1e-3) / s.wallSeconds;
+    }
   }
 
   // The verdict itself — the one place exit 0 and exit 1 are told apart — is
@@ -472,8 +696,38 @@ double hostReference(TensorA &A, TensorB &B, std::vector<double> &ref) {
 //      parts this image targets have ~99 KB per block, so a cell built on the
 //      default COMPILES everywhere and then errors at runtime on the exact
 //      fleet it exists to measure. The tiles below stay under 64 KB.
+// Fill big(i, k) = base(i % baseRows, k) — the base operand repeated down the
+// rows (A) — and the column form for B. See burnin::problemScale for why the
+// timed problem is the verified one replicated.
+template <class Big, class Base>
+void replicateRows(Big &big, Base &base, int bigRows, int cols, int baseRows) {
+  for (int i = 0; i < bigRows; ++i)
+    for (int k = 0; k < cols; ++k) big.host_ref().at({i, k}) = base.host_ref().at({i % baseRows, k});
+}
+template <class Big, class Base>
+void replicateCols(Big &big, Base &base, int rows, int bigCols, int baseCols) {
+  for (int k = 0; k < rows; ++k)
+    for (int j = 0; j < bigCols; ++j) big.host_ref().at({k, j}) = base.host_ref().at({k, j % baseCols});
+}
+
+// timedScale sizes the timed problem to this device. A failure to read free
+// memory is an Error (the measurement did not happen), never a smaller guess.
+bool timedScale(int smCount, std::size_t abBytes, std::size_t cdBytes, int *scale) {
+  std::size_t freeB = 0, totalB = 0;
+  if (cudaError_t e = cudaMemGetInfo(&freeB, &totalB); e != cudaSuccess) {
+    cudaErrored("cudaMemGetInfo", e);
+    return false;
+  }
+  *scale = burnin::problemScale(smCount, static_cast<unsigned long long>(freeB), kM, kN, kK, abBytes, cdBytes);
+  return true;
+}
+
+std::string shapeString(int m, int n, int k) {
+  return std::to_string(m) + "x" + std::to_string(n) + "x" + std::to_string(k);
+}
+
 template <class Gemm>
-void runDense2x(long windowSeconds, DeviceResult *out) {
+void runDense2x(long windowSeconds, int smCount, DeviceResult *out) {
   using ElementAB = typename Gemm::ElementA;
   using ElementCD = typename Gemm::ElementC;
   using ElementAcc = typename Gemm::ElementAccumulator;
@@ -481,24 +735,41 @@ void runDense2x(long windowSeconds, DeviceResult *out) {
   using LayoutB = typename Gemm::LayoutB;
   using LayoutC = typename Gemm::LayoutC;
 
-  cutlass::gemm::GemmCoord problem(kM, kN, kK);
-  cutlass::HostTensor<ElementAB, LayoutA> A(problem.mk());
-  cutlass::HostTensor<ElementAB, LayoutB> B(problem.kn());
-  cutlass::HostTensor<ElementCD, LayoutC> C(problem.mn());
-  cutlass::HostTensor<ElementCD, LayoutC> D(problem.mn());
+  int scale = 1;
+  if (!timedScale(smCount, sizeof(ElementAB), sizeof(ElementCD), &scale)) return;
+  const int bigM = kM * scale, bigN = kN * scale;
+  out->shape = shapeString(bigM, bigN, kK);
 
+  // The BASE operands: the problem the host reference is computed for.
+  cutlass::gemm::GemmCoord baseProblem(kM, kN, kK);
+  cutlass::HostTensor<ElementAB, LayoutA> A0(baseProblem.mk());
+  cutlass::HostTensor<ElementAB, LayoutB> B0(baseProblem.kn());
   // Integer grid points; see kDenseTolerance for why this makes the comparison
   // exact rather than tolerance-shaped.
-  cutlass::reference::host::TensorFillRandomUniform(A.host_view(), 2024, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFillRandomUniform(B.host_view(), 2025, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFill(C.host_view());
+  cutlass::reference::host::TensorFillRandomUniform(A0.host_view(), 2024, 2.0, -2.0, 0);
+  cutlass::reference::host::TensorFillRandomUniform(B0.host_view(), 2025, 2.0, -2.0, 0);
+
+  // The TIMED operands: the base ones repeated `scale` times along M and N.
+  // With scale == 1 this is a plain copy.
+  cutlass::gemm::GemmCoord problem(bigM, bigN, kK);
+  cutlass::HostTensor<ElementAB, LayoutA> A(problem.mk());
+  cutlass::HostTensor<ElementAB, LayoutB> B(problem.kn());
+  replicateRows(A, A0, bigM, kK, kM);
+  replicateCols(B, B0, kK, bigN, kN);
   A.sync_device();
   B.sync_device();
-  C.sync_device();
-  D.sync_device();
 
-  typename Gemm::Arguments args(problem, A.device_ref(), B.device_ref(), C.device_ref(),
-                                D.device_ref(), {ElementAcc(1), ElementAcc(0)});
+  // C and D are device-only: at the scaled size they are hundreds of megabytes
+  // and no host copy of either is ever read.
+  DevArray<ElementCD> C, D;
+  const std::size_t outElems = static_cast<std::size_t>(bigM) * static_cast<std::size_t>(bigN);
+  if (!C.alloc(outElems, "cudaMalloc (C)") || !D.alloc(outElems, "cudaMalloc (D)")) return;
+  const auto extent = cutlass::MatrixCoord(bigM, bigN);
+  cutlass::TensorRef<ElementCD, LayoutC> cRef(C.get(), LayoutC::packed(extent));
+  cutlass::TensorRef<ElementCD, LayoutC> dRef(D.get(), LayoutC::packed(extent));
+
+  typename Gemm::Arguments args(problem, A.device_ref(), B.device_ref(), cRef, dRef,
+                                {ElementAcc(1), ElementAcc(0)});
 
   // Everything from here to the comparison is SETUP: none of it measures the
   // part, so none of it may report a hardware verdict.
@@ -522,18 +793,18 @@ void runDense2x(long windowSeconds, DeviceResult *out) {
   }
 
   std::vector<double> ref;
-  const double maxAbsRef = hostReference(A, B, ref);
+  const double maxAbsRef = hostReference(A0, B0, ref);
+  Verifier ver;
+  if (!ver.init(ref, kM, kN)) return;
 
   auto launch = [&]() -> int {
     if (gemm() != cutlass::Status::kSuccess) return cutlassErrored("gemm.run failed");
     return -1;
   };
-  auto check = [&](WindowStats &s, bool first) -> int {
-    D.sync_host();
-    compareIteration(D.host_data(), ref, s, first);
-    return -1;
-  };
-  measureWindow(windowSeconds, 2.0 * kM * kN * kK, kDenseTolerance, maxAbsRef, out, launch, check);
+  measureWindow(windowSeconds, 2.0 * bigM * bigN * kK, kDenseTolerance, maxAbsRef, out, launch, ver,
+                [&](bool first) { return ver.enqueue(static_cast<const ElementCD *>(D.get()),
+                                                     static_cast<unsigned int>(bigM),
+                                                     static_cast<unsigned int>(bigN), first); });
 }
 
 }  // namespace
@@ -617,7 +888,31 @@ using SFConfig  = typename Gemm::GemmKernel::CollectiveMainloop::Sm1xxBlkScaledC
 
 template <class T> auto iter(T *p) { return cute::recast_ptr<T>(p); }
 
-void run(long windowSeconds, DeviceResult *out) {
+// One independent copy of the base problem: its own operands, scale factors and
+// output, all separately allocated. Every set is filled from the same seeds, so
+// all sets share one host reference (the host GETT is the slow part) while
+// remaining physically independent allocations the GPU works on concurrently.
+using PVL = cutlass::layout::PackedVectorLayout;
+struct OperandSet {
+  cutlass::HostTensor<typename ElementA::DataType, PVL>        A;
+  cutlass::HostTensor<typename ElementB::DataType, PVL>        B;
+  cutlass::HostTensor<typename ElementA::ScaleFactorType, PVL> SFA;
+  cutlass::HostTensor<typename ElementB::ScaleFactorType, PVL> SFB;
+  cutlass::HostTensor<ElementD, PVL>                           D;
+  cutlass::device_memory::allocation<uint8_t>                  workspace;
+  Gemm gemm;
+  cudaStream_t stream = nullptr;
+  OperandSet(int nA, int nB, int nSFA, int nSFB, int nD)
+      : A(cutlass::make_Coord(nA)), B(cutlass::make_Coord(nB)), SFA(cutlass::make_Coord(nSFA)),
+        SFB(cutlass::make_Coord(nSFB)), D(cutlass::make_Coord(nD)) {}
+  OperandSet(const OperandSet &) = delete;
+  OperandSet &operator=(const OperandSet &) = delete;
+  ~OperandSet() {
+    if (stream != nullptr) cudaStreamDestroy(stream);
+  }
+};
+
+void run(long windowSeconds, int smCount, DeviceResult *out) {
   const auto shape = cute::make_shape(kM, kN, kK, 1);
 
   auto stride_A = cutlass::make_cute_packed_stride(StrideA{}, {kM, kK, 1});
@@ -629,43 +924,71 @@ void run(long windowSeconds, DeviceResult *out) {
   LayoutSFA layout_SFA = SFConfig::tile_atom_to_shape_SFA(shape);
   LayoutSFB layout_SFB = SFConfig::tile_atom_to_shape_SFB(shape);
 
-  using PVL = cutlass::layout::PackedVectorLayout;
-  cutlass::HostTensor<typename ElementA::DataType, PVL>        A(cutlass::make_Coord(size(layout_A)));
-  cutlass::HostTensor<typename ElementB::DataType, PVL>        B(cutlass::make_Coord(size(layout_B)));
-  cutlass::HostTensor<typename ElementA::ScaleFactorType, PVL> SFA(cutlass::make_Coord(size(filter_zeros(layout_SFA))));
-  cutlass::HostTensor<typename ElementB::ScaleFactorType, PVL> SFB(cutlass::make_Coord(size(filter_zeros(layout_SFB))));
-  cutlass::HostTensor<ElementD, PVL>                           D(cutlass::make_Coord(size(layout_D)));
-  cutlass::HostTensor<ElementAcc, PVL>                         Ref(cutlass::make_Coord(size(layout_D)));
+  const int nA = size(layout_A), nB = size(layout_B), nD = size(layout_D);
+  const int nSFA = size(filter_zeros(layout_SFA)), nSFB = size(filter_zeros(layout_SFB));
+
+  // How many independent sets fill this device. The fp4 operands cannot be
+  // replicated into one bigger GEMM (the scale-factor layout is an
+  // atom-interleaved blob), so the device is filled with concurrent GEMMs
+  // instead. A set is ~A+B at 4 bits, the scale factors, and a bf16 D.
+  std::size_t freeB = 0, totalB = 0;
+  if (cudaError_t e = cudaMemGetInfo(&freeB, &totalB); e != cudaSuccess) {
+    cudaErrored("cudaMemGetInfo", e);
+    return;
+  }
+  const unsigned long long perSet = (static_cast<unsigned long long>(nA) + nB) / 2 + nSFA + nSFB +
+                                    static_cast<unsigned long long>(nD) * sizeof(ElementD) +
+                                    (1ULL << 20);  // workspace and slack
+  const int sets = burnin::independentSets(smCount, static_cast<unsigned long long>(freeB), kM, kN, perSet);
+  out->shape = std::to_string(sets) + "x(" + std::to_string(kM) + "x" + std::to_string(kN) + "x" +
+               std::to_string(kK) + ")";
 
   // Operands land on exact e2m1 grid points; scale factors stay in a benign
   // e4m3 range. Same seeds as compute-smoke so a divergence between the two
   // runners on the same part is a real finding, not noise.
-  cutlass::reference::host::TensorFillRandomUniform(A.host_view(), 2024, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFillRandomUniform(B.host_view(), 2025, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFillRandomUniform(SFA.host_view(), 2026, 2.0, 0.5, 0);
-  cutlass::reference::host::TensorFillRandomUniform(SFB.host_view(), 2027, 2.0, 0.5, 0);
-  A.sync_device(); B.sync_device(); SFA.sync_device(); SFB.sync_device();
+  std::vector<std::unique_ptr<OperandSet>> set;
+  set.reserve(static_cast<std::size_t>(sets));
+  for (int i = 0; i < sets; ++i) {
+    set.emplace_back(new OperandSet(nA, nB, nSFA, nSFB, nD));
+    OperandSet &o = *set.back();
+    cutlass::reference::host::TensorFillRandomUniform(o.A.host_view(), 2024, 2.0, -2.0, 0);
+    cutlass::reference::host::TensorFillRandomUniform(o.B.host_view(), 2025, 2.0, -2.0, 0);
+    cutlass::reference::host::TensorFillRandomUniform(o.SFA.host_view(), 2026, 2.0, 0.5, 0);
+    cutlass::reference::host::TensorFillRandomUniform(o.SFB.host_view(), 2027, 2.0, 0.5, 0);
+    o.A.sync_device(); o.B.sync_device(); o.SFA.sync_device(); o.SFB.sync_device();
 
-  typename Gemm::Arguments args{
-      cutlass::gemm::GemmUniversalMode::kGemm,
-      {kM, kN, kK, 1},
-      {A.device_data(), stride_A, B.device_data(), stride_B,
-       SFA.device_data(), layout_SFA, SFB.device_data(), layout_SFB},
-      {{1.0f, 0.0f}, nullptr, stride_D, D.device_data(), stride_D}};
+    typename Gemm::Arguments args{
+        cutlass::gemm::GemmUniversalMode::kGemm,
+        {kM, kN, kK, 1},
+        {o.A.device_data(), stride_A, o.B.device_data(), stride_B,
+         o.SFA.device_data(), layout_SFA, o.SFB.device_data(), layout_SFB},
+        {{1.0f, 0.0f}, nullptr, stride_D, o.D.device_data(), stride_D}};
 
-  Gemm gemm;
-  cutlass::device_memory::allocation<uint8_t> workspace(Gemm::get_workspace_size(args));
-  if (gemm.can_implement(args) != cutlass::Status::kSuccess) {
-    cutlassErrored("can_implement rejected the problem");
-    return;
+    o.workspace.reset(Gemm::get_workspace_size(args));
+    if (o.gemm.can_implement(args) != cutlass::Status::kSuccess) {
+      cutlassErrored("can_implement rejected the problem");
+      return;
+    }
+    if (o.gemm.initialize(args, o.workspace.get()) != cutlass::Status::kSuccess) {
+      cutlassErrored("gemm.initialize failed");
+      return;
+    }
+    // A BLOCKING stream: work in it is ordered against the legacy default
+    // stream the timing events and the verify kernels run on, which is what
+    // lets one event pair bracket all the concurrent GEMMs.
+    if (cudaError_t e = cudaStreamCreate(&o.stream); e != cudaSuccess) {
+      o.stream = nullptr;
+      cudaErrored("cudaStreamCreate", e);
+      return;
+    }
   }
-  if (gemm.initialize(args, workspace.get()) != cutlass::Status::kSuccess) {
-    cutlassErrored("gemm.initialize failed");
-    return;
-  }
-  if (gemm.run() != cutlass::Status::kSuccess) {
-    cutlassErrored("warmup gemm.run failed");
-    return;
+
+  // Warmup, all sets.
+  for (auto &o : set) {
+    if (o->gemm.run(o->stream) != cutlass::Status::kSuccess) {
+      cutlassErrored("warmup gemm.run failed");
+      return;
+    }
   }
   if (cudaError_t e = cudaDeviceSynchronize(); e != cudaSuccess) {
     cudaErrored("warmup cudaDeviceSynchronize", e);
@@ -673,10 +996,13 @@ void run(long windowSeconds, DeviceResult *out) {
   }
 
   // Independent reference: CUTLASS host block-scaled GETT, fp32 accumulate.
-  auto tA = make_tensor(iter(A.host_data()), layout_A);
-  auto tB = make_tensor(iter(B.host_data()), layout_B);
-  auto tSFA = make_tensor(SFA.host_data(), layout_SFA);
-  auto tSFB = make_tensor(SFB.host_data(), layout_SFB);
+  // One reference serves every set (identical contents).
+  OperandSet &o0 = *set.front();
+  cutlass::HostTensor<ElementAcc, PVL> Ref(cutlass::make_Coord(nD));
+  auto tA = make_tensor(iter(o0.A.host_data()), layout_A);
+  auto tB = make_tensor(iter(o0.B.host_data()), layout_B);
+  auto tSFA = make_tensor(o0.SFA.host_data(), layout_SFA);
+  auto tSFB = make_tensor(o0.SFB.host_data(), layout_SFB);
   auto tRef = make_tensor(iter(Ref.host_data()), layout_D);
   cutlass::reference::host::GettBlockScalingMainloopParams<
       ElementAcc, decltype(tA), decltype(tSFA), decltype(tB), decltype(tSFB)>
@@ -686,24 +1012,36 @@ void run(long windowSeconds, DeviceResult *out) {
       epilogue{1.0f, 0.0f, tRef, tRef};
   cutlass::reference::host::Gemm3x(mainloop, epilogue);
 
-  const std::size_t n = static_cast<std::size_t>(size(layout_D));
-  std::vector<double> ref(n);
+  std::vector<double> ref(static_cast<std::size_t>(nD));
   double maxAbsRef = 0.0;
-  for (std::size_t i = 0; i < n; ++i) {
+  for (int i = 0; i < nD; ++i) {
     ref[i] = static_cast<double>(Ref.host_data()[i]);
     maxAbsRef = std::fmax(maxAbsRef, std::fabs(ref[i]));
   }
 
+  Verifier ver;
+  if (!ver.init(ref, kM, kN)) return;
+
+  // One iteration = every set's GEMM, each on its own stream, so the sets run
+  // concurrently; the timing event pair on the default stream waits for all of
+  // them. Each set's output is verified in full, every iteration.
   auto launch = [&]() -> int {
-    if (gemm.run() != cutlass::Status::kSuccess) return cutlassErrored("gemm.run failed");
+    for (auto &o : set) {
+      if (o->gemm.run(o->stream) != cutlass::Status::kSuccess) return cutlassErrored("gemm.run failed");
+    }
     return -1;
   };
-  auto check = [&](WindowStats &s, bool first) -> int {
-    D.sync_host();
-    compareIteration(D.host_data(), ref, s, first);
+  auto verify = [&](bool first) -> int {
+    for (auto &o : set) {
+      if (int rc = ver.enqueue(static_cast<const ElementD *>(o->D.device_data()),
+                               static_cast<unsigned int>(kM), static_cast<unsigned int>(kN), first);
+          rc >= 0)
+        return rc;
+    }
     return -1;
   };
-  measureWindow(windowSeconds, 2.0 * kM * kN * kK, kFp4Tolerance, maxAbsRef, out, launch, check);
+  measureWindow(windowSeconds, 2.0 * kM * kN * kK * sets, kFp4Tolerance, maxAbsRef, out, launch, ver,
+                verify);
 }
 
 }  // namespace fp4cell
@@ -760,28 +1098,41 @@ using StrideB = typename Gemm::GemmKernel::StrideB;
 using StrideC = typename Gemm::GemmKernel::StrideC;
 using StrideD = typename Gemm::GemmKernel::StrideD;
 
-void run(long windowSeconds, DeviceResult *out) {
-  auto stride_A = cutlass::make_cute_packed_stride(StrideA{}, {kM, kK, 1});
-  auto stride_B = cutlass::make_cute_packed_stride(StrideB{}, {kN, kK, 1});
-  auto stride_C = cutlass::make_cute_packed_stride(StrideC{}, {kM, kN, 1});
-  auto stride_D = cutlass::make_cute_packed_stride(StrideD{}, {kM, kN, 1});
+void run(long windowSeconds, int smCount, DeviceResult *out) {
+  int scale = 1;
+  if (!timedScale(smCount, sizeof(ElementA), sizeof(ElementD), &scale)) return;
+  const int bigM = kM * scale, bigN = kN * scale;
+  out->shape = shapeString(bigM, bigN, kK);
 
-  cutlass::gemm::GemmCoord problem(kM, kN, kK);
+  auto stride_A = cutlass::make_cute_packed_stride(StrideA{}, {bigM, kK, 1});
+  auto stride_B = cutlass::make_cute_packed_stride(StrideB{}, {bigN, kK, 1});
+  auto stride_C = cutlass::make_cute_packed_stride(StrideC{}, {bigM, bigN, 1});
+  auto stride_D = cutlass::make_cute_packed_stride(StrideD{}, {bigM, bigN, 1});
+
+  // Base operands (what the host reference is computed for), then the timed
+  // operands as the base repeated along M and N.
+  cutlass::gemm::GemmCoord baseProblem(kM, kN, kK);
+  cutlass::HostTensor<ElementA, cutlass::layout::RowMajor>    A0(baseProblem.mk());
+  cutlass::HostTensor<ElementB, cutlass::layout::ColumnMajor> B0(baseProblem.kn());
+  cutlass::reference::host::TensorFillRandomUniform(A0.host_view(), 2024, 2.0, -2.0, 0);
+  cutlass::reference::host::TensorFillRandomUniform(B0.host_view(), 2025, 2.0, -2.0, 0);
+
+  cutlass::gemm::GemmCoord problem(bigM, bigN, kK);
   cutlass::HostTensor<ElementA, cutlass::layout::RowMajor>    A(problem.mk());
   cutlass::HostTensor<ElementB, cutlass::layout::ColumnMajor> B(problem.kn());
-  cutlass::HostTensor<ElementD, cutlass::layout::RowMajor>    D(problem.mn());
-
-  cutlass::reference::host::TensorFillRandomUniform(A.host_view(), 2024, 2.0, -2.0, 0);
-  cutlass::reference::host::TensorFillRandomUniform(B.host_view(), 2025, 2.0, -2.0, 0);
+  replicateRows(A, A0, bigM, kK, kM);
+  replicateCols(B, B0, kK, bigN, kN);
   A.sync_device();
   B.sync_device();
-  D.sync_device();
+
+  DevArray<ElementD> D;
+  if (!D.alloc(static_cast<std::size_t>(bigM) * static_cast<std::size_t>(bigN), "cudaMalloc (D)")) return;
 
   typename Gemm::Arguments args{
       cutlass::gemm::GemmUniversalMode::kGemm,
-      {kM, kN, kK, 1},
+      {bigM, bigN, kK, 1},
       {A.device_data(), stride_A, B.device_data(), stride_B},
-      {{1.0f, 0.0f}, nullptr, stride_C, D.device_data(), stride_D}};
+      {{1.0f, 0.0f}, nullptr, stride_C, D.get(), stride_D}};
 
   Gemm gemm;
   cutlass::device_memory::allocation<uint8_t> workspace(Gemm::get_workspace_size(args));
@@ -803,18 +1154,18 @@ void run(long windowSeconds, DeviceResult *out) {
   }
 
   std::vector<double> ref;
-  const double maxAbsRef = hostReference(A, B, ref);
+  const double maxAbsRef = hostReference(A0, B0, ref);
+  Verifier ver;
+  if (!ver.init(ref, kM, kN)) return;
 
   auto launch = [&]() -> int {
     if (gemm.run() != cutlass::Status::kSuccess) return cutlassErrored("gemm.run failed");
     return -1;
   };
-  auto check = [&](WindowStats &s, bool first) -> int {
-    D.sync_host();
-    compareIteration(D.host_data(), ref, s, first);
-    return -1;
-  };
-  measureWindow(windowSeconds, 2.0 * kM * kN * kK, kDenseTolerance, maxAbsRef, out, launch, check);
+  measureWindow(windowSeconds, 2.0 * bigM * bigN * kK, kDenseTolerance, maxAbsRef, out, launch, ver,
+                [&](bool first) { return ver.enqueue(static_cast<const ElementD *>(D.get()),
+                                                     static_cast<unsigned int>(bigM),
+                                                     static_cast<unsigned int>(bigN), first); });
 }
 
 }  // namespace fp8cell
@@ -918,10 +1269,10 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
   switch (p) {
 #if BURNIN_GEMM_HAVE_SM120_MMA
     case Precision::FP4:
-      fp4cell::run(windowSecondsForThisDevice, out);
+      fp4cell::run(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
     case Precision::FP8:
-      fp8cell::run(windowSecondsForThisDevice, out);
+      fp8cell::run(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
 #else
     case Precision::FP4:
@@ -946,7 +1297,7 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
           cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80,
           cutlass::gemm::GemmShape<128, 128, 32>, cutlass::gemm::GemmShape<64, 64, 32>,
           cutlass::gemm::GemmShape<16, 8, 16>>;
-      runDense2x<Bf16Gemm>(windowSecondsForThisDevice, out);
+      runDense2x<Bf16Gemm>(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
     }
     case Precision::TF32: {
@@ -964,7 +1315,7 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
           cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80,
           cutlass::gemm::GemmShape<128, 128, 16>, cutlass::gemm::GemmShape<64, 64, 16>,
           cutlass::gemm::GemmShape<16, 8, 8>>;
-      runDense2x<Tf32Gemm>(windowSecondsForThisDevice, out);
+      runDense2x<Tf32Gemm>(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
     }
     case Precision::FP64: {
@@ -976,7 +1327,7 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
           double, cutlass::layout::RowMajor, double, cutlass::layout::ColumnMajor,
           double, cutlass::layout::RowMajor, double,
           cutlass::arch::OpClassSimt, cutlass::arch::Sm80>;
-      runDense2x<Fp64Gemm>(windowSecondsForThisDevice, out);
+      runDense2x<Fp64Gemm>(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
     }
     case Precision::Unknown:
@@ -1005,6 +1356,10 @@ int wholeRunError(const std::string &why) {
   std::printf("GEMM_SWEEP_ERROR: %s\n", why.c_str());
   return kExitError;
 }
+int wholeRunFail(const std::string &why) {
+  std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+  return kExitFail;
+}
 int wholeRunSkip(const std::string &why) {
   std::printf("GEMM_SWEEP_SKIP: %s\n", why.c_str());
   return kExitSkip;
@@ -1015,10 +1370,8 @@ int wholeRunSkip(const std::string &why) {
 int main() {
   // Emitted first so every exit below — including the ones that never reach a
   // kernel — leaves the arch this image was built for on the record. gemm_shape
-  // is a compile-time constant, identical for every device and every precision,
-  // so it is printed once here rather than per device.
+  // is printed after the devices ran: the timed problem is sized to each device.
   std::printf("built_cuda_arch=%s\n", kBuiltArch);
-  std::printf("gemm_shape=%dx%dx%d\n", kM, kN, kK);
 
   // The precision is the execution's identity and needs no hardware to read,
   // so it is settled before anything is asked of any device. This is a
@@ -1060,7 +1413,8 @@ int main() {
 
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRunFail(plan.message);
   if (plan.outcome == devices::Plan::Skip) return wholeRunSkip(plan.message);
   if (plan.outcome == devices::Plan::Error) return wholeRunError(plan.message);
   const int planCount = plan.count;
@@ -1135,6 +1489,14 @@ int main() {
       {"achieved_tflops", devices::Fold::Min},
       {"total_kernel_ms", devices::Fold::Sum},
       {"gemm_iterations", devices::Fold::Sum},
+      // #657: sustained (wall) throughput and how much of the window the GEMM
+      // occupied; the worst device describes the board.
+      {"wall_tflops", devices::Fold::Min},
+      {"kernel_duty_pct", devices::Fold::Min},
+      {"samples_taken", devices::Fold::Sum},
+      {"throttled_samples", devices::Fold::Sum},
+      {"throttle_events", devices::Fold::Sum},
+      {"power_cap_samples", devices::Fold::Sum},
       // #544: the state the part was in while the GEMM ran, worst device.
       {"sm_clock_mhz", devices::Fold::Min},
       {"gpu_temp_c", devices::Fold::Max},
@@ -1149,8 +1511,9 @@ int main() {
   const devices::Folded folded = devices::fold(reports, kDeviceFold, "max_relative_error");
 
   for (const char *key : {"nonfinite_count", "max_abs_error", "max_relative_error",
-                          "achieved_tflops", "total_kernel_ms", "gemm_iterations",
-                          "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}) {
+                          "achieved_tflops", "wall_tflops", "kernel_duty_pct", "total_kernel_ms",
+                          "gemm_iterations", "samples_taken", "throttled_samples", "throttle_events",
+                          "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}) {
     if (auto it = folded.values.find(key); it != folded.values.end()) {
       std::printf("%s=%.6g\n", key, it->second);
     }
@@ -1169,6 +1532,20 @@ int main() {
       std::printf("throttle_reasons_mask=%llu\n", mask);
       std::printf("throttle_reasons=%s\n", loadenv::reasonLabels(mask).c_str());
     }
+  }
+  // The timed problem's shape, device 0's. It is sized to each device, so a board
+  // whose devices differ (or whose free memory differs) says so rather than
+  // letting two throughput figures be compared as one measurement.
+  {
+    std::string first;
+    bool differ = false;
+    for (auto &r : results) {
+      if (!r.ranGemm) continue;
+      if (first.empty()) first = r.shape;
+      else if (r.shape != first) differ = true;
+    }
+    if (!first.empty()) std::printf("gemm_shape=%s\n", first.c_str());
+    if (differ) std::printf("config_warnings=the timed GEMM shape differs between devices\n");
   }
   // Evidence: device 0's, exactly as the single-device engine always reported.
   for (auto &r : results) {

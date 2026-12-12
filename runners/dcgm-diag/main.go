@@ -215,7 +215,9 @@ func run() int {
 	// SIGKILL that publishes nothing at all.
 	budget := cfg.duration
 	if budget <= 0 {
-		budget = 4 * levelBudget(spec.level)
+		// The GPU count is not known yet, so bound at the 8-GPU figure; level 1
+		// does not scale, so the smoke default stays at 4 minutes.
+		budget = 4 * levelBudgetFor(spec.level, 8)
 		logf("BURNIN_DURATION_SECONDS is unset; bounding the diagnostic at %s", budget)
 	}
 	diagTimeout := resolveDiagTimeout(cfg.diagTimeout, budget)
@@ -259,13 +261,24 @@ func run() int {
 	if gpus >= 0 {
 		rep.setInt(keyGPUCount, int64(gpus))
 	}
-	if gpus == 0 {
-		// DCGM reached the driver and found nothing it recognises. That is the
-		// definition of "this test does not apply here", not a failure: the
-		// part is unjudged, and calling it a failure would condemn hardware
-		// DCGM never looked at.
-		return finish(out, rep, exitSkip, markerSkip,
-			"DCGM discovered no supported GPUs on this node")
+	if code, marker, msg, done := gpuCountOutcome(gpus); done {
+		return finish(out, rep, code, marker, msg)
+	}
+
+	// The budgets scale with the device count, which is only known now. Re-check
+	// the level against it: an explicit level that cannot fit this many GPUs in
+	// the duration is refused before the diagnostic starts rather than cut off
+	// mid-run, and a derived level is re-derived for the real device count.
+	if gpus > 4 {
+		scaled, err := resolveRunFor(cfg.level, cfg.tests, cfg.duration, gpus)
+		if err != nil {
+			return finish(out, rep, exitError, markerError, err.Error())
+		}
+		if scaled.level != spec.level {
+			spec = scaled
+			rep.setInt(keyDiagLevel, int64(spec.level))
+			logf("%d GPUs: level re-derived to %d from the scaled budgets", gpus, spec.level)
+		}
 	}
 
 	s := newSampler(cfg)
@@ -642,6 +655,31 @@ func startHostEngine(ctx context.Context, cfg config) (func(), error) {
 			_ = cmd.Process.Kill()
 		}
 	}, nil
+}
+
+// gpuCountOutcome decides what DCGM's GPU count alone settles. gpus is -1 when
+// the count could not be read, which settles nothing.
+//
+// A node the operator knows carries accelerators (BURNIN_EXPECTED_ACCELERATORS,
+// from its fingerprint) on which DCGM finds fewer is a Fail, not "does not
+// apply". Without that expectation, no supported GPU is still an honest Skip:
+// the part is unjudged, and calling it a failure would condemn hardware DCGM
+// never looked at.
+func gpuCountOutcome(gpus int) (code int, marker, msg string, done bool) {
+	if gpus < 0 {
+		return 0, "", "", false
+	}
+	short, err := acceleratorShortfallFromEnv(gpus, "nvidia.com/gpu")
+	if err != nil {
+		return exitError, markerError, err.Error(), true
+	}
+	if short != "" {
+		return exitFail, markerFail, short, true
+	}
+	if gpus == 0 {
+		return exitSkip, markerSkip, "DCGM discovered no supported GPUs on this node", true
+	}
+	return 0, "", "", false
 }
 
 // gpuCountPattern matches dcgmi discovery's summary line ("1 GPU found.").

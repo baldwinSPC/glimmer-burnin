@@ -1,0 +1,289 @@
+package simdevice
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+)
+
+// Runner is one device-runner image, as far as its stdout goes: the marker
+// prefix it settles with, and its device-fold table — the keys device_fold.h
+// folds across every device, in the runner's own spelling. A test holds Fold to
+// the kDeviceFold table in the runner's source.
+type Runner struct {
+	// Dir is the runner's directory under runners/, and Source the file
+	// holding its fold table (empty where the runner has none).
+	Dir, Source string
+	Marker      string
+	Fold        []string
+	// Unmeasurable are keys this image always declares n/a (the ROCm soak has
+	// no throttle or ECC counter to read).
+	Unmeasurable []string
+	// FailsOnThrottle mirrors a runner that judges its own clock floor or
+	// throttle count; FailsOnECC one that fails itself on an ECC count.
+	FailsOnThrottle, FailsOnECC bool
+}
+
+// DeviceKind is one device-runner TestKind and its image per vendor.
+type DeviceKind struct {
+	Kind        contract.TestKind
+	NVIDIA, AMD *Runner
+	// Alt are further images of the same kind that a profile selects by
+	// spec.runner.image for parts the primary image does not target (the
+	// Blackwell 10.x compute-smoke image). Each shares its vendor's primary
+	// marker and fold, so Stdout speaks for it unchanged; the tests hold its
+	// fold table to its own source all the same.
+	Alt []*Runner
+	// PeerKeys are n/a with fewer than two devices: there is no peer path.
+	PeerKeys []string
+}
+
+// DeviceKinds is every TestKind whose runner measures accelerators device by
+// device (runners/devicefold_test.go's CONVERTED set). Stdout speaks for each.
+var DeviceKinds = []DeviceKind{
+	{Kind: contract.KindThermalSoak,
+		NVIDIA: &Runner{Dir: "thermal-soak", Source: "thermal_soak.cu", Marker: "THERMAL_SOAK", FailsOnThrottle: true,
+			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
+				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected"}},
+		AMD: &Runner{Dir: "thermal-soak-rocm", Source: "thermal_soak_rocm.cc", Marker: "THERMAL_SOAK", FailsOnThrottle: true,
+			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "temp_junction_max_c",
+				"temp_mem_max_c", "peak_power_w", "miscompares", "nonfinite_count"},
+			Unmeasurable: []string{"throttle_count", "ecc_errors"}},
+	},
+	{Kind: contract.KindGPUBurn,
+		// Correctness only: temperature and clock are thermal-soak's verdict.
+		NVIDIA: &Runner{Dir: "gpu-burn", Source: "gpu_burn.cu", Marker: "GPU_BURN", FailsOnECC: true,
+			Fold: []string{"sustained_clock_pct", "tflops", "gpu_temp_c", "power_draw_w", "throttle_events",
+				"errors", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected"}},
+		AMD: &Runner{Dir: "gpu-burn-rocm", Source: "gpu_burn_rocm.cc", Marker: "GPU_BURN",
+			Fold: []string{"sustained_clock_pct", "tflops", "gpu_temp_c", "power_draw_w", "errors", "nonfinite_count"}},
+	},
+	{Kind: contract.KindPowerSwing,
+		NVIDIA: &Runner{Dir: "power-swing", Source: "power_swing.cu", Marker: "POWER_SWING", FailsOnThrottle: true,
+			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
+				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected", "swing_transitions",
+				"swing_worst_post_ramp_clock_pct", "swing_peak_ramp_power_w", "swing_new_throttle_events",
+				"sync_steps", "sync_step_lag_max_ms", "sync_step_lag_mean_ms"}},
+		AMD: &Runner{Dir: "power-swing-rocm", Source: "power_swing_rocm.cc", Marker: "POWER_SWING",
+			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
+				"miscompares", "nonfinite_count", "swing_transitions", "swing_worst_post_ramp_clock_pct",
+				"swing_peak_ramp_power_w"}},
+	},
+	{Kind: contract.KindClockProbe,
+		NVIDIA: &Runner{Dir: "clockprobe", Source: "clockprobe.cu", Marker: "CLOCKPROBE", FailsOnThrottle: true,
+			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "throttled_samples", "throttle_events",
+				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "sm_app_clock_default_pct",
+				"mem_app_clock_default_pct"}},
+		AMD: &Runner{Dir: "clockprobe-rocm", Source: "clockprobe_rocm.cc", Marker: "CLOCKPROBE", FailsOnThrottle: true,
+			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "power_limit_catalog_pct",
+				"sm_clock_catalog_pct", "mem_clock_catalog_pct", "power_limit_ratio_pct"}},
+	},
+	{Kind: contract.KindComputeSmoke,
+		NVIDIA: &Runner{Dir: "compute-smoke", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
+			Fold: []string{"nonfinite_count", "max_abs_error"}},
+		AMD: &Runner{Dir: "compute-smoke-rocm", Source: "compute_smoke_rocm.cc", Marker: "WMMA_GEMM",
+			Fold: []string{"nonfinite_count", "max_abs_error"}},
+		Alt: []*Runner{{Dir: "compute-smoke-sm10x", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
+			Fold: []string{"nonfinite_count", "max_abs_error"}}},
+	},
+	{Kind: contract.KindGemmSweep,
+		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP",
+			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
+				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples",
+				"throttle_events", "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
+				"enforced_power_limit_w"}},
+		AMD: &Runner{Dir: "gemm-sweep-rocm", Source: "gemm_sweep_rocm.cc", Marker: "GEMM_SWEEP",
+			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
+				"gemm_iterations", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}},
+	},
+	{Kind: contract.KindVRAMPattern,
+		NVIDIA: &Runner{Dir: "vram-pattern", Source: "vram_pattern.cu", Marker: "VRAM_PATTERN",
+			Fold: []string{"vram_miscompares", "vram_bit_flips", "vram_faulty_ranges", "vram_coverage_pct",
+				"vram_tested_gb", "vram_pattern_rounds"}},
+		AMD: &Runner{Dir: "vram-pattern-rocm", Source: "vram_pattern_rocm.cc", Marker: "VRAM_PATTERN",
+			Fold: []string{"vram_miscompares", "vram_bit_flips", "vram_faulty_ranges", "vram_coverage_pct",
+				"vram_tested_gb", "vram_pattern_rounds"}},
+	},
+	{Kind: contract.KindMemoryBW,
+		// nvbandwidth iterates the devices itself, so the CUDA image has no
+		// fold table; its keys are memory_bw.cc's kCases.
+		NVIDIA: &Runner{Dir: "memory-bw", Marker: "MEMORY_BW",
+			Fold: []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs",
+				"peer_read_bandwidth_gbs", "peer_write_bandwidth_gbs"}},
+		AMD: &Runner{Dir: "memory-bw-rocm", Source: "memory_bw_rocm.cc", Marker: "MEMORY_BW",
+			Fold: []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs", "memory_bandwidth_gbs"}},
+		PeerKeys: []string{"peer_read_bandwidth_gbs", "peer_write_bandwidth_gbs"},
+	},
+}
+
+// Runners is every image of this kind: the primary image per vendor, then Alt.
+func (k DeviceKind) Runners() []*Runner {
+	var out []*Runner
+	for _, r := range append([]*Runner{k.NVIDIA, k.AMD}, k.Alt...) {
+		if r != nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// DeviceKindFor returns the entry for kind.
+func DeviceKindFor(kind contract.TestKind) (DeviceKind, bool) {
+	for _, k := range DeviceKinds {
+		if k.Kind == kind {
+			return k, true
+		}
+	}
+	return DeviceKind{}, false
+}
+
+// RunnerFor is the image of this kind that runs on part p, or nil where the
+// vendor has none.
+func (k DeviceKind) RunnerFor(p Part) *Runner {
+	if p.VendorID == VendorAMD {
+		return k.AMD
+	}
+	return k.NVIDIA
+}
+
+// Stdout is what a device runner of the given kind would print on this node,
+// and the exit code it would return. Every value in it is SYNTHESISED: the keys
+// are the runner's own (its fold table, held to its source by a test), and each
+// value is chosen from the unit pkg/contract registers for the key's canonical
+// name. No number in it was measured.
+//
+// The runner's own decision is mirrored: a runner that judges clocks fails on a
+// throttled board, and one that gates ECC fails on an ECC count. A board one
+// device short PASSES here, because a runner cannot know how many devices the
+// node was meant to have; the profile's deviceCount gate and the bare-metal
+// bus check say that.
+func (n *Node) Stdout(kind string) (string, int, error) {
+	k, ok := DeviceKindFor(contract.TestKind(kind))
+	if !ok {
+		return "", 0, fmt.Errorf("simdevice: %q is not a device-runner kind", kind)
+	}
+	r := k.RunnerFor(n.Part)
+	if r == nil {
+		return "", 0, fmt.Errorf("simdevice: %s has no %s image", kind, n.Part.Vendor())
+	}
+
+	buses := n.VisibleBuses()
+	visible := len(buses)
+	if visible == 0 {
+		// device_fold.h's plan: nothing visible is a Skip, declared before
+		// anything is measured.
+		return r.Marker + "_SKIP: no accelerator is visible to this container\n", 2, nil
+	}
+
+	var b strings.Builder
+	kv := func(k string, v any) { fmt.Fprintf(&b, "%s=%v\n", k, v) }
+
+	kv("gpu_name", n.Part.Model)
+	if n.Part.VendorID == VendorNVIDIA {
+		kv("driver_version", "580.82.09")
+		kv("compute_cap", n.Part.ComputeCap())
+	} else {
+		kv("gfx_target", n.Part.Arch)
+	}
+	kv("pci_bus_id", strings.ToUpper(buses[0]))
+
+	peer := map[string]bool{}
+	for _, key := range k.PeerKeys {
+		peer[key] = true
+	}
+	eccHit := false
+	eccKeys := map[string]bool{"ecc_errors": true, "ecc_corrected": true, "ecc_uncorrected": true}
+	for _, key := range r.Fold {
+		v := n.valueFor(kind, key)
+		switch {
+		case peer[key] && visible < 2:
+			v = "n/a" // no peer path with one device
+		case eccKeys[key] && !n.Part.ECC:
+			v = "n/a" // no ECC subsystem NVML can see
+		case key == "ecc_errors" && n.Has(ECCUncorrected):
+			v, eccHit = "2", true
+		case key == "ecc_uncorrected" && n.Has(ECCUncorrected):
+			v = "2"
+		case key == "ecc_corrected" && n.Has(ECCUncorrected):
+			v = "0" // the 2 errors above are both uncorrected
+		}
+		kv(key, v)
+	}
+	for _, key := range r.Unmeasurable {
+		kv(key, "n/a")
+	}
+
+	// device_fold.h's printFold bookkeeping.
+	kv("device_count", visible)
+	kv("devices_visible", visible)
+	kv("device_window_s", 60)
+	kv("device_concurrency", "all")
+	kv("worst_device_index", visible-1)
+	kv("worst_device_pci_bus_id", strings.ToUpper(buses[visible-1]))
+	kv("device_homogeneous", "true")
+
+	switch {
+	case r.FailsOnThrottle && n.Has(Throttle):
+		fmt.Fprintf(&b, "%s_FAIL: the board throttled under load; sustained clock under the floor\n", r.Marker)
+		return b.String(), 1, nil
+	case r.FailsOnECC && eccHit:
+		fmt.Fprintf(&b, "%s_FAIL: 2 ECC error(s) accumulated during the run\n", r.Marker)
+		return b.String(), 1, nil
+	}
+	fmt.Fprintf(&b, "%s_PASS\n", r.Marker)
+	return b.String(), 0, nil
+}
+
+// valueFor picks a plausible value for one runner key from the UNIT the
+// contract registers for its canonical name, so a key whose meaning changes in
+// pkg/contract changes what is simulated for it.
+func (n *Node) valueFor(kind, key string) string {
+	name := CanonicalName(kind, key)
+	m, _ := contract.Lookup(name)
+	hot := n.Has(Throttle)
+	switch m.Unit {
+	case contract.UnitPercent:
+		if hot {
+			return "52.25"
+		}
+		return "97.50"
+	case contract.UnitCelsius:
+		if hot {
+			return "92.0"
+		}
+		return "74.0"
+	case contract.UnitWatts:
+		return "300.00"
+	case contract.UnitTeraflops:
+		return "100.000"
+	case contract.UnitGigabytesPerSecond:
+		return "1000.00"
+	case contract.UnitMegahertz:
+		if hot {
+			return "1050"
+		}
+		return "1980"
+	case contract.UnitMilliseconds:
+		return "1500.0"
+	}
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(lower, "max") && strings.Contains(lower, "error"):
+		return "0.000122" // a numerical error bound, inside every runner's tolerance
+	case strings.Contains(lower, "iterations") || strings.Contains(lower, "transitions"):
+		return "400"
+	case hot && strings.Contains(lower, "throttl"):
+		return "37"
+	}
+	return "0" // a counter: miscompares, non-finite values, ECC, throttle events
+}
+
+// CanonicalName is the name pkg/runner gives a runner key for a kind.
+func CanonicalName(kind, key string) string {
+	for k := range runner.Parse(kind, key+"=1\n", 0).Metrics {
+		return k
+	}
+	return ""
+}

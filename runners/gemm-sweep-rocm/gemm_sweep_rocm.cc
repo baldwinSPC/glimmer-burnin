@@ -711,6 +711,10 @@ int wholeRunError(const std::string &why) {
 	std::printf("GEMM_SWEEP_ERROR: %s\n", why.c_str());
 	return kExitError;
 }
+int wholeRunFail(const std::string &why) {
+	std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+	return kExitFail;
+}
 int wholeRunSkip(const std::string &why) {
 	std::printf("GEMM_SWEEP_SKIP: %s\n", why.c_str());
 	return kExitSkip;
@@ -747,7 +751,8 @@ int runMain() {
 	if (countErr == hipErrorNoDevice) visible = 0;
 
 	const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-	const devices::Plan plan = devices::planIteration(visible, budget);
+	const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Fail) return wholeRunFail(plan.message);
 	if (plan.outcome == devices::Plan::Skip) return wholeRunSkip(plan.message);
 	if (plan.outcome == devices::Plan::Error) return wholeRunError(plan.message);
 	const int planCount = plan.count;
@@ -807,9 +812,13 @@ int runMain() {
 	};
 	const devices::Folded folded = devices::fold(reports, kDeviceFold, "max_relative_error");
 
-	for (const char *key : {"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops",
-	                        "total_kernel_ms", "gemm_iterations", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
-	                        "enforced_power_limit_w"}) {
+	// The same list, in the same order, as gemm-sweep's: a key this image does
+	// not measure (wall_tflops, kernel_duty_pct, the throttle accounting) is
+	// absent from folded.values and so is not printed.
+	for (const char *key : {"nonfinite_count", "max_abs_error", "max_relative_error",
+	                        "achieved_tflops", "wall_tflops", "kernel_duty_pct", "total_kernel_ms",
+	                        "gemm_iterations", "samples_taken", "throttled_samples", "throttle_events",
+	                        "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}) {
 		if (auto it = folded.values.find(key); it != folded.values.end()) {
 			std::printf("%s=%.6g\n", key, it->second);
 		}

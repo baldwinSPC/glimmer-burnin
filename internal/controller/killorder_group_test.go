@@ -40,7 +40,7 @@ func TestKillOrder_AGroupRootThatNeverBecameReadyIsRecordedBeforeItIsDestroyed(t
 		gb10Node(nodes[0]), gb10Node(nodes[1]), gb10Node(nodes[2]),
 		groupTest("nccl-group"),
 		profile("acceptance", nil, false, testRef("nccl-group")),
-		groupRun("run1", "acceptance", nodes...),
+		noRunDeadline(groupRun("run1", "acceptance", nodes...)),
 	)
 
 	h.reconcile("run1")

@@ -776,7 +776,11 @@ inline int run() {
   if (ce == cudaErrorNoDevice) visible = 0;
   const burnin::devices::Budget budget =
       burnin::devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), burnin::devices::nvidiaResources());
-  const burnin::devices::Plan plan = burnin::devices::planIteration(visible, budget);
+  const burnin::devices::Plan plan = burnin::devices::planIteration(
+      visible, budget, burnin::devices::parseExpected(std::getenv(burnin::devices::kExpectedEnv)));
+  // An accelerator the operator expected and the node no longer shows is a
+  // hardware fault, never a Skip (as in the soak core beside this file).
+  if (plan.outcome == burnin::devices::Plan::Fail) return marker("FAIL", plan.message, kExitFail);
   if (plan.outcome == burnin::devices::Plan::Skip) return skipped(plan.message);
   if (plan.outcome == burnin::devices::Plan::Error) return errored(plan.message);
 

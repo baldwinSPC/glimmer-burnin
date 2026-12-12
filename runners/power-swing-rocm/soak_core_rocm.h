@@ -115,6 +115,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -125,6 +126,7 @@
 #include "device_fold.h"
 #include "device_handles.h"
 #include "gfx_offload.h"
+#include "hang_watch.h"
 #include "load_ramp.h"
 #include "hwmon_temp.h"
 #include "amd_health.h"
@@ -499,6 +501,32 @@ __global__ void compareKernel(const float *__restrict__ got, const float *__rest
 	}
 }
 
+// referenceDigestKernel digests the reference into one 64-bit value by SUMMING
+// a mixed word per element (position and bit pattern), so the result does not
+// depend on thread scheduling: integer addition commutes. The mix is the same
+// splitmix64 finalizer as devices::mixReferenceWord (device_fold.h), repeated
+// here because that header is host-only.
+__device__ inline unsigned long long mixReferenceWordDevice(unsigned long long x) {
+	x += 0x9E3779B97F4A7C15ULL;
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+	return x ^ (x >> 31);
+}
+
+__global__ void referenceDigestKernel(const float *__restrict__ ref, std::size_t total,
+                                      unsigned long long *out) {
+	const std::size_t stride = static_cast<std::size_t>(gridDim.x) * blockDim.x;
+	unsigned long long acc = 0;
+	for (std::size_t i = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+	     i < total; i += stride) {
+		unsigned int bits;
+		__builtin_memcpy(&bits, &ref[i], sizeof(bits));
+		acc += mixReferenceWordDevice((static_cast<unsigned long long>(bits) << 32) ^
+		                              static_cast<unsigned long long>(i));
+	}
+	atomicAdd(out, acc);
+}
+
 // ── the duty cycle (power-swing only) ───────────────────────────────────────
 //
 // Ported from soak_core.cuh's DutyCycle, and ADDITIVE in exactly the same way:
@@ -512,6 +540,16 @@ struct DutyCycle {
 	long onSeconds = 10;
 	long offSeconds = 10;
 	long rampWindowSeconds = 3;  // how long after a ramp starts counts as "post-ramp"
+
+	// Group scope: power-swing's rack start barrier (rack_barrier.h). Empty at
+	// Node scope, and then nothing below changes. Set, run() calls it ONCE,
+	// after every device is set up and idle and before any load starts. It
+	// returns when this rank may start (every rank of the group starts at the
+	// same instant), or an error, which makes the run an Error: a rank that
+	// could not meet the others has stepped nothing. The phases are then kept
+	// on a grid counted from that instant rather than from each observed flip,
+	// so a late poll cannot walk this node's ramps out of step with the rack.
+	std::function<std::string()> startGate;
 };
 
 // ── what the engine hands back ──────────────────────────────────────────────
@@ -530,6 +568,9 @@ struct Measurement {
 	// classification the shared header now makes available, not a behaviour
 	// change anyone asked to keep.
 	bool skip = false;
+	// The node is known to carry accelerators the runtime cannot show; a
+	// measured fault, so the caller reports exit 1 and not an Error.
+	bool fail = false;
 	// fault: a device faulted AFTER it had been measured — a wrong answer, a
 	// non-finite one, or a device that stopped responding mid-soak. A hardware
 	// Fail (exit 1), never an Error, because an Error is retryable and a
@@ -698,6 +739,9 @@ struct DeviceCtx {
 	double lastPowerW = 0;
 
 	unsigned long long hostDiffs = 0, hostNonfinite = 0;
+	// Digest of the reference GEMM; known only once setupDevice computed it.
+	bool referenceKnown = false;
+	unsigned long long referenceDigest = 0;
 	double totalGemmSeconds = 0.0;
 	long long iterations = 0;
 
@@ -762,7 +806,7 @@ inline void releaseDevice(DeviceCtx *d) {
 // self-verifying the reference GEMM. On any failure it sets
 // d->exitCode/detail and returns; the caller excludes this device from the
 // load loop.
-inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction) {
+inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction, unsigned int segmentSeed = 0) {
 	if (hipSetDevice(d->index) != hipSuccess) {
 		d->exitCode = kExitError;
 		d->detail = "hipSetDevice failed";
@@ -835,9 +879,11 @@ inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction) {
 	// #564: every launch is checked where it is made. A synchronize does not
 	// report a launch that never started: on gfx1151 hipStreamSynchronize
 	// returned success after hipErrorNoBinaryForGpu.
-	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dA.get(), d->elems, 0x9E3779B9u);
+	unsigned int seedA = 0, seedB = 0;
+	devices::operandSeeds(segmentSeed, &seedA, &seedB);
+	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dA.get(), d->elems, seedA);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
-	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dB.get(), d->elems, 0x85EBCA6Bu);
+	hipLaunchKernelGGL(fillKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dB.get(), d->elems, seedB);
 	if ((e = hipGetLastError()) != hipSuccess) return fail("fill launch", e);
 	if ((e = hipStreamSynchronize(d->stream.get())) != hipSuccess) return fail("fill", e);
 
@@ -887,6 +933,25 @@ inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction) {
 		std::printf("soakWorkingSetGB=%.2f\n",
 		            static_cast<double>(1 + 3 * d->sets.size()) * static_cast<double>(d->bytes) / 1e9);
 	}
+
+	// The cross-segment reference digest; see referenceDigestKernel.
+	// Scope-bound like every other device allocation here: freed on each return.
+	DeviceBuffer<unsigned long long> dDigest;
+	if ((e = dDigest.alloc(1)) != hipSuccess)
+		return fail("hipMalloc digest", e);
+	e = hipMemset(dDigest.get(), 0, sizeof(unsigned long long));
+	if (e == hipSuccess) {
+		hipLaunchKernelGGL(referenceDigestKernel, dim3(256), dim3(256), 0, d->stream.get(), d->dRef.get(),
+		                   d->elems, dDigest.get());
+		e = hipGetLastError();
+	}
+	if (e == hipSuccess) e = hipStreamSynchronize(d->stream.get());
+	if (e == hipSuccess) {
+		e = hipMemcpy(&d->referenceDigest, dDigest.get(), sizeof(unsigned long long), hipMemcpyDeviceToHost);
+	}
+	dDigest.reset();
+	if (e != hipSuccess) return fail("reference digest", e);
+	d->referenceKnown = true;
 
 	d->active = true;
 }
@@ -1293,6 +1358,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			return;
 		}
 		d->launched = true;
+		hangwatch::Guard::launched(d->index);
 	};
 
 	for (DeviceCtx *d : active) {
@@ -1315,19 +1381,23 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 			// whether or not a kernel is in flight. Guarded on duty != nullptr,
 			// so the other two kinds never touch dutyOn/dutyPhaseUntil.
 			if (duty != nullptr && nowSeconds() >= d->dutyPhaseUntil) {
+				// On a group's grid the next phase is counted from the scheduled
+				// edge; otherwise from the moment the flip was seen, as always.
+				const double edge = duty->startGate ? d->dutyPhaseUntil : nowSeconds();
 				d->dutyOn = !d->dutyOn;
 				if (d->dutyOn) {
 					// OFF -> ON: a ramp begins.
-					d->dutyPhaseUntil = nowSeconds() + duty->onSeconds;
+					d->dutyPhaseUntil = edge + duty->onSeconds;
 					d->dutyTransitions++;
-					d->dutyRampWindowUntil = nowSeconds() + duty->rampWindowSeconds;
+					d->dutyRampWindowUntil = edge + duty->rampWindowSeconds;
 				} else {
-					d->dutyPhaseUntil = nowSeconds() + duty->offSeconds;
+					d->dutyPhaseUntil = edge + duty->offSeconds;
 				}
 			}
 
 			if (d->launched) {
 				const hipError_t q = hipStreamQuery(d->stream.get());
+				if (q != hipErrorNotReady) hangwatch::Guard::settled(d->index);
 				if (q == hipSuccess) {
 					d->launched = false;
 					d->iterations++;
@@ -1463,8 +1533,27 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	kmsg::Tally xidTally;
 
 	Measurement m;
+	// The previous clean segment's reference digest, carried by the operator.
+	// Malformed is an Error, not a skipped check: a drift gate would otherwise
+	// pass on a comparison that never ran.
+	unsigned long long carriedDigest = 0;
+	bool haveCarriedDigest = false;
+	if (!devices::parseReferenceDigest(std::getenv("BURNIN_SOAK_REFERENCE_DIGEST"), &carriedDigest,
+	                                   &haveCarriedDigest)) {
+		m.error = "BURNIN_SOAK_REFERENCE_DIGEST is not a decimal integer below 2^52";
+		return m;
+	}
 	m.xidAvailable = xidWatch.Available();
 	m.xidUnavailableReason = xidWatch.Why();
+
+	// This segment's operand seed, derived by the operator from the run and the
+	// segment index. Unset is seed 0: the operands every earlier image used.
+	unsigned int segmentSeed = 0;
+	bool haveSegmentSeed = false;
+	if (!devices::parseSegmentSeed(std::getenv("BURNIN_SOAK_SEGMENT_SEED"), &segmentSeed, &haveSegmentSeed)) {
+		m.error = "BURNIN_SOAK_SEGMENT_SEED is not a decimal integer below 2^32";
+		return m;
+	}
 
 	// ── the load ramp (#761) ────────────────────────────────────────────────
 	// Malformed is an Error rather than "no ramp": a node that silently steps
@@ -1488,7 +1577,12 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 
 	const devices::Budget budget =
 	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-	const devices::Plan plan = devices::planIteration(visible, budget);
+	const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Fail) {
+		m.fail = true;
+		m.error = plan.message;
+		return m;
+	}
 	if (plan.outcome == devices::Plan::Skip) {
 		m.skip = true;
 		m.error = plan.message;
@@ -1514,6 +1608,15 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		warn("BURNIN_DEVICE_CONCURRENCY=sequential duty-cycles each device on its own schedule, "
 		     "one at a time - no two devices ever ramp together, so this run cannot observe a "
 		     "board-wide power-delivery transient. Use the default (all) for that.");
+	}
+	// A group start barrier aligns ONE start per node. Sequential concurrency
+	// starts each device at its own time, so only the first would be in step
+	// with the rack and the result would claim a rack-wide step that never
+	// happened.
+	if (duty != nullptr && duty->startGate && conc.mode == devices::Concurrency::Sequential) {
+		m.error = "BURNIN_DEVICE_CONCURRENCY=sequential cannot step a Group-scope rack: each device would "
+		          "start on its own time, out of step with the other ranks; use the default (all)";
+		return m;
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	if (loadRamp.active() && loadRamp.seconds > static_cast<double>(windowS) / 2.0) {
@@ -1541,10 +1644,29 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	std::vector<DeviceCtx> ctxs(planCount);
 	for (int i = 0; i < planCount; ++i) {
 		ctxs[i].index = i;
-		setupDevice(&ctxs[i], matrixNStart, memFrac.value);
+		setupDevice(&ctxs[i], matrixNStart, memFrac.value, segmentSeed);
+	}
+
+	// The group start barrier: every device is set up and idle, nothing has
+	// been loaded. A node with no device left to load does not join, so the
+	// other ranks time out with an Error rather than report a rack step this
+	// node took no part in.
+	if (duty != nullptr && duty->startGate) {
+		bool anyActive = false;
+		for (const auto &d : ctxs) anyActive = anyActive || d.active;
+		if (anyActive) {
+			const std::string gateErr = duty->startGate();
+			if (!gateErr.empty()) {
+				m.error = gateErr;
+				return m;
+			}
+		}
 	}
 
 	const double runStart = nowSeconds();
+	// A kernel that never completes would otherwise hold the soak to its
+	// deadline while the poll loop kept sampling (hang_watch.h).
+	hangwatch::Guard hangGuard(k.markerPrefix, kExitError);
 
 	if (conc.mode == devices::Concurrency::All) {
 		std::vector<DeviceCtx *> active;
@@ -1602,6 +1724,20 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		int lost = 0;
 		for (auto &d : ctxs) lost += d.lost ? 1 : 0;
 		std::printf("device_lost=%d\n", lost);
+	}
+
+	// Only when EVERY planned device produced a digest: a node digest over a
+	// subset would differ from the last segment's for a reason that is not the
+	// part's arithmetic.
+	{
+		std::vector<unsigned long long> digests;
+		for (const auto &d : ctxs) {
+			if (d.referenceKnown) digests.push_back(d.referenceDigest);
+		}
+		if (!digests.empty() && digests.size() == ctxs.size()) {
+			devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests),
+			                              segmentSeed, haveCarriedDigest, carriedDigest);
+		}
 	}
 
 	std::vector<devices::DeviceReport> finalReports;

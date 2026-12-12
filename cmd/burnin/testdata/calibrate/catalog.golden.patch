@@ -6,7 +6,7 @@
  		MaxPowerW:           ds(700, srcH100+", H100 SXM column: up to 700 W (configurable)"),
  		Platform: Platform{
  			Name: ds("HGX H100 / DGX H100", srcH100+", server options"),
-+			GPUsPerNode: Fact[int]{Value: 8, Provenance: Measured, Source: "burnin calibrate 2026-12-11: deviceCount reported 8 on 5 run(s) of gpu-01; inputs sha256:c29303b96a96fc3bf42325ab12ef710c98195eb3212264a67a9e192309f2238e"},
++			GPUsPerNode: Fact[int]{Value: 8, Provenance: Measured, Source: "burnin calibrate 2026-12-11: deviceCount reported 8 on 5 run(s) of gpu-01; inputs sha256:18c78bfd907cc4a76c093502f09055fb516f4e96f0f49edfa089e0d57d599d38"},
  		},
  		Notes: "Other H100 SXM5 memory configurations have their own IDs.",
  	},

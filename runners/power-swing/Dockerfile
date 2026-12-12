@@ -63,6 +63,13 @@ COPY pulse_train.cuh /src/pulse_train.cuh
 COPY pulse_core.h /src/pulse_core.h
 COPY rack_barrier.h /src/rack_barrier.h
 COPY power_swing.cu /src/power_swing.cu
+
+# The gencode this binary is built with, recorded for its own startup check
+# (cuda_arch_gate.h): the list is read back out of the same string nvcc gets.
+COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLAGS}" \
+      | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
+      > /src/built_targets.h && cat /src/built_targets.h
 COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
@@ -70,6 +77,7 @@ COPY device_fold.h /src/device_fold.h
 COPY device_handles.h /src/device_handles.h
 COPY vram_budget.h /src/vram_budget.h
 COPY soak_series.h /src/soak_series.h
+COPY hang_watch.h /src/hang_watch.h
 COPY load_ramp.h /src/load_ramp.h
 COPY sync_schedule.h /src/sync_schedule.h
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
@@ -86,6 +94,12 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
       -cudart static -Xcompiler -static-libstdc++ -Xcompiler -static-libgcc \
       -I /src \
       -o /out/power_swing /src/power_swing.cu
+
+# The image must carry device code for every part in the catalog; which sm_*
+# targets a build really has is otherwise checked by nobody.  The target list
+# lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/power_swing
 
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
 RUN ldd /out/power_swing | tee /out/ldd.txt \

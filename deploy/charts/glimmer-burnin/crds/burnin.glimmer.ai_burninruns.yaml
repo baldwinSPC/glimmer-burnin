@@ -159,11 +159,32 @@ spec:
                   one result nobody can act on.
                 maxLength: 512
                 type: string
+              deadlineOverheadSeconds:
+                default: 600
+                description: |-
+                  DeadlineOverheadSeconds is the allowance added to the DEFAULT deadline for
+                  every attempt of every execution, for what the test's own duration does
+                  not cover: waiting to be scheduled, pulling an image, cordoning and
+                  releasing a node. Ignored when deadlineSeconds is set.
+                format: int32
+                minimum: 0
+                type: integer
               deadlineSeconds:
                 description: |-
                   DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
-                  every test, every node, every repeat and every retry together. nil or 0
-                  means no deadline.
+                  every test, every node, every repeat and every retry together.
+
+                  UNSET (nil) means a DEFAULT deadline derived from the pinned plan at
+                  start, recorded in status.effectiveDeadlineSeconds: for every execution
+                  of every test on every node, repeatCount x (1 + retryOnErrorLimit)
+                  attempts of (the test's duration + the pod grace + DeadlineOverheadSeconds).
+                  It assumes the slowest schedule (one node at a time), so a healthy run
+                  finishes well inside it; its job is to turn a wedged run, which would
+                  otherwise hold its cordons forever without a word, into an Error with a
+                  Stuck condition and an Event.
+
+                  An explicit 0 means NO deadline, for a run that is deliberately open
+                  ended. A positive value is used as given.
 
                   Exceeding it drives the run to Error, not Failed and not Cancelled. Error
                   is correct because a run that ran out of time did not judge the hardware
@@ -292,6 +313,16 @@ spec:
                         type: string
                     type: object
                 type: object
+              order:
+                description: |-
+                  Order overrides the profile's spec.order for this run: TestMajor or
+                  NodeMajor. Empty takes the profile's, and a profile that sets none is
+                  TestMajor. Pinned into the plan at start, so editing it mid-run changes
+                  nothing in flight.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               preflight:
                 description: |-
                   Preflight checks the targets before the run cordons anything, and
@@ -397,6 +428,27 @@ spec:
                       node cannot be shown to be on a different circuit from another.
                     type: string
                 type: object
+              resumeFrom:
+                description: |-
+                  ResumeFrom names an earlier BurnInRun in this namespace whose
+                  segmented soaks this run continues instead of starting over.
+
+                  For each segmented test, on each node, the earlier run's result is
+                  imported when its first segment would launch: the segments it completed,
+                  their aggregate and its continuity record (with the gap between the two
+                  runs counted as a gap in load). It is imported ONLY when the earlier run
+                  has finished, the result is the same test and kind on the same node
+                  with the same segment length and count, and the result ended in Error or
+                  Cancelled — a soak the machinery stopped. A Failed soak is never resumed
+                  (a fault is a verdict and a new run does not retract it) and a Passed
+                  one has nothing left to run; either starts from segment 1, as does any
+                  result that does not match, and the result's message says why.
+
+                  It exists because a soak can outlive its run: a run that hit its
+                  deadline, exhausted its retries during a datacenter outage, or was
+                  cancelled for maintenance on day five held five days of measurement
+                  that a fresh run would have to burn again.
+                type: string
               retryOnErrorLimit:
                 default: 0
                 description: |-
@@ -435,6 +487,22 @@ spec:
                 - message: retryOnErrorLimit is immutable; create a new BurnInRun
                     to change it
                   rule: self == oldSelf
+              stallSeconds:
+                description: |-
+                  StallSeconds is how long a run may go without PROGRESS before it is
+                  reported as stalled: no attempt recorded, no result changing phase and no
+                  pod changing phase. Past it the run gets a Stalled condition, a Warning
+                  Event and the burnin_run_stalled gauge. It never ends the run; only the
+                  deadline does, as Error.
+
+                  UNSET (nil) derives the window from the plan: the longest single
+                  attempt's budget (duration, or one segment for a segmented soak, plus the
+                  pod grace and deadlineOverheadSeconds), because within that window a
+                  healthy pod must have finished and so changed phase. 0 turns stall
+                  reporting off. A suspended run is never stalled.
+                format: int32
+                minimum: 0
+                type: integer
               startingDeadlineSeconds:
                 description: |-
                   StartingDeadlineSeconds bounds how long a queued run may wait, measured
@@ -746,6 +814,15 @@ spec:
                   counted from, and it is durable so a manager restart does not restart the
                   clock. An entry is removed once that node's drain completes or expires.
                 type: object
+              effectiveDeadlineSeconds:
+                description: |-
+                  EffectiveDeadlineSeconds is the whole-run deadline in force: spec.deadlineSeconds
+                  when set, otherwise the default derived from the pinned plan when the run
+                  started. Written once at start and never recomputed, so a spec edit or a
+                  plan change cannot move the bound under a run already executing. Unset on a
+                  run that began under an older operator, which has no default deadline.
+                format: int32
+                type: integer
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery
@@ -830,6 +907,13 @@ spec:
                   this verdict actually applies to).
                 type: object
               finishedAt:
+                format: date-time
+                type: string
+              lastProgressTime:
+                description: |-
+                  LastProgressTime is when the run last made progress: an attempt recorded,
+                  a result changing phase, or a pod changing phase. The Progressing and
+                  Stalled conditions are read against it.
                 format: date-time
                 type: string
               nodeCount:
@@ -1139,6 +1223,11 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              progressMarker:
+                description: |-
+                  ProgressMarker is a digest of what LastProgressTime was last taken
+                  against. Internal bookkeeping, not an API for consumers.
+                type: string
               queuePosition:
                 description: |-
                   QueuePosition is, while the run is queued, how many active runs are
@@ -1289,6 +1378,13 @@ spec:
                           metric:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
+                            type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when Value was
+                              derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise. A Passed result that applied one is
+                              reported as "Passed (provisional thresholds)".
                             type: string
                           value:
                             description: Value is the threshold's own comparison value,
@@ -1467,6 +1563,69 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    continuity:
+                      description: |-
+                        Continuity says how continuously a segmented soak actually held its
+                        load: how often it was interrupted, and the gaps between segments. Nil
+                        for an unsegmented test.
+                      properties:
+                        interruptions:
+                          description: |-
+                            Interruptions counts the segments lost to the cluster rather than to
+                            the hardware: the pod was deleted or evicted (PodVanished,
+                            PodInterrupted) or stopped heartbeating (HeartbeatLost). Each one
+                            re-ran the same segment index. The first spec.soak.maxInterruptions of
+                            them were charged to that budget and the rest to retryOnErrorLimit.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        lastInterruption:
+                          description: LastInterruption is the message of the most
+                            recent interruption.
+                          type: string
+                        lastLoadEndedAt:
+                          description: |-
+                            LastLoadEndedAt is when the most recent attempt that started stopped
+                            running. It is what the next attempt's gap is measured from, persisted
+                            so a controller restart cannot lose it.
+                          format: date-time
+                          type: string
+                        loadDutyPct:
+                          description: |-
+                            LoadDutyPct is LoadSeconds as a percentage of the wall-clock time since
+                            the soak's first pod started, to one decimal place. A soak that never
+                            lost a minute reads close to 100.
+                          type: string
+                        loadSeconds:
+                          description: |-
+                            LoadSeconds is the total time a pod of this soak was running on the
+                            hardware, summed over every attempt that started — clean, errored or
+                            interrupted alike, because the device was loaded either way.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        maxLoadGapSeconds:
+                          description: |-
+                            MaxLoadGapSeconds is the longest time between one attempt's pod
+                            finishing and the next one's starting: the longest the part sat without
+                            load in the middle of its soak.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        resumedFrom:
+                          description: |-
+                            ResumedFrom names the earlier run (spec.resumeFrom) whose segments,
+                            aggregate and continuity this soak continued, when it did. Empty for a
+                            soak that started from segment 1.
+                          type: string
+                        soakStartedAt:
+                          description: |-
+                            SoakStartedAt is when the soak's first segment started, carried across a
+                            resume so LoadDutyPct is measured over the whole soak rather than over
+                            this run alone. Nil means the result's own startedAt.
+                          format: date-time
+                          type: string
+                      type: object
                     cycle:
                       description: |-
                         Cycle is a node-cycle test's progress through its loop. The loop spans
@@ -1811,6 +1970,12 @@ spec:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
                             type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when the bar
+                              was derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise.
+                            type: string
                           reason:
                             description: |-
                               Reason is the full sentence explaining this violation. For the first
@@ -1880,6 +2045,86 @@ spec:
                   failed it.
                 format: int32
                 type: integer
+              stages:
+                description: |-
+                  Stages are the folded verdicts of the profile's mixed-load stages, one
+                  per (stage, node), recorded once every member has settled on the node.
+                  Absent for a profile without stages.
+                items:
+                  description: |-
+                    StageResult is the folded verdict of one stage on one node.
+
+                    A stage is the set of profile tests that share a `stage` name. They are
+                    launched together on a node and held under load at the same time, for one
+                    combined window, so that the accelerators, host memory, storage and fabric
+                    are stressed together rather than one at a time. Each member keeps its OWN
+                    TestResult, judged against its own thresholds exactly as it would be alone;
+                    this record says what the stage as a whole amounted to on the node.
+                  properties:
+                    finishedAt:
+                      description: FinishedAt is when the last member settled.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message explains a non-Passed phase.
+                      type: string
+                    name:
+                      description: Name is the stage name the profile gave its members.
+                      type: string
+                    node:
+                      description: Node is the node the stage ran on.
+                      type: string
+                    overlapEndedAt:
+                      format: date-time
+                      type: string
+                    overlapSeconds:
+                      description: |-
+                        OverlapSeconds is the length of that interval: how long the node was
+                        actually under the stage's combined load.
+                      format: int64
+                      type: integer
+                    overlapStartedAt:
+                      description: |-
+                        OverlapStartedAt and OverlapEndedAt bound the interval during which every
+                        member that applied load (every member not Skipped) was running its final
+                        attempt. Absent when there was no such interval.
+                      format: date-time
+                      type: string
+                    phase:
+                      description: |-
+                        Phase folds the members' verdicts with the precedence a Pair or Group
+                        verdict uses, Error > Failed > Skipped > Passed, with one addition: a
+                        stage whose members all passed but whose final attempts never ran at the
+                        same time is Error. Its mixed-load claim was not measured, and a Pass
+                        for it would certify a combination of loads the node was never under.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    tests:
+                      description: Tests are the members' result names, in plan order.
+                      items:
+                        type: string
+                      type: array
+                    windowSeconds:
+                      description: |-
+                        WindowSeconds is the combined window the members were planned to share:
+                        the longest member duration, pinned onto every member that honours a
+                        duration.
+                      format: int32
+                      type: integer
+                  required:
+                  - name
+                  - node
+                  - phase
+                  - tests
+                  type: object
+                type: array
               startedAt:
                 format: date-time
                 type: string
@@ -2131,11 +2376,32 @@ spec:
                   one result nobody can act on.
                 maxLength: 512
                 type: string
+              deadlineOverheadSeconds:
+                default: 600
+                description: |-
+                  DeadlineOverheadSeconds is the allowance added to the DEFAULT deadline for
+                  every attempt of every execution, for what the test's own duration does
+                  not cover: waiting to be scheduled, pulling an image, cordoning and
+                  releasing a node. Ignored when deadlineSeconds is set.
+                format: int32
+                minimum: 0
+                type: integer
               deadlineSeconds:
                 description: |-
                   DeadlineSeconds bounds the WHOLE run, measured from status.startedAt:
-                  every test, every node, every repeat and every retry together. nil or 0
-                  means no deadline.
+                  every test, every node, every repeat and every retry together.
+
+                  UNSET (nil) means a DEFAULT deadline derived from the pinned plan at
+                  start, recorded in status.effectiveDeadlineSeconds: for every execution
+                  of every test on every node, repeatCount x (1 + retryOnErrorLimit)
+                  attempts of (the test's duration + the pod grace + DeadlineOverheadSeconds).
+                  It assumes the slowest schedule (one node at a time), so a healthy run
+                  finishes well inside it; its job is to turn a wedged run, which would
+                  otherwise hold its cordons forever without a word, into an Error with a
+                  Stuck condition and an Event.
+
+                  An explicit 0 means NO deadline, for a run that is deliberately open
+                  ended. A positive value is used as given.
 
                   Exceeding it drives the run to Error, not Failed and not Cancelled. Error
                   is correct because a run that ran out of time did not judge the hardware
@@ -2264,6 +2530,16 @@ spec:
                         type: string
                     type: object
                 type: object
+              order:
+                description: |-
+                  Order overrides the profile's spec.order for this run: TestMajor or
+                  NodeMajor. Empty takes the profile's, and a profile that sets none is
+                  TestMajor. Pinned into the plan at start, so editing it mid-run changes
+                  nothing in flight.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               preflight:
                 description: |-
                   Preflight checks the targets before the run cordons anything, and
@@ -2369,6 +2645,27 @@ spec:
                       node cannot be shown to be on a different circuit from another.
                     type: string
                 type: object
+              resumeFrom:
+                description: |-
+                  ResumeFrom names an earlier BurnInRun in this namespace whose
+                  segmented soaks this run continues instead of starting over.
+
+                  For each segmented test, on each node, the earlier run's result is
+                  imported when its first segment would launch: the segments it completed,
+                  their aggregate and its continuity record (with the gap between the two
+                  runs counted as a gap in load). It is imported ONLY when the earlier run
+                  has finished, the result is the same test and kind on the same node
+                  with the same segment length and count, and the result ended in Error or
+                  Cancelled — a soak the machinery stopped. A Failed soak is never resumed
+                  (a fault is a verdict and a new run does not retract it) and a Passed
+                  one has nothing left to run; either starts from segment 1, as does any
+                  result that does not match, and the result's message says why.
+
+                  It exists because a soak can outlive its run: a run that hit its
+                  deadline, exhausted its retries during a datacenter outage, or was
+                  cancelled for maintenance on day five held five days of measurement
+                  that a fresh run would have to burn again.
+                type: string
               retryOnErrorLimit:
                 default: 0
                 description: |-
@@ -2407,6 +2704,22 @@ spec:
                 - message: retryOnErrorLimit is immutable; create a new BurnInRun
                     to change it
                   rule: self == oldSelf
+              stallSeconds:
+                description: |-
+                  StallSeconds is how long a run may go without PROGRESS before it is
+                  reported as stalled: no attempt recorded, no result changing phase and no
+                  pod changing phase. Past it the run gets a Stalled condition, a Warning
+                  Event and the burnin_run_stalled gauge. It never ends the run; only the
+                  deadline does, as Error.
+
+                  UNSET (nil) derives the window from the plan: the longest single
+                  attempt's budget (duration, or one segment for a segmented soak, plus the
+                  pod grace and deadlineOverheadSeconds), because within that window a
+                  healthy pod must have finished and so changed phase. 0 turns stall
+                  reporting off. A suspended run is never stalled.
+                format: int32
+                minimum: 0
+                type: integer
               startingDeadlineSeconds:
                 description: |-
                   StartingDeadlineSeconds bounds how long a queued run may wait, measured
@@ -2718,6 +3031,15 @@ spec:
                   counted from, and it is durable so a manager restart does not restart the
                   clock. An entry is removed once that node's drain completes or expires.
                 type: object
+              effectiveDeadlineSeconds:
+                description: |-
+                  EffectiveDeadlineSeconds is the whole-run deadline in force: spec.deadlineSeconds
+                  when set, otherwise the default derived from the pinned plan when the run
+                  started. Written once at start and never recomputed, so a spec edit or a
+                  plan change cannot move the bound under a run already executing. Unset on a
+                  run that began under an older operator, which has no default deadline.
+                format: int32
+                type: integer
               errored:
                 description: |-
                   Errored counts tests that produced no verdict because the machinery
@@ -2802,6 +3124,13 @@ spec:
                   this verdict actually applies to).
                 type: object
               finishedAt:
+                format: date-time
+                type: string
+              lastProgressTime:
+                description: |-
+                  LastProgressTime is when the run last made progress: an attempt recorded,
+                  a result changing phase, or a pod changing phase. The Progressing and
+                  Stalled conditions are read against it.
                 format: date-time
                 type: string
               nodeCount:
@@ -3111,6 +3440,11 @@ spec:
                   exist at start, or a run that began under an older operator) fall back to
                   reading the node, which is the old behaviour and no worse than it.
                 type: object
+              progressMarker:
+                description: |-
+                  ProgressMarker is a digest of what LastProgressTime was last taken
+                  against. Internal bookkeeping, not an API for consumers.
+                type: string
               queuePosition:
                 description: |-
                   QueuePosition is, while the run is queued, how many active runs are
@@ -3261,6 +3595,13 @@ spec:
                           metric:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
+                            type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when Value was
+                              derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise. A Passed result that applied one is
+                              reported as "Passed (provisional thresholds)".
                             type: string
                           value:
                             description: Value is the threshold's own comparison value,
@@ -3439,6 +3780,69 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    continuity:
+                      description: |-
+                        Continuity says how continuously a segmented soak actually held its
+                        load: how often it was interrupted, and the gaps between segments. Nil
+                        for an unsegmented test.
+                      properties:
+                        interruptions:
+                          description: |-
+                            Interruptions counts the segments lost to the cluster rather than to
+                            the hardware: the pod was deleted or evicted (PodVanished,
+                            PodInterrupted) or stopped heartbeating (HeartbeatLost). Each one
+                            re-ran the same segment index. The first spec.soak.maxInterruptions of
+                            them were charged to that budget and the rest to retryOnErrorLimit.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        lastInterruption:
+                          description: LastInterruption is the message of the most
+                            recent interruption.
+                          type: string
+                        lastLoadEndedAt:
+                          description: |-
+                            LastLoadEndedAt is when the most recent attempt that started stopped
+                            running. It is what the next attempt's gap is measured from, persisted
+                            so a controller restart cannot lose it.
+                          format: date-time
+                          type: string
+                        loadDutyPct:
+                          description: |-
+                            LoadDutyPct is LoadSeconds as a percentage of the wall-clock time since
+                            the soak's first pod started, to one decimal place. A soak that never
+                            lost a minute reads close to 100.
+                          type: string
+                        loadSeconds:
+                          description: |-
+                            LoadSeconds is the total time a pod of this soak was running on the
+                            hardware, summed over every attempt that started — clean, errored or
+                            interrupted alike, because the device was loaded either way.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        maxLoadGapSeconds:
+                          description: |-
+                            MaxLoadGapSeconds is the longest time between one attempt's pod
+                            finishing and the next one's starting: the longest the part sat without
+                            load in the middle of its soak.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        resumedFrom:
+                          description: |-
+                            ResumedFrom names the earlier run (spec.resumeFrom) whose segments,
+                            aggregate and continuity this soak continued, when it did. Empty for a
+                            soak that started from segment 1.
+                          type: string
+                        soakStartedAt:
+                          description: |-
+                            SoakStartedAt is when the soak's first segment started, carried across a
+                            resume so LoadDutyPct is measured over the whole soak rather than over
+                            this run alone. Nil means the result's own startedAt.
+                          format: date-time
+                          type: string
+                      type: object
                     cycle:
                       description: |-
                         Cycle is a node-cycle test's progress through its loop. The loop spans
@@ -3783,6 +4187,12 @@ spec:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
                             type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when the bar
+                              was derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise.
+                            type: string
                           reason:
                             description: |-
                               Reason is the full sentence explaining this violation. For the first
@@ -3852,6 +4262,86 @@ spec:
                   failed it.
                 format: int32
                 type: integer
+              stages:
+                description: |-
+                  Stages are the folded verdicts of the profile's mixed-load stages, one
+                  per (stage, node), recorded once every member has settled on the node.
+                  Absent for a profile without stages.
+                items:
+                  description: |-
+                    StageResult is the folded verdict of one stage on one node.
+
+                    A stage is the set of profile tests that share a `stage` name. They are
+                    launched together on a node and held under load at the same time, for one
+                    combined window, so that the accelerators, host memory, storage and fabric
+                    are stressed together rather than one at a time. Each member keeps its OWN
+                    TestResult, judged against its own thresholds exactly as it would be alone;
+                    this record says what the stage as a whole amounted to on the node.
+                  properties:
+                    finishedAt:
+                      description: FinishedAt is when the last member settled.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message explains a non-Passed phase.
+                      type: string
+                    name:
+                      description: Name is the stage name the profile gave its members.
+                      type: string
+                    node:
+                      description: Node is the node the stage ran on.
+                      type: string
+                    overlapEndedAt:
+                      format: date-time
+                      type: string
+                    overlapSeconds:
+                      description: |-
+                        OverlapSeconds is the length of that interval: how long the node was
+                        actually under the stage's combined load.
+                      format: int64
+                      type: integer
+                    overlapStartedAt:
+                      description: |-
+                        OverlapStartedAt and OverlapEndedAt bound the interval during which every
+                        member that applied load (every member not Skipped) was running its final
+                        attempt. Absent when there was no such interval.
+                      format: date-time
+                      type: string
+                    phase:
+                      description: |-
+                        Phase folds the members' verdicts with the precedence a Pair or Group
+                        verdict uses, Error > Failed > Skipped > Passed, with one addition: a
+                        stage whose members all passed but whose final attempts never ran at the
+                        same time is Error. Its mixed-load claim was not measured, and a Pass
+                        for it would certify a combination of loads the node was never under.
+                      enum:
+                      - Pending
+                      - Running
+                      - Passed
+                      - Failed
+                      - Error
+                      - Skipped
+                      - Cancelled
+                      type: string
+                    tests:
+                      description: Tests are the members' result names, in plan order.
+                      items:
+                        type: string
+                      type: array
+                    windowSeconds:
+                      description: |-
+                        WindowSeconds is the combined window the members were planned to share:
+                        the longest member duration, pinned onto every member that honours a
+                        duration.
+                      format: int32
+                      type: integer
+                  required:
+                  - name
+                  - node
+                  - phase
+                  - tests
+                  type: object
+                type: array
               startedAt:
                 format: date-time
                 type: string

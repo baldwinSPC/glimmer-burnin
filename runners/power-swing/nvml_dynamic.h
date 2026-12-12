@@ -56,6 +56,7 @@ typedef int Return;
 // control flow; the rest are reported through errorString().
 enum : Return {
   kSuccess = 0,
+  kErrorInvalidArgument = 2,
   kErrorNotSupported = 3,
   kErrorFunctionNotFound = 13,
 };
@@ -108,6 +109,79 @@ struct Utilization {
   unsigned int memory;
 };
 
+// nvmlValueType_t, the tag on every nvmlFieldValue_t.
+enum : int {
+  kValueDouble = 0,
+  kValueUnsignedInt = 1,
+  kValueUnsignedLong = 2,
+  kValueUnsignedLongLong = 3,
+  kValueSignedLongLong = 4,
+  kValueSignedInt = 5,
+  kValueUnsignedShort = 6,
+};
+
+// NVML_FI_* field ids read through nvmlDeviceGetFieldValues. Every
+// perf-policy counter is a CUMULATIVE time in nanoseconds since the driver
+// loaded, so the soak reports a delta over its own window; the memory
+// temperature is degrees Celsius. nvmlDeviceGetViolationStatus covers the same
+// ground but is deprecated (removal in CUDA 14), and NVIDIA's header names these
+// fields as its replacement.
+enum : unsigned {
+  kFieldPerfPolicyPower = 74,
+  kFieldPerfPolicyBoardLimit = 77,
+  kFieldPerfPolicyReliability = 79,
+  kFieldMemoryTemp = 82,
+  kFieldClocksEventReasonSwThermSlowdown = 269,
+};
+
+// nvmlValue_t and nvmlFieldValue_t. Field order and types are ABI; the
+// static_asserts below fail the build, rather than the driver read, if a
+// compiler lays either out differently from NVIDIA's header.
+union FieldScalar {
+  double dVal;
+  int siVal;
+  unsigned int uiVal;
+  unsigned long ulVal;
+  unsigned long long ullVal;
+  long long sllVal;
+  unsigned short usVal;
+};
+struct FieldValue {
+  unsigned int fieldId;
+  unsigned int scopeId;
+  long long timestamp;
+  long long latencyUsec;
+  int valueType;
+  Return nvmlReturn;
+  FieldScalar value;
+};
+static_assert(sizeof(FieldScalar) == 8, "nvmlValue_t is 8 bytes on LP64");
+static_assert(sizeof(FieldValue) == 40, "nvmlFieldValue_t is 40 bytes on LP64");
+
+// nvmlMarginTemperature_v1_t: distance in degrees Celsius to the nearest
+// slowdown threshold (negative once past it). The caller sets version to
+// kMarginTemperatureVersion, which is NVML_STRUCT_VERSION(MarginTemperature, 1):
+// sizeof(struct) | (1 << 24).
+struct MarginTemperature {
+  unsigned int version;
+  int marginTemperature;
+};
+static_assert(sizeof(MarginTemperature) == 8, "nvmlMarginTemperature_v1_t is 8 bytes");
+constexpr unsigned int kMarginTemperatureVersion = sizeof(MarginTemperature) | (1u << 24);
+
+// What became of one optional read. Ok carries a value; Unsupported is the
+// driver (or its absent entry point) saying it has nothing to report, which a
+// runner may declare as n/a; Failed is everything else — a lost GPU, an
+// unexpected error — which stays an omission, because "we could not look" is not
+// a declaration.
+enum class Read { Ok, Unsupported, Failed };
+
+inline Read classify(Return r) {
+  if (r == kSuccess) return Read::Ok;
+  if (r == kErrorNotSupported) return Read::Unsupported;
+  return Read::Failed;
+}
+
 // Library is the resolved NVML entry-point table.
 //
 // Members are split into REQUIRED and OPTIONAL. A missing required symbol means
@@ -138,6 +212,15 @@ struct Library {
   Return (*deviceGetMigMode)(Device, unsigned int *, unsigned int *) = nullptr;
   Return (*deviceGetEccMode)(Device, unsigned int *, unsigned int *) = nullptr;
   Return (*deviceGetTotalEccErrors)(Device, int, int, unsigned long long *) = nullptr;
+  Return (*deviceGetMarginTemperature)(Device, MarginTemperature *) = nullptr;
+  Return (*deviceGetNumFans)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetFanSpeed_v2)(Device, unsigned int, unsigned int *) = nullptr;
+  Return (*deviceGetFieldValues)(Device, int, FieldValue *) = nullptr;
+  Return (*deviceGetCurrPcieLinkGeneration)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetCurrPcieLinkWidth)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetMaxPcieLinkGeneration)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetMaxPcieLinkWidth)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetPcieReplayCounter)(Device, unsigned int *) = nullptr;
   const char *(*errorStringFn)(Return) = nullptr;
 
   // errorString never returns null, so a caller may always print it.
@@ -148,6 +231,15 @@ struct Library {
     }
     return r == kSuccess ? "success" : "NVML error";
   }
+
+  // readFields reads `count` scalar fields (at most kMaxFields) in one call into
+  // out[], with the outcome of each in status[]. An absent entry point is
+  // Unsupported for every field, exactly as a driver that does not know the
+  // field id is: both mean this driver has nothing to report. A field id an old
+  // driver does not recognise comes back per field as INVALID_ARGUMENT or
+  // NOT_SUPPORTED, and both are treated as Unsupported here and nowhere else.
+  static constexpr int kMaxFields = 8;
+  void readFields(Device dev, int count, const unsigned *ids, double *out, Read *status) const;
 
   // open resolves libnvidia-ml and every symbol above. It returns false only
   // when the library or a REQUIRED symbol is missing, and writes a human
@@ -254,6 +346,24 @@ inline bool Library::open(std::string *err) {
       handle, "nvmlDeviceGetEccMode_v2", "nvmlDeviceGetEccMode");
   deviceGetTotalEccErrors = detail::symbol<Return (*)(Device, int, int, unsigned long long *)>(
       handle, "nvmlDeviceGetTotalEccErrors_v2", "nvmlDeviceGetTotalEccErrors");
+  deviceGetMarginTemperature = detail::symbol<Return (*)(Device, MarginTemperature *)>(
+      handle, "nvmlDeviceGetMarginTemperature");
+  deviceGetNumFans =
+      detail::symbol<Return (*)(Device, unsigned int *)>(handle, "nvmlDeviceGetNumFans");
+  deviceGetFanSpeed_v2 = detail::symbol<Return (*)(Device, unsigned int, unsigned int *)>(
+      handle, "nvmlDeviceGetFanSpeed_v2");
+  deviceGetFieldValues =
+      detail::symbol<Return (*)(Device, int, FieldValue *)>(handle, "nvmlDeviceGetFieldValues");
+  deviceGetCurrPcieLinkGeneration = detail::symbol<Return (*)(Device, unsigned int *)>(
+      handle, "nvmlDeviceGetCurrPcieLinkGeneration");
+  deviceGetCurrPcieLinkWidth = detail::symbol<Return (*)(Device, unsigned int *)>(
+      handle, "nvmlDeviceGetCurrPcieLinkWidth");
+  deviceGetMaxPcieLinkGeneration = detail::symbol<Return (*)(Device, unsigned int *)>(
+      handle, "nvmlDeviceGetMaxPcieLinkGeneration");
+  deviceGetMaxPcieLinkWidth = detail::symbol<Return (*)(Device, unsigned int *)>(
+      handle, "nvmlDeviceGetMaxPcieLinkWidth");
+  deviceGetPcieReplayCounter = detail::symbol<Return (*)(Device, unsigned int *)>(
+      handle, "nvmlDeviceGetPcieReplayCounter");
   errorStringFn = detail::symbol<const char *(*)(Return)>(handle, "nvmlErrorString");
 
   const char *missing = nullptr;
@@ -272,6 +382,37 @@ inline bool Library::open(std::string *err) {
   return true;
 }
 
+inline void Library::readFields(Device dev, int count, const unsigned *ids, double *out,
+                                Read *status) const {
+  FieldValue v[kMaxFields];
+  if (count > kMaxFields) count = kMaxFields;
+  for (int i = 0; i < count; ++i) {
+    v[i] = FieldValue{};
+    v[i].fieldId = ids[i];
+    status[i] = Read::Unsupported;
+  }
+  if (deviceGetFieldValues == nullptr) return;
+  const Return r = deviceGetFieldValues(dev, count, v);
+  if (r != kSuccess) {
+    for (int i = 0; i < count; ++i) status[i] = classify(r);
+    return;
+  }
+  for (int i = 0; i < count; ++i) {
+    if (v[i].nvmlReturn == kErrorInvalidArgument) continue; // field id unknown to this driver
+    status[i] = classify(v[i].nvmlReturn);
+    if (status[i] != Read::Ok) continue;
+    switch (v[i].valueType) {
+      case kValueDouble: out[i] = v[i].value.dVal; break;
+      case kValueUnsignedInt: out[i] = v[i].value.uiVal; break;
+      case kValueUnsignedLong: out[i] = static_cast<double>(v[i].value.ulVal); break;
+      case kValueUnsignedLongLong: out[i] = static_cast<double>(v[i].value.ullVal); break;
+      case kValueSignedLongLong: out[i] = static_cast<double>(v[i].value.sllVal); break;
+      case kValueSignedInt: out[i] = v[i].value.siVal; break;
+      case kValueUnsignedShort: out[i] = v[i].value.usVal; break;
+      default: status[i] = Read::Failed; break; // a value type we cannot decode is not a reading
+    }
+  }
+}
 // Session is the scope-bound form of nvmlInit/nvmlShutdown: construct it after
 // Library::open succeeds, test ok(), and shutdown runs on EVERY exit path —
 // including the early returns that a hand-written init ... shutdown pair has

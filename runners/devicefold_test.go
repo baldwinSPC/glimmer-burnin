@@ -52,24 +52,34 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 	const helper = `#include "device_fold.h"`
 
 	converted := map[string]bool{
-		"gpu-burn":           true,
-		"thermal-soak":       true,
-		"power-swing":        true,
-		"gpu-burn-rocm":      true,
-		"thermal-soak-rocm":  true,
-		"power-swing-rocm":   true,
-		"clockprobe":         true,
-		"clockprobe-rocm":    true,
-		"compute-smoke":      true,
-		"compute-smoke-rocm": true,
-		"gemm-sweep":         true,
-		"gemm-sweep-rocm":    true,
+		"gpu-burn":            true,
+		"thermal-soak":        true,
+		"power-swing":         true,
+		"gpu-burn-rocm":       true,
+		"thermal-soak-rocm":   true,
+		"clockprobe":          true,
+		"clockprobe-rocm":     true,
+		"compute-smoke":       true,
+		"compute-smoke-rocm":  true,
+		"compute-smoke-sm10x": true,
+		"gemm-sweep":          true,
+		"power-swing-rocm":    true,
+		// hpl-mxp's solver binary reads its allocation through the header
+		// (probe) and folds every device's power and temperature through it
+		// (watch); the solve itself is one MPI rank per allocated device.
+		"hpl-mxp":         true,
+		"gemm-sweep-rocm": true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
 		// got the full per-device conversion, mirroring clockprobe-rocm.
-		"memory-bw":         true,
-		"memory-bw-rocm":    true,
+		"memory-bw":      true,
+		"memory-bw-rocm": true,
+		// nccl-rocm's conversion is the allocation budget check (#670): every
+		// rank drives every device it was allocated, one communicator each,
+		// and budget != visible is exit 3. Like memory-bw it folds nothing —
+		// the collective spans the devices itself — see noFoldTable below.
+		"nccl-rocm":         true,
 		"vram-pattern":      true,
 		"vram-pattern-rocm": true,
 	}
@@ -79,7 +89,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"host-health":       "a node-wide, read-only probe: NVML per GPU already, loads nothing, reports devices_visible rather than claiming deviceCount",
 		"fingerprint-probe": "READS ABOUT accelerators over sysfs and never opens one",
 		"nccl":              "one rank per pod is the measurement at Pair and Group scope; Node scope over all visible devices is its own design (P0.2)",
-		"nccl-rocm":         "the ROCm sibling of nccl; same reason",
+		"hpl-mxp-rocm":      "the collective over every allocated accelerator IS the measurement: one MPI rank per render node the pod was given, budget read from BURNIN_RESOURCE_LIMITS and refused (exit 3) when it differs from what is visible, and a node short of BURNIN_EXPECTED_ACCELERATORS failed (exit 1) through the shared Go acceleratorShortfall; the solve is one number for the whole grid, and the per-node power and temperature are already the worst device",
 		"gpudirect-rdma":    "a Pair kind: one endpoint per pod IS the measurement",
 		"ib-write-bw":       "no accelerator; RDMA verbs over the wire",
 		"fabric-soak":       "no accelerator; iterates ib_write_bw over the wire",
@@ -87,7 +97,10 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"memory-retention":  "no accelerator; host RAM held untouched, not iterated",
 		"disk-io":           "no accelerator; storage",
 		"cpu-bench":         "no accelerator; host CPU and host memory",
+		"cpu-soak":          "no accelerator; host CPU",
+		"disk-soak":         "no accelerator; storage",
 		"tcp-baseline":      "no accelerator; the kernel TCP stack",
+		"fabric-bw":         "no accelerator; libfabric over the wire",
 		"redfish-oob":       "no accelerator; reads a BMC over the network",
 		"node-cycle":        "no accelerator; cycles the node or a link, and the inventory comparison is the fingerprint probe's",
 	}
@@ -134,6 +147,43 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(d, "device_fold.h")); err != nil {
 			t.Errorf("%s is CONVERTED but carries no device_fold.h: %v", d, err)
 		}
+	}
+}
+
+// TestEveryConvertedRunnerFailsWhenAnExpectedAcceleratorIsMissing keeps "no
+// accelerator visible" from being a Skip on a node the operator knows carries
+// accelerators. The decision is in planIteration; the part a runner can get
+// wrong is not passing it the expectation, or not turning its Fail outcome into
+// exit 1 (an unhandled outcome would fall through to "iterate").
+func TestEveryConvertedRunnerFailsWhenAnExpectedAcceleratorIsMissing(t *testing.T) {
+	header, err := os.ReadFile(deviceFoldHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `kExpectedEnv = "` + contract.EnvExpectedAccelerators + `"`; !strings.Contains(string(header), want) {
+		t.Errorf("device_fold.h does not read %s (want %s): the operator would set a variable no runner reads",
+			contract.EnvExpectedAccelerators, want)
+	}
+	if !strings.Contains(string(header), `kExpectedHardwareAbsent = "ExpectedHardwareAbsent"`) {
+		t.Errorf("device_fold.h no longer names its Fail ExpectedHardwareAbsent, the word the operator uses for the same fault on the fabric kinds")
+	}
+
+	checked := 0
+	for _, d := range runnerDirs(t) {
+		if !sourceMentions(t, d, `#include "device_fold.h"`) {
+			continue
+		}
+		checked++
+		if !sourceMentions(t, d, "devices::parseExpected(std::getenv(devices::kExpectedEnv))") {
+			t.Errorf("%s plans its iteration without the operator's %s, so a node that lost its accelerators is a Skip there",
+				d, contract.EnvExpectedAccelerators)
+		}
+		if !sourceMentions(t, d, "devices::Plan::Fail") {
+			t.Errorf("%s never handles devices::Plan::Fail, so an expected-but-missing accelerator would fall through to iteration", d)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("found no runner that includes device_fold.h, which cannot be right")
 	}
 }
 
@@ -245,15 +295,19 @@ func TestDeviceFoldAllowSetsAgreeWithTheCLI(t *testing.T) {
 func TestDeviceFoldTablesAgreeWithTheRegistry(t *testing.T) {
 	entry := regexp.MustCompile(`\{"([a-z0-9_]+)",\s*(?:burnin::)?(?:devices::)?Fold::(Min|Max|Sum|Once)\}`)
 
-	// noFoldTable holds the one CONVERTED runner that carries device_fold.h and
-	// calls it purely for the allocation BUDGET CHECK, never for a per-device
-	// fold: nvbandwidth already iterates every visible device on its own, so
+	// noFoldTable holds the CONVERTED runners that carry device_fold.h and
+	// call it purely for the allocation BUDGET CHECK, never for a per-device
+	// fold. memory-bw: nvbandwidth already iterates every visible device on its own, so
 	// memory-bw's conversion is parseBudget/planIteration around the
 	// invocation, and there is nothing here for kDeviceFold to declare
 	// (docs/dev/multi-device.md, #431). Every other CONVERTED runner must still
 	// declare a checkable table.
 	noFoldTable := map[string]bool{
 		"memory-bw": true,
+		// One collective over every allocated device produces ONE bus
+		// bandwidth for the clique, not a reading per device to fold; the
+		// header is there for parseBudget/planIteration (#670).
+		"nccl-rocm": true,
 	}
 
 	found := 0

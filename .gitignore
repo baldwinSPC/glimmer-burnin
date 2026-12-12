@@ -30,14 +30,18 @@ cover.out
 /clockprobe-rocm
 /compute-smoke
 /compute-smoke-rocm
+/compute-smoke-sm10x
 /dcgm-diag
 /disk-io
 /fabric-soak
+/fabric-bw
 /fingerprint-probe
 /gemm-sweep
 /gemm-sweep-rocm
 /gpu-burn
 /gpu-burn-rocm
+/hpl-mxp
+/hpl-mxp-rocm
 /gpudirect-rdma
 /host-health
 /ib-write-bw
@@ -48,6 +52,8 @@ cover.out
 /vram-pattern
 /vram-pattern-rocm
 /cpu-bench
+/cpu-soak
+/disk-soak
 /memory-stress
 /nccl
 /nccl-rocm

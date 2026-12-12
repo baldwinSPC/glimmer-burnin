@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +337,54 @@ func TestNodeFingerprint_ImplausibleGPUCountDoesNotInflateStatus(t *testing.T) {
 	after := observeNode(nfpNode("spark-a", labels))
 	if fingerprintDigest(&before) == fingerprintDigest(&after) {
 		t.Error("a count the parser rejected also vanished from the digest — the change would go undetected")
+	}
+}
+
+// Rack-scale nodes: one Node object can stand for a whole scale-up domain, so
+// counts past the old cap of 64 are materialised — up to a bound, and no
+// further, from either source.
+func TestNodeFingerprint_RackScaleGPUCountsAreBounded(t *testing.T) {
+	for _, n := range []int{72, 144, maxGPUsPerFingerprint} {
+		gpus := gpusFromLabels(map[string]string{
+			"amd.com/gpu.product": "Accelerator One",
+			"amd.com/gpu.count":   strconv.Itoa(n),
+		})
+		if len(gpus) != n {
+			t.Errorf("labels, count %d: gpus = %d, want %d", n, len(gpus), n)
+		}
+		alloc := gpusFromAllocatable(corev1.ResourceList{
+			"nvidia.com/gpu": resource.MustParse(strconv.Itoa(n)),
+		})
+		if len(alloc) != n {
+			t.Errorf("allocatable, count %d: gpus = %d, want %d", n, len(alloc), n)
+		}
+	}
+
+	over := strconv.Itoa(maxGPUsPerFingerprint + 1)
+	if gpus := gpusFromLabels(map[string]string{
+		"amd.com/gpu.product": "Accelerator One",
+		"amd.com/gpu.count":   over,
+	}); len(gpus) != 1 {
+		t.Errorf("labels, count %s: gpus = %d, want 1 — past the bound, only what is proven", over, len(gpus))
+	}
+	if gpus := gpusFromAllocatable(corev1.ResourceList{"nvidia.com/gpu": resource.MustParse(over)}); len(gpus) != 0 {
+		t.Errorf("allocatable, count %s: gpus = %d, want 0", over, len(gpus))
+	}
+
+	// Two vendors each at the bound: the source as a whole stays bounded.
+	both := gpusFromAllocatable(corev1.ResourceList{
+		"nvidia.com/gpu": resource.MustParse(strconv.Itoa(maxGPUsPerFingerprint)),
+		"amd.com/gpu":    resource.MustParse(strconv.Itoa(maxGPUsPerFingerprint)),
+	})
+	if len(both) != maxGPUsPerFingerprint {
+		t.Errorf("two vendors at the bound: gpus = %d, want %d", len(both), maxGPUsPerFingerprint)
+	}
+	labelled := gpusFromLabels(map[string]string{
+		"nvidia.com/gpu.product": "A", "nvidia.com/gpu.count": strconv.Itoa(maxGPUsPerFingerprint),
+		"amd.com/gpu.product": "B", "amd.com/gpu.count": strconv.Itoa(maxGPUsPerFingerprint),
+	})
+	if len(labelled) != maxGPUsPerFingerprint {
+		t.Errorf("two labelled vendors at the bound: gpus = %d, want %d", len(labelled), maxGPUsPerFingerprint)
 	}
 }
 
@@ -833,6 +882,23 @@ func TestNodeFingerprint_OrdinaryResourcesAreNotAccelerators(t *testing.T) {
 	}
 }
 
+func TestFingerprintTracksDevicePluginChangesOnHybridNode(t *testing.T) {
+	before := gb10Node("hybrid")
+	before.Labels["nvidia.com/gpu.product"] = "NVIDIA GB10"
+	after := before.DeepCopy()
+	after.Status.Allocatable = corev1.ResourceList{"amd.com/gpu": resource.MustParse("2"), "nvidia.com/gpu": resource.MustParse("1")}
+	if !nodeIdentityChanged().Update(nodeUpdate(before, after)) {
+		t.Fatal("device plugin registration did not wake the fingerprint controller")
+	}
+	if !nodeIdentityChanged().Update(nodeUpdate(after, before)) {
+		t.Fatal("device plugin removal did not wake the fingerprint controller")
+	}
+	gpus := gpusFrom(after)
+	if len(gpus) != 3 || gpus[0].Vendor != "nvidia" || gpus[1].Vendor != "amd" || gpus[2].Index != 2 {
+		t.Fatalf("hybrid inventory = %+v", gpus)
+	}
+}
+
 // Whoever writes a node label chooses its domain. A domain whose first label
 // merely LOOKS like a vendor must not claim that vendor, because the vendor
 // selects the runner image.
@@ -852,8 +918,8 @@ func TestNodeFingerprint_ALookalikeDomainDoesNotClaimAVendor(t *testing.T) {
 		"amd.io/gpu.count":       "8",
 	})
 	fp := &burninv1alpha1.NodeFingerprint{Status: burninv1alpha1.NodeFingerprintStatus{GPUs: gpus}}
-	if got := vendorOf(fp); got != "nvidia" {
-		t.Errorf("vendorOf = %q with a lookalike amd.io label present, want nvidia", got)
+	if got := vendorsOf(fp); len(got) != 1 || got[0] != "nvidia" {
+		t.Errorf("vendorsOf = %q with a lookalike amd.io label present, want [nvidia]", got)
 	}
 	for _, g := range gpus {
 		if g.Vendor == "amd" {

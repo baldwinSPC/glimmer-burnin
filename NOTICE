@@ -163,6 +163,55 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       large GEMM, compare each result against the first, count differing
       elements) is common, and a method is not a copyrightable work.
 
+  runners/hpl-mxp-rocm — UNVERIFIED and UNPUBLISHED (#684). Built in CI;
+  never run on hardware; no tag. Each licence below was read from the
+  upstream's own LICENSE at the pinned commit, and the build re-asserts the
+  ones it fetches.
+    - rocHPL-MxP (a22a9870)          BSD-2-Clause: Copyright (c) 2021 RIKEN,
+      modifications (c) 2022-2023 Advanced Micro Devices. Built from source,
+      binary shipped with its LICENSE at /opt/rochplmxp/licenses. The build
+      also asserts the licence carries NO advertising clause.
+      Netlib HPL 2.3 and ROCm/rocHPL were evaluated and REJECTED: both carry
+      HPL's licence, whose clause 3 ("All advertising materials mentioning
+      features or use of this software must display the following
+      acknowledgement ...") makes it a four-clause BSD, not on the allow-list.
+    - UCX v1.18.0                    BSD-3-Clause. Built from source, shipped.
+    - Open MPI v5.0.7, with its bundled PMIx, PRRTE, hwloc and libevent.
+      Built from source, shipped with their LICENSE files at
+      /opt/ompi/licenses.
+      Open MPI, PMIx and PRRTE are BSD-3-Clause PLUS an extra paragraph
+      ("The copyright holders provide no reassurances that the source code
+      provided does not infringe any patent ...") — SPDX
+      BSD-3-Clause-Open-MPI — and Open MPI additionally carries MPICH-derived
+      code under the MPICH notice ("Permission is hereby granted to use,
+      reproduce, prepare derivative works, and to redistribute to others").
+      Both are permissive with no reciprocal obligation, but NEITHER EXACT
+      SPDX IDENTIFIER IS ON hack/licenses-allowed.txt. Every HPL-class
+      benchmark is an MPI program and there is no MPI implementation under
+      a listed identifier, so adding these is a policy decision that must be
+      taken BEFORE this image is published; this entry does not take it.
+    - rocBLAS (MIT), rocSOLVER (BSD-2-Clause, with LAPACK and MAGMA notices),
+      HIP runtime (MIT), and hipBLASLt (MIT) where rocBLAS loads it
+                                     collected unmodified from the ROCm 7.14
+      devel image the binary was compiled against (AMD's apt repository stops
+      at 7.2.4), rocBLAS's kernel library included.
+  runners/hpl-mxp — the NVIDIA image for the same kind — UNVERIFIED and
+  UNPUBLISHED (#684). Every HPL-MxP class implementation computes through
+  cuBLAS/cuSOLVER on NVIDIA hardware, and a runner image may not redistribute
+  them; NVIDIA's own HPL-MxP ships only in its HPC-Benchmarks container under
+  NVIDIA's licence, and OpenMxP's CUDA path is abandoned and does not build
+  (runners/hpl-mxp-rocm/README.md). So the solver is this project's own
+  (Apache-2.0), and the image ships:
+    - NVIDIA CUTLASS v4.6.1          BSD-3-Clause, header-only, compiled in
+      (the same pin and the same build-time licence assertion as gemm-sweep).
+    - Open MPI v5.0.7, with its bundled PMIx, PRRTE, hwloc and libevent —
+      the same source, pin and licence position as runners/hpl-mxp-rocm
+      above, built WITHOUT CUDA, ROCm or UCX (the solver hands MPI host
+      buffers only). No UCX is shipped.
+  No NVIDIA library is in the image: the CUDA runtime is linked statically,
+  libcuda.so.1 and libnvidia-ml.so.1 are injected from the host driver, and
+  the build refuses a solver that links libcublas, libcusolver or any other.
+
 linux-rdma/perftest
   Copyright (c) 2005-2023 Mellanox Technologies Ltd. and contributors.
   Dual-licensed: GPL-2.0-only OR BSD-2-Clause (the "OpenIB.org BSD license").
@@ -177,6 +226,24 @@ linux-rdma/perftest
   image unpublishable under this project's licence policy. Both runners assert
   at build time that the fetched source still offers the BSD grant, and copy
   that licence plus an explicit statement of the choice into /licenses.
+
+ofiwg/libfabric and libfabric fabtests
+  Copyright (c) Intel Corporation and the libfabric contributors.
+  Dual-licensed: GPL-2.0 OR BSD-2-Clause, each offered "under a choice of one of
+  two licenses" in its own COPYING (libfabric's at the root, fabtests' in
+  fabtests/). Some fabtests sources are third-party MIT.
+  glimmer-burnin consumes and redistributes libfabric (libfabric.so, fi_info)
+  and fabtests (fi_rdm_bw, fi_rdm_pingpong) under the BSD option ONLY. No part
+  of either is taken under the GPL option.
+  Used by: runners/fabric-bw.
+  Version: v2.7.0 (9011331bb34bb90b38a7aad53857df4430c5db45)
+
+  Built from source with --enable-only verbs, efa, tcp, udp, rxm, rxd and shm,
+  which link only rdma-core (consumed under its BSD option, as for perftest)
+  and glibc. The build asserts both COPYING files still offer the BSD option,
+  copies them and a statement of the choice into /licenses, and fails if ldd
+  finds an accelerator library or one of the optional copyleft dependencies
+  (libnuma, liburing, lttng) linked.
 
 NVIDIA NCCL
   Copyright (c) 2015-2024, NVIDIA CORPORATION. All rights reserved.

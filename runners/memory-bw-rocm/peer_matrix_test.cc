@@ -1,0 +1,192 @@
+// peer_matrix_test.cc — unit tests for peer_matrix.h.
+//
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+//
+// Plain C++17, no framework, no HIP, no hardware — compiled and run by
+// runners/cxxtests_test.go.
+//
+// The cases that matter: a floor applied where it was not established (fails
+// healthy hardware), a floor missed where it was (passes a narrow link), and a
+// matrix summary that lets an unmeasured cell read as a fast one.
+
+#include "peer_matrix.h"
+
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace peermatrix;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char *what) {
+	if (!ok) {
+		std::fprintf(stderr, "FAIL: %s\n", what);
+		failures++;
+	}
+}
+
+DeviceInfo dev(const char *addr, std::uint16_t id) {
+	DeviceInfo d;
+	d.pciAddress = addr;
+	d.pciIdKnown = true;
+	d.pciDevice = id;
+	return d;
+}
+
+void testFloors() {
+	const XgmiPart *p = lookupPart(0x74a1);
+	check(p != nullptr && std::strcmp(p->gfxTarget, "gfx942") == 0, "MI300X is catalogued as gfx942");
+	// 128 GB/s bidirectional -> 64 per direction -> floor 32.
+	check(p != nullptr && perLinkFloorGBs(*p) == 32.0, "MI300X floor is half of one direction of one link");
+	p = lookupPart(0x74a5);
+	check(p != nullptr && perLinkFloorGBs(*p) == 32.0, "MI325X floor is 32 GB/s");
+	p = lookupPart(0x75a3);
+	check(p != nullptr && perLinkFloorGBs(*p) == 36.0, "MI355X floor is 36 GB/s");
+	check(lookupPart(0x744c) == nullptr, "an RDNA3 part has no XGMI floor");
+	check(lookupPart(0x74b5) == nullptr, "no fallback to a neighbouring ID (an MI300X VF)");
+	for (const XgmiPart &x : kXgmiParts) {
+		check(x.source != nullptr && std::strstr(x.source, "https://www.amd.com/") != nullptr,
+		      "every link rate cites an AMD document");
+		check(perLinkFloorGBs(x) <= x.linkGBsBidirectional / 2.0 * 0.5, "a floor is at most half a direction's peak");
+	}
+}
+
+void testParsePciId() {
+	std::uint16_t id = 0;
+	check(parsePciId("0x74a1\n", &id) && id == 0x74a1, "sysfs device file parses");
+	check(!parsePciId("", &id), "empty is unknown");
+	check(!parsePciId("74a1\n", &id), "a bare number is not the sysfs format");
+	check(!parsePciId("0x74a1x\n", &id), "trailing junk is unknown");
+	check(!parsePciId("0x174a1\n", &id), "an over-long ID is unknown");
+}
+
+void testFloorFor() {
+	std::vector<DeviceInfo> mesh = {dev("0000:05:00.0", 0x74a1), dev("0000:15:00.0", 0x74a1)};
+	const XgmiPart *part = nullptr;
+	std::string why;
+	check(floorFor(mesh, 0, 1, kLinkXGMI, 1, &part, &why) == 32.0 && part != nullptr,
+	      "a direct XGMI link between two MI300X carries the floor");
+	check(floorFor(mesh, 0, 1, kLinkPCIe, 1, &part, &why) == 0 && part == nullptr && !why.empty(),
+	      "a PCIe path is never held to an XGMI floor");
+	check(floorFor(mesh, 0, 1, kLinkXGMI, 2, &part, &why) == 0, "a two-hop path is not one link");
+	check(floorFor(mesh, 0, 1, kLinkUnknown, -1, &part, &why) == 0, "an unreported link has no floor");
+
+	std::vector<DeviceInfo> mixed = {dev("0000:05:00.0", 0x74a1), dev("0000:15:00.0", 0x74a5)};
+	check(floorFor(mixed, 0, 1, kLinkXGMI, 1, &part, &why) == 0, "two different parts are not floored");
+
+	std::vector<DeviceInfo> unknown = {dev("0000:05:00.0", 0x74a1), DeviceInfo{}};
+	unknown[1].pciAddress = "0000:15:00.0";
+	check(floorFor(unknown, 0, 1, kLinkXGMI, 1, &part, &why) == 0, "an unreadable ID is not floored");
+
+	// CPX: two logical devices on one PCI function share its links.
+	std::vector<DeviceInfo> cpx = {dev("0000:05:00.0", 0x74a1), dev("0000:05:00.0", 0x74a1),
+	                               dev("0000:15:00.0", 0x74a1)};
+	check(partitioned(cpx), "shared PCI address is a partitioned part");
+	check(floorFor(cpx, 0, 2, kLinkXGMI, 1, &part, &why) == 0,
+	      "on a partitioned node no cell is floored, not even between physical parts");
+	check(!partitioned(mesh), "distinct addresses are not partitioned");
+}
+
+Cell cell(int s, int d, double r, double w, double floorGBs) {
+	Cell c;
+	c.src = s;
+	c.dst = d;
+	c.reachable = true;
+	c.linkType = kLinkXGMI;
+	c.hops = 1;
+	c.read.add(r);
+	c.read.add(r + 5);
+	c.write.add(w);
+	c.write.add(w + 5);
+	c.floorGBs = floorGBs;
+	c.latencyMeasured = true;
+	c.latencyUs = 10 + s;
+	return c;
+}
+
+void testSummarize() {
+	std::vector<Cell> cells = {cell(0, 1, 48, 47, 32), cell(1, 0, 50, 20, 32)};
+	Summary s = summarize(cells);
+	check(s.readMeasured && s.readMin == 48 && s.readMax == 55, "read is the worst and best cell");
+	check(s.writeMeasured && s.writeMin == 20 && s.writeMax == 52, "write is the worst and best cell");
+	check(s.belowFloor == 1 && s.violations.size() == 1, "one direction under its floor is one violation");
+	check(s.violations.size() == 1 && s.violations[0].find("1->0 write") != std::string::npos,
+	      "the violation names the pair and the direction");
+	check(s.floored == 2 && s.floorGBs == 32, "both cells carried the floor");
+	check(s.latencyMeasured && s.latencyMaxUs == 11, "latency is the worst cell");
+
+	// An unreachable pair is never a number and never a fast cell.
+	Cell u;
+	u.src = 0;
+	u.dst = 2;
+	cells.push_back(u);
+	s = summarize(cells);
+	check(s.reachable == 2 && s.cells == 3 && s.unreachable.size() == 1, "an unreachable pair is counted, not measured");
+	check(s.readMin == 48, "an unreachable pair does not move the minimum");
+
+	// Nothing reachable: nothing measured, so the caller declares n/a.
+	std::vector<Cell> none = {u};
+	s = summarize(none);
+	check(!s.readMeasured && !s.writeMeasured && !s.latencyMeasured, "no reachable pair measures nothing");
+
+	// No floor established: a slow link is evidence, not a runner Fail.
+	std::vector<Cell> unfloored = {cell(0, 1, 5, 5, 0)};
+	s = summarize(unfloored);
+	check(s.belowFloor == 0 && s.floored == 0, "a cell without a floor is never a violation");
+}
+
+void testLinesCarryNoEquals() {
+	Cell c = cell(0, 1, 48, 47, 32);
+	check(cellLine(c).find('=') == std::string::npos, "a floored cell line has no '='");
+	c.floorGBs = 0;
+	c.noFloorWhy = "link is pcie, not xgmi";
+	check(cellLine(c).find('=') == std::string::npos, "an unfloored cell line has no '='");
+	check(cellLine(c).find("(predicted)") == std::string::npos, "no floor, no predicted claim");
+	c.floorGBs = 32;
+	check(cellLine(c).find("(predicted)") != std::string::npos, "a floor says it is predicted");
+	Cell u;
+	u.src = 2;
+	u.dst = 3;
+	check(cellLine(u).find('=') == std::string::npos, "an unreachable cell line has no '='");
+	check(cellLine(u).find("not measured") != std::string::npos, "an unreachable cell says so");
+}
+
+void testPattern() {
+	std::vector<float> buf(1000);
+	for (std::size_t k = 0; k < buf.size(); k++) buf[k] = patternValue(3, k);
+	check(firstPatternMismatch(buf.data(), buf.size(), 3) == -1, "a faithful copy verifies");
+	check(firstPatternMismatch(buf.data(), buf.size(), 2) == 0, "another device's bytes are caught");
+	buf[777] = 0;
+	check(firstPatternMismatch(buf.data(), buf.size(), 3) == 777, "one bad element is found");
+	std::vector<float> zero(16, 0.0f);
+	check(firstPatternMismatch(zero.data(), zero.size(), 0) == 0, "a copy that never landed is caught");
+}
+
+void testMedian() {
+	double m = 0;
+	check(!median({}, &m), "an empty set has no median");
+	check(median({3, 1, 2}, &m) && m == 2, "odd median");
+	check(median({4, 1, 3, 2}, &m) && m == 2.5, "even median");
+}
+
+}  // namespace
+
+int main() {
+	testFloors();
+	testParsePciId();
+	testFloorFor();
+	testSummarize();
+	testLinesCarryNoEquals();
+	testMedian();
+	testPattern();
+	if (failures > 0) {
+		std::fprintf(stderr, "%d check(s) failed\n", failures);
+		return 1;
+	}
+	std::printf("peer_matrix_test: all checks passed\n");
+	return 0;
+}
