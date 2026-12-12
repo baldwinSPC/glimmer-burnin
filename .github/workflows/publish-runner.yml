@@ -29,6 +29,7 @@ on:
           - thermal-soak
           - gpu-burn
           - power-swing
+          - p2p-link-soak
           - ib-write-bw
           - nccl
           - gpudirect-rdma
@@ -53,6 +54,7 @@ on:
           - power-swing-rocm
           - gemm-sweep-rocm
           - vram-pattern-rocm
+          - p2p-link-soak-rocm
           # PARKED (#695) and UNVERIFIED (#172) — listed so the image CAN be built by this
           # workflow, per new-testkind-playbook.md's "every runner directory
           # can actually be published" rule. Do not actually run this
@@ -75,7 +77,8 @@ on:
           full of GB10 code that no x86 host can run. Ignored by the CPU-only
           runners (host-health, memory-stress, ib-write-bw, tcp-baseline), by
           dcgm-diag, and
-          by the soak family (clockprobe, thermal-soak, gpu-burn, power-swing),
+          by the soak family (clockprobe, thermal-soak, gpu-burn, power-swing,
+          p2p-link-soak),
           whose Dockerfiles compile a fixed multi-gencode list instead.
         required: true
         default: default
@@ -288,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           case "${KIND}" in
-            clockprobe-rocm|compute-smoke-rocm|memory-bw-rocm|nccl-rocm|thermal-soak-rocm|gpu-burn-rocm|power-swing-rocm|gemm-sweep-rocm|vram-pattern-rocm)
+            clockprobe-rocm|compute-smoke-rocm|memory-bw-rocm|nccl-rocm|thermal-soak-rocm|gpu-burn-rocm|power-swing-rocm|gemm-sweep-rocm|vram-pattern-rocm|p2p-link-soak-rocm)
               echo "::notice::${KIND} is amd64-only (ROCm); publishing linux/amd64 alone, no arm64 leg"
               echo 'matrix=[{"platform":"linux/amd64","host":"ubuntu-latest","arch":"amd64"}]' >> "$GITHUB_OUTPUT"
               echo "want=linux/amd64" >> "$GITHUB_OUTPUT"

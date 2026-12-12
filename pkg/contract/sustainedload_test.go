@@ -31,6 +31,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindMemoryStress, true, "stressapptest for the whole window; host RAM, which the watchdog also judges"},
 		{contract.KindVRAMPattern, true, "streams nearly all of device memory through write and read passes for its window; the retention pause is a small part of each round"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
+		{contract.KindP2PLinkSoak, true, "peer copies over every NVLink/XGMI link back to back for the whole window"},
 		{contract.KindDCGMDiag, true, "levels 3 and 4 run targeted_stress and sm_stress for ~15 min, and the level is a runner env var this operator must not read"},
 
 		{contract.KindComputeSmoke, false, "one GEMM in milliseconds; burst-only"},
@@ -62,7 +63,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 	classified := map[contract.TestKind]bool{
 		contract.KindThermalSoak: true, contract.KindGPUBurn: true,
-		contract.KindPowerSwing: true,
+		contract.KindPowerSwing: true, contract.KindP2PLinkSoak: true,
 		contract.KindClockProbe: true, contract.KindFabricSoak: true,
 		contract.KindMemoryStress: true, contract.KindDCGMDiag: true,
 		contract.KindComputeSmoke: true, contract.KindFingerprintProbe: true,
@@ -106,7 +107,7 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindThermalSoak: true, contract.KindGPUBurn: true,
 		contract.KindPowerSwing: true, contract.KindClockProbe: true,
 		contract.KindFabricSoak: true, contract.KindMemoryStress: true,
-		contract.KindCPUBench: true,
+		contract.KindCPUBench: true, contract.KindP2PLinkSoak: true,
 		// Held load, but the length is a diagnostic level, not the duration.
 		contract.KindDCGMDiag: false, contract.KindXPUDiag: false,
 		contract.KindComputeSmoke: false, contract.KindFingerprintProbe: false,

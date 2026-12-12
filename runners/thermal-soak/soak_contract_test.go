@@ -42,6 +42,8 @@ const (
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
 	powerSwingRocmDir  = "../power-swing-rocm"
+	p2pLinkSoakDir     = "../p2p-link-soak"
+	p2pLinkSoakRocmDir = "../p2p-link-soak-rocm"
 )
 
 // sharedSources are byte-identical in both runner directories. They are copies
@@ -117,6 +119,10 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
 		"power-swing-rocm":  powerSwingRocmDir,
+		// Not soak_core engines, but the same kernel-log watch over their own
+		// peer-link soak window (#941).
+		"p2p-link-soak":      p2pLinkSoakDir,
+		"p2p-link-soak-rocm": p2pLinkSoakRocmDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))
