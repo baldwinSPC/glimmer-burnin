@@ -206,6 +206,10 @@ type Hooks struct {
 	// OnAttempt fires after each attempt, before the decision is made. Useful
 	// for progress; not a decision point.
 	OnAttempt func(test string, attempt int32, res runner.Result)
+	// OnExecution observes each attempt's streams and process exit as the
+	// runtime returned them, before anything parses them. Evidence for raw/;
+	// not a decision point.
+	OnExecution func(test string, attempt int32, execution Execution)
 	// OnTestComplete fires once per test, when it settles.
 	OnTestComplete func(TestResult)
 	// OnCheckpoint fires while a test is still running, every
@@ -260,6 +264,12 @@ func (h Hooks) testStart(name string) {
 func (h Hooks) attempt(name string, n int32, res runner.Result) {
 	if h.OnAttempt != nil {
 		h.OnAttempt(name, n, res)
+	}
+}
+
+func (h Hooks) execution(name string, n int32, e Execution) {
+	if h.OnExecution != nil {
+		h.OnExecution(name, n, e)
 	}
 }
 
@@ -669,11 +679,21 @@ func runTest(
 				// is rather than this session guessing at a verdict.
 				return res, ctx.Err()
 			}
+			verdictExit := exec.ExitCode
 			if err != nil {
 				// The runtime itself failed. Recorded as an Error attempt so the
 				// retry budget applies, rather than aborting the whole run: a
-				// transient docker hiccup is exactly what retries are for.
-				exec = Execution{ExitCode: -1, Stderr: err.Error()}
+				// transient docker hiccup is exactly what retries are for. The
+				// verdict never reads its exit as a runner's, even when the
+				// runtime used the runner contract's 1 for its own failure
+				// (#607); the streams and that exit stay as the record.
+				verdictExit = -1
+				if exec.ExitCode == 0 {
+					exec.ExitCode = -1
+				}
+				if strings.TrimSpace(exec.Stderr) == "" {
+					exec.Stderr = err.Error()
+				}
 			} else {
 				// The runtime ran the container, whatever its verdict. A runtime
 				// that could not run it at all ran no image, so names none.
@@ -684,23 +704,41 @@ func runTest(
 			// exactly as the operator does in harvestPod. A collision error needs
 			// no handling here: the colliding name is withheld, so its gate fails
 			// closed and names the metric.
-			parsed, _ = plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, exec.ExitCode))
+			h.execution(t.Name, attempt, exec)
+			parsed, _ = plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, verdictExit))
+			measured := len(parsed.Metrics) > 0
 			parsed = mergeNodeTelemetry(parsed, nodeAgg)
 			h.attempt(t.Name, attempt, parsed)
 
 			phase, message, ev = outcome(t, parsed, segmented)
-			if msg, absent := expectedHardwareAbsent(p, spec, phase, parsed, message); absent {
+			msg, absent := expectedHardwareAbsent(p, spec, phase, parsed, message)
+			if absent {
 				phase, message = api.RunFailed, msg
 			}
-			if exec.HeartbeatLost {
+			var diagnostic string
+			switch {
+			case exec.HeartbeatLost:
 				// The watchdog's account leads, as the operator's does: it is the
 				// cause, and whatever the runner last printed is not.
 				phase, message = api.RunError, strings.TrimSpace(firstLine(exec.Stderr)+bracket(parsed.Message))
-			} else if exec.Stderr != "" && phase == api.RunError && parsed.Message == "" {
+			case err != nil:
+				// The runtime's own account of why nothing ran.
+				diagnostic = err.Error()
+			case exec.Stderr == "" || absent:
+			case phase == api.RunError && !measured:
+				diagnostic = stderrExcerpt(exec)
+			case phase == api.RunError && parsed.Message == "":
 				// Nothing on stdout explained an Error. The runtime's own words
 				// are the only account of what happened, and dropping them
 				// leaves a verdict nobody can act on.
-				message = strings.TrimSpace(message + " [" + stderrLine(exec) + "]")
+				diagnostic = stderrLine(exec)
+			case phase == api.RunFailed && !measured:
+				// A runner that failed without measuring anything explains
+				// itself, if anywhere, at the end of its stderr.
+				diagnostic = lastStderrLines(exec.Stderr)
+			}
+			if diagnostic != "" {
+				message = strings.TrimSpace(message + " [" + diagnostic + "]")
 			}
 			exitCode = exec.ExitCode
 			e := now()
@@ -1186,6 +1224,31 @@ func errorLine(s string) string {
 		}
 	}
 	return firstLine(s)
+}
+
+// stderrExcerpt is an unmeasured Error's account: the line stderrLine picks,
+// then stderr's last lines, without repeating a line already among them.
+func stderrExcerpt(e Execution) string {
+	first, tail := stderrLine(e), lastStderrLines(e.Stderr)
+	if strings.Contains("\n"+tail+"\n", "\n"+first+"\n") {
+		return tail
+	}
+	return strings.TrimSpace(first + "\n" + tail)
+}
+
+// stderrTailLines bounds how much of stderr a message carries; the whole of it
+// is in raw/ where --results-dir is given.
+const stderrTailLines = 3
+
+func lastStderrLines(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > stderrTailLines {
+		lines = lines[len(lines)-stderrTailLines:]
+	}
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return strings.Join(lines, "\n")
 }
 
 func firstLine(s string) string {

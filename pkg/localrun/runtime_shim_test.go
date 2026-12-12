@@ -183,3 +183,52 @@ func TestARunnersOwnErrorKeepsItsFirstStderrLine(t *testing.T) {
 		})
 	}
 }
+
+// #607: nerdctl and podman exit 1 for their own launch failures as well as for
+// a runner's FAIL. A container that never started is Error, with the runtime's
+// own line in its message, never Failed; a runner's own exit 1 stays Failed and
+// keeps the tail of its stderr when it measured nothing. Either way the
+// original exit and streams reach OnExecution.
+func TestRuntimeExitOneSeparatesLaunchErrorsFromRunnerFailures(t *testing.T) {
+	for _, row := range []struct {
+		name, binary, stdout, stderr, detail string
+		phase                                api.RunPhase
+	}{
+		{"nerdctl CNI launch", "nerdctl", "", "Trying to start container\nFATA[0000] failed to set up network", "FATA[0000] failed to set up network", api.RunError},
+		{"nerdctl OCI launch", "nerdctl", "", `time="2026-12-08T12:00:00Z" level=fatal msg="failed to create task"`, "failed to create task", api.RunError},
+		{"podman image launch", "podman", "", "Error: initializing source docker://example.invalid/runner:test", "initializing source", api.RunError},
+		{"podman behind the docker shim", "docker", "", shimBanner + "\nError: netavark: unable to create network", "netavark: unable to create network", api.RunError},
+		{"real failure without metrics", "nerdctl", "", "diagnostic header\nstep one\nstep two\nGPU self-test reported a fault", "step one\nstep two\nGPU self-test reported a fault", api.RunFailed},
+		{"measured runner failure", "nerdctl", "tflops=4\n", "FATA[0000] runner detected a fault", "", api.RunFailed},
+		{"docker's exit 1 is the runner's", "docker", "", "Error: oci runtime error: lookalike from a runner", "lookalike from a runner", api.RunFailed},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			script := fmt.Sprintf("printf '%%s' '%s'\nprintf '%%s' '%s' >&2\nexit 1\n", row.stdout, row.stderr)
+			dir := installFakes(t, map[string]string{row.binary: script})
+			rt := &CLIRuntime{Binary: filepath.Join(dir, row.binary)}
+			var raw Execution
+			rep, err := Run(context.Background(), onePlan(PlannedTest{Name: "t", Spec: testSpec(), Required: true}, 0), rt, Hooks{
+				OnExecution: func(_ string, _ int32, e Execution) { raw = e },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rep.Results) != 1 {
+				t.Fatalf("got %d results, want 1", len(rep.Results))
+			}
+			res := rep.Results[0]
+			if res.Phase != row.phase || !strings.Contains(res.Message, row.detail) {
+				t.Errorf("verdict = %s, message %q, want %s carrying %q", res.Phase, res.Message, row.phase, row.detail)
+			}
+			if row.phase == api.RunError && len(res.RunnerImages) != 0 {
+				t.Errorf("RunnerImages = %v, want none: the runtime ran no image", res.RunnerImages)
+			}
+			if want := withoutShimBanner(row.stderr); raw.ExitCode != 1 || raw.Stdout != row.stdout || raw.Stderr != want {
+				t.Errorf("OnExecution saw %+v, want exit 1 and the original streams", raw)
+			}
+			if got := res.Attempts[0].ExitCode; got != 1 {
+				t.Errorf("attempt exit code = %d, want the process's own 1", got)
+			}
+		})
+	}
+}
