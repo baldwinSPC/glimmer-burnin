@@ -6,6 +6,7 @@ package main
 import (
 	"net"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -82,13 +83,13 @@ func TestSelectPortRefusesWhenNothingIsActive(t *testing.T) {
 		{Device: "rocep1s0f0", Port: 1, State: "DOWN", LinkLayer: linkLayerEthernet, GIDIndex: -1},
 		{Device: "rocep1s0f1", Port: 1, State: "INIT", LinkLayer: linkLayerEthernet, GIDIndex: -1},
 	}
-	if _, _, err := selectPort(ports, nil); err == nil {
+	if _, _, err := selectPort(ports, nil, nil); err == nil {
 		t.Fatal("selectPort accepted a set of ports with none ACTIVE")
 	}
 }
 
 func TestSelectPortWithNoDevicesIsSkip(t *testing.T) {
-	_, _, err := selectPort(nil, nil)
+	_, _, err := selectPort(nil, nil, nil)
 	if err != errNoRDMA {
 		t.Fatalf("err = %v, want errNoRDMA (the SKIP condition)", err)
 	}
@@ -98,11 +99,26 @@ func TestSelectPortWithNoDevicesIsSkip(t *testing.T) {
 // Ethernet fallback path requires a GID, the InfiniBand one must not.
 func TestSelectPortAcceptsInfiniBandWithoutAGID(t *testing.T) {
 	ports := []rdmaPort{{Device: "mlx5_0", Port: 1, State: "ACTIVE", LinkLayer: "InfiniBand", GIDIndex: -1}}
-	got, _, err := selectPort(ports, nil)
+	got, _, err := selectPort(ports, nil, nil)
 	if err != nil {
 		t.Fatalf("selectPort: %v", err)
 	}
 	if got.Device != "mlx5_0" || got.GIDIndex != -1 {
 		t.Errorf("got %v, want mlx5_0 with no GID index", got)
+	}
+}
+
+// A peer address that is not the scheduled rendezvous peer is never routed to:
+// selectPort falls back, and its reason names the refusal rather than hiding
+// it behind "the route did not land on an RDMA netdev".
+func TestSelectPortRefusesAnUnscheduledPeer(t *testing.T) {
+	ports := []rdmaPort{{Device: "mlx5_0", Port: 1, State: "ACTIVE", LinkLayer: "InfiniBand", GIDIndex: -1}}
+	peers := mustPeers(t, "10.0.0.11")
+	got, why, err := selectPort(ports, peers, net.ParseIP("192.0.2.7"))
+	if err != nil {
+		t.Fatalf("selectPort: %v", err)
+	}
+	if got.Device != "mlx5_0" || !strings.Contains(why, errPeerRefused.Error()) {
+		t.Errorf("got %v, %q; want the fallback port with the refusal named", got, why)
 	}
 }

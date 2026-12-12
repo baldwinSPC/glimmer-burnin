@@ -222,6 +222,10 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 		// publish-workflow check are directory-keyed on BOTH sides and stay so.
 		kind, _ := kindForDir(d)
 		reads := false
+		root, rootErr := os.OpenRoot(d)
+		if rootErr != nil {
+			t.Fatalf("opening runners/%s: %v", d, rootErr)
+		}
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() || reads {
 				return err
@@ -247,7 +251,7 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 			if filepath.Base(path) == "device_fold.h" {
 				return nil
 			}
-			src, readErr := os.ReadFile(path)
+			src, readErr := readUnder(root, d, path)
 			if readErr != nil {
 				return readErr
 			}
@@ -256,6 +260,7 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 			}
 			return nil
 		})
+		_ = root.Close()
 		if err != nil {
 			t.Errorf("walking runners/%s: %v", d, err)
 			continue
@@ -761,6 +766,10 @@ func TestEverySkipMarkerIsOneTheParserRecognises(t *testing.T) {
 	for _, d := range runnerDirs(t) {
 		found := map[string]bool{}
 		var suffixes, prefixes []string
+		root, rootErr := os.OpenRoot(d)
+		if rootErr != nil {
+			t.Fatalf("opening %s: %v", d, rootErr)
+		}
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() {
 				return err
@@ -773,7 +782,7 @@ func TestEverySkipMarkerIsOneTheParserRecognises(t *testing.T) {
 			if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "_test.cc") {
 				return nil
 			}
-			src, readErr := os.ReadFile(path)
+			src, readErr := readUnder(root, d, path)
 			if readErr != nil {
 				return readErr
 			}
@@ -790,6 +799,7 @@ func TestEverySkipMarkerIsOneTheParserRecognises(t *testing.T) {
 			prefixes = append(prefixes, markerPrefixesIn(string(src))...)
 			return nil
 		})
+		_ = root.Close()
 		if err != nil {
 			t.Errorf("walking runners/%s: %v", d, err)
 			continue
@@ -1044,6 +1054,10 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 
 	for _, d := range runnerDirs(t) {
 		var reads bool
+		root, rootErr := os.OpenRoot(d)
+		if rootErr != nil {
+			t.Fatalf("opening %s: %v", d, rootErr)
+		}
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() || strings.HasSuffix(path, "_test.go") {
 				return err
@@ -1059,7 +1073,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 			default:
 				return nil
 			}
-			body, rerr := os.ReadFile(path)
+			body, rerr := readUnder(root, d, path)
 			if rerr != nil {
 				return rerr
 			}
@@ -1068,6 +1082,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 			}
 			return nil
 		})
+		_ = root.Close()
 		if err != nil {
 			t.Fatalf("walking %s: %v", d, err)
 		}
