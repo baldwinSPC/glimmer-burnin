@@ -479,11 +479,11 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 	}, false)
 	emitServerCounters(server)
 	fabricWhy := FabricReport(fw.Finish(), false, metric, logf)
-	fmt.Print(s.fabric.artifact())
+	writeArtifact(os.Stdout, s.fabric.artifact())
 	// The per-window series, once, at the end: evidence for burnin compare
 	// --drift, never part of the verdict (pkg/runner lifts the fence out before
 	// the metric scanner sees it).
-	fmt.Print(s.telemetry(wr.seconds, telemetryBudgetBytes))
+	writeArtifact(os.Stdout, s.telemetry(wr.seconds, telemetryBudgetBytes))
 
 	st, ok := s.stats()
 	if !ok {

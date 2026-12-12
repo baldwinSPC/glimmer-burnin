@@ -499,10 +499,23 @@ private:
   std::vector<DeviceWindow> devices_;
 };
 
+// sanitizeLine keeps a printed key, value or device line on its own line:
+// every control character (a newline above all) becomes a space, so a value
+// read from the driver or the kernel log cannot split the line and plant a
+// key, or become the run's marker.
+inline std::string sanitizeLine(const std::string &s) {
+  std::string out = s;
+  for (auto &c : out) {
+    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+  }
+  return out;
+}
+
 // print writes the summary's keys to out and its per-device lines after them.
 inline void print(std::FILE *out, const Summary &s) {
-  for (const auto &kv : s.keys) std::fprintf(out, "%s=%s\n", kv.first.c_str(), kv.second.c_str());
-  for (const auto &l : s.deviceLines) std::fprintf(out, "%s\n", l.c_str());
+  for (const auto &kv : s.keys)
+    std::fprintf(out, "%s=%s\n", sanitizeLine(kv.first).c_str(), sanitizeLine(kv.second).c_str());
+  for (const auto &l : s.deviceLines) std::fprintf(out, "%s\n", sanitizeLine(l).c_str());
 }
 
 // failReason is the runner-level verdict on the window: empty when nothing
