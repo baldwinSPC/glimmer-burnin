@@ -1296,6 +1296,44 @@ spec:
                     format: int32
                     minimum: 300
                     type: integer
+                  thermalCycle:
+                    description: |-
+                      ThermalCycle makes every segment a load phase of a thermal cycle,
+                      followed by a cool-down and a health check. Node scope only.
+                    properties:
+                      healthTest:
+                        description: |-
+                          HealthTest names another Node-scope test in the same profile. It runs
+                          once before the first window as the baseline and after every cool-down,
+                          and must pass each time. It also runs on its own in profile order.
+                        minLength: 1
+                        type: string
+                      idleSeconds:
+                        description: |-
+                          IdleSeconds is the cool-down after every load window: the node stays
+                          cordoned and held, with nothing of this run on it.
+                        format: int32
+                        maximum: 86400
+                        minimum: 60
+                        type: integer
+                      maxEccGrowth:
+                        description: |-
+                          MaxEccGrowth is how far the health test's lifetime ECC counters
+                          (eccUncorrectedLifetime plus remappedRows) may grow over the baseline
+                          before the soak fails. Default 0.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      powerCycleTest:
+                        description: |-
+                          PowerCycleTest names a node-cycle test (PowerCycle or Reboot) in the
+                          same profile. When set, every cool-down also cycles the node by that
+                          test's method, under the same --allow-node-cycling and cordon gates.
+                        type: string
+                    required:
+                    - healthTest
+                    - idleSeconds
+                    type: object
                 required:
                 - segmentSeconds
                 type: object
@@ -2772,6 +2810,44 @@ spec:
                     format: int32
                     minimum: 300
                     type: integer
+                  thermalCycle:
+                    description: |-
+                      ThermalCycle makes every segment a load phase of a thermal cycle,
+                      followed by a cool-down and a health check. Node scope only.
+                    properties:
+                      healthTest:
+                        description: |-
+                          HealthTest names another Node-scope test in the same profile. It runs
+                          once before the first window as the baseline and after every cool-down,
+                          and must pass each time. It also runs on its own in profile order.
+                        minLength: 1
+                        type: string
+                      idleSeconds:
+                        description: |-
+                          IdleSeconds is the cool-down after every load window: the node stays
+                          cordoned and held, with nothing of this run on it.
+                        format: int32
+                        maximum: 86400
+                        minimum: 60
+                        type: integer
+                      maxEccGrowth:
+                        description: |-
+                          MaxEccGrowth is how far the health test's lifetime ECC counters
+                          (eccUncorrectedLifetime plus remappedRows) may grow over the baseline
+                          before the soak fails. Default 0.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      powerCycleTest:
+                        description: |-
+                          PowerCycleTest names a node-cycle test (PowerCycle or Reboot) in the
+                          same profile. When set, every cool-down also cycles the node by that
+                          test's method, under the same --allow-node-cycling and cordon gates.
+                        type: string
+                    required:
+                    - healthTest
+                    - idleSeconds
+                    type: object
                 required:
                 - segmentSeconds
                 type: object

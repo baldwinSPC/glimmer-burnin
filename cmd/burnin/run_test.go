@@ -737,6 +737,53 @@ spec:
 	}
 }
 
+// #943: a thermal cycling soak's cool-downs and health checks are driven by
+// the operator; one container here would run the load and drop the cycling.
+func TestThermalCyclingIsRefusedOnBareMetal(t *testing.T) {
+	body := `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: p
+spec:
+  tests:
+    - testRef: soak
+    - testRef: health
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: soak
+spec:
+  kind: thermal-soak
+  durationSeconds: 2700
+  runner:
+    image: example.invalid/thermal-soak:test
+  soak:
+    segmentSeconds: 900
+    thermalCycle:
+      idleSeconds: 600
+      healthTest: health
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: health
+spec:
+  kind: host-health
+  runner:
+    image: example.invalid/host-health:test
+`
+	s, err := loadSuite([]string{writeSuite(t, body)})
+	if err != nil {
+		t.Fatalf("loadSuite: %v", err)
+	}
+	_, _, err = s.buildPlan("", "n1", 0, nil)
+	if err == nil || !strings.Contains(err.Error(), "thermalCycle") {
+		t.Fatalf("buildPlan accepted it: %v", err)
+	}
+}
+
 func TestPlanEstimatePrintsTheWorkedArithmetic(t *testing.T) {
 	p := writeSuite(t, `
 apiVersion: burnin.glimmer.ai/v1alpha1

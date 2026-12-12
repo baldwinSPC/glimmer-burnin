@@ -492,6 +492,11 @@ type SoakSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	AbortEarly *bool `json:"abortEarly,omitempty"`
+
+	// ThermalCycle makes every segment a load phase of a thermal cycle,
+	// followed by a cool-down and a health check. Node scope only.
+	// +optional
+	ThermalCycle *ThermalCycleSpec `json:"thermalCycle,omitempty"`
 }
 
 // RunnerSpec is an explicit test container.

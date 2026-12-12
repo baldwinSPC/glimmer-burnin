@@ -1041,6 +1041,14 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 					apply(state, effect)
 					continue
 				}
+				if isThermalCycle(&t.Spec) { // load, cool-down, health: thermalcycle.go
+					state, effect, err := r.advanceThermalCycle(ctx, run, p, i, t, node, launch, busy, w)
+					if err != nil {
+						return out, err
+					}
+					apply(state, effect)
+					continue
+				}
 				state, effect, err := r.advance(ctx, run, p, i, t, node, launch, busy, w)
 				if err != nil {
 					return out, err
@@ -1693,9 +1701,10 @@ func (r *BurnInRunReconciler) beginAttempt(
 //
 // This stays the ONLY place a verdict is decided, for Node, Pair and Group scope
 // and for segmented and unsegmented tests alike. attemptOutcome and gateOutcome
-// are called from here and from nowhere else; a second decision point would be
-// two answers to one question, and the answer that matters is which hardware
-// gets shipped.
+// are called from here and from nowhere else that settles a result; a second
+// decision point would be two answers to one question, and the answer that
+// matters is which hardware gets shipped. (A thermal cycle's health check reads
+// attemptOutcome to judge its own pod, then settles the soak through here.)
 func (r *BurnInRunReconciler) completeAttempt(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -1766,23 +1775,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	// attempt — a retry that then passes must not keep the gates its predecessor
 	// missed.
 	settle := func(final burninv1alpha1.RunPhase, msg string, metrics map[string]string, ev attemptEvidence) {
-		res.Phase = final
-		res.FinishedAt = &now
-		res.Message = msg
-		res.Metrics = metrics
-		res.Violations = ev.violations
-		res.NotEvaluated = ev.notEvaluated
-		res.Applied = ev.applied
-		res.Unmeasurable = ev.unmeasurable
-		// Each node's own readings from the deciding attempt, for a Pair or
-		// Group execution. Carried in memory to the BurnInResult records and
-		// never written into status (issue #121).
-		res.NodeMetrics = parsed.PerNode
-		recount(run)
-		// One completion per execution unit: the nodes are part of the event
-		// identity, or a second node's completion would dedupe away against
-		// the first's. A pair is one unit and gets one key naming both ends.
-		r.deliverTestCompleted(ctx, run, p.Sinks, res.Name+"/"+strings.Join(nodes, "+"))
+		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
 	}
 
 	switch phase {
@@ -1790,6 +1783,17 @@ func (r *BurnInRunReconciler) completeAttempt(
 		if res.SegmentsRequired > 0 {
 			foldSegment(res, parsed)
 			if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
+				if isThermalCycle(&t.Spec) && res.SegmentsCompleted >= res.SegmentsRequired {
+					// A thermal cycling soak (#943) still owes the last
+					// window's cool-down and health check, and the gates may
+					// read the loop's own metrics (thermalSwingMinC), which
+					// do not exist yet: concludeThermalCycle renders this same
+					// segmentVerdict once they do. AbortEarly, which fires
+					// before the last window, still settles here.
+					res.Message = fmt.Sprintf("segment %d/%d complete; the last cool-down and health check are next",
+						res.SegmentsCompleted, res.SegmentsRequired)
+					break
+				}
 				if final == burninv1alpha1.RunPassed {
 					// The one repeat a segmented test owes is the soak itself.
 					res.RepeatsCompleted = res.RepeatsRequired
@@ -1911,6 +1915,42 @@ func (r *BurnInRunReconciler) completeAttempt(
 		settle(burninv1alpha1.RunError, message, parsed.Metrics, ev)
 	}
 	recount(run)
+}
+
+// settleResult writes a terminal phase and its evidence onto a result and
+// delivers the completion. It is completeAttempt's settle, and the one other
+// caller is concludeThermalCycle, which renders the verdict completeAttempt
+// deferred for a thermal cycling soak through the same segmentVerdict.
+func (r *BurnInRunReconciler) settleResult(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	p *plan,
+	res *burninv1alpha1.TestResult,
+	nodes []string,
+	now metav1.Time,
+	final burninv1alpha1.RunPhase,
+	msg string,
+	metrics map[string]string,
+	ev attemptEvidence,
+	perNode map[string]map[string]string,
+) {
+	res.Phase = final
+	res.FinishedAt = &now
+	res.Message = msg
+	res.Metrics = metrics
+	res.Violations = ev.violations
+	res.NotEvaluated = ev.notEvaluated
+	res.Applied = ev.applied
+	res.Unmeasurable = ev.unmeasurable
+	// Each node's own readings from the deciding attempt, for a Pair or
+	// Group execution. Carried in memory to the BurnInResult records and
+	// never written into status (issue #121).
+	res.NodeMetrics = perNode
+	recount(run)
+	// One completion per execution unit: the nodes are part of the event
+	// identity, or a second node's completion would dedupe away against
+	// the first's. A pair is one unit and gets one key naming both ends.
+	r.deliverTestCompleted(ctx, run, p.Sinks, res.Name+"/"+strings.Join(nodes, "+"))
 }
 
 // foldSegment records one CLEAN segment against the soak's running aggregate.
