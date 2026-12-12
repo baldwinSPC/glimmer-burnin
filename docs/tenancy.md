@@ -120,6 +120,32 @@ The policies fail closed: if the ConfigMap is missing the writes are refused
 that mounts `/sys` or a scratch path needs its prefix added. Via the chart the
 ConfigMap is rendered from `admissionPolicies.limits`, in the release namespace.
 
+#### Keep the param-informer anchor
+
+kube-apiserver before 1.38 stops its ConfigMap param informer the first time no
+policy with `paramKind: ConfigMap` is bound, and cannot start it again
+([kubernetes#141015](https://github.com/kubernetes/kubernetes/pull/141015),
+fixed in 1.38 only; [kubernetes#130887](https://github.com/kubernetes/kubernetes/issues/130887)).
+Limits removed and applied again (`helm uninstall` then `helm install`,
+`admissionPolicies.enabled` off then on, `kubectl delete` then `apply`) would
+then refuse every test and profile write with `no params found`, with the
+ConfigMap present, until the apiserver restarts. `helm upgrade` with the limits
+still enabled updates the bindings in place and is not affected.
+
+[`param-informer-anchor.yaml`](../config/admission/param-informer-anchor.yaml)
+prevents it: `burnin-param-informer-anchor` uses ConfigMap params, binds to no
+namespace and allows everything, so while it stays bound the informer keeps
+running. The chart applies it with the limits and keeps it on uninstall
+(`helm.sh/resource-policy: keep`). Do not delete it. A reinstall under a
+different release name or namespace fails on its Helm ownership annotations;
+update `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` on both
+objects rather than deleting them.
+
+The anchor cannot repair an informer that is already stopped, for example by
+another ConfigMap-param policy in the cluster losing its last binding before the
+limits were installed. If writes are refused with `no params found` while the
+ConfigMap exists, restart kube-apiserver.
+
 ### What is not covered
 
 Supplemental groups, `runAsUser`, environment and command are not restricted.

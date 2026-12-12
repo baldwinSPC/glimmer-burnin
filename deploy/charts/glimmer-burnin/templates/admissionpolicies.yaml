@@ -11,9 +11,15 @@ ConfigMap below (built from admissionPolicies.limits) is created.
 The namespace labels the policies read (burnin.glimmer.ai/node-pool, /admin,
 /privileged-runners) follow labelDomain, as the operator's own keys do. Only
 "burnin.glimmer.ai/" with its slash is rewritten, so the API group is not.
+
+admission/param-informer-anchor.yaml keeps the apiserver's ConfigMap param
+informer alive across uninstall and reinstall; it carries
+helm.sh/resource-policy: keep, so neither uninstall nor turning
+admissionPolicies.enabled off deletes it. See the comment in that file.
 */}}
 {{ .Files.Get "admission/policies.yaml" | replace "burnin.glimmer.ai/" (printf "burnin.%s/" .Values.labelDomain) }}
 {{ .Files.Get "admission/limits.yaml" | replace "namespace: glimmer-burnin-system" (printf "namespace: %s" .Release.Namespace) }}
+{{ .Files.Get "admission/param-informer-anchor.yaml" }}
 ---
 apiVersion: v1
 kind: ConfigMap
