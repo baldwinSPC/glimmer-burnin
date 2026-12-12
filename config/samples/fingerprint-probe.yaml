@@ -96,8 +96,10 @@ spec:
     #
     # Links (#718, #724). Port rates are the profile's. Set the env below for
     # portsBelowExpectedSpeed, or gate the minimums directly.
-    # - {metric: ibPortsNotActive, comparison: Equal, value: "0"}
-    # - {metric: ibPortRateMinGbps, comparison: GreaterThanOrEqual, value: "400"}
+    # The fabricLink* names replace the deprecated ib* ones (#685); either
+    # spelling gates the same value. See docs/thresholds.md.
+    # - {metric: fabricLinkPortsNotActive, comparison: Equal, value: "0"}
+    # - {metric: fabricLinkRateMinGbps, comparison: GreaterThanOrEqual, value: "400"}
     # - {metric: portsBelowExpectedSpeed, comparison: Equal, value: "0"}  # needs spec.runner.env FINGERPRINT_PROBE_EXPECTED_PORT_GBPS
     #
     # PHY errors and cabling (#725, #727). The deltas need
@@ -106,7 +108,7 @@ spec:
     # n/a without them. These are Required as written: a link that cannot be
     # read is not accepted, so add them once the window is configured.
     # - {metric: ethRxCrcErrorsDelta, comparison: Equal, value: "0"}
-    # - {metric: ibSymbolErrorsDelta, comparison: Equal, value: "0"}
+    # - {metric: fabricLinkSymbolErrorsDelta, comparison: Equal, value: "0"}
     # - {metric: cablingMismatches, comparison: Equal, value: "0"}
     # - {metric: preFecBer, comparison: LessThanOrEqual, value: "1e-6"}  # a site-chosen rate
     # Against expected versions: the profile names a ConfigMap of allowed

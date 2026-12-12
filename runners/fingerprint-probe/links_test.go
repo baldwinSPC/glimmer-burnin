@@ -35,6 +35,9 @@ func TestHealthyLinksReadAsZeroDegraded(t *testing.T) {
 		"pcieLinksDegraded":        "0",
 		"pcieGpuLinkSpeedBelowMax": "0", "pcieNicLinkSpeedBelowMax": "0", "pcieNvmeLinkSpeedBelowMax": "0",
 		"ethPortCount": "1", "ethPortsDown": "0", "ethPortSpeedMinGbps": "400",
+		"fabricLinkPortCount": "1", "fabricLinkPortsNotActive": "0", "fabricLinkPortsNotLinkUp": "0",
+		"fabricLinkRateMinGbps": "400", "fabricLinkWidthMin": "4",
+		// The deprecated names ride along, equal, on a node with an InfiniBand port.
 		"ibPortCount": "1", "ibPortsNotActive": "0", "ibPortsNotLinkUp": "0",
 		"ibPortRateMinGbps": "400", "ibPortWidthMin": "4",
 		"portsBelowExpectedSpeed":   "0",
@@ -61,6 +64,8 @@ func TestDegradedLinksShowEveryFault(t *testing.T) {
 		"pcieNvmeLinksDegraded": "n/a", "pcieNvmeLinkSpeedBelowMax": "n/a",
 		"pcieLinksDegraded": "1",
 		"ethPortCount":      "2", "ethPortsDown": "1", "ethPortSpeedMinGbps": "100",
+		"fabricLinkPortCount": "2", "fabricLinkPortsNotActive": "1", "fabricLinkPortsNotLinkUp": "1",
+		"fabricLinkRateMinGbps": "100", "fabricLinkWidthMin": "2",
 		"ibPortCount": "2", "ibPortsNotActive": "1", "ibPortsNotLinkUp": "1",
 		"ibPortRateMinGbps": "100", "ibPortWidthMin": "2",
 		// eth0 at 100, eth1 down, mlx5_0/1 down, mlx5_0/2 at 100: all four below 400.
@@ -96,7 +101,8 @@ func TestUnreadableLinksAreNotApplicableNeverZero(t *testing.T) {
 		"pcieGpuLinksDegraded", "pcieNicLinksDegraded", "pcieNvmeLinksDegraded", "pcieLinksDegraded",
 		"pcieGpuLinkSpeedBelowMax", "pcieNicLinkSpeedBelowMax", "pcieNvmeLinkSpeedBelowMax",
 		"ethPortCount", "ethPortsDown", "ethPortSpeedMinGbps",
-		"ibPortCount", "ibPortsNotActive", "ibPortsNotLinkUp", "ibPortRateMinGbps", "ibPortWidthMin",
+		"fabricLinkPortCount", "fabricLinkPortsNotActive", "fabricLinkPortsNotLinkUp", "fabricLinkRateMinGbps",
+		"fabricLinkWidthMin",
 		"portsBelowExpectedSpeed", "pcieUpstreamLinksDegraded", "pcieDevicesAerFatal",
 		"pcieDevicesAerNonfatal", "pcieAerCorrectableTotal", "pcieLinksBelowExpectedWidth",
 	} {
@@ -104,6 +110,7 @@ func TestUnreadableLinksAreNotApplicableNeverZero(t *testing.T) {
 			t.Errorf("%s = %q on an unreadable host, want n/a", k, got[k])
 		}
 	}
+	assertNoInfiniBandNames(t, got, "an unreadable host")
 }
 
 func TestLinkFileParsing(t *testing.T) {
@@ -179,10 +186,49 @@ func TestPerDeviceWidthExpectationComesFromTheProfile(t *testing.T) {
 func TestExcludedInterfacesAreNotPorts(t *testing.T) {
 	got := linksCfg(t, "degraded", linkConfig{exclude: []string{"eth1", "mlx5_0"}})
 	expect(t, got, map[string]string{
-		"ethPortCount": "1", "ethPortsDown": "0", "ibPortCount": "0", "ibPortsNotActive": "0",
+		"ethPortCount": "1", "ethPortsDown": "0", "fabricLinkPortCount": "0", "fabricLinkPortsNotActive": "0",
 	})
+	assertNoInfiniBandNames(t, got, "a node whose only InfiniBand device is excluded")
 	cfg := linkConfig{exclude: []string{"eth*"}}
 	if !cfg.excluded("eth0") || cfg.excluded("ib0") {
 		t.Error("glob match is wrong")
+	}
+}
+
+// assertNoInfiniBandNames fails on any ib* key: a node with no InfiniBand port
+// (an Ethernet fabric such as Ultra Ethernet) reports the neutral names only.
+func assertNoInfiniBandNames(t *testing.T, got map[string]string, where string) {
+	t.Helper()
+	for k, v := range got {
+		if strings.HasPrefix(k, "ib") && len(k) > 2 && k[2] >= 'A' && k[2] <= 'Z' {
+			t.Errorf("%s = %q on %s; an InfiniBand-named key with no InfiniBand port", k, v, where)
+		}
+	}
+}
+
+// An Ethernet fabric: the healthy tree with its one InfiniBand device left out
+// leaves an Ethernet port and a RoCE port, and the link metrics come out under
+// the neutral names alone, counting no InfiniBand port.
+func TestEthernetFabricReportsNeutralNamesOnly(t *testing.T) {
+	got := linksCfg(t, "healthy", linkConfig{exclude: []string{"mlx5_0"}})
+	expect(t, got, map[string]string{"fabricLinkPortCount": "0", "fabricLinkPortsNotActive": "0", "ethPortCount": "1"})
+	assertNoInfiniBandNames(t, got, "an Ethernet-fabric node")
+}
+
+// Wherever both are reported, the deprecated name carries exactly the neutral
+// name's value, and every neutral link metric has its deprecated twin.
+func TestDeprecatedInfiniBandNamesEqualTheNeutralOnes(t *testing.T) {
+	for _, tree := range []string{"healthy", "degraded"} {
+		got := links(t, tree, "")
+		for neutral, old := range deprecatedIBNames {
+			nv, nok := got[neutral]
+			if !nok {
+				// The PHY metrics come from phy.go, not here.
+				continue
+			}
+			if ov, ook := got[old]; !ook || ov != nv {
+				t.Errorf("%s: %s = %q but %s = %q, %v", tree, neutral, nv, old, ov, ook)
+			}
+		}
 	}
 }

@@ -3870,32 +3870,32 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortCount": {
-		Name: "ibPortCount", Unit: UnitNone,
+	"fabricLinkPortCount": {
+		Name: "fabricLinkPortCount", Unit: UnitNone,
 		Description:  "InfiniBand ports (link_layer InfiniBand). RoCE ports are Ethernet interfaces and counted in ethPortCount, not here",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortsNotActive": {
-		Name: "ibPortsNotActive", Unit: UnitNone,
+	"fabricLinkPortsNotActive": {
+		Name: "fabricLinkPortsNotActive", Unit: UnitNone,
 		Description:  "InfiniBand ports whose logical state is not ACTIVE (INIT, ARMED, DOWN). Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortsNotLinkUp": {
-		Name: "ibPortsNotLinkUp", Unit: UnitNone,
-		Description:  "InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which ibPortsNotActive alone does not",
+	"fabricLinkPortsNotLinkUp": {
+		Name: "fabricLinkPortsNotLinkUp", Unit: UnitNone,
+		Description:  "InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which fabricLinkPortsNotActive alone does not",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortRateMinGbps": {
-		Name: "ibPortRateMinGbps", Unit: UnitGigabitsPerSecond,
+	"fabricLinkRateMinGbps": {
+		Name: "fabricLinkRateMinGbps", Unit: UnitGigabitsPerSecond,
 		Description:  "lowest signalling rate, in Gbps, among InfiniBand ports that are ACTIVE (/sys/class/infiniband/*/ports/*/rate). A 400G port that came up at 100G reads 100. n/a when none is active. Gate GreaterThanOrEqual the rate the profile expects",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortWidthMin": {
-		Name: "ibPortWidthMin", Unit: UnitNone,
+	"fabricLinkWidthMin": {
+		Name: "fabricLinkWidthMin", Unit: UnitNone,
 		Description:  "narrowest lane count (the 4 of 4X) among ACTIVE InfiniBand ports. n/a when none is active or a rate string does not carry one. Gate GreaterThanOrEqual the width the profile expects",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -4706,26 +4706,26 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibSymbolErrorsDelta": {
-		Name: "ibSymbolErrorsDelta", Unit: UnitNone,
+	"fabricLinkSymbolErrorsDelta": {
+		Name: "fabricLinkSymbolErrorsDelta", Unit: UnitNone,
 		Description:  "InfiniBand symbol_error added over the window, summed over ports: the signal-integrity counter of the link. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibLinkErrorRecoveryDelta": {
-		Name: "ibLinkErrorRecoveryDelta", Unit: UnitNone,
+	"fabricLinkErrorRecoveryDelta": {
+		Name: "fabricLinkErrorRecoveryDelta", Unit: UnitNone,
 		Description:  "InfiniBand link_error_recovery added over the window: the link retrained after errors. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibLinkDownedDelta": {
-		Name: "ibLinkDownedDelta", Unit: UnitNone,
+	"fabricLinkDownedDelta": {
+		Name: "fabricLinkDownedDelta", Unit: UnitNone,
 		Description:  "InfiniBand link_downed added over the window: the link dropped and came back. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortRcvErrorsDelta": {
-		Name: "ibPortRcvErrorsDelta", Unit: UnitNone,
+	"fabricLinkRcvErrorsDelta": {
+		Name: "fabricLinkRcvErrorsDelta", Unit: UnitNone,
 		Description:  "InfiniBand port_rcv_errors added over the window. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -4736,8 +4736,8 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	"ibSymbolErrorsTotal": {
-		Name: "ibSymbolErrorsTotal", Unit: UnitNone,
+	"fabricLinkSymbolErrorsTotal": {
+		Name: "fabricLinkSymbolErrorsTotal", Unit: UnitNone,
 		Description:  "symbol_error since the counters were last reset, summed over InfiniBand ports. Evidence for the same reason as ethRxCrcErrorsTotal; n/a when any port lacks the counter",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,

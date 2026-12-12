@@ -533,10 +533,6 @@ events. A threshold may use a vendor-neutral alias instead:
 | `lastAcceleratorFaultCode` | `lastXidCode` |
 | `acceleratorFaultSource`, `acceleratorFaultSourceDetail`, `acceleratorFaultLogDropped`, `acceleratorFaultWindowsWatched`, `acceleratorFaultsPreexisting` | `xidSource`, `xidSourceDetail`, `xidLogDropped`, `xidWindowsWatched`, `xidPreexisting` |
 | `driverRefusedReads` | `nvmlUnsupported` |
-| `fabricLinkPortCount`, `fabricLinkPortsNotActive`, `fabricLinkPortsNotLinkUp` | `ibPortCount`, `ibPortsNotActive`, `ibPortsNotLinkUp` |
-| `fabricLinkRateMinGbps`, `fabricLinkWidthMin` | `ibPortRateMinGbps`, `ibPortWidthMin` |
-| `fabricLinkSymbolErrorsDelta`, `fabricLinkSymbolErrorsTotal` | `ibSymbolErrorsDelta`, `ibSymbolErrorsTotal` |
-| `fabricLinkErrorRecoveryDelta`, `fabricLinkDownedDelta`, `fabricLinkRcvErrorsDelta` | `ibLinkErrorRecoveryDelta`, `ibLinkDownedDelta`, `ibPortRcvErrorsDelta` |
 
 An alias is resolved where a threshold meets the result. The linter,
 aggregation, Pair and soak evaluation all treat it as its canonical name, so
@@ -544,6 +540,43 @@ an alias of an evidence label is refused exactly as the label is. Results,
 statuses and envelopes still carry only the canonical name, and the old names
 keep working. A violation names the threshold as you wrote it. The table lives
 in `pkg/contract/aliases.go`.
+
+### Fabric link metrics: `fabricLink*` names, `ib*` deprecated
+
+fingerprint-probe's fabric link metrics are registered under fabric-neutral
+names (#685). The InfiniBand names they were first reported under are
+deprecated aliases. A threshold on either name reads the same value, so
+existing profiles keep working, but write new gates on the neutral names:
+
+| Canonical name | Deprecated name |
+|---|---|
+| `fabricLinkPortCount` | `ibPortCount` |
+| `fabricLinkPortsNotActive` | `ibPortsNotActive` |
+| `fabricLinkPortsNotLinkUp` | `ibPortsNotLinkUp` |
+| `fabricLinkRateMinGbps` | `ibPortRateMinGbps` |
+| `fabricLinkWidthMin` | `ibPortWidthMin` |
+| `fabricLinkSymbolErrorsDelta` | `ibSymbolErrorsDelta` |
+| `fabricLinkSymbolErrorsTotal` | `ibSymbolErrorsTotal` |
+| `fabricLinkErrorRecoveryDelta` | `ibLinkErrorRecoveryDelta` |
+| `fabricLinkDownedDelta` | `ibLinkDownedDelta` |
+| `fabricLinkRcvErrorsDelta` | `ibPortRcvErrorsDelta` |
+
+What each one counts is unchanged: ports whose link layer is InfiniBand. RoCE
+and plain Ethernet ports are counted under the `eth*` names.
+
+Unlike the aliases above, the deprecated names still appear in results for a
+while. On a node with an InfiniBand port, the probe reports both names with the
+same value. On a node with none, such as an Ultra Ethernet or RoCE-only fabric,
+it reports only the `fabricLink*` names. Runner images published before the
+rename report only the `ib*` names. Every combination is resolved where the
+threshold meets the result. A gate on `ibPortsNotActive` reads
+`fabricLinkPortsNotActive` when that is all the node reported, and a gate on
+`fabricLinkPortsNotActive` reads `ibPortsNotActive` from an older image. The
+two spellings pass and fail together. The table is `deprecatedMetricNames` in
+`pkg/contract/aliases.go`.
+
+The libfabric runner, `fabric-bw`, has always reported neutral names
+(`linkState`, `linkRateGbps`, `linkWidth`) and no `ib*` name on any provider.
 
 ## Fault gates: what fails a node, and where
 
