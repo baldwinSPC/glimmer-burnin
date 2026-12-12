@@ -509,6 +509,7 @@ void testReferenceDigest() {
   char buf[256];
   auto render = [&](bool have, unsigned long long prior) {
     std::FILE *f = std::tmpfile();
+    if (f == nullptr) return std::string("tmpfile failed");
     printReferenceDigest(f, 77, 5, have, prior);
     std::rewind(f);
     const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
