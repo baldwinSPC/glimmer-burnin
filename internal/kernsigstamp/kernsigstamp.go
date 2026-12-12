@@ -34,12 +34,13 @@ const HeaderName = "kernsig_table.h"
 
 // HeaderDirs are the kmsg/ directories (under runners/) that the generator
 // writes the header into: the six soak runners, the four link soaks, cpu-bench,
-// and vram-pattern-rocm (#953). The NVIDIA memory runners' copies (#952) are
+// and the two ROCm memory runners, vram-pattern-rocm and memory-bw-rocm (#953). The NVIDIA memory runners' copies (#952) are
 // held to these by runners/sharedsource_test.go.
 var HeaderDirs = []string{
 	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
 	"power-swing-rocm/kmsg", "pcie-link-soak/kmsg", "pcie-link-soak-rocm/kmsg", "p2p-link-soak/kmsg",
 	"p2p-link-soak-rocm/kmsg", "cpu-bench/kmsg", "vram-pattern-rocm/kmsg",
+	"memory-bw-rocm/kmsg",
 }
 
 // MachineCheckHeaderName is the host machine-check table, carried only where a

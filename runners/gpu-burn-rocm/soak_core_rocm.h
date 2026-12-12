@@ -1153,9 +1153,10 @@ inline std::string rasCardId(const DeviceCtx &d) {
 	return d.card.pciAddress.empty() ? "device" + std::to_string(d.index) : d.card.pciAddress;
 }
 
-// snapshotRas re-reads one device's per-block counters and records every rise
-// since the window began in the devlog event stream. devlog::counter records
-// only increases, so a quiet block writes nothing.
+// snapshotRas re-reads one device's per-block counters and its retired-page
+// list, and records every rise since the window began in the devlog event
+// stream. devlog::counter records only increases, so a quiet block writes
+// nothing.
 inline void snapshotRas(DeviceCtx *d, double now) {
 	if (!d->card.found || now - d->rasLastSnapshotAt < kRasSnapshotS) return;
 	d->rasLastSnapshotAt = now;
@@ -1165,6 +1166,9 @@ inline void snapshotRas(DeviceCtx *d, double now) {
 		devlog::process().counter(d->index, at, "ras." + kv.first + ".ue", kv.second.ue);
 		devlog::process().counter(d->index, at, "ras." + kv.first + ".ce", kv.second.ce);
 		if (kv.second.hasDe) devlog::process().counter(d->index, at, "ras." + kv.first + ".de", kv.second.de);
+	}
+	if (delta.badState == amdras::State::Value) {
+		devlog::process().counter(d->index, devlog::wallNow(), "ras.bad_pages", delta.badPages);
 	}
 }
 

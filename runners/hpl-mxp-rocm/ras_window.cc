@@ -18,8 +18,9 @@
 // Protocol, on stdout (line-buffered):
 //   open                              once the start counters are read
 //   amd_ras_<block>_<c>_window=N ...  the deltas, printed by Close (relayed)
-//   RAS_WINDOW_FAIL: <why>            last, only when a ue or de rose
-// Exit 0: no ue or de rose. Exit 1: one did, and the wrapper Fails the run.
+//   amd_bad_pages_window=N|n/a        retired-page growth, printed by Close (relayed)
+//   RAS_WINDOW_FAIL: <why>            last, only when a ue or de rose or a page was retired
+// Exit 0: none did. Exit 1: one did, and the wrapper Fails the run.
 // Anything else means the window could not be read.
 
 #include <cstdio>
