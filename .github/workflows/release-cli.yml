@@ -7,11 +7,20 @@ name: release-cli
 # and are published only after a kernel has been verified on real hardware. A
 # CLI binary is run deliberately by a person or a provisioning script, so tagging
 # is the right trigger — nothing degrades a fleet because a tag was cut.
+#
+# A tag push no longer starts this directly: release.yml owns the tag trigger and
+# calls this workflow last, after the operator image and chart are published, so
+# a CLI release can no longer exist for a tag whose operator image does not.
+# Runner images are never published by a tag. Manual dispatch is unchanged (dry
+# run by default).
 on:
-  push:
-    # Release tags only: v, a digit, then anything. No branch filter is needed
-    # because there is no `branches:`; a push to a branch never starts this.
-    tags: ["v[0-9]*"]
+  workflow_call:
+    inputs:
+      release_notes_artifact:
+        description: "Name of an artifact holding notes.md, used as the release notes"
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
     inputs:
       dry_run:
@@ -171,6 +180,16 @@ jobs:
           tar -xzf /tmp/syft.tar.gz -C "${RUNNER_TEMP}/syft" syft
           echo "${RUNNER_TEMP}/syft" >> "$GITHUB_PATH"
 
+      # Release notes drafted by release.yml's read-only notes job from
+      # CHANGELOG.md. Data only: this job reads one file from it and runs
+      # nothing it contains.
+      - name: Download the drafted release notes
+        if: ${{ inputs.release_notes_artifact != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.release_notes_artifact }}
+          path: ${{ runner.temp }}/release-notes
+
       - name: Release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -178,7 +197,9 @@ jobs:
           args: >-
             ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run)
                 && 'build --snapshot --clean'
-                || 'release --clean' }}
+                || (inputs.release_notes_artifact != ''
+                    && format('release --clean --release-notes={0}/release-notes/notes.md', runner.temp)
+                    || 'release --clean') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

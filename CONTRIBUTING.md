@@ -66,7 +66,14 @@ Releases are cut by a maintainer, and **publishing is manual on purpose**.
 - **A runner image is executed by a node's readiness gate**, so a bad tag
   degrades a whole fleet at once. Images are published through the
   `publish-runner` workflow (`workflow_dispatch`), never automatically, and only
-  after the kernel has been verified on real hardware.
+  after the kernel has been verified on real hardware. A release tag never
+  publishes one.
+- **An operator release is one tag.** Pushing `vX.Y.Z` runs `release.yml`,
+  which calls the operator image, chart and CLI workflows in that order, and
+  drafts the release notes from the tag's `CHANGELOG.md` section (stopping
+  before anything is published if there is none). Publish and pin any runner
+  image whose source changed before tagging; the operator stage refuses stale
+  pins. Each publish workflow can still be dispatched by hand.
 - **Published tags are immutable.** A tag is never re-published — not for a bug
   fix, not for a security fix. A node's gate pins a tag, so silently changing
   what it contains would change every node's verdict with no audit trail. Cut a

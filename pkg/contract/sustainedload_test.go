@@ -77,6 +77,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindMemoryRetention: true,
 		contract.KindVRAMPattern:     true,
 		contract.KindXPUDiag:         true,
+		contract.KindRVSDiag:         true,
 		contract.KindCPUBench:        true,
 		contract.KindCPUSoak:         true,
 		contract.KindDiskSoak:        true,
@@ -127,6 +128,8 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		// elapsedS floor would fail every segment. A later decision.
 		contract.KindCPUSoak: false, contract.KindDiskSoak: false,
 		contract.KindHPLMxP: false, contract.KindFabricBW: false,
+		// A fixed diagnostic suite, like dcgm-diag: its length is not the duration.
+		contract.KindRVSDiag: false,
 		// No load at all: an out-of-band BMC read, and a reboot/power/link cycle.
 		contract.KindRedfishOOB: false, contract.KindNodeCycle: false,
 		// Holds load for its window, but its rounds are a pattern sweep with no

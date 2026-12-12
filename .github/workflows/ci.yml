@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue runs the required checks on the queued merge commit, so
+  # the four required jobs must run on merge_group too, or a queued PR waits
+  # forever for checks that never start.
+  merge_group:
   workflow_dispatch:
     inputs:
       all_runners:
@@ -538,6 +542,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           ALL: ${{ inputs.all_runners }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
@@ -570,6 +575,7 @@ jobs:
           else
             case "$EVENT" in
               pull_request) base="$BASE_SHA" ;;
+              merge_group)  base="$QUEUE_BASE_SHA" ;;
               push)         base="$BEFORE_SHA" ;;
               *)            base="" ;;
             esac
@@ -663,6 +669,10 @@ jobs:
           - runner: thermal-soak-rocm
             platform: linux/arm64
           - runner: gpu-burn-rocm
+            platform: linux/arm64
+          # rvs-diag builds AMD's ROCm Validation Suite from source against
+          # the ROCm devel image, which AMD publishes for amd64 only.
+          - runner: rvs-diag
             platform: linux/arm64
           - runner: hpl-mxp-rocm
             platform: linux/arm64
