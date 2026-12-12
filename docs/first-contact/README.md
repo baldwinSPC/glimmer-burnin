@@ -14,6 +14,10 @@ re-cabled. Each page below is the plan for that chance.
 | NVIDIA HGX H100 / H200 (8-GPU node) | [hgx-h100.md](hgx-h100.md) | [#772] |
 | AMD Instinct MI300X / MI325X / MI355X (8-GPU node) | [mi300x-class.md](mi300x-class.md) | [#775] |
 
+The step-by-step procedure for the first day (images, profile order, where
+captures are committed, and which ticket each step closes) is the
+[day-one runbook](../hardware/day-one.md).
+
 [#772]: https://github.com/baldwinSPC/glimmer-burnin/issues/772
 [#773]: https://github.com/baldwinSPC/glimmer-burnin/issues/773
 [#775]: https://github.com/baldwinSPC/glimmer-burnin/issues/775
