@@ -635,11 +635,14 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
   }
 
   // The denominator. Without a rated clock there is no portable percentage, and
-  // a missing nameplate is an UNJUDGED part rather than a slow one — Skip.
+  // a missing nameplate is an UNJUDGED part rather than a slow one — Error, not
+  // Skip (#969). A Skip needs positive evidence that the test does not apply
+  // (docs/runner-contract.md); an unreadable clock is missing evidence, and no
+  // part is known not to report one (integrated GB10 reports its boost).
   unsigned int ratedBoostMHz = 0;
   nvmlrt::Return rc = nvml.deviceGetMaxClockInfo(nvdev, nvmlrt::kClockSM, &ratedBoostMHz);
   if (rc != nvmlrt::kSuccess || ratedBoostMHz == 0) {
-    out->exitCode = kExitSkip;
+    out->exitCode = kExitError;
     out->reason = std::string("rated SM boost clock unavailable (") + nvml.errorString(rc) +
                  "); without a nameplate denominator the part is unjudged, not slow";
     return;

@@ -121,8 +121,10 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   `CLOCKPROBE_EXPECT_POWER_LIMIT_W` instead when a low cap is deliberate. The
   catalog is compiled in as `hwcatalog_gen.h` and the check as `spec_check.h`,
   both byte-identical to clockprobe's. Not compiled or run on hardware here.
-- No readable `pp_dpm_sclk` ladder → **skip** (exit 2): a part with no rated
-  clock is unjudged, not slow. An amdgpu device visible in sysfs that HIP
+- No readable `pp_dpm_sclk` ladder → **error** (exit 3): a part with no rated
+  clock is unjudged, not slow, and an unreadable ladder is missing evidence,
+  not evidence the test does not apply (#969). The power-shared APUs this
+  variant targets publish a ladder. An amdgpu device visible in sysfs that HIP
   cannot use → **error** (exit 3): hardware present, unjudged.
 
 ## Multi-device

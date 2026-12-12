@@ -159,15 +159,17 @@ evidence behind.
   probed.
 - **MIG is enabled.** SM clock is a device-wide property; a clock sampled from
   inside one MIG instance cannot be attributed to that instance's load.
-- **No rated SM boost clock.** Without a nameplate denominator there is no
-  portable percentage. A missing nameplate is an *unjudged* part, not a slow
-  one — this is stated explicitly in the `KindClockProbe` documentation and is
-  the rule this runner implements.
-
 ### Error (exit 3) — we do not know, and will not guess
 
 `Error` is not `Fail`. These paths mean the runner could not produce a verdict;
 none of them condemns the hardware.
+
+- **No rated SM boost clock.** Without a nameplate denominator there is no
+  portable percentage. A missing nameplate is an *unjudged* part, not a slow
+  one — and not a Skip either: a Skip needs positive evidence that the test
+  does not apply ([runner contract](../../docs/runner-contract.md)), and an
+  unreadable clock is missing evidence. No part is known not to report one
+  (#969).
 
 - An accelerator is visible but **`libnvidia-ml.so.1` cannot be loaded**. That
   is a container misconfiguration (`NVIDIA_DRIVER_CAPABILITIES` must include
