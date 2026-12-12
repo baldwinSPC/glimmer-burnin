@@ -181,14 +181,20 @@ func TestOutbox_CheckpointSurvivesAManagerRestart(t *testing.T) {
 		}
 		return false
 	})
-	select {
-	case <-woken:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the outbox did not wake the run when its checkpoint settled")
-	}
-	h.reconcile("run1")
-	if v, pending := h.run("run1").Annotations[pendingCheckpointAnnotation]; pending {
-		t.Errorf("the checkpoint landed but the run still marks %q pending", v)
+	// Every tracked delivery that settles wakes the run (the replayed Running
+	// envelope too, issue #635); a pass after the checkpoint's clears it.
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case <-woken:
+		case <-deadline:
+			t.Fatalf("the checkpoint landed but the run still marks %q pending",
+				h.run("run1").Annotations[pendingCheckpointAnnotation])
+		}
+		h.reconcile("run1")
+		if _, pending := h.run("run1").Annotations[pendingCheckpointAnnotation]; !pending {
+			break
+		}
 	}
 	if got := h.run("run1").Status.Phase; got != burninv1alpha1.RunRunning {
 		t.Errorf("phase = %q; replaying a checkpoint must not move the run", got)
