@@ -290,4 +290,6 @@ const (
 	PairRing                                         = v1alpha1.PairRing
 	PairBipartite                                    = v1alpha1.PairBipartite
 	PairRailByRail                                   = v1alpha1.PairRailByRail
+	KindPCIeLinkSoak                                 = v1alpha1.KindPCIeLinkSoak
+	KindGPUDirectStorage                             = v1alpha1.KindGPUDirectStorage
 )
