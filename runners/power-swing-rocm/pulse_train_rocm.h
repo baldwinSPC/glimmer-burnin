@@ -558,9 +558,9 @@ inline std::string setupDevice(Device *d) {
 	              static_cast<unsigned>(props.pciBusID), static_cast<unsigned>(props.pciDeviceID));
 	d->pci = pci;
 	if (d->index == 0) {
-		std::printf("gpu_name=%s\n", props.name);
-		std::printf("gfx_target=%s\n", props.gcnArchName);
-		std::printf("pci_bus_id=%s\n", pci);
+		std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(props.name).c_str());
+		std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(props.gcnArchName).c_str());
+		std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(pci).c_str());
 	}
 	d->card = soak::findCardForDevice(props.pciDomainID, props.pciBusID, props.pciDeviceID);
 
@@ -641,7 +641,13 @@ inline int run() {
 	std::printf("power_swing_mode=pulse\n");
 	std::printf("pulse_period_ms=%ld\n", s.cfg.periodMs);
 	std::printf("pulse_duty_pct=%ld\n", s.cfg.dutyPct);
-	std::printf("pulse_sync=%s\n", barrier.enabled ? "group-barrier" : shared ? "shared-clock" : "node");
+	if (barrier.enabled) {
+		std::printf("pulse_sync=group-barrier\n");
+	} else if (shared) {
+		std::printf("pulse_sync=shared-clock\n");
+	} else {
+		std::printf("pulse_sync=node\n");
+	}
 	std::fflush(stdout);
 	if (!klogAvailable) {
 		std::fprintf(stderr, "pulse: kernel log unavailable, amdgpu faults are not watched: %s\n", watch.Why().c_str());

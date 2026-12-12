@@ -28,7 +28,7 @@ func alignedRun(t *testing.T, thresholds string) *harness {
 	nodes := []string{"tray-a", "tray-b"}
 	run := budgeted(groupRun("run1", "rack", nodes...), "2800")
 	if thresholds != "" {
-		run.Annotations[rackpulse.AlignmentAnnotation()] = thresholds
+		run.Annotations[annotationRackPulseAlignment()] = thresholds
 	}
 	h := newHarness(t,
 		wattsNode(nodes[0], "1400"), wattsNode(nodes[1], "1400"),
@@ -100,7 +100,7 @@ func TestRackAlign_MalformedThresholdIsRefusedAtStart(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			nodes := []string{"tray-a", "tray-b"}
 			run := budgeted(groupRun("run1", "rack", nodes...), "2800")
-			run.Annotations[rackpulse.AlignmentAnnotation()] = c.thresholds
+			run.Annotations[annotationRackPulseAlignment()] = c.thresholds
 			h := newHarness(t,
 				wattsNode(nodes[0], "1400"), wattsNode(nodes[1], "1400"),
 				rackPulseTest("rack-step", c.kindMode),
@@ -143,7 +143,7 @@ func TestRackAlign_ShelfSeriesIsReadBackAndJudged(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			run := &burninv1alpha1.BurnInRun{ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "run1", Annotations: map[string]string{}}}
 			if c.thresholds != "" {
-				run.Annotations[rackpulse.AlignmentAnnotation()] = c.thresholds
+				run.Annotations[annotationRackPulseAlignment()] = c.thresholds
 			}
 			run.Status.Results = []burninv1alpha1.TestResult{
 				{Name: "rack-step", Kind: burninv1alpha1.KindPowerSwing, Nodes: []string{"tray-a", "tray-b"}, Phase: burninv1alpha1.RunPassed,
@@ -187,7 +187,7 @@ func TestRackAlign_ShelfSeriesIsReadBackAndJudged(t *testing.T) {
 // A shelf artifact whose payload is gone (evicted, deleted) is no shelf data.
 func TestRackAlign_AnEvictedShelfSeriesIsNoData(t *testing.T) {
 	run := &burninv1alpha1.BurnInRun{ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "run1",
-		Annotations: map[string]string{rackpulse.AlignmentAnnotation(): `{"maxShelfToNodePeakPct":200}`}}}
+		Annotations: map[string]string{annotationRackPulseAlignment(): `{"maxShelfToNodePeakPct":200}`}}}
 	run.Status.Results = []burninv1alpha1.TestResult{
 		{Name: "rack-step", Kind: burninv1alpha1.KindPowerSwing, Nodes: []string{"a", "b"}, Phase: burninv1alpha1.RunPassed,
 			Metrics: map[string]string{"pulseOnsetSpreadMs": "1", "pulseWindowStartUnixMs": "1", "pulseWindowEndUnixMs": "100", "pulsePowerPeakW": "10"}},

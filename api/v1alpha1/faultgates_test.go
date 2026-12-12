@@ -48,8 +48,6 @@ var faultCounterEvidenceOnly = map[string]string{
 	"fabricCountersSaturated": "absent wherever /sys/class/infiniband is not visible in the pod (RDMA " +
 		"namespace mode), so a default gate would fail nodes on pod configuration; gate it in a fabric " +
 		"profile whose pods see the RDMA devices",
-	"nvmeMediaErrorsDelta": "needs the NVMe SMART log, which needs CAP_SYS_ADMIN that a BurnInTest cannot " +
-		"grant (#302); disk-io.yaml carries the gate commented out, opt-in where the log can be read",
 	"fabricFecUncorrectableBlocksDelta": "also counted in fabricErrorDelta, which fabric-soak.yaml gates; " +
 		"mlx5 omits it rather than reporting n/a, so a gate of its own would fail every ConnectX node",
 

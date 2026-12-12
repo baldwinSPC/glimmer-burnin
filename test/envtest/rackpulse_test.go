@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/rackpulse"
 )
 
@@ -183,7 +184,7 @@ func TestRackPulseAlignmentWithoutTheShelfIsNeverAPass(t *testing.T) {
 			}
 			objs := rackPulseObjects(ns, nodes, "2800")
 			if c.thresholds != "" {
-				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations[rackpulse.AlignmentAnnotation()] = c.thresholds
+				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations[identity.Key(rackpulse.AlignmentAnnotationName)] = c.thresholds
 			}
 			create(t, objs...)
 

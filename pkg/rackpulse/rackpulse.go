@@ -33,7 +33,7 @@
 //
 // Nobody has run this on a rack, so no healthy range is known and the default
 // is EVIDENCE: the figures are reported and decide nothing. A site with a
-// number sets it in the BurnInRun annotation AlignmentAnnotation. A figure that
+// number sets it in the BurnInRun annotation AlignmentAnnotationName. A figure that
 // could not be computed — above all, no shelf reading inside the window —
 // leaves the alignment UNJUDGED, and once any threshold is configured the
 // result is then an Error. It is never a pass: a rack the shelf did not watch
@@ -49,13 +49,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
-// AlignmentAnnotation is the BurnInRun annotation carrying the thresholds,
-// under the configured label domain (pkg/identity).
-func AlignmentAnnotation() string { return identity.Key("rack-pulse-alignment") }
+// AlignmentAnnotationName is the name part of the BurnInRun annotation carrying
+// the thresholds. The operator builds the full key under the configured label
+// domain (identity.Key), so with the default domain it is
+// burnin.glimmer.ai/<name>. This package stays Kubernetes-free, so it names the
+// annotation by this part alone.
+const AlignmentAnnotationName = "rack-pulse-alignment"
 
 // ShelfArtifact is the artifact name redfish-oob returns its timed shelf
 // readings under.
@@ -111,39 +112,39 @@ func ParseThresholds(raw string) (Thresholds, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&t); err != nil {
 		return t, fmt.Errorf("annotation %s is not a valid rack alignment threshold (want e.g. "+
-			`{"maxOnsetSpreadMs":5,"minShelfToNodePeakPct":80}): %v`, AlignmentAnnotation(), err)
+			`{"maxOnsetSpreadMs":5,"minShelfToNodePeakPct":80}): %v`, AlignmentAnnotationName, err)
 	}
 	if dec.More() {
-		return t, fmt.Errorf("annotation %s holds more than one JSON value", AlignmentAnnotation())
+		return t, fmt.Errorf("annotation %s holds more than one JSON value", AlignmentAnnotationName)
 	}
 	// encoding/json matches field names case-insensitively, so a key spelt
 	// "maxOnsetSpreadMS" would be taken. Spelling is part of the contract here.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &keys); err != nil {
-		return t, fmt.Errorf("annotation %s: %v", AlignmentAnnotation(), err)
+		return t, fmt.Errorf("annotation %s: %v", AlignmentAnnotationName, err)
 	}
 	for k := range keys {
 		switch k {
 		case "maxOnsetSpreadMs", "minShelfToNodePeakPct", "maxShelfToNodePeakPct":
 		default:
 			return t, fmt.Errorf("annotation %s: unknown field %q (want maxOnsetSpreadMs, minShelfToNodePeakPct or "+
-				"maxShelfToNodePeakPct)", AlignmentAnnotation(), k)
+				"maxShelfToNodePeakPct)", AlignmentAnnotationName, k)
 		}
 	}
 	if !t.Configured() {
-		return t, fmt.Errorf("annotation %s sets no threshold; remove it to keep the figures evidence-only", AlignmentAnnotation())
+		return t, fmt.Errorf("annotation %s sets no threshold; remove it to keep the figures evidence-only", AlignmentAnnotationName)
 	}
 	for name, v := range map[string]*float64{
 		"maxOnsetSpreadMs": t.MaxOnsetSpreadMs, "minShelfToNodePeakPct": t.MinShelfToNodePeakPct,
 		"maxShelfToNodePeakPct": t.MaxShelfToNodePeakPct,
 	} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0) {
-			return t, fmt.Errorf("annotation %s: %s=%v must be a finite, non-negative number", AlignmentAnnotation(), name, *v)
+			return t, fmt.Errorf("annotation %s: %s=%v must be a finite, non-negative number", AlignmentAnnotationName, name, *v)
 		}
 	}
 	if t.MinShelfToNodePeakPct != nil && t.MaxShelfToNodePeakPct != nil && *t.MinShelfToNodePeakPct > *t.MaxShelfToNodePeakPct {
 		return t, fmt.Errorf("annotation %s: minShelfToNodePeakPct %v is above maxShelfToNodePeakPct %v",
-			AlignmentAnnotation(), *t.MinShelfToNodePeakPct, *t.MaxShelfToNodePeakPct)
+			AlignmentAnnotationName, *t.MinShelfToNodePeakPct, *t.MaxShelfToNodePeakPct)
 	}
 	return t, nil
 }
@@ -315,7 +316,7 @@ func Correlate(group map[string]string, shelf []ShelfSample, shelfSources int, t
 			}
 			if !have {
 				a.Unjudged = append(a.Unjudged, Finding{Index: index, Metric: metric,
-					Reason: fmt.Sprintf("%s could not be computed, so its threshold (%s) is unjudged, never passed", metric, AlignmentAnnotation())})
+					Reason: fmt.Sprintf("%s could not be computed, so its threshold (%s) is unjudged, never passed", metric, AlignmentAnnotationName)})
 				return
 			}
 			if (over && v > *bar) || (!over && v < *bar) {
@@ -324,7 +325,7 @@ func Correlate(group map[string]string, shelf []ShelfSample, shelfSources int, t
 					cmp = "below the minimum"
 				}
 				a.Violations = append(a.Violations, Finding{Index: index, Metric: metric,
-					Reason: fmt.Sprintf("%s %s is %s of %s set in %s", metric, format(v), cmp, format(*bar), AlignmentAnnotation())})
+					Reason: fmt.Sprintf("%s %s is %s of %s set in %s", metric, format(v), cmp, format(*bar), AlignmentAnnotationName)})
 			}
 		}
 		check(0, th.MaxOnsetSpreadMs, MetricOnsetSpread, haveSpread, spread, true)
