@@ -347,6 +347,13 @@ pkg/hwcatalog/predict/  `provenance: predicted` floors from catalog specs
                      (`burnin predict`): at most half of peak, a measured
                      reference may loosen and never tighten, a pass against
                      one is "Passed (provisional thresholds)" (#767).
+pkg/nodetelemetry/   the ONE node sampler every soak shares (#949): a field
+                     registry and a per-source Collector interface
+                     (registry.go; a source adds fields + collector in its own
+                     file), a Sampler at a fixed interval, and per-test Windows
+                     that write node-telemetry.jsonl and fold node* contract
+                     metrics. An unreadable field is omitted and counted, never
+                     zeroed. NO Kubernetes dependency (hack/invariants).
 pkg/kernsig/         the single table of kernel-log signatures: what a line
                      means, how bad it is, which PCI device it is about.
                      Runners carry generated copies (internal/kernsigstamp)

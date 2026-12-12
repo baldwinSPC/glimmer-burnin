@@ -827,6 +827,9 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 	// Catches the reverse drift: a name added to the registry but never
 	// declared here has not been reviewed as a cross-boundary commitment.
 	for _, name := range Registered() {
+		if nodeMetrics[name] {
+			continue // promised by TestNodeMetricsConsumersDependOn
+		}
 		if _, ok := want[name]; !ok {
 			t.Errorf("registry contains %q but this test does not; every canonical name is a promise to a consumer, so add it here deliberately", name)
 		}
