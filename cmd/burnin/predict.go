@@ -174,7 +174,7 @@ func writePredictedGEMM(w io.Writer, name string, res predict.GEMMResult) error 
 	b.WriteString("apiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInTest\nmetadata:\n")
 	fmt.Fprintf(&b, "  name: %s\n", name)
 	b.WriteString("  annotations:\n")
-	fmt.Fprintf(&b, "    burnin.glimmer.ai/provenance: %s\n", contract.ProvenancePredicted)
+	fmt.Fprintf(&b, "    %s: %s\n", annProvenance(), contract.ProvenancePredicted)
 	b.WriteString("spec:\n")
 	fmt.Fprintf(&b, "  kind: %s\n  scope: Node\n  durationSeconds: 60\n", predict.GEMMKind)
 	if n, ok := part.Platform.GPUsPerNode.Value, part.Platform.GPUsPerNode.Known(); ok && n > 0 {
@@ -185,7 +185,7 @@ func writePredictedGEMM(w io.Writer, name string, res predict.GEMMResult) error 
 	b.WriteString("---\napiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInProfile\nmetadata:\n")
 	fmt.Fprintf(&b, "  name: %s\n", name)
 	b.WriteString("  annotations:\n")
-	fmt.Fprintf(&b, "    burnin.glimmer.ai/provenance: %s\n", contract.ProvenancePredicted)
+	fmt.Fprintf(&b, "    %s: %s\n", annProvenance(), contract.ProvenancePredicted)
 	fmt.Fprintf(&b, "spec:\n  tests:\n    - testRef: %s\n      variants:\n", name)
 	for _, prec := range predict.GEMMPrecisions {
 		fmt.Fprintf(&b, "        - name: %s\n          axes: {precision: %s}\n", prec, prec)
@@ -231,8 +231,8 @@ func writePredictedTest(w io.Writer, name string, res predict.Result) error {
 	b.WriteString("apiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInTest\nmetadata:\n")
 	fmt.Fprintf(&b, "  name: %s\n", name)
 	b.WriteString("  annotations:\n")
-	fmt.Fprintf(&b, "    burnin.glimmer.ai/provenance: %s\n", contract.ProvenancePredicted)
-	fmt.Fprintf(&b, "    burnin.glimmer.ai/basis: %s\n", strconv.Quote(fmt.Sprintf(
+	fmt.Fprintf(&b, "    %s: %s\n", annProvenance(), contract.ProvenancePredicted)
+	fmt.Fprintf(&b, "    %s: %s\n", annBasis(), strconv.Quote(fmt.Sprintf(
 		"pkg/hwcatalog entry %s (%s); floors at most %g x peak; see each threshold's comment",
 		part.Key, part.Model, predict.SpecFraction)))
 	b.WriteString("spec:\n")

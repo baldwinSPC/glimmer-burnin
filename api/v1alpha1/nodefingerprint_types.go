@@ -2,6 +2,8 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // NodeFingerprintSpec selects the node whose hardware identity is captured.
@@ -182,7 +184,7 @@ const (
 	// change (hardware digest, or a firmware/swap/count/setting/identity change
 	// in the inventory) until a later BurnInRun covering the node passes. It says
 	// every verdict recorded for the node before the change describes other
-	// hardware. A node in this state also carries the label LabelRequalify, which
+	// hardware. A node in this state also carries the label LabelRequalify(), which
 	// is the selector an external scheduler uses to queue a re-qualification run.
 	ConditionNodeFingerprintVerdictStale = "VerdictStale"
 	ReasonVerdictStaleHardwareChanged    = "HardwareChanged"
@@ -192,10 +194,6 @@ const (
 	// passing BurnInRun that covers the node. It does not make the verdict stale.
 	ConditionNodeFingerprintSoftwareDrifted = "SoftwareDrifted"
 	ReasonSoftwareChanged                   = "SoftwareChanged"
-
-	// LabelRequalify is set to "true" on a NodeFingerprint while its
-	// VerdictStale condition is True, and removed when it clears.
-	LabelRequalify = "burnin.glimmer.ai/requalify"
 
 	// ReasonFingerprintBaselineCaptured marks the first capture for a node.
 	// There is nothing to compare against yet, so this is not evidence that the
@@ -235,6 +233,10 @@ const (
 	// transition to Drifted=True.
 	EventReasonHardwareDrift = "HardwareDrift"
 )
+
+// LabelRequalify is set to "true" on a NodeFingerprint while its
+// VerdictStale condition is True, and removed when it clears.
+func LabelRequalify() string { return identity.Key("requalify") }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion

@@ -444,10 +444,10 @@ func TestAFailedNodeStaysHeldUntilReleased(t *testing.T) {
 			}
 
 			held := getNode(t, bad)
-			if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+			if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold()]; !ok {
 				t.Fatalf("the failed node carries no failure hold: %v", held.Annotations)
 			}
-			if _, ok := held.Annotations[burninv1alpha1.AnnotationCordonOwner]; ok {
+			if _, ok := held.Annotations[burninv1alpha1.AnnotationCordonOwner()]; ok {
 				t.Error("the held node still carries the cordon stamp, which the reaper would undo once the run is gone")
 			}
 			switch tc.policy.EffectiveAction() {
@@ -482,19 +482,19 @@ func TestAFailedNodeStaysHeldUntilReleased(t *testing.T) {
 				}
 			}
 			reconcileNode()
-			if _, ok := getNode(t, bad).Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+			if _, ok := getNode(t, bad).Annotations[burninv1alpha1.AnnotationFailureHold()]; !ok {
 				t.Fatal("the hold did not survive the run's deletion and a node-side pass")
 			}
 
 			// The documented operator action.
-			stampNode(t, bad, map[string]string{burninv1alpha1.AnnotationReleaseHold: "now"}, getNode(t, bad).Spec.Unschedulable)
+			stampNode(t, bad, map[string]string{burninv1alpha1.AnnotationReleaseHold(): "now"}, getNode(t, bad).Spec.Unschedulable)
 			reconcileNode()
 			released := getNode(t, bad)
 			if released.Spec.Unschedulable || len(burninTaints(released)) != 0 {
 				t.Errorf("after release: unschedulable=%t taints=%v, want schedulable and untainted",
 					released.Spec.Unschedulable, burninTaints(released))
 			}
-			for _, k := range []string{burninv1alpha1.AnnotationFailureHold, burninv1alpha1.AnnotationReleaseHold} {
+			for _, k := range []string{burninv1alpha1.AnnotationFailureHold(), burninv1alpha1.AnnotationReleaseHold()} {
 				if _, ok := released.Annotations[k]; ok {
 					t.Errorf("after release the node still carries %s", k)
 				}

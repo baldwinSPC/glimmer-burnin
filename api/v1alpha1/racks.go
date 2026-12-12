@@ -1,5 +1,7 @@
 package v1alpha1
 
+import "github.com/baldwinSPC/glimmer-burnin/pkg/identity"
+
 // Racks and queueing.
 //
 // maxConcurrentNodes bounds one run's fan-out and admission stops two runs
@@ -31,7 +33,7 @@ const DefaultRackTopologyKey = "topology.kubernetes.io/zone"
 // draw under burn-in — a fleet inventory sync, or an administrator — as a
 // decimal number of watts. It is read, never written, by this operator, and it
 // overrides spec.racks.nodePowerWatts for that node.
-const AnnotationNodePowerWatts = "burnin.glimmer.ai/power-watts"
+func AnnotationNodePowerWatts() string { return identity.Key("power-watts") }
 
 // AnnotationLoadedSince is written on a NODE, beside the cordon-owner stamp and
 // in the same update, as the RFC3339 time at which a run cordoned it to put
@@ -41,13 +43,13 @@ const AnnotationNodePowerWatts = "burnin.glimmer.ai/power-watts"
 // own. It is removed with the stamp. A held node without it (an older operator,
 // or other tooling using the same stamp) counts as loaded long ago: it is
 // already drawing its power, so it is not a step still to come.
-const AnnotationLoadedSince = "burnin.glimmer.ai/loaded-since"
+func AnnotationLoadedSince() string { return identity.Key("loaded-since") }
 
 // LabelTray is a NODE label naming the tray (slot) a node occupies in its rack,
 // for example "07". It is only used to name a tray in a Rack-scope verdict;
 // a node without it is named by its node name. A compute tray is one node, so
 // a tray and a node are the same unit of work.
-const LabelTray = "burnin.glimmer.ai/tray"
+func LabelTray() string { return identity.Key("tray") }
 
 // RackPolicy bounds the burn-in load any one rack carries at once.
 //

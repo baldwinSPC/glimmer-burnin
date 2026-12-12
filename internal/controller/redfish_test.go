@@ -33,7 +33,7 @@ func bmcSecret(name string, labelled bool, data map[string][]byte) *corev1.Secre
 		Data:       data,
 	}
 	if labelled {
-		s.Labels = map[string]string{burninv1alpha1.BMCCredentialLabel: "true"}
+		s.Labels = map[string]string{burninv1alpha1.BMCCredentialLabel(): "true"}
 	}
 	return s
 }
@@ -46,12 +46,12 @@ func TestRun_RedfishCredentialSecretMustOptIn(t *testing.T) {
 		secret *corev1.Secret
 		want   string
 	}{
-		{"unlabelled", bmcSecret("bmc", false, bmcData), burninv1alpha1.BMCCredentialLabel},
+		{"unlabelled", bmcSecret("bmc", false, bmcData), burninv1alpha1.BMCCredentialLabel()},
 		{"labelled false", func() *corev1.Secret {
 			s := bmcSecret("bmc", true, bmcData)
-			s.Labels[burninv1alpha1.BMCCredentialLabel] = "false"
+			s.Labels[burninv1alpha1.BMCCredentialLabel()] = "false"
 			return s
-		}(), burninv1alpha1.BMCCredentialLabel},
+		}(), burninv1alpha1.BMCCredentialLabel()},
 		{"no password", bmcSecret("bmc", true, map[string][]byte{"username": []byte("admin")}), `no "password" key`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

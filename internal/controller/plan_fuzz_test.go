@@ -31,7 +31,7 @@ func FuzzLoadPlan(f *testing.F) {
 			t.Fatalf("decompressPlan expanded to %d bytes, over the %d cap", len(out), maxDecompressedPlanBytes)
 		}
 		run := &burninv1alpha1.BurnInRun{ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{planAnnotation: annotation},
+			Annotations: map[string]string{planAnnotation(): annotation},
 		}}
 		p, present, err := loadPlan(run)
 		if !present {

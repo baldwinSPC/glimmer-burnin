@@ -272,10 +272,10 @@ func TestAThresholdViolationIsAHardwareFailAndNotAnError(t *testing.T) {
 		if !n.Spec.Unschedulable {
 			return fmt.Errorf("node %s is schedulable — a node that failed acceptance went back to the scheduler", node)
 		}
-		if _, ok := n.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationFailureHold()]; !ok {
 			return fmt.Errorf("node %s carries no failure hold", node)
 		}
-		if _, ok := n.Annotations[burninv1alpha1.AnnotationCordonOwner]; ok {
+		if _, ok := n.Annotations[burninv1alpha1.AnnotationCordonOwner()]; ok {
 			return fmt.Errorf("node %s still carries the run's cordon stamp", node)
 		}
 		return nil
@@ -285,7 +285,7 @@ func TestAThresholdViolationIsAHardwareFailAndNotAnError(t *testing.T) {
 	// running operator.
 	requestHoldRelease(t, node)
 	eventually(t, 2*time.Minute, "the release to clear the hold", func() error {
-		if _, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHold]; ok {
+		if _, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHold()]; ok {
 			return fmt.Errorf("node %s is still held", node)
 		}
 		return nil
@@ -298,14 +298,14 @@ func TestAThresholdViolationIsAHardwareFailAndNotAnError(t *testing.T) {
 func requestHoldRelease(t *testing.T, node string) {
 	t.Helper()
 	n := getNode(t, node)
-	if _, held := n.Annotations[burninv1alpha1.AnnotationFailureHold]; !held {
+	if _, held := n.Annotations[burninv1alpha1.AnnotationFailureHold()]; !held {
 		return
 	}
 	patch := client.MergeFrom(n.DeepCopy())
 	if n.Annotations == nil {
 		n.Annotations = map[string]string{}
 	}
-	n.Annotations[burninv1alpha1.AnnotationReleaseHold] = time.Now().UTC().Format(time.RFC3339)
+	n.Annotations[burninv1alpha1.AnnotationReleaseHold()] = time.Now().UTC().Format(time.RFC3339)
 	if err := k8s.Patch(context.Background(), n, patch); err != nil {
 		t.Errorf("request release of %s: %v", node, err)
 	}
@@ -554,11 +554,11 @@ func TestAGroupScopeRunRendezvousEveryRankThroughOneService(t *testing.T) {
 	// #414's flake lived: a listening socket's accept backlog can hold more
 	// than one pending connection, so if two workers connect while ONE nc -l
 	// is up, the KERNEL completes both TCP handshakes — both clients see their
-	// connect() succeed — but that nc instance calls accept() only once, and
+	// connect succeed — but that nc instance calls accept() only once, and
 	// when it exits to let the next loop iteration reopen the port, whichever
 	// connection was still queued in its backlog is silently RESET, never
 	// serviced. The worker on the reset end had already returned success from
-	// connect() and moved on, so nothing retries, and the root hangs forever
+	// connect and moved on, so nothing retries, and the root hangs forever
 	// waiting for a rank that believes it already joined.
 	//
 	// The fix is not a bigger backlog or a shorter window — the race is

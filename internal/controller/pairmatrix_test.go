@@ -45,7 +45,7 @@ func driveMatrix(t *testing.T, h *harness, bad map[string]bool) int {
 		liveByNode := map[string]string{}
 		liveTests := map[string]bool{}
 		for _, pod := range h.livePods("run1") {
-			test, node := pod.Labels[labelTest], pod.Labels[labelNode]
+			test, node := pod.Labels[labelTest()], pod.Labels[labelNode()]
 			if other, ok := liveByNode[node]; ok && other != test {
 				t.Fatalf("node %s carries live pods of two pairs at once (%s and %s)", node, other, test)
 			}
@@ -57,8 +57,8 @@ func driveMatrix(t *testing.T, h *harness, bad map[string]bool) int {
 		}
 
 		for _, pod := range h.livePods("run1") {
-			test := pod.Labels[labelTest]
-			switch pod.Labels[labelPairRole] {
+			test := pod.Labels[labelTest()]
+			switch pod.Labels[labelPairRole()] {
 			case pairRoleServer:
 				if pod.Status.Phase == "" || pod.Status.Phase == corev1.PodPending {
 					h.readyPod(pod)
@@ -82,7 +82,7 @@ func driveMatrix(t *testing.T, h *harness, bad map[string]bool) int {
 		t.Logf("result %s %v %s %s", r.Name, r.Nodes, r.Phase, r.Message)
 	}
 	for _, pod := range h.allPods("run1") {
-		t.Logf("pod %s %s %s %s", pod.Name, pod.Labels[labelTest], pod.Labels[labelNode], pod.Status.Phase)
+		t.Logf("pod %s %s %s %s", pod.Name, pod.Labels[labelTest()], pod.Labels[labelNode()], pod.Status.Phase)
 	}
 	t.Logf("phase %s conds %+v", run.Status.Phase, run.Status.Conditions)
 	t.Fatal("the matrix did not settle within 400 passes")

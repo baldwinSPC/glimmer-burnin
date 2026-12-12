@@ -71,7 +71,7 @@ func (r *BurnInRunReconciler) rackVerdictSkeleton(
 			continue
 		}
 		rackOf[name] = rack
-		tray := burninv1alpha1.RackTray{Node: name, Tray: node.Labels[burninv1alpha1.LabelTray]}
+		tray := burninv1alpha1.RackTray{Node: name, Tray: node.Labels[burninv1alpha1.LabelTray()]}
 		trays[rack] = append(trays[rack], tray)
 		topo.place(&node, tray)
 	}

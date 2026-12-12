@@ -132,7 +132,7 @@ func TestRackRamp_HoldsTheSecondNodeUntilTheStepAgesOut(t *testing.T) {
 	for name := range h.pods("run1") {
 		loaded = name
 	}
-	if v := h.node(loaded).Annotations[burninv1alpha1.AnnotationLoadedSince]; v != h.nowVal.Format(time.RFC3339) {
+	if v := h.node(loaded).Annotations[burninv1alpha1.AnnotationLoadedSince()]; v != h.nowVal.Format(time.RFC3339) {
 		t.Errorf("loaded-since on %s = %q, want %s", loaded, v, h.nowVal.Format(time.RFC3339))
 	}
 
@@ -147,7 +147,7 @@ func TestRackRamp_HoldsTheSecondNodeUntilTheStepAgesOut(t *testing.T) {
 	}
 	h.reconcileUntilSettled("run1")
 	for _, n := range []string{"spark-a", "spark-b"} {
-		if v, ok := h.node(n).Annotations[burninv1alpha1.AnnotationLoadedSince]; ok {
+		if v, ok := h.node(n).Annotations[burninv1alpha1.AnnotationLoadedSince()]; ok {
 			t.Errorf("node %s kept loaded-since %q after release", n, v)
 		}
 	}

@@ -229,7 +229,7 @@ func TestAStopThatCannotBeConfirmedSaysSo(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	name := s.started(t)
-	label := LabelRun + "=0123456789abcdef"
+	label := LabelRun() + "=0123456789abcdef"
 	logs := s.logged()
 	if len(logs) != 1 || !strings.Contains(logs[0], "container "+name+" may still be running") ||
 		!strings.Contains(logs[0], "Cannot connect") || !strings.Contains(logs[0], label) {
@@ -244,7 +244,7 @@ func TestAStopThatCannotBeConfirmedSaysSo(t *testing.T) {
 // and with the run's label when the runtime has one.
 func TestEveryContainerIsNamedAndLabelledWithItsRun(t *testing.T) {
 	labelled := strings.Join((&CLIRuntime{Binary: "docker", RunID: "abc"}).args(RunSpec{Image: "i:1"}, "burnin-x"), " ")
-	if !strings.HasPrefix(labelled, "run --rm --name burnin-x --label "+LabelRun+"=abc ") {
+	if !strings.HasPrefix(labelled, "run --rm --name burnin-x --label "+LabelRun()+"=abc ") {
 		t.Errorf("args = %s, want the name and the run label", labelled)
 	}
 	plain := strings.Join((&CLIRuntime{Binary: "docker"}).args(RunSpec{Image: "i:1"}, "burnin-x"), " ")

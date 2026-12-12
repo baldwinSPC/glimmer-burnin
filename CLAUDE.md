@@ -319,6 +319,16 @@ Public packages — importable by other projects:
 ```
 pkg/contract/        versioned delivery envelope + metric-name registry
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/identity/        builds EVERY label, annotation and taint key from the one
+                     label domain (--label-domain / chart labelDomain /
+                     BURNIN_LABEL_DOMAIN; default glimmer.ai): Key("x") is
+                     burnin.<domain>/x, NodeLabel("x") is <domain>/x. Keys are
+                     functions, never constants or package-level vars, because
+                     the domain is set after flags parse. A test fails any key
+                     literal outside it. The API group burnin.glimmer.ai is
+                     FIXED (identity.APIGroup), and so are names built on it:
+                     the cordon-cleanup finalizer, the Lease, schema IDs.
+                     docs/label-domain.md has the migration.
 pkg/runner/          runner exit-code + key=value stdout parsing
                      NO Kubernetes dependency. Measured: 0 k8s modules.
 pkg/verdict/         threshold evaluation, no I/O; also the fleet-relative

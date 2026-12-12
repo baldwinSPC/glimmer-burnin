@@ -82,7 +82,7 @@ func (h *harness) cyclePod(run, role string) *corev1.Pod {
 	h.t.Helper()
 	for i := 0; i < 10; i++ {
 		for _, p := range h.allPods(run) {
-			if p.Labels[labelCycleStep] == role {
+			if p.Labels[labelCycleStep()] == role {
 				return p
 			}
 		}
@@ -263,7 +263,7 @@ func TestCycle_NoActionOnAnUncordonedNode(t *testing.T) {
 		t.Errorf("attempt message = %q", res.Attempts[0].Message)
 	}
 	for _, p := range h.allPods("run1") {
-		if strings.HasSuffix(p.Labels[labelCycleStep], "-act") {
+		if strings.HasSuffix(p.Labels[labelCycleStep()], "-act") {
 			t.Errorf("an action pod %s was created on an uncordoned node", p.Name)
 		}
 	}
@@ -335,7 +335,7 @@ func TestCycle_PowerCycleResetsFromOffTheNodeWithEgressPinned(t *testing.T) {
 	h.finishPod(h.cyclePod("run1", "base"), 0, probeFull, "")
 	h.reconcile("run1")
 	act := h.cyclePod("run1", "c1-act")
-	if act.Labels[labelOutOfBand] != "true" || len(act.Spec.NodeSelector) != 0 {
+	if act.Labels[labelOutOfBand()] != "true" || len(act.Spec.NodeSelector) != 0 {
 		t.Errorf("reset pod is not off-node: labels %v selector %v", act.Labels, act.Spec.NodeSelector)
 	}
 	if envOf(act, "BURNIN_CYCLE_ACTION") != "power-cycle" || envOf(act, "BURNIN_CYCLE_RESET_TYPE") != "PowerCycle" ||
@@ -427,7 +427,7 @@ func TestCycle_LinkFlapOnAnUncordonedNodeIsRefused(t *testing.T) {
 	// Somebody else's run holds the node's cordon decision: the run's own
 	// cordon declines, and the node stays schedulable.
 	n := h.node("spark-a")
-	n.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwner: "someone-else"}
+	n.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwner(): "someone-else"}
 	if err := h.c.Update(context.Background(), n); err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestCycle_LinkFlapOnAnUncordonedNodeIsRefused(t *testing.T) {
 		h.reconcile("run1")
 	}
 	for _, p := range h.allPods("run1") {
-		if p.Labels[labelTest] == "cycle" {
+		if p.Labels[labelTest()] == "cycle" {
 			t.Errorf("a link-flap pod %s exists on an uncordoned node", p.Name)
 		}
 	}

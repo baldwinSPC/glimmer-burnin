@@ -3,6 +3,8 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Node policy: what a run checks before it takes a node, what it does about the
@@ -34,7 +36,7 @@ const (
 	// would never receive one.
 	PreflightHostnameLabel PreflightCheck = "HostnameLabel"
 	// PreflightNotHeld: no target is held out of service by an earlier run's
-	// failure policy (AnnotationFailureHold). That node is waiting for a human;
+	// failure policy (AnnotationFailureHold()). That node is waiting for a human;
 	// running on it again would either be blocked by its taint or overwrite the
 	// record of why it was taken out.
 	PreflightNotHeld PreflightCheck = "NotHeld"
@@ -231,7 +233,7 @@ const (
 	// opt-in.
 	FailureRelease FailureAction = "Release"
 	// FailureKeepCordoned leaves each failed node unschedulable and records a
-	// failure hold on it (AnnotationFailureHold) for a human to clear. The
+	// failure hold on it (AnnotationFailureHold()) for a human to clear. The
 	// DEFAULT: a node that failed acceptance must not go back to the scheduler
 	// on the strength of nobody having acted yet.
 	FailureKeepCordoned FailureAction = "KeepCordoned"
@@ -243,7 +245,7 @@ const (
 )
 
 // DefaultFailureTaintKey is the taint key FailureTaint uses when none is set.
-const DefaultFailureTaintKey = "burnin.glimmer.ai/failed"
+func DefaultFailureTaintKey() string { return identity.Key("failed") }
 
 // FailureTaintSpec is the taint spec.onFailure.taint adds.
 type FailureTaintSpec struct {
@@ -264,7 +266,7 @@ type FailureTaintSpec struct {
 // Passed, Error and Cancelled runs always release. Only the nodes a Failed
 // result names are held — a node that passed in the same run goes back.
 //
-// A held node carries AnnotationFailureHold, and no cordon stamp, so the
+// A held node carries AnnotationFailureHold(), and no cordon stamp, so the
 // orphaned-cordon reaper leaves it alone and no later run treats it as its
 // own. It is released by a human: `burnin release <node>`, or by setting
 // AnnotationReleaseHold on the node, which the operator acts on — restoring
@@ -295,21 +297,21 @@ func (f *FailurePolicy) EffectiveAction() FailureAction {
 	return f.Action
 }
 
-const (
-	// AnnotationFailureHold is written on a NODE that a Failed run kept out of
-	// service under spec.onFailure. Its value is JSON (FailureHoldRecord): the
-	// run, the action, what the node's schedulability was before the run, and
-	// the taint and label added — everything the release needs to undo exactly
-	// what the hold did and nothing else.
-	AnnotationFailureHold = "burnin.glimmer.ai/failure-hold"
+const ()
 
-	// AnnotationReleaseHold is set on a NODE by a human (or `burnin release`) to
-	// clear a failure hold. Any non-empty value. The operator removes it along
-	// with the hold.
-	AnnotationReleaseHold = "burnin.glimmer.ai/release-hold"
-)
+// AnnotationFailureHold is written on a NODE that a Failed run kept out of
+// service under spec.onFailure. Its value is JSON (FailureHoldRecord): the
+// run, the action, what the node's schedulability was before the run, and
+// the taint and label added — everything the release needs to undo exactly
+// what the hold did and nothing else.
+func AnnotationFailureHold() string { return identity.Key("failure-hold") }
 
-// FailureHoldRecord is the value of AnnotationFailureHold.
+// AnnotationReleaseHold is set on a NODE by a human (or `burnin release`) to
+// clear a failure hold. Any non-empty value. The operator removes it along
+// with the hold.
+func AnnotationReleaseHold() string { return identity.Key("release-hold") }
+
+// FailureHoldRecord is the value of AnnotationFailureHold().
 type FailureHoldRecord struct {
 	// Run is "<namespace>/<name>/<uid>" of the run that held the node.
 	Run string `json:"run"`

@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Rack-synchronised power steps: power-swing at Group scope.
@@ -54,10 +55,12 @@ import (
 // refused here, because a rank that ran something else would report a rack
 // step that never happened.
 const (
-	rackPulseBudgetAnnotation    = "burnin.glimmer.ai/rack-power-budget-watts"
-	rackPulseNodeWattsAnnotation = "burnin.glimmer.ai/power-watts"
-	rackPulseModeEnv             = "BURNIN_POWER_SWING_MODE"
+	rackPulseModeEnv = "BURNIN_POWER_SWING_MODE"
 )
+
+func rackPulseBudgetAnnotation() string { return identity.Key("rack-power-budget-watts") }
+
+func rackPulseNodeWattsAnnotation() string { return identity.Key("power-watts") }
 
 // isRackPulse reports whether a planned test is a rack-synchronised power step.
 func isRackPulse(t plannedTest) bool {
@@ -122,18 +125,18 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 		}
 	}
 
-	raw, ok := run.Annotations[rackPulseBudgetAnnotation]
+	raw, ok := run.Annotations[rackPulseBudgetAnnotation()]
 	if !ok {
 		return fmt.Errorf(
 			"test %q steps all %d target nodes' power at one instant, and this run declares no power budget for that — "+
 				"set the BurnInRun annotation %s to the watts the facility has agreed this step may draw; the sum of "+
 				"the targets' %s annotations must fit it",
-			rack[0].Name, len(targets), rackPulseBudgetAnnotation, rackPulseNodeWattsAnnotation), nil
+			rack[0].Name, len(targets), rackPulseBudgetAnnotation(), rackPulseNodeWattsAnnotation()), nil
 	}
 	budget, ok := parseWatts(raw)
 	if !ok || budget == 0 {
 		return fmt.Errorf("the BurnInRun annotation %s=%q is not a positive whole number of watts",
-			rackPulseBudgetAnnotation, raw), nil
+			rackPulseBudgetAnnotation(), raw), nil
 	}
 
 	var total int64
@@ -147,7 +150,7 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 			}
 			return nil, err
 		}
-		v, has := node.Annotations[rackPulseNodeWattsAnnotation]
+		v, has := node.Annotations[rackPulseNodeWattsAnnotation()]
 		w, ok := parseWatts(v)
 		switch {
 		case !has:
@@ -163,13 +166,13 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 		return fmt.Errorf(
 			"test %q steps every target at one instant, so each target's draw must be known: %d node(s) have no "+
 				"readable %s annotation (whole watts): %s",
-			rack[0].Name, len(unknown), rackPulseNodeWattsAnnotation, strings.Join(unknown, ", ")), nil
+			rack[0].Name, len(unknown), rackPulseNodeWattsAnnotation(), strings.Join(unknown, ", ")), nil
 	}
 	if total > budget {
 		return fmt.Errorf(
 			"test %q would step %d nodes drawing %d W together, over this run's power budget of %d W (%s) — "+
 				"target fewer nodes, or raise the budget once the facility agrees",
-			rack[0].Name, len(targets), total, budget, rackPulseBudgetAnnotation), nil
+			rack[0].Name, len(targets), total, budget, rackPulseBudgetAnnotation()), nil
 	}
 	return nil, nil
 }

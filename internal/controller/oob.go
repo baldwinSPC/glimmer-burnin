@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Out-of-band tests (#680): the redfish-oob kind reads a BMC over the network
@@ -60,11 +61,12 @@ import (
 //     falls back to running on its own in profile order.
 
 const (
-	// labelOutOfBand marks a pod that is not load on its node label's node.
-	labelOutOfBand = "burnin.glimmer.ai/out-of-band"
 	// dnsLookupTimeout bounds the operator's resolution of a BMC hostname.
 	dnsLookupTimeout = 5 * time.Second
 )
+
+// labelOutOfBand marks a pod that is not load on its node label's node.
+func labelOutOfBand() string { return identity.Key("out-of-band") }
 
 // lookupIPAddr resolves a BMC hostname for its egress policy. A variable so a
 // test can answer without a resolver.
@@ -214,7 +216,7 @@ func (r *BurnInRunReconciler) prepareOutOfBand(
 	pod *corev1.Pod,
 ) (refusal string, err error) {
 	placeOffNode(pod, p.Targets)
-	np, refusal := egressPolicyFor(ctx, pod, t.Spec.Redfish, pod.Labels[labelNode])
+	np, refusal := egressPolicyFor(ctx, pod, t.Spec.Redfish, pod.Labels[labelNode()])
 	if refusal != "" {
 		return refusal, nil
 	}
@@ -237,7 +239,7 @@ func (r *BurnInRunReconciler) prepareOutOfBand(
 // placeOffNode re-places a pod built for node onto any node that is not a
 // target. It keeps the node label, which says which hardware it judges.
 func placeOffNode(pod *corev1.Pod, targets []string) {
-	pod.Labels[labelOutOfBand] = "true"
+	pod.Labels[labelOutOfBand()] = "true"
 	pod.Spec.NodeSelector = nil
 	// Not the cordon toleration: an out-of-band pod has no business on a node
 	// somebody cordoned, this run's or anyone else's.
@@ -305,14 +307,14 @@ func egressPolicyFor(ctx context.Context, pod *corev1.Pod, rf *burninv1alpha1.Re
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      pod.Name,
 			Namespace: pod.Namespace,
-			Labels:    map[string]string{labelRun: pod.Labels[labelRun]},
+			Labels:    map[string]string{labelRun(): pod.Labels[labelRun()]},
 		},
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
-				labelRun:     pod.Labels[labelRun],
-				labelTest:    pod.Labels[labelTest],
-				labelNode:    pod.Labels[labelNode],
-				labelAttempt: pod.Labels[labelAttempt],
+				labelRun():     pod.Labels[labelRun()],
+				labelTest():    pod.Labels[labelTest()],
+				labelNode():    pod.Labels[labelNode()],
+				labelAttempt(): pod.Labels[labelAttempt()],
 			}},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
 			Egress: []networkingv1.NetworkPolicyEgressRule{

@@ -31,7 +31,7 @@ import (
 // what it cannot read.
 func heatOn(t *testing.T, node *corev1.Node) (heatMarker, bool) {
 	t.Helper()
-	raw, present := node.Annotations[burninv1alpha1.AnnotationHeatExpected]
+	raw, present := node.Annotations[burninv1alpha1.AnnotationHeatExpected()]
 	if !present {
 		return heatMarker{}, false
 	}
@@ -43,7 +43,7 @@ func heatOn(t *testing.T, node *corev1.Node) (heatMarker, bool) {
 // not lapsed as of `now`.
 func assertDeclaresHeat(t *testing.T, node *corev1.Node, wantUID string, now time.Time) heatMarker {
 	t.Helper()
-	raw := node.Annotations[burninv1alpha1.AnnotationHeatExpected]
+	raw := node.Annotations[burninv1alpha1.AnnotationHeatExpected()]
 	marker, ok := heatOn(t, node)
 	if !ok {
 		t.Fatalf("node %s declares no readable heat (annotation %q) — the watchdog will read a soak as a "+
@@ -110,7 +110,7 @@ func TestHeat_DeclaredWhileTheNodeIsHeldAndWithdrawnWhenTheRunSettles(t *testing
 		t.Fatalf("setup: run did not pass (%s)", h.run("run1").Status.Phase)
 	}
 	// assertNoStrandedCordons covers the declaration too; this says it plainly.
-	if raw, present := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected]; present {
+	if raw, present := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected()]; present {
 		t.Errorf("node still declares heat as %q after the run settled — the thermal watchdog is "+
 			"disabled on a node nothing is burning", raw)
 	}
@@ -200,7 +200,7 @@ func TestHeat_ExpiryOutlivesThePodTheOperatorWouldReap(t *testing.T) {
 // returned to the scheduler still declaring heat is the worse of the two states.
 func TestHeat_AReapedOrphanLosesItsDeclarationWithItsCordon(t *testing.T) {
 	node := stampedNode("spark-85a9", "burnin/gone/uid-gone", false)
-	node.Annotations[burninv1alpha1.AnnotationHeatExpected] = "burnin/gone/uid-gone/2099-01-01T00:00:00Z"
+	node.Annotations[burninv1alpha1.AnnotationHeatExpected()] = "burnin/gone/uid-gone/2099-01-01T00:00:00Z"
 
 	h := newNFPHarness(t, node)
 	h.r.APIReader = h.c
@@ -211,7 +211,7 @@ func TestHeat_AReapedOrphanLosesItsDeclarationWithItsCordon(t *testing.T) {
 	if after.Spec.Unschedulable {
 		t.Fatal("setup: the orphaned cordon was not reaped, so nothing was owed the declaration either")
 	}
-	if raw, present := after.Annotations[burninv1alpha1.AnnotationHeatExpected]; present {
+	if raw, present := after.Annotations[burninv1alpha1.AnnotationHeatExpected()]; present {
 		t.Errorf("the node is back in the scheduler and still declares heat as %q for a run that no "+
 			"longer exists — the watchdog is off on a node taking production workload", raw)
 	}
@@ -275,7 +275,7 @@ func TestHeat_ADeclarationOwnedByADifferentRunIsNeverRemoved(t *testing.T) {
 
 	t.Run("on release", func(t *testing.T) {
 		node := gb10Node("spark-a")
-		node.Annotations = map[string]string{burninv1alpha1.AnnotationHeatExpected: other}
+		node.Annotations = map[string]string{burninv1alpha1.AnnotationHeatExpected(): other}
 		h := newHarness(t,
 			node,
 			soakTest("thermal-soak", 900, 900),
@@ -286,14 +286,14 @@ func TestHeat_ADeclarationOwnedByADifferentRunIsNeverRemoved(t *testing.T) {
 		h.reconcile("run1")
 		// run1 holds the cordon, but the declaration on the node is not its own
 		// and must be left exactly as found — including through the release.
-		if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected]; got != other {
+		if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected()]; got != other {
 			t.Fatalf("declaration = %q while run1 held the node, want it untouched as %q", got, other)
 		}
 
 		h.burnSegment("run1", 1, 0, cleanSegment())
 		h.reconcileUntilSettled("run1")
 
-		if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected]; got != other {
+		if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected()]; got != other {
 			t.Errorf("declaration = %q after run1 released the node, want %q — run1 stripped another "+
 				"run's thermal protection and that run's soak is now drainable", got, other)
 		}
@@ -303,7 +303,7 @@ func TestHeat_ADeclarationOwnedByADifferentRunIsNeverRemoved(t *testing.T) {
 		// The cordon's owner is provably gone, so the cordon is reaped — but the
 		// declaration names somebody else and is not the reaper's to take.
 		node := stampedNode("spark-85a9", "burnin/gone/uid-gone", false)
-		node.Annotations[burninv1alpha1.AnnotationHeatExpected] = other
+		node.Annotations[burninv1alpha1.AnnotationHeatExpected()] = other
 
 		h := newNFPHarness(t, node)
 		h.r.APIReader = h.c
@@ -313,7 +313,7 @@ func TestHeat_ADeclarationOwnedByADifferentRunIsNeverRemoved(t *testing.T) {
 		if after.Spec.Unschedulable {
 			t.Fatal("setup: the orphaned cordon was not reaped, so the reaper never got to the declaration")
 		}
-		if got := after.Annotations[burninv1alpha1.AnnotationHeatExpected]; got != other {
+		if got := after.Annotations[burninv1alpha1.AnnotationHeatExpected()]; got != other {
 			t.Errorf("declaration = %q after the reap, want %q — the reaper removed a live run's "+
 				"thermal protection while reaping somebody else's cordon", got, other)
 		}
@@ -342,7 +342,7 @@ func TestHeat_AnUnparseableDeclarationIsLeftAlone(t *testing.T) {
 
 			t.Run("release leaves it", func(t *testing.T) {
 				node := gb10Node("spark-a")
-				node.Annotations = map[string]string{burninv1alpha1.AnnotationHeatExpected: raw}
+				node.Annotations = map[string]string{burninv1alpha1.AnnotationHeatExpected(): raw}
 				h := newHarness(t,
 					node,
 					soakTest("thermal-soak", 900, 900),
@@ -354,7 +354,7 @@ func TestHeat_AnUnparseableDeclarationIsLeftAlone(t *testing.T) {
 				h.burnSegment("run1", 1, 0, cleanSegment())
 				h.reconcileUntilSettled("run1")
 
-				if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected]; got != raw {
+				if got := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected()]; got != raw {
 					t.Errorf("declaration = %q, want it left as %q — something else in the cluster may "+
 						"be relying on a value this operator merely cannot read", got, raw)
 				}
@@ -362,13 +362,13 @@ func TestHeat_AnUnparseableDeclarationIsLeftAlone(t *testing.T) {
 
 			t.Run("reap leaves it", func(t *testing.T) {
 				node := stampedNode("spark-85a9", "burnin/gone/uid-gone", false)
-				node.Annotations[burninv1alpha1.AnnotationHeatExpected] = raw
+				node.Annotations[burninv1alpha1.AnnotationHeatExpected()] = raw
 
 				h := newNFPHarness(t, node)
 				h.r.APIReader = h.c
 				h.reconcileNode("spark-85a9")
 
-				if got := h.node("spark-85a9").Annotations[burninv1alpha1.AnnotationHeatExpected]; got != raw {
+				if got := h.node("spark-85a9").Annotations[burninv1alpha1.AnnotationHeatExpected()]; got != raw {
 					t.Errorf("declaration = %q after the reap, want it left as %q", got, raw)
 				}
 			})
@@ -426,8 +426,8 @@ func TestHeat_TheCordonAndTheDeclarationAreNeverSeparated(t *testing.T) {
 			tc.end(h)
 
 			after := h.node("spark-a")
-			_, cordonStamp := after.Annotations[burninv1alpha1.AnnotationCordonOwner]
-			_, declaration := after.Annotations[burninv1alpha1.AnnotationHeatExpected]
+			_, cordonStamp := after.Annotations[burninv1alpha1.AnnotationCordonOwner()]
+			_, declaration := after.Annotations[burninv1alpha1.AnnotationHeatExpected()]
 			if cordonStamp != declaration {
 				t.Errorf("cordon stamp present=%v, heat declaration present=%v — the two came apart, "+
 					"leaving the node half-released", cordonStamp, declaration)
@@ -493,13 +493,13 @@ func TestHeat_ARestampNeverShortensADeclarationAlreadyInForce(t *testing.T) {
 	far := time.Unix(1750000000, 0).UTC().Add(6 * time.Hour)
 	node := gb10Node("spark-a")
 	node.Annotations = map[string]string{
-		burninv1alpha1.AnnotationHeatExpected: heatExpectedID(run, far),
+		burninv1alpha1.AnnotationHeatExpected(): heatExpectedID(run, far),
 	}
 
 	if stampHeatExpected(context.Background(), node, run, far.Add(-time.Hour)) {
 		t.Error("a nearer expiry overwrote one already in force")
 	}
-	marker, ok := parseHeatExpected(node.Annotations[burninv1alpha1.AnnotationHeatExpected])
+	marker, ok := parseHeatExpected(node.Annotations[burninv1alpha1.AnnotationHeatExpected()])
 	if !ok || !marker.expiry.Equal(far) {
 		t.Errorf("declaration expiry = %v, want it left at %v", marker.expiry, far)
 	}
@@ -507,7 +507,7 @@ func TestHeat_ARestampNeverShortensADeclarationAlreadyInForce(t *testing.T) {
 	if !stampHeatExpected(context.Background(), node, run, far.Add(time.Hour)) {
 		t.Fatal("a later expiry did not extend the declaration; a long run would outlive it")
 	}
-	marker, _ = parseHeatExpected(node.Annotations[burninv1alpha1.AnnotationHeatExpected])
+	marker, _ = parseHeatExpected(node.Annotations[burninv1alpha1.AnnotationHeatExpected()])
 	if !marker.expiry.Equal(far.Add(time.Hour)) {
 		t.Errorf("declaration expiry = %v, want %v", marker.expiry, far.Add(time.Hour))
 	}
@@ -522,10 +522,10 @@ func TestHeat_ARestampNeverShortensADeclarationAlreadyInForce(t *testing.T) {
 // a rename that compiles.
 func TestHeat_TheAnnotationKeyIsPinned(t *testing.T) {
 	const want = "burnin.glimmer.ai/heat-expected"
-	if burninv1alpha1.AnnotationHeatExpected != want {
+	if burninv1alpha1.AnnotationHeatExpected() != want {
 		t.Errorf("AnnotationHeatExpected = %q, want %q — a separate fleet agent reads this key byte for "+
 			"byte, and a mismatch silently restores the drain this change exists to stop",
-			burninv1alpha1.AnnotationHeatExpected, want)
+			burninv1alpha1.AnnotationHeatExpected(), want)
 	}
 }
 
@@ -536,8 +536,8 @@ func TestHeat_ANodeThisRunDoesNotHoldIsNeverDeclaredFor(t *testing.T) {
 	other := gb10Node("spark-a")
 	other.Spec.Unschedulable = true
 	other.Annotations = map[string]string{
-		burninv1alpha1.AnnotationCordonOwner:        "burnin/other-run/uid-other",
-		burninv1alpha1.AnnotationPriorUnschedulable: burninv1alpha1.PriorUnschedulableFalse,
+		burninv1alpha1.AnnotationCordonOwner():        "burnin/other-run/uid-other",
+		burninv1alpha1.AnnotationPriorUnschedulable(): burninv1alpha1.PriorUnschedulableFalse,
 	}
 	h := newHarness(t,
 		other,
@@ -548,7 +548,7 @@ func TestHeat_ANodeThisRunDoesNotHoldIsNeverDeclaredFor(t *testing.T) {
 	h.reconcile("run1")
 	h.reconcile("run1")
 
-	if raw, present := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected]; present {
+	if raw, present := h.node("spark-a").Annotations[burninv1alpha1.AnnotationHeatExpected()]; present {
 		t.Errorf("run1 declared heat as %q on a node held by another run — it never cordoned it and "+
 			"never put load on it", raw)
 	}
@@ -696,7 +696,7 @@ func TestHeat_TheDeclarationIsWithdrawnWhenTheWaveTurnsToAPassiveTest(t *testing
 		if res := resultFor(h.run("run1"), "health", "spark-a"); res != nil && res.StartedAt != nil {
 			break
 		}
-		if pod := h.pods("run1")["spark-a"]; pod != nil && pod.Labels[labelTest] == "health" {
+		if pod := h.pods("run1")["spark-a"]; pod != nil && pod.Labels[labelTest()] == "health" {
 			break
 		}
 	}

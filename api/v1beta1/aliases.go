@@ -112,9 +112,6 @@ type (
 )
 
 const (
-	AnnotationCordonOwner                            = v1alpha1.AnnotationCordonOwner
-	AnnotationHeatExpected                           = v1alpha1.AnnotationHeatExpected
-	AnnotationPriorUnschedulable                     = v1alpha1.AnnotationPriorUnschedulable
 	AttemptErrorRetry                                = v1alpha1.AttemptErrorRetry
 	AttemptInitial                                   = v1alpha1.AttemptInitial
 	AttemptRepeat                                    = v1alpha1.AttemptRepeat
@@ -188,12 +185,8 @@ const (
 	SyntheticResultResolve                           = v1alpha1.SyntheticResultResolve
 	AdmissionQueue                                   = v1alpha1.AdmissionQueue
 	AdmissionRefuse                                  = v1alpha1.AdmissionRefuse
-	AnnotationFailureHold                            = v1alpha1.AnnotationFailureHold
-	AnnotationNodePowerWatts                         = v1alpha1.AnnotationNodePowerWatts
-	AnnotationReleaseHold                            = v1alpha1.AnnotationReleaseHold
 	ConditionRackCapacity                            = v1alpha1.ConditionRackCapacity
 	DefaultDrainTimeoutSeconds                       = v1alpha1.DefaultDrainTimeoutSeconds
-	DefaultFailureTaintKey                           = v1alpha1.DefaultFailureTaintKey
 	DefaultRackTopologyKey                           = v1alpha1.DefaultRackTopologyKey
 	DrainEvict                                       = v1alpha1.DrainEvict
 	DrainNone                                        = v1alpha1.DrainNone
@@ -218,20 +211,14 @@ const (
 	PreflightOccupancyCheck                          = v1alpha1.PreflightOccupancyCheck
 	ReasonPreflightCheckFailed                       = v1alpha1.ReasonPreflightCheckFailed
 	ReasonPreflightCheckPassed                       = v1alpha1.ReasonPreflightCheckPassed
-	AnnotationLoadedSince                            = v1alpha1.AnnotationLoadedSince
-	LabelTray                                        = v1alpha1.LabelTray
 	ReasonRackRamping                                = v1alpha1.ReasonRackRamping
 	ScopeRack                                        = v1alpha1.ScopeRack
-	AnnotationFabricRails                            = v1alpha1.AnnotationFabricRails
-	AnnotationPowerFeeds                             = v1alpha1.AnnotationPowerFeeds
-	LabelScaleUpDomain                               = v1alpha1.LabelScaleUpDomain
 	ScaleUpDomainAny                                 = v1alpha1.ScaleUpDomainAny
 	ScaleUpDomainSame                                = v1alpha1.ScaleUpDomainSame
 	TopologyFabricRail                               = v1alpha1.TopologyFabricRail
 	TopologyPowerFeed                                = v1alpha1.TopologyPowerFeed
 	TopologyScaleUpDomain                            = v1alpha1.TopologyScaleUpDomain
 	ReasonFingerprintInventoryChanged                = v1alpha1.ReasonFingerprintInventoryChanged
-	LabelRequalify                                   = v1alpha1.LabelRequalify
 	ManifestKeyDefault                               = v1alpha1.ManifestKeyDefault
 	ConditionNodeFingerprintSoftwareDrifted          = v1alpha1.ConditionNodeFingerprintSoftwareDrifted
 	ConditionAcceleratorModesVerified                = v1alpha1.ConditionAcceleratorModesVerified
@@ -272,11 +259,29 @@ const (
 	ApplicabilityIfPresent                           = v1alpha1.ApplicabilityIfPresent
 	CycleStageBaseline                               = v1alpha1.CycleStageBaseline
 	CycleStageAwaitingReady                          = v1alpha1.CycleStageAwaitingReady
-	BMCCredentialLabel                               = v1alpha1.BMCCredentialLabel
 	MaxCycles                                        = v1alpha1.MaxCycles
 	CycleMethodLinkFlap                              = v1alpha1.CycleMethodLinkFlap
 	KindNodeCycle                                    = v1alpha1.KindNodeCycle
 	PairRing                                         = v1alpha1.PairRing
 	PairBipartite                                    = v1alpha1.PairBipartite
 	PairRailByRail                                   = v1alpha1.PairRailByRail
+)
+
+// Label, annotation and taint keys follow the configured label domain
+// (pkg/identity), so they are functions, not constants.
+var (
+	AnnotationCordonOwner        = v1alpha1.AnnotationCordonOwner
+	AnnotationFabricRails        = v1alpha1.AnnotationFabricRails
+	AnnotationFailureHold        = v1alpha1.AnnotationFailureHold
+	AnnotationHeatExpected       = v1alpha1.AnnotationHeatExpected
+	AnnotationLoadedSince        = v1alpha1.AnnotationLoadedSince
+	AnnotationNodePowerWatts     = v1alpha1.AnnotationNodePowerWatts
+	AnnotationPowerFeeds         = v1alpha1.AnnotationPowerFeeds
+	AnnotationPriorUnschedulable = v1alpha1.AnnotationPriorUnschedulable
+	AnnotationReleaseHold        = v1alpha1.AnnotationReleaseHold
+	BMCCredentialLabel           = v1alpha1.BMCCredentialLabel
+	DefaultFailureTaintKey       = v1alpha1.DefaultFailureTaintKey
+	LabelRequalify               = v1alpha1.LabelRequalify
+	LabelScaleUpDomain           = v1alpha1.LabelScaleUpDomain
+	LabelTray                    = v1alpha1.LabelTray
 )

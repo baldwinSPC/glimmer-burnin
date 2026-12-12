@@ -38,11 +38,11 @@ func (h *harness) podsByTest(runName string) map[string]map[string]bool {
 	h.t.Helper()
 	out := map[string]map[string]bool{}
 	for _, pod := range h.livePods(runName) {
-		test := pod.Labels[labelTest]
+		test := pod.Labels[labelTest()]
 		if out[test] == nil {
 			out[test] = map[string]bool{}
 		}
-		out[test][pod.Labels[labelNode]] = true
+		out[test][pod.Labels[labelNode()]] = true
 	}
 	return out
 }
@@ -120,7 +120,7 @@ func TestStage_MembersShareOneWindow(t *testing.T) {
 
 	pods := map[string]string{}
 	for _, pod := range h.livePods("run1") {
-		pods[pod.Labels[labelTest]] = envOf(pod, "BURNIN_DURATION_SECONDS")
+		pods[pod.Labels[labelTest()]] = envOf(pod, "BURNIN_DURATION_SECONDS")
 	}
 	if pods["health"] != "1800" || pods["soak"] != "1800" {
 		t.Errorf("durations = %v, want both duration-honouring members at the stage window of 1800", pods)
@@ -154,7 +154,7 @@ func TestStage_MembersThatNeverOverlappedAreAnError(t *testing.T) {
 	h.nowVal = h.nowVal.Add(10 * time.Minute)
 	// The soak passes; host-health dies at the very end, machinery not hardware.
 	for _, pod := range h.livePods("run1") {
-		if pod.Labels[labelTest] == "health" {
+		if pod.Labels[labelTest()] == "health" {
 			h.finishPod(pod, 137, "", "OOMKilled")
 		} else {
 			h.finishPod(pod, 0, measured, "Completed")
@@ -166,7 +166,7 @@ func TestStage_MembersThatNeverOverlappedAreAnError(t *testing.T) {
 	// The retry runs alone.
 	h.nowVal = h.nowVal.Add(time.Minute)
 	retried := h.livePods("run1")
-	if len(retried) != 1 || retried[0].Labels[labelTest] != "health" {
+	if len(retried) != 1 || retried[0].Labels[labelTest()] != "health" {
 		t.Fatalf("live pods = %v, want only the host-health retry", h.podsByTest("run1"))
 	}
 	h.startPod(retried[0])
@@ -218,7 +218,7 @@ func TestStage_NonSustainedMemberKeepsTheSoaksHeatDeclaration(t *testing.T) {
 	h.reconcile("run1")
 	h.nowVal = h.nowVal.Add(time.Minute)
 	for _, pod := range h.livePods("run1") {
-		if pod.Labels[labelTest] == "health" {
+		if pod.Labels[labelTest()] == "health" {
 			h.finishPod(pod, 137, "", "OOMKilled")
 		}
 	}
@@ -256,7 +256,7 @@ func TestNodeMajor_EachNodeRunsItsWholeProfileFirst(t *testing.T) {
 		if len(live) != 1 {
 			t.Fatalf("live pods = %v, want exactly %s", h.podsByTest("run1"), want)
 		}
-		got := live[0].Labels[labelTest] + "@" + live[0].Labels[labelNode]
+		got := live[0].Labels[labelTest()] + "@" + live[0].Labels[labelNode()]
 		if got != want {
 			t.Fatalf("running %s, want %s — node-major runs a node's whole profile before the next node", got, want)
 		}
@@ -325,7 +325,7 @@ func TestNodeMajor_HoldsANodeBetweenItsTests(t *testing.T) {
 		h.reconcile("run1")
 	}
 	live = h.livePods("run1")
-	if len(live) != 1 || live[0].Labels[labelTest] != "post" || live[0].Labels[labelNode] != "spark-a" {
+	if len(live) != 1 || live[0].Labels[labelTest()] != "post" || live[0].Labels[labelNode()] != "spark-a" {
 		t.Fatalf("live pods = %v after resume, want post on spark-a", h.podsByTest("run1"))
 	}
 }
@@ -344,7 +344,7 @@ func TestTestMajor_IsStillTheDefault(t *testing.T) {
 	for i := 0; i < 20 && len(order) < 4; i++ {
 		h.reconcile("run1")
 		for _, pod := range h.livePods("run1") {
-			order = append(order, pod.Labels[labelTest]+"@"+pod.Labels[labelNode])
+			order = append(order, pod.Labels[labelTest()]+"@"+pod.Labels[labelNode()])
 			h.startPod(pod)
 			h.finishPod(pod, 0, fp4Stdout, "Completed")
 		}

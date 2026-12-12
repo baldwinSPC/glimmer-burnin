@@ -17,6 +17,7 @@ import (
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -30,7 +31,7 @@ USAGE
   device count, the vendor's GPU resource request, and thresholds that need no
   baseline (peer spread across the node's devices, and limits the devices
   report about themselves). Every object is annotated
-  burnin.glimmer.ai/provenance: generated, and no threshold is a datasheet
+  burnin.<domain>/provenance: generated, and no threshold is a datasheet
   number: a datasheet value is a peak, not an acceptance bar.
 
   Without --profile, all three are written as one multi-document stream.
@@ -39,12 +40,10 @@ USAGE
   state one (workstation cards default to 1).
 `
 
-// profileDefaults are the generator's own choices, as opposed to catalog facts.
-const (
-	annPlatform = "burnin.glimmer.ai/platform"
-	annCatalog  = "burnin.glimmer.ai/catalog-part"
-	annDevices  = "burnin.glimmer.ai/device-count-source"
-)
+// Annotations every generated profile carries, naming where it came from.
+func annPlatform() string { return identity.Key("platform") }
+func annCatalog() string  { return identity.Key("catalog-part") }
+func annDevices() string  { return identity.Key("device-count-source") }
 
 // platform names a catalog part and the device count the generator assumes when
 // the catalog does not state one.
@@ -269,10 +268,10 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 		ObjectMeta: metav1.ObjectMeta{
 			Name: platformName + "-" + pk,
 			Annotations: map[string]string{
-				annProvenance: "generated",
-				annPlatform:   platformName,
-				annCatalog:    fmt.Sprintf("%s (%s)", e.Model, e.Key),
-				annDevices:    countSrc,
+				annProvenance(): "generated",
+				annPlatform():   platformName,
+				annCatalog():    fmt.Sprintf("%s (%s)", e.Model, e.Key),
+				annDevices():    countSrc,
 			},
 		},
 		Spec: burninv1alpha1.BurnInProfileSpec{Tests: tests},

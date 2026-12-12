@@ -1,6 +1,10 @@
 package v1alpha1
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
+)
 
 // Rack topology below the rack: scale-up domains, fabric rails, power feeds.
 //
@@ -13,9 +17,9 @@ import "strings"
 //
 // One key each:
 //
-//   - LabelScaleUpDomain, a LABEL, because a node is in at most one scale-up
+//   - LabelScaleUpDomain(), a LABEL, because a node is in at most one scale-up
 //     domain and a label can be selected on (spec.target.nodeSelector).
-//   - AnnotationFabricRails and AnnotationPowerFeeds, ANNOTATIONS, because a
+//   - AnnotationFabricRails() and AnnotationPowerFeeds(), ANNOTATIONS, because a
 //     node sits on several of each (one rail per NIC in a rail-optimised
 //     fabric; an A and a B feed behind dual-corded PSUs) and a label value
 //     cannot hold a list.
@@ -32,20 +36,20 @@ import "strings"
 // label of any vendor domain, e.g. one published by GPU feature discovery).
 // It never overwrites a value that is already there, so an administrator's
 // label wins; to re-derive it after recabling, remove it.
-const LabelScaleUpDomain = "burnin.glimmer.ai/scale-up-domain"
+func LabelScaleUpDomain() string { return identity.Key("scale-up-domain") }
 
 // AnnotationFabricRails is a NODE annotation listing, comma-separated, the
 // scale-out fabric rails the node's NICs are cabled to, for example
 // "rail0,rail1,...,rail7". A Rack-scope test's trays are also rolled up into
 // one verdict per rail (status.topologyVerdicts), so a fault shared by every
 // tray on one rail reads as a rail rather than as N unrelated trays.
-const AnnotationFabricRails = "burnin.glimmer.ai/fabric-rails"
+func AnnotationFabricRails() string { return identity.Key("fabric-rails") }
 
 // AnnotationPowerFeeds is a NODE annotation listing, comma-separated, the
 // power feeds (PDU or bus-bar circuits) the node draws from, for example
 // "A,B". A Rack-scope test's trays are also rolled up into one verdict per
 // feed (status.topologyVerdicts).
-const AnnotationPowerFeeds = "burnin.glimmer.ai/power-feeds"
+func AnnotationPowerFeeds() string { return identity.Key("power-feeds") }
 
 // ScaleUpDomainPolicy constrains which scale-up domains a multi-node test may
 // span.
@@ -67,11 +71,11 @@ const (
 type TopologyKind string
 
 const (
-	// TopologyScaleUpDomain groups trays by LabelScaleUpDomain.
+	// TopologyScaleUpDomain groups trays by LabelScaleUpDomain().
 	TopologyScaleUpDomain TopologyKind = "ScaleUpDomain"
-	// TopologyFabricRail groups trays by each rail in AnnotationFabricRails.
+	// TopologyFabricRail groups trays by each rail in AnnotationFabricRails().
 	TopologyFabricRail TopologyKind = "FabricRail"
-	// TopologyPowerFeed groups trays by each feed in AnnotationPowerFeeds.
+	// TopologyPowerFeed groups trays by each feed in AnnotationPowerFeeds().
 	TopologyPowerFeed TopologyKind = "PowerFeed"
 )
 

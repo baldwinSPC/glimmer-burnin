@@ -215,7 +215,7 @@ func TestAdmissionIndex_KeysAreThePinnedTargetsOrUnpinned(t *testing.T) {
 
 	// A plan that does not decode is read by admission itself.
 	broken := newRun("broken", "acceptance", "spark-a")
-	broken.Annotations = map[string]string{planAnnotation: "not a plan"}
+	broken.Annotations = map[string]string{planAnnotation(): "not a plan"}
 	if got := runHeldNodeKeys(broken); !slices.Equal(got, []string{unpinnedRunKey}) {
 		t.Errorf("undecodable plan keys = %v, want [%s]", got, unpinnedRunKey)
 	}

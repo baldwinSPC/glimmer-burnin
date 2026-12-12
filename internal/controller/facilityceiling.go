@@ -40,19 +40,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninfacilityceilings,verbs=list;watch
 
 const (
-	// powerWattsAnnotation on a Node is the draw, in whole watts, the ceiling
-	// counts for it under burn-in load, overriding the ceiling's nodeWatts.
-	powerWattsAnnotation = "burnin.glimmer.ai/power-watts"
 	// conditionFacilityCeiling is False while a run's next launch is held by a
 	// ceiling, and True once a held launch has been admitted. A run no ceiling
 	// ever held does not carry it.
 	conditionFacilityCeiling = "FacilityCeiling"
 )
+
+// powerWattsAnnotation on a Node is the draw, in whole watts, the ceiling
+// counts for it under burn-in load, overriding the ceiling's nodeWatts.
+func powerWattsAnnotation() string { return identity.Key("power-watts") }
 
 // facilityAdmits says whether run may launch on nodes now, and if not, why. No
 // ceilings, or no ceiling CRD installed, admits everything.
@@ -205,7 +207,7 @@ func sharesADomain(ceilings []burninv1alpha1.BurnInFacilityCeiling, nodes map[st
 func (r *BurnInRunReconciler) loadedNodes(ctx context.Context, runs []burninv1alpha1.BurnInRun) (map[string]bool, error) {
 	loaded := map[string]bool{}
 	var pods corev1.PodList
-	if err := r.uncached().List(ctx, &pods, client.HasLabels{labelRun}); err != nil {
+	if err := r.uncached().List(ctx, &pods, client.HasLabels{labelRun()}); err != nil {
 		return nil, err
 	}
 	for i := range pods.Items {
@@ -215,7 +217,7 @@ func (r *BurnInRunReconciler) loadedNodes(ctx context.Context, runs []burninv1al
 		}
 		node := pod.Spec.NodeName
 		if node == "" {
-			node = pod.Labels[labelNode]
+			node = pod.Labels[labelNode()]
 		}
 		if node != "" {
 			loaded[node] = true
@@ -268,11 +270,11 @@ func governs(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) bool {
 // nodeWatts is what the ceiling counts, in watts, for a loaded node.
 func nodeWatts(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) (int64, error) {
 	if node != nil {
-		if raw, ok := node.Annotations[powerWattsAnnotation]; ok {
+		if raw, ok := node.Annotations[powerWattsAnnotation()]; ok {
 			w, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 			if err != nil || w < 0 {
 				return 0, fmt.Errorf("node %s has %s=%q, which is not a non-negative whole number of watts", node.Name,
-					powerWattsAnnotation, raw)
+					powerWattsAnnotation(), raw)
 			}
 			return w, nil
 		}
@@ -283,7 +285,7 @@ func nodeWatts(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) (int6
 			name = node.Name
 		}
 		return 0, fmt.Errorf("node %s has no %s annotation and the ceiling sets no nodeWatts",
-			name, powerWattsAnnotation)
+			name, powerWattsAnnotation())
 	}
 	return *c.Spec.NodeWatts, nil
 }

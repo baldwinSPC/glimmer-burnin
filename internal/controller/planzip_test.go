@@ -65,7 +65,7 @@ func TestAnOversizedPlanIsCompressedAndRoundTripsExactly(t *testing.T) {
 	if err := pinPlan(run, p); err != nil {
 		t.Fatalf("pinPlan: %v", err)
 	}
-	stored := run.Annotations[planAnnotation]
+	stored := run.Annotations[planAnnotation()]
 	if len(stored) > maxPlanBytes {
 		t.Fatalf("stored %d bytes, over the %d annotation budget", len(stored), maxPlanBytes)
 	}
@@ -95,7 +95,7 @@ func TestASmallPlanStaysReadable(t *testing.T) {
 	if err := pinPlan(run, bigPlan(2)); err != nil {
 		t.Fatal(err)
 	}
-	stored := run.Annotations[planAnnotation]
+	stored := run.Annotations[planAnnotation()]
 	if !isRawJSONPlan(stored) {
 		t.Fatal("a small plan was compressed; a human reading the object with kubectl " +
 			"now sees base64 for no benefit")
@@ -115,7 +115,7 @@ func TestALegacyRawPlanStillReads(t *testing.T) {
 		`"spec":{"kind":"ComputeSmoke","scope":"Node","durationSeconds":60}}]}`
 
 	run := newRun("r", "prof", "spark-a")
-	run.Annotations = map[string]string{planAnnotation: legacy}
+	run.Annotations = map[string]string{planAnnotation(): legacy}
 
 	p, ok, err := loadPlan(run)
 	if err != nil || !ok {
@@ -151,7 +151,7 @@ func TestTheDecompressedSizeIsCapped(t *testing.T) {
 	}
 
 	run := newRun("r", "prof", "spark-a")
-	run.Annotations = map[string]string{planAnnotation: bomb}
+	run.Annotations = map[string]string{planAnnotation(): bomb}
 
 	_, ok, err := loadPlan(run)
 	if !ok {
@@ -176,7 +176,7 @@ func TestAnUndecodableAnnotationIsAnError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := newRun("r", "prof", "spark-a")
-			run.Annotations = map[string]string{planAnnotation: value}
+			run.Annotations = map[string]string{planAnnotation(): value}
 			if _, _, err := loadPlan(run); err == nil {
 				t.Fatal("an undecodable plan loaded cleanly; the run would execute an " +
 					"empty plan and report every node as having passed nothing")

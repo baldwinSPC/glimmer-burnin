@@ -44,8 +44,8 @@ func TestTheRackRampIsCountedAcrossRuns(t *testing.T) {
 	d.script("hold", script{linger: true})
 	d.script("smoke", script{stdout: "miscompares=0\n"})
 	holdNode(t, d, "first")
-	if v := getNode(t, a).Annotations[burninv1alpha1.AnnotationLoadedSince]; v == "" {
-		t.Fatalf("node %s is held with no %s stamp", a, burninv1alpha1.AnnotationLoadedSince)
+	if v := getNode(t, a).Annotations[burninv1alpha1.AnnotationLoadedSince()]; v == "" {
+		t.Fatalf("node %s is held with no %s stamp", a, burninv1alpha1.AnnotationLoadedSince())
 	}
 
 	for i := 0; i < 4; i++ {
@@ -75,7 +75,7 @@ func TestTheRackRampIsCountedAcrossRuns(t *testing.T) {
 		t.Fatalf("second phase = %q, want Passed once the step aged out: %s", second.Status.Phase, summarise(second))
 	}
 	assertFullyReleased(t, second, b)
-	if _, ok := getNode(t, b).Annotations[burninv1alpha1.AnnotationLoadedSince]; ok {
+	if _, ok := getNode(t, b).Annotations[burninv1alpha1.AnnotationLoadedSince()]; ok {
 		t.Errorf("node %s kept its loaded-since stamp after release", b)
 	}
 	if getRun(t, ns, "first").Status.Phase != burninv1alpha1.RunRunning {
@@ -94,7 +94,7 @@ func TestARackScopeTestFormsOneVerdictPerRack(t *testing.T) {
 	newRackNode(t, b, rack, 0)
 	newNode(t, loose)
 	nb := getNode(t, b)
-	nb.Labels[burninv1alpha1.LabelTray] = "02"
+	nb.Labels[burninv1alpha1.LabelTray()] = "02"
 	if err := admin.Update(context.Background(), nb); err != nil {
 		t.Fatalf("label tray: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestARackScopeTestFormsOneVerdictPerRack(t *testing.T) {
 	assertFullyReleased(t, run, a)
 	if held := getNode(t, b); !held.Spec.Unschedulable {
 		t.Errorf("node %s failed its tray and was released; the default onFailure keeps it cordoned", b)
-	} else if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold]; !ok {
+	} else if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold()]; !ok {
 		t.Errorf("node %s is cordoned without the failure-hold record", b)
 	}
 

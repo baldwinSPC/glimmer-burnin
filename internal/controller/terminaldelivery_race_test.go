@@ -18,7 +18,7 @@ import (
 // Issue #461: terminate() marks the terminal status durable, then calls
 // deleteLivePods and releaseCordons — either of which can fail and return
 // early — and only AFTER both succeed did it used to set
-// pendingDeliveryAnnotation. A failure in either call left the run durably
+// pendingDeliveryAnnotation(). A failure in either call left the run durably
 // terminal with the annotation never set, and reconcileTerminal's retry loop
 // only fires when that annotation IS set — so the terminal envelope was
 // silently and permanently undelivered, with the run otherwise reporting a
@@ -45,8 +45,8 @@ func TestRun_AFailedCordonReleaseDoesNotLoseTheTerminalDelivery(t *testing.T) {
 			if isNode {
 				var current corev1.Node
 				if err := inner.Get(ctx, client.ObjectKeyFromObject(node), &current); err == nil {
-					_, hadStamp := current.Annotations[burninv1alpha1.AnnotationCordonOwner]
-					_, hasStamp := node.Annotations[burninv1alpha1.AnnotationCordonOwner]
+					_, hadStamp := current.Annotations[burninv1alpha1.AnnotationCordonOwner()]
+					_, hasStamp := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]
 					if hadStamp && !hasStamp {
 						releaseUpdates++
 						if releaseUpdates == 1 {
@@ -110,8 +110,8 @@ func TestRun_AFailedCordonReleaseDoesNotLoseTheTerminalDelivery(t *testing.T) {
 	if got := h.run("run1").Status.Phase; !isTerminal(got) {
 		t.Fatalf("phase = %q, want terminal — the verdict must be durable even though release failed", got)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
-		t.Fatal("issue #461: pendingDeliveryAnnotation was not set before the failing call, " +
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; !pending {
+		t.Fatal("issue #461: pendingDeliveryAnnotation() was not set before the failing call, " +
 			"so the terminal delivery this run owes would have been lost silently")
 	}
 
@@ -132,7 +132,7 @@ func TestRun_AFailedCordonReleaseDoesNotLoseTheTerminalDelivery(t *testing.T) {
 	for i := 0; i < 5 && !terminalDelivered(); i++ {
 		h.reconcile("run1")
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; pending {
 		t.Error("pending marker was not cleared once delivery converged")
 	}
 	if !terminalDelivered() {

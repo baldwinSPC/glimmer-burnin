@@ -6,13 +6,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // OwnedObjectLabel is carried by every Pod, Service and artifact ConfigMap this
 // operator creates, naming the run it belongs to. The manager scopes its Pod
 // and Service caches to it (--cache-owned-only), so a cluster's other
 // workloads are never held in this operator's memory.
-const OwnedObjectLabel = labelRun
+//
+// It follows the configured label domain, so it is read after flags are parsed.
+func OwnedObjectLabel() string { return labelRun() }
 
 // Field indexes over the manager's cache.
 //
@@ -38,7 +41,10 @@ const OwnedObjectLabel = labelRun
 // re-added — so a cache that is behind can only list a run that has since let
 // go, never omit one that still holds. Admission re-reads every candidate
 // uncached, which drops the first kind.
-const indexRunHeldNode = "burnin.glimmer.ai/held-node"
+//
+// It is a cache index name, never written to an object, so it stays under the
+// fixed API group rather than the configurable label domain.
+const indexRunHeldNode = identity.APIGroup + "/held-node"
 
 // unpinnedRunKey is the index key for runs that have not pinned their plan.
 // It is not a valid node name (node names are DNS subdomains), so it cannot

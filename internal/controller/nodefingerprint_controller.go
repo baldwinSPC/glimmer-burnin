@@ -35,6 +35,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // NodeFingerprintReconciler captures each Node's hardware identity as a
@@ -312,7 +313,7 @@ func scaleUpDomainFrom(labels map[string]string) string {
 // this operator's domain, so it is not a fingerprint input and writing it
 // cannot read as drift.
 func (r *NodeFingerprintReconciler) labelScaleUpDomain(ctx context.Context, node *corev1.Node) error {
-	if node.Labels[burninv1alpha1.LabelScaleUpDomain] != "" {
+	if node.Labels[burninv1alpha1.LabelScaleUpDomain()] != "" {
 		return nil
 	}
 	domain := scaleUpDomainFrom(node.Labels)
@@ -323,7 +324,7 @@ func (r *NodeFingerprintReconciler) labelScaleUpDomain(ctx context.Context, node
 	if node.Labels == nil {
 		node.Labels = map[string]string{}
 	}
-	node.Labels[burninv1alpha1.LabelScaleUpDomain] = domain
+	node.Labels[burninv1alpha1.LabelScaleUpDomain()] = domain
 	if err := r.Patch(ctx, node, patch); err != nil {
 		return fmt.Errorf("label node %s with its scale-up domain: %w", node.Name, err)
 	}
@@ -344,7 +345,7 @@ func (r *NodeFingerprintReconciler) ensureFingerprint(ctx context.Context, node 
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: key.Namespace,
 				Name:      key.Name,
-				Labels:    map[string]string{labelNode: node.Name},
+				Labels:    map[string]string{labelNode(): node.Name},
 			},
 			Spec: burninv1alpha1.NodeFingerprintSpec{NodeName: node.Name},
 		}
@@ -608,7 +609,7 @@ func isSalientLabel(key string) bool {
 	// This operator's own domain carries verdicts and run bookkeeping, never
 	// hardware facts. Folding them in would make the fingerprint drift in
 	// response to the burn-in that reads it.
-	if domain == "burnin.glimmer.ai" || strings.HasSuffix(domain, ".burnin.glimmer.ai") {
+	if identity.IsOwnDomain(domain) {
 		return false
 	}
 	name = strings.ToLower(name)
@@ -659,7 +660,7 @@ func isNonVendorDomain(domain string) bool {
 		return true
 	}
 	return domain == "kubernetes.io" || strings.HasSuffix(domain, ".kubernetes.io") ||
-		domain == "glimmer.ai" || strings.HasSuffix(domain, ".glimmer.ai")
+		identity.IsPlatformDomain(domain)
 }
 
 // vendorFromDomain reads the vendor off the domain that published the fact:
@@ -1244,11 +1245,11 @@ func nodeIdentityChanged() predicate.Predicate {
 			return !maps.Equal(oldNode.Labels, newNode.Labels) ||
 				oldNode.Status.NodeInfo != newNode.Status.NodeInfo ||
 				!maps.EqualFunc(oldNode.Status.Allocatable, newNode.Status.Allocatable, resource.Quantity.Equal) ||
-				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwner] !=
-					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner] ||
+				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwner()] !=
+					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner()] ||
 				// A release request for a failure hold is acted on here.
-				oldNode.Annotations[burninv1alpha1.AnnotationReleaseHold] !=
-					newNode.Annotations[burninv1alpha1.AnnotationReleaseHold]
+				oldNode.Annotations[burninv1alpha1.AnnotationReleaseHold()] !=
+					newNode.Annotations[burninv1alpha1.AnnotationReleaseHold()]
 		},
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"os"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=v0.6.0".
@@ -68,11 +69,23 @@ COMMANDS
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
+
+ENVIRONMENT
+  BURNIN_LABEL_DOMAIN  domain of the label and annotation keys read and written
+                       (default glimmer.ai; keys are burnin.<domain>/...).
+                       Set it to the operator's --label-domain.
 `
 
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+
+	// Before any command builds a key: release, profile, predict and the local
+	// runtime must agree with the operator they share objects with.
+	if err := identity.SetDomain(os.Getenv("BURNIN_LABEL_DOMAIN")); err != nil {
+		fmt.Fprintln(os.Stderr, "burnin: BURNIN_LABEL_DOMAIN:", err)
 		os.Exit(2)
 	}
 

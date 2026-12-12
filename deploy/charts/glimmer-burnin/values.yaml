@@ -24,6 +24,16 @@ imagePullSecrets: []
 replicaCount: 1
 leaderElection: true
 
+# labelDomain is the domain of every label, annotation and taint key the
+# operator writes or reads: its own keys are burnin.<labelDomain>/... (on nodes,
+# pods, secrets, namespaces and runs), and the platform node labels it reads are
+# <labelDomain>/gpu-arch and <labelDomain>/hw-class. It is passed as
+# --label-domain and rewrites the keys in the admission policies. The API group
+# stays burnin.glimmer.ai whatever this is: it is compiled into the CRDs.
+# Set it at install. Changing it on a running install orphans every key written
+# under the old one; docs/label-domain.md has the migration.
+labelDomain: glimmer.ai
+
 # The operator has NO WEBHOOKS, so there is no cert-manager dependency. Keep it
 # that way: it is one of the few things that makes this cheap to adopt.
 

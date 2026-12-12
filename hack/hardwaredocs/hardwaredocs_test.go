@@ -340,7 +340,10 @@ func TestKeysAndVariablesExist(t *testing.T) {
 	env := regexp.MustCompile(`\bBURNIN_[A-Z0-9_]*[A-Z0-9]\b`)
 	for _, p := range loadPages(t) {
 		for _, k := range key.FindAllString(p.text, -1) {
-			if !strings.Contains(goSrc, k) {
+			// Keys are built by pkg/identity from their name under the
+			// configured domain; the pages show the default domain.
+			built := `identity.Key("` + strings.TrimPrefix(k, "burnin.glimmer.ai/") + `")`
+			if !strings.Contains(goSrc, k) && !strings.Contains(goSrc, built) {
 				t.Errorf("%s: %s appears nowhere in the Go source", p.name, k)
 			}
 		}

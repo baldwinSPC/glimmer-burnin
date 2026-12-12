@@ -123,8 +123,8 @@ func TestRun_PriorSchedulabilityIsNotInheritedFromAStaleCache(t *testing.T) {
 	stale := h.node("spark-85a9").DeepCopy()
 	stale.Spec.Unschedulable = true
 	stale.Annotations = map[string]string{
-		burninv1alpha1.AnnotationCordonOwner:        "burnin/previous-run/uid-previous",
-		burninv1alpha1.AnnotationPriorUnschedulable: burninv1alpha1.PriorUnschedulableFalse,
+		burninv1alpha1.AnnotationCordonOwner():        "burnin/previous-run/uid-previous",
+		burninv1alpha1.AnnotationPriorUnschedulable(): burninv1alpha1.PriorUnschedulableFalse,
 	}
 	sc.nodes = map[string]*corev1.Node{"spark-85a9": stale}
 
@@ -444,9 +444,9 @@ func TestRun_ATerminalRunThatCannotWriteItsVerdictStillStopsAndNeverHarvestsItsO
 	if isTerminal(run.Status.Phase) {
 		t.Fatalf("phase %q is durable, so the injected failure did not land where this test needs it", run.Status.Phase)
 	}
-	if run.Annotations[terminatingAnnotation] != string(burninv1alpha1.RunFailed) {
+	if run.Annotations[terminatingAnnotation()] != string(burninv1alpha1.RunFailed) {
 		t.Fatalf("terminating annotation = %q, want Failed: the decision must be durable before anything is killed",
-			run.Annotations[terminatingAnnotation])
+			run.Annotations[terminatingAnnotation()])
 	}
 
 	// #84: the run converges once the write lands, and spark-b — killed by the
@@ -466,7 +466,7 @@ func TestRun_ATerminalRunThatCannotWriteItsVerdictStillStopsAndNeverHarvestsItsO
 				a.Attempt, a.Message, a.ExitCode)
 		}
 	}
-	if _, left := run.Annotations[terminatingAnnotation]; left {
+	if _, left := run.Annotations[terminatingAnnotation()]; left {
 		t.Error("the terminating annotation outlived the durable verdict")
 	}
 	h.assertNoStrandedCordons()
@@ -526,7 +526,7 @@ func TestRun_ATerminalRunSweepsAPodItsCleanupFailedToStop(t *testing.T) {
 	h.reconcileUntilSettled("run1")
 	for _, pod := range h.livePods("run1") {
 		t.Errorf("pod %s is still burning %s behind a terminal run — the cleanup failed once and "+
-			"nothing came back for it", pod.Name, pod.Labels[labelNode])
+			"nothing came back for it", pod.Name, pod.Labels[labelNode()])
 	}
 	h.assertNoStrandedCordons()
 }

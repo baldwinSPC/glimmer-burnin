@@ -24,6 +24,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Added
 
+- A configurable label domain (#601, #643): `--label-domain` on the operator,
+  `labelDomain` in the chart and `BURNIN_LABEL_DOMAIN` for the CLI set the
+  domain of every label, annotation and taint key: `burnin.<domain>/...` for
+  the operator's own, `<domain>/gpu-arch` and `<domain>/hw-class` for the
+  platform node labels it reads. The default, `glimmer.ai`, keeps every key
+  byte-identical. The API group stays `burnin.glimmer.ai`. Changing the domain
+  of a running install needs the migration in `docs/label-domain.md`.
+
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,
   frequency and RAPL power, EDAC ce/ue, NVMe composite temperature and alarm,
@@ -48,6 +56,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   their labels (#688).
 
 ### Changed
+
+- **Go API:** the key constants in `api/v1alpha1` and `api/v1beta1`
+  (`AnnotationCordonOwner`, `AnnotationHeatExpected`, `DefaultFailureTaintKey`
+  and the other label, annotation and taint keys), `pkg/localrun.LabelRun`,
+  `internal/sink.SinkCredentialLabel` and `controller.OwnedObjectLabel` are now
+  functions, because their value follows the label domain. Add `()` at each
+  use; a program sharing objects with an operator under another domain calls
+  `identity.SetDomain` first.
 
 - **A node with a device-holding pod on it is refused by default.**
   `spec.target.drain` defaults to `mode: Refuse`: a target with a pod holding

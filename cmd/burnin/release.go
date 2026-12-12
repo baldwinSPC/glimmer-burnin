@@ -21,9 +21,9 @@ USAGE
   burnin release [--kubeconfig PATH] <node> [<node>...]
 
 A BurnInRun with spec.onFailure keeps the nodes it failed cordoned or tainted,
-and records that on the node as the burnin.glimmer.ai/failure-hold annotation.
+and records that on the node as the burnin.<domain>/failure-hold annotation.
 This command asks the operator to clear it, by setting the
-burnin.glimmer.ai/release-hold annotation: the operator then restores the
+burnin.<domain>/release-hold annotation: the operator then restores the
 schedulability the run found, removes the taint and label the hold added, and
 removes both annotations. Run it once the node has been repaired or cleared.
 
@@ -63,7 +63,7 @@ func requestRelease(ctx context.Context, c client.Client, out io.Writer, now tim
 			}
 			continue
 		}
-		hold, held := node.Annotations[burninv1alpha1.AnnotationFailureHold]
+		hold, held := node.Annotations[burninv1alpha1.AnnotationFailureHold()]
 		if !held {
 			fmt.Fprintf(out, "%s: no failure hold; nothing to release\n", name)
 			continue
@@ -72,7 +72,7 @@ func requestRelease(ctx context.Context, c client.Client, out io.Writer, now tim
 		if node.Annotations == nil {
 			node.Annotations = map[string]string{}
 		}
-		node.Annotations[burninv1alpha1.AnnotationReleaseHold] = now.UTC().Format(time.RFC3339)
+		node.Annotations[burninv1alpha1.AnnotationReleaseHold()] = now.UTC().Format(time.RFC3339)
 		if err := c.Patch(ctx, &node, patch); err != nil {
 			fmt.Fprintf(out, "%s: %v\n", name, err)
 			if firstErr == nil {

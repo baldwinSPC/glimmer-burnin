@@ -33,7 +33,7 @@ func rackPulseTest(name, mode string) *burninv1alpha1.BurnInTest {
 func wattsNode(name, watts string) *corev1.Node {
 	n := gb10Node(name)
 	if watts != "" {
-		n.Annotations = map[string]string{rackPulseNodeWattsAnnotation: watts}
+		n.Annotations = map[string]string{rackPulseNodeWattsAnnotation(): watts}
 	}
 	return n
 }
@@ -42,7 +42,7 @@ func budgeted(run *burninv1alpha1.BurnInRun, watts string) *burninv1alpha1.BurnI
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
-	run.Annotations[rackPulseBudgetAnnotation] = watts
+	run.Annotations[rackPulseBudgetAnnotation()] = watts
 	return run
 }
 
@@ -57,13 +57,13 @@ func TestRackPulse_RefusedWithoutAPowerBudget(t *testing.T) {
 		want   []string
 	}{
 		{"no budget", "pulse", [3]string{"1400", "1400", "1400"}, "",
-			[]string{rackPulseBudgetAnnotation, "no power budget", "3 target nodes"}},
+			[]string{rackPulseBudgetAnnotation(), "no power budget", "3 target nodes"}},
 		{"budget not a number", "pulse", [3]string{"1400", "1400", "1400"}, "4.2kW",
-			[]string{rackPulseBudgetAnnotation, `"4.2kW"`}},
+			[]string{rackPulseBudgetAnnotation(), `"4.2kW"`}},
 		{"zero budget", "pulse", [3]string{"1400", "1400", "1400"}, "0",
 			[]string{"positive whole number"}},
 		{"a target with no draw", "pulse", [3]string{"1400", "", "1400"}, "10000",
-			[]string{rackPulseNodeWattsAnnotation, "tray-b (no annotation)"}},
+			[]string{rackPulseNodeWattsAnnotation(), "tray-b (no annotation)"}},
 		{"a draw that does not parse", "pulse", [3]string{"1400", "1400", "1.4kW"}, "10000",
 			[]string{"tray-c (\"1.4kW\")"}},
 		{"over budget", "pulse", [3]string{"1400", "1400", "1400"}, "4000",
@@ -72,7 +72,7 @@ func TestRackPulse_RefusedWithoutAPowerBudget(t *testing.T) {
 			[]string{`"burst"`, rackPulseModeEnv + " to soak or pulse"}},
 		// The soak swing meets at the barrier too, so it needs the same budget.
 		{"soak mode, no budget", "", [3]string{"1400", "1400", "1400"}, "",
-			[]string{rackPulseBudgetAnnotation, "no power budget"}},
+			[]string{rackPulseBudgetAnnotation(), "no power budget"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			run := groupRun("run1", "rack", nodes...)

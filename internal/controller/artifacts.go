@@ -99,7 +99,7 @@ func (r *BurnInRunReconciler) storeArtifacts(
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: run.Namespace,
 				Name:      cmName,
-				Labels:    map[string]string{labelRun: run.Name},
+				Labels:    map[string]string{labelRun(): run.Name},
 				// Owned by the run, so the evidence is collected exactly when the
 				// verdict it explains is. An artifact outliving its run is
 				// unattributable; one dying before it is a verdict nobody can check.
