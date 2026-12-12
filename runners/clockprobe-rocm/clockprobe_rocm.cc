@@ -42,9 +42,11 @@
 // THE DENOMINATOR. There is no NVML nameplate-boost read here: the rated clock
 // is the TOP LEVEL of the driver's own pp_dpm_sclk ladder, the ceiling the
 // part is configured to reach in this machine. A ladder that cannot be read or
-// parsed is a SKIP (exit 2), not a failure — a part with no readable nameplate
-// is an unjudged part, not a slow one — matching the rule clockprobe's kind
-// documentation states.
+// parsed is an ERROR (exit 3), not a failure — a part with no readable
+// nameplate is an unjudged part, not a slow one — and not a Skip either: a
+// Skip needs positive evidence that the test does not apply, and an unreadable
+// ladder is missing evidence (#969). The power-shared APUs this variant exists
+// for publish a ladder, so none is known to lack one.
 //
 // MULTI-DEVICE. Iterates every device the pod was allocated
 // (docs/dev/multi-device.md), sequential by default. Concurrent mode
@@ -279,17 +281,17 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	sysfsclocks::DpmTable ladder;
 	std::string parseErr;
 	if (!ladderText || !sysfsclocks::ParseDpmSclk(*ladderText, &ladder, &parseErr)) {
-		out->exitCode = kExitSkip;
+		out->exitCode = kExitError;
 		out->reason = "device " + std::to_string(index) +
-		             ": pp_dpm_sclk unreadable, so this part has no rated clock to judge against" +
+		             ": pp_dpm_sclk unreadable, so this part has no rated clock to judge against; hardware unjudged" +
 		             (parseErr.empty() ? std::string() : (": " + parseErr));
 		return;
 	}
 	const double ratedMHz = ladder.ratedMHz();
 	if (ratedMHz <= 0) {
-		out->exitCode = kExitSkip;
+		out->exitCode = kExitError;
 		out->reason = "device " + std::to_string(index) +
-		             ": pp_dpm_sclk ladder has no positive level; no rated clock to judge against";
+		             ": pp_dpm_sclk ladder has no positive level; no rated clock to judge against; hardware unjudged";
 		return;
 	}
 	out->ratedKnown = true;

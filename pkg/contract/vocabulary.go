@@ -198,9 +198,10 @@ const (
 	//
 	// Two rules follow from the failure mode and belong in the runner, not
 	// here: the probe must warm up before sampling (an unwarmed part is
-	// legitimately at idle clocks), and it must skip (exit 2) rather than fail
-	// where it cannot read a rated clock, since a missing nameplate is an
-	// unjudged part, not a slow one.
+	// legitimately at idle clocks), and it must error (exit 3) rather than
+	// fail where it cannot read a rated clock, since a missing nameplate is an
+	// unjudged part, not a slow one — nor a Skip, which needs positive
+	// evidence that the test does not apply.
 	KindClockProbe TestKind = "clockprobe"
 
 	// KindMemoryStress is a Node-scope HOST memory stress test: it exercises

@@ -23,11 +23,13 @@ var perDeviceSkip = regexp.MustCompile(`exitCode\s*=\s*(kExitSkip|2)\b`)
 var pendingDeviceOutcomes = map[string]string{}
 
 // coveredDeviceOutcomes are the runners known to set a per-device Skip — MIG,
-// an integrated part, an arch with no kernel, a missing rated clock — each of
+// an integrated part, an arch with no kernel — each of
 // which must fold with combineDeviceOutcomes. Listed, not only discovered, so a
 // rename that hides one from the scan fails instead of passing vacuously.
+// clockprobe-rocm left the list when a missing rated clock became Error
+// (#969): it has no per-device Skip left.
 var coveredDeviceOutcomes = []string{
-	"clockprobe", "clockprobe-rocm", "compute-smoke", "gemm-sweep", "gemm-sweep-rocm",
+	"clockprobe", "compute-smoke", "gemm-sweep", "gemm-sweep-rocm",
 	"gpu-burn", "power-swing", "thermal-soak", "vram-pattern", "vram-pattern-rocm",
 }
 
