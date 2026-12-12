@@ -32,8 +32,9 @@ import (
 // window — and its log over a multi-day run is far longer than the tail the
 // operator fetches. So it prints self-contained blocks (pkg/runner's
 // FaultWatchBlockMarker): a whole block whenever anything in it changed, and a
-// one-line heartbeat otherwise. The protocol and its three rules are documented
-// once, in pkg/runner/faultwatch.go.
+// one-line heartbeat otherwise — but never more than maxHeartbeatsPerBlock
+// heartbeats in a row, so the last block stays inside that tail. The protocol
+// and its three rules are documented once, in pkg/runner/faultwatch.go.
 
 // Watch-mode environment. BURNIN_FAULT_WATCH is what the operator sets; the
 // rest have defaults that are right for a pod.
@@ -61,6 +62,15 @@ const (
 	// and the operator waits out up to a few of these after the last test
 	// before it closes the watch.
 	defaultWatchInterval = 15 * time.Second
+	// maxHeartbeatsPerBlock is how many heartbeats may follow a block before
+	// the block is printed again unchanged. The operator reads only the last
+	// 2000 lines of this log, and a block that scrolled out of that window
+	// leaves only heartbeats, which ARE no report: a clean node, where nothing
+	// changes, would then be recorded as unwatched after about 8 hours. 240
+	// heartbeats is an hour at the default interval; with the largest block
+	// (the metric set plus maxWatchEvents events, a few hundred lines) the last
+	// block always sits well inside the window.
+	maxHeartbeatsPerBlock = 240
 	// watchDrainEvery is how often the kernel log is drained. Cheap, and it
 	// is what keeps an event's read-time close to its real time on a source
 	// whose records carry no timestamp of their own.
@@ -162,6 +172,8 @@ type watcher struct {
 	// the last block was printed.
 	changed   bool
 	lastBlock string
+	// heartbeats counts the heartbeats printed since the last block.
+	heartbeats int
 }
 
 // scanRecords visits records from either source. /dev/kmsg yields stamped
@@ -488,7 +500,7 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 	body.WriteString(verdict + "\n")
 
 	through := wt.cfg.now().Unix()
-	if first || wt.changed || body.String() != wt.lastBlock {
+	if first || wt.changed || body.String() != wt.lastBlock || wt.heartbeats >= maxHeartbeatsPerBlock {
 		fmt.Fprintln(w, faultWatchBlockMarker)
 		// through goes INSIDE the block too, so a block with no heartbeat
 		// after it still says how far it reaches.
@@ -496,9 +508,11 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 		writeBlockLines(w, body.String())
 		wt.lastBlock = body.String()
 		wt.changed = false
+		wt.heartbeats = 0
 		return code
 	}
 	fmt.Fprintf(w, "%s=%d\n", keyWatchThrough, through)
+	wt.heartbeats++
 	return code
 }
 

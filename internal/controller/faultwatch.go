@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -281,7 +282,7 @@ func (r *BurnInRunReconciler) harvestFaultWatch(ctx context.Context, run *burnin
 		var logs string
 		var logErr error
 		if pod != nil {
-			logs, logErr = r.fetchLogs(ctx, pod)
+			logs, logErr = readWatcherLog(r.fetchLogs(ctx, pod))
 		}
 		rep, ok := runner.ParseFaultWatch(string(p.FaultWatch.Spec.Kind), logs)
 
@@ -311,6 +312,20 @@ func (r *BurnInRunReconciler) harvestFaultWatch(ctx context.Context, run *burnin
 	}
 	recount(run)
 	return 0, nil
+}
+
+// readWatcherLog accepts a log whose head was dropped. A watcher's log is
+// EXPECTED to outgrow the read window on any run longer than a few hours, and
+// the protocol is built for that: the report is the last self-contained block,
+// at the end, and the head read adds only identity lines, never a marker. So a
+// truncated read that returned text is a good read; whether that text holds a
+// current block is ParseFaultWatch's question, and "no block" is still an
+// Error. A truncated read with no text, or any other error, is a read failure.
+func readWatcherLog(text string, err error) (string, error) {
+	if errors.Is(err, ErrLogTruncated) && strings.TrimSpace(text) != "" {
+		return text, nil
+	}
+	return text, err
 }
 
 func dropFaultWatchResult(run *burninv1alpha1.BurnInRun, node string) {

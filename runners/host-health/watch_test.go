@@ -187,6 +187,44 @@ func TestWatchPrintsHeartbeatsWhenNothingChanged(t *testing.T) {
 	}
 }
 
+// A quiet node over a long run (#1025): the operator reads only the last
+// 2000 lines, so after more than 2000 heartbeats a block must still be in that
+// tail, or a clean node is recorded as unwatched. Blocks are reprinted
+// unchanged often enough to stay in the window, and no more often than that.
+func TestWatchKeepsABlockInTheTailOverALongQuietRun(t *testing.T) {
+	const operatorTailLines = 2000 // internal/controller.LogTailLines
+	f := newWatchFixture(t)
+	snapshots := 2200
+	ticksPerSnapshot := int(f.wc.interval / watchDrainEvery)
+	out, code := f.watch(t, snapshots*ticksPerSnapshot)
+	if code != exitPass {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	blocks := strings.Count(out, faultWatchBlockMarker+"\n")
+	if n := strings.Count(out, keyWatchThrough+"=") - blocks; n <= operatorTailLines {
+		t.Fatalf("only %d heartbeats; the test must outrun the operator's tail", n)
+	}
+	if most := snapshots/maxHeartbeatsPerBlock + 2; blocks < 2 || blocks > most {
+		t.Errorf("%d blocks over %d snapshots, want between 2 and %d", blocks, snapshots, most)
+	}
+
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	tail := strings.Join(lines[len(lines)-operatorTailLines:], "\n") + "\n"
+	rep, ok := runner.ParseFaultWatch("host-health", tail)
+	if !ok {
+		t.Fatal("no block in the operator's last 2000 lines: a clean node would be recorded as unwatched")
+	}
+	if want := f.now.Unix(); rep.Through.Unix() != want {
+		t.Errorf("through = %d, want the last snapshot %d", rep.Through.Unix(), want)
+	}
+	if rep.Result.Verdict != runner.VerdictPass || rep.Result.Message != "HOST_HEALTH_OK" {
+		t.Errorf("verdict = %v %q, want the reprinted block's Pass", rep.Result.Verdict, rep.Result.Message)
+	}
+	if !rep.Started.Equal(watchT0) {
+		t.Errorf("started = %s, want %s: a reprinted block is cumulative over the whole run", rep.Started, watchT0)
+	}
+}
+
 // A sysfs counter that moves is an event too — the link-level faults a
 // firmware-first platform never prints a kernel line for.
 func TestWatchTurnsCounterMovementIntoAnEvent(t *testing.T) {
