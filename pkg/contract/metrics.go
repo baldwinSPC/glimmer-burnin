@@ -324,6 +324,7 @@ var attributionSubjects = map[TestKind]string{
 	KindMemoryBW:     "memoryBandwidthGBs",
 	KindComputeSmoke: "nonfiniteCount",
 	KindVRAMPattern:  "vramCoveragePct",
+	KindPCIeLinkSoak: "pcieBandwidthMinGBs",
 }
 
 // AttributionSubject returns the metric a kind's Attribution-aggregated names
@@ -1391,6 +1392,122 @@ var registry = map[string]Metric{
 	"vramFirstFaultPattern": {
 		Name: "vramFirstFaultPattern", Unit: UnitNone,
 		Description:  "the pattern (walking-ones, walking-zeros, checkerboard, address-in-address, random, retention) being verified when the first wrong word was found — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// --- pcie-link-soak (#942) ------------------------------------------------
+	//
+	// Every reading is taken while a copy is in flight and every count is a
+	// delta over the runner's own window, hence Sum for the counters. A link
+	// or AER key is OMITTED, never zero, when it could not be read on every
+	// device. The recommended gates are pcieLinkDowngrades, pcieAerUncorrectable
+	// and pcieCopyMiscompares Equal 0, a pcieAerCorrectablePerHour ceiling, and
+	// a pcieBandwidthMinGBs floor calibrated on the platform: what a healthy
+	// link carries depends on its generation, width and what shares the root
+	// complex, so this project ships no default floor.
+	"pcieBandwidthMinGBs": {
+		Name: "pcieBandwidthMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "lowest host-device copy bandwidth over any sample interval, in either direction, on the slowest device — the floor a profile gates; the runner judges none",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieH2dMinGBs": {
+		Name: "pcieH2dMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "lowest host-to-device copy bandwidth over any sample interval, on the slowest device",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieD2hMinGBs": {
+		Name: "pcieD2hMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "lowest device-to-host copy bandwidth over any sample interval, on the slowest device",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieH2dMeanGBs": {
+		Name: "pcieH2dMeanGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "mean host-to-device copy bandwidth over the window's sample intervals, on the device with the lowest mean — context for the floor",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieD2hMeanGBs": {
+		Name: "pcieD2hMeanGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "mean device-to-host copy bandwidth over the window's sample intervals, on the device with the lowest mean — context for the floor",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieBandwidthDriftPct": {
+		Name: "pcieBandwidthDriftPct", Unit: UnitPercent,
+		Description:  "signed split-half drift of total copy bandwidth across the window, 100·(second half − first half)/max, on the device that drifted most negative; negative is a link still slowing when the window ended. The series is the pcie-series.jsonl artifact",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieCopyMiscompares": {
+		Name: "pcieCopyMiscompares", Unit: UnitNone,
+		Description:  "count of 8-byte words that came back from the device different from what was copied to it, over every checked round trip and device",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkDowngrades": {
+		Name: "pcieLinkDowngrades", Unit: UnitNone,
+		Description:  "count of confirmed episodes in which a device's link ran below the speed or width both its ends are capable of — a run of at least BURNIN_PCIE_DOWNGRADE_SAMPLES consecutive degraded samples, each read while a copy was in flight; summed over devices",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkDegradedSamples": {
+		Name: "pcieLinkDegradedSamples", Unit: UnitNone,
+		Description:  "count of samples, confirmed or not, in which a device's link read below the expected speed or width; a non-zero value with no downgrade is a transient the confirmation rule did not count",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinkSamples": {
+		Name: "pcieLinkSamples", Unit: UnitNone,
+		Description:  "samples that read the link state, on the device with fewest — context for the downgrade count",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieAerCorrectable": {
+		Name: "pcieAerCorrectable", Unit: UnitNone,
+		Description:  "correctable AER errors that accrued at both ends of each device's link (the device and its upstream port) over the window, summed over devices; a counter reset mid-window adds the new reading",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieAerCorrectablePerHour": {
+		Name: "pcieAerCorrectablePerHour", Unit: UnitNone,
+		Description:  "correctable AER errors at both ends of the link per hour of the measured window, on the device with the highest rate — the ceiling a profile gates for a correctable-error storm",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieAerUncorrectable": {
+		Name: "pcieAerUncorrectable", Unit: UnitNone,
+		Description:  "uncorrectable AER errors (non-fatal plus fatal) that accrued at both ends of each device's link over the window, summed over devices; any is a runner Fail",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// LABELS: a link spelled "32.0GT/s-x16" and a PCI address. A gate on one
+	// compares a word as a number and fails closed on every node.
+	"pcieLinkExpected": {
+		Name: "pcieLinkExpected", Unit: UnitNone,
+		Description:  "the link device 0 and its upstream port are both capable of, as speed and width (\"32.0GT/s-x16\")",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinkWorst": {
+		Name: "pcieLinkWorst", Unit: UnitNone,
+		Description:  "the lowest speed and the narrowest width device 0's link read in any sample (\"16.0GT/s-x16\"); the per-device record is the per-device.json artifact",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieUpstreamPort": {
+		Name: "pcieUpstreamPort", Unit: UnitNone,
+		Description:  "PCI address of the root port or switch downstream port at the other end of device 0's link",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

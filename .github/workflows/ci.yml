@@ -682,6 +682,8 @@ jobs:
             platform: linux/arm64
           - runner: vram-pattern-rocm
             platform: linux/arm64
+          - runner: pcie-link-soak-rocm
+            platform: linux/arm64
           # xpu-diag (#172, UNVERIFIED): its Dockerfile hardcodes amd64 Level
           # Zero .deb URLs and Intel Data Center GPUs pair with x86_64 hosts
           # only, so an arm64 leg would build an image for a machine that

@@ -108,6 +108,7 @@ scarce resource, which is time on silicon.
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | shipped (gfx1151) | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `vram-pattern` | Device memory patterns over the VRAM the soak never touches | Node | in tree | in tree | — | in tree, not hardware-verified · [#649] |
+| `pcie-link-soak` | Sustained host↔device copies with link speed/width and AER watch | Node | in tree | in tree | — | in tree, not hardware-verified · [#942] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
@@ -344,6 +345,7 @@ version, never a re-push.
 [#764]: https://github.com/baldwinSPC/glimmer-burnin/issues/764
 [#680]: https://github.com/baldwinSPC/glimmer-burnin/issues/680
 [#649]: https://github.com/baldwinSPC/glimmer-burnin/issues/649
+[#942]: https://github.com/baldwinSPC/glimmer-burnin/issues/942
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139
 [#140]: https://github.com/baldwinSPC/glimmer-burnin/issues/140

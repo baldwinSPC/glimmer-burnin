@@ -965,17 +965,18 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 	// runner never opens a CUDA context and never executes nvidia-smi — the
 	// same claim noAccelerator makes, for a different reason.
 	amdAccelerator := map[string]string{
-		"clockprobe-rocm":    "drives the AMD accelerator through HIP; /dev/kfd and /dev/dri arrive from the amd.com/gpu device plugin, not from NVIDIA driver injection",
-		"compute-smoke-rocm": "runs a matrix-core GEMM through HIP; same device-plugin path, no NVIDIA driver injection",
-		"vram-pattern-rocm":  "writes and verifies patterns over device memory through HIP; same device-plugin path, no NVIDIA driver injection",
-		"memory-bw-rocm":     "measures copy paths and a STREAM triad through HIP; same device-plugin path, no NVIDIA driver injection",
-		"nccl-rocm":          "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
-		"thermal-soak-rocm":  "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
-		"gpu-burn-rocm":      "holds a HIP SGEMM and checks it bitwise; same device-plugin path, no NVIDIA driver injection",
-		"rvs-diag":           "wraps AMD's ROCm Validation Suite, which reads /dev/kfd; same device-plugin path, no NVIDIA driver injection (unverified on hardware, see runners/rvs-diag/README.md)",
-		"hpl-mxp-rocm":       "runs rocHPL-MxP through HIP and rocBLAS; same device-plugin path, no NVIDIA driver injection",
-		"power-swing-rocm":   "duty-cycles a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
-		"gemm-sweep-rocm":    "runs one HIP matrix-instruction GEMM per precision; same device-plugin path, no NVIDIA driver injection",
+		"clockprobe-rocm":     "drives the AMD accelerator through HIP; /dev/kfd and /dev/dri arrive from the amd.com/gpu device plugin, not from NVIDIA driver injection",
+		"compute-smoke-rocm":  "runs a matrix-core GEMM through HIP; same device-plugin path, no NVIDIA driver injection",
+		"vram-pattern-rocm":   "writes and verifies patterns over device memory through HIP; same device-plugin path, no NVIDIA driver injection",
+		"memory-bw-rocm":      "measures copy paths and a STREAM triad through HIP; same device-plugin path, no NVIDIA driver injection",
+		"nccl-rocm":           "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
+		"thermal-soak-rocm":   "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
+		"gpu-burn-rocm":       "holds a HIP SGEMM and checks it bitwise; same device-plugin path, no NVIDIA driver injection",
+		"rvs-diag":            "wraps AMD's ROCm Validation Suite, which reads /dev/kfd; same device-plugin path, no NVIDIA driver injection (unverified on hardware, see runners/rvs-diag/README.md)",
+		"hpl-mxp-rocm":        "runs rocHPL-MxP through HIP and rocBLAS; same device-plugin path, no NVIDIA driver injection",
+		"power-swing-rocm":    "duty-cycles a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
+		"gemm-sweep-rocm":     "runs one HIP matrix-instruction GEMM per precision; same device-plugin path, no NVIDIA driver injection",
+		"pcie-link-soak-rocm": "copies host-device through HIP and reads sysfs; same device-plugin path, no NVIDIA driver injection",
 	}
 
 	// Runners whose accelerator is Intel's. Same reasoning as amdAccelerator,

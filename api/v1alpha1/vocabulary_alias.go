@@ -54,6 +54,7 @@ const (
 	KindRedfishOOB       = contract.KindRedfishOOB
 	KindNodeCycle        = contract.KindNodeCycle
 	KindVRAMPattern      = contract.KindVRAMPattern
+	KindPCIeLinkSoak     = contract.KindPCIeLinkSoak
 	KindFabricSoak       = contract.KindFabricSoak
 	KindFabricBW         = contract.KindFabricBW
 	KindGemmSweep        = contract.KindGemmSweep

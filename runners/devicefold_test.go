@@ -79,9 +79,11 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		// rank drives every device it was allocated, one communicator each,
 		// and budget != visible is exit 3. Like memory-bw it folds nothing —
 		// the collective spans the devices itself — see noFoldTable below.
-		"nccl-rocm":         true,
-		"vram-pattern":      true,
-		"vram-pattern-rocm": true,
+		"nccl-rocm":           true,
+		"vram-pattern":        true,
+		"vram-pattern-rocm":   true,
+		"pcie-link-soak":      true,
+		"pcie-link-soak-rocm": true,
 	}
 
 	exempt := map[string]string{

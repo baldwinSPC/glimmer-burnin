@@ -30,6 +30,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindFabricSoak, true, "the ib-write-bw measurement iterated over hours, to find what fails once warm"},
 		{contract.KindMemoryStress, true, "stressapptest for the whole window; host RAM, which the watchdog also judges"},
 		{contract.KindVRAMPattern, true, "streams nearly all of device memory through write and read passes for its window; the retention pause is a small part of each round"},
+		{contract.KindPCIeLinkSoak, true, "copies at full link rate on every device for its whole window; the heat in the copy engines and the host bridge is the point"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
 		{contract.KindCPUSoak, true, "every allowed core under a checked integer/FMA kernel for the whole window"},
 		{contract.KindHPLMxP, true, "a dense solve over every accelerator of every target node, repeated for the window: the rack-level worst case"},
@@ -76,6 +77,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindGPUDirect: true, contract.KindTCPBaseline: true,
 		contract.KindMemoryRetention: true,
 		contract.KindVRAMPattern:     true,
+		contract.KindPCIeLinkSoak:    true,
 		contract.KindXPUDiag:         true,
 		contract.KindRVSDiag:         true,
 		contract.KindCPUBench:        true,
@@ -135,6 +137,10 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		// Holds load for its window, but its rounds are a pattern sweep with no
 		// elapsed-window report yet; segmenting it is a later decision.
 		contract.KindVRAMPattern: false,
+		// Fills its window, but reports no elapsed-window figure yet, so the
+		// planner's implicit elapsedS floor could not hold a segment to it;
+		// segmenting it is a later decision, as for vram-pattern.
+		contract.KindPCIeLinkSoak: false,
 	}
 	for _, k := range contract.BuiltInKinds {
 		w, ok := want[k]

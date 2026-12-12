@@ -51,6 +51,8 @@ cover.out
 /redfish-oob
 /vram-pattern
 /vram-pattern-rocm
+/pcie-link-soak
+/pcie-link-soak-rocm
 /cpu-bench
 /cpu-soak
 /disk-soak

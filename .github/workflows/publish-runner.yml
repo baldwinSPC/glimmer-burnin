@@ -49,6 +49,7 @@ on:
           - memory-stress
           - memory-retention
           - vram-pattern
+          - pcie-link-soak
           - cpu-bench
           - cpu-soak
           - disk-soak
@@ -81,6 +82,7 @@ on:
           - power-swing-rocm
           - gemm-sweep-rocm
           - vram-pattern-rocm
+          - pcie-link-soak-rocm
           # PARKED (#695) and UNVERIFIED (#172) — listed so the image CAN be built by this
           # workflow, per new-testkind-playbook.md's "every runner directory
           # can actually be published" rule. Do not actually run this
