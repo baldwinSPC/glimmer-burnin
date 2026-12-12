@@ -32,4 +32,7 @@ func TestCopiesMatchTheTable(t *testing.T) {
 	for _, d := range HeaderDirs {
 		check(filepath.Join("runners", d, HeaderName), RenderHeader())
 	}
+	for _, d := range MachineCheckHeaderDirs {
+		check(filepath.Join("runners", d, MachineCheckHeaderName), RenderMachineCheckHeader())
+	}
 }

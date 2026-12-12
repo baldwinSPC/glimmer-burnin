@@ -19,6 +19,12 @@
 //   memoryChannels*      populated modules and channels (EDAC, else SMBIOS) and
 //                        the triad per populated channel; n/a where unreadable
 //
+// Beside them, sampled once a second over the run (#951): thermal-throttle
+// counter deltas, the clock the loaded cores actually ran at during the
+// all-core FMA phases, CPU temperature and package power (with the Grace ACPI
+// sensors where there is no k10temp, coretemp or RAPL), and host machine checks
+// from the kernel log. See load_sensors.h and machine_check.h.
+//
 // Every figure is the MEDIAN of its samples. The kernels and sizing rules are
 // ported from an independent GB10 acceptance toolkit; this runner uses plain
 // threads rather than OpenMP so the image carries no GPL runtime.
@@ -26,7 +32,10 @@
 // Contract (a runner may only declare what it positively established):
 //   exit 0  CPU_BENCH_PASS    everything measured
 //   exit 1  CPU_BENCH_FAIL    STREAM produced wrong values: host memory or
-//                             the core computing through it is corrupting data
+//                             the core computing through it is corrupting data;
+//                             or a core computed a different FMA result; or the
+//                             kernel logged an UNCORRECTED machine check during
+//                             the run
 //   exit 3  CPU_BENCH_ERROR   something stopped the measurement; unjudged
 // There is no skip: every node has a CPU. A STREAM phase refused by the RAM
 // headroom guard omits its metrics and says why — a gate on them then fails
@@ -42,6 +51,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -50,6 +60,9 @@
 
 #include "cpu_topology.h"
 #include "host_sensors.h"
+#include "kmsg/kmsg_watch.h"
+#include "load_sensors.h"
+#include "machine_check.h"
 #include "memory_population.h"
 
 #if defined(__x86_64__)
@@ -203,6 +216,35 @@ std::vector<double> fmaAll(const Kernel &k, const std::vector<int> &cpus, double
   // The first sample includes thread start-up and frequency ramp.
   if (out.size() > 3) out.erase(out.begin());
   return out;
+}
+
+// The CPUs an all-core FMA phase is loading right now, for the frequency
+// sampler. Empty between such phases: a clock read on an idle core says
+// nothing about how the part holds up under load.
+std::mutex gLoadedMu;
+std::vector<int> gLoaded;
+
+// fmaAllSampled is fmaAll with its CPUs published to the frequency sampler.
+// Only the baseline-width kernel is sampled: AVX-512 lowers the clock by design
+// (the licence offsets), which would read as throttling here.
+std::vector<double> fmaAllSampled(const Kernel &k, const std::vector<int> &cpus, double seconds) {
+  {
+    std::lock_guard<std::mutex> l(gLoadedMu);
+    gLoaded = cpus;
+  }
+  std::vector<double> out = fmaAll(k, cpus, seconds);
+  std::lock_guard<std::mutex> l(gLoadedMu);
+  gLoaded.clear();
+  return out;
+}
+
+std::string mceFailMessage(long n) {
+  return std::to_string(n) + " uncorrected machine check(s) logged by the kernel during the run; see stderr for which";
+}
+
+std::vector<int> loadedCpus() {
+  std::lock_guard<std::mutex> l(gLoadedMu);
+  return gLoaded;
 }
 
 // ── STREAM ───────────────────────────────────────────────────────────────────
@@ -391,16 +433,46 @@ int main() {
 #endif
   std::printf("cpuBenchIsa=%s\n", isa);
 
-  // Package energy and the hottest CPU sensor span the whole measurement.
-  // Unreadable is n/a, never 0 (see host_sensors.h).
+  // Package energy, the hottest CPU sensor, thermal-throttle counters, the
+  // loaded cores' clock and the kernel log span the whole measurement.
+  // Unreadable is omitted, and an interface this platform does not have is
+  // n/a, never 0 (see host_sensors.h and load_sensors.h).
+#if defined(__aarch64__)
+  const bool aarch64 = true;
+#else
+  const bool aarch64 = false;
+#endif
   const cpubench::EnergyReading energy0 = cpubench::readPackageEnergy("");
+  const cpubench::ThrottleCounts throttle0 = cpubench::readThrottle("", cpus);
+  burnin::kmsg::Watch kmsgWatch;
+  const std::string mceReportingPath = cpubench::errorReportingPath("", aarch64);
+  cpubench::MachineCheckTally mce;
+  cpubench::FreqWindow freq;
+  double gracePowerSum = 0;
+  long gracePowerSamples = 0;
+  const char *tempSource = "none";
   const double tStart = now();
   std::atomic<bool> sampling{true};
   std::atomic<double> peakTemp{-1};
   std::thread tempThread([&] {
     while (sampling.load()) {
       double c = 0;
-      if (cpubench::hottestCpuTempC("", &c) && c > peakTemp.load()) peakTemp.store(c);
+      if (cpubench::hottestCpuTempC("", &c)) {
+        tempSource = "hwmon";
+      } else if (aarch64 && cpubench::hottestThermalZoneC("", "acpitz", &c)) {
+        tempSource = "acpitz";
+      } else {
+        c = -1;
+      }
+      if (c >= 0 && c > peakTemp.load()) peakTemp.store(c);
+      double w = 0;
+      if (!energy0.ok && cpubench::gracePowerW("", &w)) {
+        gracePowerSum += w;
+        ++gracePowerSamples;
+      }
+      const std::vector<int> loaded = loadedCpus();
+      if (!loaded.empty()) freq.add(cpubench::readCurFreq("", loaded));
+      kmsgWatch.Collect([&](const std::string &line) { mce.observe(line); });
       for (int i = 0; i < 10 && sampling.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   });
@@ -412,13 +484,90 @@ int main() {
     tempThread.join();
     unsigned long long uj = 0;
     const double wall = now() - tStart;
+    double powerW = -1;
+    const char *powerSource = "none";
     if (wall > 0 && cpubench::energyDeltaUj(energy0, cpubench::readPackageEnergy(""), &uj)) {
-      std::printf("cpuPackagePowerW=%.2f\n", static_cast<double>(uj) / 1e6 / wall);
-    } else {
-      std::printf("cpuPackagePowerW=n/a\n");
+      powerW = static_cast<double>(uj) / 1e6 / wall;
+      powerSource = "energy_counter";
+    } else if (!energy0.ok && gracePowerSamples > 0) {
+      powerW = gracePowerSum / static_cast<double>(gracePowerSamples);
+      powerSource = "acpi_power_meter";
     }
+    if (powerW >= 0) std::printf("cpuPackagePowerW=%.2f\n", powerW);
+    else std::printf("cpuPackagePowerW=n/a\n");
+    std::printf("cpuPackagePowerSource=%s\n", powerSource);
     if (peakTemp.load() >= 0) std::printf("cpuPackageTempPeakC=%.1f\n", peakTemp.load());
     else std::printf("cpuPackageTempPeakC=n/a\n");
+    std::printf("cpuTempSource=%s\n", peakTemp.load() >= 0 ? tempSource : "none");
+
+    // Thermal throttle: events between the first read and this one.
+    unsigned long long coreEv = 0, pkgEv = 0;
+    switch (cpubench::throttleDelta(throttle0, cpubench::readThrottle("", cpus), &coreEv, &pkgEv)) {
+      case cpubench::Reading::kOk:
+        std::printf("cpuCoreThrottleEventsDelta=%llu\n", coreEv);
+        std::printf("cpuPackageThrottleEventsDelta=%llu\n", pkgEv);
+        std::printf("cpuThrottleEventsDelta=%llu\n", coreEv + pkgEv);
+        break;
+      case cpubench::Reading::kAbsent:
+        std::printf("cpuCoreThrottleEventsDelta=n/a\ncpuPackageThrottleEventsDelta=n/a\ncpuThrottleEventsDelta=n/a\n");
+        break;
+      case cpubench::Reading::kUnreadable:
+        std::fprintf(stderr, "cpu-bench: thermal_throttle counters could not be read on every CPU (some CPUs lack "
+                             "them, one is unreadable, or one went backwards); cpuThrottleEventsDelta is omitted\n");
+        break;
+    }
+
+    // The loaded cores' clock during the all-core FMA phases, per socket.
+    const cpubench::FreqWindow::Summary fs = freq.summary();
+    if (fs.state == cpubench::Reading::kOk) {
+      double lo = 0, med = 0, pct = -1;
+      bool first = true;
+      std::map<int, double> maxMHz;
+      const bool haveMax = cpubench::readMaxFreqMHz("", cpus, &maxMHz);
+      for (const auto &kv : fs.medianMHz) {
+        const double smin = fs.minMHz.at(kv.first);
+        std::printf("cpuFreqSocket%dMinMHz=%.0f\n", kv.first, smin);
+        std::printf("cpuFreqSocket%dMedianMHz=%.0f\n", kv.first, kv.second);
+        if (first || smin < lo) lo = smin;
+        if (first || kv.second < med) med = kv.second;
+        first = false;
+        const auto mx = maxMHz.find(kv.first);
+        if (!haveMax || mx == maxMHz.end() || mx->second <= 0) {
+          pct = -2;  // one socket without a ceiling: no ratio for any
+        } else if (pct != -2) {
+          const double p = kv.second / mx->second * 100.0;
+          if (pct < 0 || p < pct) pct = p;
+        }
+      }
+      std::printf("cpuFreqMinMHz=%.0f\n", lo);
+      std::printf("cpuFreqMedianMHz=%.0f\n", med);
+      if (pct >= 0) std::printf("cpuFreqMedianOfMaxPct=%.1f\n", pct);
+      else std::fprintf(stderr, "cpu-bench: cpuinfo_max_freq unreadable; cpuFreqMedianOfMaxPct is omitted\n");
+      std::printf("cpuFreqSamples=%zu\n", fs.samples);
+    } else if (fs.state == cpubench::Reading::kAbsent) {
+      std::printf("cpuFreqMinMHz=n/a\ncpuFreqMedianMHz=n/a\ncpuFreqMedianOfMaxPct=n/a\n");
+    } else {
+      std::fprintf(stderr, "cpu-bench: scaling_cur_freq unreadable on some loaded CPU, or no sample was taken "
+                           "under load; cpuFreq* is omitted\n");
+    }
+
+    // Machine checks, only where a quiet log would mean something.
+    kmsgWatch.Collect([&](const std::string &line) { mce.observe(line); });
+    if (kmsgWatch.Available() && !kmsgWatch.Dropped() && !mceReportingPath.empty()) {
+      std::printf("cpuMceSource=kmsg\n");
+      std::printf("cpuMceCorrected=%ld\n", mce.corrected);
+      std::printf("cpuMceUncorrected=%ld\n", mce.uncorrected);
+      for (const auto &kv : mce.byClass) std::fprintf(stderr, "cpu-bench: machine check %s: %ld\n", kv.first.c_str(), kv.second);
+    } else {
+      std::printf("cpuMceSource=none\n");
+      std::string why = !kmsgWatch.Available() ? kmsgWatch.Why()
+                        : kmsgWatch.Dropped()  ? "kernel log records were dropped during the run"
+                                               : std::string("this kernel reports no machine checks (") +
+                                                     (aarch64 ? "no ACPI HEST table" : "no /sys/devices/system/machinecheck") + ")";
+      std::fprintf(stderr, "cpu-bench: machine checks not counted, cpuMce* omitted: %s\n", why.c_str());
+      // An uncorrected line that WAS read still fails the node below: a
+      // positive finding does not need the count to be complete.
+    }
   };
 
   // One worker set per NUMA node, when there is more than one with usable CPUs.
@@ -431,7 +580,7 @@ int main() {
 
   const std::vector<double> st = fmaSingle(k256, perfCore, w.fmaSingle);
   if (!st.empty()) std::printf("fmaSingleCoreGflops=%.2f\n", cpubench::median(st));
-  const std::vector<double> mt = fmaAll(k256, cpus, fmaSlice);
+  const std::vector<double> mt = fmaAllSampled(k256, cpus, fmaSlice);
   if (!mt.empty()) std::printf("fmaAllCoreGflops=%.2f\n", cpubench::median(mt));
 #if defined(__x86_64__)
   if (avx512) {
@@ -448,7 +597,7 @@ int main() {
   if (perNode) {
     std::vector<double> perNodeFma;
     for (const auto &n : nodes) {
-      const std::vector<double> r = fmaAll(k256, n.cpus, fmaSlice);
+      const std::vector<double> r = fmaAllSampled(k256, n.cpus, fmaSlice);
       if (r.empty()) continue;
       const double g = cpubench::median(r);
       perNodeFma.push_back(g);
@@ -512,6 +661,9 @@ int main() {
     StreamResult r = stream(cpus, arrayBytes, streamSlice);
     if (!r.why.empty() && !r.verified && r.copy.empty()) {
       reportSensors();
+      // An uncorrected machine check already read is a finding about the part
+      // even though STREAM could not run.
+      if (mce.uncorrected > 0) return finish(1, "CPU_BENCH_FAIL", mceFailMessage(mce.uncorrected));
       return finish(3, "CPU_BENCH_ERROR", r.why);
     }
     // Metrics first, verdict after: a failed check still leaves its numbers.
@@ -559,6 +711,9 @@ int main() {
     }
   }
   reportSensors();
+  if (mce.uncorrected > 0) {
+    return finish(1, "CPU_BENCH_FAIL", mceFailMessage(mce.uncorrected));
+  }
   if (coreMismatches > 0) {
     return finish(1, "CPU_BENCH_FAIL", std::to_string(coreMismatches) + " core(s) returned a different FMA result than most cores for the same input; see stderr for which");
   }

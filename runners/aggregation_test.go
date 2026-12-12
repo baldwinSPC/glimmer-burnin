@@ -63,6 +63,13 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"power-swing", "soak_core.cuh", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		{"gpu-burn-rocm", "soak_core_rocm.h", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		{"thermal-soak-rocm", "soak_core_rocm.h", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
+		// cpu-bench: throttle counters read before and after the run, and
+		// machine checks counted from /dev/kmsg over the same run (#951).
+		{"cpu-bench", "cpu_bench.cc", "cpuThrottleEventsDelta", `std::printf("cpuThrottleEventsDelta=%llu\n", coreEv + pkgEv);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuCoreThrottleEventsDelta", `std::printf("cpuCoreThrottleEventsDelta=%llu\n", coreEv);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuPackageThrottleEventsDelta", `std::printf("cpuPackageThrottleEventsDelta=%llu\n", pkgEv);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuMceCorrected", `std::printf("cpuMceCorrected=%ld\n", mce.corrected);`},
+		{"cpu-bench", "cpu_bench.cc", "cpuMceUncorrected", `std::printf("cpuMceUncorrected=%ld\n", mce.uncorrected);`},
 		// host-health's windowed event counters.
 		{"host-health", "kernlog.go", "xid_count", `out.setInt(keyXidCount, k.win.xid)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},

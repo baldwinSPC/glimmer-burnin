@@ -2,7 +2,8 @@
 // Copyright the Glimmer authors.
 
 // Command kernsigstamp writes pkg/kernsig into every runner that carries it:
-// zz_kernsig.go for host-health and kernsig_table.h beside each kmsg_watch.h.
+// zz_kernsig.go for host-health, kernsig_table.h beside each kmsg_watch.h, and
+// machine_check_table.h where a runner counts host machine checks.
 //
 // Run it from the repository root after changing the table:
 //
@@ -29,6 +30,9 @@ func main() {
 	write(kernsigstamp.GoTarget, goSrc)
 	for _, d := range kernsigstamp.HeaderDirs {
 		write(filepath.Join("runners", d, kernsigstamp.HeaderName), kernsigstamp.RenderHeader())
+	}
+	for _, d := range kernsigstamp.MachineCheckHeaderDirs {
+		write(filepath.Join("runners", d, kernsigstamp.MachineCheckHeaderName), kernsigstamp.RenderMachineCheckHeader())
 	}
 }
 

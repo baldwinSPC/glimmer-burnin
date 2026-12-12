@@ -11,8 +11,11 @@ is touched.
 | `fmaAvx512SingleCoreGflops`, `fmaAvx512AllCoreGflops` | the same chains over 512-bit vectors, only where cpuid reports AVX-512F (chosen at run time; the binary stays x86-64-v3). `cpuBenchIsa` reports `avx512`, `avx2` or `baseline` |
 | `numaNodes`, `fmaNode<N>Gflops`, `hostStreamTriadNode<N>GBs` | with two or more NUMA nodes (`/sys/devices/system/node/node*/cpulist`, intersected with the pod's cpuset) one pinned worker set per node, each taking an equal slice of the flat phase's window; STREAM per node is first-touch local and verified |
 | `fmaNode{Min,Max}Gflops`, `fmaNodeSpreadPct`, `hostStreamTriadNode{Min,Max}GBs`, `hostStreamTriadNodeSpreadPct` | min, max and (max-min)/max across nodes; `n/a` on a single-node part |
-| `cpuPackagePowerW` | average package power over the run from the energy counters (powercap `intel-rapl:N` `package-*` zones, else hwmon `amd_energy` `Esocket*`). `n/a` when unreadable, which is the default for an unprivileged pod |
-| `cpuPackageTempPeakC` | hottest `k10temp`/`coretemp` hwmon sensor (matched by name) sampled each second; `n/a` when none |
+| `cpuPackagePowerW`, `cpuPackagePowerSource` | average package power over the run from the energy counters (powercap `intel-rapl:N` `package-*` zones, else hwmon `amd_energy` `Esocket*`: `energy_counter`); where those are unreadable, the mean of once-a-second ACPI power meter readings whose `power1_oem_info` is `Grace Power Socket <N>` (`acpi_power_meter`, NVIDIA Grace). `n/a` when neither is readable, which is the default for an unprivileged x86 pod |
+| `cpuPackageTempPeakC`, `cpuTempSource` | hottest `k10temp`/`coretemp` hwmon sensor (matched by name, `hwmon`), or on arm64 with neither the hottest ACPI thermal zone of type `acpitz` (`acpitz`, Grace), sampled each second; `n/a` when none |
+| `cpuThrottleEventsDelta`, `cpuCoreThrottleEventsDelta`, `cpuPackageThrottleEventsDelta` | `thermal_throttle/{core,package}_throttle_count` added between the start and the end of the run, core summed over the pod's CPUs and package read once per socket. `n/a` where no CPU has `thermal_throttle` (AMD, Arm); **omitted** when some CPUs have it and some do not, one is unreadable, or one went backwards |
+| `cpuFreqMinMHz`, `cpuFreqMedianMHz`, `cpuFreqMedianOfMaxPct`, `cpuFreqSocket<N>{Min,Median}MHz`, `cpuFreqSamples` | `scaling_cur_freq` of the loaded cores, sampled once a second during the baseline-width all-core FMA phases (flat and per node; not AVX-512, which lowers the clock by design). Per socket: the lowest core seen, and the median over samples of each sample's median; the aggregate is the worst socket, and the percentage is of `cpuinfo_max_freq`. `n/a` without cpufreq; omitted when some loaded CPU's is unreadable |
+| `cpuMceCorrected`, `cpuMceUncorrected`, `cpuMceSource` | kernel log lines during the run that report a hardware error, classified by `pkg/kernsig.MachineChecks` (x86 machine-check bank records and "events logged", GHES, EDAC CE/UE, memory_failure). Counted only with a readable `/dev/kmsg` (see below), the platform's error-reporting path present (`/sys/devices/system/machinecheck` on x86, the ACPI HEST table on arm64) and no dropped records; otherwise **omitted** and `cpuMceSource=none`. Any uncorrected line exits 1 |
 | `fmaCoreMinGflops`, `fmaCoreMedianGflops`, `fmaCoreSpreadPct`, `fmaSlowestCore` | the FMA kernel on EACH allowed core alone, one after another; min and median over cores and (median-min)/median. One throttled core barely moves an all-core median and is the minimum here. Spread is `n/a` with a single core |
 | `fmaCoreMismatches` | cores whose FMA result differed from the one most cores returned for the same input. The kernel is deterministic, so any is a core computing a wrong answer: exit 1 |
 | `memoryDimmsPopulated`, `memoryChannelsPopulated`, `memoryChannelSource` | installed modules and populated channels from EDAC (`dimm_size`, `dimm_location`), modules only from SMBIOS type 17 where readable (root-only on most hosts). `n/a` where neither can be read, never 0; `memoryChannelSource` is `edac`, `smbios` or `none` |
@@ -53,7 +56,7 @@ Ported from an independent GB10 acceptance toolkit, which measured each trap:
 | Code | Marker | Meaning |
 |---|---|---|
 | 0 | `CPU_BENCH_PASS` | measured |
-| 1 | `CPU_BENCH_FAIL` | STREAM produced wrong values: host memory, or the core computing through it, is corrupting data. Metrics are printed before the verdict |
+| 1 | `CPU_BENCH_FAIL` | STREAM produced wrong values: host memory, or the core computing through it, is corrupting data; a core computed a different FMA result; or the kernel logged an uncorrected machine check during the run. Metrics are printed before the verdict |
 | 3 | `CPU_BENCH_ERROR` | could not measure (no CPU in the mask, an amd64 part without AVX2/FMA, allocation failed); unjudged |
 
 There is no skip: every node has a CPU.
@@ -77,6 +80,23 @@ the accelerator's clock (#534).
 
 **amd64 is built but not yet run on hardware.** The image targets x86-64-v3 and
 refuses, as an Error, a CPU without AVX2 and FMA.
+
+## Host CPU under load (#951)
+
+Throttle counters, frequency, temperature and power need nothing beyond the
+read-only sysfs every pod has. Machine checks need the kernel log: mount
+`/dev/kmsg` with `spec.runner.hostPaths`, and run the pod as uid 0 with the
+device grant and `CAP_SYSLOG` that `runners/thermal-soak/README.md` describes.
+Without it the counts are omitted, so a gate on `cpuMceUncorrected` fails
+closed. The log is read through the soak family's `kmsg/kmsg_watch.h`
+(byte-identical copy) and classified by `kmsg/machine_check_table.h`, both
+written by `go run ./hack/kernsigstamp`.
+
+**Not yet run on hardware.** The Grace sensors (`acpitz` thermal zones and
+`Grace Power Socket` power meters) are identified from NVIDIA's platform
+documentation, not from a captured Grace sysfs tree, and the matching is exact,
+so a different layout reads as `n/a` or `none` rather than as a wrong sensor.
+The fixtures under `testdata/load-*` are hand-written.
 
 ## Resources
 
