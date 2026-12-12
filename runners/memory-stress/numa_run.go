@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -100,7 +101,10 @@ func runAll(cfg config, p plan, sys sysInfo, em *emitter, logTo io.Writer) (satR
 	merged.completed = true
 	merged.status = statusPass
 	for i, o := range outs {
-		if o.err != nil && runErr == nil {
+		// The first error stands, except that a SIGBUS anywhere replaces
+		// it: decide() can judge that one against the EDAC counters, and
+		// it must not be hidden behind another node's procedural failure.
+		if o.err != nil && (runErr == nil || (errors.Is(o.err, errChildSIGBUS) && !errors.Is(runErr, errChildSIGBUS))) {
 			runErr = fmt.Errorf("node %d: %w", p.nodes[i].id, o.err)
 		}
 		wall = max(wall, o.wall)

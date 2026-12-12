@@ -13,8 +13,11 @@ import (
 // (ECMAScript) reads the same way. The generated header is compiled in a
 // container build nobody runs on a laptop, so the subset is enforced here.
 func TestPatternsAreInTheSharedSubset(t *testing.T) {
-	pats := []string{XidLine, AMDGPUDevice}
+	pats := []string{XidLine, XidAny, AMDGPUDevice, PCIAddress}
 	for _, r := range AMDGPUs {
+		pats = append(pats, r.Pattern)
+	}
+	for _, r := range Hosts {
 		pats = append(pats, r.Pattern)
 	}
 	for _, r := range MachineChecks {
@@ -60,6 +63,75 @@ func TestEveryRowHasClassAndSource(t *testing.T) {
 			t.Errorf("amdgpu row %q: empty field or duplicate class", r.Class)
 		}
 		classes[r.Class] = true
+	}
+}
+
+func TestEveryHostRowIsWellFormed(t *testing.T) {
+	name := regexp.MustCompile(`^[a-z0-9]+(?:_[a-z0-9]+)*$`)
+	classes := map[string]bool{XidUnparsed: true, XidUnclassified: true}
+	for _, r := range AMDGPUs {
+		classes[r.Class] = true
+	}
+	for _, r := range Hosts {
+		if r.Class == "" || r.Pattern == "" || r.Source == "" || !name.MatchString(r.Class) {
+			t.Errorf("host row %q: empty field or a class that is not snake_case", r.Class)
+		}
+		// A host class may not reuse an amdgpu or another host class: a class
+		// names one row, so a consumer reading it knows which pattern fired.
+		if classes[r.Class] {
+			t.Errorf("host row %q: class already used", r.Class)
+		}
+		classes[r.Class] = true
+		if r.Counter != "" && !name.MatchString(r.Counter) {
+			t.Errorf("host row %q: counter %q is not snake_case (it becomes kmsg_<counter>_events)", r.Class, r.Counter)
+		}
+		// The aggregates and the per-GPU totals are their own names.
+		switch r.Counter {
+		case "xid", "hw", "fatal", "xid_fatal", "amdgpu_fatal":
+			t.Errorf("host row %q: counter %q collides with an aggregate", r.Class, r.Counter)
+		}
+	}
+	if len(HostCounters()) == 0 {
+		t.Error("no host counters")
+	}
+}
+
+// Ordering is part of the table: a narrower or more severe row must precede
+// the wider one, or the wider one claims its lines. Each case names a line and
+// the row that must win; a reorder that breaks one fails here, before the
+// corpus in testdata/kmsg (which the runners assert) is even consulted.
+func TestHostRowOrderLetsTheNarrowerRowWin(t *testing.T) {
+	first := func(line string) string {
+		for _, r := range Hosts {
+			p := r.Pattern
+			if r.Fold {
+				p = "(?i)" + p
+			}
+			if (r.Requires == "" || strings.Contains(line, r.Requires)) && regexp.MustCompile(p).MatchString(line) {
+				return r.Class
+			}
+		}
+		return ""
+	}
+	for line, want := range map[string]string{
+		"nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 28002, Fatal, Link 5":         "sxid_fatal",
+		"nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 20034, Non-fatal, Link 12":    "sxid",
+		"pcieport 0000:00:01.0: AER: Uncorrected (Fatal) error received: 01:00.0": "aer_uncorrected_fatal",
+		"pcieport 0000:00:01.0: AER: Uncorrected (Non-Fatal) error received":      "aer_uncorrected",
+		"pcieport 0000:00:01.0: AER: Corrected error received: 0000:01:00.0":      "aer_corrected",
+		"{1}[Hardware Error]: event severity: recoverable":                        "ghes_uncorrected",
+		"{1}[Hardware Error]: event severity: corrected":                          "hardware_error",
+		"mce: [Hardware Error]: CPU 3: Machine Check Exception: 4 Bank 7":         "mce_uncorrected",
+		"mce: [Hardware Error]: Machine check events logged":                      "mce",
+		"EDAC MC0: 1 UE memory read error on DIMM#0":                              "edac_ue",
+		"amdgpu 0000:03:00.0: amdgpu: RAS: uncorrectable error detected in umc":   "uncorrectable_error",
+		"amdgpu 0000:43:00.0: amdgpu: GPU reset(5) succeeded!":                    "amdgpu_unclassified",
+		"pcieport 0000:00:01.0: AER: enabled with IRQ 25":                         "",
+		"ghes_edac: GHES probing device list is empty":                            "",
+	} {
+		if got := first(line); got != want {
+			t.Errorf("%q: first row %q, want %q", line, got, want)
+		}
 	}
 }
 

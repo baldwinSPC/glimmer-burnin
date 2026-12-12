@@ -64,7 +64,7 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"gpu-burn-rocm", "soak_core_rocm.h", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		{"thermal-soak-rocm", "soak_core_rocm.h", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		// host-health's windowed event counters.
-		{"host-health", "kernlog.go", "xid_count", `out.setInt(keyXidCount, k.win.xid)`},
+		{"host-health", "kernlog.go", "xid_count", `kmwEmitTally(out.set, &k.win.t)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},
 		{"host-health", "sysfs.go", "nic_link_down", `out.setInt(keyNICLinkDown, d)`},
 		// The shared fabric counter reader (#948): DiffFabric's per-counter

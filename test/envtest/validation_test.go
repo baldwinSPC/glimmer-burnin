@@ -104,6 +104,25 @@ func TestProfileTestNamesExactlyOneOfTestRefOrInline(t *testing.T) {
 	})
 }
 
+// spec.faultWatch takes only a testRef: no inline spec (whose schema would be a
+// second copy of BurnInTestSpec in the profile CRD) and no empty name.
+func TestProfileFaultWatchTakesOnlyATestRef(t *testing.T) {
+	withWatch := func(fw map[string]any) func(ns, name string) *unstructured.Unstructured {
+		return func(ns, name string) *unstructured.Unstructured {
+			return rawObj("BurnInProfile", ns, name, map[string]any{
+				"tests":      []any{map[string]any{"testRef": "smoke"}},
+				"faultWatch": fw,
+			})
+		}
+	}
+	runCELCases(t, []celCase{
+		{name: "testRef", obj: withWatch(map[string]any{"testRef": "watch"})},
+		{name: "testRef, optional", obj: withWatch(map[string]any{"testRef": "watch", "required": false})},
+		{name: "no testRef", obj: withWatch(map[string]any{"required": true}), want: "testRef"},
+		{name: "empty testRef", obj: withWatch(map[string]any{"testRef": ""}), want: "testRef"},
+	})
+}
+
 func TestProfileListsAreBounded(t *testing.T) {
 	sinks := func(n int) []any {
 		out := make([]any, n)

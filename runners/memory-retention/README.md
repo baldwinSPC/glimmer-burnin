@@ -162,6 +162,20 @@ closed; a kernel with no NUMA topology reports `n/a`. Workers are not pinned to
 their node's CPUs, so a worker may read another node's share remotely; that
 affects speed, not coverage. Not exercised on real multi-node hardware.
 
+### Host memory-controller counters (EDAC)
+
+A cell that decays during the hold but is corrected by ECC on the read-back
+never shows up as a bit flip. The runner therefore reads the EDAC counters
+under `/sys/devices/system/edac/mc` before and after the run, with the same
+code and keys as `memory-stress` and `host-health` (`edac.go` is shared byte for
+byte): `edac_status`, `edac_ce_delta`, `edac_ue_delta`, `edac_controllers`, the
+per-controller and moved-slot deltas, and the worst DIMM's
+`dimm_uncorrected_delta` and `dimm_corrected_per_hour` (with `edac_dimms`).
+Without an EDAC controller they are omitted, never `0` or `n/a`, so a gate on
+them fails closed; the per-DIMM pair is `n/a` only when a readable driver
+publishes controller totals only. A profile gates on them
+(`dimmUncorrectedDelta Equal 0`); the runner's own verdict does not change.
+
 ### Why `retentionMemoryLocked` can honestly be `false`
 
 `mlock` needs `CAP_IPC_LOCK` or a raised `RLIMIT_MEMLOCK` that most clusters
