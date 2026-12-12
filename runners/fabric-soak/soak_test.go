@@ -298,7 +298,7 @@ func emitOutput(t *testing.T, c *counterReport) map[string]string {
 	}
 	stdout := os.Stdout
 	os.Stdout = w
-	emit(&s, c, false)
+	emit(&s, nil, c, false)
 	os.Stdout = stdout
 	w.Close()
 	out, err := io.ReadAll(r)
@@ -310,7 +310,7 @@ func emitOutput(t *testing.T, c *counterReport) map[string]string {
 
 func TestAPartialCounterReadMakesLinkErrorEventsUnmeasurable(t *testing.T) {
 	d := portCounters{"link_downed": 0}
-	partial := emitOutput(t, &counterReport{delta: d, clean: true, read: true, complete: false, readCount: 1})
+	partial := emitOutput(t, &counterReport{rails: railCounters{"mlx5_0/1": d}, clean: true, read: true, complete: false, readCount: 1})
 	if v, ok := partial["linkErrorEvents"]; ok {
 		t.Errorf("linkErrorEvents = %q from a partial read, want it withheld", v)
 	}
@@ -318,7 +318,7 @@ func TestAPartialCounterReadMakesLinkErrorEventsUnmeasurable(t *testing.T) {
 		t.Errorf("linkErrorCountersRead = %q, want 1", partial["linkErrorCountersRead"])
 	}
 
-	full := emitOutput(t, &counterReport{delta: d, clean: true, read: true, complete: true, readCount: 6})
+	full := emitOutput(t, &counterReport{rails: railCounters{"mlx5_0/1": d}, clean: true, read: true, complete: true, readCount: 6})
 	if full["linkErrorEvents"] != "0" {
 		t.Errorf("a complete read lost its measured zero: %v", full)
 	}

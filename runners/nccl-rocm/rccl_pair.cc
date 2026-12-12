@@ -102,13 +102,12 @@
 // collective_bw.h for the collective-specific arithmetic and buffer sizing,
 // ported from runners/nccl/collective/collective.h.
 //
-// NOT PORTED: ncclTransport. NVIDIA's nccl_pair is driven by a Go wrapper that
-// execs this binary as a child process and can capture NCCL_DEBUG=INFO from
-// its combined output; this file has no such wrapper — it IS the process, and
-// there is nothing else to capture its own stderr from without a same-process
-// redirection trick this runner does not take on. Node-scope RCCL runs
-// therefore report no ncclTransport label; the metric stays Evidence-only and
-// its absence changes no verdict.
+// ncclTransport: this binary IS the process, so it has no wrapper to capture
+// its own stderr. It asks RCCL to write its INFO log to a file instead
+// (NCCL_DEBUG_FILE), classifies that file with burnin::ClassifyTransport
+// (collective_bw.h, the same reading as runners/nccl/results.go), prints
+// nccl_transport / nccl_transport_matches, and replays the log to stderr at
+// exit. Evidence only; see setUpTransportLogging.
 
 namespace {
 
@@ -150,6 +149,56 @@ bool envInt(const char *k, int dflt, int *out) {
 		return true;
 	} catch (...) {
 		return false;
+	}
+}
+
+// ── transport evidence ───────────────────────────────────────────────────────
+// RCCL's own log is the only place the transport it chose is stated, and this
+// process IS the harness (no Go wrapper to capture its stderr). So unless the
+// operator set NCCL_DEBUG themselves, ask RCCL to write its INFO log to a file
+// (NCCL_DEBUG_FILE is read by RCCL's debug.cc), scan that file at the end, and
+// replay it to stderr at exit so no diagnostic is lost. Evidence only: an
+// unreadable log omits the metrics, and nccl_transport_matches is emitted only
+// when the profile set BURNIN_NCCL_EXPECT_TRANSPORT. Same reading as
+// runners/nccl/results.go.
+std::string g_debugFile;
+std::string g_expectedTransport;
+
+void replayDebugLog() {
+	if (g_debugFile.empty()) return;
+	if (FILE *f = std::fopen(g_debugFile.c_str(), "r")) {
+		char buf[4096];
+		std::size_t n;
+		while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) std::fwrite(buf, 1, n, stderr);
+		std::fclose(f);
+	}
+	std::remove(g_debugFile.c_str());
+}
+
+void setUpTransportLogging() {
+	if (!env("NCCL_DEBUG").empty()) return;  // the operator's own logging wins
+	g_debugFile = "/tmp/rccl_pair_debug." + std::to_string(static_cast<long>(::getpid()));
+	::setenv("NCCL_DEBUG", "INFO", 1);
+	::setenv("NCCL_DEBUG_SUBSYS", "INIT,GRAPH", 1);
+	::setenv("NCCL_DEBUG_FILE", g_debugFile.c_str(), 1);
+	std::atexit(replayDebugLog);
+}
+
+void emitTransport() {
+	if (g_debugFile.empty()) return;
+	std::fflush(nullptr);
+	std::string log;
+	if (FILE *f = std::fopen(g_debugFile.c_str(), "r")) {
+		char buf[4096];
+		std::size_t n;
+		while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) log.append(buf, n);
+		std::fclose(f);
+	}
+	const std::string observed = burnin::ClassifyTransport(log);
+	if (observed.empty()) return;
+	std::printf("nccl_transport=%s\n", observed.c_str());
+	if (!g_expectedTransport.empty()) {
+		std::printf("nccl_transport_matches=%d\n", burnin::TransportMatches(observed, g_expectedTransport) ? 1 : 0);
 	}
 }
 
@@ -502,9 +551,11 @@ int syncAll(const std::vector<int> &devList, std::vector<hipStream_t> &streams) 
 // exiting 0 would let a threshold on busBandwidthGBs fail closed into a
 // HARDWARE verdict for a run that measured nothing.
 int printOutcome(const burnin::Sweep &sweep, const burnin::SoakStats &soak, burnin::RunMode mode,
-                 long long wrong, double elapsed, const std::string &what) {
+                 const std::vector<burnin::SweepPoint> &points, long long wrong, double elapsed,
+                 const std::string &what) {
 	std::printf("elapsed_s=%.2f\n", elapsed);
 	std::printf("wrong_count=%lld\n", wrong);
+	emitTransport();
 	if (!sweep.any) {
 		return errored("no message size produced a timed result; hardware unjudged");
 	}
@@ -515,6 +566,8 @@ int printOutcome(const burnin::Sweep &sweep, const burnin::SoakStats &soak, burn
 	// prints; "busbw_gbs" would normalise to an unregistered busbwGbs.
 	std::printf("peak_size_bytes=%zu\nalgbw=%.4f\nbusbw=%.4f\n", sweep.peakSizeBytes, sweep.peakAlgBw,
 	            sweep.peakBusBw);
+	// The curve: one name per swept size, then its shape. See collective_bw.h.
+	std::fputs(burnin::SweepMetricLines(points).c_str(), stdout);
 	if (mode == burnin::RunMode::Soak) {
 		if (!soak.any) {
 			return errored("soak mode completed the sweep but no soak batch produced a timed result; hardware "
@@ -527,6 +580,26 @@ int printOutcome(const burnin::Sweep &sweep, const burnin::SoakStats &soak, burn
 		            " element(s): every element should equal its expected value");
 	}
 	return pass();
+}
+
+// ── message-size sweep ───────────────────────────────────────────────────────
+// g_sweepBytes is the messageBytes axis (BURNIN_VARIANT_MESSAGEBYTES), parsed
+// and refused in main() before any rendezvous; empty means the historical
+// geometric sweep. See collective_bw.h's ParseSweepSizes.
+std::vector<std::uint64_t> g_sweepBytes;
+
+// sweepCounts is the list of float32 element counts to time: the axis's sizes
+// when it is set, else 256 Ki elements upwards by 4x to defaultMax. *maxCount
+// is the largest, which the one up-front allocation is sized for.
+std::vector<std::size_t> sweepCounts(std::size_t defaultMax, std::size_t *maxCount) {
+	std::vector<std::size_t> counts;
+	if (g_sweepBytes.empty()) {
+		for (std::size_t c = 256 * 1024; c <= defaultMax; c *= 4) counts.push_back(c);
+	} else {
+		for (std::uint64_t b : g_sweepBytes) counts.push_back(static_cast<std::size_t>(b / sizeof(float)));
+	}
+	*maxCount = counts.empty() ? defaultMax : *std::max_element(counts.begin(), counts.end());
+	return counts;
 }
 
 // runLocalMultiGpu is the Node-scope path — see the file header. One process,
@@ -562,7 +635,8 @@ int runLocalMultiGpu(int devices, int visible, int durationSeconds, burnin::Coll
 	// of an allocator. The sweep itself is a fixed geometric progression, same
 	// as main()'s cross-node path, not a CLI-configurable list: this file takes
 	// no arguments at all (everything comes from the environment).
-	std::size_t maxCount = 32 * 1024 * 1024;  // 128 MiB of float, matching main()'s cross-node ceiling
+	std::size_t maxCount = 0;  // 128 MiB of float by default, matching main()'s cross-node ceiling
+	const std::vector<std::size_t> counts = sweepCounts(32 * 1024 * 1024, &maxCount);
 	const burnin::BufferPlan maxPlan = burnin::PlanBuffers(collective, maxCount, devices);
 
 	std::vector<hipStream_t> streams(devices);
@@ -599,12 +673,13 @@ int runLocalMultiGpu(int devices, int visible, int durationSeconds, burnin::Coll
 	burnin::Sweep sweep;
 	burnin::SoakStats soak;
 	long long wrong = 0;
+	std::vector<burnin::SweepPoint> points;
 	const auto started = std::chrono::steady_clock::now();
 	auto elapsedNow = [&]() {
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 	};
 
-	for (std::size_t count = 256 * 1024; count <= maxCount; count *= 4) {
+	for (std::size_t count : counts) {
 		const burnin::BufferPlan plan = burnin::PlanBuffers(collective, count, devices);
 		const std::size_t bytes = count * sizeof(float);
 
@@ -636,6 +711,7 @@ int runLocalMultiGpu(int devices, int visible, int durationSeconds, burnin::Coll
 			// a last-occurrence-wins parser as the metric's final value.
 			std::fprintf(stderr, "rccl_pair: size=%zu time=%.3fus algbw=%.4f busbw=%.4f\n", bytes, seconds * 1e6,
 			             algbw, busbw);
+			points.push_back(burnin::SweepPoint{bytes, busbw, seconds * 1e6});
 		}
 
 		if ((rc = checkNodeResults(collective, devices, devList, recvBufs, plan, &wrong)) != kExitPass) return rc;
@@ -671,7 +747,6 @@ int runLocalMultiGpu(int devices, int visible, int durationSeconds, burnin::Coll
 		std::fprintf(stderr, "rccl_pair: soak: %lld batch(es) of %d at %zu bytes, worst busbw=%.4f\n", soak.iterations,
 		             burnin::kSoakBatch, bytes, soak.minBusBw);
 	}
-
 	for (int i = 0; i < devices; ++i) {
 		(void)hipSetDevice(devList[i]);
 		ncclCommDestroy(comms[i]);
@@ -680,7 +755,7 @@ int runLocalMultiGpu(int devices, int visible, int durationSeconds, burnin::Coll
 		(void)hipFree(recvBufs[i]);
 	}
 
-	return printOutcome(sweep, soak, mode, wrong, elapsedNow(), burnin::CollectiveName(collective));
+	return printOutcome(sweep, soak, mode, points, wrong, elapsedNow(), burnin::CollectiveName(collective));
 }
 
 // ── the cross-node clique: one or more local devices per rank ────────────────
@@ -815,8 +890,24 @@ int main() {
 	    !envInt("NCCL_PAIR_BOOTSTRAP_TIMEOUT_S", 300, &bootstrapBudget)) {
 		return errored("a BURNIN_* or NCCL_PAIR_* variable is not an integer");
 	}
+	if (!env("BURNIN_NCCL_EXPECT_TRANSPORT").empty()) {
+		g_expectedTransport = burnin::NormalizeExpectedTransport(env("BURNIN_NCCL_EXPECT_TRANSPORT"));
+		if (g_expectedTransport.empty()) {
+			return errored("BURNIN_NCCL_EXPECT_TRANSPORT=\"" + env("BURNIN_NCCL_EXPECT_TRANSPORT") +
+			               "\" is not one of nvlink, fabric, rdma, tcp, p2p, shm");
+		}
+	}
+	setUpTransportLogging();
 	const std::string role = env("BURNIN_ROLE");
 	std::string rootHost = env("BURNIN_ROOT_HOST");
+
+	{
+		std::string sweepErr;
+		if (!burnin::ParseSweepSizes(env("BURNIN_VARIANT_MESSAGEBYTES"), env("BURNIN_NCCL_SIZES"), &g_sweepBytes,
+		                             &sweepErr)) {
+			return errored(sweepErr);
+		}
+	}
 
 	burnin::RunMode mode;
 	if (!burnin::ParseRunMode(env("BURNIN_NCCL_MODE"), &mode)) {
@@ -1000,7 +1091,8 @@ int main() {
 	std::printf("ranks=%d\n", c.totalRanks);
 
 	// ── the collective ───────────────────────────────────────────────────────
-	const std::size_t maxCount = 32 * 1024 * 1024;  // 128 MiB of float
+	std::size_t maxCount = 0;  // 128 MiB of float by default
+	const std::vector<std::size_t> counts = sweepCounts(32 * 1024 * 1024, &maxCount);
 	{
 		const std::vector<float> ones(maxCount, 1.0f);
 		c.comms.resize(c.perRank);
@@ -1033,13 +1125,14 @@ int main() {
 
 	burnin::Sweep sweep;
 	burnin::SoakStats soak;
+	std::vector<burnin::SweepPoint> points;
 	long long wrong = 0;
 	const auto started = std::chrono::steady_clock::now();
 	auto elapsedNow = [&]() {
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 	};
 
-	for (std::size_t count = 256 * 1024; count <= maxCount; count *= 4) {
+	for (std::size_t count : counts) {
 		const std::size_t bytes = count * sizeof(float);
 
 		// Warm up so the timed pass excludes connection setup and first-touch.
@@ -1057,6 +1150,7 @@ int main() {
 		if (burnin::algBandwidthGBs(bytes, seconds, &algbw)) {
 			const double busbw = burnin::busBandwidth(algbw, c.totalRanks);
 			sweep.observe(bytes, algbw, busbw);
+			points.push_back(burnin::SweepPoint{bytes, busbw, seconds * 1e6});
 			std::fprintf(stderr, "rccl_pair: size=%zu time=%.3fus algbw=%.4f busbw=%.4f\n", bytes,
 			             seconds * 1e6, algbw, busbw);
 		}
@@ -1104,5 +1198,5 @@ int main() {
 	}
 	::close(readyFd);
 
-	return printOutcome(sweep, soak, mode, wrong, elapsedNow(), "all-reduce");
+	return printOutcome(sweep, soak, mode, points, wrong, elapsedNow(), "all-reduce");
 }

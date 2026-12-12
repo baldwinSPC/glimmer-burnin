@@ -192,6 +192,35 @@ What is worth reading closely:
 
 ---
 
+## S3 sink
+
+`type: S3` PUTs each envelope as `<prefix>runs/<run uid>/<deliveryId>.json` in an
+S3-compatible bucket (path-style, `https` only). The key is derived from the
+envelope, so a retry overwrites its own object. Requests are signed with AWS
+Signature V4, implemented on the standard library; credentials are read from the
+Secret named by `credentialsSecretRef`, keys `accessKeyId`, `secretAccessKey` and
+optionally `sessionToken`. The Secret must be labelled
+`burnin.glimmer.ai/sink-credential: "true"`; an unlabelled one is refused with a
+permanent error naming the label. `burnin history ingest` reads a synced copy of the
+bucket as it is.
+
+```yaml
+spec:
+  type: S3
+  s3:
+    endpoint: https://s3.eu-west-1.amazonaws.com
+    bucket: burnin-history
+    region: eu-west-1
+    prefix: fleet-a/
+    credentialsSecretRef: {name: burnin-s3}
+```
+
+```sh
+kubectl create secret generic burnin-s3 --from-literal=accessKeyId=... --from-literal=secretAccessKey=...
+kubectl label secret burnin-s3 burnin.glimmer.ai/sink-credential=true
+```
+
+
 ## The envelope, field by field
 
 ### Top level
@@ -208,6 +237,7 @@ What is worth reading closely:
 | `checkpointSequence` | Present only when `reason` is `Checkpoint`. The ordering key for a run's progress record; checkpoints can arrive out of order and this is what puts them back. |
 | `progress` | The operator's planned executions and the nodes under test: `plannedExecutions` (results the pinned plan owes: one per target node for a Node-scope test, one per Pair or Group test; repeats count once), `nodes` (the plan's targets, in plan order) and `currentNodes` (nodes with an execution in flight now, in `nodes` order; empty on a terminal delivery). Absent from an operator that does not send it, which a consumer reads as not observed, never as zero. Never sent by the `burnin` CLI. |
 | `stages` | One folded verdict per mixed-load stage and node, present once every member has settled there; absent for a profile without stages. See [`stages[]`](#stages--a-mixed-load-stage-on-one-node). |
+| `pairMatrix` | Optional and additive. Present only when the run had a `pairSchedule` test. It holds one entry per matrix, or one per rail for `RailByRail`, with: `pairs`, `waves`, `settled`, the per-node fold (`nodes[]` with `failedWith`/`passedWith`/`suspect`, plus `suspectNodes` and `suspectLinks`), the compared `metric` with each pair's value in `links[]`, `worstLink`/`worstValue`/`bestValue`/`spreadPercent`, and the `artifact` ref of the node-by-node matrix once every pair has settled. It is ATTRIBUTION, never a verdict: each pair is already an entry in `results` naming both nodes. Absence means the run had no matrix, never that it had no suspects. Never sent by the `burnin` CLI. See [pair-matrix.md](pair-matrix.md). |
 | `run` | Which run this describes. See below. |
 | `producer` | The build that produced this envelope: `name` (`glimmer-burnin-operator` or `burnin`), `version` (the stamped release, or `(devel)` for an unstamped build — never guessed) and `commit`. When a runner or verdict defect is found later, this is how a consumer finds which of its stored results came from the affected build. |
 | `cluster` | Which cluster it came from. Optional; see below. |
@@ -877,6 +907,8 @@ sets.
 - [docs/concepts.md](concepts.md) — the CRDs, the scopes, how a run proceeds
 - [docs/thresholds.md](thresholds.md) — authoring gates, applicability, the linter
 - [docs/reports.md](reports.md) — turning stored envelopes into a report
+- [docs/integrations.md](integrations.md) — `burnin integrate`: writing a verdict into NetBox, Nautobot,
+  MAAS, Ironic, Kubernetes or Metal3
 - [docs/runner-contract.md](runner-contract.md) — where the metrics, the
   `n/a` sentinel and the artifact fences come from
 - [docs/dev/invariants.md](dev/invariants.md) — the rules this page describes the

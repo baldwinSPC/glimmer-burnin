@@ -952,6 +952,8 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 		"cpu-soak":          "loads the HOST CPU with plain goroutines running a checked integer/FMA kernel; never opens an accelerator",
 		"disk-soak":         "loads storage through direct I/O against a declared path, as disk-io does; no accelerator is involved",
 		"tcp-baseline":      "measures the kernel TCP stack through iperf3; it is the accelerator-free half of the fabric story and runs on nodes with no GPU at all",
+		"redfish-oob":       "reads a BMC or rack manager over Redfish on the network; it opens no device on the node it runs on",
+		"node-cycle":        "resets a node through its BMC, asks systemd to reboot, or flaps a network link; it opens no accelerator",
 	}
 
 	// Runners whose accelerator is not NVIDIA's. The injection contract this

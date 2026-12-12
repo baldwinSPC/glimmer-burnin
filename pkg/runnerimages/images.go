@@ -541,6 +541,12 @@ func WithoutDefault() []contract.TestKind {
 		contract.KindCPUBench,
 		// #760: source in tree, no published tag and no hardware run yet.
 		contract.KindCPUSoak, contract.KindDiskSoak,
+		// #680: source and fixture tests against DMTF mockups only; no BMC has
+		// been read by it and no tag exists.
+		contract.KindRedfishOOB,
+		// #764: source and fixture tests against DMTF mockups only; no node
+		// has been cycled by it and no tag exists.
+		contract.KindNodeCycle,
 		// #649: source only. Neither the image nor the kernel has been built or
 		// run on real hardware yet, so no tag exists to default to.
 		contract.KindVRAMPattern,

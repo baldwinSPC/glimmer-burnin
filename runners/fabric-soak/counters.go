@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -139,6 +140,140 @@ func (c portCounters) total() int64 {
 	var n int64
 	for _, v := range c {
 		n += v
+	}
+	return n
+}
+
+// railKey names one port for the per-rail maps: "<device>/<port>".
+func railKey(p rdmaPort) string { return p.Device + "/" + strconv.Itoa(p.Port) }
+
+// railCounters is every rail's readings, keyed by railKey.
+type railCounters map[string]portCounters
+
+// readRailCounters reads the counters of EVERY ACTIVE port on this node, not
+// only the one the soak's traffic uses.
+//
+// A rail that is not carrying the soak can still flap, and a node with a
+// bouncing second rail is not a node to accept just because the rail under test
+// stayed quiet. A port that is not ACTIVE at the baseline is skipped: its
+// counters describe a link that was not up, and one that comes up mid-soak has
+// no starting point to difference against.
+func readRailCounters(sysfsRoot string, ports []rdmaPort) railCounters {
+	out, _ := readRailCountersWithReasons(sysfsRoot, ports)
+	return out
+}
+
+// readRailCountersWithReasons is readRailCounters plus, for every ACTIVE rail,
+// each counter of interest that was not read and why — including a rail that
+// yielded no counter at all, which readRailCounters leaves out of its map. An
+// omission is still never a zero; this is what lets the caller withhold a sum
+// that covers fewer counters than linkErrorEvents claims.
+func readRailCountersWithReasons(sysfsRoot string, ports []rdmaPort) (railCounters, map[string]map[string]string) {
+	out := railCounters{}
+	unread := map[string]map[string]string{}
+	for _, p := range ports {
+		if p.State != "" && !strings.Contains(strings.ToUpper(p.State), "ACTIVE") {
+			continue
+		}
+		c, why := readPortCountersWithReasons(sysfsRoot, p.Device, strconv.Itoa(p.Port))
+		if len(why) > 0 {
+			unread[railKey(p)] = why
+		}
+		if len(c) == 0 {
+			continue
+		}
+		out[railKey(p)] = c
+	}
+	return out, unread
+}
+
+// logRailUnread logs every rail's unread counters, in a stable order.
+func logRailUnread(when string, unread map[string]map[string]string) {
+	rails := make([]string, 0, len(unread))
+	for rail := range unread {
+		rails = append(rails, rail)
+	}
+	sort.Strings(rails)
+	for _, rail := range rails {
+		logUnread(when+" "+rail, unread[rail])
+	}
+}
+
+// usableCounters is how many counters of interest were read on EVERY active
+// rail at BOTH ends: a counter missing anywhere is not in the count.
+func usableCounters(before, after map[string]map[string]string) int {
+	missing := map[string]bool{}
+	for _, side := range []map[string]map[string]string{before, after} {
+		for _, why := range side {
+			for name := range why {
+				missing[name] = true
+			}
+		}
+	}
+	return len(countersOfInterest) - len(missing)
+}
+
+// counterCoverage is usableCounters for readings that arrive without reasons
+// (the server end's, over the control channel): how many counters of interest
+// every rail read at the baseline also carries at both ends. Zero when no rail
+// was read.
+func counterCoverage(before, after railCounters) int {
+	if len(before) == 0 {
+		return 0
+	}
+	n := 0
+	for _, name := range countersOfInterest {
+		everywhere := true
+		for rail, b := range before {
+			if _, ok := b[name]; !ok {
+				everywhere = false
+				break
+			}
+			if _, ok := after[rail][name]; !ok {
+				everywhere = false
+				break
+			}
+		}
+		if everywhere {
+			n++
+		}
+	}
+	return n
+}
+
+// railDelta differences every rail that was readable at the baseline.
+//
+// clean is false when ANY rail's counter went backwards or a rail that had
+// counters at the baseline has none now (the port vanished): either way there
+// is no honest delta for that rail over the window. read is false when no rail
+// yielded a single counter, which is "nothing was looked at" and never a zero.
+func railDelta(before, after railCounters) (perRail railCounters, clean, read bool) {
+	perRail = railCounters{}
+	clean = true
+	for rail, b := range before {
+		if len(b) == 0 {
+			continue
+		}
+		read = true
+		a := after[rail]
+		if len(a) == 0 {
+			clean = false
+			continue
+		}
+		d, ok := delta(b, a)
+		if !ok {
+			clean = false
+		}
+		perRail[rail] = d
+	}
+	return perRail, clean, read
+}
+
+// total sums every rail's delta.
+func (r railCounters) total() int64 {
+	var n int64
+	for _, c := range r {
+		n += c.total()
 	}
 	return n
 }

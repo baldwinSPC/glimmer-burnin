@@ -106,6 +106,37 @@ each metric:
 `results_test.go` asserts this against the real parser, including the negative
 case that the last row must *not* win.
 
+### …and the curve, under names that carry the size (#352)
+
+The peak hides the one thing a sweep is best at finding: a link that is fine at
+256 MiB and slow at 64 KiB. So every swept size is **also** reported under its
+own name, plus the curve's shape:
+
+| Metric | Meaning |
+|---|---|
+| `busBandwidthAt<size>GBs` | bus bandwidth at that size, e.g. `busBandwidthAt64KiBGBs` |
+| `latencyAt<size>Us` | per-collective time at that size, e.g. `latencyAt8BUs` |
+| `busBandwidthPlateauGBs` | mean of the points within 10% of the best (3+ sizes only) |
+| `busBandwidthKneeBytes` | smallest size reaching half the plateau (3+ sizes only) |
+
+This is not option (a) above. Those names carried a benchmark **parameter** —
+which sizes this image happens to sweep. These carry the **size**, which means the
+same thing in every image: `busBandwidthAt64KiBGBs` is 64 KiB's number forever.
+Changing the sweep changes only which names a run emits, and a gate on a size the
+run did not sweep names an absent metric, which fails closed. `pkg/contract`
+registers them as bounded families (`<size>` is a power of two from `1B` to
+`4GiB`, spelled one way), so every one is gateable and the set is finite. A size
+from `BURNIN_NCCL_SIZES` with no family name (say 1000) stays in the log and in
+the shape, and gets no per-size metric.
+
+The sizes come from the `messageBytes` variant axis (`BURNIN_VARIANT_MESSAGEBYTES`,
+a comma-separated byte list of at most eight powers of two, at least 4 bytes) when
+a profile sets one, else from `BURNIN_NCCL_SIZES`, else the default sweep. Both
+the axis and `BURNIN_NCCL_SIZES` at once is an Error: the cell's label and its
+measurement could disagree. See `fabric-message-size-sweep` in
+`config/samples/variant-sweep.yaml`. No floor ships for any per-size metric — no
+size has a measured baseline yet (#353).
+
 ### `busBandwidthGBs == algBandwidthGBs` at two ranks, and that is correct
 
 Bus bandwidth is algorithm bandwidth scaled by `2*(n-1)/n`, the factor
@@ -227,7 +258,8 @@ accident. `AllGather`/`ReduceScatter`/`AllToAll` scale by `(n-1)/n` rather than
 | Runner key | Canonical metric | Meaning |
 |---|---|---|
 | `ranks` | `ranks` | how many devices actually joined — the same count that decided whether to run at all |
-| `nccl_transport` | `ncclTransport` | best-effort: `nvlink`\|`p2p`\|`shm`\|`net`, read from `NCCL_DEBUG=INFO`'s own log text. **Absent, never wrong**, if NCCL's wording ever moves — this is the one place this runner reads NCCL's diagnostic output at all, and it can never become a hardware verdict |
+| `nccl_transport` | `ncclTransport` | best-effort: `nvlink`\|`p2p`\|`shm`\|`rdma`\|`tcp`\|`net`, read from `NCCL_DEBUG=INFO`'s own log text (strings cited from NCCL source in `results.go`). A `via P2P/...` line counts as `nvlink` only when NCCL's graph dump types the intra-node path NVL/NVB/XGMI, else `p2p`; `NET/Socket` is `tcp`, `NET/IB*` or `/GDRDMA` is `rdma`. Logged at Node, Pair and Group scope (rank 1 reports at Pair, rank 0 at Group). **Absent, never wrong**, if NCCL's wording ever moves |
+| `nccl_transport_matches` | `ncclTransportMatches` | `1`/`0`, emitted only when the profile sets `BURNIN_NCCL_EXPECT_TRANSPORT` (`nvlink`, `rdma`, `tcp`, `p2p`, `shm`, or `fabric`/`net` meaning any NIC path) AND the transport was readable. Gate with `Equal 1`; absent fails the gate closed. An unrecognised expectation is an Error |
 
 **`BURNIN_DURATION_SECONDS` does not bound this sweep — a fixed 5-size list
 runs regardless of the requested duration**, the same way it always has for
@@ -240,6 +272,18 @@ pre-existing convention — but it means a profile setting `durationSeconds` on
 `nccl` gets a fixed sweep on NVIDIA and a wall-clock-bounded one on AMD. See
 `runners/nccl-rocm/README.md`'s Node-scope section for the AMD side of this
 note.
+
+**PCIe-only nodes (no NVLink, no RDMA).** Node scope is already the intra-node
+all-reduce for this case; what such a node needs is to pin the path and assert it,
+because NCCL falls back between P2P and SHM silently. `NCCL_P2P_LEVEL=SYS` allows
+P2P between every GPU pair, `NCCL_P2P_DISABLE=1` forces shared memory, and
+`BURNIN_NCCL_EXPECT_TRANSPORT=p2p|shm` with a `ncclTransportMatches Equal 1`
+gate fails the cell if NCCL took the other path. A switch that contradicts the
+expectation (`p2p`/`nvlink` with `NCCL_P2P_DISABLE=1` or `NCCL_P2P_LEVEL=LOC`,
+`shm` with `NCCL_SHM_DISABLE=1`) is refused up front as an Error.
+`config/samples/nccl-node-pcie.yaml` is the two-cell profile. It ships no
+bandwidth floor: that number is per GPU class and PCIe generation and has to be
+measured on the part.
 
 **`RLIMIT_MEMLOCK` is checked but not enforced at Node scope.** An intra-node
 collective over NVLink, PCIe P2P or shared memory registers no pinned buffers

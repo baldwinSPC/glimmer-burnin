@@ -14,7 +14,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
-// emittedNames runs emit() on a completed soak with every optional metric
+// emittedNames runs emit() and emitServerCounters() on a completed soak with every optional metric
 // present and returns the metric names it printed.
 func emittedNames(t *testing.T) map[string]bool {
 	t.Helper()
@@ -28,7 +28,10 @@ func emittedNames(t *testing.T) map[string]bool {
 	}
 	stdout := os.Stdout
 	os.Stdout = w
-	emit(&s, &counterReport{delta: portCounters{"link_downed": 0}, clean: true, read: true, complete: true, readCount: 6}, false)
+	full := counterReport{rails: railCounters{"mlx5_0/1": {"link_downed": 0}}, clean: true, read: true,
+		complete: true, readCount: len(countersOfInterest)}
+	emit(&s, nil, &full, false)
+	emitServerCounters(full)
 	os.Stdout = stdout
 	w.Close()
 	out, err := io.ReadAll(r)

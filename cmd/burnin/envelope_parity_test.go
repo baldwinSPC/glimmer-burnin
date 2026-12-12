@@ -64,6 +64,9 @@ var cliDoesNotDeliver = map[string][]string{
 		// CLI runs a stage's members one after another and warns that no mixed
 		// load was applied, so it has no overlap to report and must not claim one.
 		"Stages",
+		// A pair matrix is a SCHEDULE over many machines, and a local run is one
+		// machine measuring at most one link; there is nothing to fold.
+		"PairMatrix",
 		// Delta is the operator's diff against the previous checkpoint it built.
 		// The CLI emits one single-result checkpoint at a time and keeps no
 		// per-run history; the full metrics are on every checkpoint, so a local
@@ -228,6 +231,10 @@ func maximalRun() *api.BurnInRun {
 				WindowSeconds: 600, OverlapSeconds: 600, OverlapStartedAt: &started, OverlapEndedAt: &finished,
 				FinishedAt: &finished, Message: "every member passed together",
 			}},
+			PairMatrix: []api.PairMatrixSummary{{
+				Test: "ib-write-bw", Pattern: api.PairAllPairs, Pairs: 1, Waves: 1, Settled: 1,
+				Links: []api.PairMatrixLink{{Server: "node-a", Client: "node-b", Phase: api.RunFailed, Value: "97.2"}},
+			}},
 			Results: []api.TestResult{{
 				Name: "ib-write-bw", Kind: api.KindIBWriteBW, Scope: api.ScopePair,
 				Phase: api.RunFailed, Nodes: []string{"node-a", "node-b"},
@@ -305,10 +312,11 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// dispatchers began calling it; 5 once the CLI streamed its runners' stdout
 	// and could publish checkpoints; 6 again for Progress, the operator's pinned
 	// plan, which a local run has none of (#573); 7 for Stages, whose overlap
-	// only the operator's concurrent launch can produce (#760); 8 for Delta, the
+	// only the operator's concurrent launch can produce (#760); 8 for PairMatrix,
+	// a schedule over many machines that one local run cannot be (#682); 9 for Delta, the
 	// operator's checkpoint diff, which needs per-run history the CLI does not
 	// keep. Lower this in the same commit as each entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 8 {
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 9 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

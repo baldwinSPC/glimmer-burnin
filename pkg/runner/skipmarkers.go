@@ -36,6 +36,8 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindXPUDiag:          {},
 	contract.KindCPUSoak:          {}, // no skip: every node has a CPU
 	contract.KindDiskSoak:         {"DISK_SOAK_SKIP"},
+	contract.KindRedfishOOB:       {}, // no skip: a configured BMC answers or the run errors
+	contract.KindNodeCycle:        {}, // no skip: a refusal is always exit 3
 	contract.KindThermalSoak:      {"THERMAL_SOAK_SKIP"},
 	contract.KindNCCL:             {"NCCL_SKIP", "NCCL_PAIR_SKIP"},
 	contract.KindIBWriteBW:        {"IB_WRITE_BW_SKIP"},

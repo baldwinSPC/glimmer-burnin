@@ -116,7 +116,7 @@ scarce resource, which is time on silicon.
 | `memory-retention` | DRAM retention: hold a pattern untouched, then verify | Node | in tree | in tree | in tree | in tree (vendor-free) |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
-| `nccl` | Collective bandwidth | Pair, Group | shipped | in tree | later | shipped · [#118] · [#170] |
+| `nccl` | Collective bandwidth | Pair, Group | shipped | in tree, unpublished | later | shipped · [#118] · [#170] |
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
@@ -124,6 +124,8 @@ scarce resource, which is time on silicon.
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
 | `cpu-soak` | Sustained, checked load on every host CPU | Node | in tree | in tree | in tree | in tree (vendor-free) · unverified, #760 |
 | `disk-soak` | Sustained, verified direct-I/O storage load | Node | in tree | in tree | in tree | in tree (vendor-free) · unverified, #760 |
+| `redfish-oob` | BMC view over Redfish: PSUs, fans, leak detectors, coolant, SEL | Node (off-node) | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#680] |
+| `node-cycle` | Reboot, power-cycle or link-flap loops, with recovery timed | Node | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#764] |
 
 Beyond the kinds themselves, the matrix has axes: **variants** ([#155]) express
 one test across precisions, message sizes or duration classes; **baseline mode**
@@ -333,6 +335,8 @@ because a runner image is executed by a node's readiness gate and a bad tag
 degrades a whole fleet at once. Published tags are immutable; a fix is a new
 version, never a re-push.
 
+[#764]: https://github.com/baldwinSPC/glimmer-burnin/issues/764
+[#680]: https://github.com/baldwinSPC/glimmer-burnin/issues/680
 [#649]: https://github.com/baldwinSPC/glimmer-burnin/issues/649
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139

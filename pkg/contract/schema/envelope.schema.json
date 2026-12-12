@@ -1,5 +1,34 @@
 {
   "$defs": {
+    "ArtifactRef": {
+      "properties": {
+        "configMap": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "dropped": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sizeBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "ClusterRef": {
       "properties": {
         "name": {
@@ -182,6 +211,122 @@
         "type": "string"
       },
       "type": "object"
+    },
+    "pairMatrix": {
+      "items": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "bestValue": {
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "properties": {
+                "client": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server",
+                "client",
+                "phase"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "properties": {
+                "failedWith": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "node": {
+                  "type": "string"
+                },
+                "passedWith": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "suspect": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "node"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pairs": {
+            "type": "integer"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "rail": {
+            "type": "string"
+          },
+          "settled": {
+            "type": "integer"
+          },
+          "spreadPercent": {
+            "type": "string"
+          },
+          "suspectLinks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "suspectNodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "test": {
+            "type": "string"
+          },
+          "waves": {
+            "type": "integer"
+          },
+          "worstLink": {
+            "type": "string"
+          },
+          "worstValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "pairs",
+          "waves",
+          "settled"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "phase": {
       "type": "string"

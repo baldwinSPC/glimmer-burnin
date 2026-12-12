@@ -222,3 +222,15 @@ func TestMiscompareIsFail(t *testing.T) {
 		t.Errorf("miscompares = %q, want 17", res.Metrics["miscompares"])
 	}
 }
+
+// nodeScopeStdout-shaped output carrying the match metric must reach its
+// canonical name and be Acceptance-registered, so a variant can gate on it.
+func TestTransportMatchesReachesCanonicalName(t *testing.T) {
+	res := runner.Parse(kind, nodeScopeStdout+"nccl_transport_matches=1\n", 0)
+	if got := res.Metrics["ncclTransportMatches"]; got != "1" {
+		t.Errorf("ncclTransportMatches = %q, want 1 (metrics %v, invalid %v)", got, res.Metrics, res.InvalidNames)
+	}
+	if !contract.SafeToThresholdOn("ncclTransportMatches") {
+		t.Error("ncclTransportMatches must be gate-able")
+	}
+}

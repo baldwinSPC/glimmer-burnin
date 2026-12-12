@@ -144,6 +144,51 @@ var acceleratorClasses = []string{"0x0302", "0x1200"}
 // device exposes a DRM RENDER NODE. See hasRenderNode.
 const displayClass = "0x0300"
 
+// otherDisplayClass is 0x0380, "other display controller". Some parts present
+// there instead of as 0x0300 or 0x0302, and a prefix list that stops at the two
+// documented classes undercounts them. It takes exactly the VGA path: it counts
+// with a render node, is unmeasurable from a known accelerator vendor without
+// one, and is ignored otherwise.
+const otherDisplayClass = "0x0380"
+
+// isDisplay reports whether a PCI class is a display controller this scan has
+// to classify further.
+func isDisplay(class string) bool {
+	c := strings.ToLower(class)
+	return strings.HasPrefix(c, displayClass) || strings.HasPrefix(c, otherDisplayClass)
+}
+
+// knownAcceleratorIDs are PCI vendor:device pairs known to be compute
+// accelerators, matched whatever class the device presents as and whether or not
+// a DRM render node exists. They settle the one case class codes cannot: a
+// catalogued part presenting as display class with no driver bound is counted
+// rather than reported unmeasurable.
+//
+// A SMALL HAND-KEPT SUBSET, deliberately. It should fold into pkg/hwcatalog
+// (which keys parts by the same vendor and device IDs) once that package
+// lands; until then an ID missing here only means the class rules decide, as
+// they did before. Every entry was checked on 2026-12-11 against the PCI ID
+// Repository (https://pci-ids.ucw.cz/v2.2/pci.ids), whose names are noted
+// below; 0x2e12 was also measured on a GB10. None but that one has been seen on
+// hardware here.
+var knownAcceleratorIDs = map[string]string{
+	"0x10de:0x2e12": "NVIDIA GB10",                   // pci.ids: GB20B [GB10]
+	"0x10de:0x2330": "NVIDIA H100 SXM",               // pci.ids: GH100 [H100 SXM5 80GB]
+	"0x10de:0x2331": "NVIDIA H100 PCIe",              // pci.ids: GH100 [H100 PCIe]
+	"0x10de:0x2335": "NVIDIA H200 SXM",               // pci.ids: GH100 [H200 SXM 141GB]
+	"0x10de:0x2901": "NVIDIA B200",                   // pci.ids: GB100 [B200]
+	"0x10de:0x2bb1": "NVIDIA RTX PRO 6000 Blackwell", // pci.ids: GB202GL [RTX PRO 6000 Blackwell Workstation Edition]
+	"0x1002:0x74a1": "AMD Instinct MI300X",           // pci.ids: Aqua Vanjaram [Instinct MI300X]
+	"0x1002:0x74a5": "AMD Instinct MI325X",           // pci.ids: Aqua Vanjaram [Instinct MI325X]
+	"0x1002:0x75a3": "AMD Instinct MI355X",           // pci.ids: Aqua Vanjaram [Instinct MI355X]
+	"0x1002:0x1586": "AMD Strix Halo (gfx1151)",      // pci.ids: Strix Halo [Radeon Graphics ...]
+}
+
+func knownAcceleratorDevice(vendorID, deviceID string) bool {
+	_, ok := knownAcceleratorIDs[strings.ToLower(vendorID)+":"+strings.ToLower(deviceID)]
+	return ok
+}
+
 // hasRenderNode reports whether a PCI device exposes a DRM render node.
 //
 // This is the question "can this thing COMPUTE?", asked of the kernel rather
@@ -367,12 +412,12 @@ func accelerators(sysfsRoot string) []Accelerator {
 		vendorID := readTrimmed(filepath.Join(dir, "vendor"))
 
 		switch {
-		case isAccelerator(class):
+		case isAccelerator(class) || knownAcceleratorDevice(vendorID, readTrimmed(filepath.Join(dir, "device"))):
 			// An unambiguous accelerator class. No further question.
-		case strings.HasPrefix(strings.ToLower(class), displayClass) && hasRenderNode(dir):
+		case isDisplay(class) && hasRenderNode(dir):
 			// Display class WITH a render node: it computes, so it counts —
 			// the GB10 case (#380).
-		case strings.HasPrefix(strings.ToLower(class), displayClass) && knownAcceleratorVendor(vendorID):
+		case isDisplay(class) && knownAcceleratorVendor(vendorID):
 			// Display class, no render node, from a vendor that makes
 			// accelerators. Unclassifiable from sysfs alone — could be a
 			// display adapter, could be an accelerator whose driver never

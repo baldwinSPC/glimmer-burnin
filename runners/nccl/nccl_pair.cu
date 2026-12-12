@@ -85,8 +85,28 @@
 
 #include "collective/collective.h"
 #include "cuda_arch_gate.h"
+#include "device_handles.h"
 
 namespace {
+
+// The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
+// this is device code and the first build is the runner-image build in CI.
+struct CudaApi {
+	using Error = cudaError_t;
+	using Stream = cudaStream_t;
+	using Event = cudaEvent_t;
+	static constexpr Error kSuccess = cudaSuccess;
+	static Error allocate(void **p, size_t n) { return cudaMalloc(p, n); }
+	static Error allocateManaged(void **p, size_t n) { return cudaMallocManaged(p, n); }
+	static Error release(void *p) { return cudaFree(p); }
+	static Error streamCreate(Stream *s) { return cudaStreamCreate(s); }
+	static Error streamDestroy(Stream s) { return cudaStreamDestroy(s); }
+	static Error eventCreate(Event *e) { return cudaEventCreate(e); }
+	static Error eventDestroy(Event e) { return cudaEventDestroy(e); }
+};
+template <class T> using DeviceBuffer = burnin::handles::Buffer<CudaApi, T>;
+using DeviceStream = burnin::handles::Stream<CudaApi>;
+using DeviceEvent = burnin::handles::Event<CudaApi>;
 
 // Exit codes are the runner contract's, so a crash of this program is still an
 // Error and never a hardware verdict.
@@ -398,9 +418,12 @@ int runBenchmark(const Options &o) {
 	size_t maxCount = maxBytes / sizeof(float);
 	if (maxCount == 0) maxCount = 1;
 
-	float *sendBuf = nullptr, *recvBuf = nullptr;
-	CUDA_CHECK(cudaMalloc(&sendBuf, maxCount * sizeof(float)));
-	CUDA_CHECK(cudaMalloc(&recvBuf, maxCount * sizeof(float)));
+	// Owned by the handles below, so every CUDA_CHECK early return frees them;
+	// sendBuf/recvBuf/stream are non-owning views of the same handles.
+	DeviceBuffer<float> sendOwner, recvOwner;
+	CUDA_CHECK(sendOwner.alloc(maxCount));
+	CUDA_CHECK(recvOwner.alloc(maxCount));
+	float *sendBuf = sendOwner.get(), *recvBuf = recvOwner.get();
 
 	// Each rank contributes a rank- AND index-dependent integer pattern,
 	// (rank+1) * (1 + i%251), so a correct SUM all-reduce leaves
@@ -416,8 +439,9 @@ int runBenchmark(const Options &o) {
 	}
 	CUDA_CHECK(cudaMemcpy(sendBuf, host.data(), maxCount * sizeof(float), cudaMemcpyHostToDevice));
 
-	cudaStream_t stream;
-	CUDA_CHECK(cudaStreamCreate(&stream));
+	DeviceStream streamOwner;
+	CUDA_CHECK(streamOwner.create());
+	cudaStream_t stream = streamOwner.get();
 
 	ncclComm_t comm;
 	NCCL_CHECK(ncclCommInitRank(&comm, o.nranks, id, o.rank));
@@ -465,10 +489,7 @@ int runBenchmark(const Options &o) {
 	std::fflush(stdout);
 
 	ncclCommDestroy(comm);
-	CUDA_CHECK(cudaStreamDestroy(stream));
-	CUDA_CHECK(cudaFree(sendBuf));
-	CUDA_CHECK(cudaFree(recvBuf));
-	return kOK;
+	return kOK; // streamOwner, sendOwner and recvOwner release here
 }
 
 // launchGroup issues one collective across every device, batched as a SINGLE
@@ -573,12 +594,20 @@ int runLocalMultiGpu(const Options &o) {
 
 	std::vector<cudaStream_t> streams(devices);
 	std::vector<float *> sendBufs(devices), recvBufs(devices);
+	// The owners; streams/sendBufs/recvBufs above are non-owning views, so the
+	// early returns below free what was made. Destroyed per device, with that
+	// device current, on the normal path.
+	std::vector<DeviceStream> streamOwners(devices);
+	std::vector<DeviceBuffer<float>> sendOwners(devices), recvOwners(devices);
 
 	for (int i = 0; i < devices; ++i) {
 		CUDA_CHECK(cudaSetDevice(devList[i]));
-		CUDA_CHECK(cudaStreamCreate(&streams[i]));
-		CUDA_CHECK(cudaMalloc(&sendBufs[i], maxPlan.BufElements * sizeof(float)));
-		CUDA_CHECK(cudaMalloc(&recvBufs[i], maxPlan.BufElements * sizeof(float)));
+		CUDA_CHECK(streamOwners[i].create());
+		streams[i] = streamOwners[i].get();
+		CUDA_CHECK(sendOwners[i].alloc(maxPlan.BufElements));
+		sendBufs[i] = sendOwners[i].get();
+		CUDA_CHECK(recvOwners[i].alloc(maxPlan.BufElements));
+		recvBufs[i] = recvOwners[i].get();
 
 		// Seeded ONCE, at the largest allocation, and never again — for
 		// AllReduce, ReduceScatter and AllGather ONLY. AllReduce and
@@ -720,9 +749,9 @@ int runLocalMultiGpu(const Options &o) {
 	for (int i = 0; i < devices; ++i) {
 		CUDA_CHECK(cudaSetDevice(devList[i]));
 		ncclCommDestroy(comms[i]);
-		CUDA_CHECK(cudaStreamDestroy(streams[i]));
-		CUDA_CHECK(cudaFree(sendBufs[i]));
-		CUDA_CHECK(cudaFree(recvBufs[i]));
+		streamOwners[i].reset();
+		sendOwners[i].reset();
+		recvOwners[i].reset();
 	}
 	return kOK;
 }

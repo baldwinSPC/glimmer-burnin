@@ -63,6 +63,11 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindMemoryRetention:  {ReadOnlyRoot: true, NonRoot: true},
 	contract.KindMemoryStress:     {ReadOnlyRoot: true, NonRoot: true},
 	contract.KindTCPBaseline:      {ReadOnlyRoot: true, NonRoot: true},
+	// One static Go binary each, no exec and no file writes (#680, #764).
+	// node-cycle's reboot and link-flap pods are raised to root by the
+	// operator through spec.runner.runAsUser, which takes precedence here.
+	contract.KindRedfishOOB: {ReadOnlyRoot: true, NonRoot: true},
+	contract.KindNodeCycle:  {ReadOnlyRoot: true, NonRoot: true},
 
 	contract.KindHostHealth: {NonRoot: true, Why: "execs the node's own vendor SMI tool, which this project does not ship"},
 	contract.KindIBWriteBW:  {NonRoot: true, Why: "perftest and rdma-core not yet run read-only on hardware"},

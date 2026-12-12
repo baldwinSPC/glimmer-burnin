@@ -73,6 +73,15 @@ type fabricFile struct {
 // fabricRunnerDirs. TestFabricFileTableIsComplete enforces that.
 var fabricFiles = []fabricFile{
 	{
+		name:     "msgsweep.go",
+		sharedBy: []string{ibWriteBWDir, ncclDir},
+		reason: "the messageBytes sweep axis (#352): parsing BURNIN_VARIANT_MESSAGEBYTES, the size " +
+			"spelling pkg/contract's bounded metric families use, and the plateau/knee summary. " +
+			"ib-write-bw and nccl must refuse the same axis values and name the same size the same " +
+			"way, or one link's curve and one collective's curve could not be compared. gpudirect-rdma " +
+			"and fabric-soak do not sweep message size.",
+	},
+	{
 		name:     "groupscope_test.go",
 		sharedBy: []string{ibWriteBWDir, gpudirectDir},
 		reason: "the Group-scope guard, and nccl is a DELIBERATE FORK of it. All three runners once " +

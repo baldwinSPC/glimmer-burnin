@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -325,18 +327,39 @@ func printResults(rs []compare.Result) error {
 // subdirectory). A sanitised directory is refused: its identity is a
 // pseudonym, so "same hardware?" cannot be answered honestly (#548).
 func loadSide(dirs []string) (*compare.Side, error) {
-	envs, err := loadEnvelopes(dirs)
+	set, err := readEnvelopes(dirs)
 	if err != nil {
 		return nil, err
 	}
-	return compare.Collect(envs)
+	return compare.Collect(set.Envs)
 }
 
-// loadEnvelopes reads every envelope under the directories, in the order
-// given and, within one, in path order.
-func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
-	var envs []*contract.Envelope
-	for _, d := range dirs {
+// envelopeSet is what readEnvelopes read: the envelopes, the files they came
+// from, and a digest of those files' bytes.
+type envelopeSet struct {
+	Envs []*contract.Envelope
+	// Files are the envelope files read, in the order read. Input is the index
+	// of the argument they came under and Rel their path below it.
+	Files []envelopeFile
+	// Digest is the SHA-256 of the sorted per-file SHA-256s, so it does not
+	// depend on directory order or on what the files are called. A calibrated
+	// profile records it, which makes "which runs was this measured from?" a
+	// question with an answer.
+	Digest string
+}
+
+type envelopeFile struct {
+	Input  int
+	Path   string
+	Rel    string
+	SHA256 string
+}
+
+// readEnvelopes does loadSide's reading and keeps what it read.
+func readEnvelopes(dirs []string) (*envelopeSet, error) {
+	set := &envelopeSet{}
+	var sums []string
+	for i, d := range dirs {
 		if isSanitized(d) || isSanitized(filepath.Dir(d)) {
 			return nil, fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
 		}
@@ -348,9 +371,30 @@ func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
 		if err != nil {
 			return nil, err
 		}
-		envs = append(envs, found...)
+		for _, f := range found {
+			set.Envs = append(set.Envs, f.env)
+			sum := sha256.Sum256(f.data)
+			hexsum := hex.EncodeToString(sum[:])
+			sums = append(sums, hexsum)
+			rel, rerr := filepath.Rel(filepath.Dir(root), f.path)
+			if rerr != nil || root == f.path {
+				rel = filepath.Base(f.path)
+			}
+			set.Files = append(set.Files, envelopeFile{Input: i, Path: f.path, Rel: filepath.ToSlash(rel), SHA256: hexsum})
+		}
 	}
-	return envs, nil
+	sort.Strings(sums)
+	h := sha256.Sum256([]byte(strings.Join(sums, "\n")))
+	set.Digest = "sha256:" + hex.EncodeToString(h[:])
+	return set, nil
+}
+
+// walkedEnvelope is one envelope file walkEnvelopes read: the envelope, the
+// bytes it was parsed from, and its path under the walked root.
+type walkedEnvelope struct {
+	env  *contract.Envelope
+	data []byte
+	path string
 }
 
 // walkEnvelopes reads every envelope under root, in path order.
@@ -359,14 +403,20 @@ func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
 // the tree that is a symlink out of it — or a directory swapped for one while
 // the walk is under way — is refused rather than followed: a comparison reads
 // what is in the results directory it was pointed at, and nothing else.
-func walkEnvelopes(root string) ([]*contract.Envelope, error) {
+//
+// A root that is one file, not a directory, is read through a Root opened on
+// its parent, by its own name.
+func walkEnvelopes(root string) ([]walkedEnvelope, error) {
+	if fi, err := os.Stat(root); err == nil && !fi.IsDir() {
+		return walkEnvelopeFile(root)
+	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = r.Close() }()
 
-	var envs []*contract.Envelope
+	var out []walkedEnvelope
 	err = fs.WalkDir(r.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() || filepath.Ext(rel) != ".json" {
 			return err
@@ -384,13 +434,46 @@ func walkEnvelopes(root string) ([]*contract.Envelope, error) {
 		if err := env.CheckReadable(); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
-		envs = append(envs, &env)
+		out = append(out, walkedEnvelope{env: &env, data: data, path: p})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return envs, nil
+	return out, nil
+}
+
+// walkEnvelopeFile is walkEnvelopes for a root that is a single file.
+func walkEnvelopeFile(path string) ([]walkedEnvelope, error) {
+	if filepath.Ext(path) != ".json" {
+		return nil, nil
+	}
+	r, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	data, err := r.ReadFile(filepath.Base(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var env contract.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("%s is not an envelope: %w", path, err)
+	}
+	if err := env.CheckReadable(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return []walkedEnvelope{{env: &env, data: data, path: path}}, nil
+}
+
+// loadEnvelopes is readEnvelopes without the record of what was read.
+func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
+	set, err := readEnvelopes(dirs)
+	if err != nil {
+		return nil, err
+	}
+	return set.Envs, nil
 }
 
 // compareFirmware is `burnin compare --firmware`.

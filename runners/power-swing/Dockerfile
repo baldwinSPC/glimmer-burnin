@@ -74,6 +74,7 @@ COPY devlog.h /src/devlog.h
 COPY soak_core.cuh /src/soak_core.cuh
 COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
+COPY device_handles.h /src/device_handles.h
 COPY vram_budget.h /src/vram_budget.h
 COPY soak_series.h /src/soak_series.h
 COPY load_ramp.h /src/load_ramp.h

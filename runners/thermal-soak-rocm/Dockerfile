@@ -50,7 +50,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h rocm_targets check_offload.sh load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h thermal_ceiling.h vram_budget.h /src/
+COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h device_handles.h gfx_offload.h rocm_targets check_offload.sh load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h thermal_ceiling.h vram_budget.h /src/
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
