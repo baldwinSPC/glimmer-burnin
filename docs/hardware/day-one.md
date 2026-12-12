@@ -36,11 +36,11 @@ locally for the first runs, verified, and published afterwards.
 | Needed for | What | State |
 |---|---|---|
 | every platform | `fingerprint-probe`, `power-swing`, `fabric-soak`, `redfish-oob`, `node-cycle`, `vram-pattern`, `cpu-bench`, `memory-retention` | in tree, **not published**: build from `runners/<kind>` and set `spec.runner.image` |
-| RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only; build with `NCCL_GENCODE`. Open PR #878 adds an `nccl_gencode` publish input and a build-time coverage assertion |
-| B300, GB300 | `compute-smoke` on `sm_10x` | open PR #890 (`compute-smoke-sm10x`) |
+| RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only; build with `NCCL_GENCODE`, or publish with the workflow's `nccl_gencode` input, which the build checks for coverage |
+| B300, GB300 | `compute-smoke` on `sm_10x` | `runners/compute-smoke-sm10x` in tree, **not published** |
 | B300, GB300 | `gemm-sweep` on `sm_10x` | not built (#651) |
-| MI355X | every `-rocm` runner for `gfx950` | open PR #876 (needs maintainer sign-off: moves five runners to ROCm 7.14.0) |
-| MI355X | XGMI peer matrix, RCCL budget/soak/RDMA | open PRs #886 and #888 |
+| MI355X | every `-rocm` runner for `gfx950` | in tree on ROCm 7.14.0 (`rocm_targets` includes `gfx950`), **not published** |
+| MI355X | XGMI peer matrix, RCCL budget/soak/RDMA | in tree (`memory-bw-rocm`, `nccl-rocm`), **not published** |
 | MI355X | RVS (`rvs-diag`), rocHPL-MxP (`hpl-mxp`), bare-metal AMD devices | on `main`; `rvs-diag` and `hpl-mxp` are in tree, **not published** |
 | Helios | a `gfx` target, a catalog entry | not built (#685) |
 | every platform | baseline-free gates and `burnin profile generate` | on `main` |
@@ -117,7 +117,7 @@ spec:
   hostNetwork: true
   resources:
     limits:
-      nvidia.com/gpu: "1"     # one GPU per rank on NVIDIA until #677; amd.com/gpu with #888
+      nvidia.com/gpu: "1"     # one GPU per rank on NVIDIA until #677; amd.com/gpu with nccl-rocm
   runner:
     image: registry.example.com/glimmer-burnin-nccl:site-sm100   # built with NCCL_GENCODE for the part
     privileged: true
@@ -309,18 +309,18 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 
 | Ticket | Subject | Validated at | Status |
 |---|---|---|---|
-| #10 | compute-smoke SM10x image | B3.3, G3.5 (with #890) | validates on 10.3; B200 itself is not on the list |
+| #10 | compute-smoke SM10x image | B3.3, G3.5 | validates on 10.3; B200 itself is not on the list |
 | #61 | thermal-soak on a power-wedged GB10 | none | **no step**: GB10 only |
 | #166 | power-path transients | R3.9, B3.8, M3.9, G3.10, G3.11 | validates |
 | #170 | nccl and memory-bw AMD images | M3.4, M3.7 | validates |
 | #237 | tcp-baseline guard and measurement | B3.9, M3.11 | validates (needs a separate management NIC) |
 | #242 | disk-io O_DIRECT | R3.6 | validates |
 | #259 | host-health amdgpu RAS | M3.1, M4 | validates |
-| #279 | memory-bw peer matrix | R3.3, B3.4, M3.4 (#886) | validates |
+| #279 | memory-bw peer matrix | R3.3, B3.4, M3.4 | validates |
 | #283 | fabric-soak on a real link | B3.11, G3.7 | validates |
 | #320 | clockprobe-rocm on Strix Halo | none | **no step**: APU only |
 | #330 | dcgm-diag verdict changes | R3.7, B3.6 | validates the DCGM paths; filed for GB10 |
-| #345 | nccl-rocm RoCE multi-node | M3.12 (with #888) | validates with three MI355X nodes |
+| #345 | nccl-rocm RoCE multi-node | M3.12 | validates with three MI355X nodes |
 | #370 | dcgm-diag level budget | R3.7, B3.6 | validates |
 | #402 | multi-device verification pass | R3.3, B3.4, M3.4 | validates |
 | #406 | nccl Node scope on 8 GPUs | B3.5, M3.7 | validates |
@@ -339,12 +339,12 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #656 | dma-buf GPUDirect | B3.9 | **capture only**: detection not built |
 | #659 | dcgm-diag levels 3, 4, version matrix | R3.7, B3.6 | validates |
 | #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink counters not built |
-| #661 | ROCm runners on an MI300X-class node | M3 | validates (needs #876 for `gfx950`) |
+| #661 | ROCm runners on an MI300X-class node | M3 | validates |
 | #663 | amdgpu telemetry | M4 | validates the captures the reader is built from |
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
 | #672 | bare-metal AMD devices | M3.2 | validates |
 | #675 | DRA, ComputeDomain, IMEX | G4 | **capture only**: not built |
-| #677 | collectives with every GPU per rank | M3.12 (with #888) | AMD half only; NVIDIA not built |
+| #677 | collectives with every GPU per rank | M3.12 | AMD half only; NVIDIA not built |
 | #679 | NVLink and scale-up link health | B4, G4, H3 | **capture only**: no reader built |
 | #692 | hardware-in-the-loop CI | none | **no step**: needs self-hosted runners, not a day-one run |
 | #699 | per-model baseline library and outliers | G5 | validates (18 trays) |
@@ -366,7 +366,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #953 | ROCm RAS deltas per block around every runner | M4 | **capture only**: RAS at rest and after M3.8; the per-window reader is not built |
 | #954 | rack out-of-band telemetry under load | G3.1, H2.1 | **capture only**: the shelf and CDU resources are recorded; the reads are not built |
 | #955 | inventory gaps and conformance after a node cycle | R4, B4, G4, M4 | **capture only**: kernel, driver and firmware inventory recorded; not yet in the fingerprint |
-| #664 | host-health AMD per-card RAS (not labelled) | M4 (with #881) | validates |
+| #664 | host-health AMD per-card RAS (not labelled) | M4 | validates |
 
 Of the 57 labelled tickets, 35 have a validating step on these five
 platforms. Fifteen have **no step**: #61, #320, #456, #474, #534 and #772 need

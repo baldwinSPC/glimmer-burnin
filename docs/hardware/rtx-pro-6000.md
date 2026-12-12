@@ -66,7 +66,7 @@ reports the GPU count you expect.
 | `clockprobe`, `thermal-soak`, `gpu-burn` | pinned defaults | `sm_120` is in their gencode list on main; read device coverage from the first run's output |
 | `memory-bw` | pinned `glimmer-burnin-memory-bw:v0.8.0` | yes: copy-engine testcases launch no kernel |
 | `host-health`, `memory-stress`, `disk-io`, `tcp-baseline` | pinned defaults | no device code |
-| `nccl` | pinned `glimmer-burnin-nccl:v0.9.1` | **no**: the amd64 default is `sm_90` cubin only. Build a site image with `NCCL_GENCODE=-gencode=arch=compute_120,code=sm_120` ([runners/nccl/Dockerfile](../../runners/nccl/Dockerfile)); #878 adds an `nccl_gencode` input to publish-runner |
+| `nccl` | pinned `glimmer-burnin-nccl:v0.9.1` | **no**: the amd64 default is `sm_90` cubin only. Build a site image with `NCCL_GENCODE=-gencode=arch=compute_120,code=sm_120` ([runners/nccl/Dockerfile](../../runners/nccl/Dockerfile)); publish-runner takes the same list as its `nccl_gencode` input |
 | `dcgm-diag` | pinned wrapper plus site DCGM | see R0 |
 | `fingerprint-probe`, `power-swing`, `vram-pattern`, `cpu-bench`, `memory-retention` | **not published** | build from `runners/<kind>` and name `spec.runner.image`, or have the maintainer publish through the manual publish-runner workflow after this node verifies them |
 

@@ -17,7 +17,7 @@ Say this first, because it decides what day one can be:
   for it.** HIP has no JIT fallback, so every `-rocm` runner reports an Error
   (hardware unjudged) on this GPU until it is rebuilt with `GPU_TARGETS`
   naming the target. Enabling a new ROCm arch (build target, sysfs readers,
-  signature tables) is #685, being worked now; open PR #876 adds `gfx950`,
+  signature tables) is #685, being worked now; `gfx950` is built,
   not this part.
 - **No catalog entry.** `pkg/hwcatalog` has no Helios GPU, so the
   NodeFingerprint controller reports its model as unknown, there is no
