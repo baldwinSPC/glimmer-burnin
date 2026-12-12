@@ -528,3 +528,25 @@ func TestAResumeRecordsAContainerCreatedAfterItFirstLooked(t *testing.T) {
 		t.Errorf("session record %s; want the orphan in runContainers", b)
 	}
 }
+
+// A killed session's stage members are in flight together with no single
+// InFlight: the latest member's start still makes the resume wait for, and
+// stop, a container its client created late.
+func TestAResumeWaitsOnAStageMemberInFlight(t *testing.T) {
+	old := createWindow
+	createWindow = 50 * time.Millisecond
+	t.Cleanup(func() { createWindow = old })
+
+	now := time.Now()
+	j := &fileJournal{st: journalState{RunUID: "run-1", StageInFlight: []localrun.InFlight{
+		{Test: "burn", StartedAt: now.Add(-time.Hour)},
+		{Test: "mem", StartedAt: now},
+	}}}
+	note := &resumeNote{}
+	rt := &lateCreate{}
+	sweepRunContainers(context.Background(), rt, j, note)
+
+	if len(rt.stopped) != 1 || rt.stopped[0] != "burnin-late" {
+		t.Fatalf("stopped %v; want the stage member's late-created container", rt.stopped)
+	}
+}
