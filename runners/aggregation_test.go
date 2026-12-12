@@ -72,7 +72,7 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_link_downgrades", `rep.values["pcie_link_downgrades"] = static_cast<double>(r.link.downgrades);`},
 		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_copy_miscompares", `rep.values["pcie_copy_miscompares"] = static_cast<double>(r.copyMiscompares);`},
 		// host-health's windowed event counters.
-		{"host-health", "kernlog.go", "xid_count", `out.setInt(keyXidCount, k.win.xid)`},
+		{"host-health", "kernlog.go", "xid_count", `kmwEmitTally(out.set, &k.win.t)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},
 		{"host-health", "sysfs.go", "nic_link_down", `out.setInt(keyNICLinkDown, d)`},
 		// The shared fabric counter reader (#948): DiffFabric's per-counter

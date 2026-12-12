@@ -355,6 +355,20 @@ spec:
 #
 # stressapptest (Apache-2.0) is the sanctioned tool. stress-ng, fio and
 # memtester are GPL and cannot ship in an image published by this project.
+#
+# stressapptest only sees data that came back wrong. On an ECC host the memory
+# controller corrects single-bit errors before the tool can see them, so the
+# runner also reads the EDAC counters before and after.
+# dimmUncorrectedDelta is the worst single DIMM's uncorrected-error growth. It
+# is `n/a` on a node whose EDAC driver publishes no per-DIMM counters, hence
+# RequiredIfMeasurable; use Required on a fleet where every node has per-DIMM
+# EDAC. On a node with no EDAC controller at all it is omitted (an empty EDAC
+# directory cannot tell non-ECC RAM from a driver that is not loaded), so this
+# gate fails closed there, on purpose: a node with no EDAC driver cannot show
+# that its DIMMs are healthy. Load the EDAC driver, or give non-ECC hosts a
+# profile without this gate. dimmCorrectedPerHour (worst DIMM's corrected errors per
+# hour) takes a LessThanOrEqual ceiling, but the number has to come from your
+# own fleet's baseline, so none is set here.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -384,6 +398,10 @@ spec:
     - metric: memoryNodeMinCoveredPct
       comparison: GreaterThanOrEqual
       value: "50"
+      applicability: RequiredIfMeasurable
+    - metric: dimmUncorrectedDelta
+      comparison: Equal
+      value: "0"
       applicability: RequiredIfMeasurable
 ---
 # Passive: applies no load and measures no throughput, so it is cheap enough to
