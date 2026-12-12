@@ -108,6 +108,7 @@
 #include "precision.h"
 #include "device_fold.h"
 #include "load_envelope.h"
+#include "mem_health.h"
 #include "nvml_dynamic.h"
 
 #include <atomic>
@@ -1395,7 +1396,7 @@ int main() {
     std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
     return kExitError;
   }
-  std::printf("gemm_precision=%s\n", burnin::precisionName(p));
+  std::printf("gemm_precision=%s\n", burnin::devices::sanitizeValue(burnin::precisionName(p)).c_str());
 
   const long windowSecondsTotal = readWindowSeconds();
   std::printf("window_seconds=%ld\n", windowSecondsTotal);
@@ -1437,7 +1438,7 @@ int main() {
                            ? 0
                            : devices::deviceWindowSeconds(windowSecondsTotal, planCount, conc.mode);
   std::printf("device_window_s=%ld\n", windowS);
-  std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+  std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
   // NVML for the load envelope (#544). Its absence costs the envelope and
   // nothing else: the GEMM verdict never depends on it.
@@ -1446,6 +1447,17 @@ int main() {
     gNvmlOk = gNvml.open(&nvmlErr) && gNvml.init != nullptr && gNvml.init() == nvmlrt::kSuccess;
     if (!gNvmlOk) std::fprintf(stderr, "gemm-sweep: no NVML (%s); clock/temp/power envelope omitted\n", nvmlErr.c_str());
   }
+
+  // ── memory health around the window (#952) ──────────────────────────────
+  // ECC, the row remapper, the PCIe link and the kernel log's Xid lines, read
+  // immediately before the sweep and after it (mem_health.h). Without NVML
+  // every NVML key is omitted; the kernel-log watch does not need it.
+  std::vector<std::string> busIds(static_cast<std::size_t>(planCount));
+  for (int i = 0; i < planCount; ++i) {
+    char bus[32] = {0};
+    if (cudaDeviceGetPCIBusId(bus, sizeof(bus), i) == cudaSuccess) busIds[static_cast<std::size_t>(i)] = bus;
+  }
+  burnin::memhealth::Window health(gNvmlOk ? &gNvml : nullptr, busIds);
 
   // ── run every device ─────────────────────────────────────────────────────
   std::vector<DeviceResult> results(planCount);
@@ -1461,6 +1473,8 @@ int main() {
       processDevice(i, windowS, p, raw, &results[static_cast<std::size_t>(i)]);
     }
   }
+  health.end();
+  const burnin::memhealth::Summary memSummary = health.summarize();
 
   // Device 0's identity, printed once AFTER every worker has joined — see
   // device_fold.h's design note on why identity keys keep the first device's
@@ -1471,9 +1485,9 @@ int main() {
   // it.
   if (!results.empty() && results.front().identityRead) {
     const DeviceResult &d0 = results.front();
-    std::printf("gpu_name=%s\n", d0.name.c_str());
-    std::printf("compute_cap=%s\n", d0.computeCap.c_str());
-    std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(d0.computeCap).c_str());
+    std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d0.busId).c_str());
   }
 
   // ── fold and report ──────────────────────────────────────────────────────
@@ -1530,7 +1544,7 @@ int main() {
     }
     if (any) {
       std::printf("throttle_reasons_mask=%llu\n", mask);
-      std::printf("throttle_reasons=%s\n", loadenv::reasonLabels(mask).c_str());
+      std::printf("throttle_reasons=%s\n", burnin::devices::sanitizeValue(loadenv::reasonLabels(mask)).c_str());
     }
   }
   // The timed problem's shape, device 0's. It is sized to each device, so a board
@@ -1544,7 +1558,7 @@ int main() {
       if (first.empty()) first = r.shape;
       else if (r.shape != first) differ = true;
     }
-    if (!first.empty()) std::printf("gemm_shape=%s\n", first.c_str());
+    if (!first.empty()) std::printf("gemm_shape=%s\n", burnin::devices::sanitizeValue(first).c_str());
     if (differ) std::printf("config_warnings=the timed GEMM shape differs between devices\n");
   }
   // Evidence: device 0's, exactly as the single-device engine always reported.
@@ -1567,9 +1581,29 @@ int main() {
     std::fputs(devices::renderPerDeviceArtifact(reports).c_str(), stdout);
   }
 
+  burnin::memhealth::print(stdout, memSummary);
+
   std::vector<int> codes;
   for (auto &r : results) codes.push_back(r.exitCode);
-  const int combined = devices::combineExitCodes(codes);
+  // An uncorrected ECC error or a fatal Xid on a device under test during the
+  // window is a measured fact about the hardware: it fails the node whatever
+  // the GEMMs returned, and outranks an Error (mem_health.h, ecc_gate.h).
+  const std::string memFail = burnin::memhealth::failReason(memSummary);
+  if (!memFail.empty()) codes.push_back(kExitFail);
+  // A device that declared the test inapplicable to ITSELF is set aside, not
+  // allowed to turn a board whose other devices were measured into a Skip: the
+  // measured devices are judged, and the set-aside ones are counted and named
+  // (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (const auto &r : results) {
+      if (r.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+      }
+    }
+  }
 
   if (combined == kExitPass) {
     std::printf("GEMM_SWEEP_PASS\n");
@@ -1582,6 +1616,7 @@ int main() {
       reasons += "device " + std::to_string(r.index) + ": " + r.reason;
     }
   }
+  if (combined == kExitFail && !memFail.empty()) reasons += (reasons.empty() ? "" : "; ") + memFail;
   if (reasons.empty()) reasons = "no device could be measured";
   const char *marker = combined == kExitFail   ? "GEMM_SWEEP_FAIL"
                       : combined == kExitSkip ? "GEMM_SWEEP_SKIP"

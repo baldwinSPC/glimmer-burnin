@@ -14,6 +14,13 @@
 #     unpopulated channel lowers the first and leaves the second unchanged; a
 #     slow channel does the reverse. Both are n/a where EDAC publishes no
 #     channel layer.
+#   cpuThrottleEventsDelta (Equal 0, RequiredIfMeasurable): thermal-throttle
+#     events during the run; n/a on AMD and Arm, which have no such counter.
+#   cpuFreqMedianOfMaxPct (GreaterThanOrEqual, RequiredIfMeasurable): the
+#     clock the loaded cores held, as a share of cpuinfo_max_freq.
+#   cpuMceUncorrected (Equal 0) and cpuMceCorrected (a ceiling): machine checks
+#     during the run. These need /dev/kmsg mounted (see the runner's README);
+#     without it they are omitted and a gate on them fails every node.
 # For scale, on a DGX Spark (GB10) a Cortex-X925 core reads about 15.6 GFLOP/s
 # and STREAM triad about 130 GB/s; the all-core FMA figure is noisy on its
 # 10+10 heterogeneous clusters.

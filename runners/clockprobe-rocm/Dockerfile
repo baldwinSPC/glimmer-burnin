@@ -72,7 +72,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY clockprobe_rocm.cc sysfs_clocks.h device_fold.h gfx_offload.h rocm_targets check_offload.sh spec_check.h hwcatalog_gen.h hwmon_temp.h /src/
+COPY clockprobe_rocm.cc sysfs_clocks.h device_fold.h gfx_offload.h rocm_targets check_offload.sh spec_check.h hwcatalog_gen.h hwmon_temp.h amd_health.h amd_ras.h /src/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.

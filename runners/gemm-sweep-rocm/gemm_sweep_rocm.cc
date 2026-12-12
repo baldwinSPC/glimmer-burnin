@@ -66,6 +66,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "gfx_precision.h"
@@ -738,7 +739,7 @@ int runMain() {
 		std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
 		return kExitError;
 	}
-	std::printf("gemm_precision=%s\n", burnin::precisionName(p));
+	std::printf("gemm_precision=%s\n", devices::sanitizeValue(burnin::precisionName(p)).c_str());
 
 	const long windowSecondsTotal = readWindowSeconds();
 	std::printf("window_seconds=%ld\n", windowSecondsTotal);
@@ -768,7 +769,7 @@ int runMain() {
 	const long windowS =
 	    windowSecondsTotal <= 0 ? 0 : devices::deviceWindowSeconds(windowSecondsTotal, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	// The reference is the same for every device, so it is computed once,
 	// before any device is touched, and shared read-only.
@@ -788,9 +789,9 @@ int runMain() {
 
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
-		std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+		std::printf("gpu_name=%s\n", devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", devices::sanitizeValue(d0.gfxTarget).c_str());
+		std::printf("pci_bus_id=%s\n", devices::sanitizeValue(d0.busId).c_str());
 	}
 
 	std::vector<devices::DeviceReport> reports;
@@ -837,8 +838,27 @@ int runMain() {
 
 	std::vector<int> codes;
 	for (auto &r : results) codes.push_back(r.exitCode);
-	const int combined = devices::combineExitCodes(codes);
+	// A device that declared the test inapplicable to ITSELF is set aside, not
+	// allowed to turn a board whose other devices were measured into a Skip: the
+	// measured devices are judged, and the set-aside ones are counted and named
+	// (device_fold.h, combineDeviceOutcomes).
+	const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+	const int combined = outcome.code;
+	if (combined != kExitSkip) {
+		std::printf("devices_unjudged=%d\n", outcome.unjudged);
+		for (const auto &r : results) {
+			if (r.exitCode == kExitSkip) {
+				std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+			}
+		}
+	}
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) {
+			std::printf("GEMM_SWEEP_FAIL: %s\n", why.c_str());
+			return kExitFail;
+		}
 		std::printf("GEMM_SWEEP_PASS\n");
 		return kExitPass;
 	}
@@ -864,7 +884,11 @@ int runMain() {
 // HIP runtime's teardown must not replace the exit code this runner decided.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	std::fflush(stdout);
 	std::fflush(stderr);
 	std::_Exit(rc);

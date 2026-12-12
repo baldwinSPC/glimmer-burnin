@@ -43,6 +43,7 @@
 // THERMAL_SOAK_MAX_TEMP_C once you have a baseline for one hardware class in one
 // room; see README.md.
 
+#include "ecc_gate.h"
 #include "soak_core.cuh"
 
 namespace {
@@ -171,6 +172,12 @@ int main() {
     std::snprintf(reason, sizeof(reason), "%llu non-finite value(s) in the result under load",
                   m.nonfinite);
     return soak::fail(kKeys, reason);
+  }
+  // Data the part could not protect, gpu-burn's rule (ecc_gate.h, #950). Before
+  // the thermal verdict: a part that lost data while hot has failed whether or
+  // not it also throttled.
+  if (std::string why; eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected, &why)) {
+    return soak::fail(kKeys, why);
   }
 
   // The thermal verdict proper: did the part have to protect itself?

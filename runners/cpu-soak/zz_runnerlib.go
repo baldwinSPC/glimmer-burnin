@@ -27,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -38,30 +39,51 @@ func logf(format string, args ...any) {
 
 // sanitize keeps a value on one line. A metric value that contained a newline
 // would be read by the parser as two lines, and the second one — a fragment of
-// somebody's error string — would become the run's Message.
+// somebody's error string — would become the run's Message. It is flatten with
+// the tighter 300-byte cap a prose reason wants.
 func sanitize(s string) string {
+	return clipValue(collapseControls(s), 300)
+}
+
+// flatten keeps a value on one line but keeps nearly all of it: every control
+// character and run of whitespace becomes one space, and only a value over
+// 4096 bytes is cut. For evidence whose tail is the point — host-health's
+// source details end with the remedy, which a 300-byte cut would drop. 4096
+// bytes is the C++ runners' bound too (device_fold.h's sanitizeValue): no
+// single line may crowd the settled metrics and the verdict marker out of a
+// byte-limited log read.
+func flatten(s string) string {
+	return clipValue(collapseControls(s), 4096)
+}
+
+// collapseControls turns every control character (C0 such as newline, CR, tab, ESC and
+// NUL; DEL; C1 such as NEL) and the Unicode line and paragraph separators into
+// whitespace, then collapses each run of whitespace to one space. Nothing a
+// reader might take as a line break, or a terminal as a command, survives.
+func collapseControls(s string) string {
 	s = strings.Map(func(r rune) rune {
-		switch r {
-		case '\n', '\r', '\t':
+		if unicode.IsControl(r) || r == ' ' || r == ' ' {
 			return ' '
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	const max = 300
-	if len(s) > max {
-		// Cut on a rune boundary. DCGM's own prose is ASCII, but the reasons
-		// this runner builds are not — they join with an em dash — and a byte
-		// slice landing mid-sequence would put a replacement character into a
-		// metric value, i.e. corrupt the very field a human reads to find out
-		// why a node failed.
-		cut := max
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut] + "…"
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// clipValue cuts s to at most max bytes, on a rune boundary, and marks the cut.
+// DCGM's own prose is ASCII, but the reasons the runners build are not — they
+// join with an em dash — and a byte slice landing mid-sequence would put a
+// replacement character into a metric value, i.e. corrupt the very field a
+// human reads to find out why a node failed.
+func clipValue(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return s
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // metric prints one key=value line on stdout — SANITIZED, always.

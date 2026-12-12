@@ -415,6 +415,26 @@ void testPrecedence() {
   check(combineExitCodes({}) == 0, "no devices combined is pass (the caller has already refused that case)");
 }
 
+// A device that declares the test inapplicable to IT (MIG, an integrated part)
+// must not turn a board whose other devices were measured into a Skip (#965).
+void testDeviceOutcomes() {
+  Combined c = combineDeviceOutcomes({0, 2, 0});
+  check(c.code == 0, "one inapplicable device beside passing devices: the passing devices are judged, not skipped");
+  check(c.unjudged == 1, "and the inapplicable device is counted as unjudged");
+  c = combineDeviceOutcomes({2, 1});
+  check(c.code == 1 && c.unjudged == 1, "a measured failure beside an inapplicable device is a Fail");
+  c = combineDeviceOutcomes({2, 3, 0});
+  check(c.code == 3 && c.unjudged == 1, "an error beside an inapplicable device is an Error");
+  c = combineDeviceOutcomes({2, 2});
+  check(c.code == 2 && c.unjudged == 0, "every device inapplicable is the test's Skip");
+  c = combineDeviceOutcomes({0, 0});
+  check(c.code == 0 && c.unjudged == 0, "a fully judged board has nothing unjudged");
+  c = combineDeviceOutcomes({137, 2});
+  check(c.code == 3 && c.unjudged == 1, "any other code is still an error");
+  c = combineDeviceOutcomes({});
+  check(c.code == 0 && c.unjudged == 0, "no devices is the caller's refusal, as with combineExitCodes");
+}
+
 // ── artifact ───────────────────────────────────────────────────────────────
 
 void testArtifact() {
@@ -484,6 +504,32 @@ void testArtifactNumbers() {
   check(a.find("\"miscompares\": 1234567") != std::string::npos, "an integral counter renders as an exact integer, not 1.23457e+06");
   check(a.find("\"achieved_tflops\": 0.10000000000000001") != std::string::npos, "a fraction renders round-trip exact (%.17g)");
   check(a.find("\"big\": 10000000000000000") != std::string::npos, "a huge integral value falls back to %.17g, which for 1e16 is its exact digits");
+}
+
+// ── sanitizeValue ──────────────────────────────────────────────────────────
+
+void testSanitizeValue() {
+  // A driver string carrying a newline must not mint a key or a skip marker.
+  check(sanitizeValue("H100\nGPU_BURN_SKIP\nevil_key=1") == "H100 GPU_BURN_SKIP evil_key=1",
+        "a newline inside a value cannot start a new line");
+  check(sanitizeValue(std::string("a\rb\tc\x1b[31md\x7f" "e\x01")) == "a b c [31md e ",
+        "every C0 control and DEL becomes a space");
+  check(sanitizeValue("a\xc2\x85" "b") == "a b", "a UTF-8 C1 control (NEL) becomes one space");
+  check(sanitizeValue("\xc3\xa9t\xc3\xa9") == "\xc3\xa9t\xc3\xa9", "ordinary UTF-8 passes through");
+  check(sanitizeValue(static_cast<const char *>(nullptr)).empty(), "a null string is empty");
+
+  std::string longValue(kMaxValueBytes + 100, 'x');
+  std::string capped = sanitizeValue(longValue);
+  check(capped.size() == kMaxValueBytes + 3 && capped.compare(kMaxValueBytes, 3, "...") == 0,
+        "a value over the cap is cut at the cap and marked");
+  check(sanitizeValue(std::string(kMaxValueBytes, 'x')).size() == kMaxValueBytes, "a value at the cap is kept whole");
+
+  // Cut on a rune boundary: a two-byte character straddling the cap is dropped
+  // whole rather than split into an invalid sequence.
+  std::string straddle(kMaxValueBytes - 1, 'x');
+  straddle += "\xc3\xa9tail";
+  std::string cut = sanitizeValue(straddle);
+  check(cut == std::string(kMaxValueBytes - 1, 'x') + "...", "the cap never splits a UTF-8 sequence");
 }
 
 // ── partitions ─────────────────────────────────────────────────────────────
@@ -605,10 +651,12 @@ int main() {
   testFold();
   testSpreads();
   testPrecedence();
+  testDeviceOutcomes();
   testArtifact();
   testPrintFold();
   testArtifactNumbers();
   testPartitions();
+  testSanitizeValue();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

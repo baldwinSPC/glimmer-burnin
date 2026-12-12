@@ -133,6 +133,9 @@ static int runMain() {
 		return soak::fail(kKeys, std::to_string(m.eccErrors) +
 		                             " uncorrectable ECC error(s) reported by the driver during the run");
 	}
+	// The same rule per block (amd_ras.h, #953): it still holds when one block
+	// is unreadable and the summed counter above is therefore unknown.
+	if (m.rasFail) return soak::fail(kKeys, m.rasReason);
 	return soak::pass(kKeys);
 }
 

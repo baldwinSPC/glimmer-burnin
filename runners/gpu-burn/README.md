@@ -140,7 +140,9 @@ has completed an iteration, end the burn at once with exit 1 and a `fault:` line
 rather than waiting for the window to close (the soak engine is shared; see
 thermal-soak's README).
 
-**Skip (exit 2)**: no accelerator visible; MIG enabled.
+**Skip (exit 2)**: no accelerator visible; MIG enabled on every device. A MIG
+device beside measured ones is set aside and counted in `devices_unjudged`, and
+the measured devices are judged as usual.
 
 **Error (exit 3)**: the CUDA driver is not usable from this container at all (no
 `--gpus`, or a broken container toolkit — reported as `cudaGetDeviceCount: CUDA
@@ -233,10 +235,10 @@ degradation contract (`xid_source=none`, `xid_count` **omitted**, never a
 fabricated zero), is in
 [`../thermal-soak/README.md`](../thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it);
 the implementation is [`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h), byte-identical
-here and there. Like `eccErrors`, `xidEvents` never changes this runner's own
-exit code — it is a metric for a profile's `spec.thresholds` to gate, because a
-verdict baked into the binary would depend on whether an optional host grant
-was remembered.
+here and there. Like `eccErrors`, the `xidEvents` count never changes this
+runner's own exit code — it is a metric for a profile's `spec.thresholds` to
+gate, because a verdict baked into the binary would depend on whether an
+optional host grant was remembered. The one exception is a line the shared signature table (`kmsg/kernsig_table.h`) classes as **fatal** — hardware damage, such as a GPU fallen off the bus — naming a device this run exercised: that is exit 1 (`GPU_BURN_FAIL`), counted as `xid_fatal_count`, and it outranks an Error, because a GPU that fell off the bus also makes its own measurement fail and reporting that as "could not measure" would hide the cause. A fatal line naming a device not under test is only recorded (`xid_fatal_other_devices`), and a watch that read nothing cannot reach this verdict.
 
 The pairing this kind exists for makes the Xid watch worth the grant here
 specifically: **a miscompare with a concurrent Xid is a driver-acknowledged

@@ -503,9 +503,9 @@ void processDevice(int index, DeviceResult *out) {
   // for the fold (worst_device_pci_bus_id needs it) and is the one identity
   // field that can fail independently, so it alone is gated a second time.
   if (index == 0) {
-    std::printf("gpu_name=%s\n", out->name.c_str());
-    std::printf("compute_cap=%s\n", out->computeCap.c_str());
-    if (out->identityRead) std::printf("pci_bus_id=%s\n", out->busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(out->name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(out->computeCap).c_str());
+    if (out->identityRead) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(out->busId).c_str());
   }
 
   // The SCOPE gate — "is NVFP4 block-scaled GEMM a thing this part can be asked
@@ -727,7 +727,20 @@ int main() {
 
   std::vector<int> codes;
   for (auto &r : results) codes.push_back(r.exitCode);
-  const int combined = devices::combineExitCodes(codes);
+  // A device that declared the test inapplicable to ITSELF is set aside, not
+  // allowed to turn a board whose other devices were measured into a Skip: the
+  // measured devices are judged, and the set-aside ones are counted and named
+  // (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (const auto &r : results) {
+      if (r.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+      }
+    }
+  }
 
   if (combined == kExitPass) {
     std::printf("FP4_GEMM_PASS\n");

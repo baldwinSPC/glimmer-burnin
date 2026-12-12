@@ -76,6 +76,8 @@ RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLA
       | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
       > /src/built_targets.h && cat /src/built_targets.h
 COPY nvml_dynamic.h /src/nvml_dynamic.h
+COPY mem_health.h ecc_gate.h /src/
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 COPY device_fold.h /src/device_fold.h
 COPY soak_series.h /src/soak_series.h
 COPY spec_check.h /src/spec_check.h

@@ -3,7 +3,8 @@
 
 // Command kernsigstamp writes pkg/kernsig into every runner that carries it:
 // zz_kernsig.go (table and matcher) into each Go runner that watches the kernel
-// log, and kernsig_table.h beside each kmsg_watch.h.
+// log, kernsig_table.h beside each kmsg_watch.h, and machine_check_table.h where
+// a runner counts host machine checks.
 //
 // Run it from the repository root after changing the table:
 //
@@ -32,6 +33,9 @@ func main() {
 	}
 	for _, d := range kernsigstamp.HeaderDirs {
 		write(filepath.Join("runners", d, kernsigstamp.HeaderName), kernsigstamp.RenderHeader())
+	}
+	for _, d := range kernsigstamp.MachineCheckHeaderDirs {
+		write(filepath.Join("runners", d, kernsigstamp.MachineCheckHeaderName), kernsigstamp.RenderMachineCheckHeader())
 	}
 }
 

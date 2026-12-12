@@ -93,6 +93,7 @@
 #include <string>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_gate.h"
 #include "tile_layout.h"
@@ -393,9 +394,9 @@ void processDevice(int index, DeviceResult *out) {
 	// needs it) and is the one identity field that can fail independently, so
 	// it alone is gated.
 	if (index == 0) {
-		std::printf("gpu_name=%s\ngfx_target=%s\nwarp_size=%d\n", out->name.c_str(),
-		            out->computeCap.c_str(), out->warpSize);
-		if (out->identityRead) std::printf("pci_bus_id=%s\n", out->busId.c_str());
+		std::printf("gpu_name=%s\ngfx_target=%s\nwarp_size=%d\n", burnin::devices::sanitizeValue(out->name).c_str(),
+		            burnin::devices::sanitizeValue(out->computeCap).c_str(), out->warpSize);
+		if (out->identityRead) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(out->busId).c_str());
 	}
 
 	// ── the three arch questions, in order, before any matrix kernel runs ─────
@@ -655,7 +656,13 @@ static int runMain() {
 	for (auto &r : results) codes.push_back(r.exitCode);
 	const int combined = devices::combineExitCodes(codes);
 
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) {
+			std::printf("WMMA_GEMM_FAIL: %s\n", why.c_str());
+			return kExitFail;
+		}
 		std::printf("WMMA_GEMM_PASS\n");
 		return kExitPass;
 	}
@@ -682,7 +689,11 @@ static int runMain() {
 // load every -rocm runner exited 139 with empty stdout.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	std::fflush(stdout);
 	std::fflush(stderr);
 	std::_Exit(rc);

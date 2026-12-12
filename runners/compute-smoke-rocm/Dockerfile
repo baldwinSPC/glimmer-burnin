@@ -52,7 +52,7 @@ FROM ${ROCM_IMAGE} AS build
 # rocm_targets list like every other -rocm runner; GPU_TARGETS overrides it.
 ARG GPU_TARGETS=""
 
-COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h tile_layout.h device_fold.h rocm_targets check_offload.sh /src/
+COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h tile_layout.h device_fold.h rocm_targets check_offload.sh amd_health.h amd_ras.h /src/
 
 # BURNIN_BUILT_TARGETS bakes the offload list into the binary so it can answer
 # "what was I built for" at runtime.  That is not a convenience: archMatch

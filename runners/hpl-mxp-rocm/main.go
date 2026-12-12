@@ -242,6 +242,13 @@ func runRoot(nranks int, nodes []string, vram uint64, duration int) int {
 	logf("[hpl-mxp] N=%d NB=%d grid %dx%d (node-local %dx%d) over %d node(s) x %d accelerator(s)",
 		n, nb, g.P, g.Q, g.p, g.q, nranks, perNode)
 
+	// The amdgpu RAS window (amd_ras.h, through ras_window.cc) brackets every
+	// solve: a ue or de rise on this node's cards turns a pass into a Fail.
+	// Refused before the solve, not after it, if it cannot be opened.
+	ras, err := openRASWindow()
+	if err != nil {
+		return fin(exitError, "cannot open the amdgpu RAS window around the solve: %v", err)
+	}
 	w := startWatcher(sysDRM, nodes, samplePeriod)
 	var t tally
 	deadline := time.Now().Add(time.Duration(duration) * time.Second)
@@ -266,6 +273,16 @@ func runRoot(nranks int, nodes []string, vram uint64, duration int) int {
 	}
 	w.finish()
 	t.emit(residualThresh)
+	// The deltas are evidence on every path; only a pass is changed by them.
+	rasFailed, rasWhy, rasErr := ras.close()
+	if code == exitPass {
+		switch {
+		case rasErr != nil:
+			code, why = exitError, fmt.Sprintf("every solve passed, but the amdgpu RAS window around them could not be read: %v", rasErr)
+		case rasFailed:
+			code, why = exitFail, rasWhy
+		}
+	}
 
 	switch code {
 	case exitPass:
@@ -342,7 +359,7 @@ func mpirunArgs(hostname string, nranks, perNode int, g grid, input string) []st
 // with a space INSIDE it is prose, so the prefix carries one in its middle.
 func runJob(args []string) (int, string) {
 	var buf bytes.Buffer
-	pw := &prefixWriter{prefix: "[rochplmxp] | ", out: os.Stderr}
+	pw := &prefixWriter{prefix: "[rochplmxp] | ", stderr: os.Stderr}
 	cmd := exec.Command(filepath.Join(ompiPrefix, "bin", "mpirun"), args...)
 	sink := io.MultiWriter(&buf, pw)
 	cmd.Stdout = sink
@@ -363,7 +380,7 @@ func runJob(args []string) (int, string) {
 type prefixWriter struct {
 	mu      sync.Mutex
 	prefix  string
-	out     io.Writer
+	stderr  io.Writer // the benchmark's prose goes to stderr, never stdout
 	partial []byte
 }
 
@@ -376,7 +393,7 @@ func (p *prefixWriter) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		fmt.Fprintf(p.out, "%s%s\n", p.prefix, p.partial[:i])
+		fmt.Fprintf(p.stderr, "%s%s\n", p.prefix, p.partial[:i])
 		p.partial = p.partial[i+1:]
 	}
 	return len(b), nil
@@ -386,7 +403,7 @@ func (p *prefixWriter) flush() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.partial) > 0 {
-		fmt.Fprintf(p.out, "%s%s\n", p.prefix, p.partial)
+		fmt.Fprintf(p.stderr, "%s%s\n", p.prefix, p.partial)
 		p.partial = nil
 	}
 }
@@ -403,6 +420,11 @@ func runWorker(rank int, rootHost string, devices int, vram uint64, duration int
 		return fin(exitError, "could not say hello to rank 0: %v", err)
 	}
 
+	// This node's own amdgpu RAS window, as rank 0 keeps one for its node.
+	ras, err := openRASWindow()
+	if err != nil {
+		return fin(exitError, "rank %d: cannot open the amdgpu RAS window: %v", rank, err)
+	}
 	// This node's power and temperature are the worker's whole report: the
 	// solve is rank 0's to judge, and every rank reporting its own tray is
 	// what lets a group result say WHICH tray ran hot.
@@ -412,6 +434,7 @@ func runWorker(rank int, rootHost string, devices int, vram uint64, duration int
 	idle := time.Duration(duration)*time.Second + 30*time.Minute
 	outcome, err := serveRoot(ch, idle)
 	w.finish()
+	rasFailed, rasWhy, rasErr := ras.close()
 	if err != nil {
 		return fin(exitError, "rank %d: %v", rank, err)
 	}
@@ -421,6 +444,14 @@ func runWorker(rank int, rootHost string, devices int, vram uint64, duration int
 	// ran to a conclusion, so this tray was not under the load it reports on.
 	if outcome == "error" {
 		return fin(exitError, "rank %d: rank 0 could not complete the solve, so this node's readings are not of a loaded node", rank)
+	}
+	// A ue or de rise on this node's cards is this node's fault, whatever the
+	// solve concluded.
+	switch {
+	case rasErr != nil:
+		return fin(exitError, "rank %d: the amdgpu RAS window around the solve could not be read: %v", rank, rasErr)
+	case rasFailed:
+		return fin(exitFail, "rank %d: %s", rank, rasWhy)
 	}
 	return fin(exitPass, "rank %d: node power and temperature over the window recorded; the solve's verdict is rank 0's (%s)", rank, outcome)
 }

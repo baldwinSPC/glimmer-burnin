@@ -42,9 +42,11 @@
 // THE DENOMINATOR. There is no NVML nameplate-boost read here: the rated clock
 // is the TOP LEVEL of the driver's own pp_dpm_sclk ladder, the ceiling the
 // part is configured to reach in this machine. A ladder that cannot be read or
-// parsed is a SKIP (exit 2), not a failure — a part with no readable nameplate
-// is an unjudged part, not a slow one — matching the rule clockprobe's kind
-// documentation states.
+// parsed is an ERROR (exit 3), not a failure — a part with no readable
+// nameplate is an unjudged part, not a slow one — and not a Skip either: a
+// Skip needs positive evidence that the test does not apply, and an unreadable
+// ladder is missing evidence (#969). The power-shared APUs this variant exists
+// for publish a ladder, so none is known to lack one.
 //
 // MULTI-DEVICE. Iterates every device the pod was allocated
 // (docs/dev/multi-device.md), sequential by default. Concurrent mode
@@ -86,6 +88,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "spec_check.h"
@@ -116,7 +119,10 @@ void warn(const std::string &w) {
 }
 
 int emitMarker(const char *marker, const std::string &reason, int code) {
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
+	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
 	if (reason.empty()) {
 		std::printf("%s\n", marker);
 	} else {
@@ -186,6 +192,8 @@ struct Samples {
 	double powerSum = 0, powerMax = 0;
 	long busyN = 0;
 	double busySum = 0;
+	long memN = 0;
+	double memSum = 0;
 };
 
 // DeviceResult is one device's whole outcome — identity, raw values for
@@ -203,6 +211,14 @@ struct DeviceResult {
 
 	double ratedMHz = 0;
 	bool ratedKnown = false;
+	// #301: the memory ladder's top (memClockPct's denominator), the mean
+	// active memory level under load, and their ratio. memClockPctNA is the
+	// driver's own statement that there is no memory ladder (no pp_dpm_mclk).
+	double ratedMemMHz = 0;
+	bool ratedMemKnown = false;
+	double memClockMHz = 0;
+	bool memClockKnown = false;
+	bool memClockPctNA = false;
 	double smClockMHz = 0;
 	double maxSmClockPct = 0;
 	long samplesTaken = 0;
@@ -293,22 +309,39 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	sysfsclocks::DpmTable ladder;
 	std::string parseErr;
 	if (!ladderText || !sysfsclocks::ParseDpmSclk(*ladderText, &ladder, &parseErr)) {
-		out->exitCode = kExitSkip;
+		out->exitCode = kExitError;
 		out->reason = "device " + std::to_string(index) +
-		             ": pp_dpm_sclk unreadable, so this part has no rated clock to judge against" +
+		             ": pp_dpm_sclk unreadable, so this part has no rated clock to judge against; hardware unjudged" +
 		             (parseErr.empty() ? std::string() : (": " + parseErr));
 		return;
 	}
 	const double ratedMHz = ladder.ratedMHz();
 	if (ratedMHz <= 0) {
-		out->exitCode = kExitSkip;
+		out->exitCode = kExitError;
 		out->reason = "device " + std::to_string(index) +
-		             ": pp_dpm_sclk ladder has no positive level; no rated clock to judge against";
+		             ": pp_dpm_sclk ladder has no positive level; no rated clock to judge against; hardware unjudged";
 		return;
 	}
 	out->ratedKnown = true;
 	out->ratedMHz = ratedMHz;
 	if (index == 0) std::printf("dpm_level_count=%zu\n", ladder.levelsMHz.size());
+
+	// The memory ladder, under the SM ladder's rule (#969, #301): unreadable is
+	// Error. Only a card with no pp_dpm_mclk at all — the driver declaring it
+	// has no memory ladder — makes memClockPct n/a.
+	const sysfsclocks::MclkRating mclk = sysfsclocks::ReadMclkRating(*card);
+	if (mclk.state == sysfsclocks::MclkRating::Unreadable) {
+		out->exitCode = kExitError;
+		out->reason = "device " + std::to_string(index) + ": " + mclk.why +
+		             ", so memClockPct has no rated memory clock to judge against; hardware unjudged";
+		return;
+	}
+	if (mclk.state == sysfsclocks::MclkRating::Known) {
+		out->ratedMemKnown = true;
+		out->ratedMemMHz = mclk.mhz;
+	} else {
+		out->memClockPctNA = true;
+	}
 
 	float *sink = nullptr;
 	if ((hs = hipMalloc(&sink, sizeof(float))) != hipSuccess) {
@@ -462,6 +495,12 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 			s.busyN++;
 			s.busySum += *b;
 		}
+		if (out->ratedMemKnown) {
+			if (const auto m = sysfsclocks::ReadMclkCurrentMHz(*card)) {
+				s.memN++;
+				s.memSum += *m;
+			}
+		}
 	}
 	hs = hipDeviceSynchronize();
 	out->elapsedS = secondsSince();
@@ -509,6 +548,13 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	}
 	out->busyKnown = s.busyN > 0;
 	if (out->busyKnown) out->meanBusy = s.busySum / static_cast<double>(s.busyN);
+	// No sample of an existing ladder is an omission, so a gate on
+	// memClockPct fails closed rather than passing an unmeasured part.
+	out->memClockKnown = s.memN > 0;
+	if (out->memClockKnown) {
+		out->memClockMHz = s.memSum / static_cast<double>(s.memN);
+		out->values["mem_clock_pct"] = 100.0 * out->memClockMHz / out->ratedMemMHz;
+	}
 
 	out->sustainedTflops = (static_cast<double>(launches) * blocks * threads *
 	                       static_cast<double>(iters) * 4.0) /
@@ -527,9 +573,9 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 		}
 		in.haveRatedSm = true;
 		in.ratedSmMHz = static_cast<unsigned>(ratedMHz + 0.5);
-		if (const auto m = sysfsclocks::ReadMclkTopMHz(*card)) {
+		if (out->ratedMemKnown) {
 			in.haveRatedMem = true;
-			in.ratedMemMHz = static_cast<unsigned>(*m + 0.5);
+			in.ratedMemMHz = static_cast<unsigned>(out->ratedMemMHz + 0.5);
 		}
 		in.expectedPowerW = gExpectedPowerW;
 		out->spec = speccheck::check(in, hwcatalog::kSpecs, gSpecFloorPct);
@@ -677,7 +723,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	std::vector<DeviceResult> results(planCount);
 	if (conc.mode == devices::Concurrency::All) {
@@ -701,9 +747,14 @@ static int runMain() {
 
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(d0.gfxTarget).c_str());
 		if (d0.ratedKnown) std::printf("rated_boost_clock_mhz=%.0f\n", d0.ratedMHz);
+		if (d0.ratedMemKnown) {
+			std::printf("rated_mem_clock_mhz=%.0f\n", d0.ratedMemMHz);
+		} else if (d0.memClockPctNA) {
+			std::printf("rated_mem_clock_mhz=n/a\n");
+		}
 	}
 
 	std::vector<devices::DeviceReport> reports;
@@ -718,6 +769,7 @@ static int runMain() {
 	    {"power_limit_catalog_pct", devices::Fold::Min},
 	    {"sm_clock_catalog_pct", devices::Fold::Min},
 	    {"mem_clock_catalog_pct", devices::Fold::Min},
+	    {"mem_clock_pct", devices::Fold::Min},
 	    {"power_limit_ratio_pct", devices::Fold::Min},
 	};
 	const devices::Folded folded = devices::fold(reports, kDeviceFold, "sustained_clock_pct");
@@ -730,6 +782,13 @@ static int runMain() {
 	}
 	if (auto it = folded.values.find("gpu_temp_c"); it != folded.values.end()) {
 		std::printf("gpu_temp_c=%.2f\n", it->second);
+	}
+	// #301: the worst device's memory clock as a percentage of its ladder top;
+	// n/a where device 0 has no memory ladder, nothing where it went unsampled.
+	if (auto it = folded.values.find("mem_clock_pct"); it != folded.values.end()) {
+		std::printf("mem_clock_pct=%.2f\n", it->second);
+	} else if (!results.empty() && results.front().memClockPctNA) {
+		std::printf("mem_clock_pct=n/a\n");
 	}
 	// #655: the worst device's ratios. power_limit_ratio_pct is the cap against
 	// the driver's own default (power1_cap / power1_cap_default); the catalog
@@ -769,6 +828,7 @@ static int runMain() {
 			std::printf("sm_clock_mhz=%.0f\n", d0.smClockMHz);
 			std::printf("max_sm_clock_pct=%.2f\n", d0.maxSmClockPct);
 		}
+		if (d0.memClockKnown) std::printf("mem_clock_mhz=%.0f\n", d0.memClockMHz);
 		if (d0.tempKnown) std::printf("mean_temp_under_load_c=%.1f\n", d0.meanTemp);
 		if (d0.powerKnown) {
 			std::printf("power_draw_w=%.2f\n", d0.peakPower);
@@ -781,8 +841,8 @@ static int runMain() {
 			std::printf("hip_count_unit=%s\n", d0.hipCountIsWgp ? "wgp" : "cu");
 		}
 		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
-		std::printf("throttle_classification=%s\n", d0.throttleClassification);
-		std::printf("idle_clock_lock_suspected=%s\n", d0.idleClockLock);
+		std::printf("throttle_classification=%s\n", burnin::devices::sanitizeValue(d0.throttleClassification).c_str());
+		std::printf("idle_clock_lock_suspected=%s\n", burnin::devices::sanitizeValue(d0.idleClockLock).c_str());
 		if (d0.apu) {
 			std::printf("apu_detected=true\n");
 			if (d0.cpuKnown) std::printf("cpu_utilization_pct=%.2f\n", d0.meanCpu);
@@ -790,7 +850,7 @@ static int runMain() {
 			if (d0.powerShared) std::printf("contended_clock_pct=%.2f\n", d0.contendedClockPct);
 		}
 		std::printf("clock_floor_applied_pct=%.2f\n", d0.floorAppliedPct);
-		std::printf("clock_floor_basis=%s\n", d0.floorBasis);
+		std::printf("clock_floor_basis=%s\n", burnin::devices::sanitizeValue(d0.floorBasis).c_str());
 	}
 
 	const std::vector<devices::SpreadSpec> spreads = {
@@ -803,9 +863,27 @@ static int runMain() {
 
 	std::vector<int> codes;
 	for (auto &r : results) codes.push_back(r.exitCode);
-	const int combined = devices::combineExitCodes(codes);
+	// A device that declared the test inapplicable to ITSELF is set aside, not
+	// allowed to turn a board whose other devices were measured into a Skip: the
+	// measured devices are judged, and the set-aside ones are counted and named
+	// (device_fold.h, combineDeviceOutcomes).
+	const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+	const int combined = outcome.code;
+	if (combined != kExitSkip) {
+		std::printf("devices_unjudged=%d\n", outcome.unjudged);
+		for (const auto &r : results) {
+			if (r.exitCode == kExitSkip) {
+				std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+			}
+		}
+	}
 
-	if (combined == kExitPass) return emitMarker("CLOCKPROBE_PASS", "", kExitPass);
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
+	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) return fail(why);
+		return emitMarker("CLOCKPROBE_PASS", "", kExitPass);
+	}
 	std::string reasons;
 	for (auto &r : results) {
 		if (r.exitCode == combined && !r.reason.empty()) {
@@ -827,6 +905,7 @@ static int runMain() {
 // load every -rocm runner exited 139 with empty stdout.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
 	std::fflush(stdout);
 	std::fflush(stderr);

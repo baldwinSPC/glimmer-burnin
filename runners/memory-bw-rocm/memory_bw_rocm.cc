@@ -91,6 +91,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "bw_stats.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
@@ -116,7 +117,10 @@ void warn(const std::string &w) {
 }
 
 int emitMarker(const char *marker, const std::string &why, int code) {
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
+	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
@@ -125,8 +129,13 @@ int emitMarker(const char *marker, const std::string &why, int code) {
 	return code;
 }
 
-int pass() { return emitMarker("MEMORY_BW_PASS", "", kExitPass); }
 int fail(const std::string &w) { return emitMarker("MEMORY_BW_FAIL", w, kExitFail); }
+// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on a
+// card this pod drove is a measured fault, so it turns a pass into a Fail.
+int pass() {
+	if (std::string why; amdras::process().Close(stdout, &why)) return fail(why);
+	return emitMarker("MEMORY_BW_PASS", "", kExitPass);
+}
 int skip(const std::string &w) { return emitMarker("MEMORY_BW_SKIP", w, kExitSkip); }
 int errored(const std::string &w) { return emitMarker("MEMORY_BW_ERROR", w, kExitError); }
 
@@ -741,7 +750,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	// ── run every device ─────────────────────────────────────────────────────
 	std::vector<DeviceResult> results(planCount);
@@ -768,8 +777,8 @@ static int runMain() {
 	// why identity keys keep the first device's meaning.
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(d0.gfxTarget).c_str());
 		std::printf("device_memory_total_bytes=%llu\n", d0.deviceMemoryTotalBytes);
 	}
 
@@ -957,6 +966,7 @@ static int runMain() {
 // load every -rocm runner exited 139 with empty stdout.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
 	std::fflush(stdout);
 	std::fflush(stderr);

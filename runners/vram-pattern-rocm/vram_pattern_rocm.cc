@@ -43,6 +43,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "vram_budget.h"
@@ -326,6 +327,9 @@ devices::DeviceReport toReport(const DeviceResult &r) {
 }
 
 int wholeRun(const char *marker, int code, const std::string &why) {
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	std::printf("%s: %s\n", marker, why.c_str());
 	return code;
 }
@@ -333,6 +337,7 @@ int wholeRun(const char *marker, int code, const std::string &why) {
 }  // namespace
 
 int main() {
+	amdras::process().Open();
 	std::string err, warnings;
 	auto warn = [&](const std::string &w) {
 		if (!w.empty()) warnings += (warnings.empty() ? "" : "; ") + w;
@@ -389,7 +394,7 @@ int main() {
 	std::printf("retention_s=%ld\n", cfg.retentionSeconds);
 	std::printf("vram_seed=%u\n", cfg.seed);
 	std::printf("faults_injected=%ld\n", cfg.injectFaults);
-	if (!warnings.empty()) std::printf("config_warnings=%s\n", warnings.c_str());
+	if (!warnings.empty()) std::printf("config_warnings=%s\n", devices::sanitizeValue(warnings).c_str());
 
 	std::vector<DeviceResult> results(plan.count);
 	if (conc.mode == devices::Concurrency::All) {
@@ -402,8 +407,8 @@ int main() {
 
 	for (const auto &r : results) {
 		if (r.index != 0) continue;
-		if (!r.name.empty()) std::printf("gpu_name=%s\n", r.name.c_str());
-		if (!r.gfxTarget.empty()) std::printf("gfx_target=%s\n", r.gfxTarget.c_str());
+		if (!r.name.empty()) std::printf("gpu_name=%s\n", devices::sanitizeValue(r.name).c_str());
+		if (!r.gfxTarget.empty()) std::printf("gfx_target=%s\n", devices::sanitizeValue(r.gfxTarget).c_str());
 	}
 
 	std::vector<devices::DeviceReport> reports;
@@ -434,7 +439,7 @@ int main() {
 		std::printf("vram_first_fault_device=%d\n", r.index);
 		std::printf("vram_first_fault_offset=0x%llx\n", static_cast<unsigned long long>(r.summary.firstOffsetBytes));
 		std::printf("vram_first_fault_bit=%d\n", vp::lowestBit(r.summary.firstMask));
-		std::printf("vram_first_fault_pattern=%s\n", vp::patternName(r.summary.firstPattern));
+		std::printf("vram_first_fault_pattern=%s\n", devices::sanitizeValue(vp::patternName(r.summary.firstPattern)).c_str());
 		break;
 	}
 	for (const auto &r : results) {
@@ -454,8 +459,23 @@ int main() {
 
 	std::vector<int> codes;
 	for (const auto &r : results) codes.push_back(r.exitCode);
-	const int combined = devices::combineExitCodes(codes);
+	// An integrated device beside measured ones is set aside, not allowed to turn
+	// the board into a Skip: the measured devices are judged, and the set-aside
+	// ones are counted and named (device_fold.h, combineDeviceOutcomes).
+	const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+	const int combined = outcome.code;
+	if (combined != kExitSkip) {
+		std::printf("devices_unjudged=%d\n", outcome.unjudged);
+		for (const auto &r : results) {
+			if (r.exitCode == kExitSkip) {
+				std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+			}
+		}
+	}
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) return wholeRun("VRAM_PATTERN_FAIL", kExitFail, why);
 		std::printf("VRAM_PATTERN_PASS\n");
 		return kExitPass;
 	}

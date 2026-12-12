@@ -91,7 +91,7 @@ func main() {
 }
 
 func errorOut(w io.Writer, format string, args ...any) int {
-	fmt.Fprintf(w, "REDFISH_OOB_ERROR: "+format+"\n", args...)
+	fmt.Fprintf(w, "REDFISH_OOB_ERROR: %s\n", sanitize(fmt.Sprintf(format, args...)))
 	return exitError
 }
 
@@ -229,7 +229,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 
 	kv(w, "redfishOffHostLinks", strconv.Itoa(cr.offHost))
 	kv(w, "redfishOemVendors", oemVendors(cr.oem))
-	fmt.Fprintf(w, "REDFISH_OOB_OK: read %s over %d sample(s), %d with errors\n", base.Host, len(samples), failures)
+	fmt.Fprintf(w, "REDFISH_OOB_OK: read %s over %d sample(s), %d with errors\n", sanitize(base.Host), len(samples), failures)
 	return exitPass
 }
 

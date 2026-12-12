@@ -168,6 +168,7 @@ var notInCapture = map[string]string{
 	"memClockCatalogPct":    "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
 	"smAppClockDefaultPct":  "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
 	"memAppClockDefaultPct": "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"memClockPct":           "printed for every part by #997 (memory clock floor), after the GB10 capture was taken",
 	"eccCorrected":          "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
 	"eccUncorrected":        "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
 }

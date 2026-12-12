@@ -885,7 +885,7 @@ var registry = map[string]Metric{
 	},
 	"ratedMemClockMHz": {
 		Name: "ratedMemClockMHz", Unit: UnitMegahertz,
-		Description:  "the part's nameplate memory clock, read back from the driver (nvmlDeviceGetMaxClockInfo, NVML_CLOCK_MEM) so memClockPct can be audited against its denominator — the same role ratedBoostClockMHz plays for sustainedClockPct; a nameplate constant identifies the SKU rather than its health, so gating on it fails a heterogeneous fleet for no hardware reason. Omitted, never fabricated, on a device whose driver does not answer the call",
+		Description:  "the part's nameplate memory clock, read back from the driver (nvmlDeviceGetMaxClockInfo, NVML_CLOCK_MEM) so memClockPct can be audited against its denominator — the same role ratedBoostClockMHz plays for sustainedClockPct (on AMD, the top level of pp_dpm_mclk); a nameplate constant identifies the SKU rather than its health, so gating on it fails a heterogeneous fleet for no hardware reason. n/a where the part has no memory clock to rate; never fabricated, and a read that fails for any other reason is a runner Error, not an omission",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -903,9 +903,9 @@ var registry = map[string]Metric{
 	},
 	"memClockPct": {
 		Name: "memClockPct", Unit: UnitPercent,
-		Description:  "device memory clock sustained under load, as a percentage of the part's rated memory clock — the memory-domain analog of sustainedClockPct, added to measure rather than assume the clockprobe README's claim that a power-delivery wedge caps only the compute clock and leaves the memory path alone (issue #301). Deliberately Evidence, not Acceptance: nobody has yet watched a wedged part's memory clock and confirmed whether it moves, so there is no floor to gate on. n/a when either the achieved or the rated memory clock could not be read from this device",
+		Description:  "device memory clock sustained under load, as a percentage of the part's rated memory clock (ratedMemClockMHz), the worst device's on a multi-device node — the memory-domain analog of sustainedClockPct, and the floor a memory-side clock pin is gated on (issue #301). Gateable, but this project ships NO default threshold: nobody has yet watched a wedged part's memory clock and confirmed whether it moves, so measure your fleet's healthy value before pinning one (docs/thresholds.md). n/a where the part has no memory clock to rate (NVML answers NOT_SUPPORTED, as on GB10's unified memory; no pp_dpm_mclk on an AMD part), so gate it RequiredIfMeasurable on a mixed fleet; a rated memory clock that cannot be read is a runner Error, and an achieved one that was never sampled is omitted and fails the gate",
 		Aggregation:  AggMin,
-		ThresholdUse: ThresholdUseEvidence,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"powerLimitCatalogPct": {
 		Name: "powerLimitCatalogPct", Unit: UnitPercent,
@@ -921,7 +921,7 @@ var registry = map[string]Metric{
 	},
 	"memClockCatalogPct": {
 		Name: "memClockCatalogPct", Unit: UnitPercent,
-		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained; memClockPct remains Evidence until someone has watched a wedged part's memory clock (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
+		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained under load, which is memClockPct (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -933,7 +933,7 @@ var registry = map[string]Metric{
 	},
 	"memAppClockDefaultPct": {
 		Name: "memAppClockDefaultPct", Unit: UnitPercent,
-		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement: memClockPct remains Evidence (#301)",
+		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement; memClockPct is the sustained one (#301)",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -1165,6 +1165,53 @@ var registry = map[string]Metric{
 		// NOT MayBeUnmeasurable, for eccErrors' reason just above: n/a only on
 		// a part with no ECC subsystem, not on every single-device node.
 	},
+	// The window counts split by where on the die the error was (#952): the
+	// DRAM array (HBM or GDDR) and on-die SRAM. nvmlDeviceGetMemoryErrorCounter
+	// reports them on parts that split them, and a part that does not declares
+	// them n/a. Subsets of eccCorrected/eccUncorrected, which are the gates;
+	// these say which memory to look at.
+	"eccCorrectedDram": {
+		Name: "eccCorrectedDram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of CORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test's own load window — the difference of NVML's volatile DRAM counter, summed over every device measured. A subset of eccCorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrectedDram": {
+		Name: "eccUncorrectedDram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of UNCORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test's own load window — the difference of NVML's volatile DRAM counter, summed over every device measured. A subset of eccUncorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccCorrectedSram": {
+		Name: "eccCorrectedSram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of CORRECTED ECC errors in the device's on-die SRAM during the test's own load window — the difference of NVML's volatile SRAM counter, summed over every device measured. A subset of eccCorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"eccUncorrectedSram": {
+		Name: "eccUncorrectedSram", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of UNCORRECTED ECC errors in the device's on-die SRAM during the test's own load window — the difference of NVML's volatile SRAM counter, summed over every device measured. A subset of eccUncorrected; n/a on a part that does not split its counters by location",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The corrected half of eccUncorrectedLifetime, and like it a LIFETIME
+	// total (NVML's aggregate counter): Last across windows, never summed.
+	"eccCorrectedLifetime": {
+		Name: "eccCorrectedLifetime", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of CORRECTED ECC errors the device has accumulated since its counter was last reset (NVML's aggregate counter), summed over every GPU measured — the part's history, not this test's window. A LIFETIME total: a segmented run keeps the last reading. The count during a load window is eccCorrected",
+		Aggregation:  AggLast,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"memoryErrors": {
 		Name: "memoryErrors", Unit: UnitNone,
 		FaultCounter: true,
@@ -1380,6 +1427,17 @@ var registry = map[string]Metric{
 	"vramCoveragePct": {
 		Name: "vramCoveragePct", Unit: UnitPercent,
 		Description:  "share of the device's TOTAL memory the pattern test wrote and read back, on the least-covered device; the working set is a fraction of what was free at start less a fixed reserve, so a healthy discrete part reads about 85-90% at the default fraction",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The soak's own coverage self-report (#952), the soak-family twin of
+	// vramCoveragePct: how much of each device the GEMM load's operand sets
+	// occupy. About 1% of a large part with BURNIN_SOAK_MEMORY_FRACTION off;
+	// what the fill reached with it on.
+	"soakMemoryCoveragePct": {
+		Name: "soakMemoryCoveragePct", Unit: UnitPercent,
+		Description:  "share of the device's TOTAL memory the soak's GEMM operand sets (and its shared result buffer) occupy, on the least-covered device. About 1% of a large part by default; with BURNIN_SOAK_MEMORY_FRACTION set, the fraction asked for less the fixed 512 MiB reserve and any set the allocator refused. A floor on it is what makes a soak a full-memory soak",
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1618,6 +1676,32 @@ var registry = map[string]Metric{
 		Description:  "widest PCIe link the device and its slot can train to, read back so minPcieLinkWidth can be audited against it; a capability, not a health reading",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	// dcgm-diag's uncorrectable (DBE) ECC count, differenced across the diag's
+	// own sampling window. Registered so a profile can gate it (#950): dcgm-diag
+	// measured it from the start and nothing failed a node on it. Its own name,
+	// not eccUncorrected: DCGM's aggregate DBE field is a different counter from
+	// NVML's volatile one the soaks difference. DCGM's correctable twin,
+	// eccSbeTotal, stays unregistered evidence: a few SBEs is a working part.
+	"eccDbeTotal": {
+		Name: "eccDbeTotal", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of uncorrectable (double-bit) ECC errors DCGM recorded DURING the dcgm-diag run: DCGM_FI_DEV_ECC_DBE_AGG_TOTAL differenced across the sampling window, summed over GPUs. Omitted when the field read N/A or fewer than two samples arrived; n/a when a counter went backwards (a reset destroyed the window's evidence). Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// host-health's window delta of the fatal AER counters (aer_dev_fatal),
+	// summed over every PCIe device that exposes them. The lifetime form
+	// (pcieAerFatalTotal) is history and stays evidence; the delta is a fatal
+	// link error during this test, which is what a gate belongs on (#950).
+	"pcieAerFatal": {
+		Name: "pcieAerFatal", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "fatal PCIe AER errors recorded DURING the host-health window: the sysfs aer_dev_fatal totals differenced across the window, summed over every device that exposes them. n/a when the runner established the host reports no fatal AER (pci=noaer, or a readable PCI tree with no aer_dev_fatal anywhere); omitted when the tree or a reading was unavailable, so a gate fails closed. Gate Equal 0, RequiredIfMeasurable",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pcieReplayErrors": {
 		Name: "pcieReplayErrors", Unit: UnitNone,
@@ -2096,6 +2180,12 @@ var registry = map[string]Metric{
 		Description:  "how many accelerator devices the container runtime showed the pod. A multi-device runner prints it beside deviceCount, before applying its allocation budget from BURNIN_RESOURCE_LIMITS (a value above deviceCount is the leak: devices visible that were never allocated, which the runner reports as an Error rather than iterating past its budget). A runner that only SAW devices — a node-wide read-only probe such as host-health or dcgm-diag, or one that has not yet been converted to fold them — prints this and does not claim deviceCount at all. Evidence; what gpu_count became",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	"devicesUnjudged": {
+		Name: "devicesUnjudged", Unit: UnitNone,
+		Description:  "how many allocated devices declared that the test does not apply to THEM — a MIG-enabled part a soak cannot attribute device-wide readings to, an integrated part whose memory is host RAM — while other devices on the board were measured and judged. The test is a Skip only when every device declares that; otherwise those devices are set aside rather than allowed to turn a measured board into a Skip, and this counts them. Printed whenever the run is not a Skip, 0 included. An acceptance gate: devicesUnjudged Equal 0 refuses a board judged in part. Max across a segmented soak's windows: a device set aside in ANY window was not judged for the whole soak",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"deviceWindowS": {
 		Name: "deviceWindowS", Unit: UnitSeconds,
@@ -4024,15 +4114,101 @@ var registry = map[string]Metric{
 	},
 	"cpuPackagePowerW": {
 		Name: "cpuPackagePowerW", Unit: UnitWatts,
-		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time. n/a where the counters are unreadable, which is the default for an unprivileged pod; never 0",
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled \"Grace Power Socket\" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a where neither is readable, which is the default for an unprivileged pod on x86; never 0",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPackagePowerSource": {
+		Name: "cpuPackagePowerSource", Unit: UnitNone,
+		Description:  "where cpuPackagePowerW came from: energy_counter, acpi_power_meter or none. A label",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"cpuPackageTempPeakC": {
 		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
-		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp. n/a where none is readable",
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace). cpuTempSource says which. n/a where none is readable",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuTempSource": {
+		Name: "cpuTempSource", Unit: UnitNone,
+		Description:  "where cpuPackageTempPeakC came from: hwmon (k10temp or coretemp), acpitz or none. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// The host CPU under load (#951): throttle counters, the clock the loaded
+	// cores held, and machine checks, all over cpu-bench's own run. n/a is a
+	// platform without the interface; a present but unreadable one is omitted.
+	"cpuThrottleEventsDelta": {
+		Name: "cpuThrottleEventsDelta", Unit: UnitNone,
+		Description:       "thermal-throttle events during the run: cpuCoreThrottleEventsDelta plus cpuPackageThrottleEventsDelta. A part that clocks down under all-core load shows here even when no throughput floor is gated. n/a where no CPU has thermal_throttle (AMD, Arm); omitted when some CPU's counters are unreadable. Gate Equal 0, RequiredIfMeasurable",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuCoreThrottleEventsDelta": {
+		Name: "cpuCoreThrottleEventsDelta", Unit: UnitNone,
+		Description:       "core_throttle_count added during the run, summed over the pod's CPUs (/sys/devices/system/cpu/cpu*/thermal_throttle). n/a and omitted as cpuThrottleEventsDelta",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuPackageThrottleEventsDelta": {
+		Name: "cpuPackageThrottleEventsDelta", Unit: UnitNone,
+		Description:       "package_throttle_count added during the run, read once per socket the pod's CPUs are on. n/a and omitted as cpuThrottleEventsDelta",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqMinMHz": {
+		Name: "cpuFreqMinMHz", Unit: UnitMegahertz,
+		Description:       "lowest scaling_cur_freq of any loaded core in any once-a-second sample during the all-core FMA phases (the AVX-512 phase excluded, as it lowers the clock by design). n/a where no CPU has cpufreq; omitted when some loaded CPU's is unreadable",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqMedianMHz": {
+		Name: "cpuFreqMedianMHz", Unit: UnitMegahertz,
+		Description:       "the clock the loaded cores held during the all-core FMA phases: per socket, the median over samples of each sample's median core; the lowest socket. n/a and omitted as cpuFreqMinMHz",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqMedianOfMaxPct": {
+		Name: "cpuFreqMedianOfMaxPct", Unit: UnitPercent,
+		Description:       "each socket's cpuFreqMedianMHz as a percentage of its cpuinfo_max_freq (the hardware ceiling, single-core turbo where the driver reports it, so a healthy all-core figure sits below 100); the lowest socket. n/a and omitted as cpuFreqMinMHz, and omitted where cpuinfo_max_freq is unreadable",
+		Aggregation:       AggMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"cpuFreqSamples": {
+		Name: "cpuFreqSamples", Unit: UnitNone,
+		Description:  "how many once-a-second frequency samples the cpuFreq* figures are built from",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuMceCorrected": {
+		Name: "cpuMceCorrected", Unit: UnitNone,
+		Description:  "kernel log lines reporting a CORRECTED hardware error during the run (x86 machine-check bank records and \"events logged\", GHES corrected, EDAC CE), classified by pkg/kernsig. Lines, not events: one error can print more than one. Omitted (never 0) without a readable /dev/kmsg, without the platform's error-reporting path, or when records were dropped. Gate with a ceiling",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceUncorrected": {
+		Name: "cpuMceUncorrected", Unit: UnitNone,
+		Description:  "kernel log lines reporting an UNCORRECTED hardware error during the run (x86 machine-check exceptions and bank records with UC set, GHES recoverable or fatal, EDAC UE, memory_failure), classified by pkg/kernsig. The runner exits CPU_BENCH_FAIL on any. Omitted as cpuMceCorrected. Gate Equal 0",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceSource": {
+		Name: "cpuMceSource", Unit: UnitNone,
+		Description:  "kmsg when cpuMceCorrected and cpuMceUncorrected were counted, none when they are omitted (stderr says why). A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	// PHY error deltas and LLDP cabling from fingerprint-probe (#725, #727). Same
 	// rules as the blocks around it: no topology held by the runner, n/a and never
@@ -4472,6 +4648,7 @@ var registry = map[string]Metric{
 	},
 	"nvmeMediaErrorsDelta": {
 		Name: "nvmeMediaErrorsDelta", Unit: UnitNone,
+		FaultCounter: true,
 		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. Gate at 0",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,

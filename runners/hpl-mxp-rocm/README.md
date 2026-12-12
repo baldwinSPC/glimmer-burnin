@@ -25,6 +25,12 @@ and no calibrated floor exists yet.
 | 1 | **a solve's residual check FAILED** — the collective computed a wrong answer. Whatever mpirun's own exit status was; the solve ran and was checked. Also, before anything launches, a node the operator knows carries more accelerators (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) than this pod can see: `ExpectedHardwareAbsent` |
 | 3 | anything that stopped a solve from being judged: no render node, a budget the visible devices do not match, a part the image has no kernels for, an RDNA part (see below), a rank that never joined, mpirun failing before a residual was printed, or exiting non-zero after a PASSED one |
 
+Like every -rocm runner, each rank also reads its own node's amdgpu RAS
+counters per block before the first solve and after the last (the shared
+`amd_ras.h`, run by the `ras_window.cc` helper the wrapper starts) and prints
+the `amd_ras_*_window` deltas. A ue or de rise on any of that node's cards turns
+the rank's pass into exit 1; a window that cannot be opened or read is exit 3.
+
 There is no skip path. A node with no accelerator is exit 3, not a skip, unless
 the node is known to carry accelerators, which makes it exit 1.
 

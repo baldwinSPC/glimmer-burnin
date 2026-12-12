@@ -503,3 +503,53 @@ func TestNICHealthVirtualOnly(t *testing.T) {
 		t.Errorf("emitted %v for a namespace with no physical NIC", out.order)
 	}
 }
+
+// pcieAerFatal is n/a only where the runner established that the host reports
+// no fatal AER (#950); a tree it could not read leaves the count omitted so a
+// gate fails closed.
+func TestPcieAerFatalNotApplicableOnlyWhenEstablished(t *testing.T) {
+	emitFor := func(t *testing.T, root, cmdline string) (string, bool) {
+		t.Helper()
+		before, after := probeAER(root), probeAER(root)
+		cmdPath := filepath.Join(t.TempDir(), "cmdline")
+		mustWrite(t, cmdPath, cmdline)
+		after.noAER = kernelDisabledAER(cmdPath)
+		out := newEmitter()
+		emitAER(out, before, after)
+		return out.get("pcie_aer_fatal")
+	}
+
+	t.Run("pci=noaer on the command line", func(t *testing.T) {
+		root := t.TempDir()
+		mustWrite(t, filepath.Join(root, "bus", "pci", "devices", "0000:01:00.0", "vendor"), "0x10de\n")
+		if v, ok := emitFor(t, root, "BOOT_IMAGE=/vmlinuz ro pci=realloc,noaer quiet\n"); !ok || v != unmeasurableValue {
+			t.Errorf("pcie_aer_fatal = %q (reported %v), want n/a", v, ok)
+		}
+	})
+	t.Run("readable tree, no device exposes aer_dev_fatal", func(t *testing.T) {
+		root := t.TempDir()
+		mustWrite(t, filepath.Join(root, "bus", "pci", "devices", "0000:01:00.0", "vendor"), "0x10de\n")
+		// Correctable counters alone do not establish fatal ones.
+		mustWrite(t, filepath.Join(root, "bus", "pci", "devices", "0000:02:00.0", "aer_dev_correctable"), aerCorrectable)
+		if v, ok := emitFor(t, root, "ro quiet\n"); !ok || v != unmeasurableValue {
+			t.Errorf("pcie_aer_fatal = %q (reported %v), want n/a", v, ok)
+		}
+	})
+	t.Run("unreadable tree is omitted, not n/a", func(t *testing.T) {
+		if v, ok := emitFor(t, t.TempDir(), "ro quiet\n"); ok {
+			t.Errorf("pcie_aer_fatal = %q with no PCI tree to read; it must be omitted so a gate fails closed", v)
+		}
+	})
+	t.Run("a device with fatal AER reports the delta", func(t *testing.T) {
+		root := t.TempDir()
+		mustWrite(t, filepath.Join(root, "bus", "pci", "devices", "0000:01:00.0", "aer_dev_fatal"), "Undefined 0\n")
+		if v, ok := emitFor(t, root, "ro quiet\n"); !ok || v != "0" {
+			t.Errorf("pcie_aer_fatal = %q (reported %v), want 0", v, ok)
+		}
+	})
+	t.Run("an unreadable command line establishes nothing", func(t *testing.T) {
+		if kernelDisabledAER(filepath.Join(t.TempDir(), "missing")) {
+			t.Error("a missing cmdline must not be read as pci=noaer")
+		}
+	})
+}

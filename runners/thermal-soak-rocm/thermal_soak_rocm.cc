@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "ecc_gate.h"
 #include "soak_core_rocm.h"
 #include "thermal_ceiling.h"
 
@@ -140,7 +141,7 @@ static int runMain() {
 	} else {
 		maxTempC = pick.edgeC;
 		std::printf("temp_ceiling_class=%s\ntemp_ceiling_source=%s\n",
-		            pick.classes.empty() ? "none" : pick.classes.c_str(),
+		            burnin::devices::sanitizeValue(pick.classes.empty() ? "none" : pick.classes.c_str()).c_str(),
 		            pick.known ? "class" : "fallback");
 	}
 	std::printf("clock_floor_pct=%.2f\ntemp_ceiling_c=%.2f\n", minClockPct, maxTempC);
@@ -179,6 +180,15 @@ static int runMain() {
 		return soak::fail(kKeys,
 		                  std::to_string(m.nonfinite) + " non-finite value(s) in the result under load");
 	}
+	// Data the part could not protect, gpu-burn-rocm's rule (ecc_gate.h, #950):
+	// m.eccErrors is the ue + de delta. Ahead of the sensor Errors below, so an
+	// unreadable hwmon node cannot turn a measured ECC fault into a retry.
+	if (std::string why; eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable, &why)) {
+		return soak::fail(kKeys, why);
+	}
+	// The same rule per block (amd_ras.h, #953): it still holds when one block
+	// is unreadable and the summed counter above is therefore unknown.
+	if (m.rasFail) return soak::fail(kKeys, m.rasReason);
 	// No "iterations == 0" check here: m.iterations is device 0's count
 	// specifically (evidence, not folded), and device 0 alone reading zero
 	// while other devices measured fine must not discard their result.
@@ -205,8 +215,9 @@ static int runMain() {
 		               "% clock floor was not judged; hardware unjudged");
 	}
 	// Every readable sensor is judged against its own class ceiling; any one over
-	// fails the run. A CDNA part that produced no readable sensor is n/a below,
-	// never a pass.
+	// fails the run. A part that produced no readable sensor is unjudged below
+	// (exit 3), never a pass and never a skip — the unread-sensor check above
+	// already catches it, and this keeps the two in agreement.
 	thermalceil::Peaks peaks;
 	if (m.tempKnown) peaks.edge = m.peakTempC;
 	if (m.junctionKnown) peaks.junction = m.peakJunctionC;
@@ -220,7 +231,9 @@ static int runMain() {
 		              m.sustainedClockPct, minClockPct);
 		return soak::fail(kKeys, reason);
 	}
-	if (thermal.outcome == thermalceil::Outcome::NotApplicable) return soak::skip(kKeys, thermal.reason);
+	if (thermal.outcome == thermalceil::Outcome::Unjudged) {
+		return soak::errored(kKeys, thermal.reason + "; hardware unjudged");
+	}
 	return soak::pass(kKeys);
 }
 
