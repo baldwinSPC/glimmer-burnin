@@ -56,6 +56,53 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 - CI pins the e2e kind node image to `kindest/node:v1.34.0` by digest, so the
   Kubernetes version it runs on is recorded in `ci.yml` (#688).
 
+## [0.10.6] - 2026-12-12
+
+Cut on `release/v0.10` from v0.10.5. Main carries the same fix as #987.
+
+### Changed
+
+- Pin the operator manifest, chart and verification examples at v0.10.6 (#990).
+
+### Fixed
+
+- localrun: name each container path once, so youki no longer fails container
+  create when a device path (host-health's `/dev/kmsg`) arrives both as a
+  device and as a bind mount (#986, #988).
+
+### Known issues
+
+- No operator image was published for this tag: only `release-cli` ran, and
+  `ghcr.io/baldwinspc/glimmer-burnin:v0.10.6`, which the chart and manifest
+  pin, did not exist when this entry was written.
+
+## [0.10.5] - 2026-12-12
+
+Cut on `release/v0.10` from v0.10.4, for the `burnin` CLI.
+
+### Changed
+
+- Build on go1.26.12 and golang.org/x/net v0.64.0 (#788, #982).
+- Pin the operator manifest, chart and verification examples at v0.10.5 (#984).
+
+### Fixed
+
+- localrun: keep a container launch error and the runner's stderr, so a failed
+  OCI create is an Error with the runtime's message instead of a Failed
+  hardware verdict (#607, #608, #982).
+
+### Security
+
+- go1.26.12 and golang.org/x/net v0.64.0 fix GO-2026-7037, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052, which govulncheck reported as
+  reachable on v0.10.4 plus #608 (#982).
+
+### Known issues
+
+- No operator image was published for this tag: only `release-cli` ran, and
+  `ghcr.io/baldwinspc/glimmer-burnin:v0.10.5`, which the chart and manifest
+  pin, did not exist when this entry was written.
+
 ## [0.10.4] - 2026-11-27
 
 ### Changed
@@ -685,6 +732,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
 [Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...HEAD
+[0.10.6]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.5...v0.10.6
+[0.10.5]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.1...v0.10.2

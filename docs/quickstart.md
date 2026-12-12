@@ -291,7 +291,7 @@ README). What works today:
 
 The node needs a device plugin advertising `amd.com/gpu` and `/dev/kfd` and
 `/dev/dri` reachable through `spec.runner.hostPaths`; see
-[`vendors/amd.md`](vendors/amd.md#node-requirements).
+[`vendors/amd.md`](vendors/amd.md#running-a-bandwidth-test).
 
 ### Where next
 
