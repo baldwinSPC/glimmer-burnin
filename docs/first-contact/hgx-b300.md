@@ -60,7 +60,12 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
 
 Expected outcomes that are not faults:
 
-- `compute-smoke` **skips** (its kernels exist for `12.x` only).
+- `compute-smoke` reports an **Error** (exit 3, hardware unjudged), not a
+  skip: its kernels exist for `12.x` only, and
+  `runners/compute-smoke/arch_match.h` treats CC 10.x as in scope (it has
+  NVFP4, by the `tcgen05.mma` path this image does not implement). The
+  Blackwell data-centre path is the `compute-smoke-sm10x` image in open PR
+  [#890]; build it from that branch for first contact.
 - `gemm-sweep` and `nccl` default builds carry no device code for 10.3 on
   amd64 (`sm_120a` and `sm_90` respectively). Build site images with
   `CUDA_ARCH` and `NCCL_GENCODE` naming the part before first contact;
@@ -108,3 +113,4 @@ the default with no administrative cap explaining it.
 [nv-cc-guide]: https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html
 [nv-smi]: https://docs.nvidia.com/deploy/nvidia-smi/
 [nv-dcgm]: https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html
+[#890]: https://github.com/baldwinSPC/glimmer-burnin/pull/890
