@@ -269,9 +269,7 @@ func TestTheGuidesAreReachable(t *testing.T) {
 // checked in, not fetched, so the test runs without network: when one of these
 // merges, delete its entry, and the test then names every page still calling
 // it open.
-var openPRs = map[int]string{
-	884: "a fault watch that spans the whole run",
-}
+var openPRs = map[int]string{}
 
 // prCitation matches "PR #1", "open PRs #1 and #2", "pull request #1, #2".
 var prCitation = regexp.MustCompile(`(?i)\b(?:PRs?|pull requests?)\s+(#\d+(?:(?:\s*,\s*|\s+and\s+|,\s+and\s+)#\d+)*)`)

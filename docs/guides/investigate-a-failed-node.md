@@ -233,8 +233,8 @@ The watch is opt-in and fails closed. Without the `/dev/kmsg` mount,
 ([runners/thermal-soak/README.md](../../runners/thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it)),
 it reports `xidSource` as `none` and omits `xidEvents`, so an `xidEvents` gate
 fails with cause `Evidence`: fix the grant, not the node. A watch spanning the
-whole run, rather than each runner's window, is open pull request #884 and is
-not on `main`.
+whole run, rather than each runner's window, is the profile's `spec.faultWatch`
+(#884).
 
 To match a line by hand, read the host's log and look the code up in
 `pkg/kernsig/kernsig.go`:
