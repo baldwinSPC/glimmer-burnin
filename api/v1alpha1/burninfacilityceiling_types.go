@@ -19,7 +19,8 @@ import (
 // loaded from the moment its pod is created until it terminates, whatever
 // phase of a duty cycle or ramp it is in.
 //
-// +kubebuilder:validation:XValidation:rule="has(self.maxLoadedNodes) || has(self.maxWatts)",message="set maxLoadedNodes, maxWatts, or both"
+// +kubebuilder:validation:XValidation:rule="has(self.maxLoadedNodes) || has(self.maxWatts) || has(self.rampNodesPer)",message="set maxLoadedNodes, maxWatts, a ramp, or any combination"
+// +kubebuilder:validation:XValidation:rule="has(self.rampNodesPer) == has(self.rampIntervalSeconds)",message="a ramp needs both rampNodesPer and rampIntervalSeconds"
 // +kubebuilder:validation:XValidation:rule="!has(self.maxWatts) || has(self.nodeWatts)",message="maxWatts needs nodeWatts: the draw assumed for a node with no burnin.glimmer.ai/power-watts annotation"
 type BurnInFacilityCeilingSpec struct {
 	// NodeSelector picks the nodes this ceiling governs by label equality, as
@@ -53,6 +54,23 @@ type BurnInFacilityCeilingSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	NodeWatts *int64 `json:"nodeWatts,omitempty"`
+
+	// RampNodesPer, with RampIntervalSeconds, stages a domain's load: at most
+	// this many of its nodes may go from idle to burn-in load within any
+	// rampIntervalSeconds, counting every run. It is the per-rack ramp
+	// (spec.racks, the operator's --rack-ramp-* flags) counted over the
+	// ceiling's domain instead, so racks ramping at the same time in one row
+	// or behind one PDU cannot step that domain up faster than this between
+	// them. A node's step is read from its burnin.glimmer.ai/loaded-since
+	// stamp; a loaded node without one counts as loaded long ago.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	RampNodesPer *int32 `json:"rampNodesPer,omitempty"`
+
+	// RampIntervalSeconds is the window rampNodesPer counts over.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	RampIntervalSeconds *int32 `json:"rampIntervalSeconds,omitempty"`
 }
 
 // BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per

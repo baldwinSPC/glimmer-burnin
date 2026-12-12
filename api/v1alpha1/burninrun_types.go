@@ -103,7 +103,9 @@ const (
 	// namespace ceiling, or set spec.force.
 	ReasonNotPermitted = "NotPermittedByPolicy"
 	// ReasonFacilityCeiling: refused, because admitting the run would take all
-	// admitted runs together past a BurnInPolicy facility ceiling.
+	// admitted runs together past a BurnInPolicy facility ceiling and the run
+	// does not queue, or because it could never fit under one on its own. A
+	// run with spec.admission Queue waits instead (reason Queued).
 	ReasonFacilityCeiling = "FacilityCeilingReached"
 )
 

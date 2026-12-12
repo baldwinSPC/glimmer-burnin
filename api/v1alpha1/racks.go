@@ -133,7 +133,9 @@ const (
 	// AdmissionQueue leaves the run Pending, with the Admitted condition False
 	// (reason Queued) and status.queuePosition saying how many runs are ahead
 	// of it on its targets. It is admitted first-come first-served, per node,
-	// as those runs finish. The default for a run a BurnInSchedule creates.
+	// as those runs finish. A run over a BurnInPolicy facility ceiling waits
+	// the same way, for headroom, instead of being refused. The default for a
+	// run a BurnInSchedule creates.
 	AdmissionQueue AdmissionPolicy = "Queue"
 )
 

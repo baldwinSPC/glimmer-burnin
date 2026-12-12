@@ -88,8 +88,12 @@ type NamespacePolicy struct {
 // once — min(its admitted maxConcurrentNodes, its target count) — which is an
 // upper bound and therefore safe: a run that is between waves is counted as
 // though it were not. A run is admitted only if its own load plus every run
-// ahead of it in admission order fits under every ceiling; otherwise it is
-// refused, not queued.
+// ahead of it in admission order fits under every ceiling. Otherwise a run
+// with spec.admission Queue waits, Pending, and is admitted first-come
+// first-served as load comes down (runs still waiting count as ahead, so a
+// later run cannot take headroom an earlier one is waiting for); any other run
+// is refused. A run that could never fit on its own, or whose own targets have
+// no known draw under maxPowerWatts, is refused either way.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.maxPowerWatts) || has(self.nodePowerWatts) || (has(self.nodePower) && size(self.nodePower) > 0)",message="maxPowerWatts needs nodePowerWatts or nodePower to know what a node draws"
 type FacilityPolicy struct {
