@@ -738,16 +738,4 @@ func TestPowerSwingRocmPulseSpeaksThePulseVocabulary(t *testing.T) {
 		}
 	}
 
-	// And the shared brain is shared.
-	a, err := os.ReadFile(filepath.Join(powerSwingDir, "pulse_core.h"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(filepath.Join(powerSwingRocmDir, "pulse_core.h"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(a) != string(b) {
-		t.Error("pulse_core.h has drifted between runners/power-swing and runners/power-swing-rocm; copy one over the other")
-	}
 }

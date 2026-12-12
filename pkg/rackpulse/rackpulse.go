@@ -52,6 +52,9 @@ import (
 )
 
 // AlignmentAnnotation is the BurnInRun annotation carrying the thresholds.
+// TODO(#1002): move this key into pkg/identity with the configurable label
+// domain. It is the only place the literal is spelled; every reader, test and
+// envtest names this constant.
 const AlignmentAnnotation = "burnin.glimmer.ai/rack-pulse-alignment"
 
 // ShelfArtifact is the artifact name redfish-oob returns its timed shelf

@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/rackpulse"
 )
 
 // Rack-synchronised power steps (power-swing pulse mode at Group scope),
@@ -182,7 +183,7 @@ func TestRackPulseAlignmentWithoutTheShelfIsNeverAPass(t *testing.T) {
 			}
 			objs := rackPulseObjects(ns, nodes, "2800")
 			if c.thresholds != "" {
-				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations["burnin.glimmer.ai/rack-pulse-alignment"] = c.thresholds
+				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations[rackpulse.AlignmentAnnotation] = c.thresholds
 			}
 			create(t, objs...)
 
