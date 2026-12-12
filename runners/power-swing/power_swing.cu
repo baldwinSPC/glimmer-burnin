@@ -51,6 +51,9 @@
 // what that derivation should look like.
 
 #include "soak_core.cuh"
+#include "sync_schedule.h"
+
+#include <ctime>
 
 namespace {
 
@@ -84,7 +87,24 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"swing_worst_post_ramp_clock_pct", devices::Fold::Min},
     {"swing_peak_ramp_power_w", devices::Fold::Max},
     {"swing_new_throttle_events", devices::Fold::Sum},
+    // Rack synchronisation (#686). Every device on a node follows the same
+    // schedule, so the step count folds Once; the lateness folds to the WORST
+    // device, mean included — a node is as well aligned as its laggard.
+    {"sync_steps", devices::Fold::Once},
+    {"sync_step_lag_max_ms", devices::Fold::Max},
+    {"sync_step_lag_mean_ms", devices::Fold::Max},
 };
+
+long long wallNowNs() {
+  timespec ts{};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return static_cast<long long>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+}
+
+// How long before the shared start the runner wakes to bring its devices up.
+// Device setup (context, allocation, reference GEMM) has to be done before the
+// first edge; a device that is ready early simply sits OFF until it.
+constexpr long long kSyncWakeHeadroomNs = 15LL * 1000000000LL;
 
 // The stdout vocabulary for this kind. Deliberately the same spellings
 // thermal-soak uses for the fields the two kinds share (same engine, same
@@ -107,6 +127,21 @@ const soak::Keys kKeys = {
 int main() {
   std::string cfgErr;
 
+  // ── rack synchronisation (#686) ─────────────────────────────────────────
+  //
+  // Absent BURNIN_SYNC_START_UNIX_NS this is the legacy, per-node duty cycle,
+  // byte-for-byte the behaviour below. Present, the on/off lengths come from
+  // the shared schedule the operator stamped, and the per-node knobs must NOT
+  // also be set: two sources of truth for one edge is a node out of phase.
+  burnin::sync::Schedule sync;
+  bool synced = false;
+  if (!burnin::sync::parseEnv(&sync, &synced, &cfgErr)) return soak::errored(kKeys, cfgErr);
+  if (synced && (std::getenv("BURNIN_POWER_SWING_ON_SECONDS") != nullptr ||
+                 std::getenv("BURNIN_POWER_SWING_OFF_SECONDS") != nullptr)) {
+    return soak::errored(kKeys, "BURNIN_POWER_SWING_ON_SECONDS/_OFF_SECONDS are set alongside a shared "
+                                "BURNIN_SYNC_* schedule; the schedule decides the phases, so set one or the other");
+  }
+
   // ── duty-cycle configuration ────────────────────────────────────────────
   long onSeconds = 0, offSeconds = 0, rampWindowSeconds = 0;
   if (!soak::envLong("BURNIN_POWER_SWING_ON_SECONDS", 10, &onSeconds, &cfgErr) ||
@@ -118,6 +153,10 @@ int main() {
   // Sane-bounds clamps, in the raise-and-warn style soak_core.cuh's own
   // BURNIN_SOAK_MATRIX_N clamp uses: a value outside these bounds is a
   // configuration mistake, not a reason to refuse a run outright.
+  if (synced) {
+    onSeconds = static_cast<long>(sync.onMs() / 1000);
+    offSeconds = static_cast<long>(sync.offMs() / 1000);
+  }
   if (onSeconds < 1) {
     soak::warn("BURNIN_POWER_SWING_ON_SECONDS raised to a 1s floor");
     onSeconds = 1;
@@ -165,7 +204,7 @@ int main() {
   if (!soak::envLong("BURNIN_DURATION_SECONDS", soak::kDefaultDurationSeconds, &durationSeconds, &durErr)) {
     return soak::errored(kKeys, durErr);
   }
-  const long cycleSeconds = onSeconds + offSeconds;
+  const long cycleSeconds = synced ? static_cast<long>((sync.periodMs + 999) / 1000) : onSeconds + offSeconds;
   const long minDurationForTwoCycles = 2 * cycleSeconds;
   if (durationSeconds < minDurationForTwoCycles) {
     char reason[320];
@@ -188,6 +227,75 @@ int main() {
   duty.onSeconds = onSeconds;
   duty.offSeconds = offSeconds;
   duty.rampWindowSeconds = rampWindowSeconds;
+
+  if (synced) {
+    // THE PLANNED START MUST STILL BE AHEAD. A pod that came up after it — a
+    // slow image pull, a late schedule — would join a rack already stepping,
+    // out of phase with the cohort plan the facility ceiling was checked
+    // against. That is a machinery problem, not a hardware verdict: Error, and
+    // the operator's retry stamps the next start on the same grid.
+    const long long now = wallNowNs();
+    if (now >= sync.startUnixNs) {
+      char reason[320];
+      std::snprintf(reason, sizeof(reason),
+                    "the planned synchronised start (BURNIN_SYNC_START_UNIX_NS=%lld) passed %.3f s before this "
+                    "runner was ready; refusing to join a rack schedule already in progress",
+                    sync.startUnixNs, static_cast<double>(now - sync.startUnixNs) / 1e9);
+      return soak::errored(kKeys, reason);
+    }
+
+    // What the kernel says about the clock every edge is derived from. n/a is
+    // declared only when the kernel positively reports the clock UNSYNCHRONISED
+    // — then there is no error bound to report. A failed read is an omission.
+    const burnin::sync::ClockState clk = burnin::sync::readClockState();
+    if (clk.readable && clk.synchronised) {
+      std::printf("sync_clock_est_error_ms=%.3f\n", clk.estErrorMs);
+      std::printf("sync_clock_max_error_ms=%.3f\n", clk.maxErrorMs);
+    } else if (clk.readable) {
+      soak::warn("the kernel reports this node's clock UNSYNCHRONISED; its steps are aligned to the rack only "
+                 "as well as its free-running clock happens to be");
+      std::printf("sync_clock_est_error_ms=n/a\n");
+      std::printf("sync_clock_max_error_ms=n/a\n");
+    }
+    std::printf("sync_period_ms=%lld\n", sync.periodMs);
+    std::printf("sync_on_ms=%lld\n", sync.onMs());
+    std::printf("sync_phase_offset_ms=%lld\n", sync.offsetMs);
+    std::printf("sync_wait_s=%.3f\n", static_cast<double>(sync.startUnixNs - now) / 1e9);
+    std::fflush(stdout);
+
+    // Wait, with the devices untouched, until shortly before the start.
+    const long long wakeAt = sync.startUnixNs - kSyncWakeHeadroomNs;
+    for (long long t = wallNowNs(); t < wakeAt; t = wallNowNs()) {
+      const long long ms = (wakeAt - t) / 1000000LL;
+      soak::sleepMillis(ms > 1000 ? 1000 : (ms < 1 ? 1 : ms));
+    }
+
+    // Map the wall-clock schedule onto the engine's CLOCK_MONOTONIC timebase
+    // once, as late as possible. Both clocks are slewed alike by the time
+    // daemon; only a STEP of the wall clock after this point would move the
+    // edges, and stepping a clock mid-run is what the daemon's own
+    // configuration exists to prevent.
+    const double monoAtMap = soak::nowSeconds();
+    const long long wallAtMap = wallNowNs();
+    auto toMono = [monoAtMap, wallAtMap](long long wallNs) {
+      return monoAtMap + static_cast<double>(wallNs - wallAtMap) / 1e9;
+    };
+    auto toWall = [monoAtMap, wallAtMap](double mono) {
+      return wallAtMap + static_cast<long long>((mono - monoAtMap) * 1e9);
+    };
+    duty.onSeconds = static_cast<double>(sync.onMs()) / 1000.0;
+    duty.offSeconds = static_cast<double>(sync.offMs()) / 1000.0;
+    if (duty.rampWindowSeconds > duty.onSeconds) duty.rampWindowSeconds = duty.onSeconds;
+    duty.windowStart = toMono(sync.startUnixNs);
+    duty.schedule = [sync, toMono, toWall](double mono) {
+      const burnin::sync::Phase p = burnin::sync::phaseAt(sync, toWall(mono));
+      soak::DutyPhase out;
+      out.on = p.on;
+      out.until = toMono(p.untilNs);
+      out.edge = toMono(p.edgeNs);
+      return out;
+    };
+  }
 
   soak::Measurement m;
   const int rc = soak::run(kKeys, kDeviceFold, &m, &duty);

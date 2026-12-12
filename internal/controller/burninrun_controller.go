@@ -409,6 +409,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	}
 	run.Status.RackVerdicts = verdicts
 	run.Status.TopologyVerdicts = topology
+	// #686: a rack-synchronised power-swing request is validated and pinned
+	// beside the plan, in the same write. See powersync.go.
+	if err := pinPowerSync(run, p, maxConcurrentNodes(run)); err != nil {
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
 	if err := pinPlan(run, p); err != nil {
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
@@ -717,6 +722,11 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	pass, err := r.execute(ctx, run, p, !suspended(run))
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	// #686: the rack-level fold of a synchronised power-swing test's per-node
+	// alignment, as evidence. See powersync.go.
+	if r.applyPowerSyncAlignment(run, p) {
+		pass.dirty = true
 	}
 
 	switch {
@@ -1185,6 +1195,11 @@ func (r *BurnInRunReconciler) advance(
 		if carry := segmentRunnerEnv(string(run.UID), &t.Spec, res); len(carry) > 0 && len(newPod.Spec.Containers) > 0 {
 			c := &newPod.Spec.Containers[0]
 			c.Env = append(carry, c.Env...)
+		}
+		// #686: the shared wall-clock schedule, for a synchronised power-swing
+		// test only. See powersync.go.
+		if syncErr := r.stampPowerSync(ctx, run, p, t, node, newPod); syncErr != nil {
+			return advancePending, none, syncErr
 		}
 		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
 		// beside a burn-in that is about to saturate it.

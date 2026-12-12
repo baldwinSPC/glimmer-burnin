@@ -219,6 +219,88 @@ follows the same wall-clock schedule — so it folds `Once`;
 
 ---
 
+## Rack synchronisation (#686)
+
+One node stepping its load tells you about that node's VRMs and PSU. A power
+shelf or busbar sees the SUM of every tray's step, which only has an edge if
+the trays step together. Synchronised mode makes them, with **no network
+channel**: the operator stamps one wall-clock schedule into every pod of the
+test and each runner derives the same edges from it and its own clock.
+
+**Requesting it.** Annotate the `BurnInRun` (experimental; a typed API field is
+a follow-up once a rack has run it):
+
+```yaml
+metadata:
+  annotations:
+    burnin.glimmer.ai/power-sync: '{"periodMs":30000,"dutyPct":20,"leadSeconds":90,"maxHighNodes":1}'
+```
+
+Every field is optional (defaults: `periodMs` 20000, `dutyPct` 50,
+`leadSeconds` 90, `maxHighNodes` 1); unknown fields are refused. It is
+validated and pinned at start, so editing it mid-run changes nothing. It
+applies to every Node-scope `power-swing` test in the profile, and the run is
+refused before any node is touched when:
+
+- the profile has no such test, or a test's `runner.env` sets `BURNIN_SYNC_*`
+  or `BURNIN_POWER_SWING_ON_SECONDS`/`_OFF_SECONDS` (the schedule is the only
+  source of the phases);
+- `maxConcurrentNodes` is below the number of targets (every target must be
+  loaded at once);
+- **the facility ceiling does not fit.** `maxHighNodes` is how many nodes may
+  be in the high phase at once, and it **defaults to 1** because the operator
+  knows nothing about a site's power budget. Targets are split into cohorts of
+  at most `maxHighNodes` (in target order), each given an equal slice of the
+  period; a slice must hold the on-phase plus a 1 s guard (a device steps down
+  when its in-flight kernel completes, not at the scheduled instant). Stage
+  the amplitude up by raising `maxHighNodes` run by run — the first run is never
+  the full-rack step;
+- `leadSeconds + periodMs` exceeds 240 s (a pod may not wait longer than the
+  operator's own overdue reaper allows).
+
+**What each pod gets.**
+
+| env | meaning |
+|---|---|
+| `BURNIN_SYNC_START_UNIX_NS` | the grid origin, shared by every node (wall clock, ns) |
+| `BURNIN_SYNC_PERIOD_MS` | one on+off cycle |
+| `BURNIN_SYNC_DUTY_PCT` | share of the cycle the load is on, 1-99 |
+| `BURNIN_SYNC_PHASE_OFFSET_MS` | where this node's cohort's on-phase starts in the cycle |
+
+The first pod of a test gets start = now + `leadSeconds`; every later pod (the
+rest of the wave, a retry, the next segment) reads the grid off a pod already
+carrying it and joins it at a grid point still reachable, so a retry steps in
+phase with the nodes still running. The pod deadline grows by the wait.
+
+**What the runner does.** It refuses (`POWER_SWING_ERROR`, exit 3) if the
+planned start has already passed when it comes up, or if the schedule is
+partial, malformed, or gives an on/off phase under 1 s (refused, not raised:
+raising would move the node off the schedule the ceiling was checked against).
+Otherwise it sleeps until 15 s before the start, brings its devices up, holds
+them OFF until its first edge, then steps on the grid. The duration window
+starts at the shared start, not at pod start.
+
+| raw key | canonical | |
+|---|---|---|
+| `sync_steps` | `syncSteps` | OFF->ON steps taken against the schedule |
+| `sync_step_lag_max_ms` / `_mean_ms` | `syncStepLagMaxMs` / `syncStepLagMeanMs` | how late steps landed after their scheduled edge, on this node's clock (host-side poll lateness; worst device) |
+| `sync_clock_est_error_ms` / `sync_clock_max_error_ms` | `syncClockEstErrorMs` / `syncClockMaxErrorMs` | the error the host's time daemon (chrony/ntpd; phc2sys marks the clock synced) published to the kernel via `adjtimex(2)`. `n/a` when the kernel says the clock is UNSYNCHRONISED; omitted when it could not be read |
+| `sync_period_ms`, `sync_on_ms`, `sync_phase_offset_ms`, `sync_wait_s` | (unregistered echoes) | the schedule as resolved, printed before the run |
+
+All are evidence, never gated. Cross-node alignment is step lag PLUS clock
+error; the clock figure is the daemon's claim, not a measurement — a node
+cannot measure its offset from its peers without talking to them, and this
+design deliberately does not.
+
+**Not done here** (left for follow-ups): correlating with out-of-band
+power-shelf telemetry, and folding the per-node alignment figures into one
+rack-level figure. **`burnin run` is single-host**: it has no host-list path
+(multi-machine runs are one invocation per machine), so it stamps no schedule
+and enforces no ceiling; a single host may still be driven on a schedule by
+setting the `BURNIN_SYNC_*` variables in the suite's `runner.env`.
+
+---
+
 ## Build
 
 ```sh

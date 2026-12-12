@@ -61,6 +61,7 @@ COPY nvml_dynamic.h /src/nvml_dynamic.h
 COPY device_fold.h /src/device_fold.h
 COPY soak_series.h /src/soak_series.h
 COPY hang_watch.h /src/hang_watch.h
+COPY sync_schedule.h /src/sync_schedule.h
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent

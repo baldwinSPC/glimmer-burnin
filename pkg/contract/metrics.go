@@ -1825,6 +1825,43 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseEvidence,
 	},
 
+	// --- Rack synchronisation (power-swing, #686) ---------------------------
+	//
+	// When the operator stamps a shared wall-clock schedule into every pod of a
+	// power-swing test, each node steps its load on that grid and reports how
+	// well it did. EVIDENCE for the same reason as the block above: nobody has
+	// yet run a synchronised rack, so there is no calibrated bound to gate on.
+	"syncSteps": {
+		Name: "syncSteps", Unit: UnitNone,
+		Description:  "count of OFF->ON steps this node took against the shared schedule — the denominator for syncStepLagMaxMs and syncStepLagMeanMs. A WINDOWED count, like swingTransitions",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncStepLagMaxMs": {
+		Name: "syncStepLagMaxMs", Unit: UnitMilliseconds,
+		Description:  "the LATEST any step landed after its scheduled edge, measured on this node's own clock by the runner's poll loop — host-side lateness only. Cross-node alignment is this PLUS the clock error in syncClockMaxErrorMs; a node cannot measure its offset from its peers without talking to them, and the design deliberately does not. Omitted when no step was taken",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncStepLagMeanMs": {
+		Name: "syncStepLagMeanMs", Unit: UnitMilliseconds,
+		Description:  "the mean lateness of this node's steps against their scheduled edges (see syncStepLagMaxMs). Across devices and across segments it takes the WORST, since a mean of means would need counts this name does not carry",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncClockEstErrorMs": {
+		Name: "syncClockEstErrorMs", Unit: UnitMilliseconds,
+		Description:  "the wall-clock error the host's time daemon ESTIMATES, as published to the kernel (adjtimex esterror) — the daemon's claim, not a measurement; linuxptp's phc2sys publishes zero while synchronised. n/a when the kernel reports the clock unsynchronised, omitted when it could not be read",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"syncClockMaxErrorMs": {
+		Name: "syncClockMaxErrorMs", Unit: UnitMilliseconds,
+		Description:  "the upper bound on the wall-clock error the host's time daemon publishes to the kernel (adjtimex maxerror); same provenance and same n/a rule as syncClockEstErrorMs",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
 	// host-health's labels. Same class and same duty as the block above: each of
 	// these is a WORD, host-health is a kind this project owns the runner for,
 	// and an unregistered name is assumed thresholdable — so a gate on any of
