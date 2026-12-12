@@ -40,14 +40,7 @@ func logf(format string, args ...any) {
 // would be read by the parser as two lines, and the second one — a fragment of
 // somebody's error string — would become the run's Message.
 func sanitize(s string) string {
-	s = strings.Map(func(r rune) rune {
-		switch r {
-		case '\n', '\r', '\t':
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
+	s = flatten(s)
 	const max = 300
 	if len(s) > max {
 		// Cut on a rune boundary. DCGM's own prose is ASCII, but the reasons
@@ -62,6 +55,21 @@ func sanitize(s string) string {
 		s = s[:cut] + "…"
 	}
 	return s
+}
+
+// flatten is sanitize without the length cap: it flattens every line break
+// and run of whitespace to one space, so the value stays on its line, but
+// keeps all of it. For evidence whose tail is the point — host-health's
+// source details end with the remedy, which a 300-byte cut would drop.
+func flatten(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', '\t':
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // metric prints one key=value line on stdout — SANITIZED, always.
