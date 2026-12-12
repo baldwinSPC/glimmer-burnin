@@ -52,8 +52,10 @@ on:
           - tcp-baseline
           - disk-io
           - fabric-soak
+          - fabric-bw
           - fingerprint-probe
           - gemm-sweep
+          - hpl-mxp
           - redfish-oob
           - node-cycle
           # amd64-only (ROCm toolchain and every AMD accelerator host are
@@ -66,6 +68,7 @@ on:
           - nccl-rocm
           - thermal-soak-rocm
           - gpu-burn-rocm
+          - hpl-mxp-rocm
           - power-swing-rocm
           - gemm-sweep-rocm
           - vram-pattern-rocm

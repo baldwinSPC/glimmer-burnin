@@ -140,6 +140,9 @@ func suiteRunName(v report.View) string {
 	if v.Run.Baseline {
 		name += " [baseline: measurement only, no thresholds applied]"
 	}
+	if v.Run.Provisional {
+		name += " [provisional thresholds: some gates were predicted, not measured]"
+	}
 	if !v.Run.Final {
 		name += " [INCOMPLETE: run had not finished]"
 	}

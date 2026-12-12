@@ -23,6 +23,10 @@ import (
 // podman and nerdctl adapters differ only where the runtimes genuinely differ,
 // and it makes the translation testable without running anything.
 type RunSpec struct {
+	// Name is the container's name, chosen by the caller so it can be recorded
+	// before the container starts (a journal does). Empty means the runtime
+	// picks one.
+	Name  string
 	Image string
 	// Command and Args override the image's entrypoint, when the test says so.
 	Command []string
@@ -79,6 +83,13 @@ type RunSpec struct {
 	// Timeout kills the container. Mirrors activeDeadlineSeconds: the test's
 	// duration plus a grace period, so a runner that hangs cannot hang the run.
 	Timeout time.Duration
+	// HeartbeatTimeout kills the container sooner when a runner that prints a
+	// heartbeat stops advancing it for this long; 0 disables the watchdog.
+	// Resolved by plan.HeartbeatTimeout, the bound the operator applies.
+	HeartbeatTimeout time.Duration
+	// Kind is the test's kind, for parsing the heartbeat out of stdout with
+	// the kind's own aliases.
+	Kind string
 }
 
 // GPUAccess is which accelerators to expose.
@@ -177,6 +188,9 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		// The same grace the operator gives a pod beyond its declared duration,
 		// so a runner that would have been killed in-cluster is killed here too.
 		Timeout: time.Duration(duration+deadlineGraceSeconds) * time.Second,
+		// The operator's bound, so the two dispatchers call the same stall a hang.
+		HeartbeatTimeout: plan.HeartbeatTimeout(&t.Spec),
+		Kind:             string(t.Spec.Kind),
 	}
 
 	// Variant axes, injected BEFORE the test's own env so an explicit setting
@@ -521,9 +535,10 @@ const defaultDurationSeconds = 600
 //
 // The operator divides a soak into segments so that an eviction, a drain or a
 // kubelet restart costs one window instead of the week — and every one of those
-// is a thing a cluster does. There is no cluster here: this path runs one
-// container per test, on a box somebody is sitting in front of, so segmenting it
-// would buy nothing and cost a pod-shaped restart the runtime never needed.
+// is a thing a cluster does. There is no cluster here, and without a journal
+// nothing could keep what a window established, so segmenting would buy nothing.
+// A journalled run (Options.Journal) does segment — a reboot or a dropped
+// session is this path's eviction — and runTest overrides this per segment.
 //
 // The two dispatchers still reach the same verdict from the same evidence, which
 // is the promise pkg/localrun exists under, and the aggregation rules are exactly

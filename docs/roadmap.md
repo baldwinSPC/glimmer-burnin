@@ -118,10 +118,12 @@ scarce resource, which is time on silicon.
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
 | `nccl` | Collective bandwidth | Pair, Group | shipped | in tree, unpublished | later | shipped · [#118] · [#170] |
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
+| `fabric-bw` | libfabric bandwidth and latency over any provider, plus sysfs link state | Pair | in tree | in tree | in tree | in tree (vendor-free), not yet run on hardware · [#685] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
+| `hpl-mxp` | Rack-level sustained mixed load: HPL-MxP solve + residual, per-node power/thermal | Node, Group | in tree | in tree | — | in tree, unverified (NVIDIA: in-house CUTLASS solver, no cuBLAS) · [#684] |
 | `redfish-oob` | BMC view over Redfish: PSUs, fans, leak detectors, coolant, SEL | Node (off-node) | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#680] |
 | `node-cycle` | Reboot, power-cycle or link-flap loops, with recovery timed | Node | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#764] |
 
@@ -236,6 +238,10 @@ branch. Adding an accelerator should mean adding a runner, not adding an
 - [#171] `host-health` barely measures an AMD node
 - [#172] Intel is a claimed vendor with no code path
 - [#173] A mixed fleet has no documentation to follow
+- [#685] Rack-scale readiness: `fabric-bw` on libfabric, vendor-neutral metric
+  aliases ([thresholds](thresholds.md#vendor-neutral-metric-names)), a
+  NodeFingerprint GPU bound sized for rack-scale nodes, and the
+  [ROCm new-architecture checklist](vendors/rocm-new-arch.md)
 
 ### R7 — Open-source launch
 
@@ -395,6 +401,8 @@ version, never a re-push.
 [#540]: https://github.com/baldwinSPC/glimmer-burnin/issues/540
 [#541]: https://github.com/baldwinSPC/glimmer-burnin/issues/541
 [#542]: https://github.com/baldwinSPC/glimmer-burnin/issues/542
+[#684]: https://github.com/baldwinSPC/glimmer-burnin/issues/684
+[#685]: https://github.com/baldwinSPC/glimmer-burnin/issues/685
 [#543]: https://github.com/baldwinSPC/glimmer-burnin/issues/543
 [#544]: https://github.com/baldwinSPC/glimmer-burnin/issues/544
 [#545]: https://github.com/baldwinSPC/glimmer-burnin/issues/545

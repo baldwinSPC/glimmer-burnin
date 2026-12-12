@@ -165,10 +165,10 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 	}
 	for _, f := range outs {
 		p := filepath.Join(staging, filepath.FromSlash(f.rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := privateDir(filepath.Dir(p)); err != nil {
 			return fail(err)
 		}
-		if err := os.WriteFile(p, f.data, 0o644); err != nil {
+		if err := createPrivateFile(p, f.data); err != nil {
 			return fail(err)
 		}
 	}

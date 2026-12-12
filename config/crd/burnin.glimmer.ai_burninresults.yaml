@@ -191,6 +191,13 @@ spec:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
                             type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when Value was
+                              derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise. A Passed result that applied one is
+                              reported as "Passed (provisional thresholds)".
+                            type: string
                           value:
                             description: Value is the threshold's own comparison value,
                               as written in the profile.
@@ -368,6 +375,69 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    continuity:
+                      description: |-
+                        Continuity says how continuously a segmented soak actually held its
+                        load: how often it was interrupted, and the gaps between segments. Nil
+                        for an unsegmented test.
+                      properties:
+                        interruptions:
+                          description: |-
+                            Interruptions counts the segments lost to the cluster rather than to
+                            the hardware: the pod was deleted or evicted (PodVanished,
+                            PodInterrupted) or stopped heartbeating (HeartbeatLost). Each one
+                            re-ran the same segment index. The first spec.soak.maxInterruptions of
+                            them were charged to that budget and the rest to retryOnErrorLimit.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        lastInterruption:
+                          description: LastInterruption is the message of the most
+                            recent interruption.
+                          type: string
+                        lastLoadEndedAt:
+                          description: |-
+                            LastLoadEndedAt is when the most recent attempt that started stopped
+                            running. It is what the next attempt's gap is measured from, persisted
+                            so a controller restart cannot lose it.
+                          format: date-time
+                          type: string
+                        loadDutyPct:
+                          description: |-
+                            LoadDutyPct is LoadSeconds as a percentage of the wall-clock time since
+                            the soak's first pod started, to one decimal place. A soak that never
+                            lost a minute reads close to 100.
+                          type: string
+                        loadSeconds:
+                          description: |-
+                            LoadSeconds is the total time a pod of this soak was running on the
+                            hardware, summed over every attempt that started — clean, errored or
+                            interrupted alike, because the device was loaded either way.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        maxLoadGapSeconds:
+                          description: |-
+                            MaxLoadGapSeconds is the longest time between one attempt's pod
+                            finishing and the next one's starting: the longest the part sat without
+                            load in the middle of its soak.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        resumedFrom:
+                          description: |-
+                            ResumedFrom names the earlier run (spec.resumeFrom) whose segments,
+                            aggregate and continuity this soak continued, when it did. Empty for a
+                            soak that started from segment 1.
+                          type: string
+                        soakStartedAt:
+                          description: |-
+                            SoakStartedAt is when the soak's first segment started, carried across a
+                            resume so LoadDutyPct is measured over the whole soak rather than over
+                            this run alone. Nil means the result's own startedAt.
+                          format: date-time
+                          type: string
+                      type: object
                     cycle:
                       description: |-
                         Cycle is a node-cycle test's progress through its loop. The loop spans
@@ -711,6 +781,12 @@ spec:
                           metric:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
+                            type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when the bar
+                              was derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise.
                             type: string
                           reason:
                             description: |-
@@ -897,6 +973,13 @@ spec:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
                             type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when Value was
+                              derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise. A Passed result that applied one is
+                              reported as "Passed (provisional thresholds)".
+                            type: string
                           value:
                             description: Value is the threshold's own comparison value,
                               as written in the profile.
@@ -1074,6 +1157,69 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    continuity:
+                      description: |-
+                        Continuity says how continuously a segmented soak actually held its
+                        load: how often it was interrupted, and the gaps between segments. Nil
+                        for an unsegmented test.
+                      properties:
+                        interruptions:
+                          description: |-
+                            Interruptions counts the segments lost to the cluster rather than to
+                            the hardware: the pod was deleted or evicted (PodVanished,
+                            PodInterrupted) or stopped heartbeating (HeartbeatLost). Each one
+                            re-ran the same segment index. The first spec.soak.maxInterruptions of
+                            them were charged to that budget and the rest to retryOnErrorLimit.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        lastInterruption:
+                          description: LastInterruption is the message of the most
+                            recent interruption.
+                          type: string
+                        lastLoadEndedAt:
+                          description: |-
+                            LastLoadEndedAt is when the most recent attempt that started stopped
+                            running. It is what the next attempt's gap is measured from, persisted
+                            so a controller restart cannot lose it.
+                          format: date-time
+                          type: string
+                        loadDutyPct:
+                          description: |-
+                            LoadDutyPct is LoadSeconds as a percentage of the wall-clock time since
+                            the soak's first pod started, to one decimal place. A soak that never
+                            lost a minute reads close to 100.
+                          type: string
+                        loadSeconds:
+                          description: |-
+                            LoadSeconds is the total time a pod of this soak was running on the
+                            hardware, summed over every attempt that started — clean, errored or
+                            interrupted alike, because the device was loaded either way.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        maxLoadGapSeconds:
+                          description: |-
+                            MaxLoadGapSeconds is the longest time between one attempt's pod
+                            finishing and the next one's starting: the longest the part sat without
+                            load in the middle of its soak.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        resumedFrom:
+                          description: |-
+                            ResumedFrom names the earlier run (spec.resumeFrom) whose segments,
+                            aggregate and continuity this soak continued, when it did. Empty for a
+                            soak that started from segment 1.
+                          type: string
+                        soakStartedAt:
+                          description: |-
+                            SoakStartedAt is when the soak's first segment started, carried across a
+                            resume so LoadDutyPct is measured over the whole soak rather than over
+                            this run alone. Nil means the result's own startedAt.
+                          format: date-time
+                          type: string
+                      type: object
                     cycle:
                       description: |-
                         Cycle is a node-cycle test's progress through its loop. The loop spans
@@ -1417,6 +1563,12 @@ spec:
                           metric:
                             description: Metric is the threshold's metric name, as
                               written in the profile.
+                            type: string
+                          provenance:
+                            description: |-
+                              Provenance is the threshold's own provenance: "predicted" when the bar
+                              was derived from catalog specifications rather than measured on this
+                              hardware, absent otherwise.
                             type: string
                           reason:
                             description: |-

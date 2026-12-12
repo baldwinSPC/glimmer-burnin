@@ -674,6 +674,8 @@ jobs:
           # the ROCm devel image, which AMD publishes for amd64 only.
           - runner: rvs-diag
             platform: linux/arm64
+          - runner: hpl-mxp-rocm
+            platform: linux/arm64
           - runner: power-swing-rocm
             platform: linux/arm64
           - runner: gemm-sweep-rocm

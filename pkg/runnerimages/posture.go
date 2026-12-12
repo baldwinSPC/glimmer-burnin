@@ -66,6 +66,7 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindHostHealth: {NonRoot: true, Why: "execs the node's own vendor SMI tool, which this project does not ship"},
 	contract.KindIBWriteBW:  {NonRoot: true, Why: "perftest and rdma-core not yet run read-only on hardware"},
 	contract.KindFabricSoak: {NonRoot: true, Why: "perftest and rdma-core not yet run read-only on hardware"},
+	contract.KindFabricBW:   {NonRoot: true, Why: "libfabric and fabtests not yet run read-only on hardware"},
 
 	contract.KindGPUBurn:      {NonRoot: true, Why: gpuRuntime},
 	contract.KindComputeSmoke: {NonRoot: true, Why: gpuRuntime},
@@ -80,6 +81,7 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindGemmSweep:    {NonRoot: true, Why: gpuRuntime},
 	contract.KindVRAMPattern:  {NonRoot: true, Why: gpuRuntime},
 	contract.KindRVSDiag:      {NonRoot: true, Why: gpuRuntime},
+	contract.KindHPLMxP:       {NonRoot: true, Why: gpuRuntime},
 }
 
 // PostureFor returns a kind's row, and the zero Posture for a kind with none.

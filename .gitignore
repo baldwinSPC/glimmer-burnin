@@ -33,11 +33,14 @@ cover.out
 /dcgm-diag
 /disk-io
 /fabric-soak
+/fabric-bw
 /fingerprint-probe
 /gemm-sweep
 /gemm-sweep-rocm
 /gpu-burn
 /gpu-burn-rocm
+/hpl-mxp
+/hpl-mxp-rocm
 /gpudirect-rdma
 /host-health
 /ib-write-bw
