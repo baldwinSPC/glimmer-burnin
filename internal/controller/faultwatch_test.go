@@ -1,0 +1,448 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+)
+
+// watchTestName is the BurnInTest every watchProfile's spec.faultWatch names.
+const watchTestName = "watch"
+
+// watchTest is the host-health watcher a watchProfile refers to, gated on
+// xidEvents. spec.faultWatch takes only a testRef, so every harness running a
+// watchProfile must also hold this object.
+func watchTest() *burninv1alpha1.BurnInTest {
+	return healthTest(watchTestName, burninv1alpha1.Threshold{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"})
+}
+
+// watchProfile is a profile whose run is watched by watchTest.
+func watchProfile(name string, tests ...burninv1alpha1.ProfileTest) *burninv1alpha1.BurnInProfile {
+	p := profile(name, nil, false, tests...)
+	p.Spec.FaultWatch = &burninv1alpha1.FaultWatchSpec{TestRef: watchTestName}
+	return p
+}
+
+// watchLog is what a run-scoped host-health watcher prints: one block, then a
+// heartbeat at `through`.
+func watchLog(through time.Time, xids int, events ...runner.FaultEvent) string {
+	exit, verdict := 0, "HOST_HEALTH_OK"
+	if xids > 0 {
+		exit, verdict = 1, fmt.Sprintf("HOST_HEALTH_FAULT: xid_count=%d", xids)
+	}
+	var b strings.Builder
+	b.WriteString(runner.FaultWatchBlockMarker + "\n")
+	fmt.Fprintf(&b, "fault_watch_started_unix=%d\n", through.Add(-time.Hour).Unix())
+	fmt.Fprintf(&b, "xid_count=%d\nxid_source=kmsg\nnic_link_down=0\nfault_watch_exit=%d\n", xids, exit)
+	b.WriteString("-----BEGIN BURNIN ARTIFACT " + runner.FaultWatchEventsArtifact + " application/x-ndjson-----\n")
+	for _, e := range events {
+		j, _ := json.Marshal(e)
+		b.Write(j)
+		b.WriteByte('\n')
+	}
+	b.WriteString("-----END BURNIN ARTIFACT-----\n" + verdict + "\n")
+	fmt.Fprintf(&b, "fault_watch_through_unix=%d\n", through.Unix())
+	return b.String()
+}
+
+func (h *harness) watchers(runName string) map[string]*corev1.Pod {
+	h.t.Helper()
+	var list corev1.PodList
+	if err := h.c.List(context.Background(), &list, client.InNamespace("burnin"),
+		client.MatchingLabels{labelFaultWatch: runName}); err != nil {
+		h.t.Fatalf("list watchers: %v", err)
+	}
+	out := map[string]*corev1.Pod{}
+	for i := range list.Items {
+		out[list.Items[i].Labels[labelNode]] = &list.Items[i]
+	}
+	return out
+}
+
+// podOf is the run's pod for one test (every test here runs once per node).
+func (h *harness) podOf(runName, test string) *corev1.Pod {
+	h.t.Helper()
+	for _, p := range h.allPods(runName) {
+		if p.Labels[labelTest] == test {
+			return p
+		}
+	}
+	return nil
+}
+
+func faultWatchResult(run *burninv1alpha1.BurnInRun, node string) *burninv1alpha1.TestResult {
+	return resultFor(run, faultWatchResultName, node)
+}
+
+// The issue in one test: an Xid during the SECOND test of a profile, which a
+// host-health that runs first can never see, fails the run through the watch
+// and is attributed to the test that was running when it happened.
+func TestFaultWatch_AFaultDuringALaterTestFailsTheRunAndIsAttributed(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("first"), smokeTest("second"), watchTest(),
+		watchProfile("acceptance", testRef("first"), testRef("second")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	t0 := h.nowVal
+
+	h.reconcile("run1") // Running
+	h.reconcile("run1") // first test's pod, and the node's watcher
+	w := h.watchers("run1")["spark-a"]
+	if w == nil {
+		t.Fatal("no watcher was started with the node's first test")
+	}
+	if _, has := w.Labels[labelRun]; has {
+		t.Error("a watcher must not carry labelRun: it is not load, and the interlock counts labelRun pods")
+	}
+	if w.Spec.ActiveDeadlineSeconds != nil {
+		t.Error("a watcher's window is the run's; it must not have a deadline of its own")
+	}
+	if envOf(w, "BURNIN_FAULT_WATCH") != "1" || envOf(w, "BURNIN_FAULT_WATCH_SINCE") == "" {
+		t.Errorf("watcher env missing the watch contract: %+v", w.Spec.Containers[0].Env)
+	}
+	if !tolerates(w, corev1.TaintNodeUnschedulable, corev1.TaintEffectNoSchedule) {
+		t.Error("a watcher must tolerate the run's own cordon")
+	}
+	if len(h.livePods("run1")) != 1 {
+		t.Fatalf("live runner pods = %d, want 1 — the watcher must not be counted as one", len(h.livePods("run1")))
+	}
+	h.startPod(w)
+
+	first := h.podOf("run1", "first")
+	h.startPod(first)
+	h.reconcile("run1")
+	h.nowVal = t0.Add(10 * time.Second)
+	h.finishPod(first, 0, fp4Stdout, "Completed")
+	h.reconcile("run1")
+
+	h.nowVal = t0.Add(20 * time.Second)
+	h.reconcile("run1")
+	second := h.podOf("run1", "second")
+	if second == nil {
+		t.Fatal("second test's pod was not created")
+	}
+	h.startPod(second)
+	h.reconcile("run1")
+
+	xidAt := t0.Add(30 * time.Second)
+	h.nowVal = t0.Add(40 * time.Second)
+	h.finishPod(second, 0, fp4Stdout, "Completed")
+	h.reconcile("run1") // harvested at t0+40
+	h.logs[w.Name] = watchLog(t0.Add(45*time.Second), 1, runner.FaultEvent{
+		Time: xidAt, Source: "kmsg", Seq: 77, Severity: "fatal",
+		Classes: []string{"nvidia-xid", "nvidia-xid-fatal"}, Device: "0000:01:00", Code: 79,
+		Detail: "NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus.",
+	})
+	h.nowVal = t0.Add(50 * time.Second)
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Fatalf("phase = %q, want Failed — a required watch saw an Xid (results: %+v)", run.Status.Phase, run.Status.Results)
+	}
+	for _, name := range []string{"first", "second"} {
+		if res := resultFor(run, name, "spark-a"); res == nil || res.Phase != burninv1alpha1.RunPassed {
+			t.Errorf("test %s = %+v, want Passed: the watch fails the run, it does not rewrite a test's own verdict", name, res)
+		}
+	}
+	fw := faultWatchResult(run, "spark-a")
+	if fw == nil {
+		t.Fatal("no fault-watch result")
+	}
+	// The watcher's own exit 1 decides it, exactly as host-health's does:
+	// xidEvents is one of the counters it gates on itself.
+	if fw.Phase != burninv1alpha1.RunFailed || fw.Metrics["xidEvents"] != "1" {
+		t.Errorf("watch result = %s %v, want Failed with xidEvents=1", fw.Phase, fw.Metrics)
+	}
+	if !strings.Contains(fw.Message, "1 during second (attempt 1)") {
+		t.Errorf("message %q must attribute the Xid to the test running when it happened", fw.Message)
+	}
+	if len(fw.Artifacts) != 1 || fw.Artifacts[0].Name != faultEventsArtifact || fw.Artifacts[0].Dropped != "" {
+		t.Errorf("artifacts = %+v, want the attributed event list", fw.Artifacts)
+	}
+	if w := h.watchers("run1")["spark-a"]; w != nil && podLive(w) {
+		t.Error("the watcher must be stopped once the verdict is durable")
+	}
+}
+
+// Attribution reads the kubelet's attempt bounds, and a fault between tests is
+// said to be between tests rather than pinned on a neighbour.
+func TestFaultWatch_AttributionUsesTheAttemptWindows(t *testing.T) {
+	t0 := time.Unix(1750000000, 0).UTC()
+	at := func(s int) *metav1.Time { v := metav1.NewTime(t0.Add(time.Duration(s) * time.Second)); return &v }
+	run := &burninv1alpha1.BurnInRun{}
+	run.Status.Results = []burninv1alpha1.TestResult{
+		{Name: "a", Nodes: []string{"n1"}, Attempts: []burninv1alpha1.TestAttempt{
+			{Attempt: 1, StartedAt: at(0), FinishedAt: at(10), PodName: "pa1"},
+			{Attempt: 2, StartedAt: at(20), FinishedAt: at(30), PodName: "pa2"},
+		}},
+		{Name: "b", Nodes: []string{"n2"}, Attempts: []burninv1alpha1.TestAttempt{
+			{Attempt: 1, StartedAt: at(0), FinishedAt: at(100)},
+		}},
+		{Name: "c", Nodes: []string{"n1"}, Attempts: []burninv1alpha1.TestAttempt{
+			{Attempt: 1, StartedAt: at(50)}, // still running
+		}},
+	}
+	evs := []runner.FaultEvent{
+		{Time: t0.Add(5 * time.Second)},
+		{Time: t0.Add(15 * time.Second)},
+		{Time: t0.Add(25 * time.Second)},
+		{Time: t0.Add(31 * time.Second)}, // inside the one-second widening
+		{Time: t0.Add(60 * time.Second)},
+	}
+	got := attributeFaults(run, "n1", evs, t0.Add(70*time.Second))
+	want := []string{"a/1", "/0", "a/2", "a/2", "c/1"}
+	for i, w := range want {
+		if g := fmt.Sprintf("%s/%d", got[i].Test, got[i].Attempt); g != w {
+			t.Errorf("event %d attributed to %s, want %s", i, g, w)
+		}
+	}
+}
+
+// spec.faultWatch takes only a testRef. One naming no BurnInTest refuses the
+// run as a config Error before any pod starts, exactly as a profile test's
+// dangling testRef does — never a run that quietly goes unwatched.
+func TestFaultWatch_ADanglingTestRefRefusesTheRun(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("only"), // and no watchTest()
+		watchProfile("acceptance", testRef("only")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	h.reconcileUntilSettled("run1")
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error", run.Status.Phase)
+	}
+	var named bool
+	for _, res := range run.Status.Results {
+		if res.Name == burninv1alpha1.SyntheticResultResolve && strings.Contains(res.Message, "spec.faultWatch.testRef") {
+			named = true
+		}
+	}
+	if !named {
+		t.Errorf("no %s result names spec.faultWatch.testRef: %+v", burninv1alpha1.SyntheticResultResolve, run.Status.Results)
+	}
+	if n := len(h.allPods("run1")); n != 0 {
+		t.Errorf("%d pod(s) started for a run whose watch could not be resolved", n)
+	}
+}
+
+// An image older than the watch mode runs its 15-second sample and exits. That
+// must never read as a clean watch.
+func TestFaultWatch_AnImageThatDoesNotSpeakTheWatchIsAnError(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("only"), watchTest(),
+		watchProfile("acceptance", testRef("only")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	w := h.watchers("run1")["spark-a"]
+	h.startPod(w)
+	h.finishPod(w, 0, gb10HostHealthStdout, "Completed") // the ordinary sample, no block
+	pod := h.pods("run1")["spark-a"]
+	h.startPod(pod)
+	h.reconcile("run1")
+	h.finishPod(pod, 0, fp4Stdout, "Completed")
+	h.reconcileUntilSettled("run1")
+
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error: the run was not watched and the watch is required", run.Status.Phase)
+	}
+	fw := faultWatchResult(run, "spark-a")
+	if fw == nil || fw.Phase != burninv1alpha1.RunError || !strings.Contains(fw.Message, "BURNIN_FAULT_WATCH") {
+		t.Errorf("watch result = %+v, want an Error naming the missing watch mode", fw)
+	}
+	if len(fw.Metrics) != 0 {
+		t.Errorf("metrics %v from a 15-second sample must not be recorded as the run's watch", fw.Metrics)
+	}
+}
+
+// An optional watch is evidence: a broken one is recorded and does not decide
+// the run.
+func TestFaultWatch_AnOptionalWatchDoesNotDecideTheRun(t *testing.T) {
+	p := watchProfile("acceptance", testRef("only"))
+	p.Spec.FaultWatch.Required = boolp(false)
+	h := newHarness(t, gb10Node("spark-a"), smokeTest("only"), watchTest(), p, newRun("run1", "acceptance", "spark-a"))
+	h.reconcile("run1")
+	h.reconcile("run1")
+	pod := h.pods("run1")["spark-a"]
+	h.startPod(pod)
+	h.reconcile("run1")
+	h.finishPod(pod, 0, fp4Stdout, "Completed")
+	// The watcher never starts. finalize waits for it, bounded, and then
+	// records the node as unwatched.
+	h.reconcile("run1")
+	h.nowVal = h.nowVal.Add(faultWatchSettle)
+	h.reconcileUntilSettled("run1")
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("phase = %q, want Passed with an optional watch", run.Status.Phase)
+	}
+	if fw := faultWatchResult(run, "spark-a"); fw == nil || fw.Phase != burninv1alpha1.RunError {
+		t.Errorf("watch result = %+v, want it recorded as an Error", fw)
+	}
+}
+
+// finalize does not close the watch on a report older than the node's last
+// test: it waits, bounded, and the run stays Running meanwhile.
+func TestFaultWatch_FinalizeWaitsForAReportPastTheLastTest(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("only"), watchTest(),
+		watchProfile("acceptance", testRef("only")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	t0 := h.nowVal
+	h.reconcile("run1")
+	h.reconcile("run1")
+	w := h.watchers("run1")["spark-a"]
+	h.startPod(w)
+	pod := h.pods("run1")["spark-a"]
+	h.startPod(pod)
+	h.reconcile("run1")
+	h.nowVal = t0.Add(20 * time.Second)
+	h.finishPod(pod, 0, fp4Stdout, "Completed")
+	h.logs[w.Name] = watchLog(t0.Add(10*time.Second), 0) // stale: before the test ended
+	h.reconcile("run1")                                  // harvest the test
+	res := h.reconcile("run1")                           // finalize: must wait
+	if res.RequeueAfter == 0 || h.run("run1").Status.Phase != burninv1alpha1.RunRunning {
+		t.Fatalf("finalize closed the watch on a stale report (requeue %v, phase %s)", res.RequeueAfter, h.run("run1").Status.Phase)
+	}
+
+	h.logs[w.Name] = watchLog(t0.Add(25*time.Second), 0)
+	h.nowVal = t0.Add(26 * time.Second)
+	h.reconcileUntilSettled("run1")
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("phase = %q, want Passed: %s", run.Status.Phase, faultWatchResult(run, "spark-a").Message)
+	}
+	if fw := faultWatchResult(run, "spark-a"); !strings.Contains(fw.Message, "no fault events") {
+		t.Errorf("message = %q", fw.Message)
+	}
+}
+
+// The wait is bounded. A watcher that never catches up leaves the end of the
+// run unwatched, and that is an Error, not a pass.
+func TestFaultWatch_AWatcherThatNeverCatchesUpIsAnError(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("only"), watchTest(),
+		watchProfile("acceptance", testRef("only")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	t0 := h.nowVal
+	h.reconcile("run1")
+	h.reconcile("run1")
+	w := h.watchers("run1")["spark-a"]
+	h.startPod(w)
+	pod := h.pods("run1")["spark-a"]
+	h.startPod(pod)
+	h.reconcile("run1")
+	h.nowVal = t0.Add(20 * time.Second)
+	h.finishPod(pod, 0, fp4Stdout, "Completed")
+	h.logs[w.Name] = watchLog(t0.Add(10*time.Second), 0)
+	h.reconcile("run1")
+	h.nowVal = t0.Add(20*time.Second + faultWatchSettle)
+	h.reconcileUntilSettled("run1")
+	run := h.run("run1")
+	fw := faultWatchResult(run, "spark-a")
+	if run.Status.Phase != burninv1alpha1.RunError || fw.Phase != burninv1alpha1.RunError ||
+		!strings.Contains(fw.Message, "not fully watched") {
+		t.Fatalf("phase %s, watch %s %q — want Error for the unwatched tail", run.Status.Phase, fw.Phase, fw.Message)
+	}
+}
+
+// Every node gets its own watcher as the wave reaches it, and none of them
+// holds a concurrency slot: at a cap of 1 the second node still runs.
+func TestFaultWatch_WatchersFollowTheWaveAndHoldNoSlot(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("n1"), gb10Node("n2"),
+		smokeTest("only"), watchTest(),
+		watchProfile("acceptance", testRef("only")),
+		newRun("run1", "acceptance", "n1", "n2"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+	if ws := h.watchers("run1"); len(ws) != 1 || ws["n1"] == nil {
+		t.Fatalf("watchers = %v, want one on n1 only — n2 has no work yet", ws)
+	}
+	for i := 0; i < 20; i++ {
+		for _, w := range h.watchers("run1") {
+			if w.Status.Phase == "" {
+				h.startPod(w)
+			}
+			h.logs[w.Name] = watchLog(h.nowVal.Add(time.Minute), 0)
+		}
+		for _, p := range h.livePods("run1") {
+			if p.Status.Phase == "" {
+				h.startPod(p)
+			} else {
+				h.finishPod(p, 0, fp4Stdout, "Completed")
+			}
+		}
+		res := h.reconcile("run1")
+		if !res.Requeue && res.RequeueAfter == 0 {
+			break
+		}
+	}
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("phase = %q: %s", run.Status.Phase, summariseResults(run))
+	}
+	for _, n := range []string{"n1", "n2"} {
+		if fw := faultWatchResult(run, n); fw == nil || fw.Phase != burninv1alpha1.RunPassed {
+			t.Errorf("watch on %s = %+v", n, fw)
+		}
+	}
+	h.assertNoStrandedCordons()
+}
+
+func summariseResults(run *burninv1alpha1.BurnInRun) string {
+	var parts []string
+	for _, r := range run.Status.Results {
+		parts = append(parts, fmt.Sprintf("%s%v=%s(%s)", r.Name, r.Nodes, r.Phase, r.Message))
+	}
+	return strings.Join(parts, " | ")
+}
+
+func TestFaultWatch_PlanRefusals(t *testing.T) {
+	base := func() *plan { return &plan{Tests: []plannedTest{{Name: "a"}}} }
+	if err := attachFaultWatch(base(), &plannedTest{Name: faultWatchResultName, Spec: burninv1alpha1.BurnInTestSpec{Kind: burninv1alpha1.KindComputeSmoke}}); err == nil {
+		t.Error("a watch of a kind that cannot speak the watch contract must be refused")
+	}
+	p := base()
+	p.Tests = append(p.Tests, plannedTest{Name: faultWatchResultName})
+	if err := attachFaultWatch(p, &plannedTest{Name: faultWatchResultName, Spec: burninv1alpha1.BurnInTestSpec{Kind: burninv1alpha1.KindHostHealth}}); err == nil {
+		t.Error("a test named like the watch's result must be refused: results are keyed by name")
+	}
+	p = base()
+	if err := attachFaultWatch(p, &plannedTest{Name: faultWatchResultName, Required: true, Spec: burninv1alpha1.BurnInTestSpec{Kind: burninv1alpha1.KindHostHealth}}); err != nil {
+		t.Fatalf("a valid watch was refused: %v", err)
+	}
+	if !p.requiredByName()[faultWatchResultName] {
+		t.Error("a required watch must count towards the run's verdict")
+	}
+	p = base()
+	err := attachFaultWatch(p, &plannedTest{Name: faultWatchResultName, Spec: burninv1alpha1.BurnInTestSpec{
+		Kind:   burninv1alpha1.KindHostHealth,
+		Runner: &burninv1alpha1.RunnerSpec{Env: []corev1.EnvVar{{Name: "BURNIN_FAULT_WATCH", Value: "0"}}},
+	}})
+	if err == nil {
+		t.Error("a watch spec that overrides the watch contract's own env must be refused")
+	}
+}
