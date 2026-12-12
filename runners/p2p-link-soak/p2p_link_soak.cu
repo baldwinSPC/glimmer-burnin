@@ -209,7 +209,8 @@ int main() {
   }
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return p2psoak::finish(stdout, p2psoak::Result::Fail, plan.message);
   if (plan.outcome == devices::Plan::Skip) return p2psoak::finish(stdout, p2psoak::Result::Skip, plan.message);
   if (plan.outcome == devices::Plan::Error) return p2psoak::finish(stdout, p2psoak::Result::Error, plan.message);
   const int n = plan.count;

@@ -389,7 +389,8 @@ int main() {
   if (countErr == cudaErrorNoDevice) visible = 0;
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRun("PCIE_LINK_SOAK_FAIL", kExitFail, plan.message);
   if (plan.outcome == devices::Plan::Skip) return wholeRun("PCIE_LINK_SOAK_SKIP", kExitSkip, plan.message);
   if (plan.outcome == devices::Plan::Error) return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError, plan.message);
 

@@ -24,8 +24,10 @@
 //   - The kernel log is classified with the amdgpu rows of the signature
 //     table (Tally::ObserveAmdgpu), so xid_count counts FATAL lines only, as
 //     it does for the ROCm soak family.
-//   - There is no device code, so there is no offload-target list to refuse
-//     a part against: hipMemcpyAsync runs on any part the runtime enumerates.
+//   - There is no device code of its own, so there is no gfx_offload.h
+//     refusal: hipMemcpyAsync launches nothing from the image. The image is
+//     still built for the shared rocm_targets list and checked with
+//     check_offload.sh, as every -rocm image is (see the Dockerfile).
 //
 // UNVERIFIED: not yet compiled with hipcc or run on AMD hardware.
 
@@ -376,7 +378,8 @@ int main() {
   if (countErr == hipErrorNoDevice) visible = 0;
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRun("PCIE_LINK_SOAK_FAIL", kExitFail, plan.message);
   if (plan.outcome == devices::Plan::Skip) return wholeRun("PCIE_LINK_SOAK_SKIP", kExitSkip, plan.message);
   if (plan.outcome == devices::Plan::Error) return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError, plan.message);
 

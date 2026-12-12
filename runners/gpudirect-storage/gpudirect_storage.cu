@@ -490,7 +490,8 @@ int main() {
   if (countErr == cudaErrorNoDevice) visible = 0;
   const devices::Budget budget =
       devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRun("GPUDIRECT_STORAGE_FAIL", gds::kExitFail, plan.message);
   if (plan.outcome == devices::Plan::Skip) return wholeRun("GPUDIRECT_STORAGE_SKIP", gds::kExitSkip, plan.message);
   if (plan.outcome == devices::Plan::Error) return wholeRun("GPUDIRECT_STORAGE_ERROR", gds::kExitError, plan.message);
 
