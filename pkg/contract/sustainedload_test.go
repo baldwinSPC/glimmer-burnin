@@ -39,6 +39,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindMemoryBW, false, "nvbandwidth takes a bandwidth measurement and stops"},
 		{contract.KindGemmSweep, false, "one execution per precision; a correctness and throughput measurement, not a held load"},
 		{contract.KindDiskIO, false, "storage throughput and latency; it does not hold the accelerator or the CPU package"},
+		{contract.KindGPUDirectStorage, false, "storage-to-GPU DMA and a fill/compare per pass; it does not hold the accelerator's compute or the CPU package"},
 		{contract.KindNCCL, false, "a collective bandwidth measurement over the fabric"},
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
@@ -70,12 +71,13 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindGemmSweep: true, contract.KindDiskIO: true,
 		contract.KindNCCL: true, contract.KindIBWriteBW: true,
 		contract.KindGPUDirect: true, contract.KindTCPBaseline: true,
-		contract.KindMemoryRetention: true,
-		contract.KindVRAMPattern:     true,
-		contract.KindXPUDiag:         true,
-		contract.KindCPUBench:        true,
-		contract.KindRedfishOOB:      true,
-		contract.KindNodeCycle:       true,
+		contract.KindMemoryRetention:  true,
+		contract.KindVRAMPattern:      true,
+		contract.KindGPUDirectStorage: true,
+		contract.KindXPUDiag:          true,
+		contract.KindCPUBench:         true,
+		contract.KindRedfishOOB:       true,
+		contract.KindNodeCycle:        true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {
@@ -120,6 +122,9 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		// Holds load for its window, but its rounds are a pattern sweep with no
 		// elapsed-window report yet; segmenting it is a later decision.
 		contract.KindVRAMPattern: false,
+		// Not a held load (see TestDrivesSustainedLoad), and its passes have no
+		// elapsed-window report yet; segmenting it is a later decision.
+		contract.KindGPUDirectStorage: false,
 	}
 	for _, k := range contract.BuiltInKinds {
 		w, ok := want[k]

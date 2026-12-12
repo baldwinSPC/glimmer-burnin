@@ -79,6 +79,9 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindClockProbe:   {NonRoot: true, Why: gpuRuntime},
 	contract.KindGemmSweep:    {NonRoot: true, Why: gpuRuntime},
 	contract.KindVRAMPattern:  {NonRoot: true, Why: gpuRuntime},
+	// Also loads the HOST's libcufile, whose logging and config paths are the
+	// host's, not this project's.
+	contract.KindGPUDirectStorage: {NonRoot: true, Why: gpuRuntime},
 }
 
 // PostureFor returns a kind's row, and the zero Posture for a kind with none.

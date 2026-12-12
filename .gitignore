@@ -47,6 +47,7 @@ cover.out
 /redfish-oob
 /vram-pattern
 /vram-pattern-rocm
+/gpudirect-storage
 /cpu-bench
 /memory-stress
 /nccl

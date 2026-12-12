@@ -52,6 +52,7 @@ const (
 	KindRedfishOOB       = contract.KindRedfishOOB
 	KindNodeCycle        = contract.KindNodeCycle
 	KindVRAMPattern      = contract.KindVRAMPattern
+	KindGPUDirectStorage = contract.KindGPUDirectStorage
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
 )
