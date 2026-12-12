@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // satStatus is stressapptest's own final verdict, which is a three-way answer
@@ -52,6 +53,34 @@ type satResult struct {
 	copyMBs     float64
 	checkMBs    float64
 	invertMBs   float64
+
+	// log is the event log (#755, devlog.go): every hardware-error line and
+	// the tool's final status, each timed in UTC as it was read. A pointer so
+	// the result stays copyable; allocated on first use.
+	log *devLog
+}
+
+func (r *satResult) logEvent(kind, line string) {
+	if r.log == nil {
+		r.log = &devLog{}
+	}
+	r.log.event(0, time.Now(), kind, line)
+}
+
+// devlogArtifact is the fenced devlog.ndjson: the events, plus the tool's
+// whole-run rates as the one bucket it has (stressapptest reports them only at
+// the end). Empty when there is nothing to say.
+func (r *satResult) devlogArtifact() string {
+	if r.completed {
+		if r.log == nil {
+			r.log = &devLog{}
+		}
+		r.log.sample(0, time.Now(), map[string]float64{"readMBs": r.readMBs(), "writeMBs": r.writeMBs()})
+	}
+	if r.log == nil || r.log.empty() {
+		return ""
+	}
+	return r.log.render(devlogBudget)
 }
 
 // readMBs and writeMBs derive the two directions from the thread mix.
@@ -96,6 +125,7 @@ func rateRe(label string) *regexp.Regexp {
 func (r *satResult) feed(line string) {
 	if strings.Contains(line, "Hardware Error:") {
 		r.sdcDetections++
+		r.logEvent("hardware_error", line)
 		return
 	}
 	if m := completedRe.FindStringSubmatch(line); m != nil {
@@ -129,6 +159,7 @@ func (r *satResult) feed(line string) {
 		return
 	}
 	if strings.Contains(line, "Status: FAIL") {
+		r.logEvent("status", line)
 		if strings.Contains(line, "HW problems") {
 			r.status = statusFailHardware
 		} else {

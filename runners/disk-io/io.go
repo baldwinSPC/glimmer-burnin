@@ -33,6 +33,7 @@ const alignment = 4096
 // keeps the whole buffer reachable and the GC out of the question.
 func alignedBuffer(size int) []byte {
 	raw := make([]byte, size+alignment)
+	//nolint:gosec // read-only address arithmetic, see the comment above
 	offset := int(uintptr(unsafe.Pointer(&raw[0])) % alignment)
 	if offset != 0 {
 		offset = alignment - offset

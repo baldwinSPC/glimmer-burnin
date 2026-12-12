@@ -3,11 +3,13 @@ package envtest
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -122,17 +124,60 @@ func TestAPreflightThatPassesRunsTheBurnIn(t *testing.T) {
 	assertFullyReleased(t, run, node)
 }
 
-// evictAsShippedServiceAccount wires the eviction the manager wires, acting as
-// the operator's service account, so the drain is held to the shipped RBAC.
+var evictionGrantOnce sync.Once
+
+// evictionServiceAccount holds what the chart's drain.allowEviction adds: a
+// ClusterRole made of rbac/eviction-rules.yaml. It is a SEPARATE account from
+// the shipped one so the shipped account keeps exactly the generated role, and
+// the suite's "eviction is not granted by default" check cannot be satisfied
+// or broken by test order.
+const evictionServiceAccount = "burnin-eviction-grant"
+
+func grantEviction(t *testing.T) string {
+	t.Helper()
+	installShippedRBAC(t) // creates the operator namespace
+	user := "system:serviceaccount:" + shippedNamespace + ":" + evictionServiceAccount
+	evictionGrantOnce.Do(func() {
+		name := "burnin-manager-eviction"
+		for _, o := range []client.Object{
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: evictionServiceAccount, Namespace: shippedNamespace}},
+			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: chartRules(t, "eviction-rules.yaml")},
+			&rbacv1.ClusterRoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+				Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: evictionServiceAccount, Namespace: shippedNamespace}},
+			},
+		} {
+			if err := admin.Create(context.Background(), o); err != nil && !apierrors.IsAlreadyExists(err) {
+				t.Fatalf("create %T: %v", o, err)
+			}
+		}
+	})
+	// RBAC is eventually consistent in the authorizer's cache.
+	deadline := time.Now().Add(10 * time.Second)
+	for !can(t, user, "", "pods", "eviction", "create", "default") {
+		if time.Now().After(deadline) {
+			t.Fatal("the eviction grant never took effect")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return user
+}
+
+// evictAsShippedServiceAccount wires the eviction the manager wires, through
+// an account holding only the drain.allowEviction grant (the reconciler's
+// own client stays the shipped account), and tells the reconciler it holds
+// that grant (--allow-eviction).
 func evictAsShippedServiceAccount(t *testing.T, d *driver) {
 	t.Helper()
 	impersonated := rest.CopyConfig(cfg)
-	impersonated.Impersonate = rest.ImpersonationConfig{UserName: installShippedRBAC(t)}
+	impersonated.Impersonate = rest.ImpersonationConfig{UserName: grantEviction(t)}
 	cs, err := kubernetes.NewForConfig(impersonated)
 	if err != nil {
 		t.Fatalf("clientset: %v", err)
 	}
 	d.r.Evict = controller.EvictWithoutRetry(cs.CoreV1().RESTClient())
+	d.r.AllowEviction = true
 }
 
 // tenantPod is a workload already on `node` holding a device.
@@ -305,6 +350,49 @@ func TestADrainEvictsWhatNoBudgetProtects(t *testing.T) {
 		t.Errorf("status.drainStartedAt = %v after the drain completed, want empty", run.Status.DrainStartedAt)
 	}
 	assertFullyReleased(t, run, node)
+}
+
+// TestAnEvictDrainIsRefusedWithoutTheEvictionGrant: installed without
+// drain.allowEviction, the operator holds no pods/eviction permission, so a run
+// asking for an Evict drain is refused at start — Admitted=False, reason
+// EvictionNotGranted — before it cordons anything or touches the tenant.
+func TestAnEvictDrainIsRefusedWithoutTheEvictionGrant(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "drain-nogrant")
+	newNode(t, node)
+	tenantPod(t, ns, "tenant", node)
+
+	create(t,
+		customTest(ns, "smoke", nil),
+		profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "smoke"}),
+		runFor(ns, "run", "acceptance", []string{node}, func(r *burninv1alpha1.BurnInRun) {
+			r.Spec.Target.Drain = &burninv1alpha1.DrainSpec{Mode: burninv1alpha1.DrainEvict}
+		}),
+	)
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "miscompares=0\n"})
+	d.reconcilerOver(asShippedServiceAccount(t)) // AllowEviction unset, as by default
+
+	run := d.run("run", 10)
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error: %s", run.Status.Phase, summarise(run))
+	}
+	c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != burninv1alpha1.ReasonEvictionNotGranted {
+		t.Fatalf("Admitted = %+v, want False/%s", c, burninv1alpha1.ReasonEvictionNotGranted)
+	}
+	if !strings.Contains(c.Message, "drain.allowEviction") {
+		t.Errorf("the condition does not say how to grant eviction: %q", c.Message)
+	}
+	if pod, ok := getPod(t, ns, "tenant"); !ok || pod.DeletionTimestamp != nil {
+		t.Error("the tenant was touched although the run was refused")
+	}
+	if n := getNode(t, node); n.Spec.Unschedulable {
+		t.Error("the node was cordoned by a run that was refused at start")
+	}
+	if pods := d.pods("run"); len(pods) != 0 {
+		t.Error("a runner pod was created for a refused run")
+	}
 }
 
 // TestAFailedNodeStaysHeldUntilReleased: under spec.onFailure the node a run

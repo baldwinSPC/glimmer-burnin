@@ -31,9 +31,20 @@ import (
 // ignoring it is how a report ends up describing three of a run's four
 // deliveries with nothing saying so, and a verdict assembled from part of the
 // record is the one failure mode this package must not have.
+//
+// The walk and every read go through an os.Root opened on dir, so a file that
+// is a symlink out of the directory — or a subdirectory swapped for one while
+// the walk is under way — is an error rather than a read of something the
+// caller never pointed at.
 func LoadDir(dir string) (Input, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Input{}, err
+	}
+	defer func() { _ = root.Close() }()
+
 	var envelopes []*contract.Envelope
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -44,7 +55,7 @@ func LoadDir(dir string) (Input, error) {
 		if d.Name() == PerDeviceArtifact {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		data, err := root.ReadFile(filepath.FromSlash(path))
 		if err != nil {
 			return err
 		}

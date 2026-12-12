@@ -37,13 +37,13 @@ func nodeMask(ids []int) []uintptr {
 func bindThreadToNodeOS(n numaNode) error {
 	mask := nodeMask([]int{n.id})
 	if _, _, e := syscall.RawSyscall(syscall.SYS_SET_MEMPOLICY, mpolBind,
-		uintptr(unsafe.Pointer(&mask[0])), uintptr(len(mask)*64)); e != 0 {
+		uintptr(unsafe.Pointer(&mask[0])), uintptr(len(mask)*64)); e != 0 { //nolint:gosec // G103: syscall ABI takes the node mask's address
 		return e
 	}
 	if len(n.cpus) > 0 {
 		cm := nodeMask(n.cpus)
 		if _, _, e := syscall.RawSyscall(syscall.SYS_SCHED_SETAFFINITY, 0,
-			uintptr(len(cm)*8), uintptr(unsafe.Pointer(&cm[0]))); e != 0 {
+			uintptr(len(cm)*8), uintptr(unsafe.Pointer(&cm[0]))); e != 0 { //nolint:gosec // G103: syscall ABI takes the CPU mask's address
 			return e
 		}
 	}
