@@ -38,12 +38,81 @@ soak is admitted only when two slots are free, and never at the default cap of 1
 (the run refuses at start with that explanation). **A Group needs
 `maxConcurrentNodes >= ` its target count**, refused at start otherwise.
 
+**A mixed-load stage counts as its longest member.** Profile entries that share
+a `stage` name run at the same time on each node, so `status.estimate` and
+`burnin plan estimate` add the stage's longest member once, not the sum of its
+members, and add no retries for them (a stage member is never retried; see
+below). Rows marked `[stage <name>]` in the CLI's table overlap; summing them
+overstates the run.
+
 ### Getting capacity back now
 
 `spec.cancel` with `CancelImmediate` is the tool. It is not graceful and is not
 meant to be: it exists for the case where somebody needs the hardware back this
 minute. A cancelled run's results are kept and its verdict is `Cancelled`, which
 is terminal and is never a hardware finding.
+
+---
+
+## Combined load: several runners on one node at once
+
+Many faults show only under combined load: VRM droop when the GPUs and the host
+draw together, thermal coupling between neighbouring parts, PCIe or NVLink errors
+once the board is hot. A runner on its own passes on a node that fails all of
+them together. A **mixed-load stage** runs them together:
+[`config/samples/combined-load.yaml`](../config/samples/combined-load.yaml) holds
+a thermal soak, a power swing, a Node-scope NCCL all-reduce and a host memory
+stress on each node as one stage.
+
+```yaml
+spec:
+  tests:
+    - {testRef: combined-compute, stage: combined}
+    - {testRef: combined-power,   stage: combined}
+    - {testRef: combined-fabric,  stage: combined}
+    - {testRef: combined-memory,  stage: combined}
+```
+
+What the operator does with a stage:
+
+- **One window.** Every member that honours a duration is pinned to the
+  longest member duration, so the node carries every load for the whole stage.
+- **One start.** The members launch in the same pass. Under the load-shaping
+  annotation they share **one** start-jitter draw, keyed on the stage, so all of
+  them start at the same moment; the run's ramp is their shared warm-up. A
+  power-swing member jitters with the stage; only when the run pins a
+  rack-synchronised power-swing schedule does the whole stage skip the jitter.
+- **One unit of load.** The first member takes the node's concurrency slot and
+  the rest find the node already held. The rack gate and budget, the
+  BurnInPolicy and every BurnInFacilityCeiling count the node **once**, at its
+  declared full-load draw (`burnin.glimmer.ai/power-watts`, or the ceiling's
+  `nodeWatts`). That figure is the whole node under load, which is what a
+  combined load is. The API has no per-test power figure to add up.
+- **No double-booked devices.** At start, before anything is cordoned, the
+  members' requests are summed per resource (each resolved for the node's
+  vendor) and held against every target's allocatable. A stage that does not
+  fit, such as two members each asking for the whole board, is refused as
+  `InfeasibleStage`, naming the resource and both figures. Split the board
+  between the members instead: the sample gives 4, 2 and 2 of an 8-GPU node to
+  the soak, the swing and the collective.
+- **Each member keeps its own verdict**, judged on its own thresholds.
+  `status.stages` adds one fail-closed verdict per (stage, node): any member
+  Failed fails it; an Error, or members whose final attempts never overlapped,
+  makes it an Error.
+- **No retries.** A stage member is never retried, whatever
+  `retryOnErrorLimit` says. Its partners have usually finished by then, so the
+  retry would run alone and its pass would describe a load the node never
+  carried. Its Error stands, and the stage is an Error with it.
+
+Members must be adjacent in the profile, Node scope, not out-of-band, neither
+segmented nor repeated, and there must be at least two; the run is refused at
+start otherwise. Pair-scope fabric tests (`fabric-soak`, `fabric-bw`) span two
+nodes and cannot join a stage; the Node-scope `nccl` collective is the fabric
+load. It runs its sweep and exits rather than filling the window
+(`BURNIN_NCCL_ITERS` lengthens it).
+
+`burnin run` refuses a staged profile: it executes tests one after another, so
+it could never apply the combined load. Run it under the operator.
 
 ---
 
@@ -392,6 +461,89 @@ definition is shared by every run that uses it.
 On a bare host, `burnin run --results-dir` segments a soak the same way, with
 the same fold, and `burnin resume` continues one after a reboot or a dropped
 session; see [bare-metal.md](bare-metal.md#soaks-that-survive-a-dropped-session-and-a-reboot).
+
+---
+
+## Thermal and power cycling
+
+A steady-state soak holds a part at one temperature. Faults from thermal
+expansion (a cracked solder joint, a connector that loses contact, a cold plate
+that lifts) open and close as the part heats and cools, so a soak at a constant
+temperature does not find them. `soak.thermalCycle` turns a segmented soak into
+a cycling soak. Each segment is one **load** phase, and after it the node
+**cools down** and a **health test** must pass before the next load:
+
+```yaml
+spec:
+  kind: thermal-soak
+  durationSeconds: 7200       # 8 cycles of 900 s load
+  soak:
+    segmentSeconds: 900       # load dwell: one cycle's load window
+    thermalCycle:
+      idleSeconds: 900        # cool-down dwell, node held and idle
+      healthTest: health      # a Node-scope test in the same profile, e.g. host-health
+      maxEccGrowth: 0         # the default
+      powerCycleTest: reboot  # optional: a node-cycle test (PowerCycle or Reboot)
+  thresholds:
+    - {metric: thermalSwingMinC, comparison: GreaterThanOrEqual, value: "30"}
+```
+
+There is one cycle per segment, `ceil(durationSeconds / segmentSeconds)` of
+them, and the run proceeds like this:
+
+1. **Baseline.** The health test runs once before any load. Its device counts
+   (`deviceCount`, `devicesVisible`, `acceleratorCount`) and lifetime ECC
+   counters (`eccUncorrectedLifetime`, `remappedRows`) are what every later
+   check is compared with.
+2. **Load.** One ordinary soak segment. Everything above still applies: the
+   fold, interruptions, `abortEarly`, and the gates on the aggregate.
+3. **Power cycle** (only with `powerCycleTest`). The named node-cycle test's
+   method is used, under the same bounds as node-cycle itself:
+   `--allow-node-cycling` must allow it, the node must be cordoned when the
+   action is taken, and the boot ID is recorded before the action pod exists.
+   The node must come back under a new boot ID and report Ready within the
+   node-cycle test's `readyTimeoutSeconds`. With a power cycle, the soak may
+   have at most 50 cycles, the node-cycle bound.
+4. **Cool-down.** The node stays cordoned and held, with nothing of the run on
+   it, until `idleSeconds` have passed since the load window ended.
+5. **Health.** The health test runs again, and then the next load starts. After
+   the last cycle's health check, the soak's verdict is rendered.
+
+**It fails closed.** Any of the following fails the soak immediately, at the
+cycle where it happened:
+
+- a device count lower than the baseline;
+- a baseline device or ECC reading that the health test no longer reports;
+- lifetime ECC growth over the baseline greater than `maxEccGrowth`;
+- a health test that fails, or that skips after it measured at baseline.
+
+A health or power-cycle pod that malfunctions is an `Error` and uses the run's
+`retryOnErrorLimit`, as an errored segment does. A node that rebooted but did
+not come back Ready in time is a `Fail`. A node whose boot ID never changed is an
+`Error`, because the power cycle was never carried out.
+
+The verdict on the last load window waits for that window's cool-down and
+health check. This means a part that loses a device on its final contraction
+has not already passed, and a gate on the loop's own metrics is judged once
+those metrics exist. The operator adds three metrics to the aggregate:
+
+| metric | meaning |
+|---|---|
+| `thermalCyclesCompleted` | cycles whose post-cycle health check passed |
+| `thermalSwingMinC` | the smallest swing of any cycle: the load window's peak (`gpuTempC`, else `tempJunctionMaxC`) minus the health test's reading after the cool-down. Absent when no cycle had both readings, so a gate on it then fails closed |
+| `thermalEccGrowth` | lifetime ECC growth over the baseline at the last check |
+
+Use a health test that reports a temperature (`host-health` does) if you want a
+swing at all, and one that reports ECC counters if you want the ECC gate to mean
+anything. A health test that reports neither still checks that the part works,
+and the soak windows' own `eccErrors` can still be gated as usual.
+
+Progress is stored in `status.results[].thermalCycle`: the stage, the cycle, the
+baseline, and one record per cycle (peak, idle, swing, ECC growth; the last 64
+are kept). A manager restart, or the node's own reboot, resumes the loop from
+there. The health test and the node-cycle test also run on their own, in profile
+order, like a node-cycle test's `probeTest`. `burnin run` refuses
+`thermalCycle`: the loop needs the operator to drive it.
 
 ---
 

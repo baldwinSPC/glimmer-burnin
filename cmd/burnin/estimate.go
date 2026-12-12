@@ -29,8 +29,10 @@ FLAGS
   --node-watts            average per-node draw under load, for an energy figure
 
 The arithmetic is docs/soaks.md's, per test: ceil(nodes / cap) waves of
-repeats x duration, with a segmented soak rounded up to whole segments. It
-does not model scheduling, image pulls or cordon time; treat it as a floor.
+repeats x duration, with a segmented soak rounded up to whole segments. A
+mixed-load stage's members run at the same time, so the totals count the
+stage once, at its longest member. It does not model scheduling, image pulls
+or cordon time; treat it as a floor.
 `
 
 func runEstimate(args []string, out io.Writer) error {
@@ -74,7 +76,13 @@ func runEstimate(args []string, out io.Writer) error {
 		if err != nil {
 			return exitWith(exitError, err)
 		}
-		tests = append(tests, plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants)...)
+		cells := plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants)
+		// Every cell joins its entry's stage, as the operator plans it, so the
+		// stage is costed as its longest member rather than the sum.
+		for k := range cells {
+			cells[k].Stage = pt.Stage
+		}
+		tests = append(tests, cells...)
 	}
 	e, err := plan.EstimateRun(plan.EstimateInput{
 		Tests: tests, Targets: nodes, MaxConcurrentNodes: cap,
@@ -102,6 +110,9 @@ func printEstimate(w io.Writer, profile string, e plan.Estimate, retries, energy
 		if t.AssumedDefaultDuration {
 			mark = " *"
 		}
+		if t.Stage != "" {
+			mark += " [stage " + t.Stage + "]"
+		}
 		fmt.Fprintf(w, "%-32s %-6s %5d %12s %5d %14s%s\n", t.Name, scope, t.Waves,
 			(time.Duration(t.ExecutionSeconds) * time.Second).String(), t.ExecutionsPerNode, human(t.Wall), mark)
 	}
@@ -112,6 +123,12 @@ func printEstimate(w io.Writer, profile string, e plan.Estimate, retries, energy
 	fmt.Fprintf(w, "node-hours  %.1f\n", e.NodeHours)
 	if energy {
 		fmt.Fprintf(w, "energy      %.1f kWh\n", e.KWh)
+	}
+	for _, t := range e.Tests {
+		if t.Stage != "" {
+			fmt.Fprintf(w, "\n[stage] members run at the same time; the totals count each stage once, at its longest member.\n")
+			break
+		}
 	}
 	for _, t := range e.Tests {
 		if t.AssumedDefaultDuration {

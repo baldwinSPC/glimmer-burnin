@@ -51,6 +51,9 @@ cover.out
 /redfish-oob
 /vram-pattern
 /vram-pattern-rocm
+/pcie-link-soak
+/pcie-link-soak-rocm
+/gpudirect-storage
 /cpu-bench
 /cpu-soak
 /disk-soak
@@ -60,6 +63,8 @@ cover.out
 /power-swing
 /rvs-diag
 /power-swing-rocm
+/p2p-link-soak
+/p2p-link-soak-rocm
 /tcp-baseline
 /thermal-soak
 /thermal-soak-rocm

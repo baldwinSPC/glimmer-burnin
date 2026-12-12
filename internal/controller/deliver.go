@@ -37,7 +37,7 @@ func (r *BurnInRunReconciler) deliverPhase(
 	sinks []string,
 	phase burninv1alpha1.RunPhase,
 ) bool {
-	return r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), false, time.Time{}).ok
+	return r.deliverOwed(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase))
 }
 
 // conditionDeliveryFailed marks a terminal delivery that was given up on.
@@ -104,7 +104,7 @@ func (r *BurnInRunReconciler) deliverTestCompleted(
 	sinks []string,
 	key string,
 ) bool {
-	return r.deliver(ctx, run, sinks, contract.ReasonTestCompleted, sink.TestKey(key), false, time.Time{}).ok
+	return r.deliverOwed(ctx, run, sinks, contract.ReasonTestCompleted, sink.TestKey(key))
 }
 
 // deliverCheckpoint sends the cumulative mid-run snapshot.

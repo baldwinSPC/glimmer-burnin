@@ -495,7 +495,17 @@ raising `maxConcurrentNodes` or `deadlineSeconds` afterwards does nothing.
 `nodePower` rule or `nodePowerWatts`. A run counts as the most nodes it can
 drive at once — min(admitted `maxConcurrentNodes`, targets) — and, for power,
 the hungriest that many of its targets. A run that would take the total past a
-ceiling is refused with reason `FacilityCeilingReached`, never queued.
+ceiling waits when it has `spec.admission: Queue` — `Pending`,
+`Admitted=False`, reason `Queued`, the message naming the ceiling in numbers —
+and is admitted when headroom frees. The order is first-come first-served:
+runs still waiting count as ahead of every later run, so a later run cannot
+take headroom an earlier one is waiting for, and a wide run is never starved by
+a stream of narrow ones. `startingDeadlineSeconds` bounds that wait as it
+bounds a wait for busy targets. Without `Queue` the run is refused with reason
+`FacilityCeilingReached`. Either way a run is refused outright when it could
+never fit on its own, or when one of its own targets has no known draw under
+`maxPowerWatts`; a run ahead of it on a node of unknown draw blocks it (waiting
+or refused) until that run is gone.
 
 ```yaml
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -847,6 +857,17 @@ ramp reads those stamps uncached; a held node without one counts as loaded long
 ago. Held-back work reports `RackCapacity=False`, reason `RackRamping`, and
 wakes when the oldest step in the interval ages out. A Pair or Group that brings
 more nodes in one rack to load at once than one step allows is refused at start.
+
+**A staged ramp per power domain.** The rack ramp counts one rack, so racks
+ramping at the same time in one row or behind one PDU step that domain up as
+fast as all of them together. A `BurnInFacilityCeiling` with `rampNodesPer` and
+`rampIntervalSeconds` counts the ramp over each of its domains instead
+(`topologyKey`, or the whole cluster when it has none): at most that many of the
+domain's nodes may go from idle to load within any interval, counting every run
+and every rack, from the same `loaded-since` stamps (read uncached). A launch
+over it waits with `FacilityCeiling=False` and is ordered oldest-waiter first
+like any other ceiling hold. Both halves are required together; a ceiling may
+set only a ramp.
 
 Not yet: cross-run ordering of rack slots — when several started runs wait on
 the same rack, whichever reconciles first after a slot frees takes it. The

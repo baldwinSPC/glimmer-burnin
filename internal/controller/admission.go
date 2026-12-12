@@ -378,7 +378,7 @@ func (r *BurnInRunReconciler) admit(
 	}
 	if found != nil && !forced(run) {
 		if queued(run) {
-			return r.wait(ctx, run, sinks, found, ahead)
+			return r.wait(ctx, run, sinks, ahead, conflictHold(run, found))
 		}
 		message := fmt.Sprintf(
 			"refused: %s is already testing %s. Two burn-ins on one node are two full-power "+
@@ -391,13 +391,24 @@ func (r *BurnInRunReconciler) admit(
 	}
 
 	if policy != nil {
-		message, err := r.checkFacility(ctx, policy, run, targets)
+		v, err := r.checkFacility(ctx, policy, run, targets)
 		if err != nil {
 			return false, ctrl.Result{}, err
 		}
-		if message != "" {
+		if v.refuse != "" {
 			run.Status.QueuePosition = 0
-			return r.refuseWith(ctx, run, sinks, burninv1alpha1.ReasonFacilityCeiling, message)
+			return r.refuseWith(ctx, run, sinks, burninv1alpha1.ReasonFacilityCeiling, v.refuse)
+		}
+		if v.breach != "" {
+			// Over the room's headroom NOW. A queued run waits for it in
+			// admission order; any other run is refused, as it always was.
+			if queued(run) {
+				return r.wait(ctx, run, sinks, v.ahead, facilityHold(policy, v.breach))
+			}
+			run.Status.QueuePosition = 0
+			return r.refuseWith(ctx, run, sinks, burninv1alpha1.ReasonFacilityCeiling,
+				"refused: "+v.breach+". No node was cordoned. Re-create the run when load has come down, "+
+					"or set spec.admission: Queue to wait for headroom")
 		}
 	}
 
@@ -478,8 +489,54 @@ func (r *BurnInRunReconciler) setAdmitted(run *burninv1alpha1.BurnInRun, status 
 // hardware that is already free.
 const queuePollInterval = 15 * time.Second
 
-// wait keeps a queued run Pending, saying who it is waiting behind, or refuses
-// it once it has waited past its starting deadline.
+// queueHold is what a queued run is waiting for, in the words each message
+// about it needs.
+type queueHold struct {
+	// behind names what the run waits behind, for the cancel message.
+	behind string
+	// detail is behind with what it holds, for the starting-deadline refusal.
+	detail string
+	// waiting is the Admitted message while the run waits; it is formatted
+	// with the run's position.
+	waiting func(position int) string
+	// logMsg and logKV are the operator log line when the wait changes.
+	logMsg string
+	logKV  []any
+}
+
+// conflictHold is a run waiting behind another run holding its targets.
+func conflictHold(run *burninv1alpha1.BurnInRun, found *conflict) queueHold {
+	who := found.describeFor(run.Namespace)
+	return queueHold{
+		behind: who,
+		detail: fmt.Sprintf("%s (holding %s)", who, strings.Join(found.nodes, ", ")),
+		waiting: func(ahead int) string {
+			return fmt.Sprintf("queued: position %d — %d active run(s) ahead on these targets, the first of them %s. "+
+				"Admitted first-come first-served as they finish", ahead, ahead, who)
+		},
+		logMsg: "run queued behind another run holding its targets",
+		logKV:  []any{"blockingRun", found.run.Namespace + "/" + found.run.Name, "nodes", found.nodes},
+	}
+}
+
+// facilityHold is a run waiting for headroom under the BurnInPolicy facility
+// ceilings. breach says which ceiling, in numbers, and never names a run.
+func facilityHold(p *burninv1alpha1.BurnInPolicy, breach string) queueHold {
+	who := fmt.Sprintf("the facility ceiling in BurnInPolicy %q", p.Name)
+	return queueHold{
+		behind: who,
+		detail: fmt.Sprintf("%s (%s)", who, breach),
+		waiting: func(ahead int) string {
+			return fmt.Sprintf("queued: position %d — waiting for facility headroom: %s. Runs waiting for "+
+				"headroom are admitted first-come first-served as load comes down", ahead, breach)
+		},
+		logMsg: "run queued for facility headroom",
+		logKV:  []any{"policy", p.Name, "breach", breach},
+	}
+}
+
+// wait keeps a queued run Pending, saying what it is waiting behind, or
+// refuses it once it has waited past its starting deadline.
 //
 // It writes status only when what it says has changed, so a run queued for a
 // day behind a long soak is not a status write every fifteen seconds.
@@ -487,8 +544,8 @@ func (r *BurnInRunReconciler) wait(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
 	sinks []string,
-	found *conflict,
 	ahead int,
+	hold queueHold,
 ) (bool, ctrl.Result, error) {
 	// A queued run holds nothing, so cancelling it is immediate and has
 	// nothing to clean up — and it must be possible, or the only way out of a
@@ -496,7 +553,7 @@ func (r *BurnInRunReconciler) wait(
 	if cancelRequested(run) {
 		run.Status.QueuePosition = 0
 		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonQueued,
-			fmt.Sprintf("cancelled while queued behind %s; no hardware was tested", found.describeFor(run.Namespace)))
+			fmt.Sprintf("cancelled while queued behind %s; no hardware was tested", hold.behind))
 		res, err := r.terminate(ctx, run, sinks, burninv1alpha1.RunCancelled)
 		return false, res, err
 	}
@@ -505,9 +562,9 @@ func (r *BurnInRunReconciler) wait(
 		waited := r.now().Sub(run.CreationTimestamp.Time)
 		if waited >= time.Duration(*d)*time.Second {
 			message := fmt.Sprintf(
-				"refused: queued for %s behind %s (holding %s), past startingDeadlineSeconds %d. "+
+				"refused: queued for %s behind %s, past startingDeadlineSeconds %d. "+
 					"No hardware was tested here.",
-				waited.Round(time.Second), found.describeFor(run.Namespace), strings.Join(found.nodes, ", "), *d)
+				waited.Round(time.Second), hold.detail, *d)
 			run.Status.QueuePosition = 0
 			r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonStartingDeadlineExceeded, message)
 			res, err := r.refuse(ctx, run, sinks, message)
@@ -515,17 +572,14 @@ func (r *BurnInRunReconciler) wait(
 		}
 	}
 
-	message := fmt.Sprintf(
-		"queued: position %d — %d active run(s) ahead on these targets, the first of them %s. "+
-			"Admitted first-come first-served as they finish", ahead, ahead, found.describeFor(run.Namespace))
+	message := hold.waiting(ahead)
 	prev := apimeta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionRunAdmitted)
 	unchanged := run.Status.QueuePosition == int32(ahead) &&
 		run.Status.Phase == burninv1alpha1.RunPending &&
 		prev != nil && prev.Reason == burninv1alpha1.ReasonQueued &&
 		prev.Message == clampConditionMessage(message)
 	if !unchanged {
-		log.FromContext(ctx).Info("run queued behind another run holding its targets",
-			"run", run.Name, "position", ahead, "blockingRun", found.run.Namespace+"/"+found.run.Name, "nodes", found.nodes)
+		log.FromContext(ctx).Info(hold.logMsg, append([]any{"run", run.Name, "position", ahead}, hold.logKV...)...)
 		run.Status.Phase = burninv1alpha1.RunPending
 		run.Status.QueuePosition = int32(ahead)
 		run.Status.ObservedGeneration = run.Generation

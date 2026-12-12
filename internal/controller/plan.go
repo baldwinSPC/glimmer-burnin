@@ -263,6 +263,9 @@ func buildPlanWithLabels(
 	if err := refuseUnresolvableCycleProbe(tests); err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseMisplacedThermalCycle(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseUnreachableAxes(tests); err != nil {
 		return nil, err
 	}
