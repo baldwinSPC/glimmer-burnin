@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -272,4 +274,70 @@ func (c *countingReader) List(ctx context.Context, list client.ObjectList, opts 
 		c.runLists++
 	}
 	return c.Reader.List(ctx, list, opts...)
+}
+
+// The index is read one key at a time, and between two of those reads another
+// run can move from one key to another: an older run pins its plan, leaving
+// unpinnedRunKey for its node keys. Read the node keys first and that run is
+// in neither answer — not yet under its node when the node was read, no longer
+// unpinned when unpinned was — so the younger run admits beside it. This was
+// the intermittent double admission in TestConcurrentReconciles (#983); here
+// the older run pins at exactly that moment, every time.
+func TestAdmissionIndex_ARunPinningBetweenIndexReadsIsStillFound(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-85a9"),
+		smokeTest("fp4"),
+		profile("acceptance", nil, false, testRef("fp4")),
+		withCreation(newRun("older", "acceptance", "spark-85a9"), time.Unix(1749999000, 0).UTC()),
+		withCreation(newRun("younger", "acceptance", "spark-85a9"), time.Unix(1750000000, 0).UTC()),
+	).indexed()
+
+	// A second worker, reconciling the older run against the same store.
+	other := h.newReconciler()
+	other.AdmissionIndex = true
+	mid := &pinsBetweenIndexReads{Client: h.c, advance: func() {
+		for i := 0; i < 5; i++ {
+			if _, pinned, _ := loadPlan(h.run("older")); pinned {
+				return
+			}
+			if _, err := other.Reconcile(context.Background(), ctrl.Request{
+				NamespacedName: types.NamespacedName{Namespace: "burnin", Name: "older"}}); err != nil {
+				t.Fatalf("reconcile older: %v", err)
+			}
+		}
+		t.Fatal("setup: the older run never pinned its plan")
+	}}
+	h.r.Client, h.r.APIReader = mid, h.c
+
+	h.reconcile("younger")
+	if !mid.fired {
+		t.Fatal("setup: admission never read the index, so nothing was tested")
+	}
+	h.assertRefusedForBusyTargets("younger", "older")
+}
+
+// pinsBetweenIndexReads runs advance once, straight after the first indexed
+// run list has been answered and before the next one is asked.
+type pinsBetweenIndexReads struct {
+	client.Client
+	advance func()
+	fired   bool
+}
+
+func (p *pinsBetweenIndexReads) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := p.Client.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if _, ok := list.(*burninv1alpha1.BurnInRunList); !ok || p.fired {
+		return nil
+	}
+	lo := (&client.ListOptions{}).ApplyOptions(opts)
+	if lo.FieldSelector == nil {
+		return nil
+	}
+	if _, found := lo.FieldSelector.RequiresExactMatch(indexRunHeldNode); found {
+		p.fired = true
+		p.advance()
+	}
+	return nil
 }
