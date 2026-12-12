@@ -4575,7 +4575,7 @@ var registry = map[string]Metric{
 	},
 	"cpuPackagePowerW": {
 		Name: "cpuPackagePowerW", Unit: UnitWatts,
-		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled \"Grace Power Socket\" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a where neither is readable, which is the default for an unprivileged pod on x86; never 0",
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled \"Grace Power Socket\" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a only where neither EXISTS (an x86 host has no Grace meter); omitted, never 0, where one exists and could not be read for the whole run, which is the default for an unprivileged pod on x86 (energy_uj is root-only)",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -4587,7 +4587,7 @@ var registry = map[string]Metric{
 	},
 	"cpuPackageTempPeakC": {
 		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
-		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace). cpuTempSource says which. n/a where none is readable",
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace; never looked for on x86). cpuTempSource says which. n/a only where no such sensor exists; omitted where one exists and some sample could not read it, as a peak over the readable rest could be lower than the truth",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -4664,6 +4664,20 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceCorrectedPerHour": {
+		Name: "cpuMceCorrectedPerHour", Unit: UnitNone,
+		Description:  "cpuMceCorrected scaled to an hour of the run's wall time: the corrected-rate ceiling, comparable across run lengths. Lines, not events, as cpuMceCorrected (one x86 event can print two). Omitted as cpuMceCorrected, and for a run under one second",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceUnattributed": {
+		Name: "cpuMceUnattributed", Unit: UnitNone,
+		Description:  "machine-check lines (corrected and uncorrected) counted in cpuMceCorrected or cpuMceUncorrected that no socket could be named for: every line but an x86 bank record (events logged, GHES, EDAC, memory_failure), and a bank record whose CPU has no readable physical_package_id. The attributed rest is printed per socket as cpuMceSocket<N>Corrected and cpuMceSocket<N>Uncorrected. Omitted as cpuMceCorrected",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"cpuMceSource": {
 		Name: "cpuMceSource", Unit: UnitNone,

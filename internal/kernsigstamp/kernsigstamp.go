@@ -251,9 +251,10 @@ struct MachineCheckRow {
   const char *requires_; // substring the line must contain first; "" for none
 };
 
-inline const std::vector<MachineCheckRow> &machineCheckRows() {
-  static const std::vector<MachineCheckRow> rows = {
 `)
+	b.WriteString("// Group 1 is the logical CPU of an x86 bank record, for socket attribution.\n")
+	fmt.Fprintf(&b, "inline const char *kMachineCheckCpuPattern = R\"sig(%s)sig\";\n\n", kernsig.MachineCheckCPU)
+	b.WriteString("inline const std::vector<MachineCheckRow> &machineCheckRows() {\n  static const std::vector<MachineCheckRow> rows = {\n")
 	for _, r := range kernsig.MachineChecks {
 		fmt.Fprintf(&b, "      {%q, %s, R\"sig(%s)sig\", %q},\n", r.Class, cxxSev[r.Severity], r.Pattern, r.Requires)
 	}

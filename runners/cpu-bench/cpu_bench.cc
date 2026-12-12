@@ -459,28 +459,17 @@ int main() {
   const std::string mceReportingPath = cpubench::errorReportingPath("", aarch64);
   cpubench::MachineCheckTally mce;
   cpubench::FreqWindow freq;
-  double gracePowerSum = 0;
-  long gracePowerSamples = 0;
+  // Written by the sampling thread only, read after it is joined.
+  cpubench::SampledSeries temp, gracePower;
   const char *tempSource = "none";
   const double tStart = now();
   std::atomic<bool> sampling{true};
-  std::atomic<double> peakTemp{-1};
   std::thread tempThread([&] {
     while (sampling.load()) {
       double c = 0;
-      if (cpubench::hottestCpuTempC("", &c)) {
-        tempSource = "hwmon";
-      } else if (aarch64 && cpubench::hottestThermalZoneC("", "acpitz", &c)) {
-        tempSource = "acpitz";
-      } else {
-        c = -1;
-      }
-      if (c >= 0 && c > peakTemp.load()) peakTemp.store(c);
+      temp.add(cpubench::cpuTempC("", aarch64, &c, &tempSource), c);
       double w = 0;
-      if (!energy0.ok && cpubench::gracePowerW("", &w)) {
-        gracePowerSum += w;
-        ++gracePowerSamples;
-      }
+      if (!energy0.ok) gracePower.add(cpubench::gracePower("", &w), w);
       const std::vector<int> loaded = loadedCpus();
       if (!loaded.empty()) freq.add(cpubench::readCurFreq("", loaded));
       kmsgWatch.Collect([&](const burnin::kmsg::Record &r) { mce.observe(r.msg); });
@@ -495,21 +484,43 @@ int main() {
     tempThread.join();
     unsigned long long uj = 0;
     const double wall = now() - tStart;
+    // Power: n/a only where no energy counter and no Grace meter EXISTS (an
+    // x86 host has no Grace meter, so an unreadable RAPL there is omitted, not
+    // n/a); one that exists and could not be read, or went backwards, omits it.
     double powerW = -1;
     const char *powerSource = "none";
-    if (wall > 0 && cpubench::energyDeltaUj(energy0, cpubench::readPackageEnergy(""), &uj)) {
-      powerW = static_cast<double>(uj) / 1e6 / wall;
-      powerSource = "energy_counter";
-    } else if (!energy0.ok && gracePowerSamples > 0) {
-      powerW = gracePowerSum / static_cast<double>(gracePowerSamples);
+    cpubench::Reading power = cpubench::Reading::kUnreadable;
+    if (energy0.ok) {
+      if (wall > 0 && cpubench::energyDeltaUj(energy0, cpubench::readPackageEnergy(""), &uj)) {
+        powerW = static_cast<double>(uj) / 1e6 / wall;
+        powerSource = "energy_counter";
+        power = cpubench::Reading::kOk;
+      }
+    } else if (gracePower.state() == cpubench::Reading::kOk) {
+      powerW = gracePower.mean();
       powerSource = "acpi_power_meter";
+      power = cpubench::Reading::kOk;
+    } else if (gracePower.state() == cpubench::Reading::kAbsent && !energy0.present) {
+      power = cpubench::Reading::kAbsent;
     }
-    if (powerW >= 0) std::printf("cpuPackagePowerW=%.2f\n", powerW);
-    else std::printf("cpuPackagePowerW=n/a\n");
+    if (power == cpubench::Reading::kOk) std::printf("cpuPackagePowerW=%.2f\n", powerW);
+    else if (power == cpubench::Reading::kAbsent) std::printf("cpuPackagePowerW=n/a\n");
+    else std::fprintf(stderr, "cpu-bench: a package energy counter or Grace power meter exists but could not be read "
+                              "for the whole run (energy_uj is root-only on most kernels); cpuPackagePowerW is omitted\n");
     std::printf("cpuPackagePowerSource=%s\n", sanitizeValue(powerSource).c_str());
-    if (peakTemp.load() >= 0) std::printf("cpuPackageTempPeakC=%.1f\n", peakTemp.load());
-    else std::printf("cpuPackageTempPeakC=n/a\n");
-    std::printf("cpuTempSource=%s\n", sanitizeValue(peakTemp.load() >= 0 ? tempSource : "none").c_str());
+    switch (temp.state()) {
+      case cpubench::Reading::kOk:
+        std::printf("cpuPackageTempPeakC=%.1f\n", temp.peak());
+        break;
+      case cpubench::Reading::kAbsent:
+        std::printf("cpuPackageTempPeakC=n/a\n");
+        break;
+      case cpubench::Reading::kUnreadable:
+        std::fprintf(stderr, "cpu-bench: a CPU temperature sensor exists but some sample could not read it; "
+                             "cpuPackageTempPeakC is omitted\n");
+        break;
+    }
+    std::printf("cpuTempSource=%s\n", sanitizeValue(temp.state() == cpubench::Reading::kOk ? tempSource : "none").c_str());
 
     // Thermal throttle: events between the first read and this one.
     unsigned long long coreEv = 0, pkgEv = 0;
@@ -568,6 +579,20 @@ int main() {
       std::printf("cpuMceSource=kmsg\n");
       std::printf("cpuMceCorrected=%ld\n", mce.corrected);
       std::printf("cpuMceUncorrected=%ld\n", mce.uncorrected);
+      double perHour = 0;
+      if (cpubench::correctedPerHour(mce.corrected, wall, &perHour)) std::printf("cpuMceCorrectedPerHour=%.1f\n", perHour);
+      std::set<int> podSockets;
+      for (int c : cpus) {
+        const int pkg = cpubench::packageOf("", c);
+        if (pkg >= 0) podSockets.insert(pkg);
+      }
+      for (int sk : mce.sockets(podSockets)) {
+        const auto co = mce.correctedBySocket.find(sk);
+        const auto un = mce.uncorrectedBySocket.find(sk);
+        std::printf("cpuMceSocket%dCorrected=%ld\n", sk, co == mce.correctedBySocket.end() ? 0L : co->second);
+        std::printf("cpuMceSocket%dUncorrected=%ld\n", sk, un == mce.uncorrectedBySocket.end() ? 0L : un->second);
+      }
+      std::printf("cpuMceUnattributed=%ld\n", mce.unattributed);
       for (const auto &kv : mce.byClass) std::fprintf(stderr, "cpu-bench: machine check %s: %ld\n", kv.first.c_str(), kv.second);
     } else {
       std::printf("cpuMceSource=none\n");
