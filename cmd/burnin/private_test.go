@@ -22,7 +22,7 @@ func mode(t *testing.T, path string) os.FileMode {
 func TestResultsAreCreatedPrivate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "results")
 	plan := localrun.Plan{Tests: []localrun.PlannedTest{{Name: "compute-smoke", Required: true}}}
-	if err := writeResults(dir, sampleReport(), nil, plan, ""); err != nil {
+	if err := writeResults(dir, sampleReport(), nil, plan); err != nil {
 		t.Fatal(err)
 	}
 	if err := sealDir(dir); err != nil {
@@ -178,57 +178,59 @@ func TestMergeRefusesUnsealedOrEditedInputs(t *testing.T) {
 	if err := writeJSON(filepath.Join(dir, "ranks", "rank-00.json"), rankRec(0, 2, "a")); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyInputs([]string{dir}); err == nil || !strings.Contains(err.Error(), "not sealed") {
+	if _, err := checkSeals([]string{dir}, false); err == nil || !strings.Contains(err.Error(), "not sealed") {
 		t.Errorf("unsealed input: err = %v", err)
 	}
 	if err := sealDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyInputs([]string{dir}); err != nil {
+	if _, err := checkSeals([]string{dir}, false); err != nil {
 		t.Errorf("sealed input refused: %v", err)
 	}
 	if err := writeJSON(filepath.Join(dir, "ranks", "rank-00.json"), rankRec(0, 2, "tampered")); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyInputs([]string{dir}); err == nil || !strings.Contains(err.Error(), "has changed") {
+	if _, err := checkSeals([]string{dir}, false); err == nil || !strings.Contains(err.Error(), "has changed") {
 		t.Errorf("edited input: err = %v", err)
 	}
-}
-
-func TestMergeRequiresOneRunNonce(t *testing.T) {
-	rec := func(rank int, nonce string) rankRecord {
-		r := rankRec(rank, 3, "n")
-		r.RunNonce = nonce
-		return r
-	}
-	if err := checkRunNonces([]rankRecord{rec(0, "run-aaaaaaaa"), rec(1, "run-aaaaaaaa")}); err != nil {
-		t.Errorf("matching nonces refused: %v", err)
-	}
-	if err := checkRunNonces([]rankRecord{rec(0, "run-aaaaaaaa"), rec(1, "run-bbbbbbbb")}); err == nil || !strings.Contains(err.Error(), "different runs") {
-		t.Errorf("differing nonces: err = %v", err)
-	}
-	if err := checkRunNonces([]rankRecord{rec(0, "run-aaaaaaaa"), rec(2, "")}); err == nil || !strings.Contains(err.Error(), "no run nonce") {
-		t.Errorf("missing nonce: err = %v", err)
+	in, err := checkSeals([]string{dir}, true)
+	if err != nil || !in.AllowUnsealed || len(in.Unsealed) != 1 || in.Unsealed[0].Dir != dir || in.Note == "" {
+		t.Errorf("--allow-unsealed did not record the edited input: %+v, err %v", in, err)
 	}
 }
 
-func TestRankRecordsCarryTheRunNonceAndRunRequiresOne(t *testing.T) {
+func TestRankRecordsCarryTheCollectiveIDAndRunRequiresOne(t *testing.T) {
 	dir := t.TempDir()
-	rank, rz := int32(1), &localrun.Rendezvous{NRanks: 2, RootHost: "h"}
+	rank, rz := int32(1), &localrun.Rendezvous{NRanks: 2, RootHost: "h", CollectiveID: "run-12345678"}
 	rz.Rank = &rank
 	plan := localrun.Plan{Tests: []localrun.PlannedTest{{Name: "compute-smoke", Required: true}}}
-	if err := writeResults(dir, sampleReport(), rz, plan, "run-12345678"); err != nil {
+	if err := writeResults(dir, sampleReport(), rz, plan); err != nil {
 		t.Fatal(err)
 	}
 	recs, err := loadRankRecords([]string{dir})
-	if err != nil || len(recs) != 1 || recs[0].RunNonce != "run-12345678" {
+	if err != nil || len(recs) != 1 || recs[0].CollectiveID != "run-12345678" {
 		t.Fatalf("records = %+v, err %v", recs, err)
 	}
-	if checkRunNonce("") == nil || checkRunNonce("short") == nil || checkRunNonce("has space 12345") == nil {
-		t.Error("an unusable nonce was accepted")
+	if checkCollectiveID("") == nil || checkCollectiveID("short") == nil || checkCollectiveID("has space 12345") == nil {
+		t.Error("an unusable collective id was accepted")
 	}
-	if err := checkRunNonce("run-12345678"); err != nil {
+	if err := checkCollectiveID("run-12345678"); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestRunRefusesRankWithoutCollectiveIDAndTheReverse(t *testing.T) {
+	err := runRun([]string{"-f", "no-such-suite.yaml", "--node", "a", "--rank", "0", "--nranks", "2"})
+	if err == nil || !strings.Contains(err.Error(), "--rank needs --collective-id") {
+		t.Errorf("--rank without --collective-id: err = %v", err)
+	}
+	err = runRun([]string{"-f", "no-such-suite.yaml", "--node", "a", "--rank", "0", "--nranks", "2", "--collective-id", "c1"})
+	if err == nil || !strings.Contains(err.Error(), "8-128 characters") {
+		t.Errorf("short --collective-id: err = %v", err)
+	}
+	err = runRun([]string{"-f", "no-such-suite.yaml", "--node", "a", "--collective-id", "run-12345678"})
+	if err == nil || !strings.Contains(err.Error(), "only for --rank runs") && !strings.Contains(err.Error(), "is for --rank runs") {
+		t.Errorf("--collective-id without --rank: err = %v", err)
 	}
 }
 

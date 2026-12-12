@@ -11,6 +11,10 @@ tests against accelerator nodes (compute smoke, thermal soak, NCCL, RDMA
 bandwidth, DCGM diagnostics), evaluates the results against declared
 thresholds, and exports verdicts to an external consumer.
 
+A human-readable design overview, derived from the same rules, is in
+[`docs/design/`](docs/design/README.md); the invariants and the failure behind
+each are in [`docs/dev/invariants.md`](docs/dev/invariants.md).
+
 It is a standalone project, published under **Apache-2.0**. It is designed to be
 useful to anyone running GPU fleets, not only to its first consumer.
 
@@ -126,9 +130,23 @@ auth bypass in `crypto/x509` that `internal/sink`'s webhook TLS path reaches,
 purely because the toolchain was stale. Bump `toolchain` freely; bump `go` only
 with a reason.
 
-After changing anything in `api/v1alpha1`, run `make generate manifests` and
+After changing anything in `api/v1alpha1` or `api/v1beta1`, run `make generate
+manifests`, copy `config/crd/*` into `deploy/charts/glimmer-burnin/crds/`, and
 **commit the results** (`zz_generated.deepcopy.go`, `config/crd/*`,
-`config/rbac/*`). CI checks for drift.
+`config/rbac/*`, the chart copies). CI checks for drift.
+
+**Both API versions have ONE schema, and that is enforced.** Every type below
+the root kinds in `api/v1beta1` is an alias of its `v1alpha1` type, so a field
+change is made once, in `api/v1alpha1`. The apiserver converts with strategy
+None (no webhook, because the chart promises none), which PRUNES any field the
+target version lacks, so the two versions must never differ:
+`api/v1beta1/schema_test.go` compares them in the generated CRDs, and
+`conversion_test.go` round-trips every kind. A change that needs them to differ
+(remove, rename, retype) is a new version plus a conversion decision, not an
+edit; `docs/api-versioning.md` says what that decision must cover. `v1alpha1`
+stays the storage version until the flip that page describes, and the root
+kind markers in `api/v1beta1/types.go` must mirror `v1alpha1`'s (with
+`+kubebuilder:storageversion` only on `v1alpha1`).
 
 CI (`.github/workflows/ci.yml`) runs build, vet, gofmt, test, the
 standalone-import guard, the CRD drift check, and the supply-chain job (licence
@@ -208,7 +226,11 @@ publish workflow; every runner either reading `BURNIN_DURATION_SECONDS` or its
 kind declaring itself burst-only; no Dockerfile defining a fault-injection
 macro), `api/v1alpha1/samples_test.go` (every sample decodes strictly, every
 sample threshold survives the linter, and no sample asks a burst-only kind for a
-duration), the shared-source drift guards described below, and
+duration), `api/v1alpha1/predicted_profiles_test.go` (every
+`config/samples/predicted-*.yaml` profile, written from vendor spec figures
+before first contact, is self-contained, lints clean and carries
+`burnin.glimmer.ai/provenance: predicted` plus a `burnin.glimmer.ai/basis`
+annotation on every object), the shared-source drift guards described below, and
 `runners/cxxtests_test.go`, which compiles and runs every `*_test.cc` in the
 tree. That last one is how a C++/CUDA runner gets unit tests at all: the part
 worth testing is never the part needing a GPU, so it is kept in a CUDA-free
@@ -222,7 +244,10 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
-                     BurnInSchedule, BurnInSink, NodeFingerprint
+                     BurnInSchedule, BurnInSink, NodeFingerprint,
+                     BurnInResult
+api/v1beta1/         the same kinds at v1beta1: root types only, every other
+                     type an alias of v1alpha1's (docs/api-versioning.md)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      pods, Pair + Group rendezvous, segmented soaks, delivery),
                      BurnInSchedule, NodeFingerprint
@@ -230,6 +255,14 @@ internal/sink/       sink delivery engine: webhook, ConfigMap, Prometheus
                      selection, retry and idempotency
 internal/metrics/    Prometheus exposition of run state, registered on
                      controller-runtime's registry
+internal/hwcatalogc/ renders the pkg/hwcatalog values a C++ runner needs as a
+                     checked-in header, with a drift test
+internal/hwcatalogstamp/ renders pkg/hwcatalog's model and arch target as the
+                     zz_hwcatalog.go copy fingerprint-probe carries (restamp
+                     with go run ./hack/hwcatalogstamp; a runner test holds it)
+internal/kernsigstamp/ renders pkg/kernsig as host-health's Go copy and the soak
+                     family's kmsg/kernsig_table.h (go run ./hack/kernsigstamp;
+                     a test here holds both byte-identical)
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
@@ -253,12 +286,38 @@ pkg/group/           folds N ranks' reports into the ONE result a collective is
 pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).
-pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, prediction
-                     interval, split-half steady-state test
+pkg/hostinfo/        describes a machine that is not a cluster member (the
+                     provisioning-time stand-in for NodeFingerprint)
+pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, Welch interval,
+                     Holm correction, prediction interval, split-half
+                     steady-state test, Theil-Sen trend
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
-                     node-vs-node comparison. A comparison is NOT a verdict:
+                     node-vs-node comparison; Theil-Sen drift across runs
+                     and over a soak's telemetry windows. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+pkg/attest/          DSSE envelope + in-toto Statement v1 over a sealed
+                     results directory (its SHA256SUMS) or one envelope's
+                     bytes; Ed25519 / ECDSA P-256 keys behind a Signer
+                     interface (PEM file, or any crypto.Signer such as a KMS
+                     handle); standard library only. The predicate is DERIVED
+                     from the subject and re-derived on verify. The operator's
+                     --envelope-signing-key and `burnin run --sign-key` sign
+                     webhook bodies into the Burnin-Attestation header and
+                     ConfigMap-sink entries into binaryData[<id>.dsse.json]
+                     (a process-wide signer in internal/sink, never a CR
+                     field). The predicate names the runner images executed
+                     (pod status imageID / the CLI's resolved reference).
+                     Keyless is out: sigstore-go pulls MPL-2.0 modules.
+pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
+                     every value carries provenance and a source, and an ID
+                     not in the table is unknown, never guessed.
+                     fingerprint-probe carries a generated projection
+                     (zz_hwcatalog.go): restamp with go run ./hack/hwcatalogstamp
+                     NO Kubernetes dependency (hack/invariants).
+pkg/kernsig/         the single table of kernel-log signatures: what a line
+                     means, how bad it is, which PCI device it is about.
+                     Runners carry generated copies (internal/kernsigstamp)
 ```
 
 Shared by both dispatchers, but Kubernetes-coupled (see the ledger below):
@@ -335,10 +394,14 @@ disagree about the same hardware. One brain, two dispatchers.
   vendor-specific behaviour belongs in *runner images*, never in controller
   branches. Adding support for a vendor should mean adding a runner, not adding
   an `if nvidia {}`.
+- **Intel is parked** (#695; verification stays open as #474). `runners/xpu-diag`
+  is kept in tree but is unverified, has no default image and is not a supported
+  path. Do not add Intel features or publish it until real hardware exists; an
+  Intel node resolves to an Error (unjudged) for any kind lacking a default for it.
 - **Every new `TestKind`** ships with a result parser (an alias table entry in
   `pkg/runner/parse.go` where the runner's keys are not merely a different
   spelling of the canonical names) and a unit test for that parser. It gets a
-  `defaultRunnerImages` entry in `internal/controller/pods.go` once a runner
+  `defaults` entry in `pkg/runnerimages/images.go` once a runner
   image exists for it; a kind with no runner source in this repo deliberately
   has none, so it fails fast at plan time asking for an explicit
   `spec.runner.image` instead of pull-failing per node.
@@ -414,7 +477,9 @@ disagree about the same hardware. One brain, two dispatchers.
   incidental evidence to acceptance-deciding, which is why registration is owed
   at that point and not before.
 - **A metric declares HOW IT COMBINES, because a soak runs in segments.**
-  `pkg/contract.Metric.Aggregation` is `Sum`, `Min`, `Max` or `Last`,
+  `pkg/contract.Metric.Aggregation` is `Sum`, `Min`, `Max`, `Last` or
+  `Attribution` (an identity that travels with the window whose reading of the
+  kind's `contract.AttributionSubject` the aggregate kept — `worstDeviceIndex`),
   it is required on every registered metric (the registry self-consistency test
   refuses `Unspecified`, same discipline as `ThresholdUse`), and
   `internal/controller.foldMetrics` is what consumes it, once per clean segment.
@@ -423,15 +488,24 @@ disagree about the same hardware. One brain, two dispatchers.
   knowledge this file keeps out of it. The rule that is wrong in a way nothing
   else catches is LIFETIME versus WINDOWED, and host-health has both: `xidEvents`
   and `pcieReplayErrors` are differenced over the window and `Sum`, while
-  `eccErrors` and `remappedRows` are NVML aggregates since reset and are `Last` —
-  summing those multiplies them by the number of windows, so a node with four
-  remapped rows reads as twelve after a three-segment soak and is condemned for
-  damage it does not have. A floor takes `Min` because the WORST window describes
-  the part (a soak holding 83% of rated clock for eleven hours and 40% for one is
-  a part that dropped to 40%; anything else certifies the drop away), and a
-  ceiling takes `Max` for the same reason inverted. An UNREGISTERED name
-  aggregates `Last`: inventing `Sum` semantics for a name nothing declared would
-  be this operator deciding what somebody else's measurement means, silently.
+  `eccUncorrectedLifetime` and `remappedRows` are NVML aggregates since reset
+  and are `Last` — summing those multiplies them by the number of windows, so a
+  node with four remapped rows reads as twelve after a three-segment soak and is
+  condemned for damage it does not have. A delta and a lifetime total of the
+  same counter are TWO NAMES, never one: the soak family's `eccErrors` is
+  differenced over its load window and `Sum`, and it shared its name with
+  host-health's lifetime total until #628 — no single Aggregation could be right
+  for both, and `runners/aggregation_test.go` now pins each runner-emitted
+  counter to the rule its source line implies. A floor takes `Min` because the
+  WORST window describes the part (a soak holding 83% of rated clock for eleven
+  hours and 40% for one is a part that dropped to 40%; anything else certifies
+  the drop away), and a ceiling takes `Max` for the same reason inverted;
+  `deviceCount` is `Min` so a device missing from one segment shows. An
+  UNREGISTERED name aggregates `Last`: inventing `Sum` semantics for a name
+  nothing declared would be this operator deciding what somebody else's
+  measurement means, silently. Because `Last` shows a gate only the final
+  window, `validateSoak` refuses at plan time a segmented soak that GATES on an
+  unregistered name (#619).
 - **Metric names are a contract.** `pkg/contract/metrics.go` holds the registry
   and the grammar: lowerCamelCase, a dimensional metric ends in a registered
   unit suffix (`Gbps`, `GBs`, `MBs`, `GB`, `Us`, `Ms`, `S`, `C`, `W`, `Pct`,
@@ -575,7 +649,12 @@ disagree about the same hardware. One brain, two dispatchers.
   shorten the soak by every interruption it suffered, which is the failure this
   feature exists to prevent, reintroduced as bookkeeping. A segment exiting 1
   settles the test `Failed` immediately, because a fault observed at hour six is a
-  fault and continuing to burn is hoping. A metric no segment reported stays
+  fault and continuing to burn is hoping. The interruption must not hide a fault
+  either: an errored segment's windowed fault counts go to `InterruptedFaults`
+  (never the aggregate) and count only under a ceiling (`verdict.InterruptedFaults`),
+  a segment exiting 0 below 95% of its window is interrupted rather than
+  completed, and a Skip after the soak has measured is `Failed`
+  (`DevicesLostDuringSoak`). A metric no segment reported stays
   ABSENT from the aggregate and fails closed at the end. `AbortEarly` may fire only
   where the aggregation is monotone IN THE GATED DIRECTION (`Sum` under `LTE`, or
   under `EQ` once the sum has passed the value; `Min` under a `GTE` floor; `Max`
@@ -640,6 +719,27 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
+- **A rack limit is counted across EVERY run, and only ever tightened.** The
+  per-rack node and power limits (`--max-concurrent-nodes-per-rack`,
+  `--rack-power-budget-watts`, `spec.racks`; `internal/controller/racks.go`)
+  count every node carrying any burn-in's cordon stamp in the rack, read
+  UNCACHED, because a rack is a circuit and one run's compliance says nothing
+  about its neighbour's. Where operator and run both set a limit the LOWER
+  wins — never let a run loosen the facility's number. An unknown node draw
+  fails closed. The rack gate sits in `wave.admits` beside the cap, the one
+  path that adds load; a Pair or Group that could never fit is refused at start.
+  The rack ramp (`--rack-ramp-*`, `spec.racks.ramp*`) counts nodes brought to
+  load within the interval from each held node's `loaded-since` stamp, written
+  in the same update as the cordon owner and removed with it; the more careful
+  side wins. A Rack-scope rack verdict (`status.rackVerdicts`) is derived from
+  the trays' results and must never pass what a tray did not; so are the
+  per-domain, per-rail and per-feed roll-ups (`status.topologyVerdicts`).
+  Scale-up domain (label), rails and feeds (annotations) have one
+  `burnin.glimmer.ai/` key each (`api/v1alpha1/topology.go`); a Rack or Group
+  run that takes part of a domain is refused at start, and `scaleUpDomain:
+  Same` fails closed on a target with no domain label.
+  Queueing (`spec.admission: Queue`) is admissionOrder applied to contending
+  runs, not a stored queue — keep it that way, so a restart has nothing to lose.
 - **A Node verdict describes EVERY accelerator on the node, gated on the
   WORST; a single-device measurement on a multi-device node is a bug.** Every
   CUDA/HIP runner used to take device 0, and every sample requested one GPU,
@@ -675,6 +775,22 @@ disagree about the same hardware. One brain, two dispatchers.
   `make test`); `runners/devicefold_test.go` holds every runner to
   CONVERTED / EXEMPT-with-reason / PENDING-with-step, so a new accelerator
   runner cannot regress to device 0 silently.
+- **An accelerator mode the profile did not declare is refused, never passed
+  and never skipped.** MIG, vGPU, confidential computing and AMD compute/NPS
+  partitions change what a runner measures without changing the part.
+  The profile declares what it accepts in `spec.acceleratorModes` (default:
+  only the whole-device mode). A run whose profile touches an accelerator
+  refuses at START, before any cordon, every target whose
+  `NodeFingerprint.status.acceleratorModes` is undeclared (`plan.go`,
+  `admitAcceleratorModes`) — `Error`, not `Fail`: the mode is configuration and
+  `Fail` is never retried. The same policy reaches host-health as
+  `BURNIN_ACCELERATOR_MODES`, which refuses live. A mode that could not be READ
+  — a target with none recorded — is NOT refused, and the run's
+  `AcceleratorModesVerified` condition says so. The modes are NOT in the
+  fingerprint digest; adding them is a digest-scheme decision. The mode
+  metrics are Evidence labels: a mode is declared in the profile, never in a
+  threshold.
+  Per-kind behaviour and what is still open: `docs/dev/accelerator-modes.md`.
 - **A runner pod is never safely evictable, and that is not a knob.** Every
   runner pod carries `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`
   unconditionally, at every scope. It is holding a node this operator CORDONED
@@ -730,8 +846,13 @@ disagree about the same hardware. One brain, two dispatchers.
   that knows it was taken.
 - **A pod may only be destroyed once the status justifying its destruction is
   readable from the apiserver.** The rule and its consequence in `terminate` are
-  documented at that function; what matters here is that it is now ASSERTED
-  rather than argued. `test/envtest/invariants_test.go` runs the scenario
+  documented at that function. For a terminating run the justifying record is
+  the durable `burnin.glimmer.ai/terminating` annotation, written BEFORE the
+  kill and the cordon release and before the terminal status (#631), and a run
+  carrying it never executes again, so its own kills cannot be harvested (#84).
+  Every other kill waits for the status recording that attempt's Error, on
+  every arm of `step` that writes a pass (#616). What matters here is that it
+  is now ASSERTED rather than argued. `test/envtest/invariants_test.go` runs the scenario
   against a real apiserver and makes the terminal status write lose a REAL
   resourceVersion race — the competing write is performed and the apiserver
   returns the 409 — then checks, at every pod deletion, that the run's durable
@@ -915,9 +1036,19 @@ the invariants; the playbook is the procedure, and it does not restate them.
   (`workflow_dispatch`), never automatically. A runner image is executed by a
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
   only after the kernel has been verified on real hardware.
+- The chart is published **manually** via `publish-chart.yml`, after the
+  operator image of the same tag exists, at a chart version equal to the tag
+  without its `v`. It follows the same publish-path rules as the other publish
+  workflows and is covered by `hack/releaseworkflow`.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
+- **The publish path is gated.** Every publish workflow runs a `guard` job first
+  that refuses any ref but `main` and `v*` tags; jobs that can push, tag or sign
+  wait on the `publish` (CLI: `release`) environment; each job states its exact
+  permissions; expressions reach scripts only through `env:`. `hack/releaseworkflow`
+  enforces all of it. The tag-exists check reads the registry manifest and fails
+  closed. Do not widen these to make a publish convenient.
 - **Every upstream is pinned to a COMMIT, and the build asserts it.** An
   `<UPSTREAM>_REF` (a tag) is always accompanied by an `<UPSTREAM>_SHA`, and the
   Dockerfile refuses to build when the clone is not that commit. A tag is a

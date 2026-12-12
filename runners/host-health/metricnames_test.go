@@ -74,11 +74,11 @@ func TestEmittedMetricNamesObeyTheContract(t *testing.T) {
 	// The five counters the host-health TestKind is defined by must reach the
 	// operator under their registered names.
 	wantCanonical := map[string]string{
-		"xidEvents":         "1",
-		"eccErrors":         "2",
-		"remappedRows":      "0",
-		"pcieReplayErrors":  "0",
-		"nicLinkDownEvents": "0",
+		"xidEvents":              "1",
+		"eccUncorrectedLifetime": "2",
+		"remappedRows":           "0",
+		"pcieReplayErrors":       "0",
+		"nicLinkDownEvents":      "0",
 	}
 	for name, want := range wantCanonical {
 		got, ok := res.Metrics[name]
@@ -130,7 +130,7 @@ func TestUnmeasurableCountersReachTheParserAsDeclarations(t *testing.T) {
 	if res.Verdict != runner.VerdictPass {
 		t.Fatalf("verdict = %q, want Pass for a healthy Spark:\n%s", res.Verdict, buf.String())
 	}
-	for _, name := range []string{"eccErrors", "remappedRows"} {
+	for _, name := range []string{"eccUncorrectedLifetime", "remappedRows"} {
 		if !res.IsUnmeasurable(name) {
 			t.Errorf("%q did not reach the parser as unmeasurable: %v", name, res.Unmeasurable)
 		}
@@ -202,7 +202,7 @@ func TestEvidenceMetricNamesAreWellFormed(t *testing.T) {
 // TestALabelValuedMetricIsNotThresholdable pins eccMode on the other side of
 // that line.
 //
-// Its values are "Enabled", "Disabled" and "unsupported" — strings, never
+// Its values are "enabled", "disabled", "mixed" and "unsupported" — strings, never
 // numbers — and a threshold is compared as a float64. So a gate on it does not
 // merely fail to help: it fails CLOSED on every node forever, and reads as a
 // hardware verdict on healthy hardware. That is the same defect the registry

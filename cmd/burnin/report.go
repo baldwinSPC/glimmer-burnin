@@ -14,6 +14,8 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report/htmlreport"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report/junitreport"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/report/nvvs"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/report/ocpreport"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/report/otlpreport"
 )
 
 // renderers is every format a user can ask for.
@@ -27,6 +29,8 @@ func renderers() map[string]report.Renderer {
 		htmlreport.New().Name():         htmlreport.New(),
 		htmlreport.NewMarkdown().Name(): htmlreport.NewMarkdown(),
 		junitreport.Renderer{}.Name():   junitreport.Renderer{},
+		ocpreport.Renderer{}.Name():     ocpreport.Renderer{},
+		otlpreport.Renderer{}.Name():    otlpreport.Renderer{},
 	}
 }
 
@@ -54,7 +58,7 @@ INPUTS (exactly one)
                   sink and the NodeFingerprints for the nodes it touched
 
 OUTPUT
-  -o        format: %s (default html)
+  -o, --format  format: %s (default html)
   --out     directory to write into; "-" writes a single document to stdout
 
 Rendering the same run through two formats produces two views of one record —
@@ -68,6 +72,8 @@ type reportFlags struct {
 	kubeconfig string
 	format     string
 	out        string
+
+	allowStatusFallback bool
 }
 
 func runReport(args []string) error {
@@ -81,7 +87,11 @@ func runReport(args []string) error {
 	fs.StringVar(&f.run, "run", "", "a BurnInRun as <namespace>/<name>")
 	fs.StringVar(&f.kubeconfig, "kubeconfig", "", "path to a kubeconfig (default: in-cluster, then $KUBECONFIG, then ~/.kube/config)")
 	fs.StringVar(&f.format, "o", "html", "output format")
+	fs.StringVar(&f.format, "format", "html", "output format (same as -o)")
 	fs.StringVar(&f.out, "out", ".", `directory to write into, or "-" for stdout`)
+
+	fs.BoolVar(&f.allowStatusFallback, "allow-status-fallback", false,
+		"let a machine-readable format render a run built from live status (no delivered envelope); html and markdown always carry a banner saying so")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -94,6 +104,13 @@ func runReport(args []string) error {
 
 	in, err := loadInput(f)
 	if err != nil {
+		return err
+	}
+
+	// A document built from live status is not a delivered record. Only the
+	// formats that carry a banner may render it unprompted; anything a pipeline
+	// would consume (JSON, JUnit, OCP, OTLP) refuses unless asked.
+	if err := checkStatusFallback(in, f); err != nil {
 		return err
 	}
 
@@ -193,6 +210,16 @@ func write(outputs []report.Output, dest string, stdout io.Writer) error {
 			return fmt.Errorf("writing %s: %w", path, err)
 		}
 		fmt.Fprintln(os.Stderr, "wrote", path)
+	}
+	return nil
+}
+
+// checkStatusFallback refuses a machine-readable format for a run that was
+// built from live status rather than delivered envelopes, unless allowed.
+func checkStatusFallback(in report.Input, f reportFlags) error {
+	if in.FromStatus && !f.allowStatusFallback && f.format != "html" && f.format != "markdown" {
+		return fmt.Errorf("run has no delivered envelope, so --format %s would present live status as a record; "+
+			"add a ConfigMap sink, or pass --allow-status-fallback to render it anyway", f.format)
 	}
 	return nil
 }

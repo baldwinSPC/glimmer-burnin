@@ -57,6 +57,7 @@ func TestThePublicPageCarriesEveryInvariant(t *testing.T) {
 		"deliberate arch targets":            "PTX",
 		"a pod is never safely evictable":    "safe-to-evict",
 		"a Node verdict covers every device": "deviceCount",
+		"undeclared accelerator modes":       "BURNIN_ACCELERATOR_MODES",
 	}
 
 	for subject, token := range subjects {

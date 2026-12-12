@@ -1,8 +1,19 @@
 # Host CPU acceptance (#542): FMA throughput on the best core and on every core,
 # and STREAM host memory bandwidth.
 #
-# Thresholdless by design until a fleet baseline exists (#353): promote five
-# runs with `burnin baseline promote` and pin floors from what they measured.
+# Floors are thresholdless by design until a fleet baseline exists (#353):
+# promote five runs with `burnin baseline promote` and pin floors from what
+# they measured. The one gate below needs no baseline.
+#
+# What to gate once you have one, per platform:
+#   fmaCoreSpreadPct (LessThanOrEqual, RequiredIfMeasurable): how far the
+#     slowest core trails the median. Not set here because a heterogeneous part
+#     such as GB10 (A725 + X925) legitimately spreads widely.
+#   memoryChannelsPopulated (GreaterThanOrEqual the platform's channel count,
+#     RequiredIfMeasurable) and hostStreamPerChannelGBs (a floor): an
+#     unpopulated channel lowers the first and leaves the second unchanged; a
+#     slow channel does the reverse. Both are n/a where EDAC publishes no
+#     channel layer.
 # For scale, on a DGX Spark (GB10) a Cortex-X925 core reads about 15.6 GFLOP/s
 # and STREAM triad about 130 GB/s; the all-core FMA figure is noisy on its
 # 10+10 heterogeneous clusters.
@@ -21,4 +32,48 @@ spec:
   runner:
     # No image is published yet; build runners/cpu-bench and name it here.
     image: ghcr.io/baldwinspc/glimmer-burnin-cpu-bench:REPLACE-ME
-  thresholds: []
+  thresholds:
+    # Every core must return the same bits for the same FMA inputs. The runner
+    # already exits CPU_BENCH_FAIL on a mismatch; the gate keeps it explicit.
+    - metric: fmaCoreMismatches
+      comparison: Equal
+      value: "0"
+---
+# Retention: hold a pattern untouched, then read it back. Sized and time-bounded
+# for large hosts (the region is shrunk to fit the duration), bound node by node
+# on a multi-node part.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: host-memory-retention
+spec:
+  kind: memory-retention
+  scope: Node
+  durationSeconds: 3600
+  runner:
+    # No image is published yet; build runners/memory-retention and name it here.
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:REPLACE-ME
+  thresholds:
+    - metric: retentionBitFlips
+      comparison: Equal
+      value: "0"
+    # The share of MemAvailable that was held and verified. Lower than the
+    # default 50 means the duration forced the region to shrink on a large host.
+    - metric: retentionCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "25"
+    - metric: retentionNodeMinCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "25"
+      applicability: RequiredIfMeasurable
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: host-cpu-memory
+spec:
+  failFast: false
+  tests:
+    - testRef: host-cpu
+    - testRef: host-memory-retention
+  sinks: []

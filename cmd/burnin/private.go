@@ -51,11 +51,11 @@ func createPrivateFile(path string, data []byte) error {
 	}
 	// A file that already existed keeps its old mode through O_CREATE.
 	if err := f.Chmod(0o600); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()

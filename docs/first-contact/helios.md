@@ -1,0 +1,140 @@
+# AMD Helios: first-contact plan
+
+**Status: written before the hardware arrives. Nothing on this page has been
+measured by this project, and no runner image this project builds has device
+code for the rack's GPUs.** Tracked in [#776]. Read
+[the shared rules](README.md#rules-that-apply-on-every-platform) first.
+
+This is the plan with the least behind it. The rack's GPU, scale-up fabric and
+management stack are all new, and the [AMD vendor page](../vendors/amd.md)
+already records that this project publishes no ROCm runner image. First
+contact is therefore mostly **capture**: the vendor-neutral kinds give
+verdicts, everything else gives fixtures that the GPU runners will later be
+built and tested against.
+
+## Platform facts
+
+Each row is what the linked AMD page states, and nothing more.
+
+| Fact | Value | Source |
+|---|---|---|
+| GPUs per rack | 72 AMD Instinct MI455X | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| HBM per GPU, rack total | 432 GB HBM4 per GPU, 31 TB per rack | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| CPUs | 18 EPYC "Venice" | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| Trays | 18 compute trays, 6 switch trays | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| Scale-up fabric | UALink over Ethernet (UALoE), single-hop, 12 UALoE switches on the 6 switch trays, up to 260 TB/s | [Introducing CDNA 5 and Helios][amd-helios-blog], [AMD Helios][amd-helios] |
+| Scale-out | Ethernet with AMD Pensando AI NICs | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| Cooling | direct liquid cooling | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| Rack form factor | OCP Open Rack Wide | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+| Management | AMD Rack Infrastructure Manager, Redfish-based power, thermal and health telemetry; AMD Fabric Manager for the fabric | [Introducing CDNA 5 and Helios][amd-helios-blog] |
+
+AMD's own pages name the GPU MI455X; one AMD brochure says MI450X. Record the
+name the device reports (`product_name` in sysfs, `amd-smi static`) and use
+that.
+
+**Unconfirmed**, and used below with that label: GPUs per compute tray (72
+over 18 trays suggests four, but no AMD page consulted says so), the LLVM
+`gfx` target of the GPU, the per-GPU power envelope, and every Redfish
+resource name below the service root.
+
+## Capture, in order
+
+1. **Rack inventory from Redfish, read-only**, from AMD Rack Infrastructure
+   Manager and from each tray's BMC: a `GET` crawl of `/redfish/v1`, with
+   `Chassis`, `Systems`, `Managers`, `UpdateService/FirmwareInventory` and
+   any `ThermalEquipment` subtree split into separate artifacts. Resource
+   names are **unconfirmed**; the crawl is what confirms them.
+2. **Leak and coolant state.** Whatever leak-detection and cooling-unit
+   resources the crawl found, against the DMTF schema names
+   (`ThermalEquipment/CDUs`, `CoolingUnit`, `LeakDetection`,
+   `LeakDetectors` — [DMTF DSP2046][dmtf-guide]); plus rack coolant
+   temperature, flow and pressure from the facility BMS at the same timestamp.
+3. **Power**: rack power shelf and PSU state from Redfish, then per-GPU power
+   cap and current draw from `amd-smi metric` and from sysfs `hwmon`.
+4. **Per-tray host inventory**, in-band: `amd-smi static --json`,
+   `amd-smi list --json`, `lspci -nn`, and from
+   `/sys/class/drm/card*/device/` the `product_name`, `unique_id` and
+   `serial_number` files ([amdgpu misc driver documentation][k-misc]). Then
+   a `fingerprint-probe` run.
+5. **Scale-up topology**: AMD Fabric Manager's view of the UALoE domain, and
+   `amd-smi topology --json` from every tray. **Unconfirmed**: what command or
+   API exposes per-link UALoE state and errors, and whether the in-band
+   `xgmi_hive_info` sysfs directory ([amdgpu XGMI][k-xgmi]) is populated on a
+   UALoE fabric at all.
+6. **RAS at rest**: `/sys/class/drm/card*/device/ras/` per-block
+   `*_err_count` files and `gpu_vram_bad_pages` ([amdgpu RAS][k-ras]), and
+   `amd-smi bad-pages`. This is the zero-load record every later read is
+   compared against.
+7. **Kernel log baseline**: `dmesg` filtered for `amdgpu` resets and RAS
+   events.
+8. **Repeat steps 5 and 6 after each load phase.**
+
+## Run thresholdless first
+
+Every run below uses a profile with no thresholds and `spec.baseline: true`.
+
+1. `fingerprint-probe`, then `host-health`. Its AMD path reads the same
+   `ras/*_err_count` files as step 6, so the two should agree.
+2. `memory-stress`, `disk-io`, `tcp-baseline`.
+3. `ib-write-bw` (Pair) between trays over the scale-out NICs. It uses verbs
+   and opens no GPU context, so it is the one fabric test that runs on day
+   one. Whether the Pensando NICs expose RDMA verbs to it is **unconfirmed**.
+4. A site-supplied diagnostic image (RVS, or a licensed AGFHC) pointed at a
+   kind through `spec.runner.image`, as [the vendor page](../vendors/amd.md)
+   describes.
+5. The `-rocm` runners **only after** they are rebuilt with `GPU_TARGETS`
+   naming the device's own `gfx` target. Their default builds target
+   `gfx1151 gfx1100 gfx942`; a part whose target is not in that list gets no
+   device code (HIP has no JIT fallback), and the runner reports an error
+   (hardware unjudged), never a measurement.
+
+## Open questions
+
+- **GPU `gfx` target.** Needed before any `-rocm` image can be built for the
+  rack; read it from `amd-smi static` or `rocminfo` on first contact.
+- **GPUs per compute tray**, and tray-to-switch cabling, from the inventory.
+- **UALoE link telemetry**: per-link state and error counters, and where they
+  live (Fabric Manager, switch tray BMC, in-band sysfs, or `amd-smi`).
+- **Redfish resource names** for the rack manager, CDUs, leak detection and
+  power shelves.
+- **amdgpu RAS on this GPU**: whether the `ras/` directory, its per-block
+  counters and `gpu_vram_bad_pages` exist with the documented format.
+- **Throttle status**: the amdgpu `gpu_metrics` file carries throttler status
+  ([amdgpu thermal documentation][k-thermal]), but its field layout for this
+  GPU, and whether `amd-smi metric` reports it by name, are not documented.
+- **RDMA verbs on the scale-out NICs**, for `ib-write-bw`.
+
+## Go/no-go
+
+**Go** to pin thresholds when every line holds:
+
+- [ ] Redfish crawl complete, resource names recorded on this page.
+- [ ] Every leak detector reports no leak; rack coolant inside the facility's
+      envelope throughout load.
+- [ ] 72 GPUs visible; per-tray count matches the inventory.
+- [ ] Every scale-up link up in Fabric Manager's view, with error counters
+      unchanged across load.
+- [ ] Every `ras/*_err_count` uncorrectable count zero, and
+      `gpu_vram_bad_pages` empty or explained.
+- [ ] The `-rocm` runners rebuilt for the device's `gfx` target and producing
+      measurements, not errors or skips.
+- [ ] Five clean thresholdless runs per tray, promoted with
+      `burnin baseline promote`.
+- [ ] Fixtures committed (sanitised), and every open question answered here
+      or filed as an issue.
+
+**No-go**, stop and escalate to the vendor:
+
+- any leak detector in a non-OK state, or coolant outside the envelope;
+- a GPU missing from inventory or from the fabric's view;
+- any uncorrectable RAS count, or a bad page with the `F` (could not be
+  reserved) flag, on first contact.
+
+[#776]: https://github.com/baldwinSPC/glimmer-burnin/issues/776
+[amd-helios]: https://www.amd.com/en/products/rackscale-solutions/helios.html
+[amd-helios-blog]: https://rocm.blogs.amd.com/ecosystems-and-partners/cdna5-helios/README.html
+[dmtf-guide]: https://redfish.dmtf.org/schemas/v1/DSP2046_2025.3.html
+[k-misc]: https://docs.kernel.org/gpu/amdgpu/driver-misc.html
+[k-xgmi]: https://docs.kernel.org/gpu/amdgpu/xgmi.html
+[k-ras]: https://docs.kernel.org/gpu/amdgpu/ras.html
+[k-thermal]: https://docs.kernel.org/gpu/amdgpu/thermal.html

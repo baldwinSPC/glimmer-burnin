@@ -38,6 +38,8 @@ type groupFlags struct {
 	rank   int
 	nranks int
 	root   string
+	// collective names the collective; every rank of one is given the same value.
+	collective string
 	// rankSet records whether --rank was given at all, because rank 0 is a
 	// legal value and its zero value is indistinguishable from absence. Getting
 	// this wrong would make every machine that forgot the flag believe it was
@@ -78,8 +80,9 @@ func (f groupFlags) rendezvous(node string) (*localrun.Rendezvous, error) {
 		// The root's own address, which rank 0 does not need and every other
 		// rank does. Rank 0 is told its own name for the messages a runner
 		// prints, never for addressing.
-		RootHost: f.root,
-		RootNode: node,
+		RootHost:     f.root,
+		RootNode:     node,
+		CollectiveID: f.collective,
 	}, nil
 }
 
@@ -118,19 +121,19 @@ func (f runFlags) rendezvous(node string) (*localrun.Rendezvous, error) {
 //
 // Doing it any other way would mean rank 0 declaring a verdict for machines it
 // never heard from, which is exactly what pkg/group.Verdict refuses.
-// runNonceRE is what a run nonce may look like: long enough to be chosen on
-// purpose, and plain enough to be typed and compared by eye.
-var runNonceRE = regexp.MustCompile(`^[A-Za-z0-9._-]{8,128}$`)
+// collectiveIDRE is what a collective id may look like: long enough to be
+// chosen on purpose, and plain enough to be typed and compared by eye.
+var collectiveIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{8,128}$`)
 
-// checkRunNonce refuses a rank started without the value that ties its record
+// checkCollectiveID refuses a rank started without the id that ties its record
 // to the other ranks of the same run.
-func checkRunNonce(n string) error {
-	if n == "" {
-		return fmt.Errorf("--rank needs --run-nonce <value>: one string, the same on every rank of this run " +
-			"(for example `uuidgen`), so `burnin merge` can refuse records from different runs")
+func checkCollectiveID(id string) error {
+	if id == "" {
+		return fmt.Errorf("--rank needs --collective-id <value>: one string, the same on every rank of this run " +
+			"and new for each run (for example `uuidgen`), so `burnin merge` can refuse records from other runs")
 	}
-	if !runNonceRE.MatchString(n) {
-		return fmt.Errorf("--run-nonce must be 8-128 characters of letters, digits, '.', '_' or '-'")
+	if !collectiveIDRE.MatchString(id) {
+		return fmt.Errorf("--collective-id must be 8-128 characters of letters, digits, '.', '_' or '-'")
 	}
 	return nil
 }

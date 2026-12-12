@@ -109,13 +109,20 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 // reason the hint exists: a per-metric switch inside the reconciler would be
 // contract-shaped knowledge in the one place this project keeps it out of, and
 // it would have to be rewritten by anyone adding a metric. An unregistered name
-// answers Last, which is the honest default — inventing Sum semantics for
-// somebody else's measurement would be this operator deciding what it means.
+// answers Last, which is the honest default for EVIDENCE — inventing Sum
+// semantics for somebody else's measurement would be this operator deciding
+// what it means — and validateSoak refuses a segmented soak that GATES on one,
+// because Last shows a gate only the final window.
+//
+// The kind is needed for exactly one rule: an Attribution-aggregated name
+// (worstDeviceIndex, worstDevicePciBusId) travels with the window whose reading
+// of the kind's contract.AttributionSubject the aggregate keeps, so the device
+// named is the device behind the aggregated figure — see foldAttribution.
 //
 // The result is a fresh map. The aggregate is read back out of a persisted
 // status and handed to the evaluator, and sharing it with whatever the caller
 // passed in would let a later parse rewrite a verdict's inputs.
-func foldMetrics(agg, next map[string]string) map[string]string {
+func foldMetrics(kind contract.TestKind, agg, next map[string]string) map[string]string {
 	if len(next) == 0 {
 		return agg
 	}
@@ -123,15 +130,85 @@ func foldMetrics(agg, next map[string]string) map[string]string {
 	for name, raw := range agg {
 		out[name] = raw
 	}
+	moves := attributionMoves(kind, agg, next)
 	for name, raw := range next {
+		rule := contract.AggregationFor(name)
+		if rule == contract.AggAttribution {
+			continue // foldAttribution, below, as a set
+		}
 		prior, seen := out[name]
 		if !seen {
 			out[name] = raw
 			continue
 		}
-		out[name] = combineMetric(contract.AggregationFor(name), prior, raw)
+		out[name] = combineMetric(rule, prior, raw)
+	}
+	if moves {
+		foldAttribution(out, next)
 	}
 	return out
+}
+
+// foldAttribution replaces the aggregate's attribution with this window's, AS A
+// SET: a name this window did not report is removed rather than left behind, or
+// an index from one window would sit beside a bus address from another and the
+// two would name different slots.
+func foldAttribution(out, next map[string]string) {
+	for name := range out {
+		if contract.AggregationFor(name) == contract.AggAttribution {
+			if _, ok := next[name]; !ok {
+				delete(out, name)
+			}
+		}
+	}
+	for name, raw := range next {
+		if contract.AggregationFor(name) == contract.AggAttribution {
+			out[name] = raw
+		}
+	}
+}
+
+// attributionMoves reports whether this window's attribution replaces the
+// aggregate's: whether this window's reading of the kind's attribution subject
+// is the one the aggregate now keeps.
+//
+// The rule mirrors combineMetric so the two can never disagree about which
+// window won. A strictly lower reading under Min (higher under Max) moves it; a
+// tie keeps the earlier window, as combineMetric keeps the earlier string; a
+// non-finite reading poisons the subject from this window and so moves it, and
+// once poisoned nothing moves it again. A window that did not report the
+// subject cannot have set it and moves nothing — unless no window ever has, in
+// which case there is no figure to follow and the attribution is simply the
+// latest, which is the Last behaviour a kind with no subject gets too.
+func attributionMoves(kind contract.TestKind, agg, next map[string]string) bool {
+	subject, ok := contract.AttributionSubject(kind)
+	if !ok {
+		return true
+	}
+	rule := contract.AggregationFor(subject)
+	if rule != contract.AggMin && rule != contract.AggMax {
+		return true
+	}
+	b, nextHas := next[subject]
+	a, aggHas := agg[subject]
+	switch {
+	case !nextHas:
+		return !aggHas
+	case !aggHas:
+		return true
+	}
+	av, aOK := finiteValue(a)
+	if !aOK {
+		return false
+	}
+	bv, bOK := finiteValue(b)
+	if !bOK {
+		return true
+	}
+	if rule == contract.AggMin {
+		return bv < av
+	}
+	return bv > av
 }
 
 // combineMetric applies one aggregation rule to two readings of one metric.
@@ -359,6 +436,109 @@ func truncateAttempts(res *burninv1alpha1.TestResult) {
 	res.TruncatedAttempts += int32(drop)
 }
 
+// ─── Interrupted segments ─────────────────────────────────────────────────────
+//
+// A segment can end without measuring its whole window and still have told us
+// something about the part. Everything here is about keeping that evidence
+// from being retried away, while never letting it make a soak look longer or
+// cleaner than it was.
+
+// segmentElapsedFloor is the share of its window a segment must have run to
+// count as completed. The slack absorbs start-up and a runner rounding its own
+// clock; anything shorter was cut off, whatever its exit code said.
+const segmentElapsedFloor = 0.95
+
+// shortSegment reports whether a segment that exited 0 ran for less than
+// segmentElapsedFloor of its window, and if so, says so in words.
+//
+// Such a segment is an INTERRUPTED one and goes the Error way: it does not
+// advance SegmentsCompleted and it contributes nothing to the aggregate,
+// because counting it would shorten the soak by every early exit, which is
+// the failure segmentation exists to prevent. Without this a runner that exits
+// 0 after a few seconds (a crash path that forgot its exit code, a kind that
+// ignores BURNIN_DURATION_SECONDS) counted a full segment each time.
+//
+// It reads the runner's own elapsedS. A value that is present but not a finite
+// number is short: nothing can say the window was run. An ABSENT value is not
+// judged here, because a custom runner is not obliged to report one; the
+// verdict's own thresholds are where that absence is gated.
+func shortSegment(spec *burninv1alpha1.BurnInTestSpec, metrics map[string]string) (bool, string) {
+	seg := segmentSeconds(spec)
+	if seg <= 0 {
+		return false, ""
+	}
+	raw, reported := metrics[elapsedMetric]
+	if !reported {
+		return false, ""
+	}
+	floor := segmentElapsedFloor * float64(seg)
+	got, ok := finiteValue(raw)
+	if !ok {
+		return true, fmt.Sprintf("segment exited 0 but reported %s=%q, which is not a duration — "+
+			"counted as interrupted, not completed", elapsedMetric, raw)
+	}
+	if got >= floor {
+		return false, ""
+	}
+	return true, fmt.Sprintf("segment exited 0 after %gs of its %ds window (below the %.0fs floor) — "+
+		"counted as interrupted, not completed", got, seg, floor)
+}
+
+// elapsedMetric is the canonical name a runner's own run length is reported as.
+const elapsedMetric = "elapsedS"
+
+// foldInterrupted adds an interrupted segment's windowed counts to
+// InterruptedFaults. Every other metric it reported is dropped: it describes a
+// partial window and nothing may be averaged or floored from it.
+func foldInterrupted(res *burninv1alpha1.TestResult, metrics map[string]string) {
+	counts := make(map[string]string)
+	for name, raw := range metrics {
+		if verdict.IsWindowedCount(name) {
+			counts[name] = raw
+		}
+	}
+	if len(counts) == 0 {
+		return
+	}
+	res.InterruptedFaults = foldMetrics(res.Kind, res.InterruptedFaults, counts)
+}
+
+// interruptedBreaches returns the gates that the soak's faults so far break
+// beyond retraction, counting the faults of interrupted segments as well as
+// the clean ones. verdict.InterruptedFaults reads only windowed counts under a
+// ceiling, which is what makes adding the interrupted counts safe: they can
+// make a part fail, never pass.
+func interruptedBreaches(t plannedTest, res *burninv1alpha1.TestResult) []verdict.Violation {
+	if len(res.InterruptedFaults) == 0 {
+		return nil
+	}
+	return verdict.InterruptedFaults(foldMetrics(res.Kind, res.AggregatedMetrics, res.InterruptedFaults), t.Spec.Thresholds)
+}
+
+// soakMeasured reports whether a segmented soak has measured this hardware at
+// all yet: a completed segment, or an interrupted one that reported anything.
+// A Skip after that is not "this test does not apply" — the devices were there
+// and were measured — so completeAttempt fails the soak instead.
+func soakMeasured(res *burninv1alpha1.TestResult) bool {
+	if res.SegmentsCompleted > 0 || len(res.AggregatedMetrics) > 0 || len(res.InterruptedFaults) > 0 {
+		return true
+	}
+	// The attempt being settled is the last one and is excluded: it is the
+	// Skip. Non-passing attempts are never truncated, so an errored segment
+	// that reported metrics is still here to be seen.
+	for i := 0; i < len(res.Attempts)-1; i++ {
+		if len(res.Attempts[i].Metrics) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// devicesLostMessage explains a Skip that arrived after the soak had measured.
+const devicesLostMessage = "DevicesLostDuringSoak: segment %d of %d reported that this test does not apply " +
+	"(%s), after %d segment(s) had already measured this hardware. The devices were there and were " +
+	"measured; a device that disappears mid-soak is a hardware failure, not a test out of scope"
+
 // ─── Plan-time refusals ───────────────────────────────────────────────────────
 
 // validateSoak refuses a segmented test that could not mean what it says.
@@ -378,6 +558,13 @@ func validateSoak(t plannedTest) error {
 				"ignores BURNIN_DURATION_SECONDS entirely, so segmenting it would run the same millisecond-long "+
 				"measurement over and over and report it as a soak. Pair it with a duration-bearing kind in the "+
 				"profile instead — a burst is a correctness gate and a soak is a different test",
+			t.Name, t.Spec.Kind)
+	}
+	if !t.Spec.Kind.CanSoak() {
+		return fmt.Errorf(
+			"test %q sets spec.soak but kind %q does not sustain load for a window: only kinds that fill "+
+				"the duration they are given can be segmented, and segmenting any other would count every short "+
+				"run as a full segment. Pair it with a soak kind in the profile instead",
 			t.Name, t.Spec.Kind)
 	}
 	if s.SegmentSeconds < minSegmentSeconds {
@@ -400,6 +587,19 @@ func validateSoak(t plannedTest) error {
 				"spec.durationSeconds to what you actually want burned in",
 			t.Name, s.SegmentSeconds, t.Spec.DurationSeconds)
 	}
+	for _, th := range t.Spec.Thresholds {
+		if _, registered := contract.Lookup(th.Metric); registered {
+			continue
+		}
+		return fmt.Errorf(
+			"test %q is a segmented soak that gates on %q, which is not in the metric registry, so nothing has "+
+				"declared how it combines across segments. The fold would keep only the LAST segment's reading — a "+
+				"count of faults in hour two would be invisible to a gate evaluated after hour seven — and choosing "+
+				"Sum, Min or Max on the runner's behalf would be this operator deciding what somebody else's "+
+				"measurement means. Register %q in pkg/contract with its Aggregation, gate it in an unsegmented "+
+				"test, or drop the threshold",
+			t.Name, th.Metric, th.Metric)
+	}
 	if n := repeatsRequired(&t.Spec); n > 1 {
 		return fmt.Errorf(
 			"test %q sets both spec.soak and spec.repeatCount %d, and this operator will not guess which one the "+
@@ -409,4 +609,36 @@ func validateSoak(t plannedTest) error {
 			t.Name, n)
 	}
 	return nil
+}
+
+// soakElapsedFloorPct is how much of its window a segment must have run, in
+// percent. It is the 0.95 the elapsedS gate documented on SoakSpec has always
+// used, applied to every soak instead of left to the author.
+const soakElapsedFloorPct = 95
+
+// withSoakElapsedFloor returns the test's spec with the implicit elapsedS floor
+// added when it is segmented, and the spec unchanged otherwise.
+//
+// A segment that exits 0 after a few seconds would otherwise advance
+// SegmentsCompleted exactly as a full window does, so a runner that gave up
+// early could pass a week-long soak. elapsedS sums across segments, so the floor
+// is the window times the segment count: every segment is held to its own share
+// of it. The floor is added to the PINNED plan rather than checked in the
+// reconciler so it is part of the thresholds the verdict reads, is visible in
+// the plan, and cannot be bypassed by a code path that forgets it. The Thresholds
+// slice is copied; the profile's own is never written to.
+func withSoakElapsedFloor(spec burninv1alpha1.BurnInTestSpec) burninv1alpha1.BurnInTestSpec {
+	n := segmentsRequired(&spec)
+	if n == 0 {
+		return spec
+	}
+	floor := int64(n) * int64(segmentSeconds(&spec)) * soakElapsedFloorPct / 100
+	th := make([]burninv1alpha1.Threshold, 0, len(spec.Thresholds)+1)
+	th = append(th, spec.Thresholds...)
+	spec.Thresholds = append(th, burninv1alpha1.Threshold{
+		Metric:     "elapsedS",
+		Comparison: burninv1alpha1.GTE,
+		Value:      strconv.FormatInt(floor, 10),
+	})
+	return spec
 }

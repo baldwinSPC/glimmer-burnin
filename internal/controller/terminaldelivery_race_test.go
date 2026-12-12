@@ -35,28 +35,40 @@ import (
 func TestRun_AFailedCordonReleaseDoesNotLoseTheTerminalDelivery(t *testing.T) {
 	var releaseUpdates int
 	failFirstRelease := func(inner client.Client) interceptor.Funcs {
-		return interceptor.Funcs{
-			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-				// The precise signature of releaseCordons' own update, and
-				// nothing else: it is the only write that REMOVES the cordon
-				// stamp. cordonNode's "stamp first, cordon second" sequence
-				// only ever ADDS it or flips Unschedulable with the stamp
-				// already present.
-				node, isNode := obj.(*corev1.Node)
-				if isNode {
-					var current corev1.Node
-					if err := inner.Get(ctx, client.ObjectKeyFromObject(node), &current); err == nil {
-						_, hadStamp := current.Annotations[burninv1alpha1.AnnotationCordonOwner]
-						_, hasStamp := node.Annotations[burninv1alpha1.AnnotationCordonOwner]
-						if hadStamp && !hasStamp {
-							releaseUpdates++
-							if releaseUpdates == 1 {
-								return errors.New("injected: apiserver unavailable")
-							}
+		// The precise signature of releaseCordons' own write, and nothing
+		// else: it is the only write that REMOVES the cordon stamp.
+		// cordonNode's "stamp first, cordon second" sequence only ever ADDS it
+		// or flips Unschedulable with the stamp already present. Nodes are
+		// written by merge patch (patchNode); obj is the node as it will be.
+		injected := func(ctx context.Context, obj client.Object) error {
+			node, isNode := obj.(*corev1.Node)
+			if isNode {
+				var current corev1.Node
+				if err := inner.Get(ctx, client.ObjectKeyFromObject(node), &current); err == nil {
+					_, hadStamp := current.Annotations[burninv1alpha1.AnnotationCordonOwner]
+					_, hasStamp := node.Annotations[burninv1alpha1.AnnotationCordonOwner]
+					if hadStamp && !hasStamp {
+						releaseUpdates++
+						if releaseUpdates == 1 {
+							return errors.New("injected: apiserver unavailable")
 						}
 					}
 				}
+			}
+			return nil
+		}
+		return interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if err := injected(ctx, obj); err != nil {
+					return err
+				}
 				return c.Update(ctx, obj, opts...)
+			},
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if err := injected(ctx, obj); err != nil {
+					return err
+				}
+				return c.Patch(ctx, obj, patch, opts...)
 			},
 		}
 	}

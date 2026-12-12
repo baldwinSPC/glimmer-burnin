@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/group"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // `burnin merge` is the half of Group scope that no rank can do for itself.
@@ -36,17 +38,24 @@ USAGE
   burnin merge --results-dir DIR [flags]
 
   Each DIR is one rank's own sealed results directory, as written by
-  ` + "`burnin run --rank i --run-nonce N`" + `: copy each machine's whole directory here
-  and pass each with --results-dir. A directory that fails ` + "`burnin verify`" + `, or
-  whose records do not all carry the same run nonce, is refused.
+  ` + "`burnin run --rank i --collective-id ID`" + `: copy each machine's whole
+  directory (one --results-dir per rank), or point --results-dir at a shared
+  filesystem. A directory that fails ` + "`burnin verify`" + ` is refused, and so are
+  records whose collective ids are missing or differ.
 
 FLAGS
   --results-dir   directory holding ranks/rank-NN.json (repeatable)
   --nranks        how many ranks the collective had. Defaults to what the
                   records themselves claim; pass it to be certain
+  --allow-unsealed  merge directories that fail seal verification (hand-copied
+                  rank files). By default every --results-dir must verify as
+                  the rank sealed it; with this, each failure is warned about
+                  and recorded in merge-inputs.json beside the merged envelope
   --out           where to write the merged envelope (default: --results-dir)
   --sink-url      POST the merged envelope here
   --sink-token-file  file holding the bearer token
+  --sink-hmac-key-file  file holding a shared key (32+ bytes) for the
+                  Burnin-Signature-256 header (HMAC-SHA256 of the body)
 
 A PARTIAL COLLECTIVE HAS NO VERDICT. If fewer than --nranks records are found,
 this refuses and names the missing ranks. A collective is only measured if every
@@ -67,17 +76,15 @@ EXIT CODES
 // silently drop a rank — which the refusal below would then report as a machine
 // that never ran.
 type rankRecord struct {
-	// RunNonce is the value every rank of one run was given with --run-nonce.
-	// Merge refuses records that do not all carry the same one, so a record
-	// from an earlier or different run cannot be folded into this verdict.
-	RunNonce   string                `json:"runNonce"`
-	Rank       int                   `json:"rank"`
-	NRanks     int                   `json:"nranks"`
-	Node       string                `json:"node"`
-	Phase      string                `json:"phase"`
-	StartedAt  time.Time             `json:"startedAt"`
-	FinishedAt time.Time             `json:"finishedAt"`
-	Results    []localrun.TestResult `json:"results"`
+	Rank int `json:"rank"`
+	// CollectiveID is shared by every rank of one collective (`--collective-id`).
+	CollectiveID string                `json:"collectiveId,omitempty"`
+	NRanks       int                   `json:"nranks"`
+	Node         string                `json:"node"`
+	Phase        string                `json:"phase"`
+	StartedAt    time.Time             `json:"startedAt"`
+	FinishedAt   time.Time             `json:"finishedAt"`
+	Results      []localrun.TestResult `json:"results"`
 	// Fingerprint is THIS RANK'S hardware, keyed by its node name — the same
 	// shape the envelope carries.
 	//
@@ -96,14 +103,26 @@ type rankRecord struct {
 	// this field was added to fix: a passing collective exited 2, "nothing was
 	// judged", which a CI job reads as hardware nobody measured.
 	Required map[string]bool `json:"required,omitempty"`
-	Note     string          `json:"note,omitempty"`
+	// Thresholds is each test's acceptance gates, keyed by test name.
+	//
+	// Recorded because the merged metrics are the only ones a collective's gate
+	// may judge, and a merge has no profile to read the gates from. A record
+	// without it (written by an older `burnin run`) gates nothing, exactly as
+	// before.
+	Thresholds map[string][]api.Threshold `json:"thresholds,omitempty"`
+	// MinimumEvidence is the profile's spec.minimumEvidence, recorded for the
+	// same reason as Required: the merge has no profile to read it from. Zero
+	// (unset, or a record from an older `burnin run`) means the default of one.
+	MinimumEvidence int32  `json:"minimumEvidence,omitempty"`
+	Note            string `json:"note,omitempty"`
 }
 
 type mergeFlags struct {
-	dirs   multiFlag
-	nranks int
-	out    string
-	sink   sinkFlags
+	dirs          multiFlag
+	nranks        int
+	allowUnsealed bool
+	out           string
+	sink          sinkFlags
 }
 
 func runMerge(args []string) error {
@@ -114,9 +133,11 @@ func runMerge(args []string) error {
 
 	fs.Var(&f.dirs, "results-dir", "directory holding ranks/rank-NN.json (repeatable)")
 	fs.IntVar(&f.nranks, "nranks", 0, "how many ranks the collective had")
+	fs.BoolVar(&f.allowUnsealed, "allow-unsealed", false, "accept results directories with no SHA256SUMS (hand-copied rank files)")
 	fs.StringVar(&f.out, "out", "", "where to write the merged envelope")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the merged envelope here")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
+	fs.StringVar(&f.sink.hmacKeyFile, "sink-hmac-key-file", "", "file holding a shared key (32+ bytes) for the Burnin-Signature-256 header")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
 
@@ -128,14 +149,13 @@ func runMerge(args []string) error {
 		return exitWith(exitError, fmt.Errorf("no --results-dir: where are the rank records?"))
 	}
 
-	if err := verifyInputs(f.dirs); err != nil {
-		return exitWith(exitError, err)
-	}
-	records, err := loadRankRecords(f.dirs)
+	inputs, err := checkSeals(f.dirs, f.allowUnsealed)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
-	if err := checkRunNonces(records); err != nil {
+
+	records, err := loadRankRecords(f.dirs)
+	if err != nil {
 		return exitWith(exitError, err)
 	}
 	if len(records) == 0 {
@@ -157,7 +177,11 @@ func runMerge(args []string) error {
 	// The fingerprint comes from the RECORDS, never from this machine. A merge
 	// usually runs on a laptop, and probing it would attribute that laptop's
 	// kernel and PCI devices to a collective of accelerator nodes.
-	id, err := NewRunIdentityFor(report.Node, fingerprint)
+	collective, err := collectiveIDOf(records)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	id, err := NewCollectiveIdentity(report.Node, fingerprint, collective)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
@@ -172,6 +196,8 @@ func runMerge(args []string) error {
 	}
 	if err := writeJSON(filepath.Join(out, "envelopes", "001-RunPhaseChanged.json"), env); err != nil {
 		warn("the merged envelope was not written: %v", err)
+	} else if err := writeJSON(filepath.Join(out, mergeInputsFile), inputs); err != nil {
+		warn("the merge's input record was not written: %v", err)
 	} else if err := sealDir(out); err != nil {
 		// Merge adds a file to a directory the run already sealed, so it must
 		// re-seal or `burnin verify` would report its own envelope as foreign.
@@ -189,75 +215,142 @@ func runMerge(args []string) error {
 	}
 
 	printSummary(report)
+	if len(inputs.Unsealed) > 0 {
+		fmt.Printf("\nMERGED FROM UNSEALED INPUTS (--allow-unsealed): %s — see %s\n",
+			strings.Join(inputs.dirs(), ", "), filepath.Join(out, mergeInputsFile))
+	}
 	return exitWith(codeFor(report, requiredPlan(records)), nil)
 }
 
-// requiredPlan rebuilds just enough plan for codeFor to read which tests decide
-// the exit code.
+// mergeInputsFile records, beside the merged envelope and under its seal, how
+// the inputs were checked. It is how --allow-unsealed stays visible after the
+// fact: a verdict folded from records nobody can verify says so in the
+// directory that carries it, not only in a terminal that has since closed.
+const mergeInputsFile = "merge-inputs.json"
+
+// mergeInputs is what mergeInputsFile holds.
+type mergeInputs struct {
+	// AllowUnsealed is whether --allow-unsealed was given.
+	AllowUnsealed bool `json:"allowUnsealed"`
+	// Unsealed lists every input that failed seal verification and was merged
+	// anyway. Empty unless AllowUnsealed.
+	Unsealed []unsealedInput `json:"unsealed,omitempty"`
+	Note     string          `json:"note,omitempty"`
+}
+
+type unsealedInput struct {
+	Dir      string   `json:"dir"`
+	Problems []string `json:"problems"`
+}
+
+func (m mergeInputs) dirs() []string {
+	var out []string
+	for _, u := range m.Unsealed {
+		out = append(out, u.Dir)
+	}
+	return out
+}
+
+// checkSeals verifies every results directory against its SHA256SUMS. A
+// record edited after the rank sealed it is not evidence, so by default any
+// failure refuses the merge. --allow-unsealed is the explicit opt-out for
+// hand-copied record files: the failures are still found, warned about and
+// returned, so the merge can record them next to its verdict.
+func checkSeals(dirs []string, allowUnsealed bool) (mergeInputs, error) {
+	in := mergeInputs{AllowUnsealed: allowUnsealed}
+	for _, dir := range dirs {
+		problems, err := verifyDir(dir)
+		if err != nil {
+			return in, fmt.Errorf("verifying %s: %w", dir, err)
+		}
+		if len(problems) == 0 {
+			continue
+		}
+		if !allowUnsealed {
+			return in, fmt.Errorf("%s fails `burnin verify`, so its records are not trusted: %s. Merge the "+
+				"directories exactly as the ranks wrote them, or pass --allow-unsealed for hand-copied record files",
+				dir, strings.Join(problems, "; "))
+		}
+		warn("merging %s although it fails seal verification (--allow-unsealed): %s", dir, strings.Join(problems, "; "))
+		in.Unsealed = append(in.Unsealed, unsealedInput{Dir: dir, Problems: problems})
+	}
+	if len(in.Unsealed) > 0 {
+		in.Note = "Merged with --allow-unsealed. The listed inputs could not be verified against the " +
+			"seal their rank wrote, so this verdict rests on records that may have been edited."
+	}
+	return in, nil
+}
+
+// collectiveIDOf returns the one collective id the records share. Records that
+// name different collectives, or that name none, are refused: without one
+// shared id nothing ties a record to this run rather than an earlier or a
+// different one, and a verdict over them would describe a group that may never
+// have run together. `burnin run --rank` requires --collective-id for this.
+func collectiveIDOf(records []rankRecord) (string, error) {
+	ids := map[string][]int{}
+	for _, r := range records {
+		ids[r.CollectiveID] = append(ids[r.CollectiveID], r.Rank)
+	}
+	if len(ids) > 1 {
+		var parts []string
+		for id, ranks := range ids {
+			sort.Ints(ranks)
+			if id == "" {
+				id = "(none)"
+			}
+			parts = append(parts, fmt.Sprintf("ranks %v carry collective id %s", ranks, id))
+		}
+		sort.Strings(parts)
+		return "", fmt.Errorf("the records come from different collectives (%s) — a verdict over them "+
+			"would describe a group that never ran together", strings.Join(parts, "; "))
+	}
+	if missing, ok := ids[""]; ok {
+		sort.Ints(missing)
+		return "", fmt.Errorf("rank(s) %v carry no collective id; start every rank with the same "+
+			"--collective-id so a record from another run cannot be folded into this verdict", missing)
+	}
+	for id := range ids {
+		return id, nil
+	}
+	return "", fmt.Errorf("no rank records")
+}
+
+// requiredPlan rebuilds just enough plan for the merged verdict and codeFor to
+// read which tests decide the run, and how much evidence it needs.
 //
 // A test is required if ANY rank recorded it as required. Ranks running one
 // profile agree; a disagreement means they ran different profiles, and treating
 // the test as required is the conservative half — it lets a failure reach the
 // exit code rather than being silently discarded as optional.
+//
+// Records that carry no Required map at all were written before the field
+// existed. Every test in them is treated as required, which is how the merged
+// phase always read them; reading them as all-optional would make every such
+// collective "nothing judged" under the evidence rule.
+//
+// MinimumEvidence is the highest any rank recorded, for the same conservative
+// reason.
 func requiredPlan(records []rankRecord) localrun.Plan {
 	required := map[string]bool{}
+	legacy := true
+	var p localrun.Plan
 	for _, rec := range records {
+		if rec.Required != nil {
+			legacy = false
+		}
 		for name, req := range rec.Required {
 			if req {
 				required[name] = true
 			}
 		}
+		if rec.MinimumEvidence > p.MinimumEvidence {
+			p.MinimumEvidence = rec.MinimumEvidence
+		}
 	}
-	var p localrun.Plan
 	for _, r := range records[0].Results {
-		p.Tests = append(p.Tests, localrun.PlannedTest{Name: r.Name, Required: required[r.Name]})
+		p.Tests = append(p.Tests, localrun.PlannedTest{Name: r.Name, Required: legacy || required[r.Name]})
 	}
 	return p
-}
-
-// verifyInputs refuses any input directory that is not sealed or has changed
-// since it was: a rank's record is evidence, and an edited one is not.
-// Each rank's own results directory is the input; copying a bare rank-NN.json
-// out of it drops the seal and is refused.
-func verifyInputs(dirs []string) error {
-	for _, dir := range dirs {
-		problems, err := verifyDir(dir)
-		if err != nil {
-			return fmt.Errorf("verifying %s: %w", dir, err)
-		}
-		if len(problems) > 0 {
-			return fmt.Errorf("%s fails `burnin verify`, so its records are not trusted: %s",
-				dir, strings.Join(problems, "; "))
-		}
-	}
-	return nil
-}
-
-// checkRunNonces requires every record to carry one nonce, the same across all.
-func checkRunNonces(records []rankRecord) error {
-	var missing []int
-	byNonce := map[string][]int{}
-	for _, r := range records {
-		if r.RunNonce == "" {
-			missing = append(missing, r.Rank)
-			continue
-		}
-		byNonce[r.RunNonce] = append(byNonce[r.RunNonce], r.Rank)
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("rank(s) %v carry no run nonce; start every rank with the same --run-nonce", missing)
-	}
-	if len(byNonce) > 1 {
-		var parts []string
-		for n, ranks := range byNonce {
-			sort.Ints(ranks)
-			parts = append(parts, fmt.Sprintf("ranks %v: %s", ranks, n))
-		}
-		sort.Strings(parts)
-		return fmt.Errorf("the records are from different runs (%s); one verdict over them would mix collectives",
-			strings.Join(parts, "; "))
-	}
-	return nil
 }
 
 // expectedRanks decides how many ranks the collective HAD, which is the number
@@ -404,7 +497,7 @@ func mergeRanks(records []rankRecord, nranks int) (localrun.Report, map[string]s
 			rep.Summary.Errored++
 		}
 	}
-	rep.Phase = mergedPhase(rep.Results)
+	rep.Phase = mergedPhase(rep.Results, requiredPlan(records), nodes)
 	return rep, fingerprint, nil
 }
 
@@ -438,11 +531,12 @@ func mergeOneTest(seed localrun.TestResult, records []rankRecord, nodes []string
 	// reports one rank's evidence under all N nodes' names.
 	//
 	// Violations and NotEvaluated are one rank's evaluation of its OWN metrics.
-	// They do not describe the collective, and they cannot simply be merged: the
-	// gate belongs to the merged metrics, and re-running it here would need the
-	// thresholds, which a rank record does not carry.
+	// They do not describe the collective, so they are dropped and the gates are
+	// re-run below over the MERGED metrics.
 	out.Violations = nil
 	out.NotEvaluated = nil
+	out.Applied = nil
+	applyThresholds(&out, thresholdsFor(seed.Name, records))
 
 	// ONE attempt, describing the collective — not rank 0's list.
 	//
@@ -466,6 +560,60 @@ func mergeOneTest(seed localrun.TestResult, records []rankRecord, nodes []string
 		Message:    out.Message,
 	}}
 	return out, nil
+}
+
+// thresholdsFor is the union of the gates any rank recorded for a test.
+//
+// Ranks running one profile agree, so this is normally rank 0's list. If they
+// differ, every distinct gate applies: the stricter reading is the one that
+// cannot certify hardware a profile meant to reject.
+func thresholdsFor(name string, records []rankRecord) []api.Threshold {
+	var out []api.Threshold
+	for _, rec := range records {
+		for _, th := range rec.Thresholds[name] {
+			if !slices.Contains(out, th) {
+				out = append(out, th)
+			}
+		}
+	}
+	return out
+}
+
+// applyThresholds gates a merged result with pkg/verdict, the same evaluation
+// the operator and a single-node run use. Only a collective that otherwise
+// passed is gated: a failed, errored or skipped one already has its verdict,
+// and an empty harvest under thresholds is Error, as in localrun.
+func applyThresholds(out *localrun.TestResult, thresholds []api.Threshold) {
+	if len(thresholds) == 0 || out.Phase != api.RunPassed {
+		return
+	}
+	if len(out.Metrics) == 0 && len(out.Unmeasurable) == 0 {
+		out.Phase = api.RunError
+		out.Message = fmt.Sprintf("%s; the ranks reported nothing, with %d threshold(s) to evaluate — "+
+			"the collective was not measured and is UNJUDGED", out.Message, len(thresholds))
+		return
+	}
+	unmeasurable := map[string]bool{}
+	for _, k := range out.Unmeasurable {
+		unmeasurable[k] = true
+	}
+	o := verdict.Evaluate(out.Metrics, unmeasurable, thresholds)
+	for _, n := range o.NotEvaluated {
+		out.NotEvaluated = append(out.NotEvaluated, api.NotEvaluated{Metric: n.Metric, Reason: n.Reason})
+	}
+	if why := o.NotEvaluatedMessage(); why != "" {
+		out.Message += " [" + why + "]"
+	}
+	out.Applied = localrun.AppliedFor(o)
+	if o.Passed {
+		return
+	}
+	out.Phase = api.RunFailed
+	out.Violations = localrun.ViolationsFor(o)
+	out.Message = o.Message + " [" + out.Message + "]"
+	if more := o.ViolationSummary(); more != "" {
+		out.Message += " [" + more + "]"
+	}
 }
 
 func resultNamed(in []localrun.TestResult, name string) (localrun.TestResult, bool) {
@@ -592,22 +740,36 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// mergedPhase is the run's own phase, by the same precedence the engine uses.
-func mergedPhase(results []localrun.TestResult) api.RunPhase {
-	phase := api.RunPassed
-	judged := false
-	for _, r := range results {
-		switch r.Phase {
-		case api.RunFailed:
-			return api.RunFailed
-		case api.RunError:
-			phase = api.RunError
-			judged = true
-		case api.RunPassed:
-			judged = true
-		}
+// mergedPhase is the run's own phase, by the rule the operator's finalize
+// uses: a REQUIRED failure decides, then a required error, and otherwise the
+// run is Passed only if verdict.NodesWithoutEvidence finds every node with at
+// least p.MinimumEvidence required passes. Short of that it is Skipped — this
+// CLI's "nothing judged", exit 2 — where the operator says Error/NoEvidence.
+//
+// An optional test is recorded and decides nothing, in either direction.
+func mergedPhase(results []localrun.TestResult, p localrun.Plan, nodes []string) api.RunPhase {
+	required := map[string]bool{}
+	for _, t := range p.Tests {
+		required[t.Name] = t.Required
 	}
-	if !judged {
+	phase := api.RunPassed
+	ev := make([]verdict.Evidence, 0, len(results))
+	for _, r := range results {
+		if required[r.Name] {
+			switch r.Phase {
+			case api.RunFailed:
+				return api.RunFailed
+			case api.RunError:
+				phase = api.RunError
+			}
+		}
+		ev = append(ev, verdict.Evidence{
+			Required: required[r.Name],
+			Passed:   r.Phase == api.RunPassed,
+			Nodes:    r.Nodes,
+		})
+	}
+	if phase == api.RunPassed && len(verdict.NodesWithoutEvidence(nodes, ev, int(p.MinimumEvidence))) > 0 {
 		return api.RunSkipped
 	}
 	return phase
