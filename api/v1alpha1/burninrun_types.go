@@ -1342,8 +1342,17 @@ type BurnInRunStatus struct {
 	AdmittedCeilings *AdmittedCeilings `json:"admittedCeilings,omitempty"`
 
 	// SinkStatus records the last export attempt per sink.
-	SinkStatus         map[string]string `json:"sinkStatus,omitempty"`
-	ObservedGeneration int64             `json:"observedGeneration,omitempty"`
+	SinkStatus map[string]string `json:"sinkStatus,omitempty"`
+
+	// PendingDeliveries are the Running and TestCompleted envelopes not yet
+	// settled at every sink. Recorded in the same write as the result they
+	// announce, so an operator restart re-sends them; cleared once they
+	// settle or the run reaches a verdict, whose envelope carries them.
+	// +listType=atomic
+	// +optional
+	PendingDeliveries []PendingDelivery `json:"pendingDeliveries,omitempty"`
+
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Conditions are keyed by type, which the controller already guarantees
 	// (it only ever sets them through meta.SetStatusCondition).
 	// +listType=map
@@ -1357,6 +1366,16 @@ type BurnInRunStatus struct {
 	// Absent for a profile without stages.
 	// +optional
 	Stages []StageResult `json:"stages,omitempty"`
+}
+
+// PendingDelivery is one envelope a run still owes its sinks.
+type PendingDelivery struct {
+	// Reason is the envelope's reason.
+	Reason string `json:"reason"`
+	// Key is the event key the envelope's deliveryId is derived from.
+	Key string `json:"key"`
+	// Since is when it became owed; the delivery max age counts from it.
+	Since metav1.Time `json:"since"`
 }
 
 // SettledTest is one planned test's line in BurnInRunStatus.Settled.
