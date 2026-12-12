@@ -20,15 +20,13 @@
 # Gated below without a baseline (#951):
 #   cpuThrottleEventsDelta (Equal 0, RequiredIfMeasurable): thermal-throttle
 #     events during the run; n/a on AMD and Arm, which have no such counter.
-#   cpuMceUncorrected (Equal 0) and cpuMceCorrectedPerHour (a ceiling): machine
-#     checks in the kernel log during the run. These need the /dev/kmsg grant
-#     below (privileged, uid 0, the mount), the same three parts as
-#     node-acceptance.yaml's host-health test; without it they are omitted and
-#     both gates fail closed, so drop them if the grant is not acceptable.
-#     The ceiling is per hour of the run, in log LINES (one corrected x86
-#     event prints a bank record and an "events logged" line). 120 lets one
-#     corrected event through in a 60 s run and fails a second. NEEDS
-#     HARDWARE: a starting point, not a fleet measurement; retune it.
+#   cpuMceUncorrected (Equal 0): uncorrected machine checks in the kernel log
+#     during the run. This needs the /dev/kmsg grant below (privileged, uid 0,
+#     the mount), the same three parts as node-acceptance.yaml's host-health
+#     test; without it the count is omitted and the gate fails closed, so drop
+#     it if the grant is not acceptable.
+#   cpuMceCorrectedPerHour (a ceiling) is OPT-IN and commented out below: no
+#     fleet has measured a corrected rate yet.
 #     cpuMceSocket<N>Corrected/Uncorrected and cpuMceUnattributed say where.
 # For scale, on a DGX Spark (GB10) a Cortex-X925 core reads about 15.6 GFLOP/s
 # and STREAM triad about 130 GB/s; the all-core FMA figure is noisy on its
@@ -68,9 +66,14 @@ spec:
     - metric: cpuMceUncorrected
       comparison: Equal
       value: "0"
-    - metric: cpuMceCorrectedPerHour
-      comparison: LessThanOrEqual
-      value: "120"
+    # OPT-IN. Corrected machine checks per hour of the run, in log LINES (one
+    # corrected x86 event can print a bank record and an "events logged"
+    # line). No fleet baseline exists, so the gate is off and the rate is
+    # reported as evidence. Uncomment it with your own fleet's figure in place
+    # of this placeholder.
+    # - metric: cpuMceCorrectedPerHour
+    #   comparison: LessThanOrEqual
+    #   value: "120"
 ---
 # Retention: hold a pattern untouched, then read it back. Sized and time-bounded
 # for large hosts (the region is shrunk to fit the duration), bound node by node
