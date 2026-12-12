@@ -183,6 +183,9 @@ func (r *BurnInRunReconciler) ensureFaultWatchers(ctx context.Context, run *burn
 			log.FromContext(ctx).Error(buildErr, "cannot build fault watcher", "node", node)
 			continue
 		}
+		// A watcher is a host-health pod: it reads the kernel log through the
+		// agent when the profile runs one (see nodeagent.go).
+		withNodeAgentSocket(pod, p.NodeAgent, p.FaultWatch.Spec.Kind)
 		if err := controllerutil.SetControllerReference(run, pod, r.Scheme); err != nil {
 			return err
 		}

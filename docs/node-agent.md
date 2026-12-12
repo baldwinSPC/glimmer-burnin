@@ -97,6 +97,25 @@ unprivileged runner read it:
 2. Give the runner that gid as a supplemental group.
 3. Mount `/run/glimmer-burnin` into the runner.
 
+For host-health the operator does this when the profile sets `spec.nodeAgent`
+(below), so the test declares no `hostPaths` or `supplementalGroups` of its
+own. Its runner, and a fault watcher's, gets:
+
+- `socketDir`, read-only, at the same path;
+- `socketGroup` as a supplemental group;
+- `BURNIN_NODE_AGENT_SOCKET=<socketDir>/agent.sock`, the variable host-health
+  reads the socket's path from;
+- the socket itself as a `hostPath` of type `Socket`, mounted at an unused
+  path. The kubelet does not start the pod until the agent's socket exists on
+  the node, so on a node where the agent is not running the pod waits in
+  `ContainerCreating`. Once the test's window has passed, the attempt is an
+  Error, as for any pod that never starts. It never runs without the agent's
+  socket and reads the kernel log some other way.
+
+A test that already mounts `socketDir` keeps its own mount, and a
+`BURNIN_NODE_AGENT_SOCKET` in its `spec.runner.env` wins. Other kinds are not
+given the socket.
+
 ## Test windows: node* metrics in a cluster
 
 The agent runs the same `pkg/nodetelemetry` sampler that `burnin run` runs,
@@ -154,7 +173,8 @@ The sidecar is granted only what reading the socket needs:
 | `runAsUser: 65532`, `runAsGroup: <socketGroup>` | The socket is `0660` to the agent's `--socket-gid`. |
 | Nothing else | No capability (`drop: [ALL]`), no privilege escalation, a read-only root and no service account token. |
 
-The runner container gets neither the mount nor the group. A namespace that
+The runner container gets neither the mount nor the group, except in
+host-health ([above](#reading-the-socket-from-a-runner)). A namespace that
 enforces the Pod Security `baseline` level refuses `hostPath`, so the run's
 namespace must allow it, as it must for any test that declares `hostPaths`.
 The agent's `--socket-gid` and the profile's `socketGroup` must match. Both

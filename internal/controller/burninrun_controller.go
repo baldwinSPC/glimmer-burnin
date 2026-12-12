@@ -1354,7 +1354,8 @@ func (r *BurnInRunReconciler) advance(
 		// Admitted: a soak resumed from an earlier run opens its result now.
 		r.resumeSoak(ctx, run, t, nodes)
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
-		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt) // see nodeagent.go
+		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt)   // see nodeagent.go
+		withNodeAgentSocket(newPod, p.NodeAgent, t.Spec.Kind) // host-health: the agent's socket
 		r.expectAccelerators(ctx, node, newPod)
 		setRunNodeCount(newPod, len(p.Targets))
 		if buildErr != nil {

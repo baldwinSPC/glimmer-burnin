@@ -68,6 +68,12 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Changed
 
+- With `spec.nodeAgent` set, a host-health runner (and a fault watcher) is
+  given the agent's socket by the operator: `socketDir` read-only,
+  `socketGroup` as a supplemental group, and `BURNIN_NODE_AGENT_SOCKET`. A
+  `Socket`-typed hostPath holds the pod until the agent's socket exists, so
+  on a node without the agent the attempt is an Error rather than a run
+  without it (#647). Profiles without `spec.nodeAgent` are unchanged.
 - **Go API (deprecation):** each label, annotation and taint key in
   `api/v1alpha1`, `api/v1beta1` and `pkg/localrun` now has a function that
   follows the label domain (`AnnotationCordonOwnerKey()`, `FailureTaintKey()`,
