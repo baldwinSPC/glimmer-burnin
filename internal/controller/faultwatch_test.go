@@ -336,6 +336,77 @@ func TestFaultWatch_FinalizeWaitsForAReportPastTheLastTest(t *testing.T) {
 	}
 }
 
+// A run longer than the read window (#1025). The watcher's log is then always
+// read with ErrLogTruncated, and the intact tail is exactly what the watch
+// protocol is built for: its last block decides. What stays an Error is a tail
+// that holds no block, and a truncated read that returned no text at all.
+func TestFaultWatch_ATruncatedWatcherLogIsReadFromItsTail(t *testing.T) {
+	heartbeats := func(from time.Time, n int) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "fault_watch_through_unix=%d\n", from.Add(time.Duration(i)*faultWatchInterval).Unix())
+		}
+		return b.String()
+	}
+	xid := runner.FaultEvent{Severity: "fatal", Source: "kmsg", Classes: []string{"nvidia-xid"}, Code: 79, Detail: "Xid 79"}
+	for _, tc := range []struct {
+		name      string
+		log       func(t0 time.Time) string
+		wantPhase burninv1alpha1.RunPhase
+		wantMsg   string
+	}{
+		{"a current clean block", func(t0 time.Time) string {
+			return heartbeats(t0.Add(-9*time.Hour), 1500) + watchLog(t0.Add(25*time.Second), 0)
+		}, burninv1alpha1.RunPassed, "no fault events"},
+		{"a current block with a fault", func(t0 time.Time) string {
+			xid.Time = t0.Add(5 * time.Second)
+			return heartbeats(t0.Add(-9*time.Hour), 1500) + watchLog(t0.Add(25*time.Second), 1, xid)
+		}, burninv1alpha1.RunFailed, "1 fault event"},
+		{"heartbeats only, the block scrolled out", func(t0 time.Time) string {
+			return heartbeats(t0.Add(-9*time.Hour), 2000)
+		}, burninv1alpha1.RunError, "has not produced a report"},
+		{"no text at all", func(time.Time) string { return "" }, burninv1alpha1.RunError, "could not be read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("only"), watchTest(),
+				watchProfile("acceptance", testRef("only")),
+				newRun("run1", "acceptance", "spark-a"),
+			)
+			t0 := h.nowVal
+			h.reconcile("run1")
+			h.reconcile("run1")
+			w := h.watchers("run1")["spark-a"]
+			h.r.PodLogs = func(_ context.Context, _, name string) (string, error) {
+				if name == w.Name {
+					return h.logs[name], ErrLogTruncated
+				}
+				return h.logs[name], nil
+			}
+			h.startPod(w)
+			pod := h.pods("run1")["spark-a"]
+			h.startPod(pod)
+			h.reconcile("run1")
+			h.nowVal = t0.Add(20 * time.Second)
+			h.finishPod(pod, 0, fp4Stdout, "Completed")
+			h.logs[w.Name] = tc.log(t0)
+			h.reconcile("run1")
+			h.nowVal = t0.Add(20*time.Second + faultWatchSettle)
+			h.reconcileUntilSettled("run1")
+
+			run := h.run("run1")
+			fw := faultWatchResult(run, "spark-a")
+			if fw == nil {
+				t.Fatal("no fault-watch result")
+			}
+			if run.Status.Phase != tc.wantPhase || fw.Phase != tc.wantPhase || !strings.Contains(fw.Message, tc.wantMsg) {
+				t.Fatalf("run %s, watch %s %q — want %s containing %q", run.Status.Phase, fw.Phase, fw.Message, tc.wantPhase, tc.wantMsg)
+			}
+		})
+	}
+}
+
 // The wait is bounded. A watcher that never catches up leaves the end of the
 // run unwatched, and that is an Error, not a pass.
 func TestFaultWatch_AWatcherThatNeverCatchesUpIsAnError(t *testing.T) {
