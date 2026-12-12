@@ -120,7 +120,8 @@ func New(cfg Config) *Agent {
 	if proc == "" {
 		proc = "/proc"
 	}
-	a := &Agent{cfg: cfg, klog: newKernelLog(cfg.MaxLevel, cfg.Keep, bootTime(proc))}
+	booted := bootTime(proc)
+	a := &Agent{cfg: cfg, klog: newKernelLog(cfg.MaxLevel, cfg.Keep, booted)}
 	a.snap = Snapshot{
 		Schema: Schema,
 		Heartbeat: Heartbeat{
@@ -130,21 +131,28 @@ func New(cfg Config) *Agent {
 		},
 		Inventory: hostinfo.Probe(cfg.Host),
 	}
-	a.snap.PreviousBoot = loadPrevious(filepath.Join(cfg.StateDir, stateFile), a.snap.Heartbeat.BootID)
+	persisted := loadState(filepath.Join(cfg.StateDir, stateFile))
+	a.snap.PreviousBoot = previousBoot(persisted, a.snap.Heartbeat.BootID)
+	a.snap.Boots = nextHistory(persisted, a.snap.Heartbeat.BootID, booted, a.snap.Heartbeat.AgentStarted)
 	a.sampler = nodetelemetry.New(nodetelemetry.Options{
 		Interval:   cfg.TelemetryInterval,
 		Env:        nodetelemetry.Env{SysfsRoot: cfg.Host.SysfsRoot, ProcRoot: cfg.Host.ProcRoot},
 		Collectors: cfg.Collectors,
 		Now:        cfg.Now,
 	})
-	a.windows = newWindows(a.sampler, cfg.Now, cfg.MaxWindows, cfg.SeriesLimit)
+	a.windows = newWindows(a.sampler, cfg.Now, cfg.MaxWindows, cfg.SeriesLimit, a.bootHistory)
 	return a
 }
 
-// loadPrevious returns the persisted snapshot when it is from another boot.
-// Within one boot (the agent restarted) it is not a previous boot, and with no
-// boot id on either side the two cannot be told apart, so nothing is claimed.
-func loadPrevious(path, current string) *PreviousBoot {
+func (a *Agent) bootHistory() BootHistory {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.snap.Boots.clone()
+}
+
+// loadState reads the persisted snapshot. Nil when there is none, or when it
+// does not parse as this schema: then nothing it held is claimed.
+func loadState(path string) *Snapshot {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -153,7 +161,19 @@ func loadPrevious(path, current string) *PreviousBoot {
 	if json.Unmarshal(b, &s) != nil || s.Schema != Schema {
 		return nil
 	}
-	if s.Heartbeat.BootID == "" || current == "" || s.Heartbeat.BootID == current {
+	return &s
+}
+
+// loadPrevious returns the persisted snapshot when it is from another boot.
+func loadPrevious(path, current string) *PreviousBoot {
+	return previousBoot(loadState(path), current)
+}
+
+// previousBoot is the persisted snapshot when it is from another boot.
+// Within one boot (the agent restarted) it is not a previous boot, and with no
+// boot id on either side the two cannot be told apart, so nothing is claimed.
+func previousBoot(s *Snapshot, current string) *PreviousBoot {
+	if s == nil || s.Heartbeat.BootID == "" || current == "" || s.Heartbeat.BootID == current {
 		return nil
 	}
 	return &PreviousBoot{
@@ -170,6 +190,7 @@ func (a *Agent) Snapshot() Snapshot {
 	defer a.mu.Unlock()
 	s := a.snap
 	s.Telemetry.Devices = append([]DeviceSample(nil), a.snap.Telemetry.Devices...)
+	s.Boots = a.snap.Boots.clone()
 	return s
 }
 

@@ -50,6 +50,11 @@ type Snapshot struct {
 	// differs from this one. Nil on the first boot the agent has seen, and
 	// across a restart of the agent within one boot.
 	PreviousBoot *PreviousBoot `json:"previousBoot,omitempty"`
+	// Boots is every unclean stop the agent has recorded on this host, and
+	// since when that record is whole. It is persisted with the snapshot and
+	// carried from boot to boot, so a run that spans a hard lock can still be
+	// told about it after the node comes back (boots.go).
+	Boots BootHistory `json:"boots"`
 }
 
 // Heartbeat says the agent is alive and how fresh the rest of the Snapshot is.
