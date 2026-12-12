@@ -130,6 +130,9 @@ func TestEDACNewUncorrectedErrorFailsTheNode(t *testing.T) {
 		"edacMc1Dimm0UeDelta": "1",
 		"edacMc1Dimm0CeDelta": "0",
 		"edacMc0CeDelta":      "0",
+		// The worst DIMM, from the same shared edac.go memory-stress uses.
+		"dimmUncorrectedDelta": "1",
+		"edacDimms":            "3",
 	}
 	for name, v := range want {
 		if got := res.Metrics[name]; got != v {

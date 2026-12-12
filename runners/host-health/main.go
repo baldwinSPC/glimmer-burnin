@@ -367,7 +367,7 @@ func run(cfg config, w io.Writer) (code int) {
 	emitNICHealth(out, nh0, nh1)
 	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
-	emitEDAC(out, edac0, edac1)
+	emitEDAC(out.set, edac0, edac1)
 	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))

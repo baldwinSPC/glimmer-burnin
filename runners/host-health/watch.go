@@ -464,7 +464,7 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 	emitNIC(out, wt.nic0, nic)
 	emitFabricCounters(out, wt.nic0, nic)
 	reconcilePCIeReplay(out, wt.gpu0, gpu, wt.aer0, aer)
-	emitEDAC(out, wt.edac0, edac)
+	emitEDAC(out.set, wt.edac0, edac)
 	out.setInt("fault_watch_events", int64(len(wt.events))+wt.eventsDropped)
 	if wt.eventsDropped > 0 {
 		out.setInt("fault_watch_events_unlisted", wt.eventsDropped)
@@ -500,4 +500,36 @@ func (wt *watcher) report(w io.Writer, gpu gpuSample, aer aerSample, nic nicSamp
 	}
 	fmt.Fprint(w, through)
 	return code
+}
+
+// edacSlotsMoved names the slots whose counters grew, with their labels, for
+// a fault event's detail.
+func edacSlotsMoved(mc string, before, after edacSample) string {
+	var parts []string
+	for _, slot := range sortedNames(after.detail) {
+		if !strings.HasPrefix(slot, mc+"/") {
+			continue
+		}
+		b, had := before.detail[slot]
+		g, ok := edacGrowth(b, after.detail[slot])
+		if !had || !ok || (g.ce == 0 && g.ue == 0) {
+			continue
+		}
+		label := after.labels[slot]
+		if label == "" {
+			label = "unlabelled"
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s) ce +%d ue +%d", slot, label, g.ce, g.ue))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// edacController recovers "mc0" from a watch counter name "edac_mc0_ue".
+func edacController(counter string) (string, bool) {
+	rest, ok := strings.CutPrefix(counter, "edac_")
+	if !ok {
+		return "", false
+	}
+	mc, _, ok := strings.Cut(rest, "_")
+	return mc, ok
 }

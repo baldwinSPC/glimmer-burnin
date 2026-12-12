@@ -93,9 +93,9 @@ is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
 accelerator.
 
 `edac_ue_delta` is a new **uncorrected host memory** error, the host-RAM twin
-of `eccUncorrectedLifetime`'s device-memory judgement; its keys are the ones
-memory-stress emits for the same counters, so one threshold means the same on
-both runners wherever EDAC is present.
+of `eccUncorrectedLifetime`'s device-memory judgement. The reading and the keys
+come from `edac.go`, shared byte for byte with memory-stress and
+memory-retention, so one threshold means the same on all three runners.
 
 EDAC follows the three emission rules strictly. No controller at all (no EDAC
 driver, a VM, non-ECC RAM) prints `edacStatus=absent` and **omits** both totals:
@@ -107,7 +107,12 @@ counters went backwards or changed shape between the two reads (`reset`:
 `reset_counters` written, driver reloaded), also leaves both totals **out**.
 Controllers that stayed coherent still print their own `edacMc<N>CeDelta` /
 `edacMc<N>UeDelta`; slots (`edacMc<N>Dimm<M>…`, `edacMc<N>Csrow<M>…`) are
-printed only when they moved.
+printed only when they moved. With coherent totals and per-DIMM (`dimm<M>`)
+counters, the worst single DIMM is printed too: `dimmUncorrectedDelta`,
+`dimmCorrectedPerHour` (over the observation window) and `edacDimms`. Those are
+`n/a` only when a readable driver publishes controller totals only, the one
+place this runner's EDAC output uses `n/a`, and omitted when the per-DIMM
+counters changed shape. They are evidence here; `edacUeDelta` is the gate.
 
 ### Gateable, not gated by the runner
 
