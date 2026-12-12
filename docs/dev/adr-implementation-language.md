@@ -30,8 +30,18 @@ is a spike, not product code. None is built into an image or run by required CI.
 
 ## Evidence
 
-**All figures below were measured on macOS arm64 (Apple M5 Pro).** None are Linux
-numbers. No spike built a CUDA or HIP kernel, touched a GPU or booted an initramfs.
+**The figures below were measured on macOS arm64 (Apple M5 Pro).** Linux
+figures are limited to two:
+- the published C++ gpu-burn image, read from the registry
+- a cross-compiled Rust sampler's size
+
+No spike built a CUDA or HIP kernel, touched a GPU or booted an initramfs.
+
+The #696 and #734 numbers are final. They come from each spike's `bench.sh`,
+and the two runs cited are committed beside it as `results-macos-arm64-run*.txt`
+(`spikes/rust/gpu-burn-harness/`, `spikes/sampler/`). A range is run 1–run 2.
+The machine was shared with other builds while they ran, so sizes, RSS and code
+counts are exact, and timings carry noise.
 
 ### Operator on kube-rs (#697, PR #900)
 
@@ -72,20 +82,36 @@ a UTF-8 slicing bug in the Go message clamp (cosmetic) and the uncached-by-defau
 verdict were ported. The kernel stays behind a 7-function C ABI. Only a CPU stub
 of that ABI was linked and tested. `gb_kernel_cuda.cu` was written but **not compiled** (no nvcc).
 
-Checks: a differential test compiles the real `device_fold.h` and
-`kmsg_watch.h` and diffs stdout and stderr byte for byte (9 boards, 21 limit
-strings × 2 vendors, 19 kmsg records, every chunk size 1–64, 24 numbers); 13
-runner-contract cases; the operator's real `pkg/runner.Parse` reads the output
-correctly. All identical or passing.
+Checks:
+- A differential test compiles the C++ `device_fold.h` and `kmsg_watch.h`, as
+  of the commit the port was written against (pinned in the spike), and diffs
+  stdout and stderr byte for byte. The fixtures are 9 boards, 21 limit strings
+  × 2 vendors, 19 kmsg records, every chunk size from 1 to 64, and 24 numbers.
+- 13 runner-contract cases.
+- The operator's real `pkg/runner.Parse` reads the output correctly.
 
-| | C++ today | Rust spike |
+All are identical or passing.
+
+| | C++ runner | Rust spike |
 |---|---|---|
-| fold, lines | 347 | 344 |
-| kmsg, lines | 230 | 214 |
-| NVML loader, lines | 147 | 170 |
-| engine | ~1180 (full) | 810 (reduced scope) |
+| fold, lines | 347 at the pin, 380 now | 379 |
+| kmsg, lines | 230 at the pin, 320 now | 215 |
+| NVML loader, lines | 147 at the pin, 163 now | 176 |
+| engine + main, lines | 1223 at the pin, 1517 now (incl. kernels) | 904 (reduced scope) + 124 FFI glue |
+| clean release build, host side | needs nvcc | 0.8–1.1 s (incremental 0.5 s) |
+| binary | 1459 KiB amd64, published v0.7.2, unstripped, incl. 142 KiB fatbin | 451 KiB stripped, CPU stub, macOS |
+| image, compressed | 10.6 MiB amd64 / 10.9 MiB arm64 (10.1–10.4 MiB is the `distroless/cc` base) | not built; same base and fatbin, so within a few hundred KiB |
+| startup to first verdict / RSS in a 15 s burn | needs nvcc and a GPU | 4.1–4.7 ms / 2.2–2.3 MiB (CPU stub) |
+| host-loop CPU | needs a GPU | 0.27–0.40 % of one core (upper bound) |
+| unsafe surface | all of it | 32 `unsafe` blocks, 2 `unsafe fn`, 11 `extern "C"` declarations |
 | third-party dependencies | 0 | 0 |
-| stripped binary | not measured here | 452 KiB, libSystem only (macOS) |
+
+Two more measurements bear on the decision:
+- **Drift.** Since the commit the port was written against, the C++ it ports grew by about 22 %.
+  Main added fatal kernel-signature classification, which the Rust port lacks.
+  Catching up would need the `regex` crate, its first real crate graph.
+- **The ROCm sibling.** It sizes at 118 lines of kernel shim plus 598 lines of
+  ROCm-only host code to port (`amd_health.h`, `hwmon_*`, `gfx_offload.h`).
 
 Findings: the port is mechanical and output can be byte-identical; line counts
 do not fall; the duplication that motivates the port comes from per-runner
@@ -103,14 +129,27 @@ fixture test.
 
 | | Go | Rust |
 |---|---|---|
-| Stripped binary | 2576 KiB | 436 KiB |
+| Stripped binary | 2576 KiB (1065 KiB gzipped) | 436 KiB (195 KiB gzipped); 540 KiB static musl on Linux x86_64 |
+| Image, compressed (`distroless/cc` base + binary layer) | ≈ 11.2–11.5 MiB | ≈ 10.4–10.7 MiB |
 | RSS, one sample | 9.1 MiB | 2.1 MiB |
-| RSS, 20k samples | 16.2 MiB | 2.8 MiB |
-| RSS while serving, 10 ms interval | 13.7–15.0 MiB | 2.5 MiB |
-| Startup + 1 sample + exit | 6.2–6.4 ms | 3.0 ms |
-| CPU per sample | 190–203 µs | 164–165 µs |
-| Lines (non-comment) | 339 | 418 |
+| RSS, 20k samples | 16.0–17.7 MiB | 2.7–2.8 MiB |
+| RSS while serving, 10 ms interval | 13.8–14.0 MiB | 2.5 MiB |
+| Startup + 1 sample + exit | 7.2–12.0 ms | 4.9–5.1 ms |
+| CPU per sample | 214–384 µs | 178–212 µs |
+| Sampling-loop CPU while serving at 1 s / 100 ms / 10 ms | 0.12 / 0.63 / 4.5–5.9 % of a core | 0.07–0.10 / 0.41–0.47 / 3.4 % |
+| Clean build / incremental | 3.9–4.0 s (std compiled) / 0.10–0.14 s | 0.7–1.3 s (std prebuilt) / 0.5–0.9 s |
+| Lines (non-comment) | 338 | 417 |
+| FFI surface | 14 cgo call sites, 8 `unsafe.Pointer`, 16 lines of C shims | 3 libc declarations, 6 `unsafe` blocks, 1 `unsafe fn` |
 | Dynamic libraries | libSystem, CoreFoundation, libresolv | libSystem |
+
+The image gap is about 7 %, not 5×: the glibc base both need dominates.
+Measuring the FFI surface turned up a real bug in the Go half. It held NVML's
+opaque device handles in `unsafe.Pointer`, and about half of the 20 000-sample
+runs died with `invalid pointer found on stack` on the fake NVML's
+small-integer handles. Real NVML returns heap addresses, so it would probably
+not trip on hardware, but it is undefined behaviour under cgo's rules. The
+handle now crosses as `uintptr_t`. Rust has no runtime that inspects the
+handle, so this class of bug cannot happen there.
 
 NVML must be loaded with `dlopen`. Go reaches `dlopen` only through cgo, so a Go
 agent cannot be built with `CGO_ENABLED=0`. Reasoned, not run: `libnvidia-ml.so.1`
@@ -118,14 +157,17 @@ is a glibc shared object, so either language needs a dynamic glibc process (and
 the glibc loader in the initramfs) to use NVML. Without NVML both could be fully
 static; Rust needs the `*-linux-musl` target, Go needs nothing.
 
-### Licences (from #697)
+### Licences
 
 `check-licenses.py` in the kube-rs spike resolved 229 crates against
 `hack/licenses-allowed.txt`. Three are not on the list: `foldhash` (Zlib,
 linked into the Linux binary), `unicode-ident` (`Unicode-3.0` part of the
 expression, build time only) and `webpki-root-certs` (CDLA-Permissive-2.0, not
 on Linux targets). #696 also found that `Unicode-3.0` arrives with the first
-derive macro. All are permissive, but each is a licensing decision, and the
+derive macro. The #696 and #734 spikes avoid both by design. Their whole graphs
+are the spike crates themselves (Apache-2.0), and the Go sampler requires only
+the standard library. Neither licence is shipped by any image or by the root
+Go module. All are permissive, but each is a licensing decision, and the
 root licence check covers only the Go module graph.
 
 ## Decision (recommendation)
@@ -141,8 +183,10 @@ root licence check covers only the Go module graph.
    layout, in C++.
 3. **Rust is permitted for new, small host-level components, only where size,
    resident memory or static linking matters.** The example the evidence
-   supports is a sampler in an initramfs: about 5× smaller on disk and 4–6×
-   smaller resident than Go on the machine measured. Where footprint is not a
+   supports is a sampler in an initramfs. On the machine measured, it is about
+   6× smaller on disk and 4–6× smaller resident than Go, and it needs no cgo
+   boundary. In a container image the saving is only about 7 %, so image size
+   alone is not a reason. Where footprint is not a
    hard requirement, the default is Go.
 4. **Gate: no Rust ships until** `Zlib` and `Unicode-3.0` are added to
    `hack/licenses-allowed.txt`, each with its reason, and a cargo licence check
@@ -168,12 +212,14 @@ size and memory picture.
 
 ## Not measured
 
-- Any Linux amd64 or arm64 figure: binary size, RSS, startup, build time. Go's
-  runtime and glibc's allocator behave differently there.
-- Image size, and an actual initramfs boot.
+- Linux RSS, startup, CPU and build time for any spike. Go's runtime and glibc's
+  allocator behave differently there. Measured on Linux so far: the Rust
+  sampler's size, by cross-compiling, and the published C++ image's sizes.
+- A built image for either sampler or for the Rust harness; the sizes above
+  are base + layer arithmetic. An actual initramfs boot.
 - Real NVML and real `/dev/kmsg`; both were covered by stand-ins.
 - Compiling and linking `gb_kernel_cuda.cu` with nvcc, the `ldd` licence guard
   on a Rust binary, full-run output against the C++ binary on a GPU, and the ROCm
-  sibling behind the same ABI.
+  sibling behind the same ABI (sized above, not built).
 - Leader election, metrics and multi-replica behaviour on kube-rs; the cordon reaper.
 - kind: the kube-rs spike used envtest because Docker was unavailable.
