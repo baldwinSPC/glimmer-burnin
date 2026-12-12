@@ -1,0 +1,337 @@
+{
+  "resourceMetrics": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "glimmer-burnin"
+            }
+          },
+          {
+            "key": "burnin.run.namespace",
+            "value": {
+              "stringValue": "burnin"
+            }
+          },
+          {
+            "key": "burnin.run.name",
+            "value": {
+              "stringValue": "acceptance"
+            }
+          },
+          {
+            "key": "burnin.run.uid",
+            "value": {
+              "stringValue": "uid-1"
+            }
+          },
+          {
+            "key": "burnin.run.phase",
+            "value": {
+              "stringValue": "Failed"
+            }
+          },
+          {
+            "key": "burnin.run.final",
+            "value": {
+              "boolValue": true
+            }
+          },
+          {
+            "key": "burnin.run.baseline",
+            "value": {
+              "boolValue": false
+            }
+          },
+          {
+            "key": "service.version",
+            "value": {
+              "stringValue": "v0.0.0-test"
+            }
+          },
+          {
+            "key": "burnin.run.profile",
+            "value": {
+              "stringValue": "node-acceptance"
+            }
+          }
+        ]
+      },
+      "scopeMetrics": [
+        {
+          "scope": {
+            "name": "glimmer-burnin/report",
+            "version": "v0.0.0-test"
+          },
+          "metrics": [
+            {
+              "name": "burnin.test.result",
+              "gauge": {
+                "dataPoints": [
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.name",
+                        "value": {
+                          "stringValue": "compute-smoke"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.kind",
+                        "value": {
+                          "stringValue": "compute-smoke"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Passed"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.scope",
+                        "value": {
+                          "stringValue": "Node"
+                        }
+                      },
+                      {
+                        "key": "burnin.nodes",
+                        "value": {
+                          "stringValue": "n1"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786014300000000000",
+                    "asInt": "1"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.name",
+                        "value": {
+                          "stringValue": "ib-write-bw"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.kind",
+                        "value": {
+                          "stringValue": "ib-write-bw"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Failed"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.scope",
+                        "value": {
+                          "stringValue": "Pair"
+                        }
+                      },
+                      {
+                        "key": "burnin.nodes",
+                        "value": {
+                          "stringValue": "n1,n2"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786017600000000000",
+                    "asInt": "1"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.name",
+                        "value": {
+                          "stringValue": "thermal"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.kind",
+                        "value": {
+                          "stringValue": "thermal"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Error"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.scope",
+                        "value": {
+                          "stringValue": "Node"
+                        }
+                      },
+                      {
+                        "key": "burnin.nodes",
+                        "value": {
+                          "stringValue": "n1"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786017600000000000",
+                    "asInt": "1"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "burnin.test.duration",
+              "unit": "s",
+              "gauge": {
+                "dataPoints": [
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.name",
+                        "value": {
+                          "stringValue": "compute-smoke"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.kind",
+                        "value": {
+                          "stringValue": "compute-smoke"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Passed"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.scope",
+                        "value": {
+                          "stringValue": "Node"
+                        }
+                      },
+                      {
+                        "key": "burnin.nodes",
+                        "value": {
+                          "stringValue": "n1"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786014300000000000",
+                    "asDouble": 300
+                  }
+                ]
+              }
+            },
+            {
+              "name": "burnin.test.metric",
+              "gauge": {
+                "dataPoints": [
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.name",
+                        "value": {
+                          "stringValue": "compute-smoke"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.kind",
+                        "value": {
+                          "stringValue": "compute-smoke"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Passed"
+                        }
+                      },
+                      {
+                        "key": "burnin.test.scope",
+                        "value": {
+                          "stringValue": "Node"
+                        }
+                      },
+                      {
+                        "key": "burnin.nodes",
+                        "value": {
+                          "stringValue": "n1"
+                        }
+                      },
+                      {
+                        "key": "burnin.metric.name",
+                        "value": {
+                          "stringValue": "throughputTflops"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786014300000000000",
+                    "asDouble": 101.99
+                  }
+                ]
+              }
+            },
+            {
+              "name": "burnin.run.tests",
+              "gauge": {
+                "dataPoints": [
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Passed"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786017600000000000",
+                    "asInt": "1"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Failed"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786017600000000000",
+                    "asInt": "1"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Error"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786017600000000000",
+                    "asInt": "1"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "burnin.test.phase",
+                        "value": {
+                          "stringValue": "Skipped"
+                        }
+                      }
+                    ],
+                    "timeUnixNano": "1786017600000000000",
+                    "asInt": "0"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

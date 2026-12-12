@@ -70,9 +70,11 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"throttle_count", devices::Fold::Sum},
     {"miscompares", devices::Fold::Sum},
     {"nonfinite_count", devices::Fold::Sum},
-    // ecc_errors is Last across windows in the registry (an NVML lifetime
-    // total) but Sum across DEVICES — see thermal_soak.cu's identical comment.
+    // ecc_errors is a per-window delta: Sum across devices and across windows
+    // — see thermal_soak.cu's identical comment.
     {"ecc_errors", devices::Fold::Sum},
+    {"ecc_corrected", devices::Fold::Sum},
+    {"ecc_uncorrected", devices::Fold::Sum},
     // The duty-cycle evidence. swing_transitions is identical across devices
     // by construction (every device follows the same wall-clock schedule), so
     // it folds Once; the other three follow pkg/contract's Aggregation for
@@ -189,7 +191,7 @@ int main() {
 
   soak::Measurement m;
   const int rc = soak::run(kKeys, kDeviceFold, &m, &duty);
-  if (rc != 0) return rc; // Skip or Error; the marker is already printed.
+  if (rc != 0) return rc; // Skip, Error, or a fault latched mid-soak; the marker is already printed.
 
   // Correctness only — see the header comment above. No throttleEvents check,
   // no swing_* gate: those are evidence, reported unconditionally by the

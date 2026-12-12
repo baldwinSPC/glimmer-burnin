@@ -70,6 +70,10 @@ type message struct {
 	// side that chose it fails on the other with an error that names neither the
 	// limit nor the peer.
 	Memlock uint64 `json:"memlock,omitempty"`
+	// Reduced carries fitToMemlock's notes on a bandwidth phase, so the CLIENT —
+	// the end that reports the result — can say the plan was shrunk. Absent means
+	// the requested plan ran unchanged.
+	Reduced []string `json:"reduced,omitempty"`
 }
 
 const (

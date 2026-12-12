@@ -64,10 +64,6 @@ type rdmaPort struct {
 	// GIDAddr is the IPv4 address embedded in that GID, for the log line that
 	// tells a human which address the test actually ran over.
 	GIDAddr string
-	// Subnet is what this rail shares with its partner on the other node, used
-	// to pair rails across the two ends (rotation.go): the network of GIDAddr on
-	// RoCE, the GID subnet prefix on InfiniBand. "" when it could not be read.
-	Subnet string
 }
 
 func (p rdmaPort) active() bool { return strings.Contains(strings.ToUpper(p.State), "ACTIVE") }
@@ -254,41 +250,6 @@ func resolveGID(p *rdmaPort, want net.IP) {
 	p.GIDIndex, p.GIDAddr = firstV4, firstV4Addr
 }
 
-// resolveSubnet fills in p.Subnet. On RoCE it is the network GIDAddr sits in,
-// read from the netdev's own address and mask; on InfiniBand it is the 64-bit
-// subnet prefix of GID 0, which the subnet manager assigns per fabric. Either
-// way it is a property both ends of one cable share and two different fabrics
-// usually do not — "usually" because a flat network or the default IB prefix
-// gives every rail the same value, which pairRails detects and falls back from.
-func resolveSubnet(p *rdmaPort) {
-	if p.LinkLayer == linkLayerEthernet {
-		ip := net.ParseIP(p.GIDAddr)
-		if ip == nil || p.NetDev == "" {
-			return
-		}
-		ifc, err := net.InterfaceByName(p.NetDev)
-		if err != nil {
-			return
-		}
-		addrs, err := ifc.Addrs()
-		if err != nil {
-			return
-		}
-		for _, a := range addrs {
-			if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
-				ones, _ := n.Mask.Size()
-				p.Subnet = fmt.Sprintf("%s/%d", n.IP.Mask(n.Mask), ones)
-				return
-			}
-		}
-		return
-	}
-	gid := readTrimmed(filepath.Join(sysInfiniband, p.Device, "ports", strconv.Itoa(p.Port), "gids", "0"))
-	if groups := strings.Split(gid, ":"); len(groups) == 8 {
-		p.Subnet = strings.Join(groups[:4], ":")
-	}
-}
-
 // ipv4OfGID extracts the IPv4 address an IPv4-mapped RoCE v2 GID carries, e.g.
 // "0000:0000:0000:0000:0000:ffff:0afc:a1d1" -> 10.252.161.209. A link-local
 // IPv6 GID returns nil, which is how the v6 GIDs are excluded by content rather
@@ -317,7 +278,7 @@ func localSourceIP(peer net.IP) (net.IP, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	ua, ok := c.LocalAddr().(*net.UDPAddr)
 	if !ok {
 		return nil, fmt.Errorf("unexpected local address type %T", c.LocalAddr())

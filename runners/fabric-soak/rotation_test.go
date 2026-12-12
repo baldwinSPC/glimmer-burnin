@@ -21,7 +21,7 @@ func TestEveryActiveRailIsSoakedAndADownOneIsNot(t *testing.T) {
 		{Device: "mlx5_1", Port: 1, LinkLayer: "InfiniBand", State: "4: ACTIVE", GIDIndex: -1},
 		{Device: "mlx5_2", Port: 1, LinkLayer: "InfiniBand", State: "1: DOWN", GIDIndex: -1},
 	}
-	rails, err := exercisableRails(ports, primary)
+	rails, err := exercisableRails(ports, primary, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestAnActiveRailThatCannotBeExercisedIsAnErrorNamingIt(t *testing.T) {
 		primary,
 		{Device: "roce1", Port: 1, LinkLayer: linkLayerEthernet, State: "ACTIVE", GIDIndex: -1},
 	}
-	_, err := exercisableRails(ports, primary)
+	_, err := exercisableRails(ports, primary, nil)
 	if err == nil {
 		t.Fatal("a RoCE rail with no usable GID was skipped silently")
 	}

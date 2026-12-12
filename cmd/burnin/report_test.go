@@ -199,3 +199,15 @@ func TestAResultsDirectoryIsRendered(t *testing.T) {
 		t.Fatal("no document written from a results directory")
 	}
 }
+
+func TestFormatIsALongSpellingOfO(t *testing.T) {
+	for _, format := range []string{"ocp", "otlp-json"} {
+		out := t.TempDir()
+		if err := runReport([]string{"--from-file", writeEnvelope(t), "--format", format, "--out", out}); err != nil {
+			t.Fatalf("report --format %s: %v", format, err)
+		}
+		if entries, _ := os.ReadDir(out); len(entries) != 1 {
+			t.Errorf("--format %s wrote %d documents, want 1", format, len(entries))
+		}
+	}
+}

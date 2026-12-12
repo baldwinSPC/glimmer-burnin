@@ -173,13 +173,23 @@ func envelopesFor(ctx context.Context, c client.Client, run *burninv1alpha1.Burn
 func fingerprintsFor(ctx context.Context, c client.Client, run *burninv1alpha1.BurnInRun) []report.NodeInfo {
 	seen := map[string]bool{}
 	var names []string
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
 	for _, r := range run.Status.Results {
 		for _, n := range r.Nodes {
-			if n != "" && !seen[n] {
-				seen[n] = true
-				names = append(names, n)
-			}
+			add(n)
 		}
+	}
+	// status.results is bounded on a large run (its settled detail is in the
+	// run's BurnInResult records), so the targets the run recorded at start
+	// are read too: a node whose results were left out is still a node the
+	// report is about.
+	for n := range run.Status.PriorUnschedulable {
+		add(n)
 	}
 	sort.Strings(names)
 

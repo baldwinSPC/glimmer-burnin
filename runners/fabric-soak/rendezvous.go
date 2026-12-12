@@ -103,8 +103,8 @@ type windowSpec struct {
 const kindHello = "hello"
 
 // kindCounters is the client asking, after its last window, for the server's
-// port counters; kindCounterReply is the answer (#726). The server is the
-// receiving end of the data direction, so its counters are half of the
+// port counters; kindCounterReply is the answer (#726). The server is the far
+// end of every window, so its counters are half of the
 // evidence about the link, and the client is the side that decides the pair:
 // a reading that stayed in the server's own result could never be gated.
 const (

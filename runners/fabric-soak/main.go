@@ -239,7 +239,6 @@ func run() int {
 	if perr != nil {
 		return fin(exitError, "choosing an RDMA port: %v", perr)
 	}
-	resolveSubnet(&port)
 	logf("fabric-soak: route to the peer: %s (%s)", port, why)
 
 	// EVERY ACTIVE rail, not only the routed one (#726): the soak rotates its
@@ -247,10 +246,9 @@ func run() int {
 	for i := range ports {
 		if ports[i].active() && railKey(ports[i]) != railKey(port) {
 			resolveGID(&ports[i], nil)
-			resolveSubnet(&ports[i])
 		}
 	}
-	rails, railErr := exercisableRails(ports, port)
+	rails, railErr := exercisableRails(ports, port, subnetOf)
 
 	// Size the transfer to the memlock budget rather than letting perftest
 	// discover the limit the hard way, one window at a time.

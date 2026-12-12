@@ -6,6 +6,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,18 +66,21 @@ type railInfo struct {
 
 func (r railInfo) port() rdmaPort {
 	return rdmaPort{Device: r.Device, Port: r.Port, LinkLayer: r.LinkLayer, State: "ACTIVE",
-		GIDIndex: r.GIDIndex, GIDAddr: r.GIDAddr, Subnet: r.Subnet}
+		GIDIndex: r.GIDIndex, GIDAddr: r.GIDAddr}
 }
 
 // exercisableRails is every ACTIVE port on this node, as a rail the soak will
 // carry traffic on.
 //
-// The caller has resolved each port's GID and subnet; primary is the port
+// The caller has resolved each port's GID; primary is the port
 // selectPort chose, whose GID was matched to the route rather than picked as
 // the lowest. An ACTIVE RoCE port with no RoCE v2 IPv4 GID cannot be pointed
 // at, and it is an ERROR naming it rather than a rail quietly left out: a soak
 // that skipped it would report every rail clean while one was never tested.
-func exercisableRails(ports []rdmaPort, primary rdmaPort) ([]railInfo, error) {
+//
+// subnet says what each rail shares with its partner on the other node (see
+// subnetOf); nil leaves it empty, which pairs by route and position only.
+func exercisableRails(ports []rdmaPort, primary rdmaPort, subnet func(rdmaPort) string) ([]railInfo, error) {
 	var out []railInfo
 	var bad []string
 	for _, p := range ports {
@@ -90,10 +95,14 @@ func exercisableRails(ports []rdmaPort, primary rdmaPort) ([]railInfo, error) {
 			bad = append(bad, railKey(p)+" is ACTIVE but has no RoCE v2 IPv4 GID to run perftest over")
 			continue
 		}
-		out = append(out, railInfo{
+		r := railInfo{
 			Key: railKey(p), Device: p.Device, Port: p.Port, LinkLayer: p.LinkLayer,
-			GIDIndex: p.GIDIndex, GIDAddr: p.GIDAddr, Subnet: p.Subnet, Primary: isPrimary,
-		})
+			GIDIndex: p.GIDIndex, GIDAddr: p.GIDAddr, Primary: isPrimary,
+		}
+		if subnet != nil {
+			r.Subnet = subnet(p)
+		}
+		out = append(out, r)
 	}
 	if len(bad) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(bad, "; "))
@@ -102,6 +111,45 @@ func exercisableRails(ports []rdmaPort, primary rdmaPort) ([]railInfo, error) {
 		return nil, fmt.Errorf("no ACTIVE RDMA port: %s", summarise(ports))
 	}
 	return out, nil
+}
+
+// subnetOf is what a rail shares with its partner on the other node and
+// usually not with a different fabric. On RoCE it is the network GIDAddr sits
+// in, read from the netdev's own address and mask; on InfiniBand it is the
+// 64-bit subnet prefix of GID 0, which the subnet manager assigns per fabric.
+// "Usually", because a flat network or the default IB prefix gives every rail
+// the same value, which pairRails detects and falls back from. "" when it
+// cannot be read.
+//
+// Here and not in rdma.go, which is shared verbatim with the single-link
+// runners that never pair rails.
+func subnetOf(p rdmaPort) string {
+	if p.LinkLayer == linkLayerEthernet {
+		ip := net.ParseIP(p.GIDAddr)
+		if ip == nil || p.NetDev == "" {
+			return ""
+		}
+		ifc, err := net.InterfaceByName(p.NetDev)
+		if err != nil {
+			return ""
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			return ""
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+				ones, _ := n.Mask.Size()
+				return fmt.Sprintf("%s/%d", n.IP.Mask(n.Mask), ones)
+			}
+		}
+		return ""
+	}
+	gid := readTrimmed(filepath.Join(sysInfiniband, p.Device, "ports", strconv.Itoa(p.Port), "gids", "0"))
+	if groups := strings.Split(gid, ":"); len(groups) == 8 {
+		return strings.Join(groups[:4], ":")
+	}
+	return ""
 }
 
 // railPair is one rail on the client node and the rail on the server node its
