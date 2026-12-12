@@ -265,7 +265,46 @@ var fabricCounters = []struct {
 		"an acknowledgement never arrived"},
 	{"hw_counters", "rx_icrc_encapsulated", "roce_icrc_errors", 0,
 		"CRC failures on encapsulated RoCE frames — corruption on the wire"},
+
+	// Error counters the mlx5 RDMA driver registers in its Q-counter table
+	// (drivers/infiniband/hw/mlx5/counters.c: resp_cqe_error, req_cqe_error,
+	// req_remote_access_errors, resp_remote_access_errors,
+	// req_remote_invalid_request, resp_local_length_error,
+	// req_transport_retries_exceeded, req_rnr_retries_exceeded,
+	// implied_nak_seq_err). The *_flush_error counters are left out: a flush is
+	// normal at queue-pair teardown. Anything else a driver publishes is
+	// reported as evidence by emitRDMAHwCounters, not gated.
+	{"hw_counters", "req_cqe_error", "roce_req_cqe_errors", 0,
+		"a send-side work request completed in error"},
+	{"hw_counters", "resp_cqe_error", "roce_resp_cqe_errors", 0,
+		"a receive-side work request completed in error"},
+	{"hw_counters", "req_remote_access_errors", "roce_req_remote_access_errors", 0,
+		"the peer rejected our access to its memory"},
+	{"hw_counters", "resp_remote_access_errors", "roce_resp_remote_access_errors", 0,
+		"a peer tried to access memory it has no rights to"},
+	{"hw_counters", "req_remote_invalid_request", "roce_req_remote_invalid_requests", 0,
+		"the peer reported our request invalid"},
+	{"hw_counters", "resp_local_length_error", "roce_resp_local_length_errors", 0,
+		"an incoming message overran the posted receive buffer"},
+	{"hw_counters", "req_transport_retries_exceeded", "roce_req_transport_retries_exceeded", 0,
+		"transport retries exhausted: the peer or the path is gone"},
+	{"hw_counters", "req_rnr_retries_exceeded", "roce_req_rnr_retries_exceeded", 0,
+		"receiver-not-ready retries exhausted"},
+	{"hw_counters", "implied_nak_seq_err", "roce_implied_nak_seq_errors", 0,
+		"an implied NAK for a sequence error"},
 }
+
+// fabricHwCounterFiles is the set of hw_counters file names fabricCounters
+// already reads, for the generic evidence scan to skip.
+var fabricHwCounterFiles = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range fabricCounters {
+		if c.dir == "hw_counters" {
+			m[c.file] = true
+		}
+	}
+	return m
+}()
 
 func (n nicSample) linkDownTotal() (int64, bool) {
 	if !n.present || !n.ethDownOK || !n.ibDownOK {

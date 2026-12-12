@@ -1366,6 +1366,15 @@ spec:
                       format: int32
                       minimum: 0
                       type: integer
+                    runnerImages:
+                      description: |
+                        RunnerImages are the runner images this test actually executed: the
+                        kubelet's imageID for every runner container that started, across every
+                        attempt and every pod of the unit (both ends of a Pair, every rank of a
+                        Group), sorted and de-duplicated.
+                      items:
+                        type: string
+                      type: array
                     scope:
                       description: |
                         Scope is the topology the test ran at. It is absent on a synthetic result,
@@ -3037,6 +3046,15 @@ spec:
                       format: int32
                       minimum: 0
                       type: integer
+                    runnerImages:
+                      description: |
+                        RunnerImages are the runner images this test actually executed: the
+                        kubelet's imageID for every runner container that started, across every
+                        attempt and every pod of the unit (both ends of a Pair, every rank of a
+                        Group), sorted and de-duplicated.
+                      items:
+                        type: string
+                      type: array
                     scope:
                       description: |
                         Scope is the topology the test ran at. It is absent on a synthetic result,
