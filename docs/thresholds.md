@@ -218,6 +218,51 @@ so in as many words when it is `True`.
 
 ---
 
+## Gates that need no baseline
+
+`verdict.BaselineFreeGates(kind)` returns thresholds whose reference is the node
+itself, so they apply on day one to any part with nothing measured first:
+
+| kind | gate | applicability |
+|---|---|---|
+| `gpu-burn`, `thermal-soak`, `power-swing` | `sustainedClockSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `clockprobe` | `sustainedClockSpreadPct <= 10`, `fmaThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `host-health` | `xidEvents == 0` | `Required` |
+| `host-health` | `thermalMarginC >= 5` (degrees below the device's own slowdown threshold) | `RequiredIfMeasurable` |
+| `host-health` | `pcieLinkWidthDeficit == 0` (link width equals the device's reported maximum) | `RequiredIfMeasurable` |
+| `host-health` | `powerLimitRatioPct >= 100` (enforced power limit at least the device default) | `RequiredIfMeasurable` |
+
+A spread is `(best - worst) / best * 100` across the identical devices of one
+node, so one GPU of eight that is slower than its peers fails whatever the SKU's
+absolute numbers are. It is n/a on a single-device node, under MIG and on a
+mixed board, hence `RequiredIfMeasurable`. The 10 percent ceiling is a loose
+judgement, not a measurement; pin a tighter figure once you have measured your
+fleet. Custom and unknown kinds get none, because this project cannot say what
+their runner prints.
+
+`memory-bw` is omitted: only its ROCm image prints a spread, and an absent
+metric fails closed even under `RequiredIfMeasurable`.
+
+The three device-limit gates read figures the device reports about itself
+(NVML slowdown threshold and power limits through `nvidia-smi`; amdgpu hwmon
+`tempN_crit` and `powerN_cap`; PCI `current_link_width`/`max_link_width`), so
+they need no per-SKU number. Where the driver does not expose a figure the
+runner prints the declared-unmeasurable value `n/a`, which
+`RequiredIfMeasurable` skips; where it could not be read the metric is omitted
+and the gate fails closed. Link *generation* is emitted as `pcieLinkGenDeficit`
+but is evidence, not a default gate: PCIe power management retrains an idle link
+to a lower generation, so a gate would fail healthy nodes. `memory-bw` is
+omitted from the spread gates: only its ROCm image prints a spread.
+
+`burnin profile generate --platform NAME` renders these, plus the device count
+and GPU resource request from the hardware catalog, into acceptance, extended
+and soak profiles annotated `burnin.glimmer.ai/provenance: generated`. The
+output for every platform is checked in under `cmd/burnin/testdata/profiles/`
+and diffed by `go test`.
+
+---
+
 ## Not every metric is a number you may decide on
 
 A threshold value is compared as a `float64`. Some of what a runner reports is a

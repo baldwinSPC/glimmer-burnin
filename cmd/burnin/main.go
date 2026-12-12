@@ -55,6 +55,7 @@ COMMANDS
   sanitize   write a copy of a result that can leave the site
   rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
+  profile    generate a profile for a named platform
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -96,6 +97,8 @@ func main() {
 		err = runRMA(os.Args[2:])
 	case "release":
 		err = runRelease(os.Args[2:])
+	case "profile":
+		err = runProfile(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":
