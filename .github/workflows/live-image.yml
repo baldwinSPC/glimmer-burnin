@@ -1,0 +1,93 @@
+name: live-image
+
+# Builds the pre-OS burn-in live image (deploy/live/). On a PR this is the
+# check that the mkosi definition still builds: mkosi option names are verified
+# here, on a real runner, not by eye. Nothing is signed or published from a PR.
+on:
+  pull_request:
+    paths:
+      - "deploy/live/**"
+      - ".github/workflows/live-image.yml"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debootstrap debian-archive-keyring cpio zstd xorriso mtools grub-pc-bin grub-efi-amd64-bin \
+            grub-common bubblewrap python3-pip python3-jinja2 systemd-container
+          # mkosi is pinned: a new release renames options, which is the one
+          # failure this job exists to surface on OUR schedule.
+          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@54c625c380ef5500f17460981a3c67b109b6a847" # v25.3
+
+      - name: Build the image, initrd and ISO
+        working-directory: deploy/live
+        run: sudo ./build.sh
+
+      # The build ran as root; later steps (SBOM, checksums, upload) do not.
+      - name: Take ownership of the outputs
+        run: sudo chown -R "$(id -u):$(id -g)" deploy/live/out deploy/live/mkosi.output
+
+      # SBOM of the ROOT FILESYSTEM (what is actually in the image), so it is
+      # taken here where the tree exists. Skipped on PRs; signed in `sign`.
+      - name: SBOM of the image tree
+        if: github.event_name != 'pull_request'
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: deploy/live/mkosi.output/burnin-live
+          format: spdx-json
+          output-file: deploy/live/out/burnin-live.spdx.json
+          upload-artifact: false
+
+      - name: Checksums
+        working-directory: deploy/live/out
+        run: sha256sum $(ls | grep -v '^SHA256SUMS$') | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: burnin-live
+          path: deploy/live/out/
+          retention-days: 7
+
+  # Release path only. Never on a pull request: a PR must not mint a signature
+  # or an SBOM that looks like it came from this repository's release.
+  sign:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Keyless signing, same identity model as the image workflows.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: burnin-live
+          path: out
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Sign the artifacts and the SBOM
+        working-directory: out
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          for f in vmlinuz initrd.cpio.zst burnin-live.iso burnin-live.spdx.json SHA256SUMS; do
+            cosign sign-blob --yes --bundle "$f.cosign.bundle" "$f"
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: burnin-live-signed
+          path: out/

@@ -83,17 +83,20 @@ func (Renderer) Render(in report.Input) ([]report.Output, error) {
 // dumb: logic in a template is logic that cannot be unit-tested, and this
 // document is evidence.
 type page struct {
-	Run       runBlock
-	Summary   []counter
-	Matrix    matrix
-	Links     []linkBlock
-	Nodes     []nodeBlock
-	Inventory []invRow
-	History   []historyRow
-	Charts    []chartBlock
-	Devices   []deviceBlock
-	Faults    []faultRow
-	Warnings  []string
+	Run     runBlock
+	Summary []counter
+	Matrix  matrix
+	Links   []linkBlock
+	// PairMatrix is rendered by the markdown renderer only (see
+	// writePairMatrices); the HTML template does not show it yet.
+	PairMatrix []contract.PairMatrixSummary
+	Nodes      []nodeBlock
+	Inventory  []invRow
+	History    []historyRow
+	Charts     []chartBlock
+	Devices    []deviceBlock
+	Faults     []faultRow
+	Warnings   []string
 	// StatusBanner is non-empty when the run was built from live status.
 	StatusBanner string
 	Meta         metaBlock
@@ -239,6 +242,7 @@ func build(v report.View) page {
 
 	p.Matrix = buildMatrix(v)
 	p.Links = buildLinks(v)
+	p.PairMatrix = v.PairMatrix
 	p.Nodes = buildNodes(v)
 	p.Inventory = buildInventory(v)
 	p.Warnings = buildWarnings(v)

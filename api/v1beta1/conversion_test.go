@@ -48,6 +48,7 @@ var kinds = []pair{
 	{"BurnInRun", func() runtime.Object { return &v1alpha1.BurnInRun{} }, func() runtime.Object { return &v1beta1.BurnInRun{} }},
 	{"BurnInSchedule", func() runtime.Object { return &v1alpha1.BurnInSchedule{} }, func() runtime.Object { return &v1beta1.BurnInSchedule{} }},
 	{"BurnInSink", func() runtime.Object { return &v1alpha1.BurnInSink{} }, func() runtime.Object { return &v1beta1.BurnInSink{} }},
+	{"BurnInBaseline", func() runtime.Object { return &v1alpha1.BurnInBaseline{} }, func() runtime.Object { return &v1beta1.BurnInBaseline{} }},
 	{"BurnInPolicy", func() runtime.Object { return &v1alpha1.BurnInPolicy{} }, func() runtime.Object { return &v1beta1.BurnInPolicy{} }},
 	{"BurnInFacilityCeiling", func() runtime.Object { return &v1alpha1.BurnInFacilityCeiling{} }, func() runtime.Object { return &v1beta1.BurnInFacilityCeiling{} }},
 	{"NodeFingerprint", func() runtime.Object { return &v1alpha1.NodeFingerprint{} }, func() runtime.Object { return &v1beta1.NodeFingerprint{} }},
@@ -85,8 +86,8 @@ func TestEveryKindIsCovered(t *testing.T) {
 			}
 		}
 	}
-	if len(kinds) != 9 {
-		t.Errorf("expected 9 kinds, have %d — update this count only together with the table", len(kinds))
+	if len(kinds) != 10 {
+		t.Errorf("expected 10 kinds, have %d — update this count only together with the table", len(kinds))
 	}
 }
 

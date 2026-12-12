@@ -53,6 +53,9 @@ FLAGS
   --node            this machine's name in the results (default: hostname)
   --results-dir     where to write envelopes and raw runner output; sealed
                     with SHA256SUMS last (check with "burnin verify")
+  --baseline-library  the per-model baseline library (burnin library build) a
+                    fromBaseline threshold reads; its baseline is an entry key,
+                    and the newest revision is resolved and recorded in the plan
   --runtime         auto|docker|podman|nerdctl (default auto); auto runs podman
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
@@ -70,6 +73,10 @@ FLAGS
                     verify keyless signatures instead. Verification shells out
                     to cosign and refuses to run without it; the image that
                     runs is the verified digest, not the tag
+  --nodes a,b,c     with plan / --dry-run: preview each pairSchedule test's
+                    pairs and waves over these nodes, as a cluster would plan
+                    them (Bipartite sides are chosen by node label in-cluster
+                    and cannot be previewed here)
   --manifest        expected-inventory manifest (JSON: {"components": [{"metric":
                     "biosVersion", "allowed": ["2.3.4"]}]}). Every result is compared
                     with it, deriving <metric>Conformant and manifestNonConformant for
@@ -206,9 +213,11 @@ type runFlags struct {
 	profile    string
 	node       string
 	resultsDir string
+	library    string
 	runtime    string
 	retries    int
 	dryRun     bool
+	nodes      string
 	manifest   string
 	pair       pairFlags
 	group      groupFlags
@@ -241,9 +250,11 @@ func runRunWith(args []string, res *resumeRun) error {
 	fs.StringVar(&f.profile, "profile", "", "which profile to run")
 	fs.StringVar(&f.node, "node", "", "this machine's name in the results")
 	fs.StringVar(&f.resultsDir, "results-dir", "", "where to write envelopes and raw output")
+	fs.StringVar(&f.library, "baseline-library", "", "baseline library for fromBaseline thresholds")
 	fs.StringVar(&f.runtime, "runtime", "auto", "auto|docker|podman|nerdctl")
 	fs.IntVar(&f.retries, "retry-on-error", 0, "retries per test, Error only")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the resolved plan and stop")
+	fs.StringVar(&f.nodes, "nodes", "", "comma-separated nodes to preview a pairSchedule over (plan / --dry-run)")
 	fs.StringVar(&f.manifest, "manifest", "", "expected-inventory manifest JSON (overrides the profile's manifestRef)")
 	fs.StringVar(&f.pair.role, "role", "", "server|client, for a link test across two machines")
 	fs.StringVar(&f.pair.peer, "peer", "", "the server's address (client only)")
@@ -344,6 +355,7 @@ func runRunWith(args []string, res *resumeRun) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
+	s.library = f.library
 	resolved, warnings, err := s.buildPlan(f.profile, node, int32(f.retries), rz)
 	if err != nil {
 		return exitWith(exitError, err)
@@ -394,7 +406,11 @@ func runRunWith(args []string, res *resumeRun) error {
 			return exitWith(exitError, err)
 		}
 		printPlan(resolved)
+		printPairSchedules(os.Stdout, resolved, splitNodes(f.nodes))
 		return nil
+	}
+	if f.nodes != "" {
+		return exitWith(exitError, fmt.Errorf("--nodes only previews a pair schedule; use it with burnin plan or --dry-run"))
 	}
 
 	for _, t := range resolved.Tests {

@@ -245,7 +245,7 @@ rejects C++ sources outside cgo — which is why the sweep lives in `runners/`.
 ```
 api/v1alpha1/        CRD types: BurnInTest, BurnInProfile, BurnInRun,
                      BurnInSchedule, BurnInSink, NodeFingerprint,
-                     BurnInResult, BurnInPolicy (cluster-scoped)
+                     BurnInResult, BurnInBaseline (a library entry's exact bytes + digest), BurnInPolicy (cluster-scoped)
 api/v1beta1/         the same kinds at v1beta1: root types only, every other
                      type an alias of v1alpha1's (docs/api-versioning.md)
 internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
@@ -253,6 +253,9 @@ internal/controller/ the reconcilers: BurnInRun (run core, cordon, plan,
                      BurnInSchedule, NodeFingerprint
 internal/sink/       sink delivery engine: webhook, ConfigMap, Prometheus
                      selection, retry and idempotency
+internal/integrate/  adapters from a terminal envelope to NetBox, Nautobot, MAAS,
+                     Ironic, Kubernetes and Metal3 (`burnin integrate`): https
+                     only, dry-run by default, fail-closed verdict (decide.go)
 internal/metrics/    Prometheus exposition of run state, registered on
                      controller-runtime's registry
 internal/hwcatalogc/ renders the pkg/hwcatalog values a C++ runner needs as a
@@ -282,8 +285,19 @@ pkg/contract/        versioned delivery envelope + metric-name registry
                      NO Kubernetes dependency. Measured: 0 k8s modules.
 pkg/runner/          runner exit-code + key=value stdout parsing
                      NO Kubernetes dependency. Measured: 0 k8s modules.
-pkg/verdict/         threshold evaluation, no I/O
+pkg/verdict/         threshold evaluation, no I/O; also the fleet-relative
+                     outlier gate, EvaluateFleet (robust z by median/MAD
+                     within one run and one model, minimum peer count)
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/modelbaseline/   the per-model baseline library: one entry per hardware
+                     signature, built from sealed envelopes, stored as
+                     never-overwritten revisions with input digests;
+                     Resolve (fromBaseline -> a value, called by
+                     pkg/plan.ResolveFromBaseline at plan-pin time in BOTH
+                     dispatchers) and JudgeFleet (the run-end fleet gate both
+                     internal/controller/fleetgate.go and
+                     pkg/localrun.ApplyFleetGates call)
+                     NO Kubernetes dependency (hack/invariants).
 pkg/group/           folds N ranks' reports into the ONE result a collective is
                      judged on: the verdict precedence and the per-metric
                      Combination election
@@ -293,14 +307,23 @@ pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      NO Kubernetes dependency (hack/invariants asserts it).
 pkg/hostinfo/        describes a machine that is not a cluster member (the
                      provisioning-time stand-in for NodeFingerprint)
-pkg/stats/           mean/SD/CV, type-7 quantile, bootstrap, Welch interval,
+pkg/stats/           mean/SD/CV, type-7 quantile, MAD, bootstrap, Welch interval,
                      Holm correction, prediction interval, split-half
                      steady-state test, Theil-Sen trend
+pkg/history/         a local, append-only store of delivery envelopes and the
+                     fleet queries over them (a node's trend, a model's pass
+                     rate, repeat failures); outlives BurnInRun objects
 pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      node-vs-node comparison; Theil-Sen drift across runs
                      and over a soak's telemetry windows. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+cmd/burnin/calibrate*.go  `burnin calibrate`: predicted/generated profile + N
+                     thresholdless runs (or --repeat) -> provenance: calibrated
+                     profile, predicted-vs-measured diff, per-variant and
+                     per-model pooled bands, fixtures, catalog patch, report.
+                     Golden files in
+                     cmd/burnin/testdata/calibrate (UPDATE_GOLDEN=1 rewrites).
 pkg/attest/          DSSE envelope + in-toto Statement v1 over a sealed
                      results directory (its SHA256SUMS) or one envelope's
                      bytes; Ed25519 / ECDSA P-256 keys behind a Signer
@@ -728,6 +751,25 @@ disagree about the same hardware. One brain, two dispatchers.
   and is not re-checked, or a lowered cap would strand a running server against
   a peer that never arrives. `spec.cancel` with `CancelImmediate` is the tool
   for getting load off the floor now.
+- **A pair matrix is N ordinary pairs, never a new verdict.**
+  `spec.pairSchedule` (AllPairs, Ring, Bipartite) is expanded in `buildPlan`
+  through `pkg/plan.ExpandPairSchedule` into units named `<test>-pair-<k>`, each
+  carrying its pinned `PairNodes` and a `Wave`. Every Pair rule above applies to
+  each unit unchanged. The waves are an edge colouring (`SchedulePairs`), so a
+  wave's pairs share no node. `execute` carries on to the next unit ONLY within
+  the same wave of the same matrix (`sameMatrixWave`), and the next wave waits.
+  Do not widen that exception: it is safe only because disjointness is
+  constructed. `status.pairMatrix` is the per-node fold
+  (`pkg/plan.FoldPairMatrix`). A node is a suspect when it fails with ≥2
+  distinct partners, or with its only measured partner while that partner
+  passes elsewhere. It is ATTRIBUTION and must never feed a phase. One failing
+  link condemns neither endpoint. RailByRail runs AllPairs per rail, rails in
+  sequence, and folds each rail on its own; its rail reaches the runner only as
+  `BURNIN_VARIANT_RAIL`, which NO shipped image reads, so a RailByRail test on a
+  default image is refused at start (the groupCapableKinds argument). The
+  worst link is judged on the first `>=`/`<=` threshold only — never a guessed
+  direction — and the node-by-node matrix is an ARTIFACT, written once every
+  pair has settled. `docs/pair-matrix.md` is the public version.
 - **A rack limit is counted across EVERY run, and only ever tightened.** The
   per-rack node and power limits (`--max-concurrent-nodes-per-rack`,
   `--rack-power-budget-watts`, `spec.racks`; `internal/controller/racks.go`)

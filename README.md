@@ -38,7 +38,10 @@ either endpoint. Two consequences worth knowing before you run one:
   the whole test, so it costs two of the interlock's slots. At the default of 1
   the run is refused at start with that explanation rather than hanging.
 - **Exactly two distinct target nodes are required**, and a run whose target
-  resolves to anything else is refused at start naming the count it got.
+  resolves to anything else is refused at start naming the count it got —
+  unless the test sets `pairSchedule` (AllPairs, Ring or Bipartite), which
+  expands it into one pair per link over N nodes, run in node-disjoint waves.
+  See [docs/pair-matrix.md](docs/pair-matrix.md).
 
 **Group scope** runs a collective across **every** target node, one rank per
 node. Target *i* is rank *i*; rank 0 is the **root**, it starts first, and no
@@ -125,10 +128,10 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Nine more built-in kinds have a runner in the tree but **no published image**, so
+Eleven more built-in kinds have a runner in the tree but **no published image**, so
 a test of that kind must name `spec.runner.image` explicitly:
 `fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
-`cpu-bench`, `hpl-mxp`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+`cpu-bench`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
 [roadmap](docs/roadmap.md#the-test-matrix).
 
@@ -223,6 +226,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/runner-contract.md`](docs/runner-contract.md) | **the extension point** — exit codes, metrics, the `BURNIN_*` environment, host access |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
 | [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
+| [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |

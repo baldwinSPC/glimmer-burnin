@@ -255,6 +255,15 @@ NVIDIA NCCL
   licence as CUTLASS. The build asserts this by reading LICENSE.txt from the
   exact commit it fetched.
 
+DMTF Redfish mockups (test fixtures only)
+  Copyright (c) 2014-2025, Contributing Member(s) of Distributed Management Task
+  Force, Inc. Licensed under BSD-3-Clause (LICENSE.md of DMTF/Redfish-Publications).
+  Subsets of the public-liquid-cooled-server, public-cooling-unit and
+  public-power-shelf mockups, unmodified, from DMTF/Redfish-Publications at
+  fa6d23d9709aef0aba4340ef6136d332a5c9f144, are kept under runners/redfish-oob/testdata/dmtf
+  with that LICENSE.md beside them. They are read by that runner's Go tests and
+  are not copied into any image: its Dockerfile copies *.go only.
+
 Runner images are built multi-stage so the NVIDIA CUDA toolchain is used at build
 time only. Published runner images contain this project's Apache-2.0 binaries on a
 distroless base and no NVIDIA-licensed redistributable libraries; the driver

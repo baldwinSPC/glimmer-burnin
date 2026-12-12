@@ -85,6 +85,18 @@ func run() int {
 	report(res)
 	reportModes(sysfs, res.Devices)
 	reportHost(scanHost(sysfs))
+	metric("hcaCount", strconv.Itoa(len(scanHCAs(sysfs))))
+
+	// The vendor driver's own device list, as a cross-check on the class and ID
+	// rules. Evidence only: see uncountedDriverDevices.
+	bound := driverBoundAddresses(sysfs)
+	if len(bound) > 0 {
+		metric("driverBoundDeviceCount", strconv.Itoa(len(bound)))
+		if extra := uncountedDriverDevices(bound, res.Devices); len(extra) > 0 {
+			logf("fingerprint-probe: the vendor driver is bound to %d device(s) this scan did not count as "+
+				"accelerators (%s) — NVSwitch, or a part the class and ID rules miss", len(extra), strings.Join(extra, ", "))
+		}
+	}
 	reportPlatform(sysfs, res.Devices)
 	reportLinks(sysfs)
 	reportPhyAndCabling(sysfs)

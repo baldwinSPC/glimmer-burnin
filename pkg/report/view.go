@@ -32,7 +32,10 @@ type View struct {
 	// to replace the wrong part. There is no way to reach a link result through
 	// Nodes, so no renderer can split one by accident.
 	Links []LinkView
-	Meta  Meta
+	// PairMatrix is the verdict envelope's pair-matrix fold, carried as-is.
+	// Attribution about Links, never a verdict of its own.
+	PairMatrix []contract.PairMatrixSummary
+	Meta       Meta
 }
 
 // RunView is the banner: what ran, when, and how it ended.
@@ -133,6 +136,7 @@ func BuildView(in Input) View {
 	// all leaves both empty rather than substituting SentAt, which is when the
 	// delivery was sent and not when anything was measured.
 	v.Run.StartedAt, v.Run.FinishedAt = executionWindow(verdict.Results)
+	v.PairMatrix = verdict.PairMatrix
 
 	// Results are taken from the verdict of record, which is the run's own
 	// account of itself. Earlier TestCompleted deliveries describe the same

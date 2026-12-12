@@ -217,6 +217,7 @@ func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.
 
 	before := fp.Status.DeepCopy()
 	desired.Conditions = slices.Clone(before.Conditions)
+	desired.PCI = before.PCI.DeepCopy() // recorded by probe runs, not observable from the Node
 	// Accelerator modes come from runs' results, not from the node; see
 	// acceleratormodes.go. Deliberately outside the digest.
 	if desired.AcceleratorModes, err = r.nodeModesFromRuns(ctx, before.AcceleratorModes, node.Name); err != nil {

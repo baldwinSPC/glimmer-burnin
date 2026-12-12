@@ -4,31 +4,10 @@
 package main
 
 import (
-	"io"
-	"os"
 	"testing"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
-
-// captureStdout runs fn with os.Stdout redirected and returns what it printed.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stdout
-	os.Stdout = w
-	defer func() { os.Stdout = saved }()
-	fn()
-	w.Close()
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
-}
 
 // The heartbeat is what the watchdogs read from a running runner. Every beat
 // advances one counter, under the exact canonical name they watch.

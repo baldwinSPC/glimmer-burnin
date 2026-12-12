@@ -76,6 +76,10 @@ const (
 	KindThresholdValueNonNumeric ViolationKind = "ThresholdValueNonNumeric"
 	// KindThresholdValueNonFinite — the THRESHOLD's value is NaN or infinite.
 	KindThresholdValueNonFinite ViolationKind = "ThresholdValueNonFinite"
+	// KindFleetOutlier — a fleet gate (#699) found the node's measurement
+	// beyond its bound relative to its peers of the same model in the same run.
+	// Its Index is the gate's position in spec.fleetGates, not spec.thresholds.
+	KindFleetOutlier ViolationKind = "FleetOutlier"
 )
 
 // ViolationKinds is every kind this version emits.
@@ -83,6 +87,7 @@ var ViolationKinds = []ViolationKind{
 	KindUnsatisfied, KindNotReported, KindNonNumeric, KindNonFinite,
 	KindContradictory, KindUnmeasurableRequired,
 	KindThresholdValueNonNumeric, KindThresholdValueNonFinite,
+	KindFleetOutlier,
 }
 
 // Phase is a run's or a test's outcome.
@@ -129,7 +134,7 @@ const VerdictPassedProvisional = "Passed (provisional thresholds)"
 // "unjudged" sends nobody to replace a working part.
 func (k ViolationKind) Cause() Cause {
 	switch k {
-	case KindUnsatisfied:
+	case KindUnsatisfied, KindFleetOutlier:
 		return CauseMeasurement
 	case KindThresholdValueNonNumeric, KindThresholdValueNonFinite:
 		return CauseAuthoring

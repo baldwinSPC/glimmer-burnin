@@ -36,6 +36,8 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindXPUDiag:          {},
 	contract.KindHPLMxP:           {}, // no skip: a node with no accelerator is exit 3
 	contract.KindFabricBW:         {"FABRIC_BW_SKIP"},
+	contract.KindRedfishOOB:       {}, // no skip: a configured BMC answers or the run errors
+	contract.KindNodeCycle:        {}, // no skip: a refusal is always exit 3
 	contract.KindThermalSoak:      {"THERMAL_SOAK_SKIP"},
 	contract.KindNCCL:             {"NCCL_SKIP", "NCCL_PAIR_SKIP"},
 	contract.KindIBWriteBW:        {"IB_WRITE_BW_SKIP"},

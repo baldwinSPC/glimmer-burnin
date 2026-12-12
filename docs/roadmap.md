@@ -105,7 +105,7 @@ scarce resource, which is time on silicon.
 | `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | later | — | shipped |
 | `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
 | `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | in tree | — | in tree, not hardware-verified · [#166] |
-| `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | planned | — | shipped · [#170] |
+| `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | in tree, unpublished | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `vram-pattern` | Device memory patterns over the VRAM the soak never touches | Node | in tree | in tree | — | in tree, not hardware-verified · [#649] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
@@ -116,7 +116,7 @@ scarce resource, which is time on silicon.
 | `memory-retention` | DRAM retention: hold a pattern untouched, then verify | Node | in tree | in tree | in tree | in tree (vendor-free) |
 | `ib-write-bw` | RDMA write bandwidth (and latency) | Pair | shipped | shipped | shipped | shipped · [#163] |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | Pair | shipped | — | — | shipped |
-| `nccl` | Collective bandwidth | Pair, Group | shipped | planned | later | shipped · [#118] · [#170] |
+| `nccl` | Collective bandwidth | Pair, Group | shipped | in tree, unpublished | later | shipped · [#118] · [#170] |
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
 | `fabric-bw` | libfabric bandwidth and latency over any provider, plus sysfs link state | Pair | in tree | in tree | in tree | in tree (vendor-free), not yet run on hardware · [#685] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
@@ -124,6 +124,8 @@ scarce resource, which is time on silicon.
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
 | `hpl-mxp` | Rack-level sustained mixed load: HPL-MxP solve + residual, per-node power/thermal | Node, Group | in tree | in tree | — | in tree, unverified (NVIDIA: in-house CUTLASS solver, no cuBLAS) · [#684] |
+| `redfish-oob` | BMC view over Redfish: PSUs, fans, leak detectors, coolant, SEL | Node (off-node) | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#680] |
+| `node-cycle` | Reboot, power-cycle or link-flap loops, with recovery timed | Node | in tree | in tree | in tree | in tree (vendor-free), not hardware-verified · [#764] |
 
 Beyond the kinds themselves, the matrix has axes: **variants** ([#155]) express
 one test across precisions, message sizes or duration classes; **baseline mode**
@@ -337,6 +339,8 @@ because a runner image is executed by a node's readiness gate and a bad tag
 degrades a whole fleet at once. Published tags are immutable; a fix is a new
 version, never a re-push.
 
+[#764]: https://github.com/baldwinSPC/glimmer-burnin/issues/764
+[#680]: https://github.com/baldwinSPC/glimmer-burnin/issues/680
 [#649]: https://github.com/baldwinSPC/glimmer-burnin/issues/649
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139

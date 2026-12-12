@@ -55,6 +55,21 @@ spec:
               here too means a malformed test is rejected when it is applied, not when a
               run first cordons a node for it.
             properties:
+              applicability:
+                description: |-
+                  Applicability says what a runner's "this node has no such hardware" skip
+                  means when the node is known to carry that hardware.
+
+                  Expected (the default) makes the skip a Fail with reason
+                  ExpectedHardwareAbsent, for the fabric kinds (ib-write-bw, fabric-soak) in a
+                  Pair, when the node's NodeFingerprint records an RDMA device or the
+                  fingerprint-probe's hcaCount. A dead or missing HCA on a node that has a
+                  fabric is a fault. IfPresent keeps the skip, for fleets where only some
+                  nodes are meant to have one.
+                enum:
+                - Expected
+                - IfPresent
+                type: string
               checkpointIntervalSeconds:
                 description: |-
                   CheckpointIntervalSeconds is how often a long execution publishes its
@@ -74,6 +89,80 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              cycle:
+                description: |-
+                  Cycle says how a node-cycle test cycles the node. Required for that kind
+                  and refused on every other. See CycleSpec.
+                properties:
+                  cycles:
+                    description: Cycles is how many power cycles, reboots or link
+                      flaps to perform.
+                    format: int32
+                    maximum: 50
+                    minimum: 1
+                    type: integer
+                  holdDownSeconds:
+                    description: |-
+                      HoldDownSeconds is how long a LinkFlap keeps the link down each cycle.
+                      Defaults to 5.
+                    format: int32
+                    maximum: 300
+                    minimum: 1
+                    type: integer
+                  interface:
+                    description: |-
+                      Interface is the network interface a LinkFlap takes down and up.
+                      Required for LinkFlap and refused for the other methods.
+                    pattern: ^[A-Za-z0-9_.:-]{1,15}$
+                    type: string
+                  linkTimeoutSeconds:
+                    description: |-
+                      LinkTimeoutSeconds is how long a LinkFlap waits for carrier after
+                      setting the link up. A link that does not retrain within it is a failed
+                      flap. Defaults to 60.
+                    format: int32
+                    maximum: 600
+                    minimum: 1
+                    type: integer
+                  method:
+                    description: Method is PowerCycle, Reboot or LinkFlap.
+                    enum:
+                    - PowerCycle
+                    - Reboot
+                    - LinkFlap
+                    type: string
+                  probeTest:
+                    description: |-
+                      ProbeTest names a fingerprint-probe test in the same profile. Required
+                      for PowerCycle and Reboot: its pod is run once before the first cycle
+                      for a baseline and again after every cycle, and a device present in the
+                      baseline and missing after a cycle fails the test. The probe test also
+                      runs on its own in profile order.
+                    type: string
+                  readyTimeoutSeconds:
+                    description: |-
+                      ReadyTimeoutSeconds is how long a node may take, after a cycle's action,
+                      to come back under a new boot ID and report Ready. A node that rebooted
+                      and does not return within it fails the test. Defaults to 1800.
+                    format: int32
+                    maximum: 7200
+                    minimum: 60
+                    type: integer
+                  resetType:
+                    description: |-
+                      ResetType is the Redfish ResetType a PowerCycle sends: PowerCycle (the
+                      default), FullPowerCycle (an AC cycle, where the service supports it) or
+                      ForceRestart. The runner refuses a value the BMC does not advertise in
+                      its allowable values rather than substituting another.
+                    enum:
+                    - PowerCycle
+                    - FullPowerCycle
+                    - ForceRestart
+                    type: string
+                required:
+                - cycles
+                - method
+                type: object
               durationSeconds:
                 description: |-
                   DurationSeconds bounds a single execution (0 = the kind's default).
@@ -88,6 +177,53 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              fleetGates:
+                description: |-
+                  FleetGates judge each node against its peers of the same hardware model
+                  in the same run, by robust z-score, when the run ends (#699; the rule is
+                  pkg/verdict.EvaluateFleet's). An outlier or a missing value fails that
+                  node's result; a group too small to judge is recorded as not evaluated,
+                  never as a pass. Only Node-scope tests may carry them. A variant cell
+                  inherits its parent's.
+                items:
+                  description: |-
+                    FleetGateSpec declares a fleet-relative outlier gate on a test (#699): at the
+                    end of the run, each node's value of Metric is judged against its peers of
+                    the same hardware model in the same run, by robust z-score. The rule,
+                    defaults and fail-closed behaviour are pkg/verdict.EvaluateFleet's. Numbers
+                    are decimal strings, as Threshold.Value is, because a CRD carries no float.
+                  properties:
+                    maxRobustZ:
+                      description: MaxRobustZ is the outlier bound in robust sigmas.
+                        Default 3.5.
+                      pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                      type: string
+                    metric:
+                      pattern: ^[a-z][a-zA-Z0-9]*$
+                      type: string
+                    minPeers:
+                      description: MinPeers is the least usable values a model group
+                        needs. Default 5.
+                      format: int32
+                      minimum: 3
+                      type: integer
+                    minRelScale:
+                      description: MinRelScale is the least scale, as a fraction of
+                        the median. Default 0.02.
+                      pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                      type: string
+                    tail:
+                      description: 'Tail is the bad side: Low, High or Both.'
+                      enum:
+                      - Low
+                      - High
+                      - Both
+                      type: string
+                  required:
+                  - metric
+                  - tail
+                  type: object
+                type: array
               heartbeatTimeoutSeconds:
                 description: |-
                   HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
@@ -123,6 +259,119 @@ spec:
               kind:
                 description: Kind selects built-in runner defaults + result parsing.
                 type: string
+              pairSchedule:
+                description: |-
+                  PairSchedule expands a Pair-scope test over N target nodes instead of
+                  exactly two. Unset means the test is one pair over exactly two targets,
+                  as before. Only valid at Pair scope; refused at run start anywhere else.
+
+                  Each pair the pattern produces is an ordinary Pair unit — two pods, one
+                  rendezvous, ONE TestResult naming both nodes, the same verdict rule —
+                  planned as "<test>-pair-<k>". The pairs are grouped into WAVES in which no
+                  node appears twice (an edge colouring of the pattern's graph), and a wave
+                  only starts when the previous one has settled, so a node is never under
+                  two link tests at once. Within a wave, spec.maxConcurrentNodes still
+                  decides how many pairs run concurrently: each pair costs two slots.
+
+                  See docs/pair-matrix.md for the per-node fold, which says which ENDPOINT
+                  a set of failing links points at without ever turning a link verdict into
+                  a node verdict.
+                properties:
+                  left:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Left and Right pick the two sides of a Bipartite schedule from the run's
+                      RESOLVED targets, by node label (every key/value must match). Required
+                      for Bipartite and refused for every other pattern. A target on both sides
+                      is refused; a target on neither is simply not paired by this test.
+                    type: object
+                  pattern:
+                    description: Pattern selects which pairs are measured.
+                    enum:
+                    - AllPairs
+                    - Ring
+                    - Bipartite
+                    - RailByRail
+                    type: string
+                  rails:
+                    description: |-
+                      Rails names the rails of a RailByRail schedule, in the order they run.
+                      Required for RailByRail and refused for every other pattern. Each is an
+                      opaque label the runner maps to a device, and appears in result names
+                      and ConfigMap keys, so it is a lowercase DNS label.
+                    items:
+                      maxLength: 20
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 16
+                    type: array
+                  right:
+                    additionalProperties:
+                      type: string
+                    type: object
+                required:
+                - pattern
+                type: object
+              redfish:
+                description: |-
+                  Redfish is the out-of-band endpoint a redfish-oob test reads. Required
+                  for that kind and refused on every other kind, so a credential is never
+                  handed to an image that did not ask for one.
+                properties:
+                  caBundle:
+                    description: |-
+                      CABundle selects a ConfigMap key holding PEM CA certificates. When set,
+                      those certificates are the ONLY roots the runner trusts for this
+                      endpoint; when unset, the image's system roots are used. Certificate
+                      verification cannot be turned off.
+                    properties:
+                      configMap:
+                        minLength: 1
+                        type: string
+                      key:
+                        description: Key defaults to ca.crt.
+                        type: string
+                    required:
+                    - configMap
+                    type: object
+                  concurrentWith:
+                    description: |-
+                      ConcurrentWith names another test in the same profile — a Node-scope,
+                      in-band load test — that this one WATCHES. Its pod for a node is started
+                      once that test's pod on the node has started, and its window is pinned
+                      to that test's window, so the BMC is read while the load is on. Unset,
+                      the test runs on its own in profile order. The named test must be
+                      exactly one planned execution: not a variant parent, not segmented and
+                      not repeated.
+                    type: string
+                  credentialsSecret:
+                    description: |-
+                      CredentialsSecret names a Secret in the run's namespace with the keys
+                      `username` and `password`. It must carry the label
+                      burnin.glimmer.ai/bmc-credential: "true"; an unlabelled one is refused
+                      at run start, before any node is touched.
+                    minLength: 1
+                    type: string
+                  endpoint:
+                    description: |-
+                      Endpoint is https://host[:port] of the Redfish service, with no path.
+                      The literal {node} is replaced with the name of the node under test, so
+                      one profile can name each node's own BMC (https://{node}-bmc.example).
+                      Plain http is refused: the credentials ride on every request.
+                    pattern: ^https://[^/?#@\s]+/?$
+                    type: string
+                  pollIntervalSeconds:
+                    description: |-
+                      PollIntervalSeconds is how often the runner re-reads the BMC during the
+                      window. Defaults to 30.
+                    format: int32
+                    minimum: 5
+                    type: integer
+                required:
+                - credentialsSecret
+                - endpoint
+                type: object
               repeatCount:
                 default: 1
                 description: |-
@@ -1159,6 +1408,71 @@ spec:
                       - Equal
                       - NotEqual
                       type: string
+                    fromBaseline:
+                      description: |-
+                        FromBaseline derives Value from a per-model baseline at plan time
+                        instead of from a hand-typed number. See BaselineRule.
+                      properties:
+                        baseline:
+                          description: |-
+                            Baseline names the baseline: a BurnInBaseline in the run's namespace for
+                            the operator, a library entry key for `burnin run --baseline-library`.
+                          minLength: 1
+                          type: string
+                        key:
+                          description: |-
+                            Key is the baseline metric to read, "test/metric" as burnin compare
+                            names it. Defaults to this execution's own test name and the threshold's
+                            metric, with the variant suffix when it is a variant cell.
+                          type: string
+                        quantile:
+                          description: Quantile is a fraction in (0,1).
+                          pattern: ^0?\.[0-9]*[1-9][0-9]*$
+                          type: string
+                        relativeTolerance:
+                          description: RelativeTolerance is a fraction of the median
+                            in [0,1).
+                          pattern: ^0?\.[0-9]+$|^0$
+                          type: string
+                        resolved:
+                          description: |-
+                            Resolved is written by the planner, never by an author: which baseline
+                            revision the value came from. A spec that sets it is refused.
+                          properties:
+                            contentDigest:
+                              type: string
+                            inputDigest:
+                              type: string
+                            key:
+                              type: string
+                            metricKey:
+                              type: string
+                            "n":
+                              description: N is how many values the distribution held.
+                              format: int32
+                              type: integer
+                            name:
+                              type: string
+                            revision:
+                              format: int32
+                              type: integer
+                          required:
+                          - contentDigest
+                          - inputDigest
+                          - key
+                          - metricKey
+                          - "n"
+                          - name
+                          - revision
+                          type: object
+                        sigma:
+                          description: Sigma is a positive multiple of the robust
+                            sigma, 1.4826*MAD.
+                          pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                          type: string
+                      required:
+                      - baseline
+                      type: object
                     metric:
                       description: |-
                         Metric is the canonical metric name to gate, as the runner's result
@@ -1208,12 +1522,15 @@ spec:
                         ("twenty"). Every one of those is a gate that fails on every node forever
                         and reports it in the shape of a hardware verdict, so the apiserver is the
                         right place to say no — while the author is still holding the file.
+
+                        Exactly one of Value and FromBaseline is set in a spec. A threshold
+                        written with FromBaseline gets its Value when the plan is pinned, and
+                        the pinned plan carries both, so the verdict never re-reads a baseline.
                       pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$
                       type: string
                   required:
                   - comparison
                   - metric
-                  - value
                   type: object
                 type: array
             required:
@@ -1281,6 +1598,21 @@ spec:
               here too means a malformed test is rejected when it is applied, not when a
               run first cordons a node for it.
             properties:
+              applicability:
+                description: |-
+                  Applicability says what a runner's "this node has no such hardware" skip
+                  means when the node is known to carry that hardware.
+
+                  Expected (the default) makes the skip a Fail with reason
+                  ExpectedHardwareAbsent, for the fabric kinds (ib-write-bw, fabric-soak) in a
+                  Pair, when the node's NodeFingerprint records an RDMA device or the
+                  fingerprint-probe's hcaCount. A dead or missing HCA on a node that has a
+                  fabric is a fault. IfPresent keeps the skip, for fleets where only some
+                  nodes are meant to have one.
+                enum:
+                - Expected
+                - IfPresent
+                type: string
               checkpointIntervalSeconds:
                 description: |-
                   CheckpointIntervalSeconds is how often a long execution publishes its
@@ -1300,6 +1632,80 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              cycle:
+                description: |-
+                  Cycle says how a node-cycle test cycles the node. Required for that kind
+                  and refused on every other. See CycleSpec.
+                properties:
+                  cycles:
+                    description: Cycles is how many power cycles, reboots or link
+                      flaps to perform.
+                    format: int32
+                    maximum: 50
+                    minimum: 1
+                    type: integer
+                  holdDownSeconds:
+                    description: |-
+                      HoldDownSeconds is how long a LinkFlap keeps the link down each cycle.
+                      Defaults to 5.
+                    format: int32
+                    maximum: 300
+                    minimum: 1
+                    type: integer
+                  interface:
+                    description: |-
+                      Interface is the network interface a LinkFlap takes down and up.
+                      Required for LinkFlap and refused for the other methods.
+                    pattern: ^[A-Za-z0-9_.:-]{1,15}$
+                    type: string
+                  linkTimeoutSeconds:
+                    description: |-
+                      LinkTimeoutSeconds is how long a LinkFlap waits for carrier after
+                      setting the link up. A link that does not retrain within it is a failed
+                      flap. Defaults to 60.
+                    format: int32
+                    maximum: 600
+                    minimum: 1
+                    type: integer
+                  method:
+                    description: Method is PowerCycle, Reboot or LinkFlap.
+                    enum:
+                    - PowerCycle
+                    - Reboot
+                    - LinkFlap
+                    type: string
+                  probeTest:
+                    description: |-
+                      ProbeTest names a fingerprint-probe test in the same profile. Required
+                      for PowerCycle and Reboot: its pod is run once before the first cycle
+                      for a baseline and again after every cycle, and a device present in the
+                      baseline and missing after a cycle fails the test. The probe test also
+                      runs on its own in profile order.
+                    type: string
+                  readyTimeoutSeconds:
+                    description: |-
+                      ReadyTimeoutSeconds is how long a node may take, after a cycle's action,
+                      to come back under a new boot ID and report Ready. A node that rebooted
+                      and does not return within it fails the test. Defaults to 1800.
+                    format: int32
+                    maximum: 7200
+                    minimum: 60
+                    type: integer
+                  resetType:
+                    description: |-
+                      ResetType is the Redfish ResetType a PowerCycle sends: PowerCycle (the
+                      default), FullPowerCycle (an AC cycle, where the service supports it) or
+                      ForceRestart. The runner refuses a value the BMC does not advertise in
+                      its allowable values rather than substituting another.
+                    enum:
+                    - PowerCycle
+                    - FullPowerCycle
+                    - ForceRestart
+                    type: string
+                required:
+                - cycles
+                - method
+                type: object
               durationSeconds:
                 description: |-
                   DurationSeconds bounds a single execution (0 = the kind's default).
@@ -1314,6 +1720,53 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              fleetGates:
+                description: |-
+                  FleetGates judge each node against its peers of the same hardware model
+                  in the same run, by robust z-score, when the run ends (#699; the rule is
+                  pkg/verdict.EvaluateFleet's). An outlier or a missing value fails that
+                  node's result; a group too small to judge is recorded as not evaluated,
+                  never as a pass. Only Node-scope tests may carry them. A variant cell
+                  inherits its parent's.
+                items:
+                  description: |-
+                    FleetGateSpec declares a fleet-relative outlier gate on a test (#699): at the
+                    end of the run, each node's value of Metric is judged against its peers of
+                    the same hardware model in the same run, by robust z-score. The rule,
+                    defaults and fail-closed behaviour are pkg/verdict.EvaluateFleet's. Numbers
+                    are decimal strings, as Threshold.Value is, because a CRD carries no float.
+                  properties:
+                    maxRobustZ:
+                      description: MaxRobustZ is the outlier bound in robust sigmas.
+                        Default 3.5.
+                      pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                      type: string
+                    metric:
+                      pattern: ^[a-z][a-zA-Z0-9]*$
+                      type: string
+                    minPeers:
+                      description: MinPeers is the least usable values a model group
+                        needs. Default 5.
+                      format: int32
+                      minimum: 3
+                      type: integer
+                    minRelScale:
+                      description: MinRelScale is the least scale, as a fraction of
+                        the median. Default 0.02.
+                      pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                      type: string
+                    tail:
+                      description: 'Tail is the bad side: Low, High or Both.'
+                      enum:
+                      - Low
+                      - High
+                      - Both
+                      type: string
+                  required:
+                  - metric
+                  - tail
+                  type: object
+                type: array
               heartbeatTimeoutSeconds:
                 description: |-
                   HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
@@ -1349,6 +1802,119 @@ spec:
               kind:
                 description: Kind selects built-in runner defaults + result parsing.
                 type: string
+              pairSchedule:
+                description: |-
+                  PairSchedule expands a Pair-scope test over N target nodes instead of
+                  exactly two. Unset means the test is one pair over exactly two targets,
+                  as before. Only valid at Pair scope; refused at run start anywhere else.
+
+                  Each pair the pattern produces is an ordinary Pair unit — two pods, one
+                  rendezvous, ONE TestResult naming both nodes, the same verdict rule —
+                  planned as "<test>-pair-<k>". The pairs are grouped into WAVES in which no
+                  node appears twice (an edge colouring of the pattern's graph), and a wave
+                  only starts when the previous one has settled, so a node is never under
+                  two link tests at once. Within a wave, spec.maxConcurrentNodes still
+                  decides how many pairs run concurrently: each pair costs two slots.
+
+                  See docs/pair-matrix.md for the per-node fold, which says which ENDPOINT
+                  a set of failing links points at without ever turning a link verdict into
+                  a node verdict.
+                properties:
+                  left:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Left and Right pick the two sides of a Bipartite schedule from the run's
+                      RESOLVED targets, by node label (every key/value must match). Required
+                      for Bipartite and refused for every other pattern. A target on both sides
+                      is refused; a target on neither is simply not paired by this test.
+                    type: object
+                  pattern:
+                    description: Pattern selects which pairs are measured.
+                    enum:
+                    - AllPairs
+                    - Ring
+                    - Bipartite
+                    - RailByRail
+                    type: string
+                  rails:
+                    description: |-
+                      Rails names the rails of a RailByRail schedule, in the order they run.
+                      Required for RailByRail and refused for every other pattern. Each is an
+                      opaque label the runner maps to a device, and appears in result names
+                      and ConfigMap keys, so it is a lowercase DNS label.
+                    items:
+                      maxLength: 20
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 16
+                    type: array
+                  right:
+                    additionalProperties:
+                      type: string
+                    type: object
+                required:
+                - pattern
+                type: object
+              redfish:
+                description: |-
+                  Redfish is the out-of-band endpoint a redfish-oob test reads. Required
+                  for that kind and refused on every other kind, so a credential is never
+                  handed to an image that did not ask for one.
+                properties:
+                  caBundle:
+                    description: |-
+                      CABundle selects a ConfigMap key holding PEM CA certificates. When set,
+                      those certificates are the ONLY roots the runner trusts for this
+                      endpoint; when unset, the image's system roots are used. Certificate
+                      verification cannot be turned off.
+                    properties:
+                      configMap:
+                        minLength: 1
+                        type: string
+                      key:
+                        description: Key defaults to ca.crt.
+                        type: string
+                    required:
+                    - configMap
+                    type: object
+                  concurrentWith:
+                    description: |-
+                      ConcurrentWith names another test in the same profile — a Node-scope,
+                      in-band load test — that this one WATCHES. Its pod for a node is started
+                      once that test's pod on the node has started, and its window is pinned
+                      to that test's window, so the BMC is read while the load is on. Unset,
+                      the test runs on its own in profile order. The named test must be
+                      exactly one planned execution: not a variant parent, not segmented and
+                      not repeated.
+                    type: string
+                  credentialsSecret:
+                    description: |-
+                      CredentialsSecret names a Secret in the run's namespace with the keys
+                      `username` and `password`. It must carry the label
+                      burnin.glimmer.ai/bmc-credential: "true"; an unlabelled one is refused
+                      at run start, before any node is touched.
+                    minLength: 1
+                    type: string
+                  endpoint:
+                    description: |-
+                      Endpoint is https://host[:port] of the Redfish service, with no path.
+                      The literal {node} is replaced with the name of the node under test, so
+                      one profile can name each node's own BMC (https://{node}-bmc.example).
+                      Plain http is refused: the credentials ride on every request.
+                    pattern: ^https://[^/?#@\s]+/?$
+                    type: string
+                  pollIntervalSeconds:
+                    description: |-
+                      PollIntervalSeconds is how often the runner re-reads the BMC during the
+                      window. Defaults to 30.
+                    format: int32
+                    minimum: 5
+                    type: integer
+                required:
+                - credentialsSecret
+                - endpoint
+                type: object
               repeatCount:
                 default: 1
                 description: |-
@@ -2385,6 +2951,71 @@ spec:
                       - Equal
                       - NotEqual
                       type: string
+                    fromBaseline:
+                      description: |-
+                        FromBaseline derives Value from a per-model baseline at plan time
+                        instead of from a hand-typed number. See BaselineRule.
+                      properties:
+                        baseline:
+                          description: |-
+                            Baseline names the baseline: a BurnInBaseline in the run's namespace for
+                            the operator, a library entry key for `burnin run --baseline-library`.
+                          minLength: 1
+                          type: string
+                        key:
+                          description: |-
+                            Key is the baseline metric to read, "test/metric" as burnin compare
+                            names it. Defaults to this execution's own test name and the threshold's
+                            metric, with the variant suffix when it is a variant cell.
+                          type: string
+                        quantile:
+                          description: Quantile is a fraction in (0,1).
+                          pattern: ^0?\.[0-9]*[1-9][0-9]*$
+                          type: string
+                        relativeTolerance:
+                          description: RelativeTolerance is a fraction of the median
+                            in [0,1).
+                          pattern: ^0?\.[0-9]+$|^0$
+                          type: string
+                        resolved:
+                          description: |-
+                            Resolved is written by the planner, never by an author: which baseline
+                            revision the value came from. A spec that sets it is refused.
+                          properties:
+                            contentDigest:
+                              type: string
+                            inputDigest:
+                              type: string
+                            key:
+                              type: string
+                            metricKey:
+                              type: string
+                            "n":
+                              description: N is how many values the distribution held.
+                              format: int32
+                              type: integer
+                            name:
+                              type: string
+                            revision:
+                              format: int32
+                              type: integer
+                          required:
+                          - contentDigest
+                          - inputDigest
+                          - key
+                          - metricKey
+                          - "n"
+                          - name
+                          - revision
+                          type: object
+                        sigma:
+                          description: Sigma is a positive multiple of the robust
+                            sigma, 1.4826*MAD.
+                          pattern: ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$
+                          type: string
+                      required:
+                      - baseline
+                      type: object
                     metric:
                       description: |-
                         Metric is the canonical metric name to gate, as the runner's result
@@ -2434,12 +3065,15 @@ spec:
                         ("twenty"). Every one of those is a gate that fails on every node forever
                         and reports it in the shape of a hardware verdict, so the apiserver is the
                         right place to say no — while the author is still holding the file.
+
+                        Exactly one of Value and FromBaseline is set in a spec. A threshold
+                        written with FromBaseline gets its Value when the plan is pinned, and
+                        the pinned plan carries both, so the verdict never re-reads a baseline.
                       pattern: ^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$
                       type: string
                   required:
                   - comparison
                   - metric
-                  - value
                   type: object
                 type: array
             required:

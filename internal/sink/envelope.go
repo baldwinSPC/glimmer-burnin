@@ -81,9 +81,39 @@ func EnvelopeFor(
 	for _, r := range run.Status.Results {
 		env.Results = append(env.Results, testResult(r))
 	}
+	for _, m := range run.Status.PairMatrix {
+		env.PairMatrix = append(env.PairMatrix, pairMatrix(m))
+	}
 	applyDelta(env, run)
 	env.ProvisionalThresholds = contract.AnyProvisionalThresholds(env.Results)
 	return env
+}
+
+func pairMatrix(m burninv1alpha1.PairMatrixSummary) contract.PairMatrixSummary {
+	out := contract.PairMatrixSummary{
+		Test: m.Test, Rail: m.Rail, Pattern: string(m.Pattern),
+		Pairs: m.Pairs, Waves: m.Waves, Settled: m.Settled,
+		SuspectNodes: m.SuspectNodes, SuspectLinks: m.SuspectLinks,
+		Metric: m.Metric, WorstLink: m.WorstLink, WorstValue: m.WorstValue,
+		BestValue: m.BestValue, SpreadPercent: m.SpreadPercent,
+	}
+	for _, n := range m.Nodes {
+		out.Nodes = append(out.Nodes, contract.PairMatrixNode{
+			Node: n.Node, FailedWith: n.FailedWith, PassedWith: n.PassedWith, Suspect: n.Suspect,
+		})
+	}
+	for _, l := range m.Links {
+		out.Links = append(out.Links, contract.PairMatrixLink{
+			Server: l.Server, Client: l.Client, Phase: string(l.Phase), Value: l.Value,
+		})
+	}
+	if a := m.Artifact; a != nil {
+		out.Artifact = &contract.ArtifactRef{
+			Name: a.Name, MediaType: a.MediaType, SizeBytes: a.SizeBytes,
+			Digest: a.Digest, ConfigMap: a.ConfigMap, Key: a.Key, Dropped: a.Dropped,
+		}
+	}
+	return out
 }
 
 // checkpointSnapshot is a run's metrics as of one checkpoint, keyed by result.

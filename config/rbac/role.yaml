@@ -59,6 +59,18 @@ rules:
 - apiGroups:
   - burnin.glimmer.ai
   resources:
+  - burninbaselines
+  - burninprofiles
+  - burninschedules
+  - burninsinks
+  - burnintests
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
   - burninfacilityceilings
   verbs:
   - list
@@ -69,17 +81,6 @@ rules:
   - burninpolicies
   verbs:
   - get
-- apiGroups:
-  - burnin.glimmer.ai
-  resources:
-  - burninprofiles
-  - burninschedules
-  - burninsinks
-  - burnintests
-  verbs:
-  - get
-  - list
-  - watch
 - apiGroups:
   - burnin.glimmer.ai
   resources:
@@ -121,3 +122,9 @@ rules:
   - list
   - patch
   - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - create

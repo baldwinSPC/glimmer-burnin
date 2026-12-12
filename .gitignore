@@ -47,6 +47,7 @@ cover.out
 /memory-bw
 /memory-bw-rocm
 /memory-retention
+/redfish-oob
 /vram-pattern
 /vram-pattern-rocm
 /cpu-bench
@@ -59,3 +60,4 @@ cover.out
 /thermal-soak
 /thermal-soak-rocm
 /xpu-diag
+/node-cycle
