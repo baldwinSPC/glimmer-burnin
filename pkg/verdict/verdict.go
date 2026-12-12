@@ -162,6 +162,8 @@ type Violation struct {
 	// Reason is the human-readable explanation. For the first violation this is
 	// exactly Outcome.Message.
 	Reason string
+	// Provenance is the threshold's own provenance ("predicted" or empty).
+	Provenance contract.ThresholdProvenance
 }
 
 // AppliedGate is one threshold that was evaluated and satisfied — the
@@ -178,6 +180,8 @@ type AppliedGate struct {
 	Comparison contract.Comparison
 	// Value is the threshold's own comparison value, as written.
 	Value string
+	// Provenance is the threshold's own provenance ("predicted" or empty).
+	Provenance contract.ThresholdProvenance
 }
 
 // Outcome is the result of evaluating a test's thresholds.
@@ -340,18 +344,23 @@ func Evaluate(
 			notEvaluatedAtFirstViolation = len(notEvaluated)
 		}
 		out.Violations = append(out.Violations, Violation{
-			Index:  i,
-			Metric: th.Metric,
-			Cause:  kind.Cause(),
-			Kind:   kind,
-			Reason: fmt.Sprintf(format, args...),
+			Index:      i,
+			Metric:     th.Metric,
+			Cause:      kind.Cause(),
+			Kind:       kind,
+			Reason:     fmt.Sprintf(format, args...),
+			Provenance: th.Provenance,
 		})
 	}
 
 	for i, th := range thresholds {
-		raw, reported := metrics[th.Metric]
+		// A vendor-neutral alias reads its canonical name's value (aliases.go
+		// in pkg/contract); the reasons below still name the threshold as
+		// written.
+		key := contract.MeasuredKey(th.Metric, metrics, unmeasurable)
+		raw, reported := metrics[key]
 
-		if unmeasurable[th.Metric] {
+		if unmeasurable[key] {
 			if reported {
 				// The runner said both things about one metric. Which claim is
 				// true is unknowable from here, so the gate fails closed rather
@@ -407,6 +416,7 @@ func Evaluate(
 		}
 		out.Applied = append(out.Applied, AppliedGate{
 			Index: i, Metric: th.Metric, Comparison: th.Comparison, Value: th.Value,
+			Provenance: th.Provenance,
 		})
 	}
 

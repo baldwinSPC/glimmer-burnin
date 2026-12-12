@@ -14,13 +14,6 @@ spec:
   kind: clockprobe
   scope: Node
   durationSeconds: 60
-  runner:
-    imagesByVendor:
-      # No default is registered for this image yet: publication is
-      # hardware-gated and it has not run on silicon. Pin it explicitly once
-      # it is published.
-      - vendor: amd
-        image: <registry>/glimmer-burnin-clockprobe-rocm:<version>
   resources:
     limits:
       amd.com/gpu: 1
@@ -51,6 +44,7 @@ The probe reads:
 | File | Meaning |
 |---|---|
 | `pp_dpm_sclk` | the DPM clock ladder; the `*`-marked level is the current clock, the **top level is the rated clock** (the judgement denominator) |
+| `pp_dpm_mclk` | the memory clock ladder, read the same way: the top level is `rated_mem_clock_mhz`, and the mean `*`-marked level under load is `mem_clock_mhz`, so `mem_clock_pct` is the memory-domain analog of `sustained_clock_pct` (#301) |
 | `gpu_busy_percent` | utilization — what makes "busy while slow" observable |
 | `hwmon/*/temp1_input` | edge temperature, millidegree C |
 | `hwmon/*/power1_average` (fallback `power1_input`) | power, microwatt |
@@ -92,6 +86,30 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   AND `gpu_busy_percent` averaged under 25%, the load never reached it, and
   the clock that was read is an idle clock that says nothing about the part
   under load. Only a slow part the driver reports as working is judged.
+- **APU with a shared power budget → error** (exit 3), not fail. On an APU
+  (HIP `integrated`, or gfx1151) the GPU and CPU draw on one package power
+  budget, so concurrent CPU load collapses sclk on healthy silicon (measured on
+  Strix Halo: 100% of the ladder top under GPU-only load, 41% with all cores
+  busy at 43.8 °C and 98% GPU busy, 100% again once the CPU load stopped). The
+  runner samples host CPU utilization from `/proc/stat` (`BURNIN_PROC_ROOT`
+  overrides `/proc`) over the post-warmup window; when a slow, cool, busy APU
+  saw at least 50% CPU, it reports `power_shared_suspected=true`,
+  `idle_clock_lock_suspected=unknown`, withdraws `sustained_clock_pct` and
+  `min_sm_clock_pct` (n/a, so a `RequiredIfMeasurable` gate is not evaluated;
+  the raw figure stays as `contended_clock_pct`) and exits 3 so the run is
+  retried. If the CPU cannot be read on an APU the lock is `unknown` but the
+  floor still fails. Discrete GPUs are unchanged. On an APU `power_draw_w` is
+  socket power, not GFX power. Keep CPU-side and GPU-side kinds in separate
+  plan steps on APU profiles.
+- **Compute units.** HIP's `multiProcessorCount` counts workgroup processors
+  on RDNA (20 on a gfx1151 that amd-smi reports as 40 CUs). The runner reports
+  `hip_multiprocessor_count`, `compute_unit_count` (the architecture's CU count,
+  two per WGP on gfx10/11/12) and `hip_count_unit` (`wgp`|`cu`), and sizes its
+  load from the CU count. Nothing is judged on either figure.
+- **Profile ordering.** Tests in a profile already run one at a time, so a
+  CPU-load kind never overlaps this runner within one run; the contention the
+  APU rule above detects comes from other workloads on the socket, which is
+  why it is measured at run time rather than planned away.
 - **Spec checks (#655)**: `power_limit_ratio_pct` is hwmon `power1_cap` over
   `power1_cap_default` (the cap the driver enforces against the one it ships
   with), so an operator-lowered cap is caught on any part. The top states of
@@ -104,9 +122,17 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   `CLOCKPROBE_EXPECT_POWER_LIMIT_W` instead when a low cap is deliberate. The
   catalog is compiled in as `hwcatalog_gen.h` and the check as `spec_check.h`,
   both byte-identical to clockprobe's. Not compiled or run on hardware here.
-- No readable `pp_dpm_sclk` ladder → **skip** (exit 2): a part with no rated
-  clock is unjudged, not slow. An amdgpu device visible in sysfs that HIP
+- No readable `pp_dpm_sclk` ladder → **error** (exit 3): a part with no rated
+  clock is unjudged, not slow, and an unreadable ladder is missing evidence,
+  not evidence the test does not apply (#969). The power-shared APUs this
+  variant targets publish a ladder. An amdgpu device visible in sysfs that HIP
   cannot use → **error** (exit 3): hardware present, unjudged.
+- `pp_dpm_mclk` present but unreadable, unparseable or with no positive level
+  → **error** (exit 3), by the same rule (#301): `memClockPct` is a gateable
+  floor, and its denominator is missing evidence. A card with **no**
+  `pp_dpm_mclk` at all, while it does expose `pp_dpm_sclk`, is the driver
+  saying there is no memory ladder: `rated_mem_clock_mhz` and `mem_clock_pct`
+  report `n/a`. Which of the two a Strix Halo APU shows is not yet measured.
 
 ## Multi-device
 
@@ -123,19 +149,8 @@ correlation against.
 
 ## Status — read before pinning
 
-- **NOT VERIFIED ON HARDWARE.** No Strix Halo unit was available when this was
-  written. The sysfs parsing and the judgement truth table are unit-tested
-  (`sysfs_clocks_test.cc`, run by CI without hardware); the HIP load path is
-  compile-verified only. The floor defaults are conservative choices, not
-  measured numbers — a fleet declares its own thresholds, and nothing here
-  should be tightened until the hardware pass produces measurements.
-- **No published image, no registered default.** Publication is hardware-gated
-  by this repository's policy, and `pkg/runnerimages` lists nothing before it
-  is published.
-- **linux/amd64 only** — the ROCm toolchain ships for amd64 alone, and so does
-  every AMD accelerator host. The CI matrix excludes this runner's arm64 leg;
-  `publish-runner.yml` still asserts two platforms and must learn this
-  exception before a publish is attempted.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
 - **Runtime prerequisites**: `/dev/kfd` and `/dev/dri` from the device plugin
   (`amd.com/gpu: 1`). The image runs as uid 65532, which cannot open a
   group-restricted `/dev/kfd` — measured on a Strix Halo as `0660 root:render`,
@@ -149,7 +164,7 @@ correlation against.
 ## Build notes
 
 **Build from AMD's devel image, not from apt.** The build stage is
-`rocm/dev-ubuntu-24.04:7.2.3-complete`, matching how every NVIDIA runner here
+`rocm/dev-ubuntu-24.04:7.14.0-full`, matching how every NVIDIA runner here
 builds against `nvcr.io/nvidia/cuda:*-devel`. The first two CI builds of this
 image assembled the toolchain from apt instead, and both failed on package
 archaeology rather than on anything about this runner:
@@ -169,11 +184,11 @@ already tracks. If you re-pin `ROCM_VERSION`, keep the pin, and keep both
 `ldd` assertions: one proves the built binary links the HIP runtime, the other
 proves the runtime stage actually resolves it.
 
-**Why 7.2.3 and not 6.4.4** (#531): this runner pinned 6.4.4, the first release
+**Why 7.x and not 6.4.4** (#531; now 7.14, one line for every `-rocm` runner, and its offload targets come from the shared `rocm_targets` list): this runner pinned 6.4.4, the first release
 train listing gfx1151, until a hardware pass could measure both. It did. On a
 Strix Halo with kernel 6.18.44 and host ROCm 7.14, every image built on 6.4.4
 found the device and selected its gfx1151 code object, then could not finalise
 it (`HSA_STATUS_ERROR_OUT_OF_RESOURCES`, reported by HIP as
-`hipErrorNoBinaryForGpu`). 7.2.x is the userland other workloads already run on
-that host. The five apt-installed `-rocm` runners share this pin; `nccl-rocm`
-needs 7.12+ for RCCL.
+`hipErrorNoBinaryForGpu`). 7.2.x was the userland other workloads
+already ran on that host; the move to 7.14 (so every `-rocm` runner shares
+`nccl-rocm`'s 7.12+ RCCL floor) has not been re-measured on Strix Halo.

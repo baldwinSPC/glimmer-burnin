@@ -14,12 +14,6 @@ spec:
   scope: Node
   # No durationSeconds: the kind is burst-only and this runner does not read
   # BURNIN_DURATION_SECONDS. runners/pins_test.go enforces that both ways.
-  runner:
-    imagesByVendor:
-      # No default is registered for this image yet: publication is
-      # hardware-gated and it has not run on silicon.
-      - vendor: amd
-        image: <registry>/glimmer-burnin-compute-smoke-rocm:<version>
   resources:
     limits:
       amd.com/gpu: 1
@@ -179,21 +173,15 @@ device's own reading. `pciBusId` is read directly with
 runner touches no sysfs clock/power file, so it needs no card-correlation
 machinery to get it.
 
-**Not verified on multi-GPU AMD hardware, and not verified on hardware at
-all** — no Strix Halo unit was available when either the single-device or
-the multi-device engine was written.
+Multi-GPU execution still needs hardware qualification.
 
-## Status — read before pinning
+## Status
 
-- **NOT VERIFIED ON HARDWARE.** No Strix Halo unit was available when this was
-  written. The arch gate and the result check are unit-tested without a GPU
-  (`gfx_gate_test.cc`, run by CI); the HIP/rocWMMA path is compile-verified
-  only. Tracked with the rest of the hardware pass in issue #320.
-- **No published image, no registered default** — publication is hardware-gated
-  by policy, and `pkg/runnerimages` lists nothing before it is published.
-- **linux/amd64 only** (issue #319 covers teaching the publish workflow).
-- **The CDNA MFMA path has not run on hardware** — an MI300X run is required
-  before this image is published or pinned. `mfma_tile_test.cc` replays the
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
+- **The CDNA MFMA path has not run on hardware**, and the `v0.1.0` image
+  predates it (gfx11 only). An MI300X run is required before an image carrying
+  it is published or pinned. `mfma_tile_test.cc` replays the
   lane layout against the host reference, but only silicon confirms that the
   documented layout is the real one; a wrong layout would FAIL a healthy part.
 - **No fault-injection macros**, unlike the CUDA compute-smoke. Its pair exists

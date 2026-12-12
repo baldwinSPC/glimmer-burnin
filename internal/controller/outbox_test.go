@@ -115,25 +115,29 @@ func TestOutbox_ASlowSinkDoesNotStallReconcile(t *testing.T) {
 	if got := h.run("run1").Status.Phase; got != burninv1alpha1.RunPassed {
 		t.Fatalf("phase = %q, want Passed while the sink hangs", got)
 	}
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; !pending {
 		t.Fatal("the terminal delivery is not marked pending while the sink hangs")
 	}
 	h.assertNoStrandedCordons()
 
-	// The sink comes back: the outbox delivers, wakes the run, and the next
-	// pass clears the marker.
+	// The sink comes back: the outbox delivers, wakes the run for each
+	// tracked delivery that settles (Running and TestCompleted are tracked
+	// too, issue #635), and a pass after the terminal one clears the marker.
 	close(release)
-	select {
-	case nn := <-woken:
-		if nn.Name != "run1" {
-			t.Errorf("woke %v, want run1", nn)
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case nn := <-woken:
+			if nn.Name != "run1" {
+				t.Errorf("woke %v, want run1", nn)
+			}
+		case <-deadline:
+			t.Fatal("the outbox never woke the run after its terminal delivery landed")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the outbox never woke the run after its terminal delivery landed")
-	}
-	h.reconcile("run1")
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
-		t.Error("the terminal delivery landed but the run still says it is pending")
+		h.reconcile("run1")
+		if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]; !pending {
+			break
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -292,7 +296,7 @@ func TestOutbox_CredentialsNeverReachStatusEventsOrLogs(t *testing.T) {
 	h.finishPod(h.pods("run1")["spark-a"], 0, fp4Stdout, "Completed")
 	waitFor(t, "the terminal delivery to be given up", func() bool {
 		h.reconcile("run1")
-		_, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]
+		_, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]
 		return h.run("run1").Status.Phase == burninv1alpha1.RunPassed && !pending
 	})
 

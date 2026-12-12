@@ -6,6 +6,7 @@ package runners
 import (
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,7 +30,14 @@ func TestComputeSmokeRocmBuildsItsCdnaPath(t *testing.T) {
 	if m == nil {
 		t.Fatal("compute-smoke-rocm/Dockerfile has no GPU_TARGETS default")
 	}
+	// An empty default is the shared rocm_targets list, which the build reads
+	// when GPU_TARGETS is not overridden; a literal default is checked as written.
+	source := "GPU_TARGETS " + strconv.Quote(m[1])
 	targets := strings.Fields(m[1])
+	if len(targets) == 0 {
+		targets = readRocmTargets(t, "compute-smoke-rocm")
+		source = "compute-smoke-rocm/rocm_targets " + strconv.Quote(strings.Join(targets, " "))
+	}
 	has := func(want string) bool {
 		for _, t := range targets {
 			if t == want {
@@ -39,10 +47,10 @@ func TestComputeSmokeRocmBuildsItsCdnaPath(t *testing.T) {
 		return false
 	}
 	if !has("gfx942") {
-		t.Errorf("GPU_TARGETS %q has no gfx942: the MFMA kernels would be built for no part", m[1])
+		t.Errorf("%s has no gfx942: the MFMA kernels would be built for no part", source)
 	}
 	if !has("gfx1151") || !has("gfx1100") {
-		t.Errorf("GPU_TARGETS %q dropped a gfx11 target; the WMMA path must keep gfx1151 and gfx1100", m[1])
+		t.Errorf("%s dropped a gfx11 target; the WMMA path must keep gfx1151 and gfx1100", source)
 	}
 
 	src, err := os.ReadFile("compute-smoke-rocm/compute_smoke_rocm.cc")

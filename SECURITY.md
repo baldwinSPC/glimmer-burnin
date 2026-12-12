@@ -47,7 +47,11 @@ of what this operator does:
   parsing its output is a trust boundary.
 - Anything that lets a `BurnInTest` reach **host state it did not declare**.
   `spec.runner.hostPaths` is the only sanctioned route to a node's filesystem,
-  and it deliberately cannot ask the kubelet to create a path.
+  and it deliberately cannot ask the kubelet to create a path. That is a
+  property of the API, not an access control: a `BurnInTest` author can still
+  choose `privileged: true` and an arbitrary image. Restricting who may author
+  tests, and what they may ask for, is the job of RBAC and the opt-in admission
+  policies in [docs/tenancy.md](docs/tenancy.md).
 - **Privilege escalation through the operator's own RBAC** — it can cordon
   nodes, create pods, and read logs cluster-wide.
 - A path that makes the operator **strand a cordon**, taking fleet capacity out

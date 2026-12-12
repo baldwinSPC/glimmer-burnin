@@ -21,6 +21,20 @@
 
 namespace loadenv {
 
+// PROTECTIVE reasons: the part pulling its own clocks down to survive. The same
+// set the soak family counts as throttling (gpu-burn's kProtectiveReasons), so
+// throttledSamples means one thing whichever runner reported it. swPowerCap is
+// deliberately absent: sitting at the board power limit under a real GEMM is a
+// healthy part doing its job, and counting it would fail every healthy node
+// the moment this kind became real load. It is reported separately as
+// power_cap_samples.
+constexpr unsigned long long kSwPowerCap = 0x4ULL;
+constexpr unsigned long long kProtectiveReasons =
+    0x8ULL      // hwSlowdown
+    | 0x20ULL   // swThermalSlowdown
+    | 0x40ULL   // hwThermalSlowdown
+    | 0x80ULL;  // hwPowerBrake
+
 struct Envelope {
   long clockN = 0;
   double clockSum = 0;
@@ -32,6 +46,14 @@ struct Envelope {
   double limitMin = 0;
   bool haveMask = false;
   unsigned long long mask = 0;
+  // Throttle accounting (#657). The union above says a reason was seen once;
+  // these say for how much of the window. maskN is the denominator, and a
+  // count of throttled samples is meaningless without it.
+  long maskN = 0;
+  long throttledSamples = 0;  // samples with a PROTECTIVE reason latched
+  long throttleEvents = 0;    // transitions into that state
+  long powerCapSamples = 0;   // swPowerCap: reported, never counted as throttling
+  bool prevProtected = false;
 
   void addClock(unsigned int mhz) {
     ++clockN;
@@ -52,6 +74,12 @@ struct Envelope {
   void addMask(unsigned long long m) {
     mask |= m;
     haveMask = true;
+    ++maskN;
+    const bool prot = (m & kProtectiveReasons) != 0;
+    if (prot) ++throttledSamples;
+    if (prot && !prevProtected) ++throttleEvents;
+    prevProtected = prot;
+    if ((m & kSwPowerCap) != 0) ++powerCapSamples;
   }
 
   // store writes only what was read. A field the driver never returned is
@@ -61,6 +89,12 @@ struct Envelope {
     if (haveTemp) (*values)["gpu_temp_c"] = tempMax;
     if (havePower) (*values)["power_draw_w"] = powerMax;
     if (haveLimit) (*values)["enforced_power_limit_w"] = limitMin;
+    if (haveMask) {
+      (*values)["samples_taken"] = static_cast<double>(maskN);
+      (*values)["throttled_samples"] = static_cast<double>(throttledSamples);
+      (*values)["throttle_events"] = static_cast<double>(throttleEvents);
+      (*values)["power_cap_samples"] = static_cast<double>(powerCapSamples);
+    }
   }
 };
 

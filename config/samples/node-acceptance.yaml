@@ -21,7 +21,7 @@
 #
 # KINDS THAT STILL NEED AN EXPLICIT spec.runner.image (generated — do not edit
 # by hand; the guard above compares this line against runnerimages.WithoutDefault):
-#   cpu-bench, custom, fabric-soak, fingerprint-probe, memory-retention, node-cycle, power-swing, redfish-oob, vram-pattern, xpu-diag
+#   cpu-bench, cpu-soak, custom, disk-soak, fabric-bw, fabric-soak, fingerprint-probe, gpudirect-storage, hpl-mxp, memory-retention, node-cycle, p2p-link-soak, pcie-link-soak, power-swing, redfish-oob, rvs-diag, vram-pattern, xpu-diag
 #
 # ─── THRESHOLDS FAIL CLOSED ───────────────────────────────────────────────────
 #
@@ -238,6 +238,31 @@ spec:
     - metric: diagTestsFailed
       comparison: Equal
       value: "0"
+    # Faults DCGM counted DURING the diag, whatever its subtests concluded
+    # (#950). Both are window deltas of DCGM's own counters; a part that took
+    # an uncorrectable ECC error or replayed its PCIe link under the diag's load
+    # has failed, even when every subtest reported Pass. Measured on GB10:
+    # both read 0 there (runners/dcgm-diag/README.md). A delta DCGM could not
+    # read is omitted and fails closed; a counter reset mid-diag reads n/a and
+    # is reported not evaluated, never satisfied.
+    - metric: eccDbeTotal
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: pcieReplayErrors
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # Rows remapped during the diag (correctable + uncorrectable), OPT-IN: DCGM
+    # reports both remap fields N/A on GB10, the part this file was measured
+    # on, so the runner omits the key and this gate would fail every Spark.
+    # On a part with a row remapper, uncomment it; host-health below gates the
+    # remapper's actionable states (failure, pending) on every part.
+    #
+    #   - metric: remappedRows
+    #     comparison: Equal
+    #     value: "0"
+    #     applicability: RequiredIfMeasurable
     # A DCGM WARNING PASSES THIS NODE UNLESS YOU GATE IT.
     #
     # dcgm-diag deliberately does not promote a warning to a failure: it did not
@@ -355,6 +380,20 @@ spec:
 #
 # stressapptest (Apache-2.0) is the sanctioned tool. stress-ng, fio and
 # memtester are GPL and cannot ship in an image published by this project.
+#
+# stressapptest only sees data that came back wrong. On an ECC host the memory
+# controller corrects single-bit errors before the tool can see them, so the
+# runner also reads the EDAC counters before and after.
+# dimmUncorrectedDelta is the worst single DIMM's uncorrected-error growth. It
+# is `n/a` on a node whose EDAC driver publishes no per-DIMM counters, hence
+# RequiredIfMeasurable; use Required on a fleet where every node has per-DIMM
+# EDAC. On a node with no EDAC controller at all it is omitted (an empty EDAC
+# directory cannot tell non-ECC RAM from a driver that is not loaded), so this
+# gate fails closed there, on purpose: a node with no EDAC driver cannot show
+# that its DIMMs are healthy. Load the EDAC driver, or give non-ECC hosts a
+# profile without this gate. dimmCorrectedPerHour (worst DIMM's corrected errors per
+# hour) takes a LessThanOrEqual ceiling, but the number has to come from your
+# own fleet's baseline, so none is set here.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -384,6 +423,10 @@ spec:
     - metric: memoryNodeMinCoveredPct
       comparison: GreaterThanOrEqual
       value: "50"
+      applicability: RequiredIfMeasurable
+    - metric: dimmUncorrectedDelta
+      comparison: Equal
+      value: "0"
       applicability: RequiredIfMeasurable
 ---
 # Passive: applies no load and measures no throughput, so it is cheap enough to
@@ -453,6 +496,16 @@ spec:
     # emitted fails closed — correctly. The gate was unsatisfiable on every node
     # in any fleet with kernel.dmesg_restrict=1, which is the default on Ubuntu
     # and most distributions. See issue #134.
+    #
+    # WHY privileged AND NOT `capabilities: [SYSLOG]` (#302). The narrower
+    # field exists and SYSLOG is the one value it admits, but in-cluster it
+    # clears only the capability gate: a hostPath CharDevice mount adds no
+    # device-cgroup rule for /dev/kmsg (1:11), so the open still fails EPERM
+    # without privileged — measured on GB10. Under `burnin run` on a bare
+    # host the CharDevice mount becomes `docker run --device`, which DOES
+    # grant the device cgroup, so there the least-privilege form works: drop
+    # `privileged` and add `capabilities: [SYSLOG]`, keeping runAsUser: 0 and
+    # the mount. See runners/host-health/README.md.
     privileged: true
     # Without this the mount above is necessary and not sufficient, and the
     # xidEvents gate below can never be satisfied. If your policy forbids a root
@@ -477,9 +530,24 @@ spec:
     - metric: xidEvents
       comparison: Equal
       value: "0"
+    # Uncorrected or fatal hardware events in the kernel log during the window:
+    # GHES fatal/recoverable, MCE, critical Xid, panic (#950). From the same
+    # /dev/kmsg scan as xidEvents, so it is reported exactly when that is.
+    - metric: kernelFatalErrors
+      comparison: Equal
+      value: "0"
     - metric: pcieReplayErrors
       comparison: Equal
       value: "0"
+    # Fatal PCIe AER errors during the window, any device (#950). The lifetime
+    # total is history and stays evidence. n/a, so not evaluated, only where
+    # the runner established the host has no fatal AER (pci=noaer, or a
+    # readable PCI tree where no device exposes aer_dev_fatal); a tree it could
+    # not read leaves the count omitted and this fails closed.
+    - metric: pcieAerFatal
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
     - metric: eccUncorrectedLifetime
       comparison: Equal
       value: "0"
@@ -498,6 +566,21 @@ spec:
       value: "0"
       applicability: RequiredIfMeasurable
     - metric: remappedRowsPending
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # NVMe SMART: a drive raising a critical warning, or recording a media
+    # error while the runner watched. THESE TWO GATES NEED host-health RUN
+    # PRIVILEGED AND AS ROOT: `privileged: true` and `runAsUser: 0` above.
+    # The admin ioctl needs CAP_SYS_ADMIN and the /dev/nvmeN nodes, and
+    # `capabilities` cannot grant either (it admits only SYSLOG); a controller that cannot be read omits the metric and
+    # the gate fails closed, so drop these two if you drop that grant. A node
+    # with no NVMe controller declares them n/a and they are not evaluated.
+    - metric: nvmeCriticalWarning
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: nvmeMediaErrorsDelta
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable

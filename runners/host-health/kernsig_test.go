@@ -53,12 +53,12 @@ const (
 	fxPageFault = "amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:153 vmid:8 pasid:32770)"
 )
 
-func classifyAll(lines ...string) sigTally {
+func classifyAll(lines ...string) *kmwTally {
 	var c messageCounter
 	for _, l := range lines {
 		c.visit(l)
 	}
-	return c.sig
+	return &c.t
 }
 
 func TestAMDGPUSignatureTable(t *testing.T) {
@@ -79,22 +79,22 @@ func TestAMDGPUSignatureTable(t *testing.T) {
 		{"sw thermal critical", fxSWCTF, "thermal_critical", true, "0000:03:00.0"},
 		{"hw thermal critical", fxHWCTF, "thermal_critical", true, "0000:03:00.0"},
 		{"kfd evict failed", fxKFDEvict, "kfd_eviction_failed", true, "0000:03:00.0"},
-		{"kfd evict failed without device prefix", fxKFDEvictPid, "kfd_eviction_failed", true, noDevice},
+		{"kfd evict failed without device prefix", fxKFDEvictPid, "kfd_eviction_failed", true, kmwNoDevice},
 		{"smu", fxSMU, "smu_failure", true, "0000:03:00.0"},
 		{"page fault is an application class", fxPageFault, "gpu_page_fault", false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := classifyAll(tc.line)
-			if s.amdClasses[tc.class] != 1 {
-				t.Fatalf("class %q not recorded: %v", tc.class, s.amdClasses)
+			if s.AMDClasses[tc.class] != 1 {
+				t.Fatalf("class %q not recorded: %v", tc.class, s.AMDClasses)
 			}
 			if tc.fatal {
-				if s.amdFatal != 1 || s.fatalDevice[tc.device][tc.class] != 1 {
-					t.Errorf("fatal=%d devices=%v, want 1 on %s", s.amdFatal, s.fatalDevice, tc.device)
+				if s.AMDFatal != 1 || s.FatalDevice[tc.device][tc.class] != 1 {
+					t.Errorf("fatal=%d devices=%v, want 1 on %s", s.AMDFatal, s.FatalDevice, tc.device)
 				}
-			} else if s.amdFatal != 0 || len(s.fatalDevice) != 0 {
-				t.Errorf("non-fatal class counted fatal: %d %v", s.amdFatal, s.fatalDevice)
+			} else if s.AMDFatal != 0 || len(s.FatalDevice) != 0 {
+				t.Errorf("non-fatal class counted fatal: %d %v", s.AMDFatal, s.FatalDevice)
 			}
 		})
 	}
@@ -107,8 +107,8 @@ func TestAMDGPUUnrelatedLinesAreNotClassified(t *testing.T) {
 		"amdgpu 0000:03:00.0: amdgpu: SMU is initialized successfully!",
 		"some other driver: ring buffer timeout on eth0",
 	)
-	if s.amdFatal != 0 || len(s.amdClasses) != 0 {
-		t.Errorf("informational lines classified: %v fatal=%d", s.amdClasses, s.amdFatal)
+	if s.AMDFatal != 0 || len(s.AMDClasses) != 0 {
+		t.Errorf("informational lines classified: %v fatal=%d", s.AMDClasses, s.AMDFatal)
 	}
 }
 
@@ -123,33 +123,33 @@ func TestXidClassesAndAttribution(t *testing.T) {
 		"NVRM: Xid: 119, GSP RPC timeout",
 		"NVRM: Xid (PCI:0000:03:00): 9999, unknown code",
 	)
-	if s.xidFatal != 5 { // 48, 79, 79, 64, 119
-		t.Errorf("xidFatal = %d, want 5", s.xidFatal)
+	if s.XidFatal != 5 { // 48, 79, 79, 64, 119
+		t.Errorf("xidFatal = %d, want 5", s.XidFatal)
 	}
-	if got, want := s.xidCodesLabel(), "13x1,48x1,63x1,64x1,79x2,119x1,9999x1"; got != want {
+	if got, want := s.XidCodesLabel(), "13x1,48x1,63x1,64x1,79x2,119x1,9999x1"; got != want {
 		t.Errorf("codes = %q, want %q", got, want)
 	}
-	if s.fatalDevice["0000:01:00.0"]["xid48:ecc_double_bit"] != 1 {
-		t.Errorf("48 not attributed to GPU 1: %v", s.fatalDevice)
+	if s.FatalDevice["0000:01:00.0"]["xid48:ecc_double_bit"] != 1 {
+		t.Errorf("48 not attributed to GPU 1: %v", s.FatalDevice)
 	}
-	if s.fatalDevice["0000:02:00.0"]["xid79:fell_off_bus"] != 2 || s.fatalDevice["0000:02:00.0"]["xid64:row_remap_failed"] != 1 {
-		t.Errorf("79/64 not attributed to GPU 2: %v", s.fatalDevice)
+	if s.FatalDevice["0000:02:00.0"]["xid79:fell_off_bus"] != 2 || s.FatalDevice["0000:02:00.0"]["xid64:row_remap_failed"] != 1 {
+		t.Errorf("79/64 not attributed to GPU 2: %v", s.FatalDevice)
 	}
-	if s.fatalDevice[noDevice]["xid119:gsp_rpc_timeout"] != 1 {
-		t.Errorf("a PCI-less Xid must land in %q: %v", noDevice, s.fatalDevice)
+	if s.FatalDevice[kmwNoDevice]["xid119:gsp_rpc_timeout"] != 1 {
+		t.Errorf("a PCI-less Xid must land in %q: %v", kmwNoDevice, s.FatalDevice)
 	}
-	if _, bad := s.fatalDevice["0000:03:00.0"]; bad {
+	if _, bad := s.FatalDevice["0000:03:00.0"]; bad {
 		t.Error("an unclassified code must not be fatal")
 	}
 }
 
 func TestXidTableEverySourceCited(t *testing.T) {
-	for code, row := range xidTable {
+	for code, row := range kmwXidTable {
 		if row.class == "" || row.source == "" {
 			t.Errorf("xid %d row lacks class or source", code)
 		}
 	}
-	for _, s := range amdgpuSigs {
+	for _, s := range kmwAMDGPUSigs {
 		if s.class == "" || s.source == "" {
 			t.Errorf("amdgpu row %q lacks class or source", s.class)
 		}

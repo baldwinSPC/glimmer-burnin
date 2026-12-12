@@ -15,8 +15,9 @@ to describe it. That is what this runner reads.
 
 ## It reports; it does not judge
 
-There is no exit 1. The runner passes when it could look and skips when it could
-not, and a verdict — if a profile wants one — comes from a threshold.
+There is no exit 1, and no skip. The runner passes when it could look and errors
+when it could not — a missing mount is not evidence that the probe does not
+apply, since every node has a PCI bus — and a verdict — if a profile wants one — comes from a threshold.
 
 That distinction decides what may be gated:
 
@@ -33,8 +34,7 @@ That distinction decides what may be gated:
 
 ```
 exit 0                                     the hardware was read
-exit 2  FINGERPRINT_PROBE_SKIP: <reason>   the sysfs mount is not there
-exit 3  FINGERPRINT_PROBE_ERROR: <reason>  machinery
+exit 3  FINGERPRINT_PROBE_ERROR: <reason>  the sysfs mount, or the PCI bus under it, is unreadable
 ```
 
 **Burst-only.** It reads sysfs once; it ignores `BURNIN_DURATION_SECONDS`
@@ -184,9 +184,14 @@ be; unreadable reads `n/a`, never 0.
 - **Ethernet.** Physical interfaces only (a backing device): `ethPortCount`,
   `ethPortsDown`, `ethPortSpeedMinGbps` (up ports). Management NICs are
   included.
-- **InfiniBand.** `ibPortCount`, `ibPortsNotActive`, `ibPortsNotLinkUp`,
-  `ibPortRateMinGbps`, `ibPortWidthMin` (ACTIVE ports; width is the `4` of
-  `4X`). RoCE ports are counted as Ethernet, not twice.
+- **InfiniBand.** `fabricLinkPortCount`, `fabricLinkPortsNotActive`,
+  `fabricLinkPortsNotLinkUp`, `fabricLinkRateMinGbps`, `fabricLinkWidthMin`
+  (ACTIVE ports; width is the `4` of `4X`). RoCE ports are counted as Ethernet,
+  not twice. On a node with an InfiniBand port the deprecated `ib*` names
+  (`ibPortCount`, `ibPortsNotActive`, ...) are reported too, with the same
+  values; on a node with none (an Ultra Ethernet or RoCE-only fabric) only the
+  `fabricLink*` names are. A threshold on either name reads the same value
+  (`docs/thresholds.md`).
 - **Against an expectation.** Gate the minimums against the rate the profile
   wants, or set `FINGERPRINT_PROBE_EXPECTED_PORT_GBPS` in `spec.runner.env` and
   gate `portsBelowExpectedSpeed Equal 0` (a down port counts as below).
@@ -207,11 +212,12 @@ tolerance; every gate is the profile's. Unreadable is `n/a`, never 0.
   is counted as Ethernet). The runner reads them, waits
   `FINGERPRINT_PROBE_PHY_WINDOW_SECONDS` (default 0, at most 600), reads again
   and reports `ethRxCrcErrorsDelta`, `ethRxErrorsDelta`, `ethTxErrorsDelta`,
-  `ibSymbolErrorsDelta`, `ibLinkErrorRecoveryDelta`, `ibLinkDownedDelta`,
-  `ibPortRcvErrorsDelta` (gate `Equal 0`). With no window the deltas are `n/a`,
+  `fabricLinkSymbolErrorsDelta`, `fabricLinkErrorRecoveryDelta`,
+  `fabricLinkDownedDelta`, `fabricLinkRcvErrorsDelta` (gate `Equal 0`; the
+  deprecated `ib*` names ride along on a node with InfiniBand ports). With no window the deltas are `n/a`,
   not 0; a counter that went backwards (driver reload) or a port missing a
   counter also makes the delta `n/a`. `ethRxCrcErrorsTotal` and
-  `ibSymbolErrorsTotal` are since-reset totals (Evidence), `phyWindowS` the
+  `fabricLinkSymbolErrorsTotal` are since-reset totals (Evidence), `phyWindowS` the
   window actually waited and `phyErrorDetail` names the ports that moved.
   To bracket a soak, set the window to the soak's length, or read the totals
   before and after it in your own tooling.

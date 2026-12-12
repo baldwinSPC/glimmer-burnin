@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue runs the required checks on the queued merge commit, so
+  # the four required jobs must run on merge_group too, or a queued PR waits
+  # forever for checks that never start.
+  merge_group:
   workflow_dispatch:
     inputs:
       all_runners:
@@ -119,12 +123,14 @@ jobs:
           BURNIN_ENVTEST: required
         run: go test ./... -count=1 -race -coverprofile=cover.out -coverpkg=./...
 
-      # A floor, not a target: set just below the figure at the time it was added
-      # (67.8% without envtest, which CI adds to). Raise it when coverage rises;
-      # lowering it is a decision a reviewer should see.
+      # A ratchet: raise it as coverage grows, never lower it without a
+      # reviewer seeing why. Set below the 71.9-72.0% this step measured on
+      # ubuntu-latest with envtest (Dec 2026), leaving headroom for noise
+      # between batches. Measure from this step's output, not locally: a macOS
+      # run skips the Linux-only code and reads differently.
       - name: Coverage floor
         env:
-          COVERAGE_FLOOR: "65.0"
+          COVERAGE_FLOOR: "71.0"
         run: |
           total=$(go tool cover -func=cover.out | awk '/^total:/ {sub("%","",$3); print $3}')
           echo "total statement coverage: ${total}% (floor ${COVERAGE_FLOOR}%)"
@@ -134,13 +140,21 @@ jobs:
       # Fuzz the parsers that read untrusted bytes. Short on purpose: this is a
       # smoke run on every PR, not a campaign. A crash writes its input under
       # testdata/fuzz, which then runs as an ordinary test from then on.
-      - name: Fuzz (30s each)
+      # hack/invariants fails if a `func FuzzX` exists that this step does not
+      # name, so a new target cannot sit here unfuzzed.
+      - name: Fuzz (20-30s each)
         run: |
           go test ./pkg/runner -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
           go test ./pkg/runner -run '^$' -fuzz '^FuzzArtifactFenceNeverCorruptsParsing$' -fuzztime 30s
+          go test ./pkg/runner -run '^$' -fuzz '^FuzzSkipMarkers$' -fuzztime 20s
           go test ./pkg/report -run '^$' -fuzz '^FuzzDecodeEnvelopes$' -fuzztime 30s
+          go test ./pkg/compare -run '^$' -fuzz '^FuzzTelemetrySeries$' -fuzztime 20s
+          go test ./pkg/nodetelemetry -run '^$' -fuzz '^FuzzKmsgMachineCheck$' -fuzztime 20s
+          go test ./pkg/nodetelemetry -run '^$' -fuzz '^FuzzParseRASCount$' -fuzztime 20s
+          go test ./pkg/nodetelemetry -run '^$' -fuzz '^FuzzParseNvidiaMem$' -fuzztime 20s
           go test ./internal/controller -run '^$' -fuzz '^FuzzLoadPlan$' -fuzztime 30s
           go test ./runners/dcgm-diag -run '^$' -fuzz '^FuzzParseDiagJSON$' -fuzztime 30s
+          go test ./runners/host-health -run '^$' -fuzz '^FuzzKernelLogSignatures$' -fuzztime 20s
 
       # The host-only C++ unit tests again, rebuilt under ASan + UBSan (#733).
       # The Test step above runs them plain; this is the same harness with
@@ -252,6 +266,7 @@ jobs:
           sudo install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm" /usr/local/bin/helm
           helm lint deploy/charts/glimmer-burnin
           helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system >/dev/null
+          helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system --set nodeAgent.enabled=true >/dev/null
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -397,6 +412,31 @@ jobs:
           # that do not exist — and the e2e's own runs would be sharing the fleet
           # with them. The samples are validated against a real apiserver in
           # test/envtest, where no controller is watching.
+
+      # The chart README's CRD upgrade command, run as written. It once named a
+      # directory URL that kubectl cannot apply, and the static check of its
+      # words in hack/chart cannot tell whether an apiserver accepts it. The line
+      # is read from the README rather than restated here, so the command a
+      # reader copies is the command CI ran. Over the CRDs applied above it is an
+      # upgrade in place: server-side apply taking fields over from client-side
+      # apply, which is the case --force-conflicts is there for.
+      - name: Run the chart README's CRD upgrade command
+        run: |
+          set -euo pipefail
+          readme=deploy/charts/glimmer-burnin/README.md
+          line='^kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/$'
+          if [ "$(grep -cE "$line" "$readme" || true)" != 1 ]; then
+            echo "::error::$readme must document exactly one line matching $line; update this step with the README"
+            exit 1
+          fi
+          cmd=$(grep -E "$line" "$readme")
+          echo "+ $cmd"
+          # Word-split on purpose rather than eval'd: the whole line is matched above.
+          # shellcheck disable=SC2086
+          $cmd
+          for f in deploy/charts/glimmer-burnin/crds/*.yaml; do
+            kubectl wait --for=condition=Established --timeout=120s -f "$f"
+          done
 
       - name: Build and load the operator image
         run: |
@@ -552,6 +592,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           ALL: ${{ inputs.all_runners }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
@@ -584,6 +625,7 @@ jobs:
           else
             case "$EVENT" in
               pull_request) base="$BASE_SHA" ;;
+              merge_group)  base="$QUEUE_BASE_SHA" ;;
               push)         base="$BEFORE_SHA" ;;
               *)            base="" ;;
             esac
@@ -678,11 +720,21 @@ jobs:
             platform: linux/arm64
           - runner: gpu-burn-rocm
             platform: linux/arm64
+          # rvs-diag builds AMD's ROCm Validation Suite from source against
+          # the ROCm devel image, which AMD publishes for amd64 only.
+          - runner: rvs-diag
+            platform: linux/arm64
+          - runner: hpl-mxp-rocm
+            platform: linux/arm64
           - runner: power-swing-rocm
             platform: linux/arm64
           - runner: gemm-sweep-rocm
             platform: linux/arm64
           - runner: vram-pattern-rocm
+            platform: linux/arm64
+          - runner: pcie-link-soak-rocm
+            platform: linux/arm64
+          - runner: p2p-link-soak-rocm
             platform: linux/arm64
           # xpu-diag (#172, UNVERIFIED): its Dockerfile hardcodes amd64 Level
           # Zero .deb URLs and Intel Data Center GPUs pair with x86_64 hosts

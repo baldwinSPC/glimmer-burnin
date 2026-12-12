@@ -1,0 +1,52 @@
+//go:build unix
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+)
+
+// lockDir takes an exclusive lock on a results directory until unlock is
+// called, so two sessions can never burn one soak. The kernel drops it when
+// the process ends, however it ends, so a crash or a reboot leaves nothing to
+// clean up.
+func lockDir(dir string) (unlock func(), err error) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = d.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("another burnin session is running %s; two sessions must not burn the same soak", dir)
+		}
+		return nil, fmt.Errorf("locking %s: %w", dir, err)
+	}
+	// The descriptor stays reachable through the closure: the lock lasts as
+	// long as it is open, and a collected *os.File would close it.
+	var once sync.Once
+	return func() { once.Do(func() { _ = d.Close() }) }, nil
+}
+
+// newSession detaches a child from this terminal and its process group.
+func newSession() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setsid: true} }
+
+var hangupOnce sync.Once
+
+// survivesHangup keeps a hangup, or a write to a terminal that has gone, from
+// ending the process. Both are what a dropped SSH session delivers.
+func survivesHangup() {
+	hangupOnce.Do(func() {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGHUP, syscall.SIGPIPE)
+		go func() {
+			for range c {
+			}
+		}()
+	})
+}

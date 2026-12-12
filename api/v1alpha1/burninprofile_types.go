@@ -42,6 +42,44 @@ type BurnInProfileSpec struct {
 	// +kubebuilder:validation:items:MaxLength=253
 	Sinks []string `json:"sinks,omitempty"`
 
+	// FaultWatch watches every target node for the WHOLE run, not one test's
+	// window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+	// NIC and InfiniBand link state, and GPU error counters. Each fault is
+	// recorded with the time it happened and attributed to the test that was
+	// running on that node at that moment.
+	//
+	// Unset (the default) runs no watcher. When set, the operator starts one
+	// watcher pod per node as the run first puts work on it, reads it when the
+	// run ends, and records one result per node named "fault-watch" (a name
+	// the profile's own tests may then not use). The watcher is a host-health
+	// runner in its run-scoped mode, so the spec's thresholds are written in
+	// host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+	// and judged over the whole run.
+	// +optional
+	FaultWatch *FaultWatchSpec `json:"faultWatch,omitempty"`
+
+	// NodeAgent reads every test's node-telemetry window from the node agent
+	// (`burnin agent`, docs/node-agent.md), so the node* metrics reach the
+	// verdict in a cluster the way they do under `burnin run`.
+	//
+	// Unset (the default) changes nothing, and a threshold on a node* metric
+	// fails closed because nothing reports one. When set, each runner pod gets
+	// a native sidecar from Image that opens a window on the agent's socket as
+	// the pod starts and closes it once the runner exits. An agent that is
+	// absent or unreachable merges NO node* metric (omitted, never zero), so
+	// such a gate still fails closed. The sidecar runs as uid 65532 with
+	// socketGroup as its group, mounts only SocketDir, read-only, and holds no
+	// privilege; the runner container is not given either.
+	// +optional
+	NodeAgent *NodeAgentSpec `json:"nodeAgent,omitempty"`
+
+	// Order is how a run walks this profile across its targets: TestMajor
+	// (the default: each test finishes everywhere before the next starts) or
+	// NodeMajor (each node runs the whole profile before its slot goes to the
+	// next target). A BurnInRun may override it with its own spec.order.
+	// +optional
+	Order ExecutionOrder `json:"order,omitempty"`
+
 	// ManifestRef names a ConfigMap (same namespace) holding the expected
 	// inventory: per inventory metric (biosVersion, gpuVbiosVersions,
 	// nvmeFirmwareRevisions, ...) the set of allowed values, as JSON in the
@@ -66,6 +104,61 @@ type BurnInProfileSpec struct {
 	// +optional
 	AcceleratorModes *AcceleratorModePolicy `json:"acceleratorModes,omitempty"`
 }
+
+// FaultWatchSpec is the run-scoped watcher a profile asks for. It names a
+// BurnInTest of kind host-health (or custom, for an image that speaks the same
+// contract): the watcher is a host-health pod in every respect — image,
+// hostPaths, privilege, thresholds — except that it runs until the run ends
+// rather than for its own duration.
+//
+// There is deliberately no inline form. Embedding a whole BurnInTestSpec here
+// would copy that schema into the BurnInProfile CRD a second time and push it
+// past the client-side-apply size limit; a referenced BurnInTest is also the
+// one object an operator reviews and pins, exactly like a profile's tests.
+type FaultWatchSpec struct {
+	// TestRef names an existing BurnInTest of kind host-health.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	TestRef string `json:"testRef"`
+	// Required marks whether the watch's verdict counts towards the run's
+	// (default true), exactly as ProfileTest.required does. A watch that could
+	// not cover the run is an Error, and with required it leaves the run
+	// unjudged rather than passing it.
+	// +kubebuilder:default=true
+	Required *bool `json:"required,omitempty"`
+}
+
+// NodeAgentSpec says how runner pods reach the node agent's socket.
+type NodeAgentSpec struct {
+	// Image runs the window sidecar (`burnin agent window`). It must carry
+	// /burnin: the operator's own image does, at the same tag the agent's
+	// DaemonSet runs.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Image string `json:"image"`
+	// SocketDir is the host directory holding the agent's socket, agent.sock
+	// (default /run/glimmer-burnin, where the shipped DaemonSet and systemd
+	// unit put it).
+	// +kubebuilder:default="/run/glimmer-burnin"
+	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:Pattern=`^/`
+	// +optional
+	SocketDir string `json:"socketDir,omitempty"`
+	// SocketGroup is the group the agent hands its socket to (its
+	// --socket-gid). The socket is mode 0660, so the sidecar runs with this
+	// as its group and with no other grant. The default is the group the
+	// shipped DaemonSet and the chart's nodeAgent.socketGroup use.
+	// +kubebuilder:default=2001
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
+	// +optional
+	SocketGroup int64 `json:"socketGroup,omitempty"`
+}
+
+// DefaultNodeAgentSocketGroup is NodeAgentSpec.SocketGroup's default, and the
+// --socket-gid the shipped DaemonSet and the chart start the agent with.
+// hack/chart holds the three to one value.
+const DefaultNodeAgentSocketGroup int64 = 2001
 
 // AcceleratorModePolicy lists, per mode dimension, the values a profile
 // accepts. An empty list keeps that dimension's whole-device default; "any"
@@ -159,6 +252,30 @@ type ProfileTest struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=64
 	Variants []TestVariant `json:"variants,omitempty"`
+
+	// Stage names a mixed-load stage this entry belongs to. Entries sharing a
+	// stage name run CONCURRENTLY on each node — say a GPU soak, a memory
+	// stress, a fabric soak and a disk soak together — instead of one after
+	// another, so the node is judged under the combined load it will carry in
+	// service.
+	//
+	// The members of a stage must be adjacent in the profile, Node scope,
+	// neither segmented (spec.soak) nor repeated, and there must be at least
+	// two. They share one combined window: every member that honours a
+	// duration is pinned to the longest member duration. Each member is still
+	// judged on its own thresholds and keeps its own result;
+	// status.stages records the folded verdict per node, and a stage whose
+	// members never actually overlapped is an Error. Members of one stage must
+	// be able to schedule side by side: their summed requests must fit every
+	// target's allocatable, or the run is refused at start. A stage member is
+	// never retried, since its retry would run alone.
+	//
+	// Empty means the entry runs on its own, exactly as before. Every cell of
+	// a varied entry joins the entry's stage.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Stage string `json:"stage,omitempty"`
 }
 
 // TestVariant is one cell of a test's matrix.

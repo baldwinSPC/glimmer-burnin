@@ -1,0 +1,10 @@
+6,100,1000000,-;Linux version 6.8.0 (buildd@lcy02) #1 SMP
+6,101,2000000,-;nvidia 0000:01:00.0: enabling device (0000 -> 0003)
+6,102,3000000,-;NVRM: loading NVIDIA UNIX x86_64 Kernel Module  550.54.15
+3,103,50000000,-;NVRM: Xid (PCI:0000:01:00): 13, pid=1234, name=burn, Graphics SM Warp Exception on (GPC 0, TPC 0, SM 0)
+ SUBSYSTEM=pci
+ DEVICE=+pci:0000:01:00.0
+3,104,51000000,-;NVRM: Xid (PCI:0000:02:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+6,105,52000000,-;nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 20034, Non-fatal, Link 12 LTSSM Fault Up
+3,106,53000000,-;nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 28002, Fatal, Link 5 TLC Rx Fatal Error
+6,107,54000000,-;systemd[1]: Started Session 3 of user root.

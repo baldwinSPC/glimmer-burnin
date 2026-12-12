@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -85,7 +86,7 @@ const productionRoot = "/"
 
 func main() {
 	code, reason := execute(os.Stdout, os.Stderr, os.LookupEnv, productionRoot)
-	fmt.Fprintln(os.Stdout, marker(code, reason))
+	fmt.Fprintln(os.Stdout, sanitize(marker(code, reason)))
 	os.Exit(code)
 }
 
@@ -158,17 +159,44 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		sizing, p.testMB, p.coveredPct, sys.memTotalBytes/mib, p.threads, p.satSeconds,
 		cfg.durationSeconds, sys.limitBytes/mib, sys.memAvailableBytes/mib)
 
-	edacBefore, edacOK, edacErr := readEDAC(root)
-	if edacErr != nil {
-		fmt.Fprintf(stderr, "memory-stress: EDAC counters unreadable before the run: %v\n", edacErr)
+	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "memory-stress: "+f+"\n", a...) }
+	// The memory controllers' own counters bracket the load (edac.go, shared
+	// with host-health and memory-retention).
+	// BURNIN_SYSFS_ROOT relocates the EDAC tree only (host-health's name for
+	// the same tree), so a black-box test can hand the binary a fake one.
+	sysfsRoot := filepath.Join(root, "sys")
+	if v, ok := getenv("BURNIN_SYSFS_ROOT"); ok && v != "" {
+		sysfsRoot = v
 	}
+	edacBefore := probeEDAC(sysfsRoot)
+
+	// The kernel-log watch opens at the TAIL immediately before the load and is
+	// read immediately after it, so a driver or memory fault is attributed to
+	// THIS test's window and nothing from before it is charged to it. The
+	// reader and the signature table are the shared ones in zz_kernsig.go
+	// (pkg/kernsig); when /dev/kmsg is unreadable the counters are absent and
+	// xid_source says why, which fails a gate on them closed.
+	kmsgPath := "/dev/kmsg"
+	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
+		kmsgPath = v
+	}
+	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
 
 	res, wall, runErr, cover := runAll(cfg, p, sys, em, stderr)
 	emitNodeCoverage(em, sys, cover)
 
-	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
-
-	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
+	var drainErr error
+	if watch != nil {
+		drainErr = watch.Drain()
+		defer watch.Close()
+	}
+	// Held until the verdict is known: hostcounters.go.
+	var host hostCounters
+	kmwEmit(host.put, kmsgPath, watch, kmsgErr, drainErr)
+	edac := emitEDAC(host.put, edacBefore, probeEDAC(sysfsRoot))
+	for _, line := range edac.notes {
+		logf("%s", line)
+	}
 
 	// Every measurement first, decision second.
 	em.float("elapsed_s", wall.Seconds())
@@ -189,42 +217,15 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.float("write_bandwidth_mbs", res.writeMBs())
 		em.text("sat_status", string(res.status))
 	}
-	fmt.Fprint(stdout, res.devlogArtifact()) // #755
+	writeDevlog(stdout, res.devlogArtifact()) // #755
 
-	return decide(res, runErr)
-}
-
-// emitEDAC reports what the memory controllers counted during the run. A node
-// without EDAC, or whose counters could not be compared, reports the reserved
-// n/a value rather than 0: "the controller counted nothing" and "nobody looked"
-// must not read the same to a threshold.
-func emitEDAC(em *emitter, logTo io.Writer, root string, before edacSnapshot, haveBefore bool) {
-	unmeasurable := func() {
-		em.text("edac_ce_delta", "n/a")
-		em.text("edac_ue_delta", "n/a")
+	kmsgMem, kmsgWhy := kmwMemoryEvidence(watch, drainErr)
+	for _, loc := range kmsgMem.Locations {
+		logf("kernel log: uncorrected memory error at %s", loc)
 	}
-	if !haveBefore {
-		unmeasurable()
-		return
-	}
-	after, ok, err := readEDAC(root)
-	if err != nil || !ok {
-		fmt.Fprintf(logTo, "memory-stress: EDAC counters unreadable after the run (present=%v, err=%v)\n", ok, err)
-		unmeasurable()
-		return
-	}
-	d, ok := diffEDAC(before, after)
-	if !ok {
-		fmt.Fprintln(logTo, "memory-stress: EDAC counters moved backwards or a controller changed during the run; delta not trusted")
-		unmeasurable()
-		return
-	}
-	em.int("edac_controllers", int64(d.controllers))
-	em.text("edac_ce_delta", strconv.FormatUint(d.ce, 10))
-	em.text("edac_ue_delta", strconv.FormatUint(d.ue, 10))
-	for _, line := range d.perDIMM {
-		fmt.Fprintf(logTo, "memory-stress: EDAC %s\n", line)
-	}
+	code, reason := decide(res, runErr, edac, kmsgMem, kmsgWhy)
+	host.emit(em.metric, code == exitError)
+	return code, reason
 }
 
 // runStressapptest runs the tool to completion and returns what it reported,
@@ -358,6 +359,8 @@ func runStressapptest(cfg config, p plan, em *emitter, logTo io.Writer) (satResu
 		return res, wall, errors.New(why)
 	case scanErr != nil:
 		return res, wall, fmt.Errorf("could not read stressapptest output: %w", scanErr)
+	case waitErr != nil && killedBySIGBUS(cmd.ProcessState):
+		return res, wall, errChildSIGBUS
 	case waitErr != nil:
 		// stressapptest exits 1 both when it finds errors and when it fails
 		// procedurally, so this is not a verdict on its own — decide() weighs
@@ -380,7 +383,7 @@ type emitter struct {
 func (e *emitter) metric(name, value string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	fmt.Fprintf(e.w, "%s=%s\n", name, value)
+	fmt.Fprintf(e.w, "%s=%s\n", name, sanitize(value))
 }
 
 func (e *emitter) text(name, value string) { e.metric(name, value) }

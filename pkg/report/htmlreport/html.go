@@ -113,10 +113,12 @@ type runBlock struct {
 	PhaseWord  string
 	Final      bool
 	Baseline   bool
-	Cancelled  bool
-	CancelWhy  string
-	StartedAt  string
-	FinishedAt string
+	// Provisional: a predicted gate was applied. See report.RunView.
+	Provisional bool
+	Cancelled   bool
+	CancelWhy   string
+	StartedAt   string
+	FinishedAt  string
 }
 
 type counter struct {
@@ -202,19 +204,20 @@ type metaBlock struct {
 func build(v report.View) page {
 	p := page{
 		Run: runBlock{
-			Name:       v.Run.Name,
-			Namespace:  v.Run.Namespace,
-			UID:        v.Run.UID,
-			Profile:    v.Run.Profile,
-			Phase:      v.Run.Phase,
-			PhaseClass: classFor(v.Run.Phase),
-			PhaseWord:  wordFor(v.Run.Phase),
-			Final:      v.Run.Final,
-			Baseline:   v.Run.Baseline,
-			Cancelled:  v.Run.Phase == "Cancelled",
-			CancelWhy:  v.Run.CancelReason,
-			StartedAt:  v.Run.StartedAt,
-			FinishedAt: v.Run.FinishedAt,
+			Name:        v.Run.Name,
+			Namespace:   v.Run.Namespace,
+			UID:         v.Run.UID,
+			Profile:     v.Run.Profile,
+			Phase:       v.Run.Phase,
+			PhaseClass:  classFor(v.Run.Phase),
+			PhaseWord:   runWord(v.Run.Phase, v.Run.Provisional),
+			Final:       v.Run.Final,
+			Baseline:    v.Run.Baseline,
+			Provisional: v.Run.Provisional,
+			Cancelled:   v.Run.Phase == "Cancelled",
+			CancelWhy:   v.Run.CancelReason,
+			StartedAt:   v.Run.StartedAt,
+			FinishedAt:  v.Run.FinishedAt,
 		},
 		Meta: metaBlock{
 			Generator:   strings.TrimSpace(v.Meta.Generator + " " + v.Meta.Version),
@@ -387,6 +390,9 @@ func buildWarnings(v report.View) []string {
 	if v.Run.Baseline {
 		out = append(out, "This was a BASELINE run: the profile carried no thresholds, so nothing was certified. The numbers are measurements to set gates from.")
 	}
+	if v.Run.Provisional {
+		out = append(out, "PROVISIONAL THRESHOLDS: at least one gate was predicted from catalog specifications, not measured on this hardware. Predicted gates: "+predictedGates(v)+".")
+	}
 	seen := map[string]bool{}
 	add := func(s string) {
 		if !seen[s] {
@@ -493,6 +499,52 @@ func notesOf(r contract.TestResult) []string {
 
 // wordFor is the status as a reader sees it. Text, so the document survives
 // greyscale printing and colour-blindness.
+// runWord is the run banner's word. A pass against predicted gates says so in
+// the banner itself, because a reader who takes only the first line must not
+// take away a certification against measured bars.
+func runWord(phase string, provisional bool) string {
+	if phase == string(contract.PhasePassed) && provisional {
+		return "PASS (provisional thresholds)"
+	}
+	return wordFor(phase)
+}
+
+// predictedGates names every predicted gate in the run, "test/metric", in
+// result order, deduplicated across nodes.
+func predictedGates(v report.View) string {
+	var names []string
+	seen := map[string]bool{}
+	add := func(r contract.TestResult) {
+		for _, a := range r.Applied {
+			if a.Provenance == string(contract.ProvenancePredicted) {
+				n := r.Name + "/" + a.Metric
+				if !seen[n] {
+					seen[n] = true
+					names = append(names, n)
+				}
+			}
+		}
+		for _, x := range r.Violations {
+			if x.Provenance == string(contract.ProvenancePredicted) {
+				n := r.Name + "/" + x.Metric
+				if !seen[n] {
+					seen[n] = true
+					names = append(names, n)
+				}
+			}
+		}
+	}
+	for _, n := range v.Nodes {
+		for _, r := range n.Results {
+			add(r)
+		}
+	}
+	for _, l := range v.Links {
+		add(l.Result)
+	}
+	return strings.Join(names, ", ")
+}
+
 func wordFor(phase string) string {
 	switch phase {
 	case "Passed":

@@ -36,7 +36,8 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=sm_121 \
 -gencode arch=compute_121,code=compute_121"
 
-COPY vram_pattern.cu vram_pattern.h vram_budget.h device_fold.h /src/
+COPY vram_pattern.cu vram_pattern.h vram_budget.h device_fold.h mem_health.h ecc_gate.h nvml_dynamic.h /src/
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # The same static-link posture as gpu-burn: -cudart static, and libstdc++ and
 # libgcc linked in through -Xcompiler so only glibc is left. std::thread needs
@@ -47,6 +48,12 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
       -I /src \
       -o /out/vram_pattern /src/vram_pattern.cu
 
+# The image must carry device code for every part in the catalog; which sm_*
+# targets a build really has is otherwise checked by nobody.  The target list
+# lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/vram_pattern
+
 # Fail the build rather than ship an image that drags in an NVIDIA .so.
 RUN ldd /out/vram_pattern | tee /out/ldd.txt \
     && ! grep -qiE 'libcud(art|a)|libcublas|libnv' /out/ldd.txt
@@ -54,9 +61,10 @@ RUN ldd /out/vram_pattern | tee /out/ldd.txt \
 # ── final: no NVIDIA layers ───────────────────────────────────────────────────
 FROM gcr.io/distroless/cc-debian13
 
-# "compute" mounts libcuda.so.1. No NVML is used, so "utility" is not needed.
+# "compute" mounts libcuda.so.1; "utility" mounts libnvidia-ml.so.1, which
+# mem_health.h dlopens for the ECC, row-remap and PCIe link reads (#952).
 ENV NVIDIA_VISIBLE_DEVICES=all \
-    NVIDIA_DRIVER_CAPABILITIES=compute
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 COPY --from=build /out/vram_pattern /usr/local/bin/vram_pattern
 USER 65532:65532

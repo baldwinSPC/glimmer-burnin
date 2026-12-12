@@ -1,0 +1,13 @@
+# The HIP offload targets every -rocm runner image compiles device code for.
+# HIP has no JIT fallback between targets, so a part missing here has no code in
+# the image at all. One list, byte-identical in each runner directory (each is
+# its own Docker build context); runners/sharedsource_test.go fails on drift and
+# check_offload.sh fails the image build when a code object lacks an entry.
+#
+# compute-smoke-rocm builds every entry too: its kernels choose gfx11 WMMA or
+# CDNA MFMA builtins per target.
+gfx1151
+gfx1100
+gfx90a
+gfx942
+gfx950

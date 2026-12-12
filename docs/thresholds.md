@@ -198,6 +198,7 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | `Equal`/`NotEqual` against a value that is not a whole number | `Unsound` |
 | the metric is registered with `ThresholdUse: Evidence` | `Unsound` |
 | the metric is **unregistered** and the test's kind is one this project ships | `Unsound` |
+| `provenance: predicted` on `Equal`/`NotEqual`, or a provenance value that is not recognised | `Unsound` |
 
 The last row is asked only where the answer is knowable. `pkg/contract`'s
 registry is an **open world** on purpose — an unregistered lowerCamelCase name is
@@ -215,6 +216,51 @@ package then had and failed closed on every node.
 perfectly clean, because `GreaterThanOrEqual` is a sound comparison and
 calibration is measured, not linted. The `ThresholdsSound` condition says
 so in as many words when it is `True`.
+
+---
+
+## Gates that need no baseline
+
+`verdict.BaselineFreeGates(kind)` returns thresholds whose reference is the node
+itself, so they apply on day one to any part with nothing measured first:
+
+| kind | gate | applicability |
+|---|---|---|
+| `gpu-burn`, `thermal-soak`, `power-swing` | `sustainedClockSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `clockprobe` | `sustainedClockSpreadPct <= 10`, `fmaThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `host-health` | `xidEvents == 0` | `Required` |
+| `host-health` | `thermalMarginC >= 5` (degrees below the device's own slowdown threshold) | `RequiredIfMeasurable` |
+| `host-health` | `pcieLinkWidthDeficit == 0` (link width equals the device's reported maximum) | `RequiredIfMeasurable` |
+| `host-health` | `powerLimitRatioPct >= 100` (enforced power limit at least the device default) | `RequiredIfMeasurable` |
+
+A spread is `(best - worst) / best * 100` across the identical devices of one
+node, so one GPU of eight that is slower than its peers fails whatever the SKU's
+absolute numbers are. It is n/a on a single-device node, under MIG and on a
+mixed board, hence `RequiredIfMeasurable`. The 10 percent ceiling is a loose
+judgement, not a measurement; pin a tighter figure once you have measured your
+fleet. Custom and unknown kinds get none, because this project cannot say what
+their runner prints.
+
+`memory-bw` is omitted: only its ROCm image prints a spread, and an absent
+metric fails closed even under `RequiredIfMeasurable`.
+
+The three device-limit gates read figures the device reports about itself
+(NVML slowdown threshold and power limits through `nvidia-smi`; amdgpu hwmon
+`tempN_crit` and `powerN_cap`; PCI `current_link_width`/`max_link_width`), so
+they need no per-SKU number. Where the driver does not expose a figure the
+runner prints the declared-unmeasurable value `n/a`, which
+`RequiredIfMeasurable` skips; where it could not be read the metric is omitted
+and the gate fails closed. Link *generation* is emitted as `pcieLinkGenDeficit`
+but is evidence, not a default gate: PCIe power management retrains an idle link
+to a lower generation, so a gate would fail healthy nodes. `memory-bw` is
+omitted from the spread gates: only its ROCm image prints a spread.
+
+`burnin profile generate --platform NAME` renders these, plus the device count
+and GPU resource request from the hardware catalog, into acceptance, extended
+and soak profiles annotated `burnin.glimmer.ai/provenance: generated`. The
+output for every platform is checked in under `cmd/burnin/testdata/profiles/`
+and diffed by `go test`.
 
 ---
 
@@ -300,6 +346,88 @@ The practical procedure:
    number from a guess.
 5. Re-measure before reusing any of it on a different SKU.
 
+### Before anyone has measured: predicted thresholds
+
+A first run on a part nobody has measured has no floor to pin against. `burnin
+predict --device VENDOR:DEVICE` writes one from the [hardware
+catalog](./hardware-catalog.md) instead (`pkg/hwcatalog/predict`), for the
+`memory-bw` metrics a spec can bound: device-memory bandwidth from the memory
+specification, host copies from PCIe generation and width, and the worst peer
+cell from the interconnect's links. The rules:
+
+- **Every floor is at most half the vendor's peak, per direction.** It is meant
+  to catch a part that is badly wrong (a link trained at Gen4 or x8, a dead
+  NVLink), not to grade a healthy one.
+- **A measured reference part may loosen a floor and never tighten it.** With
+  `--reference VENDOR:DEVICE --reference-value METRIC=VALUE`, the reference's
+  efficiency (measured over its own peak) is scaled onto this part's peak, less
+  30%, and used only when that is lower than the half-peak floor. A reference of
+  another vendor is ignored.
+- **A figure the catalog does not know is not predicted**, nor is a metric the
+  vendor's runner does not report (a gate on it would fail every node). The
+  output lists each one with the reason.
+- **Every predicted threshold carries `provenance: predicted`.** It evaluates
+  and fails closed like any other. What changes is what a pass is worth: each
+  applied gate and violation carries the provenance into the verdict, the
+  envelope sets `provisionalThresholds`, and the reports say **Passed
+  (provisional thresholds)** and name the predicted gates.
+- **A predicted value is replaced, never tightened in place.** When a measured
+  baseline exists, gate on it (a measured number, or `fromBaseline`) and drop the
+  `provenance` field. Editing a predicted number upward keeps the label on a
+  bar that is no longer a prediction.
+
+**gemm-sweep floors** (`burnin predict --kind gemm-sweep`) follow the same
+rules, per precision variant, on `achievedTflops` against the catalog's dense
+peak TFLOPS, with two more. The runner's fixed 1024³ problem (64 thread blocks)
+does not grow with a part's peak: a healthy GB10 reaches only 9–18% of its dense
+peak on it, so half of peak alone would fail healthy parts. So a GEMM floor is
+always scaled from the measured GB10 captures in `runners/gemm-sweep/testdata`,
+and scaled DOWN for a smaller part but never up for a larger one (expected =
+measured × min(1, peak ratio), floor = 70% of that, and still at most half of
+peak). Only parts the image builds for (`sm_120`, `sm_121`) are predicted, and a
+precision without a citable dense peak on both parts is left ungated. Today that
+is FP4 on the RTX PRO 6000 Workstation and Max-Q editions.
+
+Nothing is predicted for `remappedRows` or the other memory-health counters:
+the catalog has no spare-row or bank figure to derive a bound from, and a count
+of retired rows is a fact to gate exactly (`Equal 0` or a measured ceiling),
+not something a spec ratio can predict.
+
+The linter reports `provenance: predicted` on `Equal`/`NotEqual` as `Unsound`:
+an exact count or a zero counter is a fact, not a prediction.
+
+### A memory clock floor
+
+`clockprobe` reports `memClockPct`, the memory clock under load as a percentage
+of the part's rated memory clock (the worst device's on a multi-device node), so
+a part whose memory clock is pinned low can be gated (#301). **This project
+ships no value for it**: nobody has yet watched a wedged part's memory clock and
+confirmed whether it moves, and a guessed floor is the mistake this section
+exists to stop. Measure it with the procedure above, then pin:
+
+```yaml
+  thresholds:
+    - metric: sustainedClockPct
+      comparison: GreaterThanOrEqual
+      value: "60"
+    # memClockPct: <N> is about 90% of the median measured on <SKU> at this
+    # profile's duration, <date>, <nodes x repeats>. Not a shipped default.
+    - metric: memClockPct
+      comparison: GreaterThanOrEqual
+      value: "<N>"
+      applicability: RequiredIfMeasurable
+```
+
+`RequiredIfMeasurable` is there for unified-memory parts. GB10's NVML is
+expected to answer `NOT_SUPPORTED` for the memory clock (not yet confirmed on a
+Spark: any other answer makes every GB10 an `Error`), and an AMD card with no `pp_dpm_mclk`
+publishes no memory ladder, so the runner reports `memClockPct=n/a` and the gate
+is not evaluated there. Everywhere else it still fails closed: a rated memory
+clock that cannot be read is a runner `Error`, and an achieved clock that was
+never sampled leaves the metric absent, which fails the gate under either
+applicability. Whether a memory-side shortfall should also feed
+`pdWedgeSuspected` is a separate decision that waits on the same measurement.
+
 ### Baseline runs are refused, not laundered
 
 `spec.baseline` marks a run as measuring rather than certifying, and it rides
@@ -383,6 +511,139 @@ decide it. Where you want a bound, add `remappedRows LessThanOrEqual <N>` with a
 `N` taken from that guidance for the model in the fleet. Do not use `Equal 0`
 for it under periodic re-verification, which fails the node forever after its
 first repair.
+
+---
+
+## Vendor-neutral metric names
+
+Some metric names come from NVIDIA's tooling: `smClockMHz`, `xidEvents`,
+`gpuTempC`, `nvmlUnsupported`. The ROCm runners report under the same names.
+For example, an AMD `xidEvents` counts amdgpu resets and uncorrectable RAS
+events. A threshold may use a vendor-neutral alias instead:
+
+| Alias | Canonical name |
+|---|---|
+| `coreClockMHz` | `smClockMHz` |
+| `minCoreClockPct` / `maxCoreClockPct` | `minSmClockPct` / `maxSmClockPct` |
+| `coreClockSteadyStateDeltaPct` | `smClockSteadyStateDeltaPct` |
+| `acceleratorTempC` | `gpuTempC` |
+| `acceleratorUtilizationPct` | `gpuUtilizationPct` |
+| `acceleratorName` | `gpuName` |
+| `acceleratorFaultEvents` | `xidEvents` |
+| `lastAcceleratorFaultCode` | `lastXidCode` |
+| `acceleratorFaultSource`, `acceleratorFaultSourceDetail`, `acceleratorFaultLogDropped`, `acceleratorFaultWindowsWatched`, `acceleratorFaultsPreexisting` | `xidSource`, `xidSourceDetail`, `xidLogDropped`, `xidWindowsWatched`, `xidPreexisting` |
+| `driverRefusedReads` | `nvmlUnsupported` |
+
+An alias is resolved where a threshold meets the result. The linter,
+aggregation, Pair and soak evaluation all treat it as its canonical name, so
+an alias of an evidence label is refused exactly as the label is. Results,
+statuses and envelopes still carry only the canonical name, and the old names
+keep working. A violation names the threshold as you wrote it. The table lives
+in `pkg/contract/aliases.go`.
+
+### Fabric link metrics: `fabricLink*` names, `ib*` deprecated
+
+fingerprint-probe's fabric link metrics are registered under fabric-neutral
+names (#685). The InfiniBand names they were first reported under are
+deprecated aliases. A threshold on either name reads the same value, so
+existing profiles keep working, but write new gates on the neutral names:
+
+| Canonical name | Deprecated name |
+|---|---|
+| `fabricLinkPortCount` | `ibPortCount` |
+| `fabricLinkPortsNotActive` | `ibPortsNotActive` |
+| `fabricLinkPortsNotLinkUp` | `ibPortsNotLinkUp` |
+| `fabricLinkRateMinGbps` | `ibPortRateMinGbps` |
+| `fabricLinkWidthMin` | `ibPortWidthMin` |
+| `fabricLinkSymbolErrorsDelta` | `ibSymbolErrorsDelta` |
+| `fabricLinkSymbolErrorsTotal` | `ibSymbolErrorsTotal` |
+| `fabricLinkErrorRecoveryDelta` | `ibLinkErrorRecoveryDelta` |
+| `fabricLinkDownedDelta` | `ibLinkDownedDelta` |
+| `fabricLinkRcvErrorsDelta` | `ibPortRcvErrorsDelta` |
+
+What each one counts is unchanged: ports whose link layer is InfiniBand. RoCE
+and plain Ethernet ports are counted under the `eth*` names.
+
+Unlike the aliases above, the deprecated names still appear in results for a
+while. On a node with an InfiniBand port, the probe reports both names with the
+same value. On a node with none, such as an Ultra Ethernet or RoCE-only fabric,
+it reports only the `fabricLink*` names. Runner images published before the
+rename report only the `ib*` names. Every combination is resolved where the
+threshold meets the result. A gate on `ibPortsNotActive` reads
+`fabricLinkPortsNotActive` when that is all the node reported, and a gate on
+`fabricLinkPortsNotActive` reads `ibPortsNotActive` from an older image. The
+two spellings pass and fail together. The table is `deprecatedMetricNames` in
+`pkg/contract/aliases.go`.
+
+The libfabric runner, `fabric-bw`, has always reported neutral names
+(`linkState`, `linkRateGbps`, `linkWidth`) and no `ib*` name on any provider.
+
+## Fault gates: what fails a node, and where
+
+A fault counter that a runner measures and nothing gates is a fault the suite
+saw and then accepted (#950). Every counter the registry marks `FaultCounter`
+is either gated by a shipped sample or listed, with its reason, in
+`faultCounterEvidenceOnly` in `api/v1alpha1/faultgates_test.go`; that test
+fails when a new one is neither. A second test there evaluates every shipped
+`Equal 0` gate against a zero (passes), a one (fails), an absent metric (fails)
+and the runner's `n/a` (not evaluated under `RequiredIfMeasurable`).
+
+Two rules hold for every row. A counter that rose during the window fails. A
+counter that could not be read is omitted by the runner, so its gate fails
+closed as not reported; only a runner that established the part has nothing to
+measure prints `n/a`, and only then is a `RequiredIfMeasurable` gate reported
+not evaluated, never satisfied.
+
+| Kind | Metric | Gate | Where | Notes |
+|---|---|---|---|---|
+| `thermal-soak`, `power-swing` (soak mode) | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `profile-soak`, `segmented-soak`, `profile-extended`, `mixed-fleet` | NVML volatile uncorrected delta over the window, gpu-burn's rule (`ecc_gate.h`). `n/a` on GB10 |
+| `thermal-soak-rocm`, `power-swing-rocm` | `eccUncorrected` | runner exit 1 | `mixed-fleet` (power-swing) | amdgpu RAS ue + de delta, gpu-burn-rocm's rule |
+| `vram-pattern`, `memory-bw`, `clockprobe`, `gemm-sweep` (NVIDIA) | `eccUncorrected`, `xidFatalEvents` | runner exit 1; `Equal 0` (`eccUncorrected` `RequiredIfMeasurable`) | `nvidia-memory-coverage` (vram-pattern) | `mem_health.h` (#952): NVML volatile delta over the window and the soak's kmsg watch. Xid needs the `/dev/kmsg` grant |
+| `vram-pattern`, `thermal-soak` (NVIDIA) | `eccCorrected` | **opt-in**, `LessThanOrEqual`, `RequiredIfMeasurable` | `nvidia-memory-coverage` (commented) | No fleet here has measured a ceiling. The commented values (10 over a five-minute pattern test, 50 over a thirty-minute full-HBM soak) are placeholders: put your fleet's figure in before uncommenting. The DRAM/SRAM split and `eccCorrectedLifetime` are evidence |
+| `vram-pattern` (NVIDIA) | `remappedRowsPending`, `remappedRowsFailure` | `Equal 0`, `RequiredIfMeasurable` | `nvidia-memory-coverage` | Current state at the end of the window; `n/a` with no remapper or no ECC |
+| `thermal-soak` (full-HBM mode) | `soakMemoryCoveragePct` | `GreaterThanOrEqual 80` | `nvidia-memory-coverage` | With `BURNIN_SOAK_MEMORY_FRACTION=0.9`. The fill keeps vram_budget.h's 512 MiB reserve and refuses (exit 3) when it cannot size itself |
+| `gpu-burn-rocm` | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `predicted-mi3*-8` | Kernel-log faults need a `/dev/kmsg` mount the predicted tests do not carry |
+| every `-rocm` runner | `amdRas<Block>UeWindow`, `amdRas<Block>DeWindow` | runner exit 1 | (runner) | Per-block amdgpu RAS delta around the whole run, or the soak window (`amd_ras.h`), on the cards the pod was given. An unreadable block is omitted, the rest still judged. `amdRas<Block>CeWindow` is recorded, and gated only by a profile's own ceiling. Soaks also re-read every 15 s and log each rise in `devlog.ndjson` |
+| `dcgm-diag` | `eccDbeTotal`, `pcieReplayErrors` | `Equal 0`, `RequiredIfMeasurable` | `node-acceptance` | DCGM counters differenced over the diag. Both read 0 on GB10 |
+| `dcgm-diag` | `remappedRows` | **opt-in** | `node-acceptance` (commented) | DCGM reports N/A on GB10, so the key is omitted there |
+| `host-health` | `kernelFatalErrors` | `Equal 0` | `node-acceptance` | Same kmsg scan as `xidEvents` |
+| `host-health` | `pcieAerFatal` | `Equal 0`, `RequiredIfMeasurable` | `node-acceptance` | Window delta of `aer_dev_fatal`. `n/a` only where the runner established no fatal AER: `pci=noaer` on the kernel command line, or a readable PCI tree with no device exposing `aer_dev_fatal`. Omitted, so the gate fails, when the tree cannot be read |
+| `disk-io` | `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` | **opt-in**, `Equal 0` | `disk-io` (commented) | The SMART log needs `CAP_SYS_ADMIN`, which a BurnInTest cannot grant (#302) |
+| `redfish-oob` | `cduUnhealthy`, `powerShelfUnhealthy` | `Equal 0`, `RequiredIfMeasurable` | `redfish-oob` | `n/a` where the BMC has no CDU or shelf |
+| `redfish-oob` | `inletTempMaxC` | **opt-in**, `LessThanOrEqual 35` | `redfish-oob` (commented) | Documented default: the top of ASHRAE class A2's allowable inlet range. Never measured on this project's fleet |
+| `redfish-oob` | `coolantFlowMinLpm`, `coolantSupplyTempMaxC`, `coolantDeltaTMaxC`, `psuImbalancePct` | **opt-in**, no default | `redfish-oob` (commented) | The facility's or rack vendor's design figure; this project has no measurement to offer |
+| `fingerprint-probe` | `pcieLinksDegraded`, `dimmsBelowRatedSpeed`, `gpuVbiosMixed`, `nicFirmwareMixed`, `nvmeFirmwareMixed`, `fecUncorrectableBlocksDelta`, `opticAlarms` | `Equal 0`, `RequiredIfMeasurable` | `fingerprint-probe` | Each `n/a` where the probe cannot read it |
+| `fingerprint-probe` | `manifestNonConformant` and the `*Conformant` figures | **opt-in** | `fingerprint-probe` (commented) | Derived only with `spec.manifestRef` |
+| `pcie-link-soak` (both vendors) | `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares` | runner exit 1; `Equal 0` | `pcie-link-soak` | A downgrade must persist for `BURNIN_PCIE_DOWNGRADE_SAMPLES` samples taken while a copy is in flight. The bandwidth floor and the correctable-AER rate are calibrated per platform, commented in the sample |
+| `gpudirect-storage` | `gdsMiscompares`, `gdsHostMiscompares`, `gdsIoErrors` | runner exit 1; `Equal 0` | `gpudirect-storage` | No direct path, or no host `libcufile`, is an Error, never a pass over POSIX I/O |
+| `p2p-link-soak` (AMD) | `p2pLinkUncorrectedErrors` | **opt-in**, `Equal 0` | (no sample) | XGMI RAS ue + de delta over the soak. Always `n/a` on NVIDIA, where an uncorrectable NVLink fault is Xid 74 and fails the runner. A corrupted word fails the runner on both vendors |
+
+The opt-in rows are opt-in for one of two reasons, and the comment beside each
+says which: the runner cannot read the counter under the operator today, so the
+gate would fail every node, or the threshold is a site's number that no fleet
+here has measured. Neither is a pass: an opt-in gate is absent, and the counter
+is still reported as evidence.
+
+Some fault counters no shipped sample gates at all; `faultCounterEvidenceOnly`
+gives each one's reason. The groups are:
+
+- **Node telemetry** (`node*`, #949). This covers the uncorrected
+  `nodeEdacUncorrectedErrors`, `nodeMceUncorrectedErrors`,
+  `nodeGpuEccUncorrectedErrors`, `nodeFabricErrors` and every
+  `nodeAmdRas<Block>Ue` and `De`. The operator does not publish node
+  metrics yet ([node telemetry](./node-telemetry.md)), so a gate in a
+  shipped sample would fail every in-cluster node closed. Under `burnin run`,
+  gate the uncorrected ones `Equal 0`, `RequiredIfMeasurable`, in your own
+  profile. In a cluster the runners' own counters in the rows above cover the
+  same faults. The corrected node counters (`nodeEdacCorrectedErrors`,
+  `nodeMceCorrectedErrors`, `nodeGpuEccCorrectedErrors`) and the CPU throttle
+  counts have no measured ceiling either.
+- **`fabricFecUncorrectableBlocksDelta`**. It is already counted in
+  `fabricErrorDelta`, which `fabric-soak` gates. mlx5 omits it rather than
+  reporting `n/a`, so a gate of its own would fail every ConnectX node.
+- **Corrected, subset or lifetime counts** such as `eccCorrected`, its
+  DRAM/SRAM split and `eccCorrectedLifetime`. Either they have no measured
+  ceiling or a gated counter already covers them.
 
 ---
 

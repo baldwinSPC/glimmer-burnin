@@ -1,0 +1,26 @@
+name: Question
+description: How to use it, whether it will work on your fleet, what a verdict means
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        **Not for a security problem.** Use the private vulnerability report
+        linked from the issue chooser and SECURITY.md instead.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: >-
+        If it is about a verdict, include the runner image and tag and the
+        `TestResult`: a verdict cannot be explained without knowing which image
+        produced it.
+    validations: {required: true}
+
+  - type: input
+    id: operator-version
+    attributes:
+      label: Operator version
+      description: The image tag the manager Deployment is running, if you have one installed.
+      placeholder: "v0.10.6"

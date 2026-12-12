@@ -1,0 +1,45 @@
+# The node agent (`burnin agent`, pkg/nodeagent) as a systemd unit, for bare
+# metal and for hosts outside a cluster. Install the signed `burnin` binary
+# from a release to /usr/local/bin, copy this file to
+# /etc/systemd/system/glimmer-burnin-agent.service, then:
+#
+#   systemctl daemon-reload && systemctl enable --now glimmer-burnin-agent
+#
+# See docs/node-agent.md.
+[Unit]
+Description=glimmer-burnin node agent
+Documentation=https://github.com/baldwinSPC/glimmer-burnin/blob/main/docs/node-agent.md
+After=local-fs.target
+
+[Service]
+Type=simple
+# Root for /dev/kmsg. RuntimeDirectory and StateDirectory give the default
+# socket and state paths, created by systemd with the right owner.
+ExecStart=/usr/local/bin/burnin agent
+RuntimeDirectory=glimmer-burnin
+StateDirectory=glimmer-burnin
+# SIGTERM is a clean stop: the agent persists a last sample marked clean, which
+# is how the next boot tells a reboot from a lock-up.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+Restart=always
+RestartSec=5
+
+# The agent reads the kernel log, sysfs and procfs and writes only its socket
+# and state directory. Everything else is taken away.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+# Not PrivateNetwork: the inventory reads /sys/class/net, which a private
+# network namespace would reduce to loopback. AF_INET/AF_NETLINK are how the
+# inventory finds the host's primary address; nothing listens on them.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_SYSLOG
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

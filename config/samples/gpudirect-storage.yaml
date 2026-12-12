@@ -1,0 +1,62 @@
+# GPUDirect Storage soak (#944): write a file from GPU memory to NVMe and read
+# it back into GPU memory through cuFile, verify every word on the GPU AND with
+# an independent host O_DIRECT read, and report each device's floor.
+#
+# READ runners/gpudirect-storage/README.md BEFORE POINTING THIS ANYWHERE. Like
+# disk-io, this runner WRITES: one file per device, which it creates (O_EXCL),
+# removes on every exit path, and refuses to create unless it fits with 2 GiB
+# still free.
+#
+# The image ships NO NVIDIA library. cuFile is an NVIDIA redistributable, so
+# the runner loads the HOST's libcufile from the read-only mount below. A node
+# without GPUDirect Storage (no libcufile, no nvidia-fs or P2PDMA, a filesystem
+# cuFile cannot serve directly, or compatibility mode allowed) is an Error
+# naming why — never a quieter number from a host bounce buffer.
+#
+# UNVERIFIED: not built or run on real hardware. No image is published, so
+# spec.runner.image is required and names a placeholder.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gpudirect-storage
+spec:
+  kind: gpudirect-storage
+  scope: Node
+  durationSeconds: 600
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-gpudirect-storage:REPLACE-ME
+    hostPaths:
+      # SCRATCH on the NVMe (or NVMe-oF) filesystem under test. readOnly
+      # defaults to TRUE everywhere in this API, so a write test says so.
+      - path: /mnt/nvme-scratch
+        mountPath: /mnt/nvme-scratch
+        readOnly: false
+        type: Directory
+      # The host's CUDA library directory, for libcufile.so.0 — read-only. On
+      # an aarch64 (SBSA) host this is /usr/local/cuda/targets/sbsa-linux/lib.
+      - path: /usr/local/cuda/targets/x86_64-linux/lib
+        mountPath: /host/cufile
+        type: Directory
+    env:
+      - name: GDS_PATH
+        value: /mnt/nvme-scratch
+      - name: GDS_SIZE_MB
+        value: "1024"
+  thresholds:
+    # No bandwidth or latency floor: like disk-io, it depends on the drive, the
+    # filesystem and the PCIe topology between them and each GPU. Run it
+    # thresholdless, read the fleet's gdsReadBandwidthGBs, then gate.
+    - metric: gdsMiscompares
+      comparison: Equal
+      value: "0"
+    - metric: gdsHostMiscompares
+      comparison: Equal
+      value: "0"
+    - metric: gdsIoErrors
+      comparison: Equal
+      value: "0"
+  resources:
+    limits:
+      # Request the whole board: every allocated device is tested, one at a
+      # time by default, because they share the storage.
+      nvidia.com/gpu: "8"

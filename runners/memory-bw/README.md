@@ -73,6 +73,30 @@ docs/dev/multi-device.md), `cuda_driver_version`, `transfer_size_bytes`,
 > stored as a dimensionless number and a bandwidth would quietly stop being a
 > bandwidth. The parser accepts either spelling.
 
+### Memory health and the PCIe link (#952)
+
+As in vram-pattern, clockprobe and gemm-sweep, every device is read immediately before the first copy and after it, and the
+kernel log is watched in between, by `mem_health.h` (byte-identical with
+vram-pattern's; the full key table and rules are in
+[`runners/vram-pattern/README.md`](../vram-pattern/README.md#memory-health-952)).
+It adds the ECC window counts (`eccCorrected`, `eccUncorrected`, split by
+DRAM/SRAM), the lifetime totals, the row remapper's state
+(`remappedRowsPending`, `remappedRowsFailure`), the PCIe link deficits
+(`pcieLinkGenDeficit`, `pcieLinkWidthDeficit`) and the soak family's Xid keys
+(`xidEvents`, `xidFatalEvents`, ...). An uncorrected ECC error during the
+window, or a fatal Xid on a device under test, fails the run (exit 1) whatever
+the bandwidth said. The Xid watch needs `/dev/kmsg` mounted with
+`privileged: true` and `runAsUser: 0`; without it `xid_source=none`.
+
+The link is also read every 250 ms while each host<->device copy runs, since
+an idle link steps down to save power; each device's deficit is taken against
+the best reading. One line per device puts the link beside that device's own
+H2D and D2H figure (read per column from nvbandwidth's matrix), e.g.
+
+```
+# memory-bw device 1 (0000:41:00.0): h2d 26.02 GB/s, d2h 26.40 GB/s; PCIe gen 5 of 5, x8 of x16
+```
+
 ## Multi-device
 
 nvbandwidth already iterates every device the runtime shows it, so this

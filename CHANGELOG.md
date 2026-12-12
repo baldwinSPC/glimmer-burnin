@@ -24,6 +24,33 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Added
 
+- A configurable label domain (#601, #643): `--label-domain` on the operator,
+  `labelDomain` in the chart and `BURNIN_LABEL_DOMAIN` for the CLI set the
+  domain of every label, annotation and taint key: `burnin.<domain>/...` for
+  the operator's own, `<domain>/gpu-arch` and `<domain>/hw-class` for the
+  platform node labels it reads. The default, `glimmer.ai`, keeps every key
+  byte-identical. The API group stays `burnin.glimmer.ai`. Changing the domain
+  of a running install needs the migration in `docs/label-domain.md`.
+- Node-telemetry windows from the node agent (#647): `burnin agent` now runs
+  the `pkg/nodetelemetry` sampler and serves per-test windows of it (series
+  and `node*` aggregates) on its socket. A profile's new `spec.nodeAgent` adds
+  a `burnin agent window` native sidecar to every runner pod, and the operator
+  merges the window's `node*` metrics before the verdict, so `node*` gates work
+  in a cluster. With no agent, or one that is unreachable, no `node*` metric is
+  merged and such a gate still fails closed.
+- A verified `publish-runner.yml` run now opens (or updates) one pull request
+  that pins the default runner images it published to their new digests,
+  through `hack/runnerpins` (fixture-tested, with `-dry-run`). Unverified
+  publishes never touch the defaults (#1014).
+
+- Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
+  versioned field set, covering CPU package temperature, throttle counts,
+  frequency and RAPL power, EDAC ce/ue, NVMe composite temperature and alarm,
+  NIC hwmon, thermal zones and amdgpu hwmon. `burnin run` files each test's
+  window as `raw/<test>/node-telemetry.jsonl`
+  (`--node-telemetry-interval`, default 1s), and the window's `node*`
+  aggregates join the test's metrics before the verdict. An unreadable field
+  is omitted and counted, never zeroed. See `docs/node-telemetry.md`.
 - `spec.preflight`: opt-in checks before a run takes its targets (node exists,
   Ready, hostname label, not held, devices allocatable, fabric prerequisites of
   Pair/Group tests, device count against the NodeFingerprint, runner images
@@ -41,6 +68,12 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Changed
 
+- **Go API (deprecation):** each label, annotation and taint key in
+  `api/v1alpha1`, `api/v1beta1` and `pkg/localrun` now has a function that
+  follows the label domain (`AnnotationCordonOwnerKey()`, `FailureTaintKey()`,
+  `LabelRunKey()`, ...). The old constants stay, with their default-domain
+  values, and are deprecated: they are correct only for the default domain.
+
 - **A node with a device-holding pod on it is refused by default.**
   `spec.target.drain` defaults to `mode: Refuse`: a target with a pod holding
   an extended resource (a device) on it refuses the run at pre-flight, before
@@ -55,6 +88,61 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   Passed, Error and Cancelled runs release as before.
 - CI pins the e2e kind node image to `kindest/node:v1.34.0` by digest, so the
   Kubernetes version it runs on is recorded in `ci.yml` (#688).
+- clockprobe: an unreadable rated memory clock is now a runner `Error`, not an
+  omitted metric. `NOT_SUPPORTED` from NVML reads as `n/a`. `memClockPct` is
+  gateable (Acceptance), is folded Min across devices, and is now also
+  reported by clockprobe-rocm from `pp_dpm_mclk`. No default threshold ships
+  (#301, #997). **Not yet confirmed on hardware:** GB10's NVML is expected
+  to answer `NOT_SUPPORTED` for the max memory clock. If it answers anything
+  else, every GB10 becomes an `Error`. Check on a Spark before the clockprobe
+  image is republished as verified.
+
+## [0.10.6] - 2026-12-12
+
+Cut on `release/v0.10` from v0.10.5. Main carries the same fix as #987.
+
+### Changed
+
+- Pin the operator manifest, chart and verification examples at v0.10.6 (#990).
+
+### Fixed
+
+- localrun: name each container path once, so youki no longer fails container
+  create when a device path (host-health's `/dev/kmsg`) arrives both as a
+  device and as a bind mount (#986, #988).
+
+### Known issues
+
+- No operator image was published for this tag: only `release-cli` ran, and
+  `ghcr.io/baldwinspc/glimmer-burnin:v0.10.6`, which the chart and manifest
+  pin, did not exist when this entry was written.
+
+## [0.10.5] - 2026-12-12
+
+Cut on `release/v0.10` from v0.10.4, for the `burnin` CLI.
+
+### Changed
+
+- Build on go1.26.12 and golang.org/x/net v0.64.0 (#788, #982).
+- Pin the operator manifest, chart and verification examples at v0.10.5 (#984).
+
+### Fixed
+
+- localrun: keep a container launch error and the runner's stderr, so a failed
+  OCI create is an Error with the runtime's message instead of a Failed
+  hardware verdict (#607, #608, #982).
+
+### Security
+
+- go1.26.12 and golang.org/x/net v0.64.0 fix GO-2026-7037, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052, which govulncheck reported as
+  reachable on v0.10.4 plus #608 (#982).
+
+### Known issues
+
+- No operator image was published for this tag: only `release-cli` ran, and
+  `ghcr.io/baldwinspc/glimmer-burnin:v0.10.5`, which the chart and manifest
+  pin, did not exist when this entry was written.
 
 ## [0.10.4] - 2026-11-27
 
@@ -685,6 +773,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
 [Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...HEAD
+[0.10.6]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.5...v0.10.6
+[0.10.5]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.1...v0.10.2

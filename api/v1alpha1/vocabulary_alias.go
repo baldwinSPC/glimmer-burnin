@@ -37,6 +37,7 @@ const (
 	KindDCGMDiag         = contract.KindDCGMDiag
 	KindThermalSoak      = contract.KindThermalSoak
 	KindPowerSwing       = contract.KindPowerSwing
+	KindP2PLinkSoak      = contract.KindP2PLinkSoak
 	KindNCCL             = contract.KindNCCL
 	KindIBWriteBW        = contract.KindIBWriteBW
 	KindGPUDirect        = contract.KindGPUDirect
@@ -49,11 +50,17 @@ const (
 	KindTCPBaseline      = contract.KindTCPBaseline
 	KindDiskIO           = contract.KindDiskIO
 	KindCPUBench         = contract.KindCPUBench
+	KindCPUSoak          = contract.KindCPUSoak
+	KindDiskSoak         = contract.KindDiskSoak
 	KindRedfishOOB       = contract.KindRedfishOOB
 	KindNodeCycle        = contract.KindNodeCycle
 	KindVRAMPattern      = contract.KindVRAMPattern
+	KindPCIeLinkSoak     = contract.KindPCIeLinkSoak
+	KindGPUDirectStorage = contract.KindGPUDirectStorage
 	KindFabricSoak       = contract.KindFabricSoak
+	KindFabricBW         = contract.KindFabricBW
 	KindGemmSweep        = contract.KindGemmSweep
+	KindHPLMxP           = contract.KindHPLMxP
 )
 
 // Comparisons and applicability.

@@ -1,0 +1,4 @@
+6,200,1000000,-;amdgpu 0000:03:00.0: amdgpu: SMU is initialized successfully!
+6,201,60000000,-;amdgpu 0000:03:00.0: amdgpu: GPU reset begin!
+3,202,61000000,-;amdgpu 0000:03:00.0: amdgpu: RAS: uncorrectable error detected in umc block
+6,203,62000000,-;amdgpu 0000:03:00.0: amdgpu: GPU reset(1) succeeded!

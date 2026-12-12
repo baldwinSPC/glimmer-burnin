@@ -154,7 +154,7 @@ func TestOutbox_CheckpointSurvivesAManagerRestart(t *testing.T) {
 	h.nowVal = h.nowVal.Add(90 * time.Second)
 	h.reconcile("run1")
 
-	if got := h.run("run1").Annotations[pendingCheckpointAnnotation]; got != "1" {
+	if got := h.run("run1").Annotations[pendingCheckpointAnnotation()]; got != "1" {
 		t.Fatalf("pending checkpoint marker = %q, want \"1\" while the sink is down", got)
 	}
 	waitFor(t, "the first manager to try the sink", func() bool { return recv.hits.Load() > 0 })
@@ -181,14 +181,20 @@ func TestOutbox_CheckpointSurvivesAManagerRestart(t *testing.T) {
 		}
 		return false
 	})
-	select {
-	case <-woken:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the outbox did not wake the run when its checkpoint settled")
-	}
-	h.reconcile("run1")
-	if v, pending := h.run("run1").Annotations[pendingCheckpointAnnotation]; pending {
-		t.Errorf("the checkpoint landed but the run still marks %q pending", v)
+	// Every tracked delivery that settles wakes the run (the replayed Running
+	// envelope too, issue #635); a pass after the checkpoint's clears it.
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case <-woken:
+		case <-deadline:
+			t.Fatalf("the checkpoint landed but the run still marks %q pending",
+				h.run("run1").Annotations[pendingCheckpointAnnotation()])
+		}
+		h.reconcile("run1")
+		if _, pending := h.run("run1").Annotations[pendingCheckpointAnnotation()]; !pending {
+			break
+		}
 	}
 	if got := h.run("run1").Status.Phase; got != burninv1alpha1.RunRunning {
 		t.Errorf("phase = %q; replaying a checkpoint must not move the run", got)
@@ -218,7 +224,7 @@ func TestOutbox_VerdictClearsAPendingCheckpoint(t *testing.T) {
 	h.logs[pod.Name] = "tflops=51.2\nmax_rel_error=0.001\n"
 	h.nowVal = h.nowVal.Add(90 * time.Second)
 	h.reconcile("run1")
-	if _, pending := h.run("run1").Annotations[pendingCheckpointAnnotation]; !pending {
+	if _, pending := h.run("run1").Annotations[pendingCheckpointAnnotation()]; !pending {
 		t.Fatal("no pending checkpoint marker to clear; this test would prove nothing")
 	}
 	ck := outboxKey(h.run("run1"), "results", contract.ReasonCheckpoint, "")
@@ -233,7 +239,7 @@ func TestOutbox_VerdictClearsAPendingCheckpoint(t *testing.T) {
 	if !isTerminal(h.run("run1").Status.Phase) {
 		t.Fatalf("phase = %q, want terminal", h.run("run1").Status.Phase)
 	}
-	if v, pending := h.run("run1").Annotations[pendingCheckpointAnnotation]; pending {
+	if v, pending := h.run("run1").Annotations[pendingCheckpointAnnotation()]; pending {
 		t.Errorf("a terminal run still marks checkpoint %q pending", v)
 	}
 	o.mu.Lock()
@@ -425,7 +431,7 @@ func TestOutbox_TerminalDeliveryGivenUpAfterMaxAge(t *testing.T) {
 	h.finishPod(h.pods("run1")["spark-a"], 0, fp4Stdout, "Completed")
 	waitFor(t, "the terminal delivery to be given up", func() bool {
 		h.reconcile("run1")
-		_, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]
+		_, pending := h.run("run1").Annotations[pendingDeliveryAnnotation()]
 		return isTerminal(h.run("run1").Status.Phase) && !pending
 	})
 	run := h.run("run1")

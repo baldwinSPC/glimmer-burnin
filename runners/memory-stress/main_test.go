@@ -178,6 +178,43 @@ func TestExecuteReportsAMissingToolAsError(t *testing.T) {
 	}
 }
 
+// #1027: when stressapptest never started, the EDAC and kernel-log windows
+// bracketed no load, so none of their counters may be printed — not as zero
+// and not as n/a. Both sources are fixtures, readable on any host, so the keys
+// WOULD be there without the fix.
+func TestExecuteWithoutTheToolPrintsNoHostCounters(t *testing.T) {
+	root := copyFixture(t, "edac-epyc")
+	if err := os.MkdirAll(filepath.Join(root, "proc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte(meminfo128G), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kmsg := filepath.Join(t.TempDir(), "kmsg")
+	if err := os.WriteFile(kmsg, []byte("6,1,10,-;an unrelated record\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code, reason := execute(&out, &errOut, env(map[string]string{
+		"BURNIN_DURATION_SECONDS":  "60",
+		"BURNIN_KMSG_PATH":         kmsg,
+		"BURNIN_STRESSAPPTEST_BIN": filepath.Join(t.TempDir(), "not-installed"),
+	}), root)
+	if code != exitError {
+		t.Fatalf("exit = %d (%s), want exitError", code, reason)
+	}
+	m := metrics(t, out.String())
+	for k, v := range m {
+		if strings.HasPrefix(k, "edac_") && k != "edac_status" || strings.HasPrefix(k, "dimm_") ||
+			strings.HasPrefix(k, "kmsg_") || strings.HasPrefix(k, "kernel_") || strings.HasPrefix(k, "xid_") && k != "xid_source" && k != "xid_source_detail" {
+			t.Errorf("%s=%s printed for a load that never started", k, v)
+		}
+	}
+	if m["edac_status"] != "ok" || m["xid_source"] != "kmsg" {
+		t.Errorf("edac_status=%q xid_source=%q: the labels must still say what was read\n%s", m["edac_status"], m["xid_source"], out.String())
+	}
+}
+
 // A run the wrapper had to kill is unjudged, even when the log it managed to
 // print looks like a clean pass. The wrapper cannot tell "finished, then hung"
 // from "printed part of a summary, then hung", and only one of those is a
@@ -303,5 +340,61 @@ func TestExecuteRefusesALimitedPodAndStillReportsCoverage(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "STRESSAPPTEST_ERROR") {
 		t.Errorf("marker is not the error marker:\n%s", stdout)
+	}
+}
+
+// End to end: the kernel's memory-failure handler kills the tool with SIGBUS
+// after the controller logged an uncorrected error. The fake tool bumps the
+// counters itself and then raises SIGBUS on itself.
+func TestExecuteFailsOnSIGBUSWithAnUncorrectedError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		bumpUE   bool
+		wantCode int
+	}{
+		{"machine check recorded", true, exitFail},
+		{"no machine check recorded", false, exitError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := copyFixture(t, "edac-epyc")
+			if err := os.MkdirAll(filepath.Join(root, "proc"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte(meminfo128G), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			mc := filepath.Join(root, "sys", edacMCDir, "mc1")
+			script := "#!/bin/sh\n"
+			if tc.bumpUE {
+				script += fmt.Sprintf("echo 1 > %q\necho 1 > %q\n", filepath.Join(mc, "ue_count"), filepath.Join(mc, "dimm0", "dimm_ue_count"))
+			}
+			script += "kill -BUS $$\n"
+			bin := filepath.Join(t.TempDir(), "stressapptest")
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			code, reason := execute(&out, &errOut, env(map[string]string{
+				"BURNIN_DURATION_SECONDS":  "60",
+				"BURNIN_STRESSAPPTEST_BIN": bin,
+			}), root)
+			if code != tc.wantCode || !strings.Contains(reason, "SIGBUS") {
+				t.Fatalf("exit = %d (%s), want %d naming SIGBUS\nstderr:\n%s", code, reason, tc.wantCode, errOut.String())
+			}
+			m := metrics(t, out.String())
+			if tc.bumpUE {
+				if m["dimm_uncorrected_delta"] != "1" || m["edac_ue_delta"] != "1" {
+					t.Errorf("dimm_uncorrected_delta=%q edac_ue_delta=%q, want 1", m["dimm_uncorrected_delta"], m["edac_ue_delta"])
+				}
+				return
+			}
+			// Error: the memory was not judged, so the counters are withheld
+			// (#1027); the reason already says what the controllers counted.
+			for _, k := range []string{"dimm_uncorrected_delta", "edac_ue_delta"} {
+				if v, ok := m[k]; ok {
+					t.Errorf("%s=%q on an Error run, want it withheld", k, v)
+				}
+			}
+		})
 	}
 }

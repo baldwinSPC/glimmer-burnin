@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <unistd.h>
 
@@ -38,81 +39,23 @@ void check(bool ok, const char *what) {
   }
 }
 
-// ── pure functions: ContainsCI / MatchesAll ─────────────────────────────────
-
-void testContainsCI() {
-  check(ContainsCI("NVRM: Xid", "xid"), "case-insensitive match");
-  check(ContainsCI("NVRM: Xid", "NVRM"), "exact-case match");
-  check(!ContainsCI("NVRM: Xid", "amdgpu"), "no match when absent");
-  check(ContainsCI("x", "x"), "single-char haystack equals needle");
-  check(!ContainsCI("x", "xy"), "needle longer than haystack never matches");
-  check(ContainsCI("abcXID", "xid"), "match at the very end");
-  check(ContainsCI("anything", ""), "an empty needle matches everything, vacuously");
-}
-
-void testMatchesAllIsAndAcrossPatternsOrAcrossSets() {
-  const std::vector<std::string> needsBoth = {"amdgpu", "reset"};
-  check(MatchesAll("amdgpu 0000:01:00.0: [gpu_recover] GPU reset begin", needsBoth),
-        "both substrings present, in order");
-  check(MatchesAll("GPU reset (amdgpu driver) issued", needsBoth),
-        "both present, out of the order they're listed in — AND, not a sequence");
-  check(!MatchesAll("amdgpu 0000:01:00.0: firmware loaded", needsBoth),
-        "amdgpu present alone does not match — an AND-matcher, not an OR");
-  check(!MatchesAll("GPU reset requested by user", needsBoth),
-        "reset present alone (no amdgpu) does not match");
-}
-
-// ── pure functions: LineHasXid / ExtractXidCode ─────────────────────────────
-// Fixtures are the SAME message shapes runners/host-health/kernlog_test.go
-// asserts against, so a reviewer who knows that file recognises these.
-
-void testLineHasXid() {
-  check(LineHasXid("NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception"),
-        "the canonical shape");
-  check(LineHasXid("NVRM: Xid: 79"), "the short shape, no PCI clause");
-  check(LineHasXid("nvrm: xid (pci:0000:02:00): 48, DBE"), "case-insensitive");
-  check(LineHasXid("prefix NVRM:Xid: 63"), "no whitespace between NVRM: and Xid");
-  check(!LineHasXid("some ordinary kernel line about nothing in particular"), "no match on an unrelated line");
-  check(!LineHasXid("NVRM: version 580.82.09"), "NVRM: alone, no Xid clause, does not match");
-  check(!LineHasXid("a line that mentions Xid but never NVRM:"),
-        "Xid alone, with no NVRM: prefix, does not match — a driver-attributed fault needs both");
-}
-
-void testExtractXidCode() {
-  long code = -1;
-  check(ExtractXidCode("NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception", &code) && code == 13,
-        "code after a parenthesised PCI clause");
-  check(ExtractXidCode("NVRM: Xid: 79", &code) && code == 79, "code with no PCI clause");
-  check(ExtractXidCode("NVRM: Xid (PCI:0000:02:00): 48, DBE", &code) && code == 48,
-        "the PCI clause's own digits (0000, 02, 00) are not mistaken for the code");
-  check(!ExtractXidCode("NVRM: Xid (PCI:0000:01:00), pid=1234", &code),
-        "no ':' follows the PCI clause, so there is no code to read — refused, not defaulted to 0");
-  check(!ExtractXidCode("no Xid word here at all", &code), "refuses when the word Xid never appears");
-
-  // The anchor is the NVRM-attributed Xid, never the first x-i-d substring in
-  // the line: earlier prose containing those letters must not steal the
-  // anchor and drop (or worse, misread) the real code.
-  check(ExtractXidCode("oxidation state 2 reported; NVRM: Xid: 79", &code) && code == 79,
-        "an earlier 'oxid...' word does not steal the anchor from the real NVRM: Xid clause");
-  check(!ExtractXidCode("oxidation: 42 is not a driver fault", &code),
-        "an x-i-d substring with no NVRM: clause anywhere extracts nothing — 42 is not an Xid code");
-}
-
 // ── pure functions: ParseKmsgRecord / VisitKmsgChunk ────────────────────────
 // Byte-for-byte the same contract as host-health's own, so these fixtures are
 // deliberately the same shapes runners/host-health/kernlog_test.go uses.
 
 void testParseKmsgRecord() {
-  check(ParseKmsgRecord("3,1234,567890,-;NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception") ==
-            "NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception",
+  const Record r = ParseKmsgRecord("3,1234,567890,-;NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception");
+  check(r.msg == "NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception",
         "strips the priority/sequence/timestamp/flags prefix");
-  check(ParseKmsgRecord("NVRM: Xid (PCI:0000:01:00): 79") == "NVRM: Xid (PCI:0000:01:00): 79",
-        "a record with no ';' is returned as-is rather than dropped");
+  check(r.stamped && r.seq == 1234, "the sequence number is the resume point");
+  const Record raw = ParseKmsgRecord("NVRM: Xid (PCI:0000:01:00): 79");
+  check(raw.msg == "NVRM: Xid (PCI:0000:01:00): 79" && !raw.stamped,
+        "a record with no ';' is returned as-is, unstamped, rather than dropped");
 }
 
 void testVisitKmsgChunkSplitsAndSkipsContinuations() {
   std::vector<std::string> seen;
-  auto visit = [&](const std::string &m) { seen.push_back(m); };
+  auto visit = [&](const Record &r) { seen.push_back(r.msg); };
 
   std::string remainder = VisitKmsgChunk(
       "3,1,1,-;NVRM: Xid (PCI:0000:01:00): 48, DBE\n"
@@ -132,7 +75,7 @@ void testVisitKmsgChunkSplitsAndSkipsContinuations() {
 
 void testVisitKmsgChunkHoldsBackPartialRecord() {
   std::vector<std::string> seen;
-  auto visit = [&](const std::string &m) { seen.push_back(m); };
+  auto visit = [&](const Record &r) { seen.push_back(r.msg); };
   std::string remainder = VisitKmsgChunk("3,1,1,-;NVRM: Xid: 13\n3,2,2,-;NVRM: Xid", visit);
   check(seen.size() == 1 && seen[0] == "NVRM: Xid: 13", "the complete record is visited");
   check(remainder == "3,2,2,-;NVRM: Xid", "the trailing partial record is held back, not visited early");
@@ -177,10 +120,12 @@ void testClassifyLine() {
         "software critical temperature is fatal");
   check(ClassifyLine(kKfdEvictNoPrefix, &s) && s.cls == "kfd_eviction_failed" && s.pci.empty(),
         "a KFD eviction failure with no device prefix is fatal and unattributed");
-  check(!ClassifyLine(kResetOk, &s), "a successful reset is not a signature");
+  check(ClassifyLine(kResetOk, &s) && s.family == "host" && s.cls == "amdgpu_unclassified" &&
+            s.severity == kernsig::kInfo,
+        "a successful reset is no amdgpu signature, only host evidence");
   check(!ClassifyLine("amdgpu 0000:03:00.0: amdgpu: firmware version 1.2.3", &s), "an informational line is not");
 
-  check(ClassifyLine("NVRM: Xid (PCI:0000:01:00): 48, pid=0, DBE", &s) && s.isXid && s.xidCode == 48 &&
+  check(ClassifyLine("NVRM: Xid (PCI:0000:01:00): 48, pid=0, DBE", &s) && s.family == "xid" && s.xidCode == 48 &&
             s.cls == "ecc_double_bit" && s.severity == kernsig::kFatal && s.pci == "0000:01:00.0",
         "Xid 48 is fatal; its PCI address gains a function number");
   check(ClassifyLine("NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception", &s) &&
@@ -191,12 +136,31 @@ void testClassifyLine() {
         "an Xid code with no row is unclassified and not fatal");
   check(ClassifyLine("NVRM: Xid: 79, GPU has fallen off the bus", &s) && s.pci.empty() && s.severity == kernsig::kFatal,
         "an Xid with no PCI clause is classified and unattributed");
+  check(ClassifyLine("prefix NVRM:Xid (0000:01:00) 31, a shape no driver printed", &s) && s.family == "xid" &&
+            s.cls == "unparsed" && !s.haveCode,
+        "an NVRM Xid line whose code cannot be parsed is still an Xid, unparsed");
+  check(!ClassifyLine("a line that mentions Xid but never NVRM:", &s),
+        "Xid alone, with no NVRM: prefix, is not an Xid (and names no other class)");
+  check(ClassifyLine("pcieport 0000:00:01.0: AER: Uncorrected (Fatal) error received: 0000:01:00.0", &s) &&
+            s.family == "host" && s.cls == "aer_uncorrected_fatal" && s.counter == "aer_uncorrected" &&
+            s.severity == kernsig::kFatal && s.pci.empty(),
+        "a fatal AER report is one host class, never attributed to a GPU");
 }
 
 void testNormalizePci() {
   check(NormalizePci("00000000:01:00.0") == "0000:01:00.0", "NVML's eight-digit domain is trimmed");
   check(NormalizePci("0000:C1:00") == "0000:c1:00.0", "lower case, and a missing function is 0");
   check(NormalizePci("0001:01:00.0") == "0001:01:00.0", "a real non-zero domain is kept");
+}
+
+void testTallyObserveNvidiaCountsEveryXidFamilyLine() {
+  Tally t;
+  t.ObserveNvidia("NVRM: Xid (0000:01:00) 31 a shape no driver printed"); // unparsed
+  t.ObserveNvidia("nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 28002, Fatal, Link 5");
+  check(t.xidCount == 1, "an unparsed Xid counts, an SXid does not (it is a host class)");
+  check(!t.haveLastXidCode, "no code is claimed for an unparsed Xid");
+  check(t.Count("sxid") == 1 && t.Count("fatal") == 1 && t.xidFatal == 0,
+        "the fatal SXid is counted once, in sxid and fatal, never as a GPU's fatal Xid");
 }
 
 void testTallyObserveAmdgpuCountsOnlyFatalLines() {
@@ -285,7 +249,7 @@ void testAXidBeforeTheWindowIsNotCountedAndOneDuringItIs() {
   appendTo(path, "NVRM: Xid (PCI:0000:02:00): 48, this happened during the window\n");
 
   Tally t;
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
 
   check(t.xidCount == 1, "exactly the during-window Xid was counted, not the before-window one");
   check(t.haveLastXidCode && t.lastXidCode == 48,
@@ -306,7 +270,7 @@ void testAQuietWindowReportsZeroNeverAbsence() {
 
   appendTo(path, "an ordinary, uninteresting kernel line\n");
   Tally t;
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
   check(t.xidCount == 0, "nothing Xid-shaped arrived during the window");
   check(!t.haveLastXidCode, "no code to report when nothing was observed");
 
@@ -325,11 +289,11 @@ void testTwoDrainsDoNotDoubleCount() {
 
   appendTo(path, "NVRM: Xid: 13, first period\n");
   Tally t;
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
   check(t.xidCount == 1, "first drain sees the first period's Xid");
 
   appendTo(path, "NVRM: Xid: 79, second period\n");
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
   check(t.xidCount == 2, "second drain ADDS the second period's Xid rather than re-seeing the first");
   check(t.lastXidCode == 79, "the running tally's last code reflects the most recent drain");
 
@@ -357,12 +321,12 @@ void testARecordSplitAcrossTwoDrainsIsSeenOnceWhole() {
   // the fd and must hold them, not discard them.
   appendTo(path, "3,1,1,-;NVRM: Xi");
   Tally t;
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
   check(t.xidCount == 0, "a partial record is not visited early");
 
   // The writer finishes the record; the second drain must reunite the halves.
   appendTo(path, "d (PCI:0000:01:00): 62, thermal shutdown\n");
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
   check(t.xidCount == 1,
         "the split record was counted exactly once, whole — a head discarded at the first drain "
         "would have lost this Xid entirely");
@@ -390,7 +354,7 @@ void testANewlineFreeSourceIsDroppedNotGroundForever() {
   // ever produces.
   appendTo(path, std::string(100 * 1024, 'x'));
   Tally t;
-  w.Collect([&](const std::string &line) { t.ObserveNvidia(line); });
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
   check(w.Dropped(), "a source that never yields a newline is declared dropped, not trusted");
   check(t.xidCount == 0, "and nothing was fabricated from the garbage");
 
@@ -413,25 +377,157 @@ void testCollectOnAnUnavailableWatchIsANoOp() {
   Watch w;
   Tally t;
   bool called = false;
-  w.Collect([&](const std::string &) { called = true; });
+  w.Collect([&](const Record &) { called = true; });
   check(!called, "Collect on an unavailable probe never invokes the callback");
   check(t.xidCount == 0 && !t.haveLastXidCode, "and the tally stays exactly as it started");
+  unsetenv("BURNIN_KMSG_PATH");
+}
+
+// ── the shared pattern table, against the cross-language fixtures ───────────
+//
+// testdata/kmsg/expected.tsv is asserted by runners/host-health/kmw_test.go
+// against the Go matcher and here against this one. A driver generation that
+// changes a line shape is then fixed once, in the table, in both languages.
+
+std::string readFile(const std::string &path) {
+  std::ifstream f(path, std::ios::binary);
+  std::string out((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  return out;
+}
+
+const char *kFixtures = "../../../testdata/kmsg/";
+
+Tally tallyFixture(const std::string &name, bool amd = false) {
+  Tally t;
+  const std::string content = readFile(std::string(kFixtures) + name);
+  VisitKmsgChunk(content, [&](const Record &r) {
+    if (amd) {
+      t.ObserveAmdgpu(r);
+    } else {
+      t.ObserveNvidia(r);
+    }
+  });
+  return t;
+}
+
+// rows returns the non-comment rows of a contract file, split on tabs.
+std::vector<std::vector<std::string>> rows(const std::string &name) {
+  std::vector<std::vector<std::string>> out;
+  const std::string text = readFile(std::string(kFixtures) + name);
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t nl = text.find('\n', pos);
+    if (nl == std::string::npos) nl = text.size();
+    const std::string line = text.substr(pos, nl - pos);
+    pos = nl + 1;
+    if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> f;
+    size_t start = 0;
+    for (;;) {
+      size_t tab = line.find('\t', start);
+      f.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+      if (tab == std::string::npos) break;
+      start = tab + 1;
+    }
+    out.push_back(f);
+  }
+  return out;
+}
+
+long counter(const Tally &t, const std::string &name) {
+  if (name == "xid_fatal") return t.xidFatal;
+  if (name == "amdgpu_fatal") return t.amdFatal;
+  return t.Count(name);
+}
+
+// THE ONE-CLASS-PER-LINE CONTRACT: every record of classes.tsv classifies here
+// exactly as the Go matcher classifies it (runners/host-health/kmw_test.go).
+void testEveryFixtureLineHasExactlyTheContractedClass() {
+  const auto want = rows("classes.tsv");
+  check(want.size() > 40, "classes.tsv was found and lists the corpus (the test runs from runners/<kind>/kmsg)");
+  std::map<std::string, std::string> byRecord;
+  for (const auto &f : want) {
+    if (f.size() != 5) {
+      check(false, "classes.tsv row has five fields");
+      continue;
+    }
+    byRecord[f[0] + "/" + f[1]] = f[2] + " " + f[3] + " " + f[4];
+  }
+  std::map<std::string, bool> files;
+  for (const auto &f : want) files[f[0]] = true;
+  size_t seen = 0;
+  for (const auto &file : files) {
+    VisitKmsgChunk(readFile(std::string(kFixtures) + file.first), [&](const Record &r) {
+      const std::string key = file.first + "/" + std::to_string(r.seq);
+      Signature s;
+      const std::string got = ClassifyLine(r.msg, &s) ? s.family + " " + s.cls + " " + SeverityName(s.severity) : "- - -";
+      auto it = byRecord.find(key);
+      if (it == byRecord.end()) {
+        check(false, (key + " is not in classes.tsv").c_str());
+        return;
+      }
+      ++seen;
+      check(got == it->second, (key + ": got '" + got + "', want '" + it->second + "'").c_str());
+    });
+  }
+  check(seen == byRecord.size(), "every classes.tsv record was found in its fixture");
+}
+
+void testSharedFixturesMatchTheCrossLanguageCounters() {
+  const auto want = rows("expected.tsv");
+  check(!want.empty(), "expected.tsv held rows; the contract checked something");
+  for (const auto &f : want) {
+    if (f.size() != 3) {
+      check(false, "expected.tsv row has three fields");
+      continue;
+    }
+    const long n = std::strtol(f[2].c_str(), nullptr, 10);
+    Tally t = tallyFixture(f[0]);
+    const long got = counter(t, f[1]);
+    check(got == n, (f[0] + ": " + f[1] + " == " + f[2] + " (got " + std::to_string(got) + ")").c_str());
+  }
+}
+
+void testXidCountIsDerivedFromTheTableForBothVendors() {
+  Tally n = tallyFixture("nvidia.log");
+  check(n.xidCount == n.Count("xid") && n.xidCount == 2, "NVIDIA xid_count is the table's xid counter");
+  check(n.haveLastXidCode && n.lastXidCode == 79, "the last Xid code is extracted (79)");
+  Tally a = tallyFixture("amd.log", /*amd=*/true);
+  check(a.xidCount == 1 && a.xidCount == a.amdFatal, "AMD xid_count counts the one amdgpu-fatal line (GPU reset begin)");
+  Tally h = tallyFixture("healthy.log");
+  check(h.xidCount == 0 && h.Count("fatal") == 0, "a healthy boot counts nothing");
+}
+
+void testEvidenceLinesNameTheClassesAndTheResumePoint() {
+  const std::string path = tempPath();
+  mustWrite(path, "3,1,10,-;history\n");
+  setenv("BURNIN_KMSG_PATH", path.c_str(), 1);
+  Watch w;
+  check(w.Available(), "the probe opened the fixture file");
+  appendTo(path, "3,7,20,-;NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus.\n");
+  Tally t;
+  w.Collect([&](const Record &r) { t.ObserveNvidia(r); });
+  check(w.HaveLastSeq() && w.LastSeq() == 7, "LastSeq is the newest sequence number consumed (7)");
+  const std::string ev = EvidenceLines(t, w);
+  check(t.xidFatal == 1, "the fatal Xid is counted");
+  check(ev.find("kernel_fatal_errors=1\n") != std::string::npos, "a fell-off-the-bus Xid is a fatal error");
+  check(ev.find("kmsg_sxid_events=0\n") != std::string::npos, "every host counter prints, zero included");
+  check(ev.find("kmsg_last_seq=7\n") != std::string::npos, "the resume point is emitted");
+  check(ev.find("kmsg_event_detail=[fatal fell_off_bus seq=7]") != std::string::npos, "the raw line is kept as evidence");
+  unlink(path.c_str());
   unsetenv("BURNIN_KMSG_PATH");
 }
 
 } // namespace
 
 int main() {
-  testContainsCI();
-  testMatchesAllIsAndAcrossPatternsOrAcrossSets();
-  testLineHasXid();
-  testExtractXidCode();
   testParseKmsgRecord();
   testVisitKmsgChunkSplitsAndSkipsContinuations();
   testVisitKmsgChunkHoldsBackPartialRecord();
   testTallyAccumulatesCumulativelyAcrossCalls();
   testClassifyLine();
   testNormalizePci();
+  testTallyObserveNvidiaCountsEveryXidFamilyLine();
   testTallyObserveAmdgpuCountsOnlyFatalLines();
   testFatalXidIsAttributedByPciToTheDevicesUnderTest();
   testUnattributedFatalCountsAgainstTheDevicesUnderTest();
@@ -443,6 +539,10 @@ int main() {
   testANewlineFreeSourceIsDroppedNotGroundForever();
   testAMissingPathIsUnavailableWithAReason();
   testCollectOnAnUnavailableWatchIsANoOp();
+  testEveryFixtureLineHasExactlyTheContractedClass();
+  testSharedFixturesMatchTheCrossLanguageCounters();
+  testXidCountIsDerivedFromTheTableForBothVendors();
+  testEvidenceLinesNameTheClassesAndTheResumePoint();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

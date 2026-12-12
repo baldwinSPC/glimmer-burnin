@@ -1,0 +1,114 @@
+package nodetelemetry
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The gpu source reads what the node can read about an accelerator without a
+// vendor library: the amdgpu hwmon device. NVIDIA readings need NVML in
+// process; until that reader is wired in, each NVIDIA device is recorded
+// unreadable with that reason rather than skipped, so its absence is visible
+// in every window's evidence. Vendor ECC/RAS sources add their own files.
+func init() {
+	for _, f := range []Field{
+		{Name: "gpu.edgeTempC", Kind: Gauge, Help: "amdgpu hwmon temperature labelled edge"},
+		{Name: "gpu.junctionTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuJunctionTempC",
+			Help: "amdgpu hwmon temperature labelled junction (hotspot)"},
+		{Name: "gpu.memTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuMemTempC",
+			Help: "amdgpu hwmon temperature labelled mem (HBM)"},
+		{Name: "gpu.powerW", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuPowerW",
+			Help: "amdgpu hwmon power1_average, else power1_input (µW)"},
+	} {
+		f.Source, f.Instance = "gpu", "device"
+		RegisterField(f)
+	}
+	RegisterCollector(gpuCollector{})
+}
+
+var gpuTempLabels = map[string]string{"edge": "gpu.edgeTempC", "junction": "gpu.junctionTempC", "mem": "gpu.memTempC"}
+
+var gpuFields = []string{"gpu.edgeTempC", "gpu.junctionTempC", "gpu.memTempC", "gpu.powerW"}
+
+type gpuCollector struct{}
+
+func (gpuCollector) Name() string { return "gpu" }
+
+func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
+	root := filepath.Join(env.Sysfs(), "bus", "pci", "devices")
+	ents, _ := os.ReadDir(root)
+	addrs := make([]string, 0, len(ents))
+	for _, e := range ents {
+		addrs = append(addrs, e.Name())
+	}
+	sort.Strings(addrs)
+	found := false
+	for _, addr := range addrs {
+		dev := filepath.Join(root, addr)
+		if !strings.HasPrefix(readString(filepath.Join(dev, "class")), "0x03") &&
+			!strings.HasPrefix(readString(filepath.Join(dev, "class")), "0x1200") {
+			continue // not a display or processing accelerator
+		}
+		switch readString(filepath.Join(dev, "vendor")) {
+		case "0x1002":
+			found = true
+			amdgpuHwmon(dev, addr, s)
+		case "0x10de":
+			found = true
+			for _, f := range gpuFields {
+				s.Unread(f, addr, "NVIDIA: needs an in-process NVML reader, not yet wired into the node sampler")
+			}
+		}
+	}
+	if !found {
+		for _, f := range gpuFields {
+			s.Unread(f, "", "no AMD or NVIDIA accelerator on the PCI bus")
+		}
+	}
+}
+
+func amdgpuHwmon(dev, addr string, s *Sample) {
+	hw, _ := filepath.Glob(filepath.Join(dev, "hwmon", "hwmon*"))
+	sortNumeric(hw)
+	var dir string
+	for _, d := range hw {
+		if readString(filepath.Join(d, "name")) == "amdgpu" {
+			dir = d
+			break
+		}
+	}
+	if dir == "" {
+		for _, f := range gpuFields {
+			s.Unread(f, addr, "no amdgpu hwmon device (driver not bound)")
+		}
+		return
+	}
+	got := map[string]bool{}
+	for _, t := range hwmonTemps(dir) {
+		f, ok := gpuTempLabels[t.label]
+		if !ok {
+			continue
+		}
+		got[f] = true
+		if t.err != nil {
+			s.Unread(f, addr, why(dir, t.err))
+			continue
+		}
+		s.Set(f, addr, t.c)
+	}
+	for label, f := range gpuTempLabels {
+		if !got[f] {
+			s.Unread(f, addr, dir+": no temperature labelled "+label)
+		}
+	}
+	for _, name := range []string{"power1_average", "power1_input"} {
+		if v, err := readInt(filepath.Join(dir, name)); err == nil {
+			s.Set("gpu.powerW", addr, float64(v)/1e6)
+			return
+		}
+	}
+	s.Unread("gpu.powerW", addr, dir+": neither power1_average nor power1_input is readable")
+}

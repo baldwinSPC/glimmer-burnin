@@ -27,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -38,30 +39,59 @@ func logf(format string, args ...any) {
 
 // sanitize keeps a value on one line. A metric value that contained a newline
 // would be read by the parser as two lines, and the second one — a fragment of
-// somebody's error string — would become the run's Message.
+// somebody's error string — would become the run's Message. Every control
+// character becomes a space and the value is capped at maxValueBytes.
 func sanitize(s string) string {
+	return clipValue(collapseControls(s), maxValueBytes)
+}
+
+// flatten is sanitize under the name host-health's evidence printers use. The
+// two were once different caps (300 and none); there is now one rule, in Go
+// and C++ alike, so a value prints the same whichever language printed it.
+func flatten(s string) string {
+	return sanitize(s)
+}
+
+// maxValueBytes caps every printed value. It is THE value cap of the runner
+// contract (docs/runner-contract.md), and the C++ runners' sanitizeValue
+// (device_fold.h) uses the same number and the same "..." marker;
+// runners/valuecap_test.go holds all of them to the document. Generous,
+// because a value's tail is often the point (host-health's source details end
+// with the remedy); bounded, so that no single line can crowd the settled
+// metrics and the verdict marker out of a byte-limited log read.
+const maxValueBytes = 4096
+
+// clipMarker ends a value that was cut. ASCII, and the same bytes in C++.
+const clipMarker = "..."
+
+// collapseControls turns every control character (C0 such as newline, CR, tab, ESC and
+// NUL; DEL; C1 such as NEL) and the Unicode line and paragraph separators into
+// whitespace, then collapses each run of whitespace to one space. Nothing a
+// reader might take as a line break, or a terminal as a command, survives.
+func collapseControls(s string) string {
 	s = strings.Map(func(r rune) rune {
-		switch r {
-		case '\n', '\r', '\t':
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	const max = 300
-	if len(s) > max {
-		// Cut on a rune boundary. DCGM's own prose is ASCII, but the reasons
-		// this runner builds are not — they join with an em dash — and a byte
-		// slice landing mid-sequence would put a replacement character into a
-		// metric value, i.e. corrupt the very field a human reads to find out
-		// why a node failed.
-		cut := max
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut] + "…"
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// clipValue cuts s to at most max bytes, on a rune boundary, and marks the cut.
+// DCGM's own prose is ASCII, but the reasons the runners build are not — they
+// join with an em dash — and a byte slice landing mid-sequence would put a
+// replacement character into a metric value, i.e. corrupt the very field a
+// human reads to find out why a node failed.
+func clipValue(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return s
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + clipMarker
 }
 
 // metric prints one key=value line on stdout — SANITIZED, always.
@@ -74,6 +104,30 @@ func sanitize(s string) string {
 // here now so it cannot be un-learned per runner.
 func metric(key, value string) {
 	fmt.Printf("%s=%s\n", key, sanitize(value))
+}
+
+// heartbeat is a loop's proof of progress: heartbeatSeq, a counter the loop
+// doing the work prints once per iteration (one window, one pass). The
+// operator's watchdog, and `burnin run`'s, read it while the runner is live and
+// record the attempt as an Error (HeartbeatLost) once it stops advancing for
+// longer than the test's heartbeatTimeoutSeconds — so a wedged loop costs one
+// bound instead of the rest of the deadline.
+//
+// It is a counter the LOOP advances, deliberately not a ticker goroutine: a
+// goroutine keeps ticking while the loop it vouches for is stuck in a hung
+// syscall or a tool that never returns, which is exactly the case the watchdog
+// exists to see. A loop iterating faster than every few seconds should beat on
+// a coarser boundary of its own; the counter has no clock so that this file
+// stays free of one. Not safe for concurrent use.
+type heartbeat struct{ seq int64 }
+
+// beat prints the next heartbeatSeq.
+func (h *heartbeat) beat() {
+	if h == nil {
+		return
+	}
+	h.seq++
+	metric("heartbeatSeq", strconv.FormatInt(h.seq, 10))
 }
 
 // envInt reads a positive integer from the environment, or falls back — and
@@ -98,4 +152,63 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// expectedHardwareAbsent prefixes the message of a Fail that says "the node is
+// known to carry accelerators this runner cannot see". It is the word the
+// operator and the device_fold.h runners use for the same fault.
+const expectedHardwareAbsent = "ExpectedHardwareAbsent"
+
+// acceleratorShortfall decides whether a runner that SAW `visible` accelerators
+// has found a fault instead of a test that does not apply. expectedRaw is
+// BURNIN_EXPECTED_ACCELERATORS (how many the operator knows the node carries;
+// unset or 0 means unknown, and nothing is expected); limitsRaw and
+// limitNames are BURNIN_RESOURCE_LIMITS and this runner's vendor's accelerator
+// resource names, so a pod handed one card of eight is not short seven. Mirrors
+// planIteration in device_fold.h, which the C++ runners use.
+//
+// It returns the Fail message, or "" when nothing is missing. A non-nil error
+// means the expectation itself is garbled: an Error, never a guess.
+func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limitsRaw string, limitNames ...string) (string, error) {
+	expectedRaw = strings.TrimSpace(expectedRaw)
+	if expectedRaw == "" {
+		return "", nil
+	}
+	expected, err := strconv.Atoi(expectedRaw)
+	if err != nil || expected < 0 {
+		return "", fmt.Errorf("BURNIN_EXPECTED_ACCELERATORS=%q is not a whole number; what the node carries cannot be established", expectedRaw)
+	}
+	required := expected
+	if limitsSet {
+		allocated := 0
+		for _, item := range strings.Split(limitsRaw, ",") {
+			name, qty, ok := strings.Cut(item, "=")
+			if !ok {
+				continue
+			}
+			for _, want := range limitNames {
+				if name == want {
+					if n, err := strconv.Atoi(qty); err == nil && n > 0 {
+						allocated += n
+					}
+				}
+			}
+		}
+		if allocated < required {
+			required = allocated
+		}
+	}
+	if required <= visible {
+		return "", nil
+	}
+	return fmt.Sprintf("%s: the node is known to carry %d accelerator(s) (BURNIN_EXPECTED_ACCELERATORS) and this pod should reach %d, "+
+		"but %d are visible; devicesMissing=%d — a device the node carries and the container cannot see is a fault, "+
+		"not a test that does not apply", expectedHardwareAbsent, expected, required, visible, required-visible), nil
+}
+
+// acceleratorShortfallFromEnv is acceleratorShortfall over the process
+// environment.
+func acceleratorShortfallFromEnv(visible int, limitNames ...string) (string, error) {
+	limits, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
+	return acceleratorShortfall(visible, os.Getenv("BURNIN_EXPECTED_ACCELERATORS"), set, limits, limitNames...)
 }

@@ -18,6 +18,14 @@ on:
         description: 'Release tag to publish the chart for (e.g. v0.10.5). Must equal the chart version (without the v) and appVersion in Chart.yaml, and must not already exist.'
         required: true
         type: string
+  # Called by release.yml after the operator image of the same tag exists. The
+  # guard, environment and permissions below apply to a called run unchanged.
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release tag to publish the chart for (e.g. v0.10.5).'
+        required: true
+        type: string
 
 # Nothing is granted at the workflow level; every job states what it uses.
 permissions:

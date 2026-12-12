@@ -40,23 +40,6 @@ int main() {
   CHECK(s.points().front().t == 0.0f, "first point t=%f", s.points().front().t);
   CHECK(s.points().back().t > total * 0.9f, "last point t=%f does not reach the end", s.points().back().t);
 
-  // Drift: a clock sliding from 2400 to 2000 is negative; a flat one is 0;
-  // warm-up points are excluded; under four points is not judged.
-  soakseries::Series slide;
-  for (int i = 0; i < 3; ++i) slide.add(pt(i, 900, /*warm=*/true));
-  for (int i = 0; i < 8; ++i) slide.add(pt(3 + i, i < 4 ? 2400 : 2000));
-  double d = 0;
-  CHECK(soakseries::smClockDriftPct(slide, &d), "drift not computed");
-  CHECK(std::abs(d - (-100.0 * 400 / 2400)) < 1e-9, "drift %f", d);
-
-  soakseries::Series flat;
-  for (int i = 0; i < 6; ++i) flat.add(pt(i, 2450));
-  CHECK(soakseries::smClockDriftPct(flat, &d) && d == 0.0, "flat drift %f", d);
-
-  soakseries::Series tiny;
-  for (int i = 0; i < 3; ++i) tiny.add(pt(i, 2450));
-  CHECK(!soakseries::smClockDriftPct(tiny, &d), "three points were judged");
-
   // Artifact: fenced, within budget, absent fields omitted rather than zeroed.
   soakseries::Point withTemp = pt(1, 2400);
   withTemp.haveTemp = true;

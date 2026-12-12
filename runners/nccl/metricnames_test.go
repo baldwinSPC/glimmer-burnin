@@ -107,6 +107,25 @@ func TestSweepLinesAreNotParsedAsMetrics(t *testing.T) {
 	}
 }
 
+// Every measurand this runner emits at Group scope must say how it combines
+// across ranks (issue #121). An unclassified key survives only while the ranks
+// agree and is dropped the moment they do not, so a runner that grows a
+// per-node reading without a registered Combination turns a healthy collective
+// into a spurious unmeasurable. The operator elects each key by its registered
+// rule rather than by which rank wrote it; this keeps this runner inside it.
+func TestEmittedMetricsHaveAnAcrossRankRule(t *testing.T) {
+	res := runner.Parse(kind, clientStdout, 0)
+	if len(res.Metrics) == 0 {
+		t.Fatal("no metrics parsed; the guard would assert nothing")
+	}
+	for name := range res.Metrics {
+		if contract.CombinationFor(name) == contract.CombineUnclassified {
+			t.Errorf("%s has no Combination in pkg/contract; a rank-dependent value would be dropped "+
+				"as unmeasurable at Group scope instead of combined (see issue #121)", name)
+		}
+	}
+}
+
 func TestEmittedMetricsAreThresholdable(t *testing.T) {
 	for _, name := range []string{"busBandwidthGBs", "algBandwidthGBs", "latencyUs", "miscompares"} {
 		if !contract.SafeToThresholdOn(name) {

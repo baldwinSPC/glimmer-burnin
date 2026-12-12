@@ -241,6 +241,11 @@ void testMatrixPath() {
 	// not a path that compiles out.
 	check(matrixPathFor(parseGfx("gfx908")) == MatrixPath::None, "gfx908 has no bf16_1k MFMA");
 	check(matrixPathFor(parseGfx("gfx1200")) == MatrixPath::None, "gfx12 has other WMMA builtins");
+	// gfx1250 (Instinct MI450 series, the Helios rack's part) has matrix cores,
+	// and neither of this source's kernels is written for it: in scope, no
+	// path, so an Error (unjudged), never a Skip or a gfx11/CDNA kernel.
+	check(scopeOf(parseGfx("gfx1250")) == Scope::InScope, "gfx1250 is in scope for matrix cores");
+	check(matrixPathFor(parseGfx("gfx1250")) == MatrixPath::None, "no kernel here is written for gfx1250");
 	check(matrixPathFor(parseGfx("gfx1030")) == MatrixPath::None, "gfx1030 -> None");
 	check(matrixPathFor(parseGfx("gfx906")) == MatrixPath::None, "gfx906 -> None");
 	check(matrixPathFor(parseGfx("nonsense")) == MatrixPath::None, "unparseable -> None");

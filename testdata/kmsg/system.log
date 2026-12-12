@@ -1,0 +1,9 @@
+6,500,1000000,-;Linux version 6.8.0
+4,501,80000000,-;mlx5_core 0000:41:00.0: mlx5_health_check_fatal_sensors:  health compromised - reached miss count
+3,502,81000000,-;watchdog: BUG: soft lockup - CPU#4 stuck for 26s! [kworker/4:1:123]
+3,503,82000000,-;INFO: task kworker/u16:2:1234 blocked for more than 120 seconds.
+3,504,83000000,-;rcu: INFO: rcu_sched self-detected stall on CPU
+3,505,84000000,-;Out of memory: Killed process 4242 (stressapptest) total-vm:1000kB
+3,506,85000000,-;thermal thermal_zone0: critical temperature reached (105 C), shutting down
+3,507,86000000,-;mce: [Hardware Error]: CPU 3: Machine Check Exception: 4 Bank 7: be00000000800400
+6,508,87000000,-;CPU0: Core temperature/speed normal

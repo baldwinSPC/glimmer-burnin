@@ -42,6 +42,11 @@ const (
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
 	powerSwingRocmDir  = "../power-swing-rocm"
+	pcieLinkDir        = "../pcie-link-soak"
+	pcieLinkRocmDir    = "../pcie-link-soak-rocm"
+	p2pLinkSoakDir     = "../p2p-link-soak"
+	p2pLinkSoakRocmDir = "../p2p-link-soak-rocm"
+	cpuBenchDir        = "../cpu-bench"
 )
 
 // sharedSources are byte-identical in both runner directories. They are copies
@@ -92,9 +97,10 @@ func TestSharedSoakSourcesAreIdentical(t *testing.T) {
 
 // TestKmsgWatchIsIdenticalAcrossEverySoakRunner is the N-WAY version of the
 // check above, for the one file kmsg/kmsg_watch.h's own header comment
-// promises is identical everywhere: thermal-soak, gpu-burn, power-swing, and
-// all three -rocm counterparts. Six today; the count is not the point,
-// agreement is.
+// promises is identical everywhere: thermal-soak, gpu-burn, power-swing, all
+// three -rocm counterparts, and cpu-bench, which reads host machine checks
+// through the same Watch. Seven today; the count is not the point, agreement
+// is.
 //
 // It lives here rather than in runners/sharedsource_test.go because that
 // guard's scan is deliberately top-level-only (os.ReadDir, no recursion), so a
@@ -117,6 +123,14 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
 		"power-swing-rocm":  powerSwingRocmDir,
+		// Not soak engines, but the same window-scoped kernel-log watch (#942).
+		"pcie-link-soak":      pcieLinkDir,
+		"pcie-link-soak-rocm": pcieLinkRocmDir,
+		// Not soak_core engines, but the same kernel-log watch over their own
+		// peer-link soak window (#941).
+		"p2p-link-soak":      p2pLinkSoakDir,
+		"p2p-link-soak-rocm": p2pLinkSoakRocmDir,
+		"cpu-bench":          cpuBenchDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))
@@ -149,83 +163,35 @@ func sortedDirNames(m map[string]string) []string {
 	return out
 }
 
-// nvmlConstantPattern finds the NVML ABI constants a runner header declares —
-// the enumerators inside the enum blocks, one per line or several to a line.
-var nvmlConstantPattern = regexp.MustCompile(`\b(k[A-Z][A-Za-z0-9]*)\s*=\s*([^,;}]+?)\s*[,;}]`)
-
-// nvmlConstants extracts those constants as name -> value.
-func nvmlConstants(t *testing.T, path string) map[string]string {
-	t.Helper()
-	src, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading %s: %v", path, err)
-	}
-	out := map[string]string{}
-	for _, m := range nvmlConstantPattern.FindAllStringSubmatch(string(src), -1) {
-		out[m[1]] = m[2]
-	}
-	if len(out) == 0 {
-		t.Fatalf("no NVML constants found in %s; the extraction pattern no longer matches the source", path)
-	}
-	return out
-}
-
-// TestClockprobeNvmlHeaderIsASubsetOfTheSoakHeader is the third copy of this
-// header, and the one the byte-comparison above cannot cover.
+// TestEveryCudaRunnerCarriesTheOneNvmlHeader names the runners that resolve
+// NVML through nvml_dynamic.h and holds each copy byte-identical to this
+// runner's.
 //
-// runners/clockprobe carries its own nvml_dynamic.h. It is deliberately SMALLER
-// than the soak runners' — it has no reason to resolve the two ECC entry points
-// — so the two files must not be identical and cannot be compared as bytes. What
-// must hold is that where they overlap they AGREE, because these are ABI
-// constants: a throttle-reason bit or an nvmlReturn_t code that differs between
-// two copies makes one runner mis-read the driver's answer. Nothing at runtime
-// would catch that. The reason bitmask in particular is what separates "slow
-// because it is hot" from "slow because the power contract collapsed", so a
-// shifted bit turns a thermal verdict into a power one against real hardware.
-func TestClockprobeNvmlHeaderIsASubsetOfTheSoakHeader(t *testing.T) {
-	soak := nvmlConstants(t, filepath.Join(thermalSoakDir, "nvml_dynamic.h"))
-	probe := nvmlConstants(t, filepath.Join(clockprobeDir, "nvml_dynamic.h"))
-
-	for _, name := range sortedNames(probe) {
-		want, ok := soak[name]
-		if !ok {
-			t.Errorf("clockprobe/nvml_dynamic.h declares %s, which the soak header does not. "+
-				"These headers describe one ABI; a constant that exists in only one copy is either "+
-				"a name the other should have or a name that no longer means anything.", name)
-			continue
-		}
-		if probe[name] != want {
-			t.Errorf("NVML constant %s is %q in clockprobe/nvml_dynamic.h and %q in the soak header. "+
-				"These are driver ABI values: two copies disagreeing means one runner mis-reads what "+
-				"the driver returned, and no runtime check would notice.", name, probe[name], want)
-		}
-	}
-
-	// The subset claim is stated in the soak header's own comment. If the two
-	// files ever become identical, that comment is wrong and the cheaper
-	// byte-comparison should be used instead.
-	a, err := os.ReadFile(filepath.Join(thermalSoakDir, "nvml_dynamic.h"))
+// clockprobe and gemm-sweep used to carry a SUBSET without the ECC entry
+// points, checked here constant by constant. #952 gave them, vram-pattern and
+// memory-bw the memory-health reads (mem_health.h), so there is now one
+// header. runners/sharedsource_test.go already refuses two copies that differ,
+// but it is derived from filenames: a deleted or renamed copy would simply stop
+// being shared and that sweep would pass. These are ABI constants — a shifted
+// throttle bit or memory-location value makes a runner mis-read the driver and
+// nothing at runtime would notice — so the list is named.
+func TestEveryCudaRunnerCarriesTheOneNvmlHeader(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join(thermalSoakDir, "nvml_dynamic.h"))
 	if err != nil {
 		t.Fatalf("reading the soak header: %v", err)
 	}
-	b, err := os.ReadFile(filepath.Join(clockprobeDir, "nvml_dynamic.h"))
-	if err != nil {
-		t.Fatalf("reading the clockprobe header: %v", err)
+	for _, dir := range []string{gpuBurnDir, powerSwingDir, clockprobeDir, "../gemm-sweep", "../vram-pattern", "../memory-bw",
+		"../compute-smoke", "../compute-smoke-sm10x"} {
+		got, err := os.ReadFile(filepath.Join(dir, "nvml_dynamic.h"))
+		if err != nil {
+			t.Errorf("%s must carry nvml_dynamic.h: %v", dir, err)
+			continue
+		}
+		if string(got) != string(want) {
+			t.Errorf("%s/nvml_dynamic.h differs from thermal-soak's; it is one NVML ABI and must stay "+
+				"byte-identical (copy it, do not edit one side)", dir)
+		}
 	}
-	if string(a) == string(b) {
-		t.Errorf("clockprobe/nvml_dynamic.h is now byte-identical to the soak header; add it to " +
-			"sharedSources so the cheaper comparison covers it, and drop the subset wording from " +
-			"the header comment")
-	}
-}
-
-func sortedNames(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // emittedKeyPattern finds every metric key a runner can print. The '=' is part
@@ -516,6 +482,72 @@ func rawFor(m map[string]string, want string) string {
 	return ""
 }
 
+// TestExtendedTelemetryKeysLandOnRegisteredNames pins the NVML telemetry the
+// soak engine reads beyond its sampled fields (#652): each raw key it can print
+// must canonicalise, in every soak kind, to the registry name below, and the
+// printed-key table must list exactly the keys the fold table folds, or a
+// metric would be folded and never printed (or the reverse).
+func TestExtendedTelemetryKeysLandOnRegisteredNames(t *testing.T) {
+	want := map[string]string{
+		"peak_mem_temp_c":         "peakMemTempC",
+		"min_thermal_margin_c":    "minThermalMarginC",
+		"peak_fan_speed_pct":      "peakFanSpeedPct",
+		"power_violation_s":       "powerViolationS",
+		"thermal_violation_s":     "thermalViolationS",
+		"board_limit_violation_s": "boardLimitViolationS",
+		"reliability_violation_s": "reliabilityViolationS",
+		"min_pcie_link_gen":       "minPcieLinkGen",
+		"min_pcie_link_width":     "minPcieLinkWidth",
+		"max_pcie_link_gen":       "maxPcieLinkGen",
+		"max_pcie_link_width":     "maxPcieLinkWidth",
+		"pcie_replay_count":       "pcieReplayErrors",
+		"enforced_power_limit_w":  "enforcedPowerLimitW",
+		"default_power_limit_w":   "defaultPowerLimitW",
+		"power_limit_ratio_pct":   "powerLimitRatioPct",
+	}
+	for _, kind := range []string{"thermal-soak", "gpu-burn", "power-swing"} {
+		for raw, canon := range want {
+			res := runner.Parse(kind, raw+"=1\n", 0)
+			if _, ok := res.Metrics[canon]; !ok || len(res.Metrics) != 1 {
+				t.Errorf("%s: %q parsed to %v, want exactly %q", kind, raw, res.Metrics, canon)
+			}
+			na := runner.Parse(kind, raw+"=n/a\n", 0)
+			if !na.IsUnmeasurable(canon) {
+				t.Errorf("%s: %q=n/a was not recorded as unmeasurable", kind, raw)
+			}
+			if _, ok := contract.Lookup(canon); !ok {
+				t.Errorf("%q is not registered", canon)
+			}
+		}
+	}
+
+	src, err := os.ReadFile(filepath.Join(thermalSoakDir, "soak_core.cuh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fold := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\{"([a-z0-9_]+)", devices::Fold::(?:Min|Max|Sum)\}`).FindAllStringSubmatch(string(src), -1) {
+		if _, ok := want[m[1]]; ok {
+			fold[m[1]] = true
+		}
+	}
+	printed := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\{"([a-z0-9_]+)=", "([a-z0-9_]+)=", \d, kSrc\w+, (?:true|false)\}`).FindAllStringSubmatch(string(src), -1) {
+		printed[m[1]] = true
+		if m[2] != m[1]+"_worst_device_index" {
+			t.Errorf("%s: worst-device key is %q, want %s_worst_device_index", m[1], m[2], m[1])
+		}
+	}
+	for raw := range want {
+		if !fold[raw] {
+			t.Errorf("%s is not in kTelemetryFold", raw)
+		}
+		if !printed[raw] {
+			t.Errorf("%s is not in kTeleOut, so it would be folded and never printed", raw)
+		}
+	}
+}
+
 // TestPowerSwingRocmSpeaksTheSameSwingVocabulary holds the AMD power-swing image
 // to the NVIDIA one's duty-cycle keys. Both are selected for ONE kind through
 // imagesByVendor and parsed by ONE alias table, so a swing key spelled
@@ -581,4 +613,150 @@ func containsString(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestBothPowerSwingImagesShareTheRackBarrier holds the Group-scope start
+// barrier to ONE implementation. Both power-swing images are dispatched for
+// one Group test, and the ranks of a mixed group speak this protocol to each
+// other, so a fix in one copy and not the other is two images that cannot
+// rendezvous — or, worse, that agree on a start computed two ways. The
+// generic guard in runners/sharedsource_test.go would also catch drift; this
+// one names the pair, so deleting a copy fails rather than passes.
+//
+// Each image must also print the barrier's figures under the same names in
+// its soak swing, so a Group result folds them whichever vendor ran.
+func TestBothPowerSwingImagesShareTheRackBarrier(t *testing.T) {
+	const name = "rack_barrier.h"
+	a, err := os.ReadFile(filepath.Join(powerSwingDir, name))
+	if err != nil {
+		t.Fatalf("reading power-swing/%s: %v", name, err)
+	}
+	b, err := os.ReadFile(filepath.Join(powerSwingRocmDir, name))
+	if err != nil {
+		t.Fatalf("reading power-swing-rocm/%s: %v", name, err)
+	}
+	if string(a) != string(b) {
+		t.Errorf("%s has drifted between runners/power-swing and runners/power-swing-rocm (%d vs %d bytes); "+
+			"copy one over the other", name, len(a), len(b))
+	}
+
+	for _, c := range []struct {
+		image string
+		dir   string
+		files []string
+	}{
+		{"power-swing (soak)", powerSwingDir, []string{"power_swing.cu"}},
+		{"power-swing-rocm", powerSwingRocmDir, []string{"power_swing_rocm.cc"}},
+	} {
+		byRaw := canonicalise(t, "power-swing", emittedKeys(t, c.dir, c.files...))
+		for _, want := range []string{"syncBarrierRanks", "syncBarrierSkewBoundMs", "syncBarrierClockOffsetMaxMs", "syncBarrierWaitMs"} {
+			if !containsValue(byRaw, want) {
+				t.Errorf("%s does not emit %q at Group scope", c.image, want)
+			}
+		}
+	}
+}
+
+// TestEverySoakKindFailsOnUncorrectedEcc pins #950: every soak kind, on both
+// vendors, judges the window's uncorrected ECC delta itself, as gpu-burn always
+// has. thermal-soak and power-swing used to measure the counter and pass the
+// node regardless, and no shipped profile gated it either.
+//
+// The rule lives in ecc_gate.h, which ecc_gate_test.cc exercises without a GPU;
+// what cannot be compiled here is the CUDA or HIP main, so this reads each one
+// and checks it hands the engine's own uncorrected delta to that rule, AFTER
+// soak::run() and BEFORE the kind's final pass.
+func TestEverySoakKindFailsOnUncorrectedEcc(t *testing.T) {
+	for _, c := range []struct {
+		kind, dir, main, call string
+	}{
+		{"thermal-soak", thermalSoakDir, "thermal_soak.cu",
+			"eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected"},
+		{"power-swing", powerSwingDir, "power_swing.cu",
+			"eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected"},
+		// ROCm's m.eccErrors is the ue + de delta, the uncorrected half
+		// (soak_core_rocm.h prints it as ecc_uncorrected).
+		{"thermal-soak-rocm", thermalSoakRocmDir, "thermal_soak_rocm.cc",
+			"eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable"},
+		{"power-swing-rocm", powerSwingRocmDir, "power_swing_rocm.cc",
+			"eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(c.dir, c.main))
+		if err != nil {
+			t.Fatalf("%s: %v", c.kind, err)
+		}
+		src := string(raw)
+		if !strings.Contains(src, `#include "ecc_gate.h"`) {
+			t.Errorf("%s: %s does not include ecc_gate.h", c.kind, c.main)
+		}
+		at := strings.Index(src, c.call)
+		if at < 0 {
+			t.Errorf("%s: %s never calls %s…); an uncorrected ECC error during the window would pass the node", c.kind, c.main, c.call)
+			continue
+		}
+		run := strings.LastIndex(src[:at], "soak::run(")
+		pass := strings.LastIndex(src, "return soak::pass(kKeys)")
+		if run < 0 || pass < at {
+			t.Errorf("%s: the ECC verdict in %s must sit after soak::run() and before the final pass", c.kind, c.main)
+		}
+	}
+
+	// The header the mains include must ship in each image.
+	for _, dir := range []string{thermalSoakDir, powerSwingDir, thermalSoakRocmDir, powerSwingRocmDir} {
+		df, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(df), "ecc_gate.h") {
+			t.Errorf("%s/Dockerfile does not COPY ecc_gate.h, so the image would not build", dir)
+		}
+	}
+}
+
+// TestPowerSwingRocmPulseSpeaksThePulseVocabulary holds the AMD image's pulse
+// mode (power-swing-rocm/pulse_train_rocm.h) to the CUDA one's. Both are one
+// kind under one alias table, and a Group run may mix them, so every pulse key
+// AMD prints must be one the NVIDIA image prints too, under a registered name.
+// The gaps are the ones AMD cannot read the way NVML does, and they must be
+// absent rather than zeroed: a profile gating them then fails closed on AMD.
+func TestPowerSwingRocmPulseSpeaksThePulseVocabulary(t *testing.T) {
+	nvidia := emittedKeys(t, powerSwingDir, "pulse_train.cuh")
+	amd := emittedKeys(t, powerSwingRocmDir, "pulse_train_rocm.h")
+
+	amdOnly := map[string]string{"gfx_target": "the AMD compute target, a label the soak engine already prints"}
+	for _, k := range amd {
+		if _, ok := amdOnly[k]; ok {
+			continue
+		}
+		if !containsString(nvidia, k) {
+			t.Errorf("power-swing-rocm pulse mode prints %s, which the CUDA pulse mode does not", k)
+		}
+	}
+	for _, k := range nvidia {
+		if !containsString(amd, k) {
+			t.Errorf("the CUDA pulse mode prints %s and power-swing-rocm's does not", k)
+		}
+	}
+	// What AMD cannot read the way NVML does is DECLARED n/a, never zeroed.
+	src, err := os.ReadFile(filepath.Join(powerSwingRocmDir, "pulse_train_rocm.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"pulse_lost_devices", "pulse_hw_slowdown_events"} {
+		if got := strings.Count(string(src), `"`+k+"="); got != 1 || !strings.Contains(string(src), `"`+k+`=n/a\n"`) {
+			t.Errorf("pulse_train_rocm.h must print %s only as n/a (found %d prints)", k, got)
+		}
+	}
+	for raw, name := range canonicalise(t, "power-swing", amd) {
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("power-swing-rocm pulse mode emits %q -> %q, which pkg/contract does not register", raw, name)
+		}
+	}
+	// The rack-alignment figures (#686) are what the Group fold and the
+	// operator line up with the shelf; both images must give them.
+	for _, k := range []string{"pulse_onset_lag_ms", "pulse_window_start_unix_ms", "pulse_window_end_unix_ms", "pulse_power_peak_w"} {
+		if !containsString(nvidia, k) || !containsString(amd, k) {
+			t.Errorf("%s is not printed by both pulse modes", k)
+		}
+	}
 }

@@ -1,5 +1,7 @@
-// rack_barrier.h — the start barrier that lets pulse mode step every node of a
-// Group-scope power-swing at one instant.
+// rack_barrier.h — the start barrier that lets every node of a Group-scope
+// power-swing step at one instant: pulse mode and the soak swing in
+// runners/power-swing, and the soak swing in runners/power-swing-rocm, which
+// carries this file byte-identically.
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.

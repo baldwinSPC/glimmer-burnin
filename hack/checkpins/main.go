@@ -104,7 +104,7 @@ func main() {
 	var stale []string
 	var problems []string
 
-	for kind, ref := range runnerimages.All() {
+	for kind, ref := range runnerimages.PublishedRunners() {
 		dir := "runners/" + string(kind)
 		if _, err := os.Stat(dir); err != nil {
 			// Not every pinned kind's directory name matches the repo layout

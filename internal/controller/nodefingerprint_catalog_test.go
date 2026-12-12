@@ -144,8 +144,8 @@ func TestNodeFingerprint_PCIVendorOutranksALabelDomain(t *testing.T) {
 		}
 	}
 	fp := &burninv1alpha1.NodeFingerprint{Status: burninv1alpha1.NodeFingerprintStatus{GPUs: gpus}}
-	if got := vendorOf(fp); got != "" {
-		t.Errorf("vendorOf = %q, want no vendor: nothing the devices report agrees with the label", got)
+	if got := vendorsOf(fp); len(got) != 0 {
+		t.Errorf("vendorsOf = %q, want no vendor: nothing the devices report agrees with the label", got)
 	}
 }
 

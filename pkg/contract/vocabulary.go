@@ -74,6 +74,20 @@ const (
 	// spike's own recommendation.
 	KindXPUDiag TestKind = "xpu-diag"
 
+	// KindRVSDiag wraps AMD's ROCm Validation Suite (`rvs`) — the vendor's own
+	// diagnostic modules, the role dcgm-diag fills for NVIDIA. Vendor-named on
+	// purpose, for the same reason: the suite is AMD's artifact and the verdict
+	// is AMD's opinion about AMD silicon.
+	//
+	// UNVERIFIED on hardware: the runner in runners/rvs-diag builds and its
+	// decision logic is tested against fixtures built from RVS's documented
+	// result schema, but it has not run against a real part, has no published
+	// image, and pkg/runnerimages carries no default for it. The image builds
+	// RVS from source at a pinned commit and carries it, with its licence
+	// texts (MIT, NCSA) and the distro libpci it links, minus the babel module; see
+	// runners/rvs-diag/README.md, "Licensing".
+	KindRVSDiag TestKind = "rvs-diag"
+
 	KindThermalSoak TestKind = "thermal-soak"   // Node: hold load, assert no throttle/trip
 	KindNCCL        TestKind = "nccl"           // Pair/Group: all-reduce bus-bandwidth over the fabric
 	KindIBWriteBW   TestKind = "ib-write-bw"    // Pair: perftest ib_write_bw across the RDMA link
@@ -143,6 +157,16 @@ const (
 	// delta measured across the run rather than the NIC's lifetime total.
 	KindFabricSoak TestKind = "fabric-soak"
 
+	// KindFabricBW is a Pair-scope link bandwidth and latency measurement
+	// through libfabric (fabtests fi_rdm_bw / fi_rdm_pingpong), over whichever
+	// provider the node lands on — verbs, efa, cxi, tcp, or an Ultra Ethernet
+	// provider — rather than over verbs only, as ib-write-bw is. The provider
+	// is reported as evidence, and the link fails when it differs from
+	// BURNIN_FABRIC_EXPECT_PROVIDER: a node whose fast provider did not load
+	// falls back to tcp and still "works". Each end also reports what the port
+	// under its libfabric domain negotiated, from sysfs (#685).
+	KindFabricBW TestKind = "fabric-bw"
+
 	// KindFingerprintProbe reports what the hardware says about itself: PCI
 	// vendor and device IDs read from a read-only sysfs mount.
 	//
@@ -198,9 +222,10 @@ const (
 	//
 	// Two rules follow from the failure mode and belong in the runner, not
 	// here: the probe must warm up before sampling (an unwarmed part is
-	// legitimately at idle clocks), and it must skip (exit 2) rather than fail
-	// where it cannot read a rated clock, since a missing nameplate is an
-	// unjudged part, not a slow one.
+	// legitimately at idle clocks), and it must error (exit 3) rather than
+	// fail where it cannot read a rated clock, since a missing nameplate is an
+	// unjudged part, not a slow one — nor a Skip, which needs positive
+	// evidence that the test does not apply.
 	KindClockProbe TestKind = "clockprobe"
 
 	// KindMemoryStress is a Node-scope HOST memory stress test: it exercises
@@ -251,6 +276,33 @@ const (
 	// cannot pass as a full-memory test.
 	KindVRAMPattern TestKind = "vram-pattern"
 
+	// KindPCIeLinkSoak is a Node-scope soak of each accelerator's HOST LINK
+	// (#942): it holds host-to-device and device-to-host copies on every
+	// allocated device for its window while reading the link's current speed
+	// and width against what both ends are capable of, and the AER counters at
+	// both ends, from sysfs — every reading taken while a copy is in flight.
+	//
+	// PCIe faults (a link retraining down, a correctable-AER storm, an
+	// uncorrectable error) often appear only after sustained traffic and heat,
+	// and memory-bw measures the link once while host-health reads the
+	// counters once. The runner fails a confirmed downgrade, an uncorrectable
+	// AER error, a corrupted copy or a fatal kernel-log line on a device under
+	// test; it reports pcieBandwidthMinGBs (gate a floor calibrated per
+	// platform) and pcieAerCorrectablePerHour (gate a ceiling).
+	KindPCIeLinkSoak TestKind = "pcie-link-soak"
+	// KindGPUDirectStorage is a Node-scope GPUDirect Storage soak (#944): it
+	// writes a file from GPU memory to an NVMe (local or NVMe-oF) filesystem
+	// and reads it back into GPU memory through cuFile, verifies every word
+	// both on the device and with an independent host O_DIRECT read, and
+	// reports each device's minimum bandwidth, latency and errors.
+	//
+	// It REFUSES (Error) when the direct path is unavailable — cuFile's
+	// compatibility mode bounces through host memory, measures a memcpy, and
+	// would certify a path that is not there. cuFile is an NVIDIA
+	// redistributable, so the image ships none: the runner loads the HOST's
+	// libcufile from a hostPaths mount (runners/gpudirect-storage/README.md).
+	KindGPUDirectStorage TestKind = "gpudirect-storage"
+
 	// KindGemmSweep is a Node-scope GEMM across PRECISIONS, one execution per
 	// precision, selected by the `precision` variant axis.
 	//
@@ -294,6 +346,20 @@ const (
 	// gate on. See runners/power-swing/power_swing.cu's header comment.
 	KindPowerSwing TestKind = "power-swing"
 
+	// KindP2PLinkSoak is a Node-scope soak of the GPU-to-GPU PEER LINKS
+	// (NVLink, XGMI/Infinity Fabric, or P2P over a PCIe switch) between every
+	// pair of the node's accelerators (#941). It round-robins peer copies over
+	// every directed link for the whole window, verifies every word that
+	// crosses, and reports the worst link's bandwidth floor, the spread
+	// across links and over time, and the link error counters.
+	//
+	// memory-bw measures the peer matrix once; nccl measures a collective
+	// that hides which link is slow. Neither holds the links for hours and
+	// names the one that degraded. A word arriving corrupted is a Fail; a
+	// pair with no peer path is an Error naming it. See
+	// runners/p2p-link-soak/README.md.
+	KindP2PLinkSoak TestKind = "p2p-link-soak"
+
 	// KindCPUBench is a Node-scope measurement of the HOST CPU (#542): double
 	// FMA throughput on the highest-capacity core alone and on every allowed
 	// core (fmaSingleCoreGflops, fmaAllCoreGflops), and STREAM
@@ -306,6 +372,52 @@ const (
 	// channel passes every accelerator test. Vendor-free: no accelerator is
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
+
+	// KindCPUSoak is a Node-scope SUSTAINED load on the host CPU (#760): one
+	// worker per allowed CPU, each running a deterministic integer and FMA
+	// kernel whose answer is checked against a reference on every iteration,
+	// for the whole window. cpu-bench measures how fast the cores are; this
+	// asks whether they stay correct and keep their throughput while hot,
+	// which is what a mixed-load stage needs beside a GPU soak. It reports the
+	// miscompares and the worst window's throughput as a share of the best.
+	KindCPUSoak TestKind = "cpu-soak"
+
+	// KindDiskSoak is a Node-scope SUSTAINED storage load (#760): write, fsync
+	// and read back a file of its own under a declared path, with the page
+	// cache bypassed, pass after pass for the whole window, verifying every
+	// block it reads. disk-io measures throughput once; this finds the drive
+	// that slows or corrupts once its controller is warm. Same safety rules as
+	// disk-io: no declared path means no test, and it only writes a file it
+	// created.
+	KindDiskSoak TestKind = "disk-soak"
+
+	// KindHPLMxP is a rack-level sustained MIXED load (#684): an HPL-MxP
+	// class solve — a low-precision LU factorisation followed by FP64
+	// iterative refinement — distributed across every accelerator of every
+	// target node, repeated until the duration budget is spent.
+	//
+	// It is the one kind that drives CPUs, accelerators, memory and the
+	// interconnect TOGETHER across many nodes, which is the worst case for a
+	// room's power and cooling and a load no single-node kind can produce: a
+	// rack whose PDUs, CDUs or busbars hold eight nodes at full thermal-soak
+	// can still trip when the same eight are also driving the fabric and
+	// the host memory system in lock-step. Group scope is its native form;
+	// Node scope runs the same solve over one node's accelerators.
+	//
+	// Its correctness signal is the RESIDUAL, and a residual failure is a
+	// hardware verdict (exit 1): the solve completed and produced a wrong
+	// answer somewhere in the collective. Throughput (hplMxpGflops) is a
+	// figure for a profile's thresholds to judge; there is no calibrated
+	// floor yet. Per-node power and temperature over the window are reported
+	// by every rank so a group result names the hottest tray.
+	//
+	// The vendor-neutral name is deliberate (see nccl): it names the
+	// measurand, a mixed-precision dense solve with a residual check. The two
+	// images reach it differently: runners/hpl-mxp-rocm wraps rocHPL-MxP, and
+	// runners/hpl-mxp (NVIDIA) runs this project's own CUTLASS-based solver,
+	// because every upstream NVIDIA implementation links cuBLAS, which a
+	// runner image may not redistribute.
+	KindHPLMxP TestKind = "hpl-mxp"
 
 	// KindRedfishOOB is a Node-scope OUT-OF-BAND read (#680): the runner talks
 	// to a BMC or rack manager over Redfish, not to the node's devices, and
@@ -357,8 +469,10 @@ var BuiltInKinds = []TestKind{
 	KindGemmSweep,
 	KindDCGMDiag,
 	KindXPUDiag,
+	KindRVSDiag,
 	KindThermalSoak,
 	KindPowerSwing,
+	KindP2PLinkSoak,
 	KindNCCL,
 	KindIBWriteBW,
 	KindGPUDirect,
@@ -366,13 +480,19 @@ var BuiltInKinds = []TestKind{
 	KindMemoryBW,
 	KindDiskIO,
 	KindFabricSoak,
+	KindFabricBW,
 	KindFingerprintProbe,
 	KindHostHealth,
 	KindClockProbe,
 	KindMemoryStress,
 	KindMemoryRetention,
 	KindVRAMPattern,
+	KindPCIeLinkSoak,
+	KindGPUDirectStorage,
 	KindCPUBench,
+	KindCPUSoak,
+	KindDiskSoak,
+	KindHPLMxP,
 	KindRedfishOOB,
 	KindNodeCycle,
 }
@@ -461,6 +581,11 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// exists specifically to find the parts that fail once they are warm.
 	KindFabricSoak: true,
 
+	// Peer copies over every NVLink/XGMI link back to back for the whole
+	// window: the link PHYs, the switches and the copy engines all run hot,
+	// and that is the condition a marginal lane fails in.
+	KindP2PLinkSoak: true,
+
 	// stressapptest for the whole window. Host RAM rather than the
 	// accelerator — which matters here rather than exempting it, because the
 	// watchdog reading this declaration judges the host CPU package too.
@@ -472,10 +597,19 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// shape of the run.
 	KindVRAMPattern: true,
 
+	// Copies at full link rate on every device for its whole window, which is
+	// real heat in the copy engines, the host bridge and any switch between —
+	// the heat the kind exists to find link faults under.
+	KindPCIeLinkSoak: true,
+
 	// Every allowed core under FMA and then STREAM load for most of its window:
 	// the CPU package gets hot, which is what a node-local watchdog must read as
 	// this test working (#542).
 	KindCPUBench: true,
+
+	// Every allowed core under a checked integer/FMA kernel for the whole
+	// window: the CPU package is held hot on purpose.
+	KindCPUSoak: true,
 
 	// Levels 3 and 4 run DCGM's targeted_stress and sm_stress plugins for
 	// ~15 minutes, and the level is a runner env var. Whether THIS execution
@@ -495,13 +629,24 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// runner's own heat as a cooling fault. Revisit once real hardware exists
 	// to measure instead of infer.
 	KindXPUDiag: true,
+
+	// UNVERIFIED, declared true by the worst case like KindDCGMDiag: the
+	// opt-in stress modules (gst, iet, tst) drive the part to a power or
+	// temperature target, and a runner must not be read as cooling-fault
+	// evidence by the thermal watchdog on the strength of a level that happens
+	// to omit them.
+	KindRVSDiag: true,
+
+	// The whole point of the kind: every accelerator of every target node at
+	// full dense-solve load, repeated for the window (#684).
+	KindHPLMxP: true,
 }
 
 // DrivesSustainedLoad reports whether this kind's runner holds the part under
 // deliberate load for its window, rather than taking a measurement and stopping.
 //
 // It exists for ONE consumer: the heat declaration the operator writes on a node
-// it is loading (AnnotationHeatExpected), which tells a node-local thermal
+// it is loading (AnnotationHeatExpectedKey()), which tells a node-local thermal
 // watchdog that a trip here is the test working rather than the cooling failing.
 // It is a statement about what the RUNNER does, and it belongs beside BurstOnly
 // for the same reason that one does — the fact is the kind's, and a controller
@@ -542,6 +687,10 @@ var soakKinds = map[TestKind]bool{
 	KindFabricSoak:   true,
 	KindMemoryStress: true,
 	KindCPUBench:     true,
+	KindP2PLinkSoak:  true,
+	// Reports elapsed_s, and every link and AER figure it prints is a delta
+	// over its own window, so each segment is a window of the soak (#966).
+	KindPCIeLinkSoak: true,
 }
 
 // CanSoak reports whether spec.soak may segment this kind.
@@ -687,7 +836,31 @@ type Threshold struct {
 	// +kubebuilder:default=Required
 	// +optional
 	Applicability Applicability `json:"applicability,omitempty"`
+
+	// Provenance says where Value came from when it was not measured on this
+	// hardware. The only value is "predicted": a bound derived from the
+	// hardware catalog for a part nobody has captured a baseline on yet (see
+	// pkg/hwcatalog/predict). Empty means the author stands behind the number.
+	//
+	// It changes NOTHING about evaluation (a predicted gate fails closed like
+	// any other) and everything about what a pass is worth: every applied gate
+	// and violation carries it into the verdict, and a passing result that a
+	// predicted gate helped decide is reported as "Passed (provisional
+	// thresholds)". A predicted value is replaced by a measured one, never
+	// tightened in place.
+	// +kubebuilder:validation:Enum=predicted
+	// +optional
+	Provenance ThresholdProvenance `json:"provenance,omitempty"`
 }
+
+// ThresholdProvenance says where a threshold's value came from. See
+// Threshold.Provenance. A named string, so an unrecognised value from a newer
+// producer decodes rather than erroring (the open-world rule in verdictwords.go).
+type ThresholdProvenance string
+
+// ProvenancePredicted marks a value derived from catalog specifications rather
+// than measured on the part it gates.
+const ProvenancePredicted ThresholdProvenance = "predicted"
 
 // DeepCopyInto is hand-written, and deliberately not generated.
 //
@@ -898,6 +1071,12 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
+	// The run-scoped fault watch (#717). A profile that could set these on an
+	// ordinary test would turn a 15-second host-health sample into a watcher
+	// that never exits, killed at its deadline and recorded as an Error.
+	"BURNIN_FAULT_WATCH":       {},
+	"BURNIN_FAULT_WATCH_SINCE": {},
+	EnvExpectedAccelerators:    {},
 
 	// The redfish-oob contract (#680). The operator renders these from
 	// spec.redfish, and the credentials only ever from a Secret that carries
@@ -921,6 +1100,13 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_CYCLE_LINK_TIMEOUT_SECONDS": {},
 	"BURNIN_RUN_NODE_COUNT":             {},
 }
+
+// EnvExpectedAccelerators is how many accelerators the operator knows the node
+// carries (from its NodeFingerprint). A device runner that sees none, or fewer,
+// reports a Fail with ExpectedHardwareAbsent rather than a Skip: a node whose
+// driver injection broke or whose GPUs left the bus is not "not applicable".
+// Absent means unknown, and the runner behaves as it always did.
+const EnvExpectedAccelerators = "BURNIN_EXPECTED_ACCELERATORS"
 
 // EnvRunNodeCount names the variable carrying how many nodes the run selected
 // for a test: the whole target list in a cluster (at every scope), this host

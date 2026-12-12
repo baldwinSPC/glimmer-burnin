@@ -1,0 +1,22 @@
+# VISIBLE<TAB>BURNIN_RESOURCE_LIMITS ("<unset>" = absent)
+1	<unset>
+0	<unset>
+8	nvidia.com/gpu=8
+8	nvidia.com/gpu=4
+2	nvidia.com/gpu=8
+2	cpu=4,memory=8Gi
+2	
+2	nvidia.com/gpu=2,rdma/hca=1
+7	nvidia.com/mig-1g.10gb=3,nvidia.com/mig-2g.20gb=4
+2	nvidia.com/gpumem=1000
+2	nvidia.com/gpu=two
+2	nvidia.com/gpu
+2	nvidia.com/gpu=-2
+2	nvidia.com/gpu=+2
+2	nvidia.com/gpu= 2
+2	nvidia.com/gpu=2 
+2	nvidia.com/gpu=99999999999999999999
+2	,,nvidia.com/gpu=2,,
+1	amd.com/gpu=1
+1	amd.com/gpu=1,amd.com/partition=1
+3	nvidia.com/gpu=1,nvidia.com/gpu=2

@@ -1,0 +1,62 @@
+{
+  "version": "1.0",
+  "gpup": {
+    "rvs_gpup": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "properties": {
+          "simd_count": "256",
+          "vendor_id": "4098",
+          "device_id": "26720",
+          "wave_front_size": "64"
+        }
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "properties": {
+          "simd_count": "256",
+          "vendor_id": "4098",
+          "device_id": "26720",
+          "wave_front_size": "64"
+        }
+      }
+    ]
+  },
+  "peqt": {
+    "rvs_peqt": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "kernel_driver": "amdgpu",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "kernel_driver": "amdgpu",
+        "pass": "true"
+      }
+    ]
+  },
+  "mem": {
+    "rvs_mem": [
+      {
+        "gpu_id": "33367",
+        "gpu_index": "0",
+        "Test": "Test 10 [Memory stress test]",
+        "Time Taken": "41.2",
+        "errors": "0",
+        "pass": "true"
+      },
+      {
+        "gpu_id": "3254",
+        "gpu_index": "1",
+        "Test": "Test 10 [Memory stress test]",
+        "Time Taken": "41.2",
+        "errors": "0",
+        "pass": "true"
+      }
+    ]
+  },

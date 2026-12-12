@@ -70,16 +70,6 @@ var cliDoesNotDeliver = map[string][]string{
 		"Delta",
 	},
 	"TestResult": {
-		// Segmented soaks are pod-lifecycle machinery, and they stay here
-		// DELIBERATELY rather than for want of effort. segmentSeconds exists to
-		// mitigate Kubernetes evictions — an evicted pod costs one segment
-		// instead of the week — and a local run has no evictions to mitigate:
-		// pkg/localrun runs a segmented soak as ONE execution on purpose (see
-		// TestASegmentedSoakRunsAsOneLocalExecution). Slicing it here would add
-		// a second aggregation implementation for no gain, and the Aggregation
-		// rules are exactly what keep the two dispatchers agreeing on a soak's
-		// verdict. docs/bare-metal.md says the same thing to a user.
-		"Segments",
 		// The artifact channel rides in a run-owned ConfigMap.
 		"Artifacts",
 	},
@@ -222,6 +212,11 @@ func maximalRun() *api.BurnInRun {
 			Phase:       api.RunCancelled,
 			Fingerprint: map[string]string{"node-a": "kernel=6.8 arch=arm64"},
 			Passed:      1, Failed: 1, Errored: 1, Skipped: 1,
+			Stages: []api.StageResult{{
+				Name: "mix", Node: "node-a", Phase: api.RunPassed, Tests: []string{"ib-write-bw"},
+				WindowSeconds: 600, OverlapSeconds: 600, OverlapStartedAt: &started, OverlapEndedAt: &finished,
+				FinishedAt: &finished, Message: "every member passed together",
+			}},
 			PairMatrix: []api.PairMatrixSummary{{
 				Test: "ib-write-bw", Pattern: api.PairAllPairs, Pairs: 1, Waves: 1, Settled: 1,
 				Links: []api.PairMatrixLink{{Server: "node-a", Client: "node-b", Phase: api.RunFailed, Value: "97.2"}},
@@ -242,6 +237,9 @@ func maximalRun() *api.BurnInRun {
 				}},
 				Applied: []api.AppliedGate{{
 					Index: 1, Metric: "tcpRetransmits", Comparison: "Equal", Value: "0",
+				}, {
+					Index: 2, Metric: "bandwidthGbps", Comparison: "GreaterThanOrEqual", Value: "90",
+					Provenance: "predicted",
 				}},
 				Artifacts: []api.ArtifactRef{{
 					Name: "raw", MediaType: "application/json", SizeBytes: 512,
@@ -257,6 +255,7 @@ func maximalRun() *api.BurnInRun {
 // maximalReport is the CLI's equivalent: every field pkg/localrun can carry.
 func maximalReport() localrun.Report {
 	start := time.Now().Add(-time.Minute)
+	mstart, mend := metav1.NewTime(start), metav1.NewTime(time.Now())
 	return localrun.Report{
 		Node:      "spark-a",
 		Phase:     api.RunFailed,
@@ -275,10 +274,19 @@ func maximalReport() localrun.Report {
 			}},
 			Applied: []api.AppliedGate{{
 				Index: 1, Metric: "tcpRetransmits", Comparison: "Equal", Value: "0",
+			}, {
+				Index: 2, Metric: "bandwidthGbps", Comparison: "GreaterThanOrEqual", Value: "90",
+				Provenance: "predicted",
 			}},
 			NotEvaluated: []api.NotEvaluated{{Metric: "eccErrors", Reason: "unmeasurable"}},
 			Unmeasurable: []string{"eccErrors"},
+			Segments:     &localrun.Segments{Required: 4, Completed: 2, SegmentSeconds: 900},
 			RunnerImages: []string{"ghcr.io/example/runner:v1"},
+		}},
+		Stages: []api.StageResult{{
+			Name: "mix", Node: "spark-a", Phase: api.RunPassed, Tests: []string{"ib-write-bw"},
+			WindowSeconds: 600, OverlapSeconds: 600, OverlapStartedAt: &mstart, OverlapEndedAt: &mend,
+			FinishedAt: &mend, Message: "every member passed together",
 		}},
 	}
 }
@@ -302,11 +310,15 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// 7 at the start; 6 once variant expansion moved to pkg/plan and both
 	// dispatchers began calling it; 5 once the CLI streamed its runners' stdout
 	// and could publish checkpoints; 6 again for Progress, the operator's pinned
-	// plan, which a local run has none of (#573); 7 for PairMatrix, a schedule
-	// over many machines that one local run cannot be (#682); 8 for Delta, the
-	// operator's checkpoint diff, which needs per-run history the CLI does not
-	// keep. Lower this in the same commit as each entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 8 {
+	// plan, which a local run has none of (#573); 7 for Delta, the operator's
+	// checkpoint diff, which needs per-run history the CLI does not keep; 6 once
+	// a journalled run segmented its soaks so a reboot costs one segment (#759);
+	// 7 for PairMatrix, a schedule over many machines that one local run cannot
+	// be (#682); 8 for Stages, whose overlap only the operator's concurrent
+	// launch could produce (#760); 7 again once `burnin run` ran a stage's
+	// members concurrently too (#966). Lower this in the same commit as each
+	// entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 7 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

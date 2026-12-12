@@ -94,6 +94,15 @@
 // fails with exactly N miscompares per iteration. The default stays off until
 // the larger working set has been run on real hardware for each soak kind.
 //
+// This is the soak's full-HBM mode (#952). Its safety margin is vram_budget.h's
+// fixed 512 MiB reserve, left free after the fill whatever fraction is asked
+// for (and the fraction itself is clamped to 98%). It REFUSES to run (Error)
+// when the fill is asked for and the device will not say how much memory is
+// free, or has no more than the reserve free, rather than soaking one set and
+// calling it full. Whether on or off, it reports what it covered:
+// soak_memory_coverage_pct is the sets plus C as a share of the device's TOTAL
+// memory, on the least-covered device, so a profile can put a floor on it.
+//
 // WHY THE COUNTERS ARE ONLY EVER EMITTED WHEN THEY WERE MEASURED
 // --------------------------------------------------------------
 // Every metric below is printed only if the driver actually answered. A
@@ -129,13 +138,16 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "cuda_arch_gate.h"
 #include "devlog.h"
 #include "device_fold.h"
 #include "device_handles.h"
 #include "soak_series.h"
+#include "hang_watch.h"
 #include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
@@ -332,7 +344,10 @@ enum : int {
   kCounterMiscompares = 0,
   kCounterNonfinite = 1,
   kCounterFirstBadIndex = 2,
-  kCounterSlots = 3,
+  // The reference digest accumulator. Written once, by referenceDigestKernel in
+  // setupDevice, and never touched by the load loop.
+  kCounterReferenceDigest = 3,
+  kCounterSlots = 4,
 };
 
 // verifyKernel runs on the GPU so the comparison itself is part of the load
@@ -352,6 +367,30 @@ __global__ void verifyKernel(const float *__restrict__ c, const float *__restric
       atomicMin(&counters[kCounterFirstBadIndex], static_cast<unsigned long long>(i));
     }
   }
+}
+
+// referenceDigestKernel digests the reference into one 64-bit value by SUMMING a
+// mixed word per element (position and bit pattern), so the result does not
+// depend on thread scheduling: integer addition commutes. The mix is the same
+// splitmix64 finalizer as devices::mixReferenceWord (device_fold.h), repeated
+// here because that header is host-only.
+__device__ inline unsigned long long mixReferenceWordDevice(unsigned long long x) {
+  x += 0x9E3779B97F4A7C15ULL;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
+}
+
+__global__ void referenceDigestKernel(const float *__restrict__ ref, size_t total,
+                                      unsigned long long *out) {
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  unsigned long long acc = 0;
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x; i < total;
+       i += stride) {
+    acc += mixReferenceWordDevice((static_cast<unsigned long long>(__float_as_uint(ref[i])) << 32) ^
+                                  static_cast<unsigned long long>(i));
+  }
+  atomicAdd(out, acc);
 }
 
 // ── small helpers ───────────────────────────────────────────────────────────
@@ -477,6 +516,330 @@ constexpr unsigned long long kThermalReasons = nvmlrt::kReasonSwThermalSlowdown 
 
 constexpr unsigned long long kPowerCapReasons = nvmlrt::kReasonSwPowerCap;
 
+// ── extended NVML telemetry (#652) ──────────────────────────────────────────
+//
+// The sampler above sees SM/memory clock, GPU temperature, power, utilisation and
+// the INSTANTANEOUS throttle mask at one sample interval, so a protective event
+// that starts and ends between two samples is invisible to it. This block adds
+// what NVML keeps for itself: memory temperature, the thermal margin to the
+// nearest slowdown threshold, fan speed, the driver's own cumulative
+// violation-time counters (which do not miss a short event, because the driver
+// integrates them), the PCIe link as trained against what it could train to, the
+// PCIe replay counter, and the enforced power limit against the default.
+//
+// Every read is optional and resolved at runtime (nvml_dynamic.h). Three
+// outcomes, kept apart on purpose:
+//   Ok           a measurement: reported.
+//   Unsupported  the driver, or its absent entry point, has nothing to report:
+//                declared "n/a" when EVERY device said so, so a gate written
+//                RequiredIfMeasurable is not evaluated rather than failed.
+//   Failed       we could not look (a lost GPU, an unexpected error): omitted,
+//                so a threshold on it fails closed.
+// A 0 that was never measured is never printed.
+struct ReadState {
+  long ok = 0, unsupported = 0, failed = 0;
+  void note(nvmlrt::Read r) {
+    if (r == nvmlrt::Read::Ok) ok++;
+    else if (r == nvmlrt::Read::Unsupported) unsupported++;
+    else failed++;
+  }
+  // A read the driver has said it cannot answer is not retried every sample;
+  // NOT_SUPPORTED does not become supported mid-soak. A transient failure is.
+  bool worthTrying() const { return ok > 0 || unsupported == 0; }
+  // True only when nothing was ever measured and every answer was "nothing to
+  // report": the sole state in which "n/a" is a positive claim.
+  bool declaredUnsupported() const { return ok == 0 && failed == 0 && unsupported > 0; }
+};
+
+enum TeleSource {
+  kSrcMemTemp,
+  kSrcMargin,
+  kSrcFan,
+  kSrcPcieLink,
+  kSrcPowerLimit,
+  kSrcReplay,
+  kSrcViolPower,
+  kSrcViolThermal,
+  kSrcViolBoard,
+  kSrcViolReliability,
+  kNumTeleSources,
+};
+
+// A driver counter that is cumulative since driver load, reported as a delta
+// over THIS device's own load window: read at the window's start and again at
+// every report. A counter that went backwards (a driver reload) is not a delta.
+struct TeleCounter {
+  bool haveStart = false;
+  double start = 0.0;
+  bool haveDelta = false;
+  double delta = 0.0;
+};
+
+struct Telemetry {
+  ReadState src[kNumTeleSources];
+
+  double memTempMaxC = 0.0;
+  int marginMinC = 0;
+
+  bool fanCountKnown = false;
+  std::vector<double> fanPeakPct; // per fan, in index order
+
+  unsigned int pcieGenMin = 0, pcieWidthMin = 0; // trained, worst seen under load
+  bool pcieMaxKnown = false;
+  unsigned int pcieGenMax = 0, pcieWidthMax = 0; // what the link could train to
+
+  bool haveDefaultLimit = false;
+  ReadState defaultLimitState;
+  double defaultLimitW = 0.0;
+  double enforcedMinW = 0.0;
+
+  TeleCounter ctr[kNumTeleSources]; // only kSrcReplay and kSrcViol* are used
+  // A device whose window is over stops moving: later reports (sequential mode
+  // reports finished devices while the next one runs) must not extend its delta.
+  bool endFrozen = false;
+};
+
+inline nvmlrt::Read combineReads(nvmlrt::Read a, nvmlrt::Read b) {
+  if (a == nvmlrt::Read::Failed || b == nvmlrt::Read::Failed) return nvmlrt::Read::Failed;
+  if (a == nvmlrt::Read::Unsupported || b == nvmlrt::Read::Unsupported) return nvmlrt::Read::Unsupported;
+  return nvmlrt::Read::Ok;
+}
+
+inline nvmlrt::Read readUint(nvmlrt::Return (*fn)(nvmlrt::Device, unsigned int *), nvmlrt::Device dev,
+                             unsigned int *out) {
+  if (fn == nullptr) return nvmlrt::Read::Unsupported;
+  return nvmlrt::classify(fn(dev, out));
+}
+
+// noteRead records one outcome and, the first time a source is refused outright,
+// names it in nvml_unsupported= like every other optional read.
+inline void noteRead(ReadState *st, nvmlrt::Read r, const char *name) {
+  st->note(r);
+  if (r == nvmlrt::Read::Unsupported && st->ok == 0) noteUnsupported(name);
+}
+
+constexpr int kMaxFansRead = 64;
+
+// teleSample takes the per-sample reads: the ones whose peak or floor matters.
+inline void teleSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Telemetry *t) {
+  using nvmlrt::Read;
+
+  if (ReadState &st = t->src[kSrcMemTemp]; st.worthTrying()) {
+    const unsigned id = nvmlrt::kFieldMemoryTemp;
+    double v = 0.0;
+    Read r = Read::Unsupported;
+    nvml.readFields(dev, 1, &id, &v, &r);
+    noteRead(&st, r, "memTemp");
+    if (r == Read::Ok) t->memTempMaxC = st.ok == 1 ? v : std::max(t->memTempMaxC, v);
+  }
+
+  if (ReadState &st = t->src[kSrcMargin]; st.worthTrying()) {
+    Read r = Read::Unsupported;
+    nvmlrt::MarginTemperature mt{nvmlrt::kMarginTemperatureVersion, 0};
+    if (nvml.deviceGetMarginTemperature != nullptr) {
+      r = nvmlrt::classify(nvml.deviceGetMarginTemperature(dev, &mt));
+    }
+    noteRead(&st, r, "thermalMargin");
+    if (r == Read::Ok) {
+      t->marginMinC = st.ok == 1 ? mt.marginTemperature : std::min(t->marginMinC, mt.marginTemperature);
+    }
+  }
+
+  if (ReadState &st = t->src[kSrcFan]; st.worthTrying()) {
+    if (!t->fanCountKnown) {
+      unsigned int n = 0;
+      Read r = nvml.deviceGetFanSpeed_v2 == nullptr ? Read::Unsupported
+                                                    : readUint(nvml.deviceGetNumFans, dev, &n);
+      // A part that reports zero fans has positively said it has nothing to read.
+      if (r == Read::Ok && n == 0) r = Read::Unsupported;
+      if (r == Read::Ok) {
+        t->fanCountKnown = true;
+        t->fanPeakPct.assign(std::min<unsigned int>(n, kMaxFansRead), 0.0);
+      } else {
+        noteRead(&st, r, "fanSpeed");
+      }
+    }
+    if (t->fanCountKnown) {
+      std::vector<double> now(t->fanPeakPct.size(), 0.0);
+      Read all = Read::Ok;
+      for (size_t i = 0; i < now.size() && all == Read::Ok; ++i) {
+        unsigned int pct = 0;
+        if (nvml.deviceGetFanSpeed_v2 == nullptr) {
+          all = Read::Unsupported;
+        } else {
+          all = nvmlrt::classify(nvml.deviceGetFanSpeed_v2(dev, static_cast<unsigned int>(i), &pct));
+        }
+        now[i] = pct;
+      }
+      noteRead(&st, all, "fanSpeed");
+      if (all == Read::Ok) {
+        for (size_t i = 0; i < now.size(); ++i) t->fanPeakPct[i] = std::max(t->fanPeakPct[i], now[i]);
+      }
+    }
+  }
+
+  if (ReadState &st = t->src[kSrcPcieLink]; st.worthTrying()) {
+    unsigned int gen = 0, width = 0;
+    const Read r = combineReads(readUint(nvml.deviceGetCurrPcieLinkGeneration, dev, &gen),
+                                readUint(nvml.deviceGetCurrPcieLinkWidth, dev, &width));
+    noteRead(&st, r, "pcieLink");
+    if (r == Read::Ok) {
+      t->pcieGenMin = st.ok == 1 ? gen : std::min(t->pcieGenMin, gen);
+      t->pcieWidthMin = st.ok == 1 ? width : std::min(t->pcieWidthMin, width);
+      if (!t->pcieMaxKnown) {
+        unsigned int mg = 0, mw = 0;
+        if (combineReads(readUint(nvml.deviceGetMaxPcieLinkGeneration, dev, &mg),
+                         readUint(nvml.deviceGetMaxPcieLinkWidth, dev, &mw)) == Read::Ok) {
+          t->pcieMaxKnown = true;
+          t->pcieGenMax = mg;
+          t->pcieWidthMax = mw;
+        }
+      }
+    }
+  }
+
+  if (ReadState &st = t->src[kSrcPowerLimit]; st.worthTrying()) {
+    unsigned int mw = 0;
+    const Read r = readUint(nvml.deviceGetEnforcedPowerLimit, dev, &mw);
+    noteRead(&st, r, "enforcedPowerLimit");
+    if (r == Read::Ok) {
+      const double w = mw / 1000.0;
+      t->enforcedMinW = st.ok == 1 ? w : std::min(t->enforcedMinW, w);
+    }
+    if (!t->haveDefaultLimit && t->defaultLimitState.worthTrying()) {
+      unsigned int dmw = 0;
+      const Read dr = readUint(nvml.deviceGetPowerManagementDefaultLimit, dev, &dmw);
+      noteRead(&t->defaultLimitState, dr, "defaultPowerLimit");
+      if (dr == Read::Ok) {
+        t->haveDefaultLimit = true;
+        t->defaultLimitW = dmw / 1000.0;
+      }
+    }
+  }
+}
+
+// The cumulative counters and the field each is read from. Violation times are
+// nanoseconds the clock spent held below its requested value for that reason.
+// Thermal uses the software-thermal-slowdown field, which is the replacement
+// NVIDIA's header names for the deprecated thermal violation query.
+inline const struct {
+  TeleSource src;
+  unsigned field;
+  const char *name;
+} kViolationFields[] = {
+    {kSrcViolPower, nvmlrt::kFieldPerfPolicyPower, "powerViolationTime"},
+    {kSrcViolThermal, nvmlrt::kFieldClocksEventReasonSwThermSlowdown, "thermalViolationTime"},
+    {kSrcViolBoard, nvmlrt::kFieldPerfPolicyBoardLimit, "boardLimitViolationTime"},
+    {kSrcViolReliability, nvmlrt::kFieldPerfPolicyReliability, "reliabilityViolationTime"},
+};
+constexpr int kNumViolationFields = 4;
+
+// teleReadCounters reads the cumulative counters once. With start=true it
+// records the baseline; otherwise it turns the reading into a delta.
+inline void teleReadCounters(const nvmlrt::Library &nvml, nvmlrt::Device dev, Telemetry *t, bool start) {
+  using nvmlrt::Read;
+  unsigned ids[nvmlrt::Library::kMaxFields];
+  double v[nvmlrt::Library::kMaxFields];
+  Read r[nvmlrt::Library::kMaxFields];
+  for (int i = 0; i < kNumViolationFields; ++i) ids[i] = kViolationFields[i].field;
+  nvml.readFields(dev, kNumViolationFields, ids, v, r);
+
+  auto apply = [&](TeleSource src, Read rd, double value, const char *name) {
+    TeleCounter &c = t->ctr[src];
+    if (start) {
+      if (rd == Read::Ok) {
+        c.haveStart = true;
+        c.start = value;
+      } else {
+        noteRead(&t->src[src], rd, name);
+      }
+      return;
+    }
+    if (!c.haveStart) return;
+    if (rd == Read::Ok && value >= c.start) {
+      c.haveDelta = true;
+      c.delta = value - c.start;
+      t->src[src].note(Read::Ok);
+    } else {
+      // Backwards means the counter was reset under us; that is not a delta.
+      noteRead(&t->src[src], rd == Read::Ok ? Read::Failed : rd, name);
+    }
+  };
+
+  for (int i = 0; i < kNumViolationFields; ++i) {
+    apply(kViolationFields[i].src, r[i], v[i], kViolationFields[i].name);
+  }
+  unsigned int replay = 0;
+  const Read rr = readUint(nvml.deviceGetPcieReplayCounter, dev, &replay);
+  apply(kSrcReplay, rr, replay, "pcieReplay");
+}
+
+// teleValues adds what was measured to one device's report. A source that never
+// produced a reading adds nothing: absence is not a zero.
+inline void teleValues(const Telemetry &t, devices::DeviceReport *r) {
+  if (t.src[kSrcMemTemp].ok > 0) r->values["peak_mem_temp_c"] = t.memTempMaxC;
+  if (t.src[kSrcMargin].ok > 0) r->values["min_thermal_margin_c"] = t.marginMinC;
+  if (t.src[kSrcFan].ok > 0) {
+    double peak = 0.0;
+    // Per fan, for the per-device artifact: the folded key below is the worst fan.
+    for (size_t i = 0; i < t.fanPeakPct.size(); ++i) {
+      r->values["fan_" + std::to_string(i) + "_peak_speed_pct"] = t.fanPeakPct[i];
+      peak = std::max(peak, t.fanPeakPct[i]);
+    }
+    r->values["peak_fan_speed_pct"] = peak;
+  }
+  if (t.src[kSrcPcieLink].ok > 0) {
+    r->values["min_pcie_link_gen"] = t.pcieGenMin;
+    r->values["min_pcie_link_width"] = t.pcieWidthMin;
+    if (t.pcieMaxKnown) {
+      r->values["max_pcie_link_gen"] = t.pcieGenMax;
+      r->values["max_pcie_link_width"] = t.pcieWidthMax;
+    }
+  }
+  if (t.src[kSrcPowerLimit].ok > 0) {
+    r->values["enforced_power_limit_w"] = t.enforcedMinW;
+    if (t.haveDefaultLimit) {
+      r->values["default_power_limit_w"] = t.defaultLimitW;
+      if (t.defaultLimitW > 0.0) r->values["power_limit_ratio_pct"] = 100.0 * t.enforcedMinW / t.defaultLimitW;
+    }
+  }
+  if (t.ctr[kSrcReplay].haveDelta) r->values["pcie_replay_count"] = t.ctr[kSrcReplay].delta;
+  static const struct {
+    TeleSource src;
+    const char *key;
+  } kViolationKeys[] = {
+      {kSrcViolPower, "power_violation_s"},
+      {kSrcViolThermal, "thermal_violation_s"},
+      {kSrcViolBoard, "board_limit_violation_s"},
+      {kSrcViolReliability, "reliability_violation_s"},
+  };
+  for (const auto &k : kViolationKeys) {
+    if (t.ctr[k.src].haveDelta) r->values[k.key] = t.ctr[k.src].delta / 1e9;
+  }
+}
+
+// How the telemetry keys fold across devices. Directions are the registry's
+// (pkg/contract), checked by runners/devicefold_test.go; the three max_/default
+// entries are Last across windows there, so their direction is the engine's: the
+// smaller capability or budget is the worse one.
+inline const devices::FoldRule kTelemetryFold[] = {
+    {"peak_mem_temp_c", devices::Fold::Max},
+    {"min_thermal_margin_c", devices::Fold::Min},
+    {"peak_fan_speed_pct", devices::Fold::Max},
+    {"power_violation_s", devices::Fold::Sum},
+    {"thermal_violation_s", devices::Fold::Sum},
+    {"board_limit_violation_s", devices::Fold::Sum},
+    {"reliability_violation_s", devices::Fold::Sum},
+    {"min_pcie_link_gen", devices::Fold::Min},
+    {"min_pcie_link_width", devices::Fold::Min},
+    {"max_pcie_link_gen", devices::Fold::Min},
+    {"max_pcie_link_width", devices::Fold::Min},
+    {"pcie_replay_count", devices::Fold::Sum},
+    {"enforced_power_limit_w", devices::Fold::Min},
+    {"default_power_limit_w", devices::Fold::Min},
+    {"power_limit_ratio_pct", devices::Fold::Min},
+};
+
 struct Samples {
   long n = 0;
 
@@ -529,6 +892,9 @@ struct Samples {
   // The bounded per-sample record, emitted as telemetry.jsonl (#546) and the
   // input to the steady-state drift (#547). See soak_series.h.
   soakseries::Series series;
+
+  // The reads NVML keeps for itself, beyond the sampled ones above (#652).
+  Telemetry tele;
 
   double mean(double sum, long count) const { return count > 0 ? sum / count : 0.0; }
 };
@@ -629,6 +995,8 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
       noteUnsupported("throttleReasons");
     }
   }
+
+  teleSample(nvml, dev, &s->tele);
 }
 
 // ── the duty cycle (power-swing only) ───────────────────────────────────────
@@ -669,6 +1037,14 @@ struct DutyCycle {
   // OFF until it. Its measurement window is counted from here rather than
   // from its own start, so the wait does not eat the requested duration.
   double windowStart = 0.0;
+
+  // Group scope: power-swing's rack start barrier (rack_barrier.h). Empty at
+  // Node scope. Set, run() calls it ONCE, after every device is set up and
+  // idle and before any load starts; an error it returns makes the run an
+  // Error, because a rank that could not meet the others stepped nothing. The
+  // caller's gate is expected to set `schedule` (and `windowStart`) to the
+  // grid the barrier agreed, which initDutyPhase then reads.
+  std::function<std::string()> startGate;
 };
 
 // initDutyPhase sets a device's first phase. Legacy: ON, for one onSeconds
@@ -757,6 +1133,11 @@ struct Measurement {
   long xidFatalOnTest = 0;
   long xidFatalElsewhere = 0;
   std::string xidFatalLabel;
+  // The tally's aggregates, the host table's per-class counters, the first
+  // classified lines and the resume point, pre-rendered by kmsg::EvidenceLines
+  // in the key=value spelling host-health emits. Printed only for a window that
+  // was watched start to finish, exactly like xid_count.
+  std::string kmsgEvidence;
 
   // Duty-cycle evidence (power-swing only). ALL of it stays at its zero value
   // for thermal-soak and gpu-burn, whose runs never pass a DutyCycle — that is
@@ -780,7 +1161,7 @@ inline int emitMarker(const Keys &k, const char *suffix, const std::string &reas
   if (reason.empty()) {
     std::printf("%s%s\n", k.markerPrefix, suffix);
   } else {
-    std::printf("%s%s: %s\n", k.markerPrefix, suffix, reason.c_str());
+    std::printf("%s%s: %s\n", k.markerPrefix, suffix, burnin::devices::sanitizeValue(reason).c_str());
   }
   std::fflush(stdout);
   return code;
@@ -795,7 +1176,7 @@ inline int errored(const Keys &k, const std::string &r) {
 
 inline void emitCommon() {
   if (!unsupportedReads.empty()) {
-    std::printf("nvml_unsupported=%s\n", unsupportedReads.c_str());
+    std::printf("nvml_unsupported=%s\n", burnin::devices::sanitizeValue(unsupportedReads).c_str());
     // Counted as well as listed, so a profile can gate on "the driver answered
     // every question we asked" without parsing a string.
     long count = 1;
@@ -804,7 +1185,7 @@ inline void emitCommon() {
     }
     std::printf("unsupported_reads=%ld\n", count);
   }
-  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+  if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
   std::fflush(stdout);
 }
 
@@ -875,6 +1256,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     // counted Xid whose line shape defeated extraction, where 0 would
     // positively claim "none" about an event the same result counts.
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
+    std::fputs(m.kmsgEvidence.c_str(), stdout);
   } else if (m.xidAvailable) {
     // The watch ran but a drain wrapped (EPIPE), errored, or was cut at its
     // bound: the tally is a FLOOR over a window with unread gaps, which is
@@ -885,7 +1267,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     std::printf("xid_log_dropped=1\n");
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
   } else if (!m.xidUnavailableReason.empty()) {
-    std::printf("xid_source_detail=%s\n", m.xidUnavailableReason.c_str());
+    std::printf("xid_source_detail=%s\n", burnin::devices::sanitizeValue(m.xidUnavailableReason).c_str());
   }
   // Fatal lines by the signature table. Printed with the same discipline as
   // xid_count: a number only from a clean watch (zero included), or when a
@@ -893,7 +1275,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   if (xidClean || m.xidFatalOnTest > 0 || m.xidFatalElsewhere > 0) {
     std::printf("xid_fatal_count=%ld\n", m.xidFatalOnTest);
     std::printf("xid_fatal_other_devices=%ld\n", m.xidFatalElsewhere);
-    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", m.xidFatalLabel.c_str());
+    if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(m.xidFatalLabel).c_str());
   }
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
@@ -998,6 +1380,9 @@ struct DeviceCtx {
   // sets are the memory-fraction fill, owned raw and freed in releaseDevice.
   // The load loop rotates through them, one per iteration.
   std::vector<OperandSet> sets;
+  // Share of the device's TOTAL memory the operand sets and C occupy, or < 0
+  // when the device's total could not be read (#952). See soak_memory_coverage_pct.
+  double memCoveragePct = -1.0;
   size_t nextSet = 0;
   DeviceBuffer<unsigned long long> dCounters;
   DeviceStream stream;
@@ -1011,7 +1396,11 @@ struct DeviceCtx {
   long iterations = 0;
   long sdcDetections = 0;
   unsigned long long prevMiscompares = 0;
-  unsigned long long hostCounters[kCounterSlots] = {0, 0, ~0ULL};
+  unsigned long long hostCounters[kCounterSlots] = {0, 0, ~0ULL, 0};
+  // Digest of the reference GEMM, taken before any fault injection. Known only
+  // once setupDevice got that far.
+  bool referenceKnown = false;
+  unsigned long long referenceDigest = 0;
 
   double started = 0, warmupUntil = 0, deadline = 0, lastSampleAt = 0;
   bool launched = false;        // a kernel is currently in flight for this device
@@ -1090,7 +1479,7 @@ inline void releaseDevice(DeviceCtx *d) {
 // read. This is the single-device engine's old top half, unchanged in what it
 // checks, now scoped to one device among several instead of the whole process.
 inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml,
-                        double memoryFraction) {
+                        double memoryFraction, unsigned int segmentSeed = 0) {
   if (cudaSetDevice(d->index) != cudaSuccess ||
       cudaGetDeviceProperties(&d->props, d->index) != cudaSuccess) {
     d->exitCode = kExitError;
@@ -1105,6 +1494,16 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   d->computeCap = cc;
   d->identityRead = d->busIdOk; // gpu_name is always readable from props; bus id is the gate
 
+  // Refused before anything is allocated or launched: a part this image has no
+  // device code for would otherwise fail inside the first kernel launch.
+  if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, d->props.major, d->props.minor,
+                                                d->props.name, "CUDA_ARCH_FLAGS");
+      !why.empty()) {
+    d->exitCode = kExitError;
+    d->detail = "device " + std::to_string(d->index) + ": " + why;
+    return;
+  }
+
   // Identity keys keep TODAY's meaning — the FIRST device's — per
   // docs/dev/multi-device.md's verdict semantics: a bracket-indexed pseudo-key
   // would not match the registered `gpu_name`/`compute_cap`/`pci_bus_id`
@@ -1113,9 +1512,9 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   // alone gets the wire-compatible, unindexed keys a single-device fleet has
   // always parsed.
   if (d->index == 0) {
-    std::printf("gpu_name=%s\n", d->props.name);
-    std::printf("compute_cap=%s\n", d->computeCap.c_str());
-    if (d->busIdOk) std::printf("pci_bus_id=%s\n", d->busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d->props.name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(d->computeCap).c_str());
+    if (d->busIdOk) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d->busId).c_str());
   }
 
   // Resolve the NVML handle for THIS device. Prefer the PCI bus id: NVML index
@@ -1152,9 +1551,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
 
   // MIG: clocks and temperature are whole-device properties, so nothing sampled
   // inside a MIG instance can be attributed to this instance's load. This
-  // device is Skip, not the whole test — a board mixing MIG-enabled and
-  // MIG-disabled parts (unusual, but not impossible) still measures the ones it
-  // can.
+  // device is set aside, not the whole test — a board mixing MIG-enabled and
+  // MIG-disabled parts (unusual, but not impossible) still measures and JUDGES
+  // the ones it can, and reports this one in devices_unjudged. Only a board
+  // where every device is MIG is the test's Skip.
   if (nvml.deviceGetMigMode != nullptr) {
     unsigned int current = 0, pending = 0;
     if (nvml.deviceGetMigMode(d->nvdev, &current, &pending) == nvmlrt::kSuccess) {
@@ -1203,11 +1603,34 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   long matrixN = matrixNStart;
   matrixN -= matrixN % kTileM;
   size_t freeBytes = 0, totalBytes = 0;
-  if (cudaMemGetInfo(&freeBytes, &totalBytes) == cudaSuccess) {
+  const bool memInfo = cudaMemGetInfo(&freeBytes, &totalBytes) == cudaSuccess;
+  if (memInfo) {
     while (matrixN > kMinMatrixN &&
            4.0 * static_cast<double>(matrixN) * matrixN * sizeof(float) > 0.8 * freeBytes) {
       matrixN /= 2;
       matrixN -= matrixN % kTileM;
+    }
+  }
+  // The memory-fraction fill sizes itself from what was free (#649). A device
+  // that will not say how much is free cannot be filled to a known fraction
+  // with the reserve intact, and one with no more than the reserve free has
+  // nothing to fill: either way the run is refused (Error, unjudged) rather
+  // than quietly falling back to the single set and reporting a full-memory
+  // soak that was not one (#952).
+  if (memoryFraction > 0.0) {
+    if (!memInfo) {
+      cudaGetLastError();
+      d->exitCode = kExitError;
+      d->detail = "BURNIN_SOAK_MEMORY_FRACTION is set but cudaMemGetInfo failed, so the fill cannot be sized "
+                  "with its safety reserve; refusing rather than guessing";
+      return;
+    }
+    if (vram::budgetBytes(freeBytes, memoryFraction) == 0) {
+      d->exitCode = kExitError;
+      d->detail = "BURNIN_SOAK_MEMORY_FRACTION is set but only " + std::to_string(freeBytes >> 20) +
+                  " MiB is free, no more than the " + std::to_string(vram::kHeadroomBytes >> 20) +
+                  " MiB safety reserve; refusing rather than filling past it";
+      return;
     }
   }
   d->n = static_cast<int>(matrixN);
@@ -1239,8 +1662,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   }
 
   const int fillBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dA.get(), d->elems, 0x9E3779B9u);
-  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dB.get(), d->elems, 0x85EBCA6Bu);
+  unsigned int seedA = 0, seedB = 0;
+  devices::operandSeeds(segmentSeed, &seedA, &seedB);
+  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dA.get(), d->elems, seedA);
+  fillKernel<<<fillBlocks, 256, 0, d->stream.get()>>>(d->dB.get(), d->elems, seedB);
   cudaError_t e = cudaGetLastError();
   if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
   if (e != cudaSuccess) {
@@ -1272,6 +1697,22 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
     fail((std::string("reference verify failed: ") + cudaGetErrorString(e)).c_str());
     return;
   }
+
+  // The cross-segment reference: digest it BEFORE injection, so a self-test of
+  // the detector does not also look like a part that drifted.
+  referenceDigestKernel<<<verifyBlocks, 256, 0, d->stream.get()>>>(
+      d->dRef.get(), d->elems, d->dCounters.get() + kCounterReferenceDigest);
+  e = cudaGetLastError();
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream.get());
+  if (e == cudaSuccess) {
+    e = cudaMemcpy(&d->referenceDigest, d->dCounters.get() + kCounterReferenceDigest,
+                   sizeof(unsigned long long), cudaMemcpyDeviceToHost);
+  }
+  if (e != cudaSuccess) {
+    fail((std::string("reference digest failed: ") + cudaGetErrorString(e)).c_str());
+    return;
+  }
+  d->referenceKnown = true;
 
   // Fault injection, if it was asked for. Deliberately AFTER the reference has
   // been verified against itself, so the injected damage is attributed to the
@@ -1326,6 +1767,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
       }
     }
   }
+  if (memInfo && totalBytes > 0) {
+    d->memCoveragePct = 100.0 * static_cast<double>(1 + 3 * d->sets.size()) * static_cast<double>(d->bytes) /
+                        static_cast<double>(totalBytes);
+  }
   if (d->index == 0) { // informational, device 0 only, like matrix_n
     std::printf("soak_operand_sets=%zu\n", d->sets.size());
     // lowerCamelCase for the same reason as ratedBoostClockMHz: "_gb" would
@@ -1379,6 +1824,17 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
       r.values["ecc_corrected"] = static_cast<double>(dc);
       r.values["ecc_uncorrected"] = static_cast<double>(du);
     }
+  }
+
+  // Extended NVML telemetry (#652). The cumulative counters are differenced
+  // against the baseline taken when this device's window began, and stop moving
+  // once the device's window is over.
+  if (d.haveHandle) {
+    if (!d.s.tele.endFrozen) {
+      teleReadCounters(nvml, d.nvdev, &d.s.tele, /*start=*/false);
+      if (!d.active) d.s.tele.endFrozen = true;
+    }
+    teleValues(d.s.tele, &r);
   }
 
   // Duty-cycle evidence. swing_transitions is driven purely by wall clock and
@@ -1475,6 +1931,70 @@ inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &d
   return out;
 }
 
+// One printed telemetry key. worstKey names the device that set the folded
+// value. declareNA says whether "every device answered not-supported" may be
+// printed as n/a: the power-limit trio is deliberately omitted instead, matching
+// clockprobe and the registry's powerLimitRatioPct, which tells authors a missing
+// limit read is an omission.
+struct TeleOut {
+  const char *key;
+  const char *worstKey;
+  int decimals;
+  TeleSource src;
+  bool declareNA;
+};
+inline const TeleOut kTeleOut[] = {
+    {"peak_mem_temp_c=", "peak_mem_temp_c_worst_device_index=", 1, kSrcMemTemp, true},
+    {"min_thermal_margin_c=", "min_thermal_margin_c_worst_device_index=", 1, kSrcMargin, true},
+    {"peak_fan_speed_pct=", "peak_fan_speed_pct_worst_device_index=", 1, kSrcFan, true},
+    {"power_violation_s=", "power_violation_s_worst_device_index=", 3, kSrcViolPower, true},
+    {"thermal_violation_s=", "thermal_violation_s_worst_device_index=", 3, kSrcViolThermal, true},
+    {"board_limit_violation_s=", "board_limit_violation_s_worst_device_index=", 3, kSrcViolBoard, true},
+    {"reliability_violation_s=", "reliability_violation_s_worst_device_index=", 3, kSrcViolReliability, true},
+    {"min_pcie_link_gen=", "min_pcie_link_gen_worst_device_index=", 0, kSrcPcieLink, true},
+    {"min_pcie_link_width=", "min_pcie_link_width_worst_device_index=", 0, kSrcPcieLink, true},
+    {"max_pcie_link_gen=", "max_pcie_link_gen_worst_device_index=", 0, kSrcPcieLink, true},
+    {"max_pcie_link_width=", "max_pcie_link_width_worst_device_index=", 0, kSrcPcieLink, true},
+    {"pcie_replay_count=", "pcie_replay_count_worst_device_index=", 0, kSrcReplay, true},
+    {"enforced_power_limit_w=", "enforced_power_limit_w_worst_device_index=", 2, kSrcPowerLimit, false},
+    {"default_power_limit_w=", "default_power_limit_w_worst_device_index=", 2, kSrcPowerLimit, false},
+    {"power_limit_ratio_pct=", "power_limit_ratio_pct_worst_device_index=", 2, kSrcPowerLimit, false},
+};
+
+// emitTelemetry prints each folded telemetry key and the device that set it, or
+// n/a when every device in the report positively said it has nothing to report.
+inline void emitTelemetry(const std::vector<devices::DeviceReport> &reports,
+                          const std::vector<DeviceCtx *> &ctxs, const devices::Folded &folded) {
+  for (const TeleOut &o : kTeleOut) {
+    std::string raw(o.key);
+    raw.pop_back(); // the '=' every key literal carries
+    const auto it = folded.values.find(raw);
+    if (it != folded.values.end()) {
+      std::printf("%s%.*f\n", o.key, o.decimals, it->second);
+      devices::Fold dir = devices::Fold::Max;
+      for (const auto &rule : kTelemetryFold) {
+        if (raw == rule.key) dir = rule.fold;
+      }
+      int worst = -1;
+      double best = 0.0;
+      for (const auto &r : reports) {
+        const auto v = r.values.find(raw);
+        if (v == r.values.end()) continue;
+        if (worst < 0 || (dir == devices::Fold::Min ? v->second < best : v->second > best)) {
+          worst = r.index;
+          best = v->second;
+        }
+      }
+      if (worst >= 0) std::printf("%s%d\n", o.worstKey, worst);
+      continue;
+    }
+    if (!o.declareNA || ctxs.empty()) continue;
+    bool all = true;
+    for (const DeviceCtx *c : ctxs) all = all && c->s.tele.src[o.src].declaredUnsupported();
+    if (all) std::printf("%sn/a\n", o.key);
+  }
+}
+
 // emitDeviceMeasurementImpl folds `reportable` and prints the same
 // acceptance block a single-device run always has, PLUS the multi-device
 // bookkeeping (device_count, worst device, homogeneity, spreads) — then, on
@@ -1499,7 +2019,9 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
     if (d->iterations == 0 && d->exitCode != kExitPass) continue;
     reports.push_back(buildDeviceReport(*d, k, nvml, duty));
   }
-  const devices::Folded folded = devices::fold(reports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);
+  std::vector<devices::FoldRule> rules = foldRules;
+  rules.insert(rules.end(), std::begin(kTelemetryFold), std::end(kTelemetryFold));
+  const devices::Folded folded = devices::fold(reports, rules, foldRules.empty() ? nullptr : foldRules.front().key);
 
   Measurement m;
   fillMeasurementFromFold(&m, folded);
@@ -1526,6 +2048,7 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
     m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
     m.xidFatalLabel = xidTally.FatalLabel();
   }
+  m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
   if (!reportable.empty()) {
@@ -1545,6 +2068,7 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
   }
 
   emitMeasurement(k, m, ++(*seq));
+  emitTelemetry(reports, reportable, folded);
 
   const std::vector<devices::SpreadSpec> spreads = {
       {"sustainedClockSpreadPct", "sustained_clock_pct", /*absoluteFigure=*/false},
@@ -1610,7 +2134,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
     d->detail = what;
     d->active = false;
     d->lost = lost;
-    std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+    std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, burnin::devices::sanitizeValue(what).c_str());
     if (lost) {
       int n = 0;
       for (DeviceCtx *o : active) n += o->lost ? 1 : 0;
@@ -1655,6 +2179,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       return;
     }
     d->launched = true;
+    hangwatch::Guard::launched(d->index);
   };
 
   // started/warmupUntil/deadline are the caller's to set, before this runs —
@@ -1724,6 +2249,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
 
       if (d->launched) {
         const cudaError_t q = cudaStreamQuery(d->stream.get());
+        if (q != cudaErrorNotReady) hangwatch::Guard::settled(d->index);
         if (q == cudaSuccess) {
           d->launched = false;
           d->iterations++;
@@ -1905,9 +2431,12 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // same reason a single-device run does: a pod killed between two
       // progress prints still has an xidCount current as of the last drain.
       // The watch is process-wide, not per device.
-      xidWatch.Collect([&](const std::string &line) {
-        xidTally.ObserveNvidia(line);
-        if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+      xidWatch.Collect([&](const kmsg::Record &r) {
+        xidTally.ObserveNvidia(r);
+        kmsg::Signature sig;
+        if (kmsg::ClassifyLine(r.msg, &sig) && sig.family == "xid") {
+          devlog::process().event(-1, devlog::wallNow(), "xid", r.msg);
+        }
       });
       emitDeviceMeasurementImpl(k, reportable, foldRules, nvml, seq, nowSeconds() - runStart, visible,
                                windowS, mode, /*underMig=*/false, /*final=*/false, xidWatch, xidTally,
@@ -1955,6 +2484,22 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (!memFrac.ok) return errored(k, memFrac.message);
   if (!memFrac.message.empty()) warn(memFrac.message);
   if (injectMiscompares < 0) injectMiscompares = 0;
+  // The previous clean segment's reference digest, carried by the operator.
+  // Malformed is an Error, not a skipped check: a drift gate would otherwise
+  // pass on a comparison that never ran.
+  unsigned long long carriedDigest = 0;
+  bool haveCarriedDigest = false;
+  if (!devices::parseReferenceDigest(std::getenv("BURNIN_SOAK_REFERENCE_DIGEST"), &carriedDigest,
+                                     &haveCarriedDigest)) {
+    return errored(k, "BURNIN_SOAK_REFERENCE_DIGEST is not a decimal integer below 2^52");
+  }
+  // This segment's operand seed, derived by the operator from the run and the
+  // segment index. Unset is seed 0: the operands every earlier image used.
+  unsigned int segmentSeed = 0;
+  bool haveSegmentSeed = false;
+  if (!devices::parseSegmentSeed(std::getenv("BURNIN_SOAK_SEGMENT_SEED"), &segmentSeed, &haveSegmentSeed)) {
+    return errored(k, "BURNIN_SOAK_SEGMENT_SEED is not a decimal integer below 2^32");
+  }
   const long durationRequested = durationSeconds;
   if (durationSeconds < kMinDurationSeconds) {
     warn("BURNIN_DURATION_SECONDS raised to the " + std::to_string(kMinDurationSeconds) +
@@ -1982,7 +2527,8 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (countErr == cudaErrorNoDevice) visible = 0;
 
   const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-  const devices::Plan plan = devices::planIteration(visible, budget);
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return fail(k, plan.message);
   if (plan.outcome == devices::Plan::Skip) return skip(k, plan.message);
   if (plan.outcome == devices::Plan::Error) return errored(k, plan.message);
   const int planCount = plan.count;
@@ -1998,6 +2544,12 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   // the same wall-clock moment — which is the specific board-wide event
   // power-swing exists to catch (a PSU sagging when SEVERAL GPUs ramp
   // together). It still measures something real per device, just not that.
+  // At Group scope it is refused: the barrier aligns one start per node, so
+  // only the first device would be in step with the rack.
+  if (duty != nullptr && duty->startGate && conc.mode == devices::Concurrency::Sequential) {
+    return errored(k, "BURNIN_DEVICE_CONCURRENCY=sequential cannot step a Group-scope rack: each device would "
+                      "start on its own time, out of step with the other ranks; use the default (all)");
+  }
   if (duty != nullptr && conc.recognised && conc.mode == devices::Concurrency::Sequential) {
     warn("BURNIN_DEVICE_CONCURRENCY=sequential duty-cycles each device on its "
          "own schedule, one at a time — no two devices ever ramp together, so "
@@ -2071,7 +2623,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};
     if (nvml.systemGetDriverVersion(driver, sizeof(driver)) == nvmlrt::kSuccess) {
-      std::printf("driver_version=%s\n", driver);
+      std::printf("driver_version=%s\n", burnin::devices::sanitizeValue(driver).c_str());
     }
   }
 
@@ -2079,14 +2631,46 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::vector<DeviceCtx> ctxs(planCount);
   for (int i = 0; i < planCount; ++i) {
     ctxs[i].index = i;
-    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, memFrac.value);
+    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, memFrac.value, segmentSeed);
+  }
+
+  // How much of each device the load covers (#952): the operand sets and C as
+  // a share of the device's TOTAL memory, on the least-covered device that
+  // set up. With the fill off this is the historical ~1 GiB working set, a
+  // percent or two of a large part, and saying so is the point; with
+  // BURNIN_SOAK_MEMORY_FRACTION it is what the fill actually reached, below
+  // the requested fraction by the reserve (vram_budget.h) and by any set the
+  // allocator refused. Omitted when no device could read its total.
+  {
+    double worst = -1.0;
+    for (const auto &d : ctxs) {
+      if (!d.active || d.memCoveragePct < 0.0) continue;
+      if (worst < 0.0 || d.memCoveragePct < worst) worst = d.memCoveragePct;
+    }
+    if (worst >= 0.0) std::printf("soak_memory_coverage_pct=%.2f\n", worst);
   }
 
   std::vector<DeviceCtx *> allPtrs;
   for (auto &d : ctxs) allPtrs.push_back(&d);
 
+  // The group start barrier: every device is set up and idle, nothing has
+  // been loaded. A node with no device left to load does not join, so the
+  // other ranks time out with an Error rather than report a rack step this
+  // node took no part in.
+  if (duty != nullptr && duty->startGate) {
+    bool anyActive = false;
+    for (const auto &d : ctxs) anyActive = anyActive || d.active;
+    if (anyActive) {
+      const std::string gateErr = duty->startGate();
+      if (!gateErr.empty()) return errored(k, gateErr + "; hardware unjudged");
+    }
+  }
+
   const double runStart = nowSeconds();
   long seq = 0;
+  // A kernel that never completes would otherwise hold the soak to its
+  // deadline while the poll loop kept printing snapshots (hang_watch.h).
+  hangwatch::Guard hangGuard(k.markerPrefix, kExitError);
 
   if (conc.mode == devices::Concurrency::All) {
     // Every device starts together, so the reportable set is the active set
@@ -2095,6 +2679,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     for (auto &d : ctxs) {
       if (!d.active) continue;
       d.started = nowSeconds();
+      teleReadCounters(nvml, d.nvdev, &d.s.tele, /*start=*/true);
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
       // Nothing measured during the load ramp counts (#761); see inLoadRamp.
@@ -2136,6 +2721,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       std::vector<DeviceCtx *> reportable = finishedSoFar;
       reportable.push_back(&d);
       d.started = nowSeconds();
+      teleReadCounters(nvml, d.nvdev, &d.s.tele, /*start=*/true);
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
       if (loadRamp.active()) d.warmupUntil = std::max(d.warmupUntil, d.started + loadRamp.seconds);
@@ -2148,9 +2734,12 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
 
   const double finished = nowSeconds();
-  xidWatch.Collect([&](const std::string &line) {
-    xidTally.ObserveNvidia(line);
-    if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+  xidWatch.Collect([&](const kmsg::Record &r) {
+    xidTally.ObserveNvidia(r);
+    kmsg::Signature sig;
+    if (kmsg::ClassifyLine(r.msg, &sig) && sig.family == "xid") {
+      devlog::process().event(-1, devlog::wallNow(), "xid", r.msg);
+    }
   });
   m->xidAvailable = xidWatch.Available();
   m->xidDropped = xidWatch.Dropped();
@@ -2164,6 +2753,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   m->xidFatalOnTest = xidTally.FatalOn(devicesUnderTest);
   m->xidFatalElsewhere = xidTally.FatalElsewhere(devicesUnderTest);
   m->xidFatalLabel = xidTally.FatalLabel();
+  m->kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
   // ── final report ─────────────────────────────────────────────────────────
   bool underMig = false;
@@ -2223,13 +2813,8 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   if (!ctxs.empty()) {
     const DeviceCtx &d0 = ctxs.front();
     std::printf("samples_taken=%ld\n", d0.s.n);
-    // #547: did the clock settle? Signed split-half drift over the
-    // post-warm-up samples; negative is a clock still sliding when the test
-    // ended. Evidence only: it qualifies a verdict, it never makes one.
-    double drift = 0.0;
-    if (soakseries::smClockDriftPct(d0.s.series, &drift)) {
-      std::printf("sm_clock_steady_state_delta_pct=%.2f\n", drift);
-    }
+    // Whether the clock settled is not printed here: `burnin compare --drift`
+    // fits it from the telemetry.jsonl artifact below (soak_series.h).
     std::printf("gemm_active_s=%.2f\n", d0.totalGemmSeconds);
     if (d0.s.n > 0) {
       if (d0.ratedKnown) {
@@ -2254,7 +2839,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
             labels += kReasonBits[i].label;
           }
         }
-        std::printf("throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str());
+        std::printf("throttle_reasons=%s\n", burnin::devices::sanitizeValue(labels.empty() ? "none" : labels.c_str()).c_str());
         std::printf("thermal_throttle_latched=%s\n",
                     (d0.s.reasonMask & kThermalReasons) != 0 ? "true" : "false");
         // Duty-cycle evidence (power-swing only): the same label rendering as
@@ -2271,12 +2856,26 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
               swingLabels += kReasonBits[i].label;
             }
           }
-          std::printf("swing_new_throttle_reasons=%s\n", swingLabels.empty() ? "none" : swingLabels.c_str());
+          std::printf("swing_new_throttle_reasons=%s\n", burnin::devices::sanitizeValue(swingLabels.empty() ? "none" : swingLabels.c_str()).c_str());
         }
       }
     }
     if (d0.hostCounters[kCounterFirstBadIndex] != ~0ULL) {
       std::printf("first_miscompare_index=%llu\n", d0.hostCounters[kCounterFirstBadIndex]);
+    }
+  }
+
+  // The cross-segment reference digest. Only when EVERY planned device produced
+  // one: a node digest over a subset would differ from the last segment's for a
+  // reason that is not the part's arithmetic.
+  {
+    std::vector<unsigned long long> digests;
+    for (const auto &d : ctxs) {
+      if (d.referenceKnown) digests.push_back(d.referenceDigest);
+    }
+    if (!digests.empty() && digests.size() == ctxs.size()) {
+      devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests), segmentSeed, haveCarriedDigest,
+                                    carriedDigest);
     }
   }
 
@@ -2307,7 +2906,19 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   // ── combine per-device outcomes into the machinery exit code ────────────
   std::vector<int> codes;
   for (auto &d : ctxs) codes.push_back(d.exitCode);
-  const int combined = devices::combineExitCodes(codes);
+  // A MIG device beside measured ones is set aside, not allowed to turn the
+  // board into a Skip: the measured devices are judged, and the set-aside ones
+  // are counted and named (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (auto &d : ctxs) {
+      if (d.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", d.index, d.detail.c_str());
+      }
+    }
+  }
 
   for (auto &d : ctxs) releaseDevice(&d);
   nvml.close();

@@ -128,12 +128,20 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Nine more built-in kinds have a runner in the tree but **no published image**, so
+Seventeen more built-in kinds have a runner in the tree but **no published image**, so
 a test of that kind must name `spec.runner.image` explicitly:
-`fingerprint-probe`, `fabric-soak`, `power-swing`, `memory-retention`,
-`cpu-bench`, `redfish-oob`, `node-cycle`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+`fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
+`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern`, `pcie-link-soak`, `gpudirect-storage`, `p2p-link-soak` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
 [roadmap](docs/roadmap.md#the-test-matrix).
+
+**Some runner images are also published unverified**, as
+`<runner>:<version>-unverified`, annotated
+`ai.glimmer.burnin.hardware-verification=unverified-on-hardware`: signed and
+attested like every other image, but never run on real hardware by this
+project. No default ever points at one. Use one only by naming it in
+`spec.runner.image`; [`docs/verifying-images.md`](docs/verifying-images.md#unverified-images)
+lists which runners are verified, which are not, and how to opt in.
 
 | Kind | Scope | What it gates | Built on |
 |------|-------|---------------|----------|
@@ -230,10 +238,21 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
+| [`docs/tenancy.md`](docs/tenancy.md) | namespace-per-team tenancy and the opt-in admission policies |
+| [`docs/qualification-coverage.md`](docs/qualification-coverage.md) | every component class: what stresses it, what telemetry is read and when, what gates a verdict, and the open gaps |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
+| [`docs/preos-live-image.md`](docs/preos-live-image.md) | a bootable live image that runs `burnin run` before any OS is installed, and delivers the sealed results |
+| [`docs/node-agent.md`](docs/node-agent.md) | `burnin agent`: the optional per-host process for kernel-log capture, inventory and continuous telemetry |
+| [`docs/node-telemetry.md`](docs/node-telemetry.md) | the node sampler that runs under every test: what it reads, its record format, and where it is wired |
+| [`docs/observability.md`](docs/observability.md) | the operator's Events, metrics, dashboard and alerts |
+| [`docs/hardware-catalog.md`](docs/hardware-catalog.md) | what each supported accelerator part is, keyed by the PCI vendor and device ID it reports |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |
-| [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled |
+| [`docs/hardware/day-one.md`](docs/hardware/day-one.md) | the day-one runbook per platform (RTX PRO 6000, HGX B300, MI355X, GB300 NVL72, Helios): prerequisites, images, profile order, captures, measured thresholds, rack power guards, and the needs-hardware ticket each step validates |
+| [`docs/guides/qualify-a-rack.md`](docs/guides/qualify-a-rack.md) | task guide: from an installed rack to a signed verdict per tray and per rack |
+| [`docs/guides/investigate-a-failed-node.md`](docs/guides/investigate-a-failed-node.md) | task guide: from a Failed or Error verdict through status, artifacts, series and kernel-log matches to a decision |
+| [`docs/guides/write-a-runner.md`](docs/guides/write-a-runner.md) | task guide: a site's own `custom` runner, or a built-in kind with every registry, drift guard and publish step |
+| [`docs/verifying-images.md`](docs/verifying-images.md) | verifying the cosign signature on what you pulled, and which images are published unverified |
 | [`docs/api-versioning.md`](docs/api-versioning.md) | the API versions, what each promises, conversion, the storage version, and how a version is retired |
 | [`docs/verifying-releases.md`](docs/verifying-releases.md) | verifying the signature and SBOM on a CLI release archive |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed in every release, newest first |
@@ -380,6 +399,10 @@ declares in `pkg/contract`. See [docs/soaks.md](./docs/soaks.md) and
 [config/samples/segmented-soak.yaml](./config/samples/segmented-soak.yaml).
 
 ### Qualified on hardware — and which tags that covers
+
+Five ROCm runners have published Linux amd64 images built from the revision
+qualified on AMD Strix Halo (gfx1151). The AMD guide lists the tested kinds,
+compiled targets, and device permissions. [AMD coverage](docs/vendors/amd.md)
 
 Two NVIDIA DGX Sparks (GB10, `sm_121`), Kubernetes v1.32.0, ConnectX-7 over
 200G RoCE. Node-scope: **10/10 passed** across both nodes. Pair-scope:

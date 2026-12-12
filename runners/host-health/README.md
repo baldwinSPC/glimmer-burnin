@@ -22,6 +22,8 @@ something discovered in production.
 | Kernel log (`/dev/kmsg`, else a text kernel log) | Xid events, generic hardware-error lines | a readable kernel log — see [What the pod needs](#what-the-pod-needs) |
 | sysfs PCIe AER (`/sys/bus/pci/devices/*/aer_dev_*`) | correctable / non-fatal / fatal AER counts, replay timer + rollover | nothing (sysfs is already mounted) |
 | sysfs NIC link state (`/sys/class/net`, `/sys/class/infiniband`) | link-down transitions, operstate, IB port state | `hostNetwork: true` |
+| sysfs EDAC (`/sys/devices/system/edac/mc/mc*`) | host memory controller corrected / uncorrected counts, per controller and per `dimm*` / `csrow*` slot | nothing (an EDAC driver on the host: `amd64_edac`, `skx_edac`, `i10nm_edac`, …) |
+| NVMe SMART log (admin Get Log Page `02h` on `/dev/nvmeN`) | critical-warning bitmask, media errors, composite temperature, wear, spare | `CAP_SYS_ADMIN` and the device nodes — the privileged, uid 0 recipe below supplies both |
 
 Every probe is independent and optional. A node with no NVIDIA driver reports
 `nvml_status=absent` and is still judged on the other three — that is the
@@ -62,6 +64,13 @@ canonical name.
 | `remapped_rows_pending` | `remappedRowsPending` | current state (a remap awaiting reset) | NVML |
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
+| `edac_ue_delta` | `edacUeDelta` | window | sysfs EDAC (summed over controllers) |
+| `nvmeCriticalWarning` | `nvmeCriticalWarning` | both ends of the window (bits ORed across controllers and readings) | NVMe SMART log; `n/a` on a node with no NVMe controller |
+| `nvmeMediaErrorsDelta` | `nvmeMediaErrorsDelta` | window (summed over controllers) | NVMe SMART log; `n/a` on a node with no NVMe controller |
+| `thermal_margin_c` | `thermalMarginC` | snapshot | degrees below the device's own slowdown threshold (nvidia-smi `temperature.gpu.tlimit`; amdgpu hwmon `tempN_crit`); smallest across devices; `n/a` where not exposed |
+| `pcie_link_width_deficit` | `pcieLinkWidthDeficit` | snapshot | lanes below the device's reported maximum width (nvidia-smi; sysfs `current_link_width`/`max_link_width`) |
+| `pcie_link_gen_deficit` | `pcieLinkGenDeficit` | snapshot | evidence only: an idle link retrains to a lower generation |
+| `power_limit_ratio_pct` | `powerLimitRatioPct` | snapshot | enforced power limit as a percentage of the default (NVIDIA only); `n/a` where the driver hides the limits |
 
 `ecc_errors` used to be published as `eccErrors`. That name now means only the
 soak family's per-window delta (corrected + uncorrected ECC errors during the
@@ -88,12 +97,50 @@ is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
 after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
 not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
 is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
-accelerator.
+accelerator, except on a node positively established to have **no NVIDIA
+hardware**: every PCI function's vendor read and none is `0x10de`, no `nvidia`
+or `nvgpu` module in `/sys/module`, and nvidia-smi absent or seeing no devices.
+There the display-class device is the accelerator (an APU such as gfx1151), and
+when amdgpu's `ras_enable` parameter is readable and not `0`, its missing `ras/`
+is the part having no RAS interface: `eccUncorrectedLifetime` and the row-remap
+gates are `n/a`, with `amdRasUnmeasurableReason`. With `ras_enable=0` RAS was
+switched off, not absent, so nothing is declared.
+
+**No NVIDIA, no Xid.** On a node established as above, a completed kernel-log
+scan with no Xid line reports `xidEvents`, `xidFatalEvents` and `xidPreexisting`
+as `n/a` with `xidUnmeasurableReason`, because an Xid is NVIDIA's report and
+cannot occur there; the amdgpu counters from the same scan are measured. If any
+leg is not established the old measured `0` stands, and a scan that did not run
+still omits them.
+
+`edac_ue_delta` is a new **uncorrected host memory** error, the host-RAM twin
+of `eccUncorrectedLifetime`'s device-memory judgement. The reading and the keys
+come from `edac.go`, shared byte for byte with memory-stress and
+memory-retention, so one threshold means the same on all three runners.
+
+EDAC follows the three emission rules strictly. No controller at all (no EDAC
+driver, a VM, non-ECC RAM) prints `edacStatus=absent` and **omits** both totals:
+an empty EDAC directory cannot tell non-ECC RAM from a driver that is not
+loaded, so it is not the `n/a` claim about the hardware, and a profile gating
+`edacUeDelta` fails closed there (the runner's own gate neither passes nor fails
+the node on it). A controller that cannot be read (`unreadable`), or whose
+counters went backwards or changed shape between the two reads (`reset`:
+`reset_counters` written, driver reloaded), also leaves both totals **out**.
+Controllers that stayed coherent still print their own `edacMc<N>CeDelta` /
+`edacMc<N>UeDelta`; slots (`edacMc<N>Dimm<M>…`, `edacMc<N>Csrow<M>…`) are
+printed only when they moved. With coherent totals and per-DIMM (`dimm<M>`)
+counters, the worst single DIMM is printed too: `dimmUncorrectedDelta`,
+`dimmCorrectedPerHour` (over the observation window) and `edacDimms`. Those are
+`n/a` only when a readable driver publishes controller totals only, the one
+place this runner's EDAC output uses `n/a`, and omitted when the per-DIMM
+counters changed shape. They are evidence here; `edacUeDelta` is the gate.
 
 ### Gateable, not gated by the runner
 
-**Classified signatures.** `kernsig.go` holds a table of kernel-log signatures
-(pattern, class, severity, device). `xidFatalEvents` counts Xids whose code the
+**Classified signatures.** `pkg/kernsig` holds the one table of kernel-log
+signatures (pattern, class, severity, device), stamped into `zz_kernsig.go`
+with the matcher that applies it. Every line gets ONE class: an Xid, else the
+first amdgpu row, else the first host row. `xidFatalEvents` counts Xids whose code the
 vendor catalog classes as hardware damage (48, 64, 74, 79, 94, 95, 119, 120, 140)
 and `amdgpuFatalEvents` counts amdgpu ring timeouts, GPU resets, RAS poison
 consumption and uncorrectable errors, bad-page threshold, and SMU failures.
@@ -102,11 +149,21 @@ consumption and uncorrectable errors, bad-page threshold, and SMU failures.
 address, `unattributed` when the line names none) are evidence labels. The amdgpu
 strings come from upstream kernel source, not captures from hardware.
 
+**AMD window.** `amdgpuPageFaultEvents` counts amdgpu VM page-fault lines
+(`pkg/kernsig` class `gpu_page_fault`) in the window, zero included. One fault is
+an application bug; gate a storm with `LessThanOrEqual`. `amdgpuFenceRingResets`
+counts rings whose debugfs `amdgpu_fence_info` `Last reset` fence changed during
+the window (`amdgpuFenceRings`, `amdgpuFenceResetRings` are evidence). It needs
+debugfs mounted at `<sysfs root>/kernel/debug` and root, and is omitted
+otherwise. There is no eviction delta: `amdgpu_evict_vram` and
+`amdgpu_evict_gtt` evict memory when read and return a status, not a count, so
+this runner never opens them.
+
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
-that report an **uncorrected or fatal** hardware event: a GHES record whose
-`event severity` is `fatal` or `recoverable`, `Uncorrected error`, an MCE
-`Hardware event`, a critical Xid, or `Kernel panic`. A corrected event is never
-counted. They are safe to gate (`kernelFatalErrors Equal 0`), but the runner's
+whose class is **fatal**: a fatal Xid or amdgpu class, a GHES record whose
+`event severity` is `fatal` or `recoverable`, `Uncorrected error`, an
+uncorrected machine check, a fatal AER or SXid report, a critical Xid, or
+`Kernel panic`. A corrected event is never counted. They are safe to gate (`kernelFatalErrors Equal 0`), but the runner's
 own exit code does not read them, so adding them changed no existing verdict.
 
 They exist because `kernelHwErrors` cannot be gated. It keys on the
@@ -123,9 +180,11 @@ prefix on every line of every record, corrected ones included (#538).
 `retiredPagesPending`, `pcieReplayTotal`, `pcieAerCorrectable`, `pcieAerNonfatal`,
 `pcieAerFatal` (and their `…Total` lifetime forms), `nicCount`, `nicUp`,
 `nicLinkDownTotal`, `ethLinkDownTotal`, `ibLinkDownTotal`, `ibPorts`,
-`ibPortsActive`, `gpuTempC`, `powerDrawW`, `gpuName`, `devicesVisible` (how many GPUs NVML showed; `gpu_count` before v0.7), `driverVersion`,
+`ibPortsActive`, `edacCeDelta` (corrected host memory errors in the window — the
+early warning for a DIMM, worth gating in a strict profile), `edacControllers`,
+the per-controller and per-slot `edacMc…` deltas, `gpuTempC`, `powerDrawW`, `gpuName`, `devicesVisible` (how many GPUs NVML showed; `gpu_count` before v0.7), `driverVersion`,
 `observationWindowS`, `elapsedS`, `nodeReady`, and the probe statuses
-`nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `pcieReplaySource`.
+`nvmlStatus`, `xidSource`, `aerStatus`, `nicStatus`, `edacStatus`, `pcieReplaySource`.
 
 ### NIC and DPU health from the host
 
@@ -296,6 +355,19 @@ Xid or ECC error provoked by that load is still in the log.
 | NIC link state | `hostNetwork: true` | `nic_status=absent` + `nic_absent_reason`; `nicCount`, `nicUp` and `nicLinkDownEvents` omitted |
 | NVML | NVIDIA Container Toolkit; the image requests `NVIDIA_DRIVER_CAPABILITIES=utility` | `nvml_status=absent`, all NVML counters omitted |
 | Xid scan | a readable `/dev/kmsg`, mounted with `spec.runner.hostPaths` — see below | `xid_source=none`, `xidEvents` omitted (never a false zero) |
+| NVMe SMART log | `CAP_SYS_ADMIN` and `/dev/nvmeN` in the container: `privileged: true` + `runAsUser: 0` (no narrower grant exists; `capabilities` admits only `SYSLOG`) | `nvmeSmartDrives` below the controller count, and `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` and `nvmeMediaErrors` omitted; `nvmeTempC` falls back to the unprivileged hwmon reading |
+
+**NVMe.** The reader (`nvme.go`, `nvme_linux.go`) is disk-io's, copied byte for
+byte and held identical by `runners/sharedsource_test.go`, so the names mean
+the same on both runners. The log is read at both ends of the observation
+window with the admin passthrough ioctl — no nvme-cli, which is GPL — and the
+composite temperature is converted from the Kelvin the log carries. A
+controller that cannot be read makes the node-wide keys **absent**, never
+zero, so one dead drive cannot hide behind a clean one. Only a node that
+positively has no NVMe controller — none in `/sys/class/nvme` and no PCI
+function of class `0x0108xx` — declares the two gated keys `n/a`, and nothing
+privileged is attempted there. `nvmeMediaErrors` (lifetime) and `nvmeTempC`
+are evidence; `nvmeTempC` is not gated by the runner.
 
 A source that is readable at start and then fails **mid-run** is treated the same
 way. `xidEvents` is a difference between two samples, so it is emitted only when
@@ -402,16 +474,37 @@ spec:
 
 Prefer the second where a site can arrange it: it needs no capability, no root,
 and no privileged container, and it is the configuration a hardened node will
-still permit. `spec.runner.capabilities` (`[SYSLOG]`) cannot substitute for
-either configuration above — measured, in #302: it clears the capability gate
-alone but not the device-cgroup one, so `/dev/kmsg` still reads EPERM without
-`privileged: true` too.
+still permit.
 
-One residual gap, unchanged by this field: if a node needs the reader to be
-**root** rather than merely to hold `CAP_SYSLOG`, the reconciler still cannot
-express it. It sets `privileged` but no `runAsUser`, and the image's
-`USER 65532:65532` wins. Expect `xid_source=none` there, and reach for the text
-kernel log instead.
+**The least-privilege `/dev/kmsg` recipe, and where it works.**
+`spec.runner.capabilities` adds Linux capabilities to the runner container
+without making it privileged. `SYSLOG` is the only value it accepts — by
+decision (#302), not as a first entry in a list to grow: the CRD refuses any
+other value at apply time, and `burnin run` refuses it before starting a
+container. It must be paired with `runAsUser: 0`; both dispatchers refuse it
+otherwise.
+
+```yaml
+# 3. Least privilege: uid 0 + CAP_SYSLOG + the device node, no privileged.
+#    Works under `burnin run` on a bare host. NOT in-cluster today — see below.
+spec:
+  runner:
+    runAsUser: 0
+    capabilities: [SYSLOG]
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+```
+
+Under `burnin run`, `type: CharDevice` becomes `docker run --device`, which
+grants the device cgroup, and this is the three-part combination #134's truth
+table measured as sufficient under `docker run`. **In-cluster it is not
+enough**, measured on GB10 in #302: the pod's securityContext does carry
+`CAP_SYSLOG` (CapEff bit 34 set, `klogctl` works), but a Kubernetes hostPath
+volume adds no device-cgroup rule, runc's default allowlist does not include
+`/dev/kmsg` (`1:11`), and the open still fails `EPERM`. In-cluster, use
+configuration 1 or 2 until the operator has a way to grant a single device.
 
 **Without the mount the runner degrades honestly, and that is the whole point.**
 It reports `xid_source=none` and **omits** `xidEvents` rather than printing a
@@ -446,6 +539,7 @@ destroy the evidence and be reported as an infrastructure Error.
 | `BURNIN_KMSG_PATH` | `/dev/kmsg` | kernel log device, or a captured log to scan |
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |
+| `BURNIN_CMDLINE_PATH` | `/proc/cmdline` | kernel command line; `pci=noaer` makes `pcieAerFatal` `n/a` |
 | `BURNIN_NVIDIA_SMI` | `nvidia-smi` | path to `nvidia-smi` |
 | `BURNIN_ACCELERATOR_MODES` | *(whole-device defaults)* | accelerator modes accepted — set by the operator from the profile's `spec.acceleratorModes`; see [Accelerator modes](#accelerator-modes) |
 
@@ -721,3 +815,101 @@ throwing symbol errors or dropping subnet-management packets.
 namespace mode. That reports `fabricCounterStatus=absent` and emits **no**
 counter at all, so a threshold on one fails closed rather than certifying a
 fabric nobody looked at.
+
+## Shared kernel-log matcher
+
+The `/dev/kmsg` reader, the window and resume mechanics and the classifier live
+in `internal/kernsigstamp/matcher.go.src`; the signatures (NVIDIA Xid and SXid,
+amdgpu, PCIe AER, GHES, MCE, EDAC, NIC and NVMe health, kernel distress) are
+`pkg/kernsig`. `go run ./hack/kernsigstamp` writes both into `zz_kernsig.go` of
+every Go runner that watches the kernel log, and the table into the soak
+family's `kmsg/kernsig_table.h`. This probe adds the host table's per-class
+windowed counters `kmsg_*_events` and `kmsg_event_detail` to what it already
+emitted. The fixtures in `testdata/kmsg`, with `classes.tsv` (one class per
+record) and `expected.tsv` (the counters that follow), are the contract both
+the Go matcher and the C++ soak watch are asserted against.
+
+## Run-scoped watch (`BURNIN_FAULT_WATCH=1`)
+
+The ordinary run samples twice, 15 to 30 seconds apart, usually first in a
+profile and on an idle node, so a fault during a LATER test only ever shows up
+as `*_preexisting` on the next run. A profile's `spec.faultWatch` asks the
+operator to run this same image in watch mode on every target node for the
+whole run instead. It names a BurnInTest of kind `host-health`, and only that:
+there is no inline form, because a second copy of the BurnInTest schema inside
+the profile CRD would push it past the client-side-apply size limit, and the
+watcher's spec is then one reviewed, pinned object like every other test.
+
+```yaml
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: fault-watch
+spec:
+  kind: host-health
+  runner:
+    privileged: true
+    runAsUser: 0
+    hostPaths: [{path: /dev/kmsg, mountPath: /dev/kmsg, type: CharDevice}]
+  hostNetwork: true
+  thresholds:
+    - {metric: xidEvents, comparison: Equal, value: "0"}
+    - {metric: kernelFatalErrors, comparison: Equal, value: "0"}
+---
+# in the BurnInProfile
+spec:
+  faultWatch:
+    testRef: fault-watch
+    # required: true (the default) lets a fault, or a watch that could not
+    # cover the run, decide the run's verdict like any required test.
+```
+
+In watch mode the runner opens the kernel log once, takes its first counter
+sample, and then keeps going until it is stopped: it drains the log every two
+seconds and re-reads the AER, NIC/InfiniBand, AMD RAS, EDAC and NVML counters every
+`BURNIN_FAULT_WATCH_INTERVAL_SECONDS` (15). Every counter keeps its ordinary
+name and meaning, windowed over the whole watch, and the gate is the same.
+
+Two things are new:
+
+- **Events with times.** Every kernel-log match, and every movement of an AER,
+  NIC link-down, AMD RAS or EDAC controller counter between two reads, is kept
+  as an event (an EDAC one names the controller and the slots that moved, with
+  their labels) with
+  the time it happened: the kernel's own timestamp mapped onto the wall clock
+  through `/proc/uptime` for a `/dev/kmsg` record, the read time otherwise (the
+  event's `source` says which). The operator attributes each to the test that
+  was running on the node at that moment and stores the list as the
+  `fault-events.json` artifact of the node's `fault-watch` result.
+
+  Every event's `severity` is one of `pkg/kernsig`'s three words, `info`,
+  `warn` or `fatal`, whether it came from the kernel log or a counter. A
+  counter takes the severity of the kernsig row for the same fault, so the two
+  sightings of one fault read alike:
+
+  | counter | severity | same fault in the kernel log |
+  |---|---|---|
+  | `pcie_aer_correctable` | `info` | `aer_corrected` |
+  | `pcie_aer_nonfatal` | `warn` | `aer_uncorrected` |
+  | `pcie_aer_fatal` | `fatal` | `aer_uncorrected_fatal` |
+  | `amdgpu_ras_corrected` | `info` | (a repair that worked) |
+  | `amdgpu_ras_uncorrected` | `fatal` | `ras_uncorrectable` |
+  | `edac_mc<N>_ce` | `info` | `edac_ce` |
+  | `edac_mc<N>_ue` | `warn` | `edac_ue` |
+  | `nic_link_down` | `warn` | (no row; a flap is worth a look) |
+
+  Corrected, uncorrected and link-down are what the counter names already say,
+  so they are not a second severity scale. Severity is a label for the timeline
+  and never gates; the counters are what thresholds judge.
+- **`BURNIN_FAULT_WATCH_SINCE`.** The run starts before this pod does. A kernel
+  record stamped at or after this time is counted in the window rather than as
+  pre-existing, so the first test's faults are not lost in the gap. Without a
+  readable `/proc/uptime` the ring cannot be split, and the block says so by
+  omitting `fault_watch_since_unix`.
+
+The report format — self-contained blocks, read from the last one, with
+heartbeats between — is specified in `pkg/runner/faultwatch.go`. An image built
+before this mode ignores `BURNIN_FAULT_WATCH`, runs its ordinary sample and
+exits; the operator records that node as **not watched** (Error), never as
+clean. The published pin does not include this mode until host-health is
+republished and re-verified from this source.

@@ -37,8 +37,16 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
       -X github.com/baldwinSPC/glimmer-burnin/internal/sink.commit=${COMMIT}" \
     -o manager ./cmd
 
+# The burnin CLI rides along so the node agent's DaemonSet (config/agent) can
+# run `/burnin agent` from the operator's own image instead of a second one to
+# publish, sign and pin. The manager never executes it.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
+    -o burnin ./cmd/burnin
+
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=build /workspace/manager /manager
+COPY --from=build /workspace/burnin /burnin
 USER 65532:65532
 ENTRYPOINT ["/manager"]

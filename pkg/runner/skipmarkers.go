@@ -21,7 +21,7 @@ import (
 // from copied code — is not that runner declaring that it skipped, and exit 2
 // alongside it is as likely a crash as an honest skip. It is an Error.
 //
-// A kind with an EMPTY set (host-health, cpu-bench, xpu-diag) has no skip at all,
+// A kind with an EMPTY set (host-health, cpu-bench, xpu-diag, fingerprint-probe) has no skip at all,
 // so every exit 2 from it is an Error. A kind that is not in this table —
 // KindCustom or any string this project does not ship — may declare any marker.
 //
@@ -34,6 +34,11 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindComputeSmoke:     {"FP4_GEMM_SKIP", "WMMA_GEMM_SKIP"},
 	contract.KindDCGMDiag:         {"DCGM_DIAG_SKIP"},
 	contract.KindXPUDiag:          {},
+	contract.KindRVSDiag:          {}, // no skip marker: rvs-diag fails closed
+	contract.KindCPUSoak:          {}, // no skip: every node has a CPU
+	contract.KindDiskSoak:         {"DISK_SOAK_SKIP"},
+	contract.KindHPLMxP:           {}, // no skip: a node with no accelerator is exit 3
+	contract.KindFabricBW:         {"FABRIC_BW_SKIP"},
 	contract.KindRedfishOOB:       {}, // no skip: a configured BMC answers or the run errors
 	contract.KindNodeCycle:        {}, // no skip: a refusal is always exit 3
 	contract.KindThermalSoak:      {"THERMAL_SOAK_SKIP"},
@@ -44,14 +49,17 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindMemoryBW:         {"MEMORY_BW_SKIP"},
 	contract.KindDiskIO:           {"DISK_IO_SKIP"},
 	contract.KindFabricSoak:       {"FABRIC_SOAK_SKIP"},
-	contract.KindFingerprintProbe: {"FINGERPRINT_PROBE_SKIP"},
+	contract.KindFingerprintProbe: {}, // no skip: every node has a PCI bus; an unreadable mount is exit 3
 	contract.KindHostHealth:       {},
 	contract.KindClockProbe:       {"CLOCKPROBE_SKIP"},
 	contract.KindMemoryStress:     {"STRESSAPPTEST_SKIP"},
 	contract.KindMemoryRetention:  {"MEMORY_RETENTION_SKIP"},
 	contract.KindVRAMPattern:      {"VRAM_PATTERN_SKIP"},
+	contract.KindPCIeLinkSoak:     {"PCIE_LINK_SOAK_SKIP"},
+	contract.KindGPUDirectStorage: {"GPUDIRECT_STORAGE_SKIP"},
 	contract.KindGemmSweep:        {"GEMM_SWEEP_SKIP"},
 	contract.KindPowerSwing:       {"POWER_SWING_SKIP"},
+	contract.KindP2PLinkSoak:      {"P2P_LINK_SOAK_SKIP"},
 	contract.KindCPUBench:         {},
 }
 

@@ -102,10 +102,15 @@ func run(stdout *os.File) int {
 	}
 
 	d := decide(out.Bytes())
-	metric("tests_run", strconv.Itoa(d.Total))
-	metric("tests_passed", strconv.Itoa(d.Passed))
-	metric("tests_failed", strconv.Itoa(d.Failed))
-	metric("tests_incomplete", strconv.Itoa(d.Incomplete))
+	// Counts only when components were actually read. An unparseable or empty
+	// document counted nothing, and a printed tests_failed=0 would be a zero
+	// this runner never measured.
+	if d.Total > 0 {
+		metric("tests_run", strconv.Itoa(d.Total))
+		metric("tests_passed", strconv.Itoa(d.Passed))
+		metric("tests_failed", strconv.Itoa(d.Failed))
+		metric("tests_incomplete", strconv.Itoa(d.Incomplete))
+	}
 
 	switch d.Verdict {
 	case verdictPass:

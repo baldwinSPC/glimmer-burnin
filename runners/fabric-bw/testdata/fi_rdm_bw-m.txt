@@ -1,0 +1,3 @@
+---
+fi_rdm_bw -p tcp -b=18522 -S 1048576 -I 64 -m -d eth0 -W 16 10.0.0.2 :
+- { xfer_size: 1048576, iterations: 64, total: 67108864, time: 0.005592, MB/sec: 12001.120172, usec/xfer: 87.375000, Mxfers/sec: 0.011445 }

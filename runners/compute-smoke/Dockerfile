@@ -112,6 +112,12 @@ COPY arch_match.h /src/arch_match.h
 # duplicated because each runner is its own Docker build context and COPY
 # cannot leave one. runners/devicefold_test.go refuses drift between copies.
 COPY device_fold.h /src/device_fold.h
+# Memory health around the run (#952): ECC, the row remapper, the PCIe link
+# (NVML, dlopened at runtime, so nothing NVIDIA is linked) and the kernel log's
+# Xid lines. Shared byte-identically with vram-pattern, memory-bw, clockprobe
+# and gemm-sweep; runners/sharedsource_test.go refuses drift.
+COPY mem_health.h ecc_gate.h nvml_dynamic.h /src/
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change.  -static-libstdc++/-static-libgcc are host-compiler
@@ -158,6 +164,12 @@ RUN set -eu; \
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
 RUN ldd /out/fp4_smoke | tee /out/ldd.txt \
     && ! grep -qiE 'libcud(art|a)|libnv' /out/ldd.txt
+
+# These two pin ONE arch-specific target on purpose, so the check is that the
+# binary carries exactly that target; the catalog parts it does not cover are
+# printed, and the runtime gate turns them into an Error naming the target.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/fp4_smoke "$(cat /out/cuda_arch)"
 
 # ── both sides of the block-scaled-MMA guard get compiled, every build ────────
 #

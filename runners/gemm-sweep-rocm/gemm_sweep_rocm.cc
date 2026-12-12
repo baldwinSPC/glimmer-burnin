@@ -66,6 +66,7 @@
 #include <thread>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
 #include "gfx_precision.h"
@@ -708,11 +709,15 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 }
 
 int wholeRunError(const std::string &why) {
-	std::printf("GEMM_SWEEP_ERROR: %s\n", why.c_str());
+	std::printf("GEMM_SWEEP_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitError;
 }
+int wholeRunFail(const std::string &why) {
+	std::printf("GEMM_SWEEP_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
+	return kExitFail;
+}
 int wholeRunSkip(const std::string &why) {
-	std::printf("GEMM_SWEEP_SKIP: %s\n", why.c_str());
+	std::printf("GEMM_SWEEP_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitSkip;
 }
 
@@ -731,10 +736,10 @@ int runMain() {
 	}
 	const Precision p = burnin::parsePrecision(raw);
 	if (p == Precision::Unknown) {
-		std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
+		std::printf("%s\n", burnin::devices::sanitizeValue(burnin::refuseMessage(p, raw, 0)).c_str());
 		return kExitError;
 	}
-	std::printf("gemm_precision=%s\n", burnin::precisionName(p));
+	std::printf("gemm_precision=%s\n", devices::sanitizeValue(burnin::precisionName(p)).c_str());
 
 	const long windowSecondsTotal = readWindowSeconds();
 	std::printf("window_seconds=%ld\n", windowSecondsTotal);
@@ -747,7 +752,8 @@ int runMain() {
 	if (countErr == hipErrorNoDevice) visible = 0;
 
 	const devices::Budget budget = devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
-	const devices::Plan plan = devices::planIteration(visible, budget);
+	const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Fail) return wholeRunFail(plan.message);
 	if (plan.outcome == devices::Plan::Skip) return wholeRunSkip(plan.message);
 	if (plan.outcome == devices::Plan::Error) return wholeRunError(plan.message);
 	const int planCount = plan.count;
@@ -756,14 +762,14 @@ int runMain() {
 	const devices::ConcurrencyChoice conc = devices::resolveConcurrency(concEnv, devices::Concurrency::Sequential);
 	if (concEnv != nullptr && *concEnv != '\0' && !conc.recognised) {
 		std::printf("config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"\n",
-		            concEnv);
+		            burnin::devices::sanitizeValue(concEnv).c_str());
 	}
 	// Zero keeps its single-device meaning, one untimed correctness pass, on
 	// every device — see gemm_sweep.cu's identical comment.
 	const long windowS =
 	    windowSecondsTotal <= 0 ? 0 : devices::deviceWindowSeconds(windowSecondsTotal, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	// The reference is the same for every device, so it is computed once,
 	// before any device is touched, and shared read-only.
@@ -783,9 +789,9 @@ int runMain() {
 
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
-		std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+		std::printf("gpu_name=%s\n", devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", devices::sanitizeValue(d0.gfxTarget).c_str());
+		std::printf("pci_bus_id=%s\n", devices::sanitizeValue(d0.busId).c_str());
 	}
 
 	std::vector<devices::DeviceReport> reports;
@@ -807,9 +813,13 @@ int runMain() {
 	};
 	const devices::Folded folded = devices::fold(reports, kDeviceFold, "max_relative_error");
 
-	for (const char *key : {"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops",
-	                        "total_kernel_ms", "gemm_iterations", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
-	                        "enforced_power_limit_w"}) {
+	// The same list, in the same order, as gemm-sweep's: a key this image does
+	// not measure (wall_tflops, kernel_duty_pct, the throttle accounting) is
+	// absent from folded.values and so is not printed.
+	for (const char *key : {"nonfinite_count", "max_abs_error", "max_relative_error",
+	                        "achieved_tflops", "wall_tflops", "kernel_duty_pct", "total_kernel_ms",
+	                        "gemm_iterations", "samples_taken", "throttled_samples", "throttle_events",
+	                        "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}) {
 		if (auto it = folded.values.find(key); it != folded.values.end()) {
 			std::printf("%s=%.6g\n", key, it->second);
 		}
@@ -828,8 +838,27 @@ int runMain() {
 
 	std::vector<int> codes;
 	for (auto &r : results) codes.push_back(r.exitCode);
-	const int combined = devices::combineExitCodes(codes);
+	// A device that declared the test inapplicable to ITSELF is set aside, not
+	// allowed to turn a board whose other devices were measured into a Skip: the
+	// measured devices are judged, and the set-aside ones are counted and named
+	// (device_fold.h, combineDeviceOutcomes).
+	const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+	const int combined = outcome.code;
+	if (combined != kExitSkip) {
+		std::printf("devices_unjudged=%d\n", outcome.unjudged);
+		for (const auto &r : results) {
+			if (r.exitCode == kExitSkip) {
+				std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+			}
+		}
+	}
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) {
+			std::printf("GEMM_SWEEP_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
+			return kExitFail;
+		}
 		std::printf("GEMM_SWEEP_PASS\n");
 		return kExitPass;
 	}
@@ -844,7 +873,7 @@ int runMain() {
 	const char *marker = combined == kExitFail   ? "GEMM_SWEEP_FAIL"
 	                     : combined == kExitSkip ? "GEMM_SWEEP_SKIP"
 	                                             : "GEMM_SWEEP_ERROR";
-	std::printf("%s: %s\n", marker, reasons.c_str());
+	std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reasons).c_str());
 	return combined;
 }
 
@@ -855,7 +884,11 @@ int runMain() {
 // HIP runtime's teardown must not replace the exit code this runner decided.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	std::fflush(stdout);
 	std::fflush(stderr);
 	std::_Exit(rc);

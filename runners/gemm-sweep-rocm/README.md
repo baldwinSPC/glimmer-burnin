@@ -17,7 +17,7 @@ with the other runners that carry them.
 
 | cell | gfx11 (RDNA3/3.5, wave32) | gfx942 (MI300, wave64) | other targets |
 |---|---|---|---|
-| `bf16` | `v_wmma_f32_16x16x16_bf16` | `v_mfma_f32_16x16x16_bf16` | gfx90a, gfx950: same MFMA (not built by default) |
+| `bf16` | `v_wmma_f32_16x16x16_bf16` | `v_mfma_f32_16x16x16_bf16` | gfx90a, gfx950: same MFMA |
 | `fp8`  | **Skip**: RDNA3 has no fp8 | `v_mfma_f32_16x16x32_fp8_fp8` | gfx950: same MFMA (OCP e4m3); gfx12: Error (unimplemented) |
 | `tf32` | **Skip** | `v_mfma_f32_16x16x8_xf32` | gfx950 removed xf32: **Skip** |
 | `fp64` | vector ALU (SIMT) | vector ALU (SIMT) | every target |
@@ -91,5 +91,5 @@ healthy part, so a hardware pass is required before any tag is published:
 
 - **Strix Halo (gfx1151)**: `bf16` (WMMA) and `fp64`; `fp8`/`tf32`/`fp4` must Skip.
 - **MI300X (gfx942)**: `bf16`, `fp8`, `tf32` (MFMA) and `fp64`; `fp4` must Skip.
-- **MI355 (gfx950)**: needs gfx950 in the offload list first; then `bf16` and
-  `fp8` (MFMA, OCP fp8), `tf32` Skip, `fp4` Error until an MX kernel exists.
+- **MI355 (gfx950)**: `bf16` and `fp8` (MFMA, OCP fp8), `tf32` Skip, `fp4`
+  Error until an MX kernel exists.

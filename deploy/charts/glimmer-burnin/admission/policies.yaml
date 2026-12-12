@@ -1,0 +1,178 @@
+# Admission policies for the burn-in tenancy model (docs/tenancy.md).
+#
+# OPT IN. `make deploy` does not apply this directory: a policy set that denies
+# by default would break every existing install on upgrade. Apply it with
+#
+#   kubectl apply -f config/admission
+#
+# or set admissionPolicies.enabled=true on the Helm chart. Needs Kubernetes 1.30+
+# (ValidatingAdmissionPolicy is GA there).
+#
+# Three policies, one binding each, all Deny. They read the NAMESPACE'S LABELS
+# and nothing else, so there is no ConfigMap to keep in step and no webhook to
+# run. Labels on a Namespace are cluster-scoped writes: only a cluster admin
+# can change who may do what here, which is the point.
+#
+#   burnin.glimmer.ai/node-pool: <value>
+#       The nodes this namespace may test. A BurnInRun or BurnInSchedule in the
+#       namespace must carry target.nodeSelector["burnin.glimmer.ai/node-pool"]
+#       equal to <value>, and must not use target.nodeNames. Label the nodes the
+#       same way. A namespace with no such label may not target anything.
+#   burnin.glimmer.ai/admin: "true"
+#       Exempts the namespace from the node-pool rule (platform namespaces).
+#   burnin.glimmer.ai/privileged-runners: allowed
+#       Lets the namespace author `runner.privileged: true`. Absent, it is
+#       denied.
+#
+# (The admin label exempts the node-pool rules only.)
+#
+# Image pinning has no exemption: every runner.image, runner.imagesByVendor[]
+# .image and runner.prepare[].image must end in @sha256:<64 hex>. An empty image
+# means the operator's built-in default, which the operator pins itself.
+#
+# Policies are per OBJECT SHAPE (BurnInTest has spec.runner, BurnInProfile has
+# spec.tests[].inline.runner) because a CEL expression is type-checked against
+# the schema of the kind it matches.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: burnin-test-guardrails
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["burnin.glimmer.ai"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["burnintests"]
+  variables:
+    - name: runners
+      expression: "has(object.spec.runner) ? [object.spec.runner] : []"
+    - name: privilegedAllowed
+      expression: >-
+        has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels[?"burnin.glimmer.ai/privileged-runners"].orValue("") == "allowed"
+  validations:
+    - expression: >-
+        variables.runners.all(r,
+          (!has(r.image) || r.image == "" || r.image.matches("^[^@\\s]+@sha256:[a-f0-9]{64}$")) &&
+          (!has(r.imagesByVendor) || r.imagesByVendor.all(v, v.image.matches("^[^@\\s]+@sha256:[a-f0-9]{64}$"))) &&
+          (!has(r.prepare) || r.prepare.all(p, p.image.matches("^[^@\\s]+@sha256:[a-f0-9]{64}$"))))
+      reason: Invalid
+      message: >-
+        runner images (image, imagesByVendor[].image, prepare[].image) must be
+        pinned by digest: repository@sha256:<64 hex characters>
+    - expression: >-
+        variables.privilegedAllowed ||
+        variables.runners.all(r, !has(r.privileged) || !r.privileged)
+      reason: Forbidden
+      message: >-
+        runner.privileged is only permitted in a namespace labelled
+        burnin.glimmer.ai/privileged-runners=allowed
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: burnin-test-guardrails
+spec:
+  policyName: burnin-test-guardrails
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: burnin-profile-guardrails
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["burnin.glimmer.ai"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["burninprofiles"]
+  variables:
+    - name: runners
+      expression: >-
+        object.spec.tests
+          .filter(t, has(t.inline) && has(t.inline.runner))
+          .map(t, t.inline.runner)
+    - name: privilegedAllowed
+      expression: >-
+        has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels[?"burnin.glimmer.ai/privileged-runners"].orValue("") == "allowed"
+  validations:
+    - expression: >-
+        variables.runners.all(r,
+          (!has(r.image) || r.image == "" || r.image.matches("^[^@\\s]+@sha256:[a-f0-9]{64}$")) &&
+          (!has(r.imagesByVendor) || r.imagesByVendor.all(v, v.image.matches("^[^@\\s]+@sha256:[a-f0-9]{64}$"))) &&
+          (!has(r.prepare) || r.prepare.all(p, p.image.matches("^[^@\\s]+@sha256:[a-f0-9]{64}$"))))
+      reason: Invalid
+      message: >-
+        runner images (image, imagesByVendor[].image, prepare[].image) must be
+        pinned by digest: repository@sha256:<64 hex characters>
+    - expression: >-
+        variables.privilegedAllowed ||
+        variables.runners.all(r, !has(r.privileged) || !r.privileged)
+      reason: Forbidden
+      message: >-
+        runner.privileged is only permitted in a namespace labelled
+        burnin.glimmer.ai/privileged-runners=allowed
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: burnin-profile-guardrails
+spec:
+  policyName: burnin-profile-guardrails
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: burnin-run-targets
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["burnin.glimmer.ai"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["burninruns", "burninschedules"]
+  variables:
+    - name: admin
+      expression: >-
+        has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels[?"burnin.glimmer.ai/admin"].orValue("") == "true"
+    - name: pool
+      expression: >-
+        has(namespaceObject.metadata.labels) ?
+        namespaceObject.metadata.labels[?"burnin.glimmer.ai/node-pool"].orValue("") : ""
+  validations:
+    - expression: variables.admin || variables.pool != ""
+      reason: Forbidden
+      message: >-
+        this namespace has no burnin.glimmer.ai/node-pool label, so it may not
+        target any node
+    - expression: >-
+        variables.admin || !has(object.spec.target.nodeNames) ||
+        size(object.spec.target.nodeNames) == 0
+      reason: Forbidden
+      message: >-
+        target.nodeNames is not permitted outside an admin namespace; select
+        nodes with target.nodeSelector burnin.glimmer.ai/node-pool instead
+    - expression: >-
+        variables.admin || (has(object.spec.target.nodeSelector) &&
+        object.spec.target.nodeSelector[?"burnin.glimmer.ai/node-pool"].orValue("") == variables.pool)
+      reason: Forbidden
+      message: >-
+        target.nodeSelector must include burnin.glimmer.ai/node-pool equal to
+        this namespace's burnin.glimmer.ai/node-pool label
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: burnin-run-targets
+spec:
+  policyName: burnin-run-targets
+  validationActions: ["Deny"]

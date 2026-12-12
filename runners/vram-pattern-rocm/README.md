@@ -29,12 +29,27 @@ the kernel launch syntax and the device API differ.
 ## AMD specifics
 
 - **APUs.** An APU such as gfx1151 reports `integrated`. Its memory is host
-  RAM, so the runner declares `VRAM_PATTERN_SKIP` and checks this before the
-  gfx-offload refusal.
+  RAM, so the runner sets it aside, checking this before the gfx-offload
+  refusal: `VRAM_PATTERN_SKIP` when every device is an APU, otherwise the
+  discrete devices are judged and the APU is counted in `devices_unjudged`.
 - **Unsupported parts.** If this image has no device code for a part, the
   runner refuses before launching anything and exits 3 (#564). The parts it
-  carries code for are listed in `GPU_TARGETS` in the Dockerfile.
+  carries code for are the shared `rocm_targets` list unless the build
+  overrides `GPU_TARGETS`.
 - **ECC.** `hipErrorECCNotCorrectable` during a pass is a Fail.
+- **RAS.** `amd_ras.h` reads the amdgpu RAS counters per block around the
+  whole run and prints `amd_ras_<block>_{ue,ce,de}_window` and
+  `amd_ras_worst_card`. A rising ue or de turns a pass into a Fail; ce is
+  gated only by a profile. A block that cannot be read is omitted (#953).
+- **Kernel log.** The soak family's `kmsg/kmsg_watch.h` watches `/dev/kmsg`
+  over the device windows and prints the NVIDIA image's keys (`xid_source`,
+  `xid_windows_watched`, `xid_count`, `xid_fatal_count`,
+  `xid_fatal_other_devices`, `kernel_fatal_devices`). `xid_count` counts
+  amdgpu lines the signature table classes fatal; there is no
+  `last_xid_code`. A fatal line on a device under test, or one that names no
+  device, is a Fail. The watch needs `/dev/kmsg` mounted with
+  `privileged: true` and `runAsUser: 0`; without it `xid_source=none` and the
+  counts are omitted, so a gate on them fails closed.
 - **Platform.** The image is linux/amd64 only.
 
 **UNVERIFIED.** This runner has not been compiled with hipcc or run on AMD

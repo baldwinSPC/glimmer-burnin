@@ -144,7 +144,7 @@ func formatNumber(v float64) string {
 func finish(w io.Writer, rep *report, code int, marker, reason string) int {
 	rep.writeTo(w)
 	if reason == "" {
-		fmt.Fprintln(w, marker)
+		fmt.Fprintln(w, sanitize(marker))
 	} else {
 		fmt.Fprintf(w, "%s: %s\n", marker, sanitize(reason))
 	}

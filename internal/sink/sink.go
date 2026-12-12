@@ -15,6 +15,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -151,6 +152,16 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // bug on this side, and hammering a consumer's endpoint with it would turn a
 // local defect into someone else's incident.
 func (s *Sender) Send(ctx context.Context, env *contract.Envelope) error {
+	err := s.send(ctx, env)
+	if err != nil {
+		metrics.Operator.DeliveryAttempted(metrics.DeliverySendError)
+	} else {
+		metrics.Operator.DeliveryAttempted(metrics.DeliveryOK)
+	}
+	return err
+}
+
+func (s *Sender) send(ctx context.Context, env *contract.Envelope) error {
 	if err := env.Validate(); err != nil {
 		return Permanent(err)
 	}

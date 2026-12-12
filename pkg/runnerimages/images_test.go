@@ -57,6 +57,19 @@ func TestEveryDefaultIsPinnedAndNamedByConvention(t *testing.T) {
 	}
 }
 
+// TestNoDefaultIsAnUnverifiedTag — publish-runner.yml's unverified mode
+// publishes <version>-unverified tags of images nobody has run on hardware. They
+// exist for a site to opt into with spec.runner.image. A default is a
+// hardware-verification claim, so no default may ever point at one.
+func TestNoDefaultIsAnUnverifiedTag(t *testing.T) {
+	for kind, img := range All() {
+		if strings.Contains(img, "unverified") {
+			t.Errorf("%s: default %q is an unverified-on-hardware tag. Defaults are pinned only to "+
+				"hardware-verified images; publish a verified tag and pin that instead.", kind, img)
+		}
+	}
+}
+
 // TestEveryDefaultIsPinnedByDigest — a tag is a pointer its registry can move,
 // and a default image decides node acceptance. The digest is what makes
 // "these pins are what you get" true. Tag and digest are the same version, so
@@ -171,14 +184,14 @@ func TestResolve(t *testing.T) {
 		// ranges from wasteful to catastrophic — compute-smoke v0.1.0 exits 1
 		// for "no usable CUDA device", a permanent hardware indictment, and a
 		// runner exiting 2 with a marker certifies hardware nobody measured.
-		{name: "an unlisted vendor the default CANNOT serve", kind: contract.KindMemoryBW,
+		{name: "an unlisted vendor the default CANNOT serve", kind: contract.KindNCCL,
 			runner: byVendor(api.VendorImage{Vendor: "intel", Image: "x"}), vendor: "amd",
 			wantErr: "amd"},
 
 		// Same refusal with no imagesByVendor at all: an NVIDIA-only image on a
 		// node that positively declared itself AMD is wrong however it was asked
 		// for.
-		{name: "no map, and the default cannot serve this node", kind: contract.KindMemoryBW,
+		{name: "no map, and the default cannot serve this node", kind: contract.KindNCCL,
 			vendor: "amd", wantErr: "amd"},
 
 		// A vendor-neutral image serves anything, which is what the column is

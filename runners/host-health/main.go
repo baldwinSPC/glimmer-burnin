@@ -79,9 +79,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -144,6 +146,11 @@ const (
 // evidence; how many historical remaps a given part model tolerates is policy,
 // so it is a threshold in the BurnInTest rather than a fail baked into the image.
 //
+// edac_ue_delta is gated too. A new uncorrected host memory error is a fault on
+// any reading of the word — the same judgement ecc_errors makes for device
+// memory — and on a node without EDAC the key is simply absent, so it neither
+// condemns nor passes a node on its own.
+//
 // Everything else this runner prints is EVIDENCE: real, worth storing, and
 // available to a stricter profile as a threshold, but not something the runner
 // condemns a node for on its own. Where that line falls is a policy decision,
@@ -156,6 +163,19 @@ var gatedKeys = []string{
 	keyRowsRemappedPending,
 	keyPCIeReplayCount,
 	keyNICLinkDown,
+	keyEDACUeDelta,
+	// AMD window counters (amdras.go): new uncorrectable or deferred RAS
+	// errors, new retired pages, a card at its bad-page threshold, and a PCIe
+	// link narrower than the device's maximum.
+	keyAMDRASUncorrectedWindow,
+	keyAMDRASDeferredWindow,
+	keyAMDBadPagesWindow,
+	keyAMDBadPagesOverThreshold,
+	keyPCIeLinkWidthDeficit,
+	// NVMe SMART (nvmehealth.go): a drive raising a critical warning, or
+	// recording a media error while host-health watched.
+	keyNVMeCriticalWarning,
+	keyNVMeMediaErrorsDelta,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps
@@ -163,7 +183,7 @@ var gatedKeys = []string{
 // constants so the gating list above cannot drift from what the probes emit.
 const (
 	keyXidCount = "xid_count"
-	// Classified kernel-log signatures (kernsig.go). The Xid one is evidence:
+	// Classified kernel-log signatures (pkg/kernsig, via zz_kernsig.go). The Xid one is evidence:
 	// xid_count already gates every Xid. The amdgpu one gates, because the
 	// amdgpu path had no gated counter for a ring timeout or a RAS fault.
 	keyXidFatalCount    = "xid_fatal_count"
@@ -185,7 +205,23 @@ const (
 const unmeasurableValue = "n/a"
 
 func main() {
-	os.Exit(run(configFromEnv(time.Now()), os.Stdout))
+	cfg := configFromEnv(time.Now())
+	if wc := watchConfigFromEnv(); wc.enabled {
+		// Run-scoped watch (#717): no deadline of its own — the operator ends
+		// it, after reading it, when the run ends. See watch.go.
+		cfg.deadline = time.Time{}
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+		os.Exit(watch(cfg, wc, os.Stdout, func() bool {
+			select {
+			case <-sig:
+				return true
+			default:
+				return false
+			}
+		}))
+	}
+	os.Exit(run(cfg, os.Stdout))
 }
 
 // config is everything the probes need. It is a struct rather than a pile of
@@ -200,8 +236,15 @@ type config struct {
 	kmsgPath     string
 	kernLogPaths []string
 	sysfsRoot    string
+	cmdlinePath  string // the kernel command line, for pci=noaer
 	nvidiaSMI    string
 	probeTimeout time.Duration
+
+	// devRoot is where the NVMe controllers' device nodes are ("" is /dev),
+	// and readSmartLog fetches one's SMART log (nil is the ioctl). Both are
+	// injectable so tests never open a device.
+	devRoot      string
+	readSmartLog func(devPath string) ([]byte, error)
 
 	// acceleratorModes is the profile's BURNIN_ACCELERATOR_MODES: which MIG,
 	// CC, virtualisation and partition modes it accepts. Empty means the
@@ -222,6 +265,7 @@ func configFromEnv(start time.Time) config {
 		kmsgPath:     envOr("BURNIN_KMSG_PATH", "/dev/kmsg"),
 		kernLogPaths: splitPaths(envOr("BURNIN_KERN_LOG_PATHS", "/var/log/kern.log:/var/log/messages:/var/log/syslog")),
 		sysfsRoot:    envOr("BURNIN_SYSFS_ROOT", "/sys"),
+		cmdlinePath:  envOr("BURNIN_CMDLINE_PATH", "/proc/cmdline"),
 		nvidiaSMI:    envOr("BURNIN_NVIDIA_SMI", "nvidia-smi"),
 		probeTimeout: probeTimeoutSeconds * time.Second,
 		run:          execRunner,
@@ -280,13 +324,14 @@ func run(cfg config, w io.Writer) (code int) {
 		if !written {
 			out.writeTo(w)
 		}
-		// The stack goes out BEFORE the marker, deliberately. pkg/runner takes
-		// Result.Message from the LAST line that is not key=value, so a trace
-		// printed afterwards would overwrite the explanation with a bare stack
-		// frame — which is exactly the unreadable record #112 was filed about.
-		fmt.Fprintf(w, "%s\n", debug.Stack())
+		// The stack goes to STDERR, and before the marker. Stdout is one
+		// key=value or marker per line, and pkg/runner takes Result.Message
+		// from the LAST non-key=value stdout line, so a trace there would
+		// overwrite the explanation with a bare stack frame — the unreadable
+		// record #112 was filed about. The container log still merges both.
+		fmt.Fprintf(os.Stderr, "%s\n", debug.Stack())
 		fmt.Fprintf(w, "HOST_HEALTH_ERROR: the runner panicked during stage %q and did not finish (%s) — "+
-			"this node is UNJUDGED for host health, not healthy and not out of scope\n", st.last, panicSummary(v))
+			"this node is UNJUDGED for host health, not healthy and not out of scope\n", sanitize(st.last), sanitize(panicSummary(v)))
 	}()
 
 	st.reached(stageStart)
@@ -303,12 +348,16 @@ func run(cfg config, w io.Writer) (code int) {
 	klog.baseline()
 
 	st.reached(stageProbeFirst)
+	nvme0 := probeNVMe(cfg)
 	gpu0 := probeGPU(cfg)
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
 	nh0 := probeNICHealth(cfg.sysfsRoot)
 	dl0 := probeDevlink(devlinkExchange)
 	amd0 := probeAMD(cfg.sysfsRoot)
+	edac0 := probeEDAC(cfg.sysfsRoot)
+	ras0 := probeAMDRAS(cfg.sysfsRoot)
+	fence0 := probeFenceInfo(cfg.sysfsRoot)
 
 	st.reached(stageProbeModes)
 	modes := probeModes(cfg)
@@ -320,27 +369,43 @@ func run(cfg config, w io.Writer) (code int) {
 	out.setInt("observation_window_s", int64(cfg.sleepWindow().Round(time.Second)/time.Second))
 
 	st.reached(stageProbeSecond)
+	nvme1 := probeNVMe(cfg)
 	gpu1 := probeGPU(cfg)
 	aer1 := probeAER(cfg.sysfsRoot)
+	aer1.noAER = kernelDisabledAER(cfg.cmdlinePath)
 	nic1 := probeNIC(cfg.sysfsRoot)
 	nh1 := probeNICHealth(cfg.sysfsRoot)
 	dl1 := probeDevlink(devlinkExchange)
 	amd1 := probeAMD(cfg.sysfsRoot)
+	edac1 := probeEDAC(cfg.sysfsRoot)
+	ras1 := probeAMDRAS(cfg.sysfsRoot)
+	fence1 := probeFenceInfo(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
 	klog.collect()
 
 	st.reached(stageEmit)
+	// Whether this node positively has no NVIDIA hardware decides two things:
+	// Xid counts are `n/a` rather than 0, and an AMD display-class APU is the
+	// accelerator rather than an integrated GPU beside one (amdwindow.go).
+	noNVIDIA, nvidiaAbsent := nvidiaAbsence(cfg.sysfsRoot, gpu0, gpu1)
+	klog.noNVIDIA = noNVIDIA
+	amd0 = promoteAPUs(amd0, cfg.sysfsRoot, nvidiaAbsent)
+	amd1 = promoteAPUs(amd1, cfg.sysfsRoot, nvidiaAbsent)
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
 	emitNVIDIAPresence(out, nvidiaPCIGPUs(cfg.sysfsRoot), gpu1)
 	emitAMD(out, amd0, amd1)
+	emitAMDRAS(out, ras0, ras1)
+	emitFenceInfo(out, fence0, fence1)
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
 	emitNICHealth(out, nh0, nh1)
 	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
+	emitEDAC(out.set, edac0, edac1)
+	emitNVMe(out, nvme0, nvme1)
 	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))
@@ -348,13 +413,14 @@ func run(cfg config, w io.Writer) (code int) {
 	// The verdict is computed before anything is written, but written last: the
 	// metrics are the evidence for it and must survive a truncated log.
 	code, verdict := decide(out)
+	code, verdict = applyExpectedAccelerators(out, code, verdict)
 	code, verdict = refuseUndeclaredModes(out, code, verdict, modes, cfg.acceleratorModes)
 	out.set("node_ready", strconv.FormatBool(code == exitPass))
 
 	st.reached(stageDone)
 	out.writeTo(w)
 	written = true
-	fmt.Fprintln(w, verdict)
+	fmt.Fprintln(w, sanitize(verdict))
 	return code
 }
 
@@ -493,6 +559,37 @@ func decide(out *emitter) (int, string) {
 	return exitPass, "HOST_HEALTH_OK"
 }
 
+// applyExpectedAccelerators fails a node that is known to carry accelerators
+// (BURNIN_EXPECTED_ACCELERATORS, from its fingerprint) when fewer answered. This
+// runner never skips, so a node whose GPUs left the bus used to pass on the
+// counters of the ones that remained, or on none of them. A Fail outranks an
+// Error: a missing device is a fact about the node, and "we could not read a
+// counter" is not. Unset means unknown and changes nothing.
+func applyExpectedAccelerators(out *emitter, code int, verdict string) (int, string) {
+	visible := 0
+	for _, k := range []string{"devices_visible", "amd_gpus"} {
+		if raw, ok := out.get(k); ok {
+			if n, err := strconv.Atoi(raw); err == nil && n > visible {
+				visible = n
+			}
+		}
+	}
+	msg, err := acceleratorShortfallFromEnv(visible, "nvidia.com/gpu", "amd.com/gpu")
+	if err != nil {
+		if code == exitFail {
+			return code, verdict
+		}
+		return exitError, "HOST_HEALTH_ERROR: " + err.Error()
+	}
+	if msg == "" {
+		return code, verdict
+	}
+	if code == exitFail {
+		return exitFail, verdict + " " + msg
+	}
+	return exitFail, "HOST_HEALTH_FAULT: " + msg
+}
+
 // refuseUndeclaredModes turns an observed accelerator mode the profile did not
 // declare into a refusal to judge the node.
 //
@@ -558,7 +655,9 @@ func (e *emitter) set(key, value string) {
 	if _, seen := e.vals[key]; !seen {
 		e.order = append(e.order, key)
 	}
-	e.vals[key] = value
+	// flatten, not sanitize: the source details carry their remedy at the
+	// end, and a length cap would cut exactly that off.
+	e.vals[key] = flatten(value)
 }
 
 func (e *emitter) setInt(key string, v int64) { e.set(key, strconv.FormatInt(v, 10)) }

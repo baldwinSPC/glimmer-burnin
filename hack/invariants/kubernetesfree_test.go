@@ -51,6 +51,9 @@ var kubernetesFree = []string{
 	"pkg/runner",
 	"pkg/report",
 	"pkg/hostinfo",
+	// The node agent: stdlib plus pkg/hostinfo, and TestNoThirdPartyImports
+	// in its own package holds the stricter rule.
+	"pkg/nodeagent",
 	// Freed by the #274 hoist: the acceptance vocabulary moved to pkg/contract,
 	// so the shared verdict brain no longer imports the CRD to get its own
 	// words. This is the entry that had to move for the ledger to stay exact.
@@ -71,6 +74,9 @@ var kubernetesFree = []string{
 	// not run this operator — an RMA desk, another site — and the tool that
 	// makes it runs on a bare host.
 	"pkg/sanitize",
+	// Kubernetes-free because the node agent, the fault-watch pod and
+	// `burnin run` on a bare host all embed the one node sampler (#949).
+	"pkg/nodetelemetry",
 	// Kubernetes-free so a consumer can judge stored envelopes against a
 	// baseline without linking the operator (#536).
 	"pkg/stats",
@@ -82,6 +88,12 @@ var kubernetesFree = []string{
 	// Kubernetes-free because the facts about a part are needed wherever the
 	// part is examined, and the bare-metal path is one of those places (#766).
 	"pkg/hwcatalog",
+	// Kubernetes-free so a bare host can derive predicted thresholds for a
+	// part it is about to run on for the first time (#767).
+	"pkg/hwcatalog/predict",
+	// Kubernetes-free so the rack-alignment arithmetic (#686) is a function of
+	// a result and a shelf series, not of the operator that fetched them.
+	"pkg/rackpulse",
 }
 
 // kubernetesCoupled are the packages that DO cost a consumer Kubernetes, each

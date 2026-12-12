@@ -132,9 +132,27 @@ void testParse() {
   setenvs(nullptr, nullptr, nullptr, nullptr);
 }
 
+// The Group soak swing's grid (gridPhaseAt): idle until the barrier's start,
+// ON first, every edge counted from the anchor, any on/off split.
+void testGrid() {
+  using burnin::sync::gridPhaseAt;
+  const double a = 1000.0, on = 7.0, off = 10.0; // 7/17 is no whole percentage
+  auto p = gridPhaseAt(a, on, off, a - 3.0);
+  check(!p.on && p.until == a && p.edge == a - off, "before the start: idle until it");
+  p = gridPhaseAt(a, on, off, a);
+  check(p.on && p.edge == a && p.until == a + on, "the start is the first OFF->ON edge");
+  p = gridPhaseAt(a, on, off, a + on);
+  check(!p.on && p.edge == a + on && p.until == a + on + off, "ON->OFF exactly at on seconds");
+  p = gridPhaseAt(a, on, off, a + 5 * (on + off) + 0.25);
+  check(p.on && p.edge == a + 5 * (on + off), "the sixth ramp is on the grid, not on the polls");
+  p = gridPhaseAt(a, on, off, a + 5 * (on + off) + on + 9.5);
+  check(!p.on && p.until == a + 6 * (on + off), "a late poll still ends the phase on the grid");
+}
+
 } // namespace
 
 int main() {
+  testGrid();
   testPhases();
   testOffset();
   testCohortsNeverOverlap();

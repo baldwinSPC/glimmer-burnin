@@ -7,16 +7,98 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
-// amdDeviceNodes are the nodes GPUAMD hands a container, as they exist on
-// THIS host. A variable so a test can point it at files it controls.
+// Host locations the AMD recipe reads. Variables so a test can point them at
+// fixture trees; production never changes them.
+var (
+	devRoot     = "/dev"
+	sysDRMRoot  = "/sys/class/drm"
+	etcGroup    = "/etc/group"
+	amdPCIVenID = "0x1002"
+)
+
+// amdRenderNodes are the DRM render nodes that belong to AMD GPUs on THIS
+// host. Passing /dev/dri whole would also hand the container an iGPU or an
+// NVIDIA card's node, which is not the accelerator the runner measures. A node
+// whose vendor sysfs cannot read is kept: refusing to pass a real GPU is worse
+// than passing a spare node.
+func amdRenderNodes() []string {
+	nodes, _ := filepath.Glob(filepath.Join(devRoot, "dri", "renderD*"))
+	var out []string
+	for _, n := range nodes {
+		raw, err := os.ReadFile(filepath.Join(sysDRMRoot, filepath.Base(n), "device", "vendor"))
+		if err == nil && strings.TrimSpace(string(raw)) != amdPCIVenID {
+			continue
+		}
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// amdDeviceNodes are the nodes GPUAMD hands a container: /dev/kfd, the compute
+// interface shared by every GPU, plus each AMD render node. This is AMD's
+// documented per-GPU form of `--device /dev/kfd --device /dev/dri`
+// (https://rocm.docs.amd.com/projects/install-on-linux/en/latest/how-to/docker.html).
+// Because only the chosen nodes are visible, the ROCm runtime enumerates just
+// those GPUs, so no HSA_/ROCR_VISIBLE_DEVICES is set: an index list computed
+// here could only disagree with the runtime's own ordering.
 var amdDeviceNodes = func() []string {
-	nodes := []string{"/dev/kfd"}
-	render, _ := filepath.Glob("/dev/dri/renderD*")
-	return append(nodes, render...)
+	return append([]string{filepath.Join(devRoot, "kfd")}, amdRenderNodes()...)
+}
+
+// amdGroupIDs are the host's numeric gids the container needs to open those
+// nodes: the owning group of every node (the render group on current
+// distributions) plus the host's `video` and `render` groups from /etc/group
+// when they exist, which AMD's container guidance adds. Numeric, because a
+// name is resolved against the IMAGE's /etc/group, where the number differs.
+func amdGroupIDs(nodes []string) []int64 {
+	seen := map[int64]bool{}
+	for _, n := range nodes {
+		if fi, err := os.Stat(n); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Gid != 0 {
+				seen[int64(st.Gid)] = true
+			}
+		}
+	}
+	if raw, err := os.ReadFile(etcGroup); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			f := strings.Split(line, ":")
+			if len(f) >= 3 && (f[0] == "video" || f[0] == "render") {
+				if gid, err := strconv.ParseInt(f[2], 10, 64); err == nil && gid != 0 {
+					seen[gid] = true
+				}
+			}
+		}
+	}
+	out := make([]int64, 0, len(seen))
+	for g := range seen {
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// amdAccess is the device and group flags for an AMD container.
+func amdAccess() (devices []string, groups []int64) {
+	devices = amdDeviceNodes()
+	return devices, amdGroupIDs(devices)
+}
+
+// AMDPreflight refuses a run that needs AMD access on a host that has none,
+// instead of starting a runner that fails inside the image.
+func AMDPreflight() error {
+	if _, err := os.Stat(filepath.Join(devRoot, "kfd")); err != nil {
+		return fmt.Errorf("a test requests amd.com/gpu but %s/kfd is not present: this host has no AMD compute driver", devRoot)
+	}
+	if len(amdRenderNodes()) == 0 {
+		return fmt.Errorf("a test requests amd.com/gpu but no AMD render node exists under %s/dri", devRoot)
+	}
+	return nil
 }
 
 // DeviceGroupGaps names the device nodes a container will be handed and will
@@ -30,11 +112,10 @@ var amdDeviceNodes = func() []string {
 // SKIPS. Five runners reading "not applicable" on hardware nobody measured
 // is the outcome, so the gap is named before the run, with the gid to add.
 //
-// A warning and never a refusal, and never an automatic --group-add: the
-// operator cannot see a node's device modes, so granting the group here would
-// make one profile open the device on bare metal and skip in-cluster, and two
-// dispatchers must not disagree about whether a device is visible. The fix is
-// the same field in both: spec.runner.supplementalGroups.
+// For the AMD nodes this host hands over, the container is now given their
+// groups automatically (amdAccess), so a gap is reported only for nodes it does
+// not cover: those in spec.Devices. The in-cluster fix remains
+// spec.runner.supplementalGroups, which the operator cannot infer.
 //
 // It cannot see an image that runs as root, or an ACL that grants the image's
 // uid directly, so it says "unless".
@@ -46,6 +127,12 @@ func DeviceGroupGaps(spec RunSpec) []string {
 	added := make(map[uint32]bool, len(spec.GroupAdd))
 	for _, g := range spec.GroupAdd {
 		added[uint32(g)] = true
+	}
+	if spec.GPUAccess == GPUAMD {
+		// The runtime adds the AMD nodes' own groups itself (amdAccess).
+		for _, g := range amdGroupIDs(amdDeviceNodes()) {
+			added[uint32(g)] = true
+		}
 	}
 
 	byGID := map[uint32][]string{}

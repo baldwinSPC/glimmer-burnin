@@ -21,7 +21,7 @@ break.
 
 ---
 
-## The seven objects
+## The objects
 
 | Kind | Short name | What it is for |
 |---|---|---|
@@ -33,6 +33,8 @@ break.
 | `NodeFingerprint` | `nfp` | The captured hardware identity of a node, and the drift signal against it. Created by the operator, not by you. |
 | `BurnInResult` | `bires` | The per-execution detail of one run on one node: metrics, gates, attempts, and that node's own readings from Pair and Group tests. Owned by the run, written by the operator, never read as a reason to pass. |
 | `BurnInPolicy` | — | Cluster-scoped, optional, one named `default`: which namespaces may burn in which nodes, their ceilings, and facility ceilings across all runs. Written by the cluster administrator. |
+| `BurnInFacilityCeiling` | `bifc` | Cluster-scoped, optional: how many nodes, or how many watts, of one power domain may be under burn-in load at once across every run, and how fast a domain may ramp. See [per-rack limits](#per-rack-limits). Written by the cluster administrator. |
+| `BurnInBaseline` | `bib` | What one hardware model normally measures, as a baseline-library entry with its digests. A threshold reads it through `fromBaseline` when a run's plan is pinned, and never again. |
 
 ### BurnInTest
 
@@ -92,6 +94,20 @@ breaks out of the plan as soon as one test has work in flight, so the next test
 does not start on a node while this one still owes it a result there. Two tests
 overlapping on one node would also break the concurrency interlock's meaning,
 since the cap counts nodes rather than pods.
+
+The one exception is a **mixed-load stage**: adjacent Node-scope entries that
+share a `stage` name run together on each node, as one window and one unit of
+load, and `status.stages` folds their verdicts per node. What a stage requires
+and refuses is in [running a soak](soaks.md#combined-load-several-runners-on-one-node-at-once).
+
+`faultWatch` names a `host-health` BurnInTest that watches every target node
+for the **whole run** rather than one test's window: kernel log, PCIe AER, NIC
+and InfiniBand link state, and GPU error counters. The operator starts one
+watcher pod per node when the run first puts work on it, reads it when the run
+ends, and records one result per node named `fault-watch`, judged on that
+test's thresholds. Unset, no watcher runs. `faultWatch.required` (default true)
+decides whether its verdict counts towards the run's, exactly as `required`
+does for a test.
 
 `failFast` stops scheduling further tests once a *required* test has failed.
 The tests that never ran are simply absent from `status.results`, and that
@@ -495,7 +511,17 @@ raising `maxConcurrentNodes` or `deadlineSeconds` afterwards does nothing.
 `nodePower` rule or `nodePowerWatts`. A run counts as the most nodes it can
 drive at once — min(admitted `maxConcurrentNodes`, targets) — and, for power,
 the hungriest that many of its targets. A run that would take the total past a
-ceiling is refused with reason `FacilityCeilingReached`, never queued.
+ceiling waits when it has `spec.admission: Queue` — `Pending`,
+`Admitted=False`, reason `Queued`, the message naming the ceiling in numbers —
+and is admitted when headroom frees. The order is first-come first-served:
+runs still waiting count as ahead of every later run, so a later run cannot
+take headroom an earlier one is waiting for, and a wide run is never starved by
+a stream of narrow ones. `startingDeadlineSeconds` bounds that wait as it
+bounds a wait for busy targets. Without `Queue` the run is refused with reason
+`FacilityCeilingReached`. Either way a run is refused outright when it could
+never fit on its own, or when one of its own targets has no known draw under
+`maxPowerWatts`; a run ahead of it on a node of unknown draw blocks it (waiting
+or refused) until that run is gone.
 
 ```yaml
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -848,6 +874,17 @@ ago. Held-back work reports `RackCapacity=False`, reason `RackRamping`, and
 wakes when the oldest step in the interval ages out. A Pair or Group that brings
 more nodes in one rack to load at once than one step allows is refused at start.
 
+**A staged ramp per power domain.** The rack ramp counts one rack, so racks
+ramping at the same time in one row or behind one PDU step that domain up as
+fast as all of them together. A `BurnInFacilityCeiling` with `rampNodesPer` and
+`rampIntervalSeconds` counts the ramp over each of its domains instead
+(`topologyKey`, or the whole cluster when it has none): at most that many of the
+domain's nodes may go from idle to load within any interval, counting every run
+and every rack, from the same `loaded-since` stamps (read uncached). A launch
+over it waits with `FacilityCeiling=False` and is ordered oldest-waiter first
+like any other ceiling hold. Both halves are required together; a ceiling may
+set only a ramp.
+
 Not yet: cross-run ordering of rack slots — when several started runs wait on
 the same rack, whichever reconciles first after a slot frees takes it. The
 facility-wide ceiling (`BurnInFacilityCeiling`) orders its waiters oldest first.
@@ -1023,7 +1060,14 @@ was one it would have passed clean.
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
 | `spec.cancel` + `Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
 | `spec.cancel` + `Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
-| `spec.deadlineSeconds` | yes → **`Error`** | Whatever completed keeps its real results; the rest are settled unjudged. |
+| `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
+
+**Stalled is a signal, not an end.** The run records `status.lastProgressTime`
+(an attempt recorded, a result changing phase, or a pod changing phase) and a
+`Progressing` condition. When nothing has moved for `spec.stallSeconds` (unset:
+the longest single attempt's budget; `0`: off; never while suspended) it gets a
+`Stalled` condition, a Warning Event and the `burnin_run_stalled` gauge. All
+three clear when progress resumes. Only the deadline ends the run, as `Error`.
 
 **Cancel is one-way.** Once the controller has observed it and begun cancelling,
 clearing the flag does not resurrect the run — a run that could un-cancel would
@@ -1205,7 +1249,7 @@ rather than an invented one:
 | `extended` | 2-8 h | a maintenance-window acceptance sweep |
 | `soak` | 24-72 h, segmented | CoreWeave's 24-hour validation stage |
 | `post-maintenance` | varies | Crusoe's "a targeted subset scoped to what changed" — four small profiles, one per change category, not one profile with every test in it |
-| `inference-readiness` | varies | ships with the cells this repo cannot build yet named as comments, not silently omitted — see that file's header and #425 |
+| `inference-readiness` | varies | the cells that have a kind are real (power-swing and memory-retention need `spec.runner.image`, #532); the three kinds that do not exist yet are named as comments, not silently omitted — see that file's header and #425 |
 | *periodic* | recurring | `periodic-reverification.yaml` already covers this class (a `BurnInSchedule` with `concurrencyPolicy: Forbid`); no separate `profile-periodic.yaml` duplicates it |
 
 Every file names, in its own header, which of the OTHER sample files it

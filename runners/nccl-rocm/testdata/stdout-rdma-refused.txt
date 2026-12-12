@@ -1,0 +1,8 @@
+rank=0
+nranks=3
+gpu_name=AMD Instinct MI300X
+gfx_target=gfx942:sramecc+:xnack-
+device_count=8
+devices_visible=8
+rccl_version=2.30.4
+NCCL_PAIR_ERROR: NCCL_IB_HCA names rdma3:1, and it is not ACTIVE (rdma3:1 is DOWN); a named rail that is down is refused, not striped around; hardware unjudged

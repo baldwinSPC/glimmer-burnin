@@ -221,3 +221,15 @@ func joinSorted(set map[string]bool) string {
 	sort.Strings(l)
 	return strings.Join(l, ",")
 }
+
+// fabricHwCounterFiles is the set of hw_counters file names fabricCounters
+// already reads, for the generic evidence scan to skip.
+var fabricHwCounterFiles = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range fabricCounters {
+		if c.dir == "hw_counters" {
+			m[c.file] = true
+		}
+	}
+	return m
+}()

@@ -92,6 +92,9 @@ PASS on a pod handed one card, which is the case that gate exists to fail. So:
   guarantee: the run cordons the node and runner pods are the only pods that
   tolerate that taint, so nothing new lands mid-run; only a pre-existing pod
   is exposed.
+- A positive allocation with zero visible devices is an Error. With no
+  allocation and no visible device the runner can report Skip. An unusable
+  driver or an unreadable allocation leaves the hardware unjudged.
 - The runner reports both figures: `deviceCount` (measured) and
   `devicesVisible` (what the runtime showed). Absent the variable entirely —
   bare metal, where `--gpus all` genuinely IS the allocation — the runner
@@ -144,6 +147,19 @@ has no window to divide and iterates sequentially. This is the one place this
 note departs from "sequential by default"; the deadline arithmetic is why.
 `nccl` Node scope (one communicator over all visible devices) is a different
 measurement with its own note (P0.2) and is out of scope here.
+
+### A node known to carry accelerators is never "not applicable"
+
+`planIteration` takes a third argument, the `Expectation` parsed from
+`BURNIN_EXPECTED_ACCELERATORS`: how many accelerators the NodeFingerprint says
+the node carries. Fewer visible than the smaller of that and the pod's own
+allocation is a Fail (exit 1, message `ExpectedHardwareAbsent: ... devicesMissing=N`),
+including zero visible, which without the expectation is a Skip. A pod handed
+one card of eight is not short seven, which is why the allocation caps the
+requirement. The count comes from the fingerprint's accelerator list, so it is
+only as good as that list: it is unset on a node with accelerators from more
+than one vendor, and a count taken from the PCI bus rather than the device
+plugin's allocatable would survive a plugin that stops advertising devices.
 
 ## Verdict semantics, keeping the flat metric grammar
 
@@ -248,8 +264,9 @@ suffix-bearing name must never hold a non-float, and a dimension in
    measurement of anything.
    **MIG instances** enumerate as devices, share one power, thermal and clock
    domain, and are folded as devices for correctness counters only; every
-   spread is `n/a` under MIG (thermal-soak already skips under MIG for the
-   same reason). `migMode` is already a label.
+   spread is `n/a` under MIG (thermal-soak sets a MIG device aside for the
+   same reason — counted in `devicesUnjudged`, and a Skip only when every
+   device is MIG). `migMode` is already a label.
 7. **Per-device tables go in a fenced artifact, `per-device.json`**
    (`application/json`), one per pod — so one per segment of a soak, and the
    result's ref list grows with segments; a soak's evidence is not one document.

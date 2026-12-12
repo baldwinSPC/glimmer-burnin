@@ -1,0 +1,149 @@
+# A combined-load soak: compute, power, fabric and host memory held under load
+# AT THE SAME TIME on each node, as one mixed-load stage.
+#
+# Many faults show only under combined load: VRM droop when the GPUs and the
+# host draw together, thermal coupling between neighbouring parts, PCIe or NVLink
+# errors once the board is hot. Each runner alone passes on a node that fails
+# all four together. The four tests below share the stage "combined", so on
+# each node the operator:
+#
+#   - launches them in the same pass, after ONE start-jitter draw for the whole
+#     stage (load-shaping annotation), so the loads start together; the run's
+#     ramp is their shared warm-up;
+#   - pins every member to the stage's one window (the longest member duration,
+#     3600 s here);
+#   - counts the node ONCE against maxConcurrentNodes, the rack gate and
+#     budget, the BurnInPolicy and any BurnInFacilityCeiling, at the node's
+#     declared full-load draw (burnin.glimmer.ai/power-watts, or the ceiling's
+#     nodeWatts): that figure is the whole node under combined load;
+#   - judges each member on its own thresholds and keeps its own result, and
+#     folds them into one fail-closed verdict per node in status.stages: any
+#     Fail fails the stage, any Error or a member that never ran beside the
+#     others is an Error;
+#   - never retries a member, because the retry would run it alone.
+#
+# THE DEVICES ARE SPLIT, NOT SHARED. The kubelet gives each pod its own GPUs, so
+# the members' requests are summed and must fit the node's allocatable, or the
+# run is refused at admission (InfeasibleStage) before anything is cordoned.
+# This split is for an 8-GPU node: 4 under the thermal soak, 2 under the power
+# swing and 2 under the NCCL collective, so every GPU carries a load and the
+# board as a whole draws full power. Resize the three counts for your board;
+# their sum must not exceed it.
+#
+# FABRIC. A stage is loads on ONE node, so the fabric member is the Node-scope
+# NCCL all-reduce over NVLink/PCIe between this pod's GPUs. fabric-soak and
+# fabric-bw are Pair scope and cannot join a stage. NCCL runs its sweep and
+# exits rather than filling the window; raise BURNIN_NCCL_ITERS to keep it
+# busy for longer. Its result is a collective measured while the other loads
+# were applied.
+#
+# burnin run (bare metal) refuses a staged profile: it runs tests one after
+# another, so it could never apply the combined load. Run this under the
+# operator.
+#
+# power-swing has no default image yet: set spec.runner.image to your build.
+
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: combined-compute
+spec:
+  kind: thermal-soak
+  scope: Node
+  durationSeconds: 3600
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+  thresholds:
+    - metric: deviceCount
+      comparison: Equal
+      value: "4"
+    - metric: throttleEvents
+      comparison: Equal
+      value: "0"
+    - metric: sustainedClockPct
+      comparison: GreaterThanOrEqual
+      value: "70"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: combined-power
+spec:
+  kind: power-swing
+  scope: Node
+  durationSeconds: 3600
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
+  resources:
+    limits:
+      nvidia.com/gpu: "2"
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: nonfiniteCount
+      comparison: Equal
+      value: "0"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: combined-fabric
+spec:
+  kind: nccl
+  scope: Node
+  resources:
+    limits:
+      nvidia.com/gpu: "2"
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: combined-memory
+spec:
+  kind: memory-stress
+  scope: Node
+  durationSeconds: 3600
+  thresholds:
+    - metric: memoryErrors
+      comparison: Equal
+      value: "0"
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: combined-load
+spec:
+  failFast: false
+  tests:
+    - testRef: combined-compute
+      stage: combined
+    - testRef: combined-power
+      stage: combined
+    - testRef: combined-fabric
+      stage: combined
+    - testRef: combined-memory
+      stage: combined
+  sinks: []
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInRun
+metadata:
+  name: combined-load-example
+  annotations:
+    # One start-jitter draw for the whole stage, and a shared ramp.
+    burnin.glimmer.ai/load-shaping: '{"rampSeconds":120,"startJitterSeconds":60}'
+spec:
+  profileRef: combined-load
+  target:
+    nodeNames:
+      - node-a
+  maxConcurrentNodes: 1

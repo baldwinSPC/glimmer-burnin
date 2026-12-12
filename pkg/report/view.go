@@ -56,6 +56,12 @@ type RunView struct {
 	// gating admission on "the last run passed" would otherwise certify hardware
 	// against a run that gated nothing.
 	Baseline bool
+	// Provisional says at least one gate a result satisfied was PREDICTED
+	// from catalog specifications rather than measured on this hardware. A
+	// renderer MUST show it: a Passed run with it set is "Passed (provisional
+	// thresholds)" (contract.VerdictLabel), because the bars it cleared are
+	// predictions, not baselines.
+	Provisional bool
 	// CancelReason is the operator's own words, when the run was cancelled.
 	CancelReason string
 	Cluster      *contract.ClusterRef
@@ -118,6 +124,10 @@ func BuildView(in Input) View {
 		Baseline: verdict.Baseline, CancelReason: verdict.CancelReason,
 		Cluster: verdict.Cluster, Summary: verdict.Summary,
 		Fingerprint: verdict.Fingerprint,
+		// Either source. The flag is what an envelope says; the per-gate
+		// provenance is what it says it from, and a renderer must not miss a
+		// predicted gate because a producer left the summary out.
+		Provisional: verdict.ProvisionalThresholds || contract.AnyProvisionalThresholds(verdict.Results),
 	}
 	// The envelope carries no run-level start or finish, so the window is
 	// DERIVED from the results: the earliest execution began and the latest one

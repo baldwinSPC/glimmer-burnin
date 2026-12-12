@@ -53,6 +53,36 @@ int main() {
   m.addMask(0x40);
   CHECK(m.mask == 0x44 && m.haveMask, "mask union");
 
+  // Throttle accounting: protective samples and events are counted, a power cap
+  // is not a throttle, and the denominator rides along.
+  loadenv::Envelope t;
+  for (unsigned long long r : {0x0ULL, 0x4ULL, 0x4ULL, 0x40ULL, 0x40ULL | 0x4ULL, 0x0ULL, 0x8ULL, 0x1ULL}) {
+    t.addMask(r);
+  }
+  std::map<std::string, double> tv;
+  t.store(&tv);
+  CHECK(tv["samples_taken"] == 8, "samples %g", tv["samples_taken"]);
+  CHECK(tv["throttled_samples"] == 3, "throttled samples %g", tv["throttled_samples"]);
+  CHECK(tv["throttle_events"] == 2, "throttle events %g", tv["throttle_events"]);
+  CHECK(tv["power_cap_samples"] == 3, "power cap samples %g", tv["power_cap_samples"]);
+  loadenv::Envelope cap;
+  cap.addMask(0x4);
+  cap.addMask(0x4);
+  std::map<std::string, double> cv2;
+  cap.store(&cv2);
+  CHECK(cv2["throttled_samples"] == 0 && cv2["throttle_events"] == 0, "a power cap was counted as throttling");
+  loadenv::Envelope idle;
+  idle.addMask(0x1);
+  std::map<std::string, double> iv;
+  idle.store(&iv);
+  CHECK(iv["throttled_samples"] == 0, "idle counted as throttling");
+  // No mask read at all: nothing is stored, never a zero nobody measured.
+  loadenv::Envelope none;
+  none.addClock(1000);
+  std::map<std::string, double> nv;
+  none.store(&nv);
+  CHECK(nv.count("throttled_samples") == 0 && nv.count("samples_taken") == 0, "stored throttle fields without a read");
+
   if (failures) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
     return 1;

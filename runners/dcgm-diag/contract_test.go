@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -183,17 +184,51 @@ func TestReportValuesStayOnOneLine(t *testing.T) {
 	}
 }
 
-// A truncated reason must still be valid UTF-8. The reasons this runner builds
+// A truncated value must still be valid UTF-8. The reasons this runner builds
 // join with an em dash, so a byte-wise cut can land inside a multi-byte rune and
 // put a replacement character into the one field a human reads to find out why a
 // node failed.
 func TestSanitizeTruncatesOnARuneBoundary(t *testing.T) {
-	// Lands the 300-byte cut inside the em dash, wherever it happens to fall.
-	for pad := 295; pad < 303; pad++ {
+	// Lands the cut inside the em dash, wherever it happens to fall.
+	for pad := maxValueBytes - 5; pad < maxValueBytes+3; pad++ {
 		in := strings.Repeat("a", pad) + "—" + strings.Repeat("b", 40)
 		got := sanitize(in)
 		if !utf8.ValidString(got) {
 			t.Errorf("pad=%d: sanitize produced invalid UTF-8: %q", pad, got)
+		}
+		if len(got) > maxValueBytes+len(clipMarker) {
+			t.Errorf("pad=%d: sanitize kept %d bytes, over the cap", pad, len(got))
+		}
+	}
+}
+
+// The stamped sanitisers (#748): no control character of any kind survives,
+// so nothing a reader or a terminal treats as a line break or a command
+// reaches stdout, and every value is held to the contract's one cap, 4096
+// bytes plus "...", the same as the C++ runners' (runners/valuecap_test.go
+// ties the constant to docs/runner-contract.md).
+func TestStampedSanitisersDropEveryControlAndCapLength(t *testing.T) {
+	hostile := "a\x00b\x1b[2Jc\vd\fe\u0085f\u2028g\u2029h\x7fi\nFAKE_SKIP\rk=1"
+	for name, fn := range map[string]func(string) string{"sanitize": sanitize, "flatten": flatten} {
+		got := fn(hostile)
+		if want := "a b [2Jc d e f g h i FAKE_SKIP k=1"; got != want {
+			t.Errorf("%s(%q) = %q, want %q", name, hostile, got, want)
+		}
+		for _, r := range got {
+			if unicode.IsControl(r) {
+				t.Errorf("%s left control character %U in %q", name, r, got)
+			}
+		}
+		res := runner.Parse("dcgm-diag", "reason="+got+"\n", 0)
+		if len(res.Metrics) != 1 || res.Message != "" {
+			t.Errorf("%s: a sanitised value parsed as more than one line: metrics=%v message=%q", name, res.Metrics, res.Message)
+		}
+
+		if got := fn(strings.Repeat("x", 10000)); got != strings.Repeat("x", 4096)+"..." {
+			t.Errorf("%s kept %d bytes of a 10000-byte value; want the 4096-byte cap plus \"...\"", name, len(got))
+		}
+		if got := fn(strings.Repeat("y", 4096)); len(got) != 4096 {
+			t.Errorf("%s cut a value that was exactly at the cap: %d bytes", name, len(got))
 		}
 	}
 }

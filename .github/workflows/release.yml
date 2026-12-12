@@ -1,0 +1,162 @@
+name: Release
+
+# One tag, one operator release. Pushing a v* tag runs the operator release in
+# order, each stage waiting for the one before it:
+#
+#   notes -> operator image -> chart -> CLI
+#
+# Before this workflow a release was several manual, unlinked steps, and the
+# order lived in a maintainer's head: v0.2.1 and v0.2.2 were tagged against a
+# manifest pinning an operator image nobody had pushed, and a CLI release could
+# exist for a tag whose images did not. Here a later stage cannot start until
+# the earlier one has succeeded, and nothing is published at all if the
+# changelog has no section for the tag.
+#
+# RUNNER IMAGES ARE NOT PART OF THIS. A runner image is executed by a node's
+# readiness gate, and publishing one is the claim that its kernel was verified on
+# real hardware. That stays a deliberate, manual dispatch of publish-runner.yml,
+# never a side effect of a tag. This workflow neither calls nor dispatches it.
+# Republish any runner whose source moved, and merge its pin, before tagging:
+# publish-operator.yml refuses a tree whose pins lag their source, and this
+# workflow never affirms otherwise on anyone's behalf.
+#
+# THE STAGES ARE THE EXISTING PUBLISH WORKFLOWS, CALLED (workflow_call), not
+# copies of them. publish-operator.yml, publish-chart.yml and release-cli.yml
+# keep their own guard, scan, immutability check, gated environment, exact
+# permissions and keyless signing, and each is still dispatchable by hand for a
+# one-off or a re-run. A signature from a called run names the called
+# workflow's file at the tag, exactly as a dispatch on that tag does, so
+# docs/verifying-images.md and docs/verifying-releases.md hold unchanged. This
+# file adds ordering and the release notes, and nothing else that can publish.
+#
+# Repository settings this relies on (settings, not files, so not enforced
+# here): the `publish` and `release` environments with required reviewers.
+on:
+  push:
+    # Release tags only. No `branches:`, so a branch push never starts this.
+    tags: ["v[0-9]*"]
+
+# Nothing is granted here. Every job states what it uses; the jobs that call a
+# publish workflow state exactly the union of what that workflow's own jobs
+# hold, which a caller must grant or the run does not start (and which
+# hack/releaseworkflow compares against the called file).
+permissions:
+  contents: read
+
+# One release per tag at a time, queued and never cancelled: stopping a run
+# between the operator image and the chart is how a half-published release
+# happens. Deliberately not the callees' group names, which a caller and callee
+# must not share.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Only a release tag may run this, and the tag must be a SemVer version. The
+  # ref reaches the script through env:, so a hostile ref is data and not code.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Only a release tag may publish
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "${REF}" in
+            refs/tags/v[0-9]*) ;;
+            *)
+              echo "::error::refusing to release from '${REF}'. This workflow runs on a release tag (v*) only."
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "${REF#refs/tags/}" \
+               | grep -qE '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'${REF#refs/tags/}' is not a release tag (vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+          echo "releasing ${REF#refs/tags/}"
+
+  # ── notes: the release notes come from CHANGELOG.md, and exist first ─────────
+  #
+  # Before anything is published. A tag whose changelog section is missing or
+  # empty stops here, with nothing pushed, instead of shipping notes that were
+  # guessed at.
+  notes:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Draft the release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/notes"
+          go run ./hack/releasenotes -version "${VERSION}" > "${RUNNER_TEMP}/notes/notes.md"
+          {
+            echo "### Release notes for ${VERSION}"
+            echo
+            cat "${RUNNER_TEMP}/notes/notes.md"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes/notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # ── operator image ───────────────────────────────────────────────────────────
+  #
+  # Stale runner pins are never affirmed from a tag: nobody is there to read the
+  # list, and the runner images that would resolve it are published by hand.
+  # publish-operator.yml's pins job therefore refuses a tree whose pins lag
+  # their source, and the release stops here with nothing pushed.
+  operator:
+    needs: [guard, notes]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-operator.yml
+    with:
+      version: ${{ github.ref_name }}
+      acknowledge_stale_pins: false
+
+  # ── chart ────────────────────────────────────────────────────────────────────
+  #
+  # Needs the operator image of this tag, which is the chart's default image.
+  chart:
+    needs: operator
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-chart.yml
+    with:
+      version: ${{ github.ref_name }}
+
+  # ── CLI ──────────────────────────────────────────────────────────────────────
+  cli:
+    needs: [chart, notes]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-cli.yml
+    with:
+      release_notes_artifact: release-notes

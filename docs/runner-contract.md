@@ -181,6 +181,39 @@ Last-occurrence-wins also applies **across** the metric map and the unmeasurable
 set, keeping the two disjoint: a key declared `n/a` and later given a real number
 has been measured, and the reverse retracts the number.
 
+It also makes **re-emitting identity keys safe.** A runner that
+reports in snapshots (a soak, a segmented run) may print `gpu_name`,
+`pci_bus_id`, `driver_version` and the like again in every snapshot. The
+operator reads a bounded tail of the log, and identity printed once at start is
+the first thing a long run loses. Repeating an unchanged value changes nothing
+in the stored result.
+
+### Every value stays on its line, and is capped
+
+A value a runner did not write itself (a device name from the driver, an error
+string, a line of a tool's output) goes through the runner's sanitiser before it
+reaches stdout. A newline in a value would split its line: the tail would become
+the run's `Message`, a key nobody emitted, or a forged `_SKIP` marker. The
+sanitiser turns every control character (C0 such as newline, CR, tab and ESC;
+DEL; C1 such as NEL) into a space and caps the value's length.
+
+**Value cap: 4096 bytes.** There is one cap for every runner, whatever its
+language, so the same value prints identically from a Go runner and a C++ one. A
+longer value is cut on a UTF-8 boundary at or below 4096 bytes and ends in the
+three ASCII bytes `...`. The cap bounds every line, so no single value can push
+the settled metrics and the verdict marker out of the operator's byte-limited log
+read. It is generous because a value's tail is often the point (host-health's
+source details end with the remedy).
+
+| language | helper |
+|---|---|
+| Go | `sanitize`, or its alias `flatten` (stamped runnerlib; `metric` calls it) |
+| C++/CUDA/HIP | `burnin::devices::sanitizeValue` (`device_fold.h`), with the same rule in `amd_ras.h` and `mem_health.h` |
+
+`runners/valuecap_test.go` holds every implementation to the cap stated above.
+`runners/conformance_sanitize_test.go` checks every runner's prints to stdout,
+and its ratchets of known exceptions are empty.
+
 ### `n/a`, omission, and the zero you must never print
 
 Three states, three different claims:
@@ -358,6 +391,7 @@ with four remapped rows as having twelve after a three-segment soak.
 | `BURNIN_RUN_NODE_COUNT` | how many nodes the run selected for this test: the whole target list in a cluster, at every scope. On bare metal, this host alone (1), two at Pair scope with a peer, `BURNIN_NRANKS` at Group scope. Explanatory only: a runner may use it to say *why* it skipped ("only one node in scope for a collective; nothing to pair with"), no verdict may depend on it, and its absence means "unknown", never "one". Reserved: a profile cannot set it |
 | `BURNIN_VARIANT_<AXIS>` | one per variant axis, axis name upper-cased, value passed through uninterpreted |
 | `BURNIN_RESOURCE_LIMITS` | the pod's own `spec.resources.limits`, verbatim: `name=quantity,…` in sorted key order (`memory=2Gi,nvidia.com/gpu=8,rdma/hca=1`). Absent when the test declares no limits. A multi-device runner reads its own vendor's count-shaped names out of it to learn how many accelerators it was ALLOCATED, as distinct from how many it can see — the operator interprets nothing. See [docs/dev/multi-device.md](dev/multi-device.md) |
+| `BURNIN_EXPECTED_ACCELERATORS` | how many accelerators the operator knows the node carries, from its NodeFingerprint; set only when positive and when the node's accelerators are all one vendor, absent otherwise (absent means unknown). A device runner that sees none, or fewer than the smaller of this and its own allocation, exits 1 with a message starting `ExpectedHardwareAbsent` and naming `devicesMissing=N`, instead of reporting Skip. The Go runners that skip on no device (nccl, dcgm-diag) and host-health, which never skips, do the same through the stamped `acceleratorShortfall` helper. See [docs/dev/multi-device.md](dev/multi-device.md) |
 
 The operator does not read the variant values back. Interpreting a precision or
 a message size is the runner's job — a reconciler branching on `precision: fp4`
@@ -556,7 +590,7 @@ only one of them sends an engineer to a node.
 
 | case | what happens |
 |---|---|
-| a line inside a fence | it is **payload**, never a metric |
+| a line inside a fence | it is **payload**, never a metric, and never a `_SKIP` or `_PASS` marker |
 | a BEGIN line whose header does not parse | it **still opens a fence**. The artifact is refused and its payload is consumed. A runner naming an artifact `has space.json` produced a three-field header that once fell through to the metric scanner along with the entire payload it was announcing |
 | an unterminated fence | dropped whole, and it swallows the rest of stdout — those lines were the payload, whatever the runner intended. A truncated JSON document fails at report time, far from the runner that produced it |
 | a BEGIN marker inside a payload | the outer artifact is refused, and scanning **restarts from that marker** as a fresh BEGIN. The likely cause is two artifacts with a missing END between them |

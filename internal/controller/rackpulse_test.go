@@ -33,7 +33,7 @@ func rackPulseTest(name, mode string) *burninv1alpha1.BurnInTest {
 func wattsNode(name, watts string) *corev1.Node {
 	n := gb10Node(name)
 	if watts != "" {
-		n.Annotations = map[string]string{rackPulseNodeWattsAnnotation: watts}
+		n.Annotations = map[string]string{rackPulseNodeWattsAnnotation(): watts}
 	}
 	return n
 }
@@ -42,7 +42,7 @@ func budgeted(run *burninv1alpha1.BurnInRun, watts string) *burninv1alpha1.BurnI
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
-	run.Annotations[rackPulseBudgetAnnotation] = watts
+	run.Annotations[rackPulseBudgetAnnotation()] = watts
 	return run
 }
 
@@ -57,19 +57,22 @@ func TestRackPulse_RefusedWithoutAPowerBudget(t *testing.T) {
 		want   []string
 	}{
 		{"no budget", "pulse", [3]string{"1400", "1400", "1400"}, "",
-			[]string{rackPulseBudgetAnnotation, "no power budget", "3 target nodes"}},
+			[]string{rackPulseBudgetAnnotation(), "no power budget", "3 target nodes"}},
 		{"budget not a number", "pulse", [3]string{"1400", "1400", "1400"}, "4.2kW",
-			[]string{rackPulseBudgetAnnotation, `"4.2kW"`}},
+			[]string{rackPulseBudgetAnnotation(), `"4.2kW"`}},
 		{"zero budget", "pulse", [3]string{"1400", "1400", "1400"}, "0",
 			[]string{"positive whole number"}},
 		{"a target with no draw", "pulse", [3]string{"1400", "", "1400"}, "10000",
-			[]string{rackPulseNodeWattsAnnotation, "tray-b (no annotation)"}},
+			[]string{rackPulseNodeWattsAnnotation(), "tray-b (no annotation)"}},
 		{"a draw that does not parse", "pulse", [3]string{"1400", "1400", "1.4kW"}, "10000",
 			[]string{"tray-c (\"1.4kW\")"}},
 		{"over budget", "pulse", [3]string{"1400", "1400", "1400"}, "4000",
 			[]string{"4200 W", "4000 W", "target fewer nodes"}},
-		{"soak mode has no barrier", "", [3]string{"1400", "1400", "1400"}, "10000",
-			[]string{"soak (the default)", rackPulseModeEnv + "=pulse"}},
+		{"a mode no image has", "burst", [3]string{"1400", "1400", "1400"}, "10000",
+			[]string{`"burst"`, rackPulseModeEnv + " to soak or pulse"}},
+		// The soak swing meets at the barrier too, so it needs the same budget.
+		{"soak mode, no budget", "", [3]string{"1400", "1400", "1400"}, "",
+			[]string{rackPulseBudgetAnnotation(), "no power budget"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			run := groupRun("run1", "rack", nodes...)
@@ -181,4 +184,30 @@ func TestRackPulse_BudgetedRunJudgesEachNodeAndTheRack(t *testing.T) {
 		}
 	}
 	h.assertNoStrandedCordons()
+}
+
+// The soak swing at Group scope meets at the same barrier (both power-swing
+// images carry rack_barrier.h), so a budgeted one is dispatched like pulse
+// mode: every rank gets the rendezvous contract and none is stamped a start.
+func TestRackPulse_SoakModeIsDispatchedToTheBarrier(t *testing.T) {
+	nodes := []string{"tray-a", "tray-b"}
+	h := newHarness(t,
+		wattsNode(nodes[0], "1400"), wattsNode(nodes[1], "1400"),
+		rackPulseTest("rack-swing", "soak"),
+		profile("rack", nil, false, testRef("rack-swing")),
+		budgeted(groupRun("run1", "rack", nodes...), "2800"),
+	)
+	h.startGroup("run1", len(nodes))
+	for rank := range nodes {
+		env := map[string]string{}
+		for _, e := range h.rankPod("run1", rank).Spec.Containers[0].Env {
+			env[e.Name] = e.Value
+		}
+		if env["BURNIN_NRANKS"] != "2" || env["BURNIN_ROOT_HOST"] == "" || env[rackPulseModeEnv] != "soak" {
+			t.Errorf("rank %d lacks what the start barrier needs: %v", rank, env)
+		}
+		if _, stamped := env["BURNIN_SYNC_START_UNIX_NS"]; stamped {
+			t.Errorf("rank %d was stamped a start; at Group scope the barrier picks it", rank)
+		}
+	}
 }

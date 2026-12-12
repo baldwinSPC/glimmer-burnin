@@ -37,18 +37,20 @@ const mergeUsage = `burnin merge — fold every rank's record into the collectiv
 USAGE
   burnin merge --results-dir DIR [flags]
 
-  Each DIR is a rank's results directory, as written by ` + "`burnin run --rank i`" + `,
-  and must verify against its SHA256SUMS. Copy each machine's whole directory
-  (one --results-dir per rank), or point --results-dir at a shared filesystem.
-  Copying only ranks/rank-NN.json leaves nothing to verify: pass --allow-unsealed.
+  Each DIR is one rank's own sealed results directory, as written by
+  ` + "`burnin run --rank i --collective-id ID`" + `: copy each machine's whole
+  directory (one --results-dir per rank), or point --results-dir at a shared
+  filesystem. A directory that fails ` + "`burnin verify`" + ` is refused, and so are
+  records whose collective ids are missing or differ.
 
 FLAGS
   --results-dir   directory holding ranks/rank-NN.json (repeatable)
   --nranks        how many ranks the collective had. Defaults to what the
                   records themselves claim; pass it to be certain
-  --allow-unsealed  accept directories without SHA256SUMS (hand-copied rank
-                  files). By default every --results-dir must verify as the
-                  rank sealed it
+  --allow-unsealed  merge directories that fail seal verification (hand-copied
+                  rank files). By default every --results-dir must verify as
+                  the rank sealed it; with this, each failure is warned about
+                  and recorded in merge-inputs.json beside the merged envelope
   --out           where to write the merged envelope (default: --results-dir)
   --sink-url      POST the merged envelope here
   --sink-token-file  file holding the bearer token
@@ -147,10 +149,9 @@ func runMerge(args []string) error {
 		return exitWith(exitError, fmt.Errorf("no --results-dir: where are the rank records?"))
 	}
 
-	if !f.allowUnsealed {
-		if err := verifyRankDirs(f.dirs); err != nil {
-			return exitWith(exitError, err)
-		}
+	inputs, err := checkSeals(f.dirs, f.allowUnsealed)
+	if err != nil {
+		return exitWith(exitError, err)
 	}
 
 	records, err := loadRankRecords(f.dirs)
@@ -180,12 +181,7 @@ func runMerge(args []string) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
-	var id *RunIdentity
-	if collective != "" {
-		id, err = NewCollectiveIdentity(report.Node, fingerprint, collective)
-	} else {
-		id, err = NewRunIdentityFor(report.Node, fingerprint)
-	}
+	id, err := NewCollectiveIdentity(report.Node, fingerprint, collective)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
@@ -200,6 +196,8 @@ func runMerge(args []string) error {
 	}
 	if err := writeJSON(filepath.Join(out, "envelopes", "001-RunPhaseChanged.json"), env); err != nil {
 		warn("the merged envelope was not written: %v", err)
+	} else if err := writeJSON(filepath.Join(out, mergeInputsFile), inputs); err != nil {
+		warn("the merge's input record was not written: %v", err)
 	} else if err := sealDir(out); err != nil {
 		// Merge adds a file to a directory the run already sealed, so it must
 		// re-seal or `burnin verify` would report its own envelope as foreign.
@@ -217,29 +215,77 @@ func runMerge(args []string) error {
 	}
 
 	printSummary(report)
+	if len(inputs.Unsealed) > 0 {
+		fmt.Printf("\nMERGED FROM UNSEALED INPUTS (--allow-unsealed): %s — see %s\n",
+			strings.Join(inputs.dirs(), ", "), filepath.Join(out, mergeInputsFile))
+	}
 	return exitWith(codeFor(report, requiredPlan(records)), nil)
 }
 
-// verifyRankDirs refuses a results directory whose SHA256SUMS is missing or
-// does not match: a record edited after the rank sealed it is not evidence.
-func verifyRankDirs(dirs []string) error {
+// mergeInputsFile records, beside the merged envelope and under its seal, how
+// the inputs were checked. It is how --allow-unsealed stays visible after the
+// fact: a verdict folded from records nobody can verify says so in the
+// directory that carries it, not only in a terminal that has since closed.
+const mergeInputsFile = "merge-inputs.json"
+
+// mergeInputs is what mergeInputsFile holds.
+type mergeInputs struct {
+	// AllowUnsealed is whether --allow-unsealed was given.
+	AllowUnsealed bool `json:"allowUnsealed"`
+	// Unsealed lists every input that failed seal verification and was merged
+	// anyway. Empty unless AllowUnsealed.
+	Unsealed []unsealedInput `json:"unsealed,omitempty"`
+	Note     string          `json:"note,omitempty"`
+}
+
+type unsealedInput struct {
+	Dir      string   `json:"dir"`
+	Problems []string `json:"problems"`
+}
+
+func (m mergeInputs) dirs() []string {
+	var out []string
+	for _, u := range m.Unsealed {
+		out = append(out, u.Dir)
+	}
+	return out
+}
+
+// checkSeals verifies every results directory against its SHA256SUMS. A
+// record edited after the rank sealed it is not evidence, so by default any
+// failure refuses the merge. --allow-unsealed is the explicit opt-out for
+// hand-copied record files: the failures are still found, warned about and
+// returned, so the merge can record them next to its verdict.
+func checkSeals(dirs []string, allowUnsealed bool) (mergeInputs, error) {
+	in := mergeInputs{AllowUnsealed: allowUnsealed}
 	for _, dir := range dirs {
 		problems, err := verifyDir(dir)
 		if err != nil {
-			return err
+			return in, fmt.Errorf("verifying %s: %w", dir, err)
 		}
-		if len(problems) > 0 {
-			return fmt.Errorf("%s failed seal verification: %s. Merge the directories exactly as the ranks "+
-				"wrote them, or pass --allow-unsealed for hand-copied record files", dir, strings.Join(problems, "; "))
+		if len(problems) == 0 {
+			continue
 		}
+		if !allowUnsealed {
+			return in, fmt.Errorf("%s fails `burnin verify`, so its records are not trusted: %s. Merge the "+
+				"directories exactly as the ranks wrote them, or pass --allow-unsealed for hand-copied record files",
+				dir, strings.Join(problems, "; "))
+		}
+		warn("merging %s although it fails seal verification (--allow-unsealed): %s", dir, strings.Join(problems, "; "))
+		in.Unsealed = append(in.Unsealed, unsealedInput{Dir: dir, Problems: problems})
 	}
-	return nil
+	if len(in.Unsealed) > 0 {
+		in.Note = "Merged with --allow-unsealed. The listed inputs could not be verified against the " +
+			"seal their rank wrote, so this verdict rests on records that may have been edited."
+	}
+	return in, nil
 }
 
-// collectiveIDOf returns the one collective id the records share, "" if none
-// carry one (written before ids existed), and refuses a mixture: records that
-// name different collectives, or only some of which name one, are not ranks of
-// the same run.
+// collectiveIDOf returns the one collective id the records share. Records that
+// name different collectives, or that name none, are refused: without one
+// shared id nothing ties a record to this run rather than an earlier or a
+// different one, and a verdict over them would describe a group that may never
+// have run together. `burnin run --rank` requires --collective-id for this.
 func collectiveIDOf(records []rankRecord) (string, error) {
 	ids := map[string][]int{}
 	for _, r := range records {
@@ -258,10 +304,15 @@ func collectiveIDOf(records []rankRecord) (string, error) {
 		return "", fmt.Errorf("the records come from different collectives (%s) — a verdict over them "+
 			"would describe a group that never ran together", strings.Join(parts, "; "))
 	}
+	if missing, ok := ids[""]; ok {
+		sort.Ints(missing)
+		return "", fmt.Errorf("rank(s) %v carry no collective id; start every rank with the same "+
+			"--collective-id so a record from another run cannot be folded into this verdict", missing)
+	}
 	for id := range ids {
 		return id, nil
 	}
-	return "", nil
+	return "", fmt.Errorf("no rank records")
 }
 
 // requiredPlan rebuilds just enough plan for the merged verdict and codeFor to

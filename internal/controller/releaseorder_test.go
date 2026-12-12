@@ -133,7 +133,7 @@ func (w *releaseWatcher) check(ctx context.Context, inner client.Client, obj cli
 	if err := inner.List(ctx, &pods); err == nil {
 		for i := range pods.Items {
 			p := &pods.Items[i]
-			if p.Labels[labelNode] != node.Name {
+			if p.Labels[labelNode()] != node.Name {
 				continue
 			}
 			// NOT-TERMINATED is the test, rather than an allow-list

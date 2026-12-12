@@ -41,7 +41,7 @@
 #
 # KINDS THAT STILL NEED AN EXPLICIT spec.runner.image (generated — do not edit
 # by hand; the guard above compares this line against runnerimages.WithoutDefault):
-#   cpu-bench, custom, fabric-soak, fingerprint-probe, memory-retention, node-cycle, power-swing, redfish-oob, vram-pattern, xpu-diag
+#   cpu-bench, cpu-soak, custom, disk-soak, fabric-bw, fabric-soak, fingerprint-probe, gpudirect-storage, hpl-mxp, memory-retention, node-cycle, p2p-link-soak, pcie-link-soak, power-swing, redfish-oob, rvs-diag, vram-pattern, xpu-diag
 #
 # ─── WHY /dev/infiniband IS MOUNTED, AND THE REAL RLIMIT TRAP ─────────────────
 #
@@ -163,6 +163,20 @@ spec:
     - metric: bandwidthGbps
       comparison: GreaterThanOrEqual
       value: "89"
+    # The link's error counters at both ends over the test (#948). Commented
+    # out ON PURPOSE: the default image pin predates them, and a gate on a
+    # metric the runner never emits fails every node (absence is not a
+    # declaration, under any applicability). Uncomment once the default pin
+    # is rebuilt from source carrying zz_fabriccounters.go and re-verified,
+    # or set spec.runner.image to such a build.
+    # - metric: fabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
+    # - metric: serverFabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
@@ -269,6 +283,20 @@ spec:
     - metric: busBandwidthGBs
       comparison: GreaterThanOrEqual
       value: "19.913"
+    # The link's error counters at both ends over the test (#948). Commented
+    # out ON PURPOSE: the default image pin predates them, and a gate on a
+    # metric the runner never emits fails every node (absence is not a
+    # declaration, under any applicability). Uncomment once the default pin
+    # is rebuilt from source carrying zz_fabriccounters.go and re-verified,
+    # or set spec.runner.image to such a build.
+    # - metric: fabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
+    # - metric: serverFabricErrorDelta
+    #   comparison: Equal
+    #   value: "0"
+    #   applicability: RequiredIfMeasurable
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

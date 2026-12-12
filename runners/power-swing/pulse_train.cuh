@@ -187,16 +187,16 @@ inline bool envLong(const char *name, long dflt, long *out, std::string *err) {
 
 inline int marker(const char *suffix, const std::string &reason, int code) {
   if (reason.empty()) {
-    std::printf("POWER_SWING_%s\n", suffix);
+    std::printf("POWER_SWING_%s\n", burnin::devices::sanitizeValue(suffix).c_str());
   } else {
-    std::printf("POWER_SWING_%s: %s\n", suffix, reason.c_str());
+    std::printf("POWER_SWING_%s: %s\n", suffix, burnin::devices::sanitizeValue(reason).c_str());
   }
   std::fflush(stdout);
   return code;
 }
 inline int errored(const std::string &r) { return marker("ERROR", r, kExitError); }
 inline int skipped(const std::string &r) {
-  std::printf("POWER_SWING_SKIP: %s\n", r.c_str());
+  std::printf("POWER_SWING_SKIP: %s\n", burnin::devices::sanitizeValue(r).c_str());
   std::fflush(stdout);
   return 2;
 }
@@ -268,6 +268,12 @@ struct Device {
   std::string cudaDetail;
   bool eccEndKnown = false;
   unsigned long long eccEnd = 0;
+  // The rack-alignment figures (#686): when this device's first step
+  // launched, on the grid clock, and its highest on-phase power sample.
+  bool launchedAny = false;
+  long long firstLaunchNs = 0;
+  bool havePeak = false;
+  double peakOnW = 0;
 };
 
 struct Shared {
@@ -275,6 +281,8 @@ struct Shared {
   clockid_t clock = CLOCK_MONOTONIC;
   long long anchorNs = 0; // first edge, on `clock`
   long long endNs = 0;    // no edge at or after this
+  long long originNs = 0; // what an onset is measured from, on `clock`
+  long long toUnixNs = 0; // added to a `clock` time to put it on CLOCK_REALTIME
   std::atomic<bool> stop{false};
   const nvmlrt::Library *nvml = nullptr;
   KernelArgs args{};
@@ -315,6 +323,8 @@ inline bool sampleNvml(Device *d, const Shared &s, bool onPhase) {
     if (onPhase) {
       d->onPowerSumW += mw / 1000.0;
       ++d->onPowerN;
+      if (!d->havePeak || mw / 1000.0 > d->peakOnW) d->peakOnW = mw / 1000.0;
+      d->havePeak = true;
     } else {
       d->offPowerSumW += mw / 1000.0;
       ++d->offPowerN;
@@ -407,6 +417,13 @@ inline void deviceLoop(Device *d, Shared *s) {
       s->stop = true;
       break;
     }
+    {
+      std::lock_guard<std::mutex> lock(d->mu);
+      if (!d->launchedAny) {
+        d->launchedAny = true;
+        d->firstLaunchNs = launchAt;
+      }
+    }
 
     const bool sample = launchAt - lastSampleNs >= sampleEveryNs;
     if (sample) {
@@ -496,6 +513,7 @@ struct Fold {
   Support capSupport = kUnread;
   Support reasonsSupport = kUnread;
   Support ecc = kUnread;
+  Window window; // the rack-alignment figures (pulse_core.h)
 };
 
 // fold3 combines per-device support: every device answered -> kRead; every
@@ -520,6 +538,7 @@ inline Fold foldDevices(std::vector<Device> &devs, const Shared &s, const XidSta
   long lagN = 0;
   long long lastEnd = 0;
   std::vector<Support> pw, cap, rs, ecc;
+  std::vector<StepTrain> trains;
   bool powerComplete = true;
   bool first = true;
   for (Device &d : devs) {
@@ -530,6 +549,7 @@ inline Fold foldDevices(std::vector<Device> &devs, const Shared &s, const XidSta
     lagSum += d.lagSumNs;
     lagN += d.steps;
     lastEnd = std::max(lastEnd, d.lastStepEndNs);
+    trains.push_back({d.launchedAny, d.firstLaunchNs, d.lastStepEndNs, d.havePeak, d.peakOnW});
     f.obs.miscompares += d.miscompares;
     f.obs.nonfinite += d.nonfinite;
     if (d.lost) {
@@ -594,6 +614,7 @@ inline Fold foldDevices(std::vector<Device> &devs, const Shared &s, const XidSta
   f.ecc = fold3(ecc);
   f.obs.xidEvents = xid.attributed;
   f.obs.xidDetail = xid.detail;
+  f.window = foldWindow(trains, s.originNs, s.toUnixNs);
   return f;
 }
 
@@ -616,6 +637,12 @@ inline void emit(const Fold &f, const XidState &xid, double elapsedS) {
     std::printf("pulse_power_delta_w=n/a\n");
   }
   if (f.haveClock) std::printf("pulse_min_clock_pct=%.1f\n", f.minClockPct);
+  if (f.window.haveOnset) std::printf("pulse_onset_lag_ms=%.3f\n", f.window.onsetLagMs);
+  if (f.window.haveWindow) {
+    std::printf("pulse_window_start_unix_ms=%lld\n", f.window.startUnixMs);
+    std::printf("pulse_window_end_unix_ms=%lld\n", f.window.endUnixMs);
+  }
+  if (f.window.havePeak) std::printf("pulse_power_peak_w=%.1f\n", f.window.peakW);
   std::printf("pulse_lost_devices=%ld\n", f.obs.lostDevices);
   std::printf("pulse_cuda_errors=%ld\n", f.obs.uncorroboratedCudaErrors);
   if (xid.available) {
@@ -657,8 +684,8 @@ inline std::string setupDevice(Device *d, const nvmlrt::Library &nvml, bool *mig
   d->busId = bus;
   d->busKey = pciKey(d->busId);
   if (d->index == 0) {
-    std::printf("gpu_name=%s\n", props.name);
-    std::printf("pci_bus_id=%s\n", d->busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(props.name).c_str());
+    std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d->busId).c_str());
   }
   bool handle = nvml.deviceGetHandleByPciBusId != nullptr &&
                 nvml.deviceGetHandleByPciBusId(d->busId.c_str(), &d->nv) == nvmlrt::kSuccess;
@@ -776,7 +803,11 @@ inline int run() {
   if (ce == cudaErrorNoDevice) visible = 0;
   const burnin::devices::Budget budget =
       burnin::devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), burnin::devices::nvidiaResources());
-  const burnin::devices::Plan plan = burnin::devices::planIteration(visible, budget);
+  const burnin::devices::Plan plan = burnin::devices::planIteration(
+      visible, budget, burnin::devices::parseExpected(std::getenv(burnin::devices::kExpectedEnv)));
+  // An accelerator the operator expected and the node no longer shows is a
+  // hardware fault, never a Skip (as in the soak core beside this file).
+  if (plan.outcome == burnin::devices::Plan::Fail) return marker("FAIL", plan.message, kExitFail);
   if (plan.outcome == burnin::devices::Plan::Skip) return skipped(plan.message);
   if (plan.outcome == burnin::devices::Plan::Error) return errored(plan.message);
 
@@ -830,6 +861,10 @@ inline int run() {
   const long long windowStart = shared ? std::max(now, sharedAnchor) : now;
   s.endNs = windowStart + static_cast<long long>(durationS) * 1000000000LL;
   s.anchorNs = shared ? firstGridPoint(sharedAnchor, s.cfg.periodNs, now + kLeadNs) : now + kLeadNs;
+  // An onset is measured from the shared start, so a node that joined the
+  // grid late reads as late; a node-local grid has only its own first edge.
+  s.originNs = shared ? sharedAnchor : s.anchorNs;
+  s.toUnixNs = shared ? 0 : clockNs(CLOCK_REALTIME) - clockNs(CLOCK_MONOTONIC);
 
   const long long wallStart = clockNs(CLOCK_MONOTONIC);
   std::vector<std::thread> threads;
@@ -839,8 +874,12 @@ inline int run() {
   // The main thread drains the kernel log, attributes Xids, and re-emits a
   // complete snapshot on the progress interval.
   auto drain = [&]() {
-    watch.Collect([&](const std::string &line) {
-      if (!burnin::kmsg::LineHasXid(line)) return;
+    watch.Collect([&](const burnin::kmsg::Record &r) {
+      // One classification per line, from the shared kernsig table: the Xid
+      // family is every line the loose Xid match claims, parsed or not.
+      const std::string &line = r.msg;
+      burnin::kmsg::Signature sig;
+      if (!burnin::kmsg::ClassifyLine(line, &sig) || sig.family != "xid") return;
       const std::string key = xidLinePciKey(line);
       bool ours = false;
       for (const Device &d : devs) ours = ours || (!key.empty() && key == d.busKey);
@@ -849,10 +888,9 @@ inline int run() {
         return;
       }
       ++xid.attributed;
-      long code = 0;
       if (xid.detail.size() < 200) {
         if (!xid.detail.empty()) xid.detail += "; ";
-        xid.detail += key + (burnin::kmsg::ExtractXidCode(line, &code) ? " Xid " + std::to_string(code) : " Xid");
+        xid.detail += key + (sig.haveCode ? " Xid " + std::to_string(sig.xidCode) : " Xid");
       }
       s.stop = true;
     });

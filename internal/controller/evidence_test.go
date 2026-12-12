@@ -54,7 +54,7 @@ func driveRun(t *testing.T, h *harness, out func(test, node string) (int, string
 			return h.run("run1")
 		}
 		for _, pod := range h.livePods("run1") {
-			code, stdout := out(pod.Labels[labelTest], pod.Labels[labelNode])
+			code, stdout := out(pod.Labels[labelTest()], pod.Labels[labelNode()])
 			reason := "Completed"
 			if code != 0 {
 				reason = "Error"

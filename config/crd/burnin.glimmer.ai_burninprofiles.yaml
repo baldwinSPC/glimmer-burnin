@@ -143,6 +143,38 @@ spec:
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              faultWatch:
+                description: |-
+                  FaultWatch watches every target node for the WHOLE run, not one test's
+                  window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+                  NIC and InfiniBand link state, and GPU error counters. Each fault is
+                  recorded with the time it happened and attributed to the test that was
+                  running on that node at that moment.
+
+                  Unset (the default) runs no watcher. When set, the operator starts one
+                  watcher pod per node as the run first puts work on it, reads it when the
+                  run ends, and records one result per node named "fault-watch" (a name
+                  the profile's own tests may then not use). The watcher is a host-health
+                  runner in its run-scoped mode, so the spec's thresholds are written in
+                  host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+                  and judged over the whole run.
+                properties:
+                  required:
+                    default: true
+                    description: |-
+                      Required marks whether the watch's verdict counts towards the run's
+                      (default true), exactly as ProfileTest.required does. A watch that could
+                      not cover the run is an Error, and with required it leaves the run
+                      unjudged rather than passing it.
+                    type: boolean
+                  testRef:
+                    description: TestRef names an existing BurnInTest of kind host-health.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - testRef
+                type: object
               manifestRef:
                 description: |-
                   ManifestRef names a ConfigMap (same namespace) holding the expected
@@ -195,6 +227,62 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              nodeAgent:
+                description: |-
+                  NodeAgent reads every test's node-telemetry window from the node agent
+                  (`burnin agent`, docs/node-agent.md), so the node* metrics reach the
+                  verdict in a cluster the way they do under `burnin run`.
+
+                  Unset (the default) changes nothing, and a threshold on a node* metric
+                  fails closed because nothing reports one. When set, each runner pod gets
+                  a native sidecar from Image that opens a window on the agent's socket as
+                  the pod starts and closes it once the runner exits. An agent that is
+                  absent or unreachable merges NO node* metric (omitted, never zero), so
+                  such a gate still fails closed. The sidecar runs as uid 65532 with
+                  socketGroup as its group, mounts only SocketDir, read-only, and holds no
+                  privilege; the runner container is not given either.
+                properties:
+                  image:
+                    description: |-
+                      Image runs the window sidecar (`burnin agent window`). It must carry
+                      /burnin: the operator's own image does, at the same tag the agent's
+                      DaemonSet runs.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  socketDir:
+                    default: /run/glimmer-burnin
+                    description: |-
+                      SocketDir is the host directory holding the agent's socket, agent.sock
+                      (default /run/glimmer-burnin, where the shipped DaemonSet and systemd
+                      unit put it).
+                    maxLength: 255
+                    pattern: ^/
+                    type: string
+                  socketGroup:
+                    default: 2001
+                    description: |-
+                      SocketGroup is the group the agent hands its socket to (its
+                      --socket-gid). The socket is mode 0660, so the sidecar runs with this
+                      as its group and with no other grant. The default is the group the
+                      shipped DaemonSet and the chart's nodeAgent.socketGroup use.
+                    format: int64
+                    maximum: 2147483647
+                    minimum: 1
+                    type: integer
+                required:
+                - image
+                type: object
+              order:
+                description: |-
+                  Order is how a run walks this profile across its targets: TestMajor
+                  (the default: each test finishes everywhere before the next starts) or
+                  NodeMajor (each node runs the whole profile before its slot goes to the
+                  next target). A BurnInRun may override it with its own spec.order.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               sinks:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.
@@ -392,6 +480,34 @@ spec:
                             - tail
                             type: object
                           type: array
+                        heartbeatTimeoutSeconds:
+                          description: |-
+                            HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
+                            still before the operator declares the attempt hung, records it as an
+                            Error (HeartbeatLost) and destroys the pod. Unset means 900 seconds; 0
+                            turns the watchdog off; any other value must be at least 60.
+
+                            The heartbeat is a counter the RUNNER prints while its loop is making
+                            progress — heartbeatSeq from the Go runners' shared helper, snapshotSeq
+                            from the CUDA soak engine's periodic snapshot. The watchdog arms only
+                            once it has SEEN one, so a runner that does not heartbeat is never judged
+                            by it; it fires only when a counter that was advancing stops.
+
+                            It is an Error and never a Fail. A heartbeat that stopped says the
+                            runner, its device or its node stopped answering, which is not a
+                            measurement of anything; the next attempt (or segment) re-runs it. The
+                            bound must comfortably exceed the runner's own heartbeat interval — the
+                            CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
+                            and the Go runners once per pass of their own loop. A kernel that hangs
+                            while that loop keeps printing is the soak engine's own watchdog's to
+                            catch (BURNIN_SOAK_HANG_FLOOR_S), not this one's.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                          x-kubernetes-validations:
+                          - message: heartbeatTimeoutSeconds must be 0 (off) or at
+                              least 60
+                            rule: self == 0 || self >= 60
                         hostNetwork:
                           description: |-
                             HostNetwork runs the test pod on the host network (needed for direct host
@@ -645,8 +761,14 @@ spec:
                                 Enumerated rather than a free string, matching ImagesByVendor's own
                                 reasoning (#274/#257): a typo'd capability name is accepted by the
                                 apiserver either way, but an enum makes it a validation error instead of
-                                a silently ineffective grant that looks like broken hardware. Widen the
-                                enum the moment a runner legitimately needs another one.
+                                a silently ineffective grant that looks like broken hardware.
+
+                                SYSLOG is the ONLY value, and that is a decision rather than a backlog
+                                (#302): this field is not a general capability escape hatch. A need for
+                                any other capability — CAP_SYS_ADMIN for NVMe admin commands, say — is a
+                                design question about that grant's blast radius, answered on its own
+                                issue, not by widening this enum. pkg/plan refuses any other value for
+                                `burnin run` too, where no apiserver enforces the schema.
 
                                 ONLY MEANINGFUL WITH RunAsUser: 0. A capability added to the bounding
                                 set does nothing for a non-root uid without ambient capabilities — the
@@ -661,15 +783,18 @@ spec:
                                   Enumerated rather than a free string (#302), matching VendorImage's own
                                   reasoning: a typo'd capability name is accepted by the apiserver either
                                   way, but an enum turns it into a validation error instead of a silently
-                                  ineffective grant that looks like broken hardware at run time. Widen this
-                                  the moment a runner legitimately needs another one.
+                                  ineffective grant that looks like broken hardware at run time.
+
+                                  SYSLOG is the only value by decision (#302), not by omission; see
+                                  RunnerSpec.Capabilities. SupportedCapabilities must list exactly the
+                                  values of the Enum marker below — a test compares the two.
 
                                   CapabilitySYSLOG does NOT make /dev/kmsg readable in-cluster by itself —
                                   see its own doc comment.
                                 enum:
                                 - SYSLOG
                                 type: string
-                              maxItems: 4
+                              maxItems: 1
                               type: array
                               x-kubernetes-list-type: set
                             command:
@@ -1034,6 +1159,71 @@ spec:
                                       vendor.
                                     minLength: 1
                                     type: string
+                                  resources:
+                                    description: |-
+                                      Resources replaces spec.resources for this vendor, including when an
+                                      explicit runner.image overrides the image. Include any CPU, memory and
+                                      fabric requirements here too. With vendor-specific resources, dispatch
+                                      requires a matching vendor entry. A matching entry that omits resources
+                                      uses spec.resources.
+                                    properties:
+                                      claims:
+                                        description: |-
+                                          Claims lists the names of resources, defined in spec.resourceClaims,
+                                          that are used by this container.
+
+                                          This field depends on the
+                                          DynamicResourceAllocation feature gate.
+
+                                          This field is immutable. It can only be set for containers.
+                                        items:
+                                          description: ResourceClaim references one
+                                            entry in PodSpec.ResourceClaims.
+                                          properties:
+                                            name:
+                                              description: |-
+                                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                                the Pod where this field is used. It makes that resource available
+                                                inside a container.
+                                              type: string
+                                            request:
+                                              description: |-
+                                                Request is the name chosen for a request in the referenced claim.
+                                                If empty, everything from the claim is made available, otherwise
+                                                only the result of this request.
+                                              type: string
+                                          required:
+                                          - name
+                                          type: object
+                                        type: array
+                                        x-kubernetes-list-map-keys:
+                                        - name
+                                        x-kubernetes-list-type: map
+                                      limits:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Limits describes the maximum amount of compute resources allowed.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                      requests:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Requests describes the minimum amount of compute resources required.
+                                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                    type: object
                                   vendor:
                                     description: |-
                                       Vendor is the accelerator vendor, matching NodeFingerprint's vocabulary.
@@ -1465,6 +1655,30 @@ spec:
                                 anything. Fail-closed still applies at the end — a gated metric no segment
                                 ever emitted fails the test — but absence mid-soak is not yet an absence.
                               type: boolean
+                            maxInterruptions:
+                              description: |-
+                                MaxInterruptions is a budget for segments lost to the CLUSTER rather
+                                than to the hardware, kept apart from the run's retryOnErrorLimit.
+
+                                A segment that errors because its pod was deleted, evicted or found
+                                hung by the heartbeat watchdog (an Error whose message starts with
+                                PodVanished, PodInterrupted or HeartbeatLost) is charged here first, and
+                                the soak resumes at the SAME segment index — nothing it measured is
+                                lost, and nothing it did not measure is counted. Only once this budget
+                                is spent does an interruption draw on retryOnErrorLimit, as every Error
+                                did before. Other Errors (a runner exit 3, an image pull) are never
+                                charged here: they say the measurement went wrong, and that budget is
+                                the run's.
+
+                                Why a second budget: over a week, the cluster's own housekeeping is the
+                                most likely thing to end a soak, and a per-run error budget that never
+                                resets meant the fourth drain on day six ended a week-long soak as
+                                Error. Unset or 0 keeps that behaviour. Every interruption, and the
+                                longest gap in load between segments, is recorded on the result's
+                                continuity block either way.
+                              format: int32
+                              minimum: 0
+                              type: integer
                             segmentSeconds:
                               description: |-
                                 SegmentSeconds is one pod's window. Each segment gets
@@ -1490,6 +1704,44 @@ spec:
                               format: int32
                               minimum: 300
                               type: integer
+                            thermalCycle:
+                              description: |-
+                                ThermalCycle makes every segment a load phase of a thermal cycle,
+                                followed by a cool-down and a health check. Node scope only.
+                              properties:
+                                healthTest:
+                                  description: |-
+                                    HealthTest names another Node-scope test in the same profile. It runs
+                                    once before the first window as the baseline and after every cool-down,
+                                    and must pass each time. It also runs on its own in profile order.
+                                  minLength: 1
+                                  type: string
+                                idleSeconds:
+                                  description: |-
+                                    IdleSeconds is the cool-down after every load window: the node stays
+                                    cordoned and held, with nothing of this run on it.
+                                  format: int32
+                                  maximum: 86400
+                                  minimum: 60
+                                  type: integer
+                                maxEccGrowth:
+                                  description: |-
+                                    MaxEccGrowth is how far the health test's lifetime ECC counters
+                                    (eccUncorrectedLifetime plus remappedRows) may grow over the baseline
+                                    before the soak fails. Default 0.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                powerCycleTest:
+                                  description: |-
+                                    PowerCycleTest names a node-cycle test (PowerCycle or Reboot) in the
+                                    same profile. When set, every cool-down also cycles the node by that
+                                    test's method, under the same --allow-node-cycling and cordon gates.
+                                  type: string
+                              required:
+                              - healthTest
+                              - idleSeconds
+                              type: object
                           required:
                           - segmentSeconds
                           type: object
@@ -1633,6 +1885,22 @@ spec:
                                   as a config Error rather than condemning a node.
                                 pattern: ^[a-z][a-zA-Z0-9]*$
                                 type: string
+                              provenance:
+                                description: |-
+                                  Provenance says where Value came from when it was not measured on this
+                                  hardware. The only value is "predicted": a bound derived from the
+                                  hardware catalog for a part nobody has captured a baseline on yet (see
+                                  pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                                  It changes NOTHING about evaluation (a predicted gate fails closed like
+                                  any other) and everything about what a pass is worth: every applied gate
+                                  and violation carries it into the verdict, and a passing result that a
+                                  predicted gate helped decide is reported as "Passed (provisional
+                                  thresholds)". A predicted value is replaced by a measured one, never
+                                  tightened in place.
+                                enum:
+                                - predicted
+                                type: string
                               value:
                                 description: |-
                                   Value is the number the metric is compared against, parsed as float64.
@@ -1681,6 +1949,30 @@ spec:
                         Required marks whether this test's failure fails the whole profile
                         (default true). Informational tests can be marked false.
                       type: boolean
+                    stage:
+                      description: |-
+                        Stage names a mixed-load stage this entry belongs to. Entries sharing a
+                        stage name run CONCURRENTLY on each node — say a GPU soak, a memory
+                        stress, a fabric soak and a disk soak together — instead of one after
+                        another, so the node is judged under the combined load it will carry in
+                        service.
+
+                        The members of a stage must be adjacent in the profile, Node scope,
+                        neither segmented (spec.soak) nor repeated, and there must be at least
+                        two. They share one combined window: every member that honours a
+                        duration is pinned to the longest member duration. Each member is still
+                        judged on its own thresholds and keeps its own result;
+                        status.stages records the folded verdict per node, and a stage whose
+                        members never actually overlapped is an Error. Members of one stage must
+                        be able to schedule side by side: their summed requests must fit every
+                        target's allocatable, or the run is refused at start. A stage member is
+                        never retried, since its retry would run alone.
+
+                        Empty means the entry runs on its own, exactly as before. Every cell of
+                        a varied entry joins the entry's stage.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
                     testRef:
                       description: TestRef names an existing BurnInTest.
                       maxLength: 253
@@ -2061,6 +2353,22 @@ spec:
                                     registry and is enforced at plan time, where a violation refuses the run
                                     as a config Error rather than condemning a node.
                                   pattern: ^[a-z][a-zA-Z0-9]*$
+                                  type: string
+                                provenance:
+                                  description: |-
+                                    Provenance says where Value came from when it was not measured on this
+                                    hardware. The only value is "predicted": a bound derived from the
+                                    hardware catalog for a part nobody has captured a baseline on yet (see
+                                    pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                                    It changes NOTHING about evaluation (a predicted gate fails closed like
+                                    any other) and everything about what a pass is worth: every applied gate
+                                    and violation carries it into the verdict, and a passing result that a
+                                    predicted gate helped decide is reported as "Passed (provisional
+                                    thresholds)". A predicted value is replaced by a measured one, never
+                                    tightened in place.
+                                  enum:
+                                  - predicted
                                   type: string
                                 value:
                                   description: |-
@@ -2235,6 +2543,38 @@ spec:
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              faultWatch:
+                description: |-
+                  FaultWatch watches every target node for the WHOLE run, not one test's
+                  window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+                  NIC and InfiniBand link state, and GPU error counters. Each fault is
+                  recorded with the time it happened and attributed to the test that was
+                  running on that node at that moment.
+
+                  Unset (the default) runs no watcher. When set, the operator starts one
+                  watcher pod per node as the run first puts work on it, reads it when the
+                  run ends, and records one result per node named "fault-watch" (a name
+                  the profile's own tests may then not use). The watcher is a host-health
+                  runner in its run-scoped mode, so the spec's thresholds are written in
+                  host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+                  and judged over the whole run.
+                properties:
+                  required:
+                    default: true
+                    description: |-
+                      Required marks whether the watch's verdict counts towards the run's
+                      (default true), exactly as ProfileTest.required does. A watch that could
+                      not cover the run is an Error, and with required it leaves the run
+                      unjudged rather than passing it.
+                    type: boolean
+                  testRef:
+                    description: TestRef names an existing BurnInTest of kind host-health.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - testRef
+                type: object
               manifestRef:
                 description: |-
                   ManifestRef names a ConfigMap (same namespace) holding the expected
@@ -2287,6 +2627,62 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              nodeAgent:
+                description: |-
+                  NodeAgent reads every test's node-telemetry window from the node agent
+                  (`burnin agent`, docs/node-agent.md), so the node* metrics reach the
+                  verdict in a cluster the way they do under `burnin run`.
+
+                  Unset (the default) changes nothing, and a threshold on a node* metric
+                  fails closed because nothing reports one. When set, each runner pod gets
+                  a native sidecar from Image that opens a window on the agent's socket as
+                  the pod starts and closes it once the runner exits. An agent that is
+                  absent or unreachable merges NO node* metric (omitted, never zero), so
+                  such a gate still fails closed. The sidecar runs as uid 65532 with
+                  socketGroup as its group, mounts only SocketDir, read-only, and holds no
+                  privilege; the runner container is not given either.
+                properties:
+                  image:
+                    description: |-
+                      Image runs the window sidecar (`burnin agent window`). It must carry
+                      /burnin: the operator's own image does, at the same tag the agent's
+                      DaemonSet runs.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  socketDir:
+                    default: /run/glimmer-burnin
+                    description: |-
+                      SocketDir is the host directory holding the agent's socket, agent.sock
+                      (default /run/glimmer-burnin, where the shipped DaemonSet and systemd
+                      unit put it).
+                    maxLength: 255
+                    pattern: ^/
+                    type: string
+                  socketGroup:
+                    default: 2001
+                    description: |-
+                      SocketGroup is the group the agent hands its socket to (its
+                      --socket-gid). The socket is mode 0660, so the sidecar runs with this
+                      as its group and with no other grant. The default is the group the
+                      shipped DaemonSet and the chart's nodeAgent.socketGroup use.
+                    format: int64
+                    maximum: 2147483647
+                    minimum: 1
+                    type: integer
+                required:
+                - image
+                type: object
+              order:
+                description: |-
+                  Order is how a run walks this profile across its targets: TestMajor
+                  (the default: each test finishes everywhere before the next starts) or
+                  NodeMajor (each node runs the whole profile before its slot goes to the
+                  next target). A BurnInRun may override it with its own spec.order.
+                enum:
+                - TestMajor
+                - NodeMajor
+                type: string
               sinks:
                 description: Sinks names BurnInSinks (same namespace) that results
                   are exported to.
@@ -2484,6 +2880,34 @@ spec:
                             - tail
                             type: object
                           type: array
+                        heartbeatTimeoutSeconds:
+                          description: |-
+                            HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
+                            still before the operator declares the attempt hung, records it as an
+                            Error (HeartbeatLost) and destroys the pod. Unset means 900 seconds; 0
+                            turns the watchdog off; any other value must be at least 60.
+
+                            The heartbeat is a counter the RUNNER prints while its loop is making
+                            progress — heartbeatSeq from the Go runners' shared helper, snapshotSeq
+                            from the CUDA soak engine's periodic snapshot. The watchdog arms only
+                            once it has SEEN one, so a runner that does not heartbeat is never judged
+                            by it; it fires only when a counter that was advancing stops.
+
+                            It is an Error and never a Fail. A heartbeat that stopped says the
+                            runner, its device or its node stopped answering, which is not a
+                            measurement of anything; the next attempt (or segment) re-runs it. The
+                            bound must comfortably exceed the runner's own heartbeat interval — the
+                            CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
+                            and the Go runners once per pass of their own loop. A kernel that hangs
+                            while that loop keeps printing is the soak engine's own watchdog's to
+                            catch (BURNIN_SOAK_HANG_FLOOR_S), not this one's.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                          x-kubernetes-validations:
+                          - message: heartbeatTimeoutSeconds must be 0 (off) or at
+                              least 60
+                            rule: self == 0 || self >= 60
                         hostNetwork:
                           description: |-
                             HostNetwork runs the test pod on the host network (needed for direct host
@@ -2737,8 +3161,14 @@ spec:
                                 Enumerated rather than a free string, matching ImagesByVendor's own
                                 reasoning (#274/#257): a typo'd capability name is accepted by the
                                 apiserver either way, but an enum makes it a validation error instead of
-                                a silently ineffective grant that looks like broken hardware. Widen the
-                                enum the moment a runner legitimately needs another one.
+                                a silently ineffective grant that looks like broken hardware.
+
+                                SYSLOG is the ONLY value, and that is a decision rather than a backlog
+                                (#302): this field is not a general capability escape hatch. A need for
+                                any other capability — CAP_SYS_ADMIN for NVMe admin commands, say — is a
+                                design question about that grant's blast radius, answered on its own
+                                issue, not by widening this enum. pkg/plan refuses any other value for
+                                `burnin run` too, where no apiserver enforces the schema.
 
                                 ONLY MEANINGFUL WITH RunAsUser: 0. A capability added to the bounding
                                 set does nothing for a non-root uid without ambient capabilities — the
@@ -2753,15 +3183,18 @@ spec:
                                   Enumerated rather than a free string (#302), matching VendorImage's own
                                   reasoning: a typo'd capability name is accepted by the apiserver either
                                   way, but an enum turns it into a validation error instead of a silently
-                                  ineffective grant that looks like broken hardware at run time. Widen this
-                                  the moment a runner legitimately needs another one.
+                                  ineffective grant that looks like broken hardware at run time.
+
+                                  SYSLOG is the only value by decision (#302), not by omission; see
+                                  RunnerSpec.Capabilities. SupportedCapabilities must list exactly the
+                                  values of the Enum marker below — a test compares the two.
 
                                   CapabilitySYSLOG does NOT make /dev/kmsg readable in-cluster by itself —
                                   see its own doc comment.
                                 enum:
                                 - SYSLOG
                                 type: string
-                              maxItems: 4
+                              maxItems: 1
                               type: array
                               x-kubernetes-list-type: set
                             command:
@@ -3126,6 +3559,71 @@ spec:
                                       vendor.
                                     minLength: 1
                                     type: string
+                                  resources:
+                                    description: |-
+                                      Resources replaces spec.resources for this vendor, including when an
+                                      explicit runner.image overrides the image. Include any CPU, memory and
+                                      fabric requirements here too. With vendor-specific resources, dispatch
+                                      requires a matching vendor entry. A matching entry that omits resources
+                                      uses spec.resources.
+                                    properties:
+                                      claims:
+                                        description: |-
+                                          Claims lists the names of resources, defined in spec.resourceClaims,
+                                          that are used by this container.
+
+                                          This field depends on the
+                                          DynamicResourceAllocation feature gate.
+
+                                          This field is immutable. It can only be set for containers.
+                                        items:
+                                          description: ResourceClaim references one
+                                            entry in PodSpec.ResourceClaims.
+                                          properties:
+                                            name:
+                                              description: |-
+                                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                                the Pod where this field is used. It makes that resource available
+                                                inside a container.
+                                              type: string
+                                            request:
+                                              description: |-
+                                                Request is the name chosen for a request in the referenced claim.
+                                                If empty, everything from the claim is made available, otherwise
+                                                only the result of this request.
+                                              type: string
+                                          required:
+                                          - name
+                                          type: object
+                                        type: array
+                                        x-kubernetes-list-map-keys:
+                                        - name
+                                        x-kubernetes-list-type: map
+                                      limits:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Limits describes the maximum amount of compute resources allowed.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                      requests:
+                                        additionalProperties:
+                                          anyOf:
+                                          - type: integer
+                                          - type: string
+                                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                          x-kubernetes-int-or-string: true
+                                        description: |-
+                                          Requests describes the minimum amount of compute resources required.
+                                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                        type: object
+                                    type: object
                                   vendor:
                                     description: |-
                                       Vendor is the accelerator vendor, matching NodeFingerprint's vocabulary.
@@ -3557,6 +4055,30 @@ spec:
                                 anything. Fail-closed still applies at the end — a gated metric no segment
                                 ever emitted fails the test — but absence mid-soak is not yet an absence.
                               type: boolean
+                            maxInterruptions:
+                              description: |-
+                                MaxInterruptions is a budget for segments lost to the CLUSTER rather
+                                than to the hardware, kept apart from the run's retryOnErrorLimit.
+
+                                A segment that errors because its pod was deleted, evicted or found
+                                hung by the heartbeat watchdog (an Error whose message starts with
+                                PodVanished, PodInterrupted or HeartbeatLost) is charged here first, and
+                                the soak resumes at the SAME segment index — nothing it measured is
+                                lost, and nothing it did not measure is counted. Only once this budget
+                                is spent does an interruption draw on retryOnErrorLimit, as every Error
+                                did before. Other Errors (a runner exit 3, an image pull) are never
+                                charged here: they say the measurement went wrong, and that budget is
+                                the run's.
+
+                                Why a second budget: over a week, the cluster's own housekeeping is the
+                                most likely thing to end a soak, and a per-run error budget that never
+                                resets meant the fourth drain on day six ended a week-long soak as
+                                Error. Unset or 0 keeps that behaviour. Every interruption, and the
+                                longest gap in load between segments, is recorded on the result's
+                                continuity block either way.
+                              format: int32
+                              minimum: 0
+                              type: integer
                             segmentSeconds:
                               description: |-
                                 SegmentSeconds is one pod's window. Each segment gets
@@ -3582,6 +4104,44 @@ spec:
                               format: int32
                               minimum: 300
                               type: integer
+                            thermalCycle:
+                              description: |-
+                                ThermalCycle makes every segment a load phase of a thermal cycle,
+                                followed by a cool-down and a health check. Node scope only.
+                              properties:
+                                healthTest:
+                                  description: |-
+                                    HealthTest names another Node-scope test in the same profile. It runs
+                                    once before the first window as the baseline and after every cool-down,
+                                    and must pass each time. It also runs on its own in profile order.
+                                  minLength: 1
+                                  type: string
+                                idleSeconds:
+                                  description: |-
+                                    IdleSeconds is the cool-down after every load window: the node stays
+                                    cordoned and held, with nothing of this run on it.
+                                  format: int32
+                                  maximum: 86400
+                                  minimum: 60
+                                  type: integer
+                                maxEccGrowth:
+                                  description: |-
+                                    MaxEccGrowth is how far the health test's lifetime ECC counters
+                                    (eccUncorrectedLifetime plus remappedRows) may grow over the baseline
+                                    before the soak fails. Default 0.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
+                                powerCycleTest:
+                                  description: |-
+                                    PowerCycleTest names a node-cycle test (PowerCycle or Reboot) in the
+                                    same profile. When set, every cool-down also cycles the node by that
+                                    test's method, under the same --allow-node-cycling and cordon gates.
+                                  type: string
+                              required:
+                              - healthTest
+                              - idleSeconds
+                              type: object
                           required:
                           - segmentSeconds
                           type: object
@@ -3725,6 +4285,22 @@ spec:
                                   as a config Error rather than condemning a node.
                                 pattern: ^[a-z][a-zA-Z0-9]*$
                                 type: string
+                              provenance:
+                                description: |-
+                                  Provenance says where Value came from when it was not measured on this
+                                  hardware. The only value is "predicted": a bound derived from the
+                                  hardware catalog for a part nobody has captured a baseline on yet (see
+                                  pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                                  It changes NOTHING about evaluation (a predicted gate fails closed like
+                                  any other) and everything about what a pass is worth: every applied gate
+                                  and violation carries it into the verdict, and a passing result that a
+                                  predicted gate helped decide is reported as "Passed (provisional
+                                  thresholds)". A predicted value is replaced by a measured one, never
+                                  tightened in place.
+                                enum:
+                                - predicted
+                                type: string
                               value:
                                 description: |-
                                   Value is the number the metric is compared against, parsed as float64.
@@ -3773,6 +4349,30 @@ spec:
                         Required marks whether this test's failure fails the whole profile
                         (default true). Informational tests can be marked false.
                       type: boolean
+                    stage:
+                      description: |-
+                        Stage names a mixed-load stage this entry belongs to. Entries sharing a
+                        stage name run CONCURRENTLY on each node — say a GPU soak, a memory
+                        stress, a fabric soak and a disk soak together — instead of one after
+                        another, so the node is judged under the combined load it will carry in
+                        service.
+
+                        The members of a stage must be adjacent in the profile, Node scope,
+                        neither segmented (spec.soak) nor repeated, and there must be at least
+                        two. They share one combined window: every member that honours a
+                        duration is pinned to the longest member duration. Each member is still
+                        judged on its own thresholds and keeps its own result;
+                        status.stages records the folded verdict per node, and a stage whose
+                        members never actually overlapped is an Error. Members of one stage must
+                        be able to schedule side by side: their summed requests must fit every
+                        target's allocatable, or the run is refused at start. A stage member is
+                        never retried, since its retry would run alone.
+
+                        Empty means the entry runs on its own, exactly as before. Every cell of
+                        a varied entry joins the entry's stage.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
                     testRef:
                       description: TestRef names an existing BurnInTest.
                       maxLength: 253
@@ -4153,6 +4753,22 @@ spec:
                                     registry and is enforced at plan time, where a violation refuses the run
                                     as a config Error rather than condemning a node.
                                   pattern: ^[a-z][a-zA-Z0-9]*$
+                                  type: string
+                                provenance:
+                                  description: |-
+                                    Provenance says where Value came from when it was not measured on this
+                                    hardware. The only value is "predicted": a bound derived from the
+                                    hardware catalog for a part nobody has captured a baseline on yet (see
+                                    pkg/hwcatalog/predict). Empty means the author stands behind the number.
+
+                                    It changes NOTHING about evaluation (a predicted gate fails closed like
+                                    any other) and everything about what a pass is worth: every applied gate
+                                    and violation carries it into the verdict, and a passing result that a
+                                    predicted gate helped decide is reported as "Passed (provisional
+                                    thresholds)". A predicted value is replaced by a measured one, never
+                                    tightened in place.
+                                  enum:
+                                  - predicted
                                   type: string
                                 value:
                                   description: |-

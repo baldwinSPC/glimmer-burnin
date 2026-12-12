@@ -45,11 +45,13 @@ fails closed on every node forever while reading as a hardware verdict.
 
 ### Fail (exit 1) — the part was measured and it is wrong
 
-Only three things reach exit 1, and all three are properties of the silicon:
+Only these reach exit 1, and all of them are properties of the silicon:
 
 - NaN/Inf in the device output (`nonfinite_count > 0`).
 - An all-zero device output.
 - `max_rel_error` above the tolerance.
+- An uncorrected ECC error, or a fatal Xid on a device under test, during the
+  run (see "Memory health" below).
 
 Exit 1 is the expensive code. A `Fail` is **never retried** by the operator —
 re-running a measurement until it comes out clean would launder a hardware fault
@@ -405,6 +407,30 @@ time only**. The published image contains our binary on a distroless base and
 runtime from the host driver by the NVIDIA Container Toolkit. The build asserts
 this: it fails if `ldd` finds any `libcuda*`/`libcudart*`/`libnv*` dependency.
 
+## Memory health (#952)
+
+`mem_health.h`, shared byte-for-byte with `vram-pattern`, `memory-bw`,
+`clockprobe`, `gemm-sweep` and `compute-smoke-sm10x`, reads every device
+immediately before the first GEMM and after the last, and watches the kernel
+log in between. It prints the same keys as `vram-pattern` (see its README's
+table): the ECC window deltas and their DRAM/SRAM split, lifetime totals, the
+row remapper (`remappedRows`, `remappedRowsPending`, `remappedRowsFailure`),
+the PCIe link deficits, and the soak family's Xid block (`xidEvents`,
+`xidFatalEvents`, `xidWindowsWatched`, ...).
+
+A burst is milliseconds, so the window says little about wear: it mostly
+records the state the part was in when it was certified. The rules are the
+soak family's. Only a part with no ECC subsystem (GB10) prints `n/a`; ECC
+switched off, an unreadable counter or one that reset during the run omits the
+key, so a gate on it fails closed. The runner fails (exit 1) on an uncorrected
+error during the run (`ecc_gate.h`) and on a fatal Xid attributed to a device
+under test; the remapper states and the corrected count are gated by the
+profile (`config/samples/nvidia-memory-coverage.yaml`). The Xid watch needs
+`/dev/kmsg` mounted with `privileged: true` and `runAsUser: 0`; without it
+`xid_source=none` and the Xid counts are omitted. NVML is dlopened through the
+`utility` driver capability the image already sets; if it cannot be opened,
+every NVML key is omitted, the reason is on stderr, and the GEMM still runs.
+
 ## Multi-device
 
 This runner measures **every device the pod was allocated**, not device 0
@@ -421,9 +447,11 @@ device 0's, evidence exactly as before (`throughputTflops` was never a
 benchmark on a single device and folding it would not make it one). A device
 whose scope/kernel/arch gate fails leaves the WHOLE test unjudged for that
 device (Error), and the combined verdict across devices is Fail > Error >
-Skip > Pass (device_fold.h's `combineExitCodes`) — a device is a PART, so a
+Pass (device_fold.h's `combineDeviceOutcomes`) — a device is a PART, so a
 measured NaN on one device does not erase a measured pass on another, but a
-device that was never launched cannot be soundly folded into a Pass. New
+device that was never launched cannot be soundly folded into a Pass. A device
+outside the kind's scope (exit 2 for that device) is set aside and counted in
+`devices_unjudged`; the test is a Skip only when every device is. New
 keys: `deviceCount`, `devicesVisible`, `deviceWindowS` (always `0`, a burst
 has no window), `deviceConcurrency` (always `sequential`),
 `worstDeviceIndex`/`worstDevicePciBusId` (named from `nonfiniteCount`, the

@@ -1,0 +1,10 @@
+6,1001,5000000,-;mce: CPU0: Thermal monitoring enabled (TM2)
+4,1002,5100000,-;mce: [Hardware Error]: Machine check events logged
+3,1003,5100001,-;mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: 9c00000000800400
+ SUBSYSTEM=machinecheck
+3,1004,5200000,-;{1}[Hardware Error]: Hardware error from APEI Generic Hardware Error Source: 1
+3,1005,5200001,-;{1}[Hardware Error]: event severity: corrected
+3,1006,5200002,-;{1}[Hardware Error]:  Error 0, type: corrected
+4,1007,5300000,-;EDAC MC0: 1 CE memory read error on CPU_SrcID#0_Ha#0_Chan#0_DIMM#0 (channel:0 slot:0 page:0x1 offset:0x0 grain:32 syndrome:0x0)
+0,1008,5400000,-;mce: [Hardware Error]: CPU 7: Machine Check: 0 Bank 4: bd80000000100134
+3,1009,5500000,-;{2}[Hardware Error]: event severity: info

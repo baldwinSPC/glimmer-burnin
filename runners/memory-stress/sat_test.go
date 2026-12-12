@@ -61,7 +61,7 @@ func TestParseCleanRun(t *testing.T) {
 	if res.readMBs() != 8737.85 || res.writeMBs() != 8737.85 {
 		t.Errorf("read=%v write=%v, want both 8737.85", res.readMBs(), res.writeMBs())
 	}
-	if code, reason := decide(res, nil); code != exitPass {
+	if code, reason := decide(res, nil, edacReport{}, kmwMemoryErrors{}, ""); code != exitPass {
 		t.Errorf("decide = %d (%s), want exitPass", code, reason)
 	}
 }
@@ -89,7 +89,7 @@ func TestParseHardwareFailure(t *testing.T) {
 	}
 	// stressapptest exits 1 on a hardware failure, so the wait error is present
 	// on this path too and must not turn the verdict into an Error.
-	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"))
+	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"), edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitFail {
 		t.Errorf("decide = %d (%s), want exitFail", code, reason)
 	}
@@ -108,7 +108,7 @@ func TestProceduralFailureIsErrorNotFail(t *testing.T) {
 	if res.status != statusFailProcedural {
 		t.Fatalf("status = %q, want %q", res.status, statusFailProcedural)
 	}
-	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"))
+	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"), edacReport{}, kmwMemoryErrors{}, "")
 	if code == exitFail {
 		t.Fatalf("a procedural failure was reported as a hardware Fail (%s) — memory nobody could test must never be condemned", reason)
 	}
@@ -125,7 +125,7 @@ func TestIncompleteRunIsError(t *testing.T) {
 	if res.completed {
 		t.Fatal("a truncated capture parsed as a completed run")
 	}
-	code, reason := decide(res, nil)
+	code, reason := decide(res, nil, edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitError {
 		t.Errorf("decide = %d (%s), want exitError", code, reason)
 	}
@@ -135,7 +135,7 @@ func TestIncompleteRunIsError(t *testing.T) {
 // returned a wrong value returned a wrong value, whatever happened afterwards.
 func TestCorruptionOutranksInterruption(t *testing.T) {
 	res := satResult{sdcDetections: 1}
-	code, reason := decide(res, errors.New("the runner received terminated before the test finished"))
+	code, reason := decide(res, errors.New("the runner received terminated before the test finished"), edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitFail {
 		t.Errorf("decide = %d (%s), want exitFail", code, reason)
 	}
@@ -146,7 +146,7 @@ func TestInterruptionWithoutEvidenceIsError(t *testing.T) {
 	res := feedAll(t, cleanRun)
 	res.completed = false
 	res.status = statusUnknown
-	code, reason := decide(res, errors.New("the runner received terminated before the test finished"))
+	code, reason := decide(res, errors.New("the runner received terminated before the test finished"), edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitError {
 		t.Errorf("decide = %d (%s), want exitError", code, reason)
 	}
@@ -156,12 +156,12 @@ func TestInterruptionWithoutEvidenceIsError(t *testing.T) {
 // PASS. A missing measurement must never look like a clean run.
 func TestNoPassWithoutCompletionSummary(t *testing.T) {
 	res := satResult{status: statusPass} // PASS line seen, summary never printed
-	if code, _ := decide(res, nil); code != exitError {
+	if code, _ := decide(res, nil, edacReport{}, kmwMemoryErrors{}, ""); code != exitError {
 		t.Errorf("decide = %d, want exitError for a PASS with no completion summary", code)
 	}
 
 	res = satResult{completed: true} // summary seen, no final status
-	if code, _ := decide(res, nil); code != exitError {
+	if code, _ := decide(res, nil, edacReport{}, kmwMemoryErrors{}, ""); code != exitError {
 		t.Errorf("decide = %d, want exitError for a completed run with no status", code)
 	}
 }
@@ -195,7 +195,56 @@ func TestHardwareIncidentsTakeTheLargerReport(t *testing.T) {
 	if res.hardwareIncidents != 3 {
 		t.Errorf("hardwareIncidents = %d, want 3", res.hardwareIncidents)
 	}
-	if code, reason := decide(res, nil); code != exitFail {
+	if code, reason := decide(res, nil, edacReport{}, kmwMemoryErrors{}, ""); code != exitFail {
 		t.Errorf("decide = %d (%s), want exitFail — a PASS status must not outrank a reported incident", code, reason)
+	}
+}
+
+// A SIGBUS is a Fail only when the hardware corroborates it with an
+// uncorrected error in the same run, from the kernel log or from EDAC;
+// otherwise the node is unjudged and the reason says what was looked at.
+func TestDecideSIGBUS(t *testing.T) {
+	var res satResult // the tool died before printing anything
+	edacLine := "EDAC MC1: 1 UE memory read error on CPU_SrcID#1_Ha#0_Chan#2_DIMM#0 (channel:2 slot:0 page:0x1 offset:0x0 grain:32 syndrome:0x0)"
+	var fromLog kmwMemoryErrors
+	fromLog.add(edacLine)
+	var correctedOnly kmwMemoryErrors
+	correctedOnly.add("EDAC MC0: 1 CE memory read error on CPU_SrcID#0_Ha#0_Chan#0_DIMM#0 (channel:0 slot:0 page:0x1 offset:0x0 grain:32 syndrome:0x0)")
+	cases := []struct {
+		name    string
+		edac    edacReport
+		kmsg    kmwMemoryErrors
+		kmsgWhy string
+		want    int
+		says    []string
+	}{
+		{"uncorrected error counted", edacReport{measured: true, ue: 2, ueSlots: []string{"mc1/dimm0 (P1 DIMM C0) +2"}}, kmwMemoryErrors{}, "",
+			exitFail, []string{"counted 2 uncorrected", "attributed to mc1/dimm0 (P1 DIMM C0) +2"}},
+		{"machine check logged, EDAC absent", edacReport{}, fromLog, "",
+			exitFail, []string{"1 uncorrected machine-check line", "attributed to edac_dimm=MC1 CPU_SrcID#1_Ha#0_Chan#2_DIMM#0 channel:2 slot:0"}},
+		{"machine check logged in a window that lost records", edacReport{measured: true}, fromLog, "records were lost",
+			exitFail, []string{"1 uncorrected machine-check line"}},
+		{"only a corrected error logged", edacReport{measured: true}, correctedOnly, "",
+			exitError, []string{"no uncorrected machine-check line was logged", "counted no uncorrected error"}},
+		{"no uncorrected error counted", edacReport{measured: true}, kmwMemoryErrors{}, "",
+			exitError, []string{"no uncorrected machine-check line was logged"}},
+		{"neither source readable", edacReport{}, kmwMemoryErrors{}, "the kernel log could not be opened",
+			exitError, []string{"no machine-check line could be checked (the kernel log could not be opened)", "EDAC counters could not be compared"}},
+	}
+	for _, c := range cases {
+		code, reason := decide(res, errChildSIGBUS, c.edac, c.kmsg, c.kmsgWhy)
+		if code != c.want {
+			t.Errorf("%s: decide = %d (%s), want %d", c.name, code, reason, c.want)
+		}
+		for _, s := range append([]string{"SIGBUS"}, c.says...) {
+			if !strings.Contains(reason, s) {
+				t.Errorf("%s: reason %q does not say %q", c.name, reason, s)
+			}
+		}
+	}
+	// An uncorrected count alone does not turn an ordinary non-zero exit into
+	// a Fail here; that is a threshold's job (dimmUncorrectedDelta Equal 0).
+	if code, _ := decide(res, errors.New("stressapptest exited with exit status 1"), edacReport{measured: true, ue: 1}, kmwMemoryErrors{}, ""); code != exitError {
+		t.Errorf("non-SIGBUS exit with ue>0 = %d, want exitError", code)
 	}
 }

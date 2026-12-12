@@ -1,0 +1,38 @@
+== host: Darwin arm64, rustc 1.100.1 (20ddd0171 2026-11-25), Apple clang version 21.0.0 (clang-2100.4.1.1)
+
+== lines (non-blank, non-comment)
+  module        cxx@pin  cxx@HEAD   rust
+  fold              347       380    379
+  kmsg              230       320    215
+  nvml-loader       147       163    176
+  engine+main      1223      1517    904
+  ffi-glue            -         -    124   (rust only: kernel.rs + gb_kernel.h)
+  (rust engine is a reduced port, see README; cxx engine counts the __global__ kernels too)
+
+== build (release; std is prebuilt for Rust, so this is crate code only)
+  rust clean release build               821 ms
+  rust incremental (touch fold.rs)       491 ms
+  c++ fold+kmsg reference driver         621 ms   (same headers the runner compiles; the full runner is one nvcc TU and needs nvcc)
+
+== binary
+  rust stripped                          451 KiB  (gzip -9: 208 KiB, ~ one image layer)
+  links: 	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)
+
+== runtime (CPU stub kernel, fake NVML, kmsg absent)
+  startup to first verdict (exit 3; mean of 20, best of 5)    4.06 ms
+  15 s burn, 1 device(s): max RSS  2224 KiB, CPU 0.78 s over 15.1 s wall
+  15 s burn, 2 device(s): max RSS  2304 KiB, CPU 1.20 s over 15.0 s wall
+  host loop (stub GEMM 16x16):     max RSS  2160 KiB, CPU 0.040 s / 15.0 s wall = 0.27 % of one core
+
+== ROCm sibling effort (sizing, not built: no hipcc)
+  kernel shim to mirror: gb_kernel_cuda.cu 118 lines -> gb_kernel_hip.cpp (hipify-style renames)
+  ROCm-only C++ host code to port to Rust: 598 lines (amd_health.h 419, hwmon_labels.h 48, hwmon_temp.h 46, gfx_offload.h 85)
+  shared with the NVIDIA port unchanged: fold, kmsg (the ROCm runner carries byte-identical copies)
+
+== unsafe / FFI surface
+  rust unsafe blocks 32, unsafe fns 2, unsafe impls 0
+  extern "C" declarations: kernel ABI 7, libc 4
+  NVML symbols resolved by name: rust 20, c++ runner 24 (c++ includes the unported throttle/power-limit reads)
+
+== crate graph and licences (cargo metadata, all targets, dev deps included)
+  gpu-burn-harness-spike 0.0.0  Apache-2.0

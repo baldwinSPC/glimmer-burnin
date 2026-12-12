@@ -66,3 +66,18 @@ spec:
     - metric: ioErrors
       comparison: Equal
       value: "0"
+    # NVMe SMART faults (#950), OPT-IN. Both are healthy at 0 and the runner's
+    # README says to gate them there, but the SMART log is an NVMe admin command
+    # that needs CAP_SYS_ADMIN, which a BurnInTest cannot grant today (#302).
+    # Under the operator the log is unread, the runner OMITS both keys (never a
+    # zero), and either gate below would fail every node as not reported —
+    # fail-closed, but useless. Uncomment them where the runner can read the
+    # log (the bare-metal CLI as root, or once #302 lands); nvmeSmartDrives
+    # against nvmeCount says whether it did.
+    #
+    #   - metric: nvmeCriticalWarning     # bitmask, ORed before and after
+    #     comparison: Equal
+    #     value: "0"
+    #   - metric: nvmeMediaErrorsDelta    # media errors DURING the run
+    #     comparison: Equal
+    #     value: "0"

@@ -136,7 +136,7 @@ func TestADeviceWithNoDriverIsReportedWithoutOne(t *testing.T) {
 func TestAnAbsentSysfsIsAnOmissionNotZeroDevices(t *testing.T) {
 	// "This node has no accelerators" and "I could not look" are different
 	// claims, and only one is safe to certify against. scanPCI returns nothing;
-	// run() turns that into a SKIP rather than acceleratorCount=0.
+	// run() turns that into an ERROR rather than acceleratorCount=0.
 	if got := scanPCI(filepath.Join(t.TempDir(), "nope")); got != nil {
 		t.Errorf("scanning an absent sysfs returned %v", got)
 	}

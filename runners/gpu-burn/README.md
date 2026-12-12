@@ -140,7 +140,9 @@ has completed an iteration, end the burn at once with exit 1 and a `fault:` line
 rather than waiting for the window to close (the soak engine is shared; see
 thermal-soak's README).
 
-**Skip (exit 2)**: no accelerator visible; MIG enabled.
+**Skip (exit 2)**: no accelerator visible; MIG enabled on every device. A MIG
+device beside measured ones is set aside and counted in `devices_unjudged`, and
+the measured devices are judged as usual.
 
 **Error (exit 3)**: the CUDA driver is not usable from this container at all (no
 `--gpus`, or a broken container toolkit — reported as `cudaGetDeviceCount: CUDA
@@ -233,10 +235,10 @@ degradation contract (`xid_source=none`, `xid_count` **omitted**, never a
 fabricated zero), is in
 [`../thermal-soak/README.md`](../thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it);
 the implementation is [`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h), byte-identical
-here and there. Like `eccErrors`, `xidEvents` never changes this runner's own
-exit code — it is a metric for a profile's `spec.thresholds` to gate, because a
-verdict baked into the binary would depend on whether an optional host grant
-was remembered.
+here and there. Like `eccErrors`, the `xidEvents` count never changes this
+runner's own exit code — it is a metric for a profile's `spec.thresholds` to
+gate, because a verdict baked into the binary would depend on whether an
+optional host grant was remembered. The one exception is a line the shared signature table (`kmsg/kernsig_table.h`) classes as **fatal** — hardware damage, such as a GPU fallen off the bus — naming a device this run exercised: that is exit 1 (`GPU_BURN_FAIL`), counted as `xid_fatal_count`, and it outranks an Error, because a GPU that fell off the bus also makes its own measurement fail and reporting that as "could not measure" would hide the cause. A fatal line naming a device not under test is only recorded (`xid_fatal_other_devices`), and a watch that read nothing cannot reach this verdict.
 
 The pairing this kind exists for makes the Xid watch worth the grant here
 specifically: **a miscompare with a concurrent Xid is a driver-acknowledged
@@ -312,6 +314,7 @@ load is one place for them to disagree.
 | `BURNIN_SOAK_MATRIX_N` | 8192 | GEMM dimension. Rounded down to a multiple of 64 and shrunk to fit free device memory |
 | `BURNIN_SOAK_SAMPLE_INTERVAL_MS` | 250 | NVML sampling cadence, clamped to [10, 5000] |
 | `BURNIN_SOAK_PROGRESS_INTERVAL_S` | 15 | how often the full metric block is re-emitted, clamped to [5, 3600] |
+| `BURNIN_SOAK_HANG_FLOOR_S` | 300 | the kernel-hang watchdog's floor: a kernel in flight longer than max(floor, 50 x the device's mean kernel time) — 2 x floor before the first completes — ends the run `_ERROR: KernelHang` (exit 3); clamped to [30, 86400], `0` turns it off (`hang_watch.h`) |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | 0 | **self-test only** — see below |
 | `BURNIN_LOAD_RAMP_SECONDS` | 0 (off) | bring each device up to full load in steps over this many seconds instead of at once (#761); the operator stamps it from a run's `burnin.glimmer.ai/load-shaping` annotation. The ramp is inside the window, counted as warm-up and not sampled, and is shortened to half the device window. Echoed as `load_ramp_s` |
 | `BURNIN_LOAD_RAMP_STEPS` | 4 | how many equal steps the ramp takes, in [1, 20]. Each step's share of full load is applied as a duty cycle over a 1 s period, each device on its own phase so a node's devices fill the period between them (`load_ramp.h`). Echoed as `load_ramp_steps` |
@@ -470,5 +473,5 @@ fires if ANY device returned a wrong answer, not just device 0.
 ## Telemetry series and clock drift
 
 This runner shares `soak_core.cuh` and `soak_series.h` with thermal-soak, so it
-emits the same `telemetry.jsonl` artifact (#546) and `smClockSteadyStateDeltaPct`
-(#547). See `runners/thermal-soak/README.md`.
+emits the same `telemetry.jsonl` artifact (#546), from which `burnin compare
+--drift` fits the clock's drift. See `runners/thermal-soak/README.md`.

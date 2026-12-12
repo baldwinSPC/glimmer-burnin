@@ -1,0 +1,8 @@
+{{- if .Values.rbac.create }}
+{{/*
+Aggregated view/edit/admin roles for the burn-in CRDs: a byte-identical copy of
+config/rbac/aggregate.yaml, kept in step by hack/chart. Labels only; nothing is
+bound to anyone.
+*/}}
+{{ .Files.Get "rbac/aggregate-roles.yaml" }}
+{{- end }}

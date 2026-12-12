@@ -136,7 +136,20 @@ var passMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_PASS\b`)
 // It is what lets a runner with nothing to MEASURE still say it looked: a pass
 // marker is a statement the runner chose to print, which a process killed
 // before its first line never makes. See Result.Silent.
-func DeclaresPass(stdout string) bool { return passMarker.MatchString(stdout) }
+//
+// Like DeclaresSkip, it reads the runner's OWN lines only: a FOO_PASS line
+// inside a fenced artifact (a captured tool log) is not this runner vouching
+// that it looked, and must not lift a silent exit 0 into a pass.
+func DeclaresPass(stdout string) bool {
+	_, lines := extractArtifacts(stdout)
+	return declaresPassIn(lines)
+}
+
+// declaresPassIn is DeclaresPass over lines extractArtifacts already separated
+// from the artifact payloads.
+func declaresPassIn(lines []string) bool {
+	return passMarker.MatchString(strings.Join(lines, "\n"))
+}
 
 // Unmeasurable is the reserved metric VALUE with which a runner declares that
 // this hardware cannot produce a measurement at all. Matched
@@ -270,6 +283,10 @@ func OutputRequired(kind contract.TestKind, requireOutput bool) bool {
 var aliases = map[string]map[string]string{
 	"compute-smoke": {
 		"tflops": "throughputTflops",
+		// #952, as for vram-pattern: both compute-smoke images wrap the burst
+		// in mem_health.h and print the soak family's raw Xid keys.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	// Measured against a real GB10 capture (runners/gemm-sweep/testdata,
@@ -289,12 +306,41 @@ var aliases = map[string]map[string]string{
 		"gemm_iterations": "iterationsCompleted",
 		// #544. "mhz" folds to "Mhz", not the registered "MHz" suffix.
 		"sm_clock_mhz": "smClockMHz",
+		// #952, as for vram-pattern.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	// #649. "gb" folds to "Gb", not the registered "GB" suffix, so the tested
 	// capacity would otherwise be stored as a bare number.
 	"vram-pattern": {
 		"vram_tested_gb": "vramTestedGB",
+		// #952: vram-pattern, memory-bw, clockprobe and gemm-sweep watch the
+		// kernel log through the soak family's kmsg_watch.h (via mem_health.h)
+		// and print the same raw keys, so they take the soak's aliases.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
+	},
+
+	// #942. "gbs" folds to "Gbs", not the registered "GBs" suffix, so every
+	// bandwidth would otherwise be stored as a bare number; and the soak
+	// family's kernel-log keys, read the same way from the same kmsg_watch.h.
+	"pcie-link-soak": {
+		"pcie_bandwidth_min_gbs": "pcieBandwidthMinGBs",
+		"pcie_h2d_min_gbs":       "pcieH2dMinGBs",
+		"pcie_d2h_min_gbs":       "pcieD2hMinGBs",
+		"pcie_h2d_mean_gbs":      "pcieH2dMeanGBs",
+		"pcie_d2h_mean_gbs":      "pcieD2hMeanGBs",
+		"xid_count":              "xidEvents",
+		"xid_fatal_count":        "xidFatalEvents",
+	},
+
+	// #944. "gbs" folds to "Gbs" and "gb" to "Gb", not the registered "GBs"
+	// and "GB" suffixes.
+	"gpudirect-storage": {
+		"gds_write_bandwidth_gbs": "gdsWriteBandwidthGBs",
+		"gds_read_bandwidth_gbs":  "gdsReadBandwidthGBs",
+		"gds_verified_gb":         "gdsVerifiedGB",
 	},
 
 	"gpu-burn": {
@@ -313,6 +359,9 @@ var aliases = map[string]map[string]string{
 		// probe's shorter one. See kmsg/kmsg_watch.h's header comment.
 		"xid_count":       "xidEvents",
 		"xid_fatal_count": "xidFatalEvents",
+		// The same quantity host-health and dcgm-diag publish under this name: a
+		// delta over the window, here this test's own load window.
+		"pcie_replay_count": "pcieReplayErrors",
 	},
 
 	"dcgm-diag": {
@@ -341,8 +390,16 @@ var aliases = map[string]map[string]string{
 		// separately and they mean different things: a handful of SBEs is a
 		// working part, one DBE is a failing one. Neither is "eccErrors", and
 		// aliasing both to it would collide and silently drop one. They are
-		// left to generic normalisation as eccSbeTotal / eccDbeTotal — valid,
-		// unregistered, and honest about being two numbers.
+		// left to generic normalisation as eccSbeTotal / eccDbeTotal, honest
+		// about being two numbers. eccDbeTotal is registered so a profile can
+		// gate it (#950); eccSbeTotal stays unregistered evidence.
+	},
+
+	// rvs-diag shares dcgm-diag's vocabulary for the suite-level tallies. A
+	// module is the unit RVS reports, as a subtest is DCGM's, so tests_failed
+	// is a COUNT of modules that failed, not a verdict.
+	"rvs-diag": {
+		"tests_failed": "diagTestsFailed",
 	},
 
 	"memory-bw": {
@@ -357,6 +414,9 @@ var aliases = map[string]map[string]string{
 		"memory_bandwidth_gbs":     "memoryBandwidthGBs",
 		// #543: the triad over cudaMallocManaged memory, same unit spelling.
 		"managed_memory_bandwidth_gbs": "managedMemoryBandwidthGBs",
+		// #952, as for vram-pattern.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	"host-health": {
@@ -371,7 +431,10 @@ var aliases = map[string]map[string]string{
 		"xid_count":             "xidEvents",
 		"xid_fatal_count":       "xidFatalEvents",
 		"amdgpu_fatal_count":    "amdgpuFatalEvents",
-		"rows_remapped":         "remappedRows",
+		// #317. "count" would normalise to amdgpuPageFaultCount; the registered
+		// windowed-event spelling is Events, as for amdgpuFatalEvents.
+		"amdgpu_page_fault_count": "amdgpuPageFaultEvents",
+		"rows_remapped":           "remappedRows",
 		// #628. host-health's ecc_errors is the UNCORRECTED total since the
 		// counter was last reset — the part's history. The soak family prints
 		// the same raw key for a different measurand (corrected + uncorrected,
@@ -394,8 +457,9 @@ var aliases = map[string]map[string]string{
 		"soak_seconds": "elapsedS",
 		// See the identical entry and comment under "gpu-burn" — the two kinds
 		// share kmsg/kmsg_watch.h and print the same raw key.
-		"xid_count":       "xidEvents",
-		"xid_fatal_count": "xidFatalEvents",
+		"xid_count":         "xidEvents",
+		"xid_fatal_count":   "xidFatalEvents",
+		"pcie_replay_count": "pcieReplayErrors",
 	},
 
 	// power-swing shares thermal-soak's and gpu-burn's engine (soak_core.cuh)
@@ -409,12 +473,22 @@ var aliases = map[string]map[string]string{
 	// snake_case -> lowerCamelCase already lands on exactly their registered
 	// spellings.
 	"power-swing": {
-		"peak_temp_c":     "gpuTempC",
-		"peak_power_w":    "powerDrawW",
-		"throttle_count":  "throttleEvents",
-		"soak_seconds":    "elapsedS",
-		"xid_count":       "xidEvents",
-		"xid_fatal_count": "xidFatalEvents",
+		"peak_temp_c":       "gpuTempC",
+		"peak_power_w":      "powerDrawW",
+		"throttle_count":    "throttleEvents",
+		"soak_seconds":      "elapsedS",
+		"xid_count":         "xidEvents",
+		"xid_fatal_count":   "xidFatalEvents",
+		"pcie_replay_count": "pcieReplayErrors",
+	},
+
+	// #941. "gbs" folds to "Gbs", not the registered "GBs" suffix, so the
+	// bandwidth floor would otherwise be stored as a bare number. The xid keys
+	// are the soak family's, from the same kmsg/kmsg_watch.h.
+	"p2p-link-soak": {
+		"p2p_link_min_bandwidth_gbs": "p2pLinkMinBandwidthGBs",
+		"xid_count":                  "xidEvents",
+		"xid_fatal_count":            "xidFatalEvents",
 	},
 
 	"nccl": {
@@ -457,6 +531,9 @@ var aliases = map[string]map[string]string{
 		// mem_clock_pct needs no entry: "pct" already normalises to the
 		// registered "Pct" suffix, so generic snake_to_lowerCamel already lands
 		// on memClockPct.
+		// #952, as for vram-pattern.
+		"xid_count":       "xidEvents",
+		"xid_fatal_count": "xidFatalEvents",
 	},
 
 	"memory-stress": {
@@ -466,7 +543,27 @@ var aliases = map[string]map[string]string{
 		"sdc_count":           "sdcDetections",
 		"read_bandwidth_mbs":  "readBandwidthMBs",
 		"write_bandwidth_mbs": "writeBandwidthMBs",
+		// The shared kernel-log watch (zz_kernsig.go, pkg/kernsig), scoped to
+		// this test's own load window, with host-health's spellings; the
+		// per-class kmsg_*_events keys need no alias.
+		"xid_count":          "xidEvents",
+		"xid_fatal_count":    "xidFatalEvents",
+		"amdgpu_fatal_count": "amdgpuFatalEvents",
 	},
+	// The three below carry the same shared kernel-log watch over their own
+	// load window.
+	"disk-io":          kernelLogWatchAliases,
+	"fabric-soak":      kernelLogWatchAliases,
+	"memory-retention": kernelLogWatchAliases,
+}
+
+// kernelLogWatchAliases are the keys the shared kernel-log watch (zz_kernsig.go)
+// prints whose generic normalisation would land on the wrong name, for a kind
+// whose other keys need no alias.
+var kernelLogWatchAliases = map[string]string{
+	"xid_count":          "xidEvents",
+	"xid_fatal_count":    "xidFatalEvents",
+	"amdgpu_fatal_count": "amdgpuFatalEvents",
 }
 
 // Aliases returns a copy of the kind's alias table: the runner's own key, mapped
@@ -520,7 +617,7 @@ func Parse(kind, stdout string, exitCode int) Result {
 		res.Verdict = VerdictError
 		res.UndeclaredSkip = true
 	}
-	res.DeclaredPass = DeclaresPass(stdout)
+	res.DeclaredPass = declaresPassIn(lines)
 	kindAliases := aliases[kind]
 
 	unregistered := ""

@@ -50,7 +50,7 @@ func TestLifecycle_AVanishedPodIsAnErrorThatSpendsTheRetryBudget(t *testing.T) {
 	}
 	// The retry is a NEW attempt with a new pod, not the old pod re-minted.
 	h.reconcile("run1")
-	if p := h.pods("run1")["spark-a"]; p == nil || p.Labels[labelAttempt] != "2" {
+	if p := h.pods("run1")["spark-a"]; p == nil || p.Labels[labelAttempt()] != "2" {
 		t.Errorf("the retry should run as attempt 2, got %v", p)
 	}
 }
@@ -219,7 +219,7 @@ func TestLifecycle_APodForAnotherNodeIsNeverHarvested(t *testing.T) {
 	squatter := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: "burnin", Name: name,
-			Labels: map[string]string{labelRun: "run1", labelNode: "spark-b", labelAttempt: "1"},
+			Labels: map[string]string{labelRun(): "run1", labelNode(): "spark-b", labelAttempt(): "1"},
 		},
 		Spec: corev1.PodSpec{NodeSelector: map[string]string{corev1.LabelHostname: "spark-b"}},
 	}
@@ -327,7 +327,7 @@ func TestLifecycle_HarvestedSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) 
 // and placed for another node — what a hash collision would hand the harvest.
 func squat(t *testing.T, h *harness, name, onNode string, extra map[string]string, stdout string) {
 	t.Helper()
-	labels := map[string]string{labelRun: "run1", labelNode: onNode, labelAttempt: "1"}
+	labels := map[string]string{labelRun(): "run1", labelNode(): onNode, labelAttempt(): "1"}
 	for k, v := range extra {
 		labels[k] = v
 	}
@@ -369,9 +369,9 @@ func TestLifecycle_APairEndPlacedForAnotherNodeIsNeverHarvested(t *testing.T) {
 	h.reconcile("run1")
 	run := h.run("run1")
 	squat(t, h, podNameForRole(run, 0, "spark-b", 1, pairRoleClient), "spark-c",
-		map[string]string{labelPairRole: pairRoleClient}, ibClientStdout)
+		map[string]string{labelPairRole(): pairRoleClient}, ibClientStdout)
 	squat(t, h, podNameForRole(run, 0, "spark-a", 1, pairRoleServer), "spark-a",
-		map[string]string{labelPairRole: pairRoleServer}, ibServerStdout)
+		map[string]string{labelPairRole(): pairRoleServer}, ibServerStdout)
 	h.reconcile("run1")
 
 	assertCollisionError(t, resultFor(h.run("run1"), "link", "spark-a"), "spark-b", "spark-c")
@@ -397,7 +397,7 @@ func TestLifecycle_AGroupRankPlacedForAnotherNodeIsNeverHarvested(t *testing.T) 
 			out = ncclRootStdout
 		}
 		squat(t, h, podNameForRole(run, 0, node, 1, groupRole(rank)), on,
-			map[string]string{labelRank: strconv.Itoa(rank)}, out)
+			map[string]string{labelRank(): strconv.Itoa(rank)}, out)
 	}
 	h.reconcile("run1")
 
@@ -415,7 +415,7 @@ func assertPodsMatchListedAttempts(t *testing.T, h *harness, res *burninv1alpha1
 	}
 	perAttempt := map[string]int{}
 	for _, pod := range h.allPods("run1") {
-		perAttempt[pod.Labels[labelAttempt]]++
+		perAttempt[pod.Labels[labelAttempt()]]++
 	}
 	for a := range listed {
 		if perAttempt[a] != podsPerAttempt {
@@ -449,13 +449,13 @@ func TestLifecycle_PairSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 	h.reconcile("run1")
 	for a := 1; a <= segments; a++ {
 		h.reconcile("run1")
-		server := h.podWith("run1", a, labelPairRole, pairRoleServer)
+		server := h.podWith("run1", a, labelPairRole(), pairRoleServer)
 		if server == nil {
 			t.Fatalf("segment %d: no server pod (result %+v)", a, h.run("run1").Status.Results)
 		}
 		h.readyPod(server)
 		h.reconcile("run1")
-		client := h.podWith("run1", a, labelPairRole, pairRoleClient)
+		client := h.podWith("run1", a, labelPairRole(), pairRoleClient)
 		if client == nil {
 			t.Fatalf("segment %d: no client pod", a)
 		}
@@ -493,14 +493,14 @@ func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 		if node.Annotations == nil {
 			node.Annotations = map[string]string{}
 		}
-		node.Annotations[rackPulseNodeWattsAnnotation] = "1000"
+		node.Annotations[rackPulseNodeWattsAnnotation()] = "1000"
 		targets = append(targets, node)
 	}
 	run := groupRun("run1", "acceptance", nodes...)
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
-	run.Annotations[rackPulseBudgetAnnotation] = "10000"
+	run.Annotations[rackPulseBudgetAnnotation()] = "10000"
 	h := newHarness(t, append(targets,
 		bt,
 		profile("acceptance", nil, false, testRef("nccl-group")),
@@ -509,14 +509,14 @@ func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 	h.reconcile("run1")
 	for a := 1; a <= segments; a++ {
 		h.reconcile("run1")
-		root := h.podWith("run1", a, labelRank, strconv.Itoa(groupRootRank))
+		root := h.podWith("run1", a, labelRank(), strconv.Itoa(groupRootRank))
 		if root == nil {
 			t.Fatalf("segment %d: no root pod (result %+v)", a, h.run("run1").Status.Results)
 		}
 		h.readyPod(root)
 		h.reconcile("run1")
 		for rank := 1; rank < len(nodes); rank++ {
-			pod := h.podWith("run1", a, labelRank, strconv.Itoa(rank))
+			pod := h.podWith("run1", a, labelRank(), strconv.Itoa(rank))
 			if pod == nil {
 				t.Fatalf("segment %d: rank %d was never created", a, rank)
 			}
@@ -541,7 +541,7 @@ func TestLifecycle_GroupSegmentPodsAreReapedPastTheKeptWindow(t *testing.T) {
 func (h *harness) podWith(runName string, attempt int, key, value string) *corev1.Pod {
 	h.t.Helper()
 	for _, pod := range h.allPods(runName) {
-		if pod.Labels[labelAttempt] == strconv.Itoa(attempt) && pod.Labels[key] == value {
+		if pod.Labels[labelAttempt()] == strconv.Itoa(attempt) && pod.Labels[key] == value {
 			return pod
 		}
 	}

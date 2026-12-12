@@ -115,6 +115,12 @@ var Phases = []Phase{
 	PhaseError, PhaseSkipped, PhaseCancelled,
 }
 
+// VerdictPassedProvisional is how a report names a Passed run whose gates
+// included predicted thresholds. It is a LABEL, never a phase: no phase field
+// ever carries it, so a consumer switching on Phases is unaffected and reads
+// Envelope.ProvisionalThresholds to tell the two apart. See VerdictLabel.
+const VerdictPassedProvisional = "Passed (provisional thresholds)"
+
 // Cause reports which cause this kind belongs to.
 //
 // The SINGLE mapping between the two, so a Violation's Kind and Cause can never

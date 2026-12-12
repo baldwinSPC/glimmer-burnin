@@ -91,7 +91,7 @@ func main() {
 }
 
 func errorOut(w io.Writer, format string, args ...any) int {
-	fmt.Fprintf(w, "REDFISH_OOB_ERROR: "+format+"\n", args...)
+	fmt.Fprintf(w, "REDFISH_OOB_ERROR: %s\n", sanitize(fmt.Sprintf(format, args...)))
 	return exitError
 }
 
@@ -146,7 +146,9 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 	var samples []sample
 	failures := 0
 	for {
+		at := cfg.now()
 		s := cr.takeSample(ctx, topo)
+		s.at = at
 		if len(s.errs) > 0 {
 			failures++
 			for _, e := range s.errs {
@@ -171,6 +173,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 	logsAfter, logErrAfter := cr.logSnapshot(ctx, topo.logEntryColls)
 
 	emit(w, topo, samples, failures)
+	emitShelfPower(w, base.Host, len(topo.powerShelves) > 0, samples)
 
 	// Firmware inventory, read twice and kept as the union: some BMCs omit
 	// endpoints from a single read. The count of components that appeared in
@@ -229,7 +232,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 
 	kv(w, "redfishOffHostLinks", strconv.Itoa(cr.offHost))
 	kv(w, "redfishOemVendors", oemVendors(cr.oem))
-	fmt.Fprintf(w, "REDFISH_OOB_OK: read %s over %d sample(s), %d with errors\n", base.Host, len(samples), failures)
+	fmt.Fprintf(w, "REDFISH_OOB_OK: read %s over %d sample(s), %d with errors\n", sanitize(base.Host), len(samples), failures)
 	return exitPass
 }
 

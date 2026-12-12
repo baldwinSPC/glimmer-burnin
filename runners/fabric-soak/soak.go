@@ -30,6 +30,9 @@ type window struct {
 	// the rotation's slots (rotation.go). 0 on a soak with one slot.
 	slot int
 	gbps float64
+	// t is when the window ended, in seconds since the soak began: the time
+	// axis of the telemetry.jsonl series (telemetry.go).
+	t float64
 	// ok is false for an iteration that failed or timed out. A failed window
 	// contributes to the failure count and to NOTHING else — averaging a zero
 	// into the bandwidth would report a fabric slower than it is, and a
@@ -40,6 +43,9 @@ type window struct {
 // soak accumulates windows over the run.
 type soak struct {
 	windows []window
+
+	// began is when the first window started; zero until begin is called.
+	began time.Time
 
 	// connectRetries and connectFailures count the CONTROL-CONNECTION race,
 	// which is not a property of the fabric and is deliberately kept out of
@@ -61,6 +67,10 @@ type soak struct {
 	// window's bandwidth in a UTC-timed bucket, each failed or refused window
 	// as an event. Evidence only; nothing above reads it.
 	log devLog
+
+	// fabric is the per-window fabric counter series (#948, fabricseries.go).
+	// nil records nothing, which is what the window tests use.
+	fabric *fabricWindowLog
 }
 
 // recordConnectRetry counts one refused attempt that a later attempt recovered.
@@ -80,11 +90,26 @@ func (s *soak) recordConnectFailure() {
 	s.log.event(0, time.Now(), "connect_refused", "a window never opened its control connection")
 }
 
+// begin marks the start of the soak, the zero of every window's t.
+func (s *soak) begin(at time.Time) { s.began = at }
+
 func (s *soak) record(gbps float64, ok bool) { s.recordAt(0, gbps, ok) }
 
-// recordAt records one window on a given slot of the rotation.
+// recordAt records one window on a given slot of the rotation, ending now: in
+// windows[] for the verdict and the telemetry.jsonl series (t is seconds since
+// the soak began), and in the devlog as a sample or, for a failed window, an
+// event.
 func (s *soak) recordAt(slot int, gbps float64, ok bool) {
-	s.windows = append(s.windows, window{slot: slot, gbps: gbps, ok: ok})
+	var t float64
+	if !s.began.IsZero() {
+		t = time.Since(s.began).Seconds()
+	}
+	s.add(slot, t, gbps, ok)
+}
+
+// add records one window on a slot that ended t seconds into the soak.
+func (s *soak) add(slot int, t, gbps float64, ok bool) {
+	s.windows = append(s.windows, window{slot: slot, gbps: gbps, ok: ok, t: t})
 	if ok {
 		s.log.sample(0, time.Now(), map[string]float64{"gbps": gbps})
 	} else {
@@ -197,15 +222,6 @@ type stats struct {
 	// reached. On a long soak it is a better floor than the single minimum,
 	// which one scheduling hiccup can drag down.
 	p1 float64
-	// driftPct is the signed split-half drift of the completed windows in
-	// time order: 100·(mean of the second half − mean of the first)/max, the
-	// middle window of an odd count in neither (#547). Negative is a link
-	// that got slower as it warmed — the optic or transceiver this soak exists
-	// to find — which a minimum and a spread cannot tell apart from a link
-	// that was slow in one window at random. driftOK is false below four
-	// windows.
-	driftPct float64
-	driftOK  bool
 }
 
 func (s *soak) stats() (stats, bool) {
@@ -241,22 +257,6 @@ func (s *soak) stats() (stats, bool) {
 		rank = 1
 	}
 	out.p1 = sorted[rank-1]
-
-	if k := len(v); k >= 4 {
-		h := k / 2
-		var a, b float64
-		for _, x := range v[:h] {
-			a += x
-		}
-		for _, x := range v[k-h:] {
-			b += x
-		}
-		a /= float64(h)
-		b /= float64(h)
-		den := math.Max(math.Max(math.Abs(a), math.Abs(b)), 1e-9)
-		out.driftPct = 100 * (b - a) / den
-		out.driftOK = true
-	}
 
 	return out, true
 }

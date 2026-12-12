@@ -40,9 +40,9 @@ var twoRails = []rdmaPort{
 
 func TestEveryActiveRailIsReadAndADownRailIsNot(t *testing.T) {
 	root := railsFixture(t, map[string]map[string]int64{
-		"mlx5_0/1": {"symbol_error_counter": 1},
-		"mlx5_1/1": {"symbol_error_counter": 2},
-		"mlx5_2/1": {"symbol_error_counter": 3},
+		"mlx5_0/1": {"symbol_error": 1},
+		"mlx5_1/1": {"symbol_error": 2},
+		"mlx5_2/1": {"symbol_error": 3},
 	})
 	got := readRailCounters(root, twoRails)
 	if len(got) != 2 {
@@ -128,13 +128,23 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestServerEndCountersAreReportedAndNeverZeroedWhenUnreadable(t *testing.T) {
-	b := railCounters{"mlx5_0/1": {"link_downed": 1}}
-	moved := railCounters{"mlx5_0/1": {"link_downed": 4}}
-	reset := railCounters{"mlx5_0/1": {"link_downed": 0}}
+	// Every counter of interest, so the sum is a complete one; see the partial
+	// case below.
+	all := func(linkDowned int64) railCounters {
+		c := portCounters{}
+		for _, name := range countersOfInterest {
+			c[name] = 0
+		}
+		c["link_downed"] = linkDowned
+		return railCounters{"mlx5_0/1": c}
+	}
+	b, moved, reset := all(1), all(4), all(0)
 
 	report := func(before, after railCounters) counterReport {
 		var c counterReport
 		c.rails, c.clean, c.read = railDelta(before, after)
+		c.readCount = counterCoverage(before, after)
+		c.complete = c.readCount == len(countersOfInterest)
 		return c
 	}
 
@@ -150,6 +160,12 @@ func TestServerEndCountersAreReportedAndNeverZeroedWhenUnreadable(t *testing.T) 
 	if out := captureStdout(t, func() { emitServerCounters(report(railCounters{}, railCounters{})) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
 		t.Errorf("nothing read was not n/a: %q", out)
 	}
+	// A server that could read only some of its counters sent a partial set;
+	// a sum over it is withheld, as on the client's end.
+	partial := func(v int64) railCounters { return railCounters{"mlx5_0/1": {"link_downed": v}} }
+	if out := captureStdout(t, func() { emitServerCounters(report(partial(1), partial(4))) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
+		t.Errorf("a partial server read was not n/a: %q", out)
+	}
 	// A server the client could not ask is an unread end, never a zero.
 	if out := captureStdout(t, func() { emitServerCounters(counterReport{}) }); !strings.Contains(out, "serverLinkErrorEvents=n/a") {
 		t.Errorf("an unreachable server was not n/a: %q", out)
@@ -158,13 +174,53 @@ func TestServerEndCountersAreReportedAndNeverZeroedWhenUnreadable(t *testing.T) 
 
 func TestEmitReportsTheTotalAcrossRailsAndHowManyWereRead(t *testing.T) {
 	c := &counterReport{
-		rails: railCounters{"mlx5_0/1": {"link_downed": 0}, "mlx5_1/1": {"symbol_error_counter": 2}},
-		clean: true, read: true,
+		rails: railCounters{"mlx5_0/1": {"link_downed": 0}, "mlx5_1/1": {"symbol_error": 2}},
+		clean: true, read: true, complete: true, readCount: len(countersOfInterest),
 	}
 	out := captureStdout(t, func() { emit(&soak{}, nil, c, false) })
 	for _, want := range []string{"linkErrorEvents=2", "fabricRailsRead=2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
+	}
+}
+
+// A counter unreadable, or pegged at its ceiling, on ANY active rail narrows
+// linkErrorEvents below what it claims, so the client counts it as unusable —
+// and an active rail that yielded nothing at all counts too, though
+// readRailCounters leaves it out of its map.
+func TestAnUnreadCounterOnAnyActiveRailMakesTheSumPartial(t *testing.T) {
+	full := map[string]int64{}
+	for _, name := range countersOfInterest {
+		full[name] = 0
+	}
+	pegged := map[string]int64{}
+	for k, v := range full {
+		pegged[k] = v
+	}
+	pegged["local_link_integrity_errors"] = 15
+
+	_, clean := readRailCountersWithReasons(railsFixture(t, map[string]map[string]int64{
+		"mlx5_0/1": full, "mlx5_1/1": full,
+	}), twoRails)
+	if n := usableCounters(clean, clean); n != len(countersOfInterest) {
+		t.Errorf("a complete read on every rail counted %d usable counters, want %d", n, len(countersOfInterest))
+	}
+
+	_, partial := readRailCountersWithReasons(railsFixture(t, map[string]map[string]int64{
+		"mlx5_0/1": full, "mlx5_1/1": pegged,
+	}), twoRails)
+	if n := usableCounters(clean, partial); n != len(countersOfInterest)-1 {
+		t.Errorf("a counter pegged on the idle rail left %d usable, want %d", n, len(countersOfInterest)-1)
+	}
+
+	got, missing := readRailCountersWithReasons(railsFixture(t, map[string]map[string]int64{
+		"mlx5_0/1": full,
+	}), twoRails)
+	if _, ok := got["mlx5_1/1"]; ok {
+		t.Fatal("an active rail with no counters was read")
+	}
+	if n := usableCounters(missing, missing); n != 0 {
+		t.Errorf("an active rail with no counters left %d usable, want 0", n)
 	}
 }

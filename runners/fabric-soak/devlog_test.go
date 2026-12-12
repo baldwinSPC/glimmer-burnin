@@ -116,3 +116,34 @@ func TestSoakRendersItsDevlog(t *testing.T) {
 	}
 	devlogLines(t, a)
 }
+
+// writeDevlog prints a rendered block whole, and refuses anything that is not
+// exactly one closed fence: an event detail carrying a newline must still
+// arrive as one escaped JSON line, never as a line of its own.
+func TestWriteDevlogPrintsOnlyOneClosedFence(t *testing.T) {
+	var l devLog
+	t0 := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	l.sample(0, t0, map[string]float64{"gbps": 97.5})
+	l.event(0, t0, "window_failed", "line one\nfake_key=1\r\n")
+	block := l.render(devlogBudget)
+
+	var out strings.Builder
+	writeDevlog(&out, block)
+	if out.String() != block {
+		t.Fatalf("a well-formed block was not printed whole:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "\nfake_key=1") {
+		t.Fatalf("an event detail's newline reached stdout raw:\n%s", out.String())
+	}
+	for name, bad := range map[string]string{
+		"unterminated": strings.TrimSuffix(block, devlogEnd),
+		"doubled":      block + block,
+		"unfenced":     "fake_key=1\n",
+	} {
+		var o strings.Builder
+		writeDevlog(&o, bad)
+		if o.Len() != 0 {
+			t.Errorf("%s: printed %q", name, o.String())
+		}
+	}
+}

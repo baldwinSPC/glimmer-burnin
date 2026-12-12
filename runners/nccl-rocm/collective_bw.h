@@ -21,6 +21,9 @@
 #include <cctype>
 #include <cstddef>
 #include <string>
+#include <vector>
+
+#include "device_fold.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -416,6 +419,152 @@ inline NodeScopeDecision DecideNodeScope(int devCount, int runNodes = 0) {
 	}
 	return NodeScopeDecision{false, ""};
 }
+
+// ── Allocation budget, at every scope ───────────────────────────────────────
+//
+// The same rule every converted -rocm runner applies (device_fold.h's
+// planIteration, docs/dev/multi-device.md): the devices this pod may drive are
+// the ones BURNIN_RESOURCE_LIMITS says it was ALLOCATED, and a budget that does
+// not equal what HIP shows is exit 3. A rank that silently drove a card that
+// belongs to another pod would put that card's traffic on this rank's figure.
+//
+// One difference from planIteration, and it is deliberate: zero visible
+// devices is an ERROR here, never a skip, on the cross-node path. A rank of a
+// Pair or Group that skipped would leave its peers waiting on a collective that
+// can never form, and a skip on one end of a link says nothing true about the
+// link. Node scope keeps its skip (DecideNodeScope), because there no peer
+// waits.
+struct RankDevices {
+	bool ok;
+	int count;
+	std::string why;  // set when !ok
+};
+
+inline RankDevices PlanRankDevices(int visible, const devices::Budget &budget) {
+	if (visible <= 0) {
+		return RankDevices{false, 0,
+		                   "no usable HIP device is visible to this rank; a collective needs at least one per rank"};
+	}
+	const devices::Plan p = devices::planIteration(visible, budget);
+	if (p.outcome != devices::Plan::Iterate) return RankDevices{false, 0, p.message};
+	return RankDevices{true, p.count, ""};
+}
+
+// ── Several local devices per rank ──────────────────────────────────────────
+//
+// A rank drives EVERY device it was allocated: one communicator per local
+// device, all joined to the same clique through one bootstrap handle. On an
+// eight-GPU MI300X-class node that is eight communicator ranks per pod, which
+// is what puts the node's whole fabric — every NIC rail, not one — under the
+// collective. Driving device 0 alone would leave seven GPUs and their rails
+// unexercised and certify the node anyway.
+//
+// Global rank numbering is rank-major: pod rank r's local device i is global
+// rank r*perRank + i. rccl-tests numbers its MPI-plus-multi-GPU ranks the same
+// way, and it keeps each node's devices contiguous in the ring.
+inline int GlobalRank(int rank, int local, int perRank) { return rank * perRank + local; }
+inline int TotalRanks(int nranks, int perRank) { return nranks * perRank; }
+
+// AgreeDevicesPerRank is rank 0's check on what every rank reported in its
+// hello. RCCL itself would accept a ragged clique, but this runner numbers
+// global ranks as r*perRank + i, which is only a bijection when every rank has
+// the same count — and a ragged count is in any case a node that was allocated
+// differently from its peers, which is a configuration fault to name, not to
+// measure around. perRank[0] is rank 0's own count; order otherwise does not
+// matter.
+struct DevicesAgreement {
+	bool ok;
+	int perRank;
+	std::string why;
+};
+
+inline DevicesAgreement AgreeDevicesPerRank(const std::vector<int> &perRank) {
+	if (perRank.empty()) return DevicesAgreement{false, 0, "no rank reported a device count"};
+	const int want = perRank.front();
+	bool same = want >= 1;
+	std::string list;
+	for (std::size_t i = 0; i < perRank.size(); ++i) {
+		if (perRank[i] != want || perRank[i] < 1) same = false;
+		if (i) list += ",";
+		list += std::to_string(perRank[i]);
+	}
+	if (same) return DevicesAgreement{true, want, ""};
+	return DevicesAgreement{false, 0,
+	                        "ranks reported different local device counts (" + list +
+	                            "); every rank must drive the same number of devices, so the nodes were "
+	                            "allocated differently — no collective was formed"};
+}
+
+// ── Run mode: the sweep, or a soak ──────────────────────────────────────────
+//
+// sweep (the default, and the only behaviour before this mode existed): the
+// geometric message-size sweep, cut short once BURNIN_DURATION_SECONDS has
+// elapsed, reporting the peak. It finishes in seconds on healthy hardware.
+//
+// soak: the full sweep, then the largest size again and again until the
+// duration is spent, reporting the WORST batch as minBusBandwidthGBs beside the
+// sweep's peak and the batch count as iterationsCompleted. A link that sweeps
+// at line rate and sags once it is warm is the fault a soak exists to find,
+// and the peak hides it completely — the same reason fabric-soak reports
+// minBandwidthGbps rather than its mean.
+//
+// Selected by BURNIN_NCCL_MODE. An unrecognised value is refused, never read
+// as the default: a typo that silently ran a five-second sweep in place of an
+// eight-hour soak would report a burn-in that did not happen.
+enum class RunMode { Sweep, Soak };
+
+inline bool ParseRunMode(const std::string &raw, RunMode *out) {
+	if (raw.empty() || raw == "sweep") {
+		*out = RunMode::Sweep;
+		return true;
+	}
+	if (raw == "soak") {
+		*out = RunMode::Soak;
+		return true;
+	}
+	return false;
+}
+
+inline const char *RunModeName(RunMode m) { return m == RunMode::Soak ? "soak" : "sweep"; }
+
+// kSoakBatch is how many collectives one timed soak iteration launches before
+// it reads the result back. One collective per readback would spend most of
+// the window copying 128 MiB to the host and comparing it, leaving the fabric
+// idle; ten keeps the link busy and still checks every batch.
+constexpr int kSoakBatch = 10;
+
+// StopVote is one rank's vote on whether the run should stop now.
+//
+// THE STOP DECISION IS AGREED, NEVER LOCAL. Every rank must launch the same
+// number of collectives or the ones still launching block forever on a peer
+// that has left — and per-rank clocks do not agree: ranks start at different
+// moments and the duration test straddles a boundary on one rank and not
+// another. So each rank votes, the votes are MAX-reduced over the same
+// communicator, and every rank stops together the first time any rank votes 1.
+// (The sweep's per-rank `if elapsed > duration break` this replaces could
+// strand a rank in exactly that way.)
+inline int StopVote(double elapsedSeconds, long durationSeconds) {
+	return elapsedSeconds >= static_cast<double>(durationSeconds) ? 1 : 0;
+}
+
+// SoakStats tracks a soak's batches: how many completed and the worst one.
+// THE WORST BATCH IS THE GATED FIGURE (minBusBandwidthGBs), for the reason the
+// RunMode comment gives.
+struct SoakStats {
+	long long iterations = 0;
+	bool any = false;
+	double minBusBw = 0;
+	double minAlgBw = 0;
+
+	void observe(double algbw, double busbw) {
+		++iterations;
+		if (!any || busbw < minBusBw) {
+			minBusBw = busbw;
+			minAlgBw = algbw;
+		}
+		any = true;
+	}
+};
 
 // ── transport assertion ──────────────────────────────────────────────────────
 //

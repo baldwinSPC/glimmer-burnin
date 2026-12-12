@@ -8,8 +8,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // The operator's two halves of docs/dev/multi-device.md. Everything else in
@@ -83,7 +86,7 @@ func TestRun_AnUnscheduledPodsErrorNamesTheSchedulersReason(t *testing.T) {
 		gb10Node("spark-a"),
 		smokeTest("fp4"),
 		profile("acceptance", nil, false, testRef("fp4")),
-		withNodeCap(newRun("run1", "acceptance", "spark-a"), 1),
+		noRunDeadline(withNodeCap(newRun("run1", "acceptance", "spark-a"), 1)),
 	)
 	h.reconcile("run1")
 	h.reconcile("run1")
@@ -133,5 +136,94 @@ func TestRun_AnUnscheduledPodsErrorNamesTheSchedulersReason(t *testing.T) {
 	// And the reason is a DETAIL: nothing else about the outcome moved.
 	if run.Status.Phase == burninv1alpha1.RunPassed {
 		t.Errorf("run passed on a pod that never scheduled")
+	}
+}
+
+func fingerprintOf(node string, gpus ...burninv1alpha1.GPUInfo) *burninv1alpha1.NodeFingerprint {
+	return &burninv1alpha1.NodeFingerprint{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: fingerprintName(node)},
+		Spec:       burninv1alpha1.NodeFingerprintSpec{NodeName: node},
+		Status:     burninv1alpha1.NodeFingerprintStatus{GPUs: gpus},
+	}
+}
+
+func gpusOf(vendor string, n int) []burninv1alpha1.GPUInfo {
+	var out []burninv1alpha1.GPUInfo
+	for i := 0; i < n; i++ {
+		out = append(out, burninv1alpha1.GPUInfo{Index: int32(i), Vendor: vendor})
+	}
+	return out
+}
+
+// A runner that sees no accelerator reports Skip unless it is told the node
+// carries some, and Skip is terminal and never retried. The operator is the
+// only party that knows, so it passes the count its fingerprint holds.
+func TestPod_TellsTheRunnerHowManyAcceleratorsTheNodeCarries(t *testing.T) {
+	rows := []struct {
+		name string
+		fp   *burninv1alpha1.NodeFingerprint
+		want string
+	}{
+		{"eight NVIDIA cards", fingerprintOf("spark-a", gpusOf("nvidia", 8)...), "8"},
+		{"one AMD card", fingerprintOf("spark-a", gpusOf("amd", 1)...), "1"},
+		// Absent is "unknown", which the runner treats exactly as before. A
+		// zero here would be a claim the operator cannot back.
+		{"no fingerprint", nil, ""},
+		{"a fingerprint that holds no accelerators", fingerprintOf("spark-a"), ""},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			objs := []client.Object{
+				gb10Node("spark-a"),
+				smokeTest("fp4"),
+				profile("acceptance", nil, false, testRef("fp4")),
+				newRun("run1", "acceptance", "spark-a"),
+			}
+			if row.fp != nil {
+				objs = append(objs, row.fp)
+			}
+			h := newHarness(t, objs...)
+			h.r.FingerprintNamespace = "burnin"
+			h.reconcile("run1")
+			h.reconcile("run1")
+			pod := h.pods("run1")["spark-a"]
+			if pod == nil {
+				t.Fatal("setup: no pod")
+			}
+			set := false
+			for _, e := range pod.Spec.Containers[0].Env {
+				if e.Name == contract.EnvExpectedAccelerators {
+					set = true
+				}
+			}
+			if got := envOf(pod, contract.EnvExpectedAccelerators); got != row.want || set != (row.want != "") {
+				t.Errorf("%s = %q (set=%v), want %q", contract.EnvExpectedAccelerators, got, set, row.want)
+			}
+		})
+	}
+}
+
+// The runner counts its own vendor's devices only, and the operator does not
+// interpret vendors, so a total over a mixed node could fail it for hardware it
+// was never meant to see. (Such a node cannot dispatch a vendor-less test at
+// all, so this is the helper alone.)
+func TestExpectedAcceleratorsIsUnknownOnAMixedNode(t *testing.T) {
+	mixed := fingerprintOf("n", append(gpusOf("nvidia", 2), gpusOf("amd", 1)...)...)
+	if got := expectedAcceleratorsOf(mixed); got != 0 {
+		t.Errorf("mixed-vendor node expected %d, want 0 (unknown)", got)
+	}
+	if got := expectedAcceleratorsOf(fingerprintOf("n", gpusOf("nvidia", 3)...)); got != 3 {
+		t.Errorf("single-vendor node expected %d, want 3", got)
+	}
+	if got := expectedAcceleratorsOf(nil); got != 0 {
+		t.Errorf("no fingerprint expected %d, want 0", got)
+	}
+}
+
+// A profile that could set the variable could tell a runner its node carries
+// nothing, which is the Skip this exists to prevent.
+func TestExpectedAcceleratorsIsReservedEnv(t *testing.T) {
+	if _, ok := contract.ReservedEnv[contract.EnvExpectedAccelerators]; !ok {
+		t.Errorf("%s is not in contract.ReservedEnv", contract.EnvExpectedAccelerators)
 	}
 }

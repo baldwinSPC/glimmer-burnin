@@ -13,11 +13,13 @@ package v1alpha1
 import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/scheme"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 var (
 	// GroupVersion is the group/version used to register these objects.
-	GroupVersion = schema.GroupVersion{Group: "burnin.glimmer.ai", Version: "v1alpha1"}
+	GroupVersion = schema.GroupVersion{Group: identity.APIGroup, Version: "v1alpha1"}
 
 	// SchemeBuilder registers the API types with a runtime.Scheme.
 	SchemeBuilder = &scheme.Builder{GroupVersion: GroupVersion}

@@ -40,9 +40,14 @@ var testName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_ -]*$`)
 // both and got the other's scope would certify a node against a suite it never
 // ran, with nothing in the output admitting it.
 func resolveRun(level, tests string, duration time.Duration) (runSpec, error) {
+	return resolveRunFor(level, tests, duration, 0)
+}
+
+// resolveRunFor is resolveRun with the discovered GPU count (0 = not known).
+func resolveRunFor(level, tests string, duration time.Duration, gpus int) (runSpec, error) {
 	tests = strings.TrimSpace(tests)
 	if tests == "" {
-		lvl, source, err := resolveLevel(level, duration)
+		lvl, source, err := resolveLevelFor(level, duration, gpus)
 		if err != nil {
 			return runSpec{}, err
 		}

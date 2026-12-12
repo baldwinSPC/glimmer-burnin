@@ -41,13 +41,15 @@ import (
 //   - the terminal envelope: the pending-terminal-delivery annotation, which
 //     reconcileTerminal keeps re-Submitting;
 //   - the latest checkpoint: the pending-checkpoint-delivery annotation, one
-//     sequence number, which step replays (see replayCheckpoint).
+//     sequence number, which step replays (see replayCheckpoint);
+//   - the Running phase change and every TestCompleted: status.pendingDeliveries,
+//     written in the same status write as the result each one announces, and
+//     replayed by step (see replayPendingDeliveries) until it settles. The
+//     verdict supersedes what is still owed there, since the terminal envelope
+//     carries every result.
 //
 // A new manager starts with an empty queue, reconciles every run, and the
-// markers put back exactly what was owed. Everything else is best-effort by
-// contract (a missed Running or TestCompleted is superseded by the cumulative
-// envelopes after it), so a restart losing it loses nothing a consumer was
-// promised.
+// markers put back exactly what was owed.
 //
 // WHAT STOPS IT TRYING. A permanent failure (a 4xx, a refused transport
 // policy) is tried once. A transient one is retried with backoff until it
@@ -278,6 +280,20 @@ func (o *DeliveryOutbox) Submit(key string, run types.NamespacedName, sinkName s
 	o.jobs[key] = &outboxJob{run: run, sinkName: sinkName, env: env, tracked: tracked, since: since}
 	o.queue.Add(key)
 	return deliveryPending
+}
+
+// Peek reports what the outbox holds for key, without changing it. ok is
+// false when it holds nothing: never Submitted, forgotten, or lost with a
+// previous manager.
+func (o *DeliveryOutbox) Peek(key string) (state deliveryState, ok bool) {
+	o.init()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	j, ok := o.jobs[key]
+	if !ok {
+		return deliveryPending, false
+	}
+	return j.state, true
 }
 
 // Drop forgets a delivery that is no longer owed — a checkpoint once its run

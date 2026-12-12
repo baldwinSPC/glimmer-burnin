@@ -6,7 +6,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -237,8 +239,7 @@ func devlogBucketLine(device int, b *devlogBucket) string {
 func (l *devLog) render(budget int) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	const begin = "-----BEGIN BURNIN ARTIFACT devlog.ndjson application/x-ndjson-----\n"
-	const end = "-----END BURNIN ARTIFACT-----\n"
+	const begin, end = devlogBegin, devlogEnd
 	avail := budget - len(begin) - len(end) - 256 - 96*len(l.devs)
 	if avail < 0 {
 		avail = 0
@@ -314,4 +315,31 @@ func (l *devLog) render(budget int) string {
 	fmt.Fprintf(&head, `],"events":%d,"eventsDropped":%d}`+"\n", len(lines), l.dropped+thinned)
 
 	return begin + head.String() + body.String() + strings.Join(lines, "") + end
+}
+
+// The devlog artifact's fence (pkg/runner/artifact.go).
+const (
+	devlogBegin = "-----BEGIN BURNIN ARTIFACT devlog.ndjson application/x-ndjson-----\n"
+	devlogEnd   = "-----END BURNIN ARTIFACT-----\n"
+)
+
+// writeDevlog prints a rendered devlog block to w: the one multi-line value a
+// runner prints on purpose, so it cannot go through sanitize(). It is safe by
+// construction instead: the fence lines are constants and every string inside
+// went through devlogJSON, so no raw newline from a device or a tool reaches
+// stdout through it. That is checked here, not assumed: a block that is not
+// exactly one fence, opened and closed, is refused (said on stderr, not
+// printed), because an unterminated or doubled fence would swallow the lines
+// after it or refuse the artifact.
+func writeDevlog(w io.Writer, block string) {
+	if block == "" {
+		return
+	}
+	if !strings.HasPrefix(block, devlogBegin) || !strings.HasSuffix(block, devlogEnd) ||
+		strings.Count(block, "-----BEGIN BURNIN ARTIFACT") != 1 ||
+		strings.Count(block, "-----END BURNIN ARTIFACT") != 1 || strings.ContainsRune(block, '\r') {
+		fmt.Fprintf(os.Stderr, "devlog: refusing a malformed artifact block (%d bytes)\n", len(block))
+		return
+	}
+	_, _ = io.WriteString(w, block)
 }

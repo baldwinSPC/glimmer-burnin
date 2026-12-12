@@ -73,8 +73,10 @@ arithmetic is right at all.
 
 ## Verdicts
 
-**Fail (1)** — a bitwise miscompare or a non-finite value under load. Nothing
-else.
+**Fail (1)** — a bitwise miscompare or a non-finite value under load, or a
+kernel-log line the signature table (`kmsg/kernsig_table.h`) classes as
+**fatal** naming a device this run exercised (`xid_fatal_count`). Nothing else:
+the `xidEvents` count itself never changes the exit code.
 
 Temperature and clock are reported as **evidence and deliberately not gated
 here** — they are thermal-soak's verdict, and two kinds failing a node for the
@@ -95,8 +97,9 @@ fires if ANY device returned a wrong answer, not just device 0.
 
 ## Status
 
-**Not verified on hardware** (#320). No published image, no registered default;
-amd64-only (#319). Covers gfx1151, gfx1100 and gfx942.
+The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)
+
+Builds for gfx1151, gfx1100, gfx90a, gfx942 and gfx950 (the shared `rocm_targets` list).
 
 ## Load ramp (#761)
 

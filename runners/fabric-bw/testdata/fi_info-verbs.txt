@@ -1,0 +1,6 @@
+provider: verbs
+    fabric: IB-0xfe80000000000000
+    domain: mlx5_0-dgram
+    version: 116.0
+    type: FI_EP_DGRAM
+    protocol: FI_PROTO_IB_UD

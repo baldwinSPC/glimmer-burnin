@@ -106,3 +106,58 @@ func TestMarkerFormatsEveryExitCode(t *testing.T) {
 		}
 	}
 }
+
+// The EDAC counters bracket the hold: a decayed cell that ECC corrected on the
+// read-back is invisible to the bit-flip count, and only ce_count saw it.
+func TestExecuteReportsEDACDeltas(t *testing.T) {
+	old := minHoldSeconds
+	minHoldSeconds = 1
+	defer func() { minHoldSeconds = old }()
+	vars := map[string]string{
+		"BURNIN_DURATION_SECONDS":       "60",
+		"BURNIN_RETENTION_MB":           "1",
+		"BURNIN_RETENTION_HOLD_SECONDS": "1",
+	}
+
+	// One controller with two DIMMs, as amd64_edac or ghes_edac publish it.
+	mc := "sys/devices/system/edac/mc/mc0/"
+	root := fakeRoot(t, map[string]string{
+		"proc/meminfo":             meminfo128G,
+		mc + "ce_count":            "0",
+		mc + "ue_count":            "0",
+		mc + "dimm0/dimm_ce_count": "0",
+		mc + "dimm0/dimm_ue_count": "0",
+		mc + "dimm0/dimm_label":    "DIMM_A1",
+		mc + "dimm1/dimm_ce_count": "0",
+		mc + "dimm1/dimm_ue_count": "0",
+		mc + "dimm1/dimm_label":    "DIMM_B1",
+	})
+	var out, errOut bytes.Buffer
+	if code, reason := execute(&out, &errOut, env(vars), root); code != exitPass {
+		t.Fatalf("execute = %d (%q)\nstderr:\n%s", code, reason, errOut.String())
+	}
+	m := metricsOf(out.String())
+	if m["edac_ce_delta"] != "0" || m["edac_ue_delta"] != "0" || m["dimm_uncorrected_delta"] != "0" || m["edac_dimms"] != "2" {
+		t.Errorf("EDAC metrics = %v", m)
+	}
+	if _, ok := m["dimm_corrected_per_hour"]; !ok {
+		t.Error("dimm_corrected_per_hour missing")
+	}
+
+	// No EDAC tree: omitted, never 0 and never n/a (an empty EDAC directory
+	// cannot tell non-ECC RAM from an unloaded driver), so a gate fails closed.
+	root = fakeRoot(t, map[string]string{"proc/meminfo": meminfo128G})
+	out.Reset()
+	if code, reason := execute(&out, &errOut, env(vars), root); code != exitPass {
+		t.Fatalf("execute = %d (%q)", code, reason)
+	}
+	m = metricsOf(out.String())
+	for _, k := range []string{"edac_ce_delta", "edac_ue_delta", "dimm_uncorrected_delta", "dimm_corrected_per_hour", "edac_dimms"} {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s = %q without EDAC; it must be omitted", k, v)
+		}
+	}
+	if m["edac_status"] != "absent" {
+		t.Errorf("edac_status = %q, want absent", m["edac_status"])
+	}
+}

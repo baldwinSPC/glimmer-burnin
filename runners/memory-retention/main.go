@@ -44,6 +44,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -72,7 +73,7 @@ const productionRoot = "/"
 
 func main() {
 	code, reason := execute(os.Stdout, os.Stderr, os.LookupEnv, productionRoot)
-	fmt.Fprintln(os.Stdout, marker(code, reason))
+	fmt.Fprintln(os.Stdout, sanitize(marker(code, reason)))
 	os.Exit(code)
 }
 
@@ -161,8 +162,38 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	stop, cleanup := newStopSignal(cfg.durationSeconds)
 	defer cleanup()
 
-	res, runErr := runTest(buf, p, stop, em, func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) })
+	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) }
+	// The memory controllers' own counters bracket the hold (edac.go, shared
+	// with host-health and memory-stress). A cell that decays during the hold
+	// but is CORRECTED on the read-back never shows up as a bit flip here; ECC
+	// hid it, and only ce_count saw it.
+	sysfsRoot := filepath.Join(root, "sys")
+	edacBefore := probeEDAC(sysfsRoot)
 
+	// The kernel-log watch opens at the tail immediately before the hold and is
+	// read immediately after it, so a fault is attributed to THIS test's window.
+	// The reader and signature table are the shared ones in zz_kernsig.go.
+	kmsgPath := "/dev/kmsg"
+	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
+		kmsgPath = v
+	}
+	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
+
+	res, runErr := runTest(buf, p, stop, em, logf)
+
+	// Held until the verdict is known: hostcounters.go.
+	var host hostCounters
+	edac := emitEDAC(host.put, edacBefore, probeEDAC(sysfsRoot))
+	for _, line := range edac.notes {
+		logf("%s", line)
+	}
+
+	var drainErr error
+	if watch != nil {
+		drainErr = watch.Drain()
+		defer watch.Close()
+	}
+	kmwEmit(host.put, kmsgPath, watch, kmsgErr, drainErr)
 	emitNodeCoverage(em, sys, p, bound, res.patternsCompleted == len(patternBytes))
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))
@@ -172,9 +203,15 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.int("retention_first_flip_offset", res.firstOffset)
 		em.text("retention_first_flip_pattern", fmt.Sprintf("0x%02X", res.firstOffsetPattern))
 	}
-	fmt.Fprint(stdout, res.devlogArtifact()) // #755
+	writeDevlog(stdout, res.devlogArtifact()) // #755
 
-	return decide(res, runErr)
+	kmsgMem, kmsgWhy := kmwMemoryEvidence(watch, drainErr)
+	for _, loc := range kmsgMem.Locations {
+		logf("kernel log: uncorrected memory error at %s", loc)
+	}
+	code, reason := decide(res, runErr, edac, kmsgMem, kmsgWhy)
+	host.emit(em.metric, code == exitError)
+	return code, reason
 }
 
 // decide turns the accumulated evidence into a verdict.
@@ -186,12 +223,25 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 // miscompare. Absence of a flip is NOT the same fact: it only means "clean so
 // far", and is a verdict only once every planned pattern has actually been
 // checked. An interruption with nothing found yet is unjudged, not clean.
-func decide(res execResult, runErr error) (int, string) {
+//
+// A memory fault on the region (regionFault) is a Fail only when the hardware
+// itself reported an uncorrected error in the same window, from the kernel log
+// or EDAC (corroborateMemoryFault, memfault.go, shared with memory-stress);
+// otherwise it is an Error that says nothing corroborated it. kmsg and kmsgWhy
+// are the window's kernel-log evidence (kmwMemoryEvidence).
+func decide(res execResult, runErr error, edac edacReport, kmsg kmwMemoryErrors, kmsgWhy string) (int, string) {
 	if res.bitFlips > 0 {
 		return exitFail, fmt.Sprintf(
 			"%d bit(s) across %d byte(s) read back wrong after being held untouched — the first at "+
 				"offset %d against pattern 0x%02X — this is memory corruption, not a transient",
 			res.bitFlips, res.bytesFlipped, res.firstOffset, res.firstOffsetPattern)
+	}
+	if f, ok := runErr.(*regionFault); ok {
+		corroborated, why := corroborateMemoryFault(f.Error(), edac, kmsg, kmsgWhy)
+		if corroborated {
+			return exitFail, why
+		}
+		return exitError, why
 	}
 	if runErr != nil {
 		return exitError, fmt.Sprintf(
@@ -229,7 +279,7 @@ func as(err error, target **runnerError) bool {
 // call is already on the single execution path.
 type emitter struct{ w io.Writer }
 
-func (e *emitter) metric(name, value string) { fmt.Fprintf(e.w, "%s=%s\n", name, value) }
+func (e *emitter) metric(name, value string) { fmt.Fprintf(e.w, "%s=%s\n", name, sanitize(value)) }
 
 func (e *emitter) text(name, value string) { e.metric(name, value) }
 

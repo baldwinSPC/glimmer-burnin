@@ -25,6 +25,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
@@ -41,13 +42,13 @@ import (
 // required, or which nodes it owes results for. Re-resolving on every pass
 // allowed all of those to silently rewrite history (up to and including a
 // required failure being forgotten because its node left the selector).
-const planAnnotation = "burnin.glimmer.ai/plan"
+func planAnnotation() string { return identity.Key("plan") }
 
 // pendingDeliveryAnnotation records that the terminal envelope has not yet
 // been accepted by every sink. The terminal transition is the one delivery
 // that has no "later transition" to piggyback on, so it gets its own retry
 // loop; the annotation is cleared once every sink has taken it.
-const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
+func pendingDeliveryAnnotation() string { return identity.Key("pending-terminal-delivery") }
 
 // pendingCheckpointAnnotation holds the sequence number of the run's latest
 // checkpoint that has not yet settled at every sink. It is what makes a
@@ -55,7 +56,7 @@ const pendingDeliveryAnnotation = "burnin.glimmer.ai/pending-terminal-delivery"
 // the run's first pass under a new manager re-Submits what this names. One
 // integer, overwritten by each newer checkpoint and cleared once it settles or
 // the run reaches a verdict.
-const pendingCheckpointAnnotation = "burnin.glimmer.ai/pending-checkpoint-delivery"
+func pendingCheckpointAnnotation() string { return identity.Key("pending-checkpoint-delivery") }
 
 // cancellingAnnotation records that the controller has OBSERVED spec.cancel and
 // has begun stopping the run. Its value is the reason the cancel carried.
@@ -67,7 +68,7 @@ const pendingCheckpointAnnotation = "burnin.glimmer.ai/pending-checkpoint-delive
 // can un-cancel races its own cleanup, up to and including resuming after its
 // cordons have been released, which would put test load back onto nodes the
 // scheduler has already been given back.
-const cancellingAnnotation = "burnin.glimmer.ai/cancelling"
+func cancellingAnnotation() string { return identity.Key("cancelling") }
 
 // terminatingAnnotation records that the run has DECIDED its terminal phase and
 // is releasing what it holds — issue #631. Its value is that phase.
@@ -84,7 +85,7 @@ const cancellingAnnotation = "burnin.glimmer.ai/cancelling"
 // killed as a hardware Error. With this mark durable, a pass that finds it never
 // executes again: step goes straight back to the terminal decision, which reads
 // only durable results, so a killed pod is never read as evidence.
-const terminatingAnnotation = "burnin.glimmer.ai/terminating"
+func terminatingAnnotation() string { return identity.Key("terminating") }
 
 // maxPlanBytes bounds the serialized plan. Annotations share a 256KiB budget
 // per object; refusing an oversized plan at start beats an unwritable run.
@@ -94,6 +95,9 @@ const maxPlanBytes = 128 * 1024
 type plan struct {
 	// Version guards future shape changes.
 	Version int `json:"version"`
+	// Order is the run's resolved execution order. Empty — every plan pinned
+	// before the field existed — is TestMajor. See stages.go.
+	Order burninv1alpha1.ExecutionOrder `json:"order,omitempty"`
 	// Targets is the resolved node list. Pinned so a node dropping out of a
 	// selector mid-run still owes its results.
 	Targets []string `json:"targets"`
@@ -115,6 +119,15 @@ type plan struct {
 	ProfileEntries int `json:"profileEntries,omitempty"`
 	// Tests are the materialised test specs, in execution order.
 	Tests []plannedTest `json:"tests"`
+	// FaultWatch is the run-scoped watcher's spec (#717), or nil when the
+	// profile asked for none. Pinned like the tests, so editing the profile or
+	// the BurnInTest it names mid-run cannot change what a watcher already
+	// running is judged against. See faultwatch.go.
+	FaultWatch *plannedTest `json:"faultWatch,omitempty"`
+	// NodeAgent is the profile's spec.nodeAgent at start (#647), or nil.
+	// Pinned so a profile edited mid-run cannot change which pods read the
+	// agent, nor the image they read it with. See nodeagent.go.
+	NodeAgent *burninv1alpha1.NodeAgentSpec `json:"nodeAgent,omitempty"`
 }
 
 // minimumEvidence resolves spec.minimumEvidence. Unset is zero, which
@@ -217,7 +230,14 @@ func buildPlanWithLabels(
 	if err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseUnsupportedCapabilities(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
+		return nil, err
+	}
+	// GPU count unknown here, so the 4-GPU basis; the runner rescales on the node.
+	if err := burninplan.RefuseDCGMDurationBelowLevel(tests, 0); err != nil {
 		return nil, err
 	}
 	// Host access no runner may have, for objects stored before the CRD's CEL
@@ -243,6 +263,9 @@ func buildPlanWithLabels(
 	if err := refuseUnresolvableCycleProbe(tests); err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseMisplacedThermalCycle(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseUnreachableAxes(tests); err != nil {
 		return nil, err
 	}
@@ -259,6 +282,7 @@ func buildPlanWithLabels(
 		// Pinned like everything else here: the advisory it feeds describes the
 		// plan this run is executing, not whatever the profile says later.
 		ProfileEntries: len(profile.Spec.Tests),
+		NodeAgent:      profile.Spec.NodeAgent.DeepCopy(),
 	}
 	for _, t := range tests {
 		// Result identity is (test name, node). A duplicate name would make
@@ -289,6 +313,7 @@ func buildPlanWithLabels(
 			Matrix:    t.Matrix,
 			Wave:      t.Wave,
 			Rail:      t.Rail,
+			Stage:     t.Stage,
 			// The manifest read from spec.manifestRef at start; pinned here
 			// for the same reason. See manifest.go.
 			Manifest:         t.Manifest,
@@ -545,8 +570,14 @@ func validateGroupTopology(t plannedTest, targets []string, nodeCap int) error {
 // the operator, and the operator and its default images ship together.
 var groupCapableKinds = map[burninv1alpha1.TestKind]bool{
 	burninv1alpha1.KindNCCL: true,
-	// Pulse mode's start barrier (runners/power-swing/rack_barrier.h) reads
-	// BURNIN_RANK, BURNIN_NRANKS and BURNIN_ROOT_HOST. power-swing has no
+	// runners/hpl-mxp and runners/hpl-mxp-rocm both speak the Group contract
+	// (#684). The kind has no default image yet, so this entry changes nothing
+	// until one is published: a Group test of this kind must name
+	// spec.runner.image (or imagesByVendor) either way.
+	burninv1alpha1.KindHPLMxP: true,
+	// The start barrier (rack_barrier.h, in both power-swing images, used by
+	// pulse mode and the soak swing in each) reads BURNIN_RANK, BURNIN_NRANKS and
+	// BURNIN_ROOT_HOST. power-swing has no
 	// published default image yet, so today this only stops the plan-time
 	// refusal from naming the wrong fix; rackpulse.go is what gates the run.
 	burninv1alpha1.KindPowerSwing: true,
@@ -871,18 +902,18 @@ func pinPlan(run *burninv1alpha1.BurnInRun, p *plan) error {
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
-	run.Annotations[planAnnotation] = stored
+	run.Annotations[planAnnotation()] = stored
 	// Pinned in the same write as the plan, before any pod exists, so every
 	// pod this run ever creates is named under one scheme. See
-	// podNameSchemeAnnotation.
-	run.Annotations[podNameSchemeAnnotation] = podNameSchemeWide
+	// podNameSchemeAnnotation().
+	run.Annotations[podNameSchemeAnnotation()] = podNameSchemeWide
 	run.Status.Estimate = estimateFor(run, p)
 	return nil
 }
 
 // nodePowerAnnotation optionally gives an average per-node draw in watts, which
 // adds an energy figure to status.estimate.
-const nodePowerAnnotation = "burnin.glimmer.ai/node-power-watts"
+func nodePowerAnnotation() string { return identity.Key("node-power-watts") }
 
 // maxEstimateTests bounds status.estimate.tests; a plan with more cells is
 // summarised by its totals alone.
@@ -892,7 +923,7 @@ const maxEstimateTests = 16
 // nil rather than failing the run when the arithmetic cannot be done: an
 // estimate is advice, and must never be a reason a run does not start.
 func estimateFor(run *burninv1alpha1.BurnInRun, p *plan) *burninv1alpha1.RunEstimate {
-	watts, _ := strconv.ParseFloat(run.Annotations[nodePowerAnnotation], 64)
+	watts, _ := strconv.ParseFloat(run.Annotations[nodePowerAnnotation()], 64)
 	if watts < 0 {
 		watts = 0
 	}
@@ -934,7 +965,7 @@ func estimateFor(run *burninv1alpha1.BurnInRun, p *plan) *burninv1alpha1.RunEsti
 // JSON parse error, which finalizes the run as Error rather than misreading the
 // plan. A downgrade hazard worth writing down, not a silent one.
 func loadPlan(run *burninv1alpha1.BurnInRun) (*plan, bool, error) {
-	raw, ok := run.Annotations[planAnnotation]
+	raw, ok := run.Annotations[planAnnotation()]
 	if !ok {
 		return nil, false, nil
 	}
@@ -974,7 +1005,7 @@ type pinnedPlanMemo struct {
 // and never rewritten, but a reader handed some other run, or this run after
 // a re-read that somehow changed it, gets a fresh decode rather than this one.
 func contextWithPlan(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) context.Context {
-	raw, ok := run.Annotations[planAnnotation]
+	raw, ok := run.Annotations[planAnnotation()]
 	if !ok || p == nil {
 		return ctx
 	}
@@ -985,7 +1016,7 @@ func contextWithPlan(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan
 // decodes. Callers that only READ the plan use it; it never returns a plan
 // whose decoding failed.
 func pinnedPlanFor(ctx context.Context, run *burninv1alpha1.BurnInRun) *plan {
-	raw, ok := run.Annotations[planAnnotation]
+	raw, ok := run.Annotations[planAnnotation()]
 	if !ok {
 		return nil
 	}
@@ -1052,6 +1083,9 @@ func (p *plan) requiredByName() map[string]bool {
 	m := make(map[string]bool, len(p.Tests))
 	for _, t := range p.Tests {
 		m[t.Name] = t.Required
+	}
+	if p.FaultWatch != nil {
+		m[p.FaultWatch.Name] = p.FaultWatch.Required
 	}
 	return m
 }
@@ -1145,13 +1179,23 @@ func retryOnErrorLimit(run *burninv1alpha1.BurnInRun) int32 {
 }
 
 // runDeadline is the whole-run time bound, measured from status.startedAt.
-// Zero means unbounded. A BurnInPolicy ceiling recorded at admission bounds it
-// for the same reason it bounds maxConcurrentNodes, and supplies the deadline
-// when the spec sets none.
+// Zero means unbounded.
+//
+// An explicit spec.deadlineSeconds wins, and an explicit 0 is the opt-out. When
+// it is unset the bound is the default pinned into status at start (see
+// pinEffectiveDeadline); a run that began before that existed has none. A
+// BurnInPolicy ceiling recorded at admission bounds it either way, for the same
+// reason it bounds maxConcurrentNodes, and supplies the deadline when there is
+// none.
 func runDeadline(run *burninv1alpha1.BurnInRun) time.Duration {
 	var d time.Duration
-	if run.Spec.DeadlineSeconds != nil && *run.Spec.DeadlineSeconds > 0 {
-		d = time.Duration(*run.Spec.DeadlineSeconds) * time.Second
+	switch {
+	case run.Spec.DeadlineSeconds != nil:
+		if *run.Spec.DeadlineSeconds > 0 {
+			d = time.Duration(*run.Spec.DeadlineSeconds) * time.Second
+		}
+	case run.Status.EffectiveDeadlineSeconds != nil && *run.Status.EffectiveDeadlineSeconds > 0:
+		d = time.Duration(*run.Status.EffectiveDeadlineSeconds) * time.Second
 	}
 	if c := run.Status.AdmittedCeilings; c != nil && c.DeadlineSeconds != nil && *c.DeadlineSeconds > 0 {
 		ceiling := time.Duration(*c.DeadlineSeconds) * time.Second

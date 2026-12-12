@@ -24,6 +24,16 @@ imagePullSecrets: []
 replicaCount: 1
 leaderElection: true
 
+# labelDomain is the domain of every label, annotation and taint key the
+# operator writes or reads: its own keys are burnin.<labelDomain>/... (on nodes,
+# pods, secrets, namespaces and runs), and the platform node labels it reads are
+# <labelDomain>/gpu-arch and <labelDomain>/hw-class. It is passed as
+# --label-domain and rewrites the keys in the admission policies. The API group
+# stays burnin.glimmer.ai whatever this is: it is compiled into the CRDs.
+# Set it at install. Changing it on a running install orphans every key written
+# under the old one; docs/label-domain.md has the migration.
+labelDomain: glimmer.ai
+
 # The operator has NO WEBHOOKS, so there is no cert-manager dependency. Keep it
 # that way: it is one of the few things that makes this cheap to adopt.
 
@@ -59,6 +69,22 @@ drain:
   # EvictionNotGranted) before it holds a node. Refuse and None drains need
   # nothing extra.
   allowEviction: false
+
+# Admission policies for the tenancy model (docs/tenancy.md): which namespaces
+# may target which nodes, who may run privileged runners, and digest-pinned
+# runner images. OFF by default — with it on, a namespace with no
+# burnin.glimmer.ai/node-pool label cannot start a run. Needs Kubernetes 1.30+.
+#
+# limits are the defaults of config/admission/limits-configmap.yaml, rendered
+# into the ConfigMap the limit policies read. Comma-separated, no spaces. An
+# empty list denies everything it governs.
+admissionPolicies:
+  enabled: false
+  limits:
+    allowedRegistries: "ghcr.io/baldwinspc/,nvcr.io/nvidia/"
+    hostPathPrefixes: "/dev/infiniband,/dev/kmsg,/sys/class/infiniband"
+    allowedCapabilities: "SYSLOG"
+    maxDurationSeconds: "604800"
 
 # Tolerations that matter, and why.
 #
@@ -104,6 +130,21 @@ metrics:
     interval: 30s
     scrapeTimeout: 10s
     labels: {}
+  # Alerts over the operator's own series. Needs the Prometheus Operator's CRD,
+  # so off by default.
+  prometheusRule:
+    enabled: false
+    labels: {}
+    # How long a run may stay Running before GlimmerBurnInRunStuck fires. The
+    # default is a week because multi-day soaks are normal; set it above your
+    # longest planned soak.
+    runningRunMaxSeconds: 604800
+  # The operator dashboard as a ConfigMap for Grafana's dashboard sidecar.
+  grafanaDashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
 
 health:
   port: 8081
@@ -160,6 +201,21 @@ networkPolicy:
   metricsFrom: []
   extraIngress: []
   extraEgress: []
+
+# The node agent (`burnin agent`, docs/node-agent.md): a privileged DaemonSet
+# from the operator's own image that serves kernel-log capture, inventory, a
+# heartbeat and node-telemetry windows on a host socket. Off by default: it is
+# the one privileged workload this chart can install.
+#
+# socketGroup is the gid the socket (mode 0660) is handed to. It must match a
+# profile's spec.nodeAgent.socketGroup, whose default is this same 2001, so a
+# profile that sets only spec.nodeAgent.image works against the default
+# install. hack/chart holds the two equal.
+nodeAgent:
+  enabled: false
+  socketGroup: 2001
+  # Restrict the agent to accelerator nodes here if wanted.
+  nodeSelector: {}
 
 # Extra args appended to the manager. --cluster-name is the common one: it names
 # the fleet in every delivered envelope, so a consumer aggregating several

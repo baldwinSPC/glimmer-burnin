@@ -107,8 +107,10 @@ void testDiscoveryAndReaders() {
 		const auto capDef = ReadPowerCapDefaultW(*card);
 		check(cap.has_value() && *cap == 300.0, "power1_cap microwatt scaled to W");
 		check(capDef.has_value() && *capDef == 750.0, "power1_cap_default microwatt scaled to W");
-		const auto mclk = ReadMclkTopMHz(*card);
-		check(mclk.has_value() && *mclk == 1300.0, "pp_dpm_mclk top state read");
+		const auto mclk = ReadMclkRating(*card);
+		check(mclk.state == MclkRating::Known && mclk.mhz == 1300.0, "pp_dpm_mclk top state read");
+		const auto mclkNow = ReadMclkCurrentMHz(*card);
+		check(mclkNow.has_value() && *mclkNow == 1300.0, "pp_dpm_mclk active level read");
 		check(ReadPowerCapW(Card{card->device, fs::path(), ""}) == std::nullopt, "no hwmon, no power cap");
 		const auto busy = ReadBusyPct(*card);
 		check(busy.has_value() && *busy == 97.0, "gpu_busy_percent read");
@@ -124,6 +126,29 @@ void testDiscoveryAndReaders() {
 	// card3: a ladder but no hwmon at all — temperature is unknown, not zero.
 	write(root / "class/drm/card3/device/vendor", "0x1002\n");
 	write(root / "class/drm/card3/device/pp_dpm_sclk", "0: 400Mhz\n1: 2900Mhz *\n");
+	// #301: the memory ladder's three states. card3 has no pp_dpm_mclk at all:
+	// the driver says there is no memory ladder, so n/a. A present but
+	// malformed or empty ladder is missing evidence, never n/a.
+	{
+		const Card noMclk{root / "class/drm/card3/device", fs::path(), ""};
+		check(ReadMclkRating(noMclk).state == MclkRating::NotApplicable,
+		      "no pp_dpm_mclk is a declaration, not a failed read");
+		check(ReadMclkCurrentMHz(noMclk) == std::nullopt, "no pp_dpm_mclk, no active level");
+
+		write(root / "badmclk/device/pp_dpm_mclk", "0: fastMhz\n");
+		const Card bad{root / "badmclk/device", fs::path(), ""};
+		const auto r = ReadMclkRating(bad);
+		check(r.state == MclkRating::Unreadable && !r.why.empty(), "an unparseable pp_dpm_mclk is unreadable");
+
+		write(root / "zeromclk/device/pp_dpm_mclk", "0: 0Mhz *\n");
+		const Card zero{root / "zeromclk/device", fs::path(), ""};
+		check(ReadMclkRating(zero).state == MclkRating::Unreadable, "a ladder with no positive level is unreadable");
+
+		write(root / "nostarmclk/device/pp_dpm_mclk", "0: 400Mhz\n1: 1300Mhz\n");
+		const Card noStar{root / "nostarmclk/device", fs::path(), ""};
+		check(ReadMclkRating(noStar).state == MclkRating::Known, "the rating needs no active marker");
+		check(ReadMclkCurrentMHz(noStar) == std::nullopt, "no active marker is a missed sample, not a zero");
+	}
 	{
 		const auto all = AllAmdgpuCards(root);
 		check(all.size() == 3, "three AMD cards discovered");
@@ -212,12 +237,94 @@ void testJudge() {
 	      "an unknown utilization never declares the load absent");
 }
 
+void testProcStat() {
+	CpuTimes a, b;
+	// user nice system idle iowait irq softirq steal guest guest_nice
+	check(ParseProcStatCpu("cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 1 1 1 1 0 0 0 0 0\n", &a),
+	      "aggregate cpu line parses (and cpu0 is not mistaken for it)");
+	check(a.total == 1000 && a.busy == 200, "idle+iowait are idle, the rest busy");
+	check(ParseProcStatCpu("intr 1\ncpu  300 0 300 800 100 0 0 0\n", &b), "cpu line need not be first");
+	// 400 busy of 500 elapsed.
+	const auto pct = CpuBusyPct(a, b);
+	check(pct.has_value() && *pct == 80.0, "interval utilization is the busy delta over the total delta");
+	check(!CpuBusyPct(a, a).has_value(), "no elapsed jiffies means no reading");
+	check(!CpuBusyPct(b, a).has_value(), "counters going backwards mean no reading");
+	check(!ParseProcStatCpu("cpu0 1 1 1 1\n", &a), "per-core lines alone are refused");
+	check(!ParseProcStatCpu("cpu  1 2 3\n", &a), "a truncated cpu line is refused");
+
+	const fs::path root = fs::temp_directory_path() / "clockprobe-rocm-test-proc";
+	fs::remove_all(root);
+	check(!ReadCpuTimes(root).has_value(), "a missing stat file is no reading");
+	write(root / "stat", "cpu  10 0 10 70 10 0 0 0\n");
+	const auto t = ReadCpuTimes(root);
+	check(t.has_value() && t->total == 100 && t->busy == 20, "stat read from the supplied root");
+	fs::remove_all(root);
+}
+
+void testJudgeApu() {
+	const double floor = 60.0, thermalFloor = 40.0, thermalTemp = 90.0;
+
+	// The measured case (#534): 41% of ladder top, 43.8 C, 98% GPU busy, all
+	// cores busy. On an APU that is power sharing, not the lock, and not a Fail.
+	auto j = Judge(41.0, true, 43.8, true, 98.0, floor, thermalFloor, thermalTemp, true, true, 95.0);
+	check(!j.pass, "the collapsed clock is still below the floor");
+	check(j.powerShared, "slow+cool+busy with busy CPUs on an APU is power sharing");
+	check(std::strcmp(j.idleClockLock, "unknown") == 0, "power sharing never claims the lock");
+	check(!j.loadNotApplied, "the GPU load was applied");
+
+	// Same GPU numbers with the CPU quiet: the lock signature, as before.
+	j = Judge(41.0, true, 43.8, true, 98.0, floor, thermalFloor, thermalTemp, true, true, 3.0);
+	check(!j.powerShared, "a quiet CPU leaves nothing to blame on sharing");
+	check(std::strcmp(j.idleClockLock, "true") == 0, "APU with quiet CPU still shows the lock");
+
+	// APU but the CPU could not be read: cannot establish the lock, cannot
+	// excuse the part either.
+	j = Judge(41.0, true, 43.8, true, 98.0, floor, thermalFloor, thermalTemp, true, false, 0.0);
+	check(!j.powerShared, "an unreadable CPU never excuses a slow part");
+	check(std::strcmp(j.idleClockLock, "unknown") == 0, "an unreadable CPU on an APU is unknown");
+
+	// A DISCRETE part is unchanged by CPU load, whatever it reads.
+	j = Judge(41.0, true, 43.8, true, 98.0, floor, thermalFloor, thermalTemp, false, true, 99.0);
+	check(!j.powerShared, "discrete GPUs never read as power shared");
+	check(std::strcmp(j.idleClockLock, "true") == 0, "discrete slow+cool+busy is still the lock");
+
+	// Hot and slow on an APU stays a thermal throttle; a pass stays a pass.
+	j = Judge(50.0, true, 95.0, true, 98.0, floor, thermalFloor, thermalTemp, true, true, 99.0);
+	check(!j.powerShared && j.pass, "thermal throttle on an APU is judged thermally");
+	j = Judge(95.0, true, 60.0, true, 98.0, floor, thermalFloor, thermalTemp, true, true, 99.0);
+	check(j.pass && !j.powerShared, "a healthy clock passes under CPU load");
+
+	// An idle GPU is still a missing load, not sharing.
+	j = Judge(22.0, true, 32.0, true, 0.99, floor, thermalFloor, thermalTemp, true, true, 99.0);
+	check(j.loadNotApplied && !j.powerShared, "unloaded GPU stays loadNotApplied on an APU");
+}
+
+void testComputeUnits() {
+	// Measured on a Strix Halo: HIP says 20, amd-smi says 40 CUs.
+	auto c = ResolveComputeUnits("gfx1151", 20);
+	check(c.hipCount == 20 && c.computeUnits == 40 && c.hipCountIsWgp, "gfx1151: 20 WGPs are 40 CUs");
+	c = ResolveComputeUnits("gfx1100:sramecc-:xnack-", 48);
+	check(c.computeUnits == 96 && c.hipCountIsWgp, "feature suffix on an RDNA target is ignored");
+	c = ResolveComputeUnits("gfx1201", 32);
+	check(c.computeUnits == 64, "gfx12 is RDNA");
+	c = ResolveComputeUnits("gfx942", 304);
+	check(c.computeUnits == 304 && !c.hipCountIsWgp, "CDNA counts are already CUs");
+	c = ResolveComputeUnits("gfx90a", 110);
+	check(c.computeUnits == 110 && !c.hipCountIsWgp, "gfx9 is not RDNA");
+	c = ResolveComputeUnits("gfx1151", 0);
+	check(c.computeUnits == 0, "an unreported count stays unknown");
+	check(!IsRdnaTarget("") && !IsRdnaTarget("gfx9"), "short or empty targets are not RDNA");
+}
+
 } // namespace
 
 int main() {
 	testParseDpmSclk();
 	testDiscoveryAndReaders();
 	testJudge();
+	testProcStat();
+	testJudgeApu();
+	testComputeUnits();
 	if (failures > 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

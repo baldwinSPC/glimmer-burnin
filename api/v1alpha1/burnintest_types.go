@@ -3,6 +3,8 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Capability is a Linux capability RunnerSpec.Capabilities may add.
@@ -10,8 +12,11 @@ import (
 // Enumerated rather than a free string (#302), matching VendorImage's own
 // reasoning: a typo'd capability name is accepted by the apiserver either
 // way, but an enum turns it into a validation error instead of a silently
-// ineffective grant that looks like broken hardware at run time. Widen this
-// the moment a runner legitimately needs another one.
+// ineffective grant that looks like broken hardware at run time.
+//
+// SYSLOG is the only value by decision (#302), not by omission; see
+// RunnerSpec.Capabilities. SupportedCapabilities must list exactly the
+// values of the Enum marker below — a test compares the two.
 //
 // CapabilitySYSLOG does NOT make /dev/kmsg readable in-cluster by itself —
 // see its own doc comment.
@@ -40,6 +45,10 @@ const (
 	// missing device-cgroup grant.
 	CapabilitySYSLOG Capability = "SYSLOG"
 )
+
+// SupportedCapabilities are the values RunnerSpec.Capabilities accepts: the
+// CRD's enum, for the dispatcher that has no apiserver to enforce it.
+var SupportedCapabilities = []Capability{CapabilitySYSLOG}
 
 // TestScope is the topology a test exercises.
 //
@@ -232,6 +241,31 @@ type BurnInTestSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	CheckpointIntervalSeconds *int32 `json:"checkpointIntervalSeconds,omitempty"`
 
+	// HeartbeatTimeoutSeconds is how long a running pod's heartbeat may stand
+	// still before the operator declares the attempt hung, records it as an
+	// Error (HeartbeatLost) and destroys the pod. Unset means 900 seconds; 0
+	// turns the watchdog off; any other value must be at least 60.
+	//
+	// The heartbeat is a counter the RUNNER prints while its loop is making
+	// progress — heartbeatSeq from the Go runners' shared helper, snapshotSeq
+	// from the CUDA soak engine's periodic snapshot. The watchdog arms only
+	// once it has SEEN one, so a runner that does not heartbeat is never judged
+	// by it; it fires only when a counter that was advancing stops.
+	//
+	// It is an Error and never a Fail. A heartbeat that stopped says the
+	// runner, its device or its node stopped answering, which is not a
+	// measurement of anything; the next attempt (or segment) re-runs it. The
+	// bound must comfortably exceed the runner's own heartbeat interval — the
+	// CUDA soak prints every BURNIN_SOAK_PROGRESS_INTERVAL_S (15 s by default)
+	// and the Go runners once per pass of their own loop. A kernel that hangs
+	// while that loop keeps printing is the soak engine's own watchdog's to
+	// catch (BURNIN_SOAK_HANG_FLOOR_S), not this one's.
+	//
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self == 0 || self >= 60",message="heartbeatTimeoutSeconds must be 0 (off) or at least 60"
+	// +optional
+	HeartbeatTimeoutSeconds *int32 `json:"heartbeatTimeoutSeconds,omitempty"`
+
 	// Soak divides this test's DurationSeconds into a sequence of shorter pod
 	// executions. Unset means one pod for the whole duration, which is what
 	// every test did before this field existed.
@@ -351,11 +385,16 @@ type PairSchedule struct {
 	Rails []string `json:"rails,omitempty"`
 }
 
-// BMCCredentialLabel is the opt-in a Secret must carry before the operator
+// BMCCredentialLabelKey is the opt-in a Secret must carry before the operator
 // will hand its username and password to a redfish-oob runner. The runner
 // sends them to whatever endpoint the test names, so an unlabelled Secret is
 // refused rather than any Secret in the namespace being one profile edit away
 // from leaving the cluster.
+func BMCCredentialLabelKey() string { return identity.Key("bmc-credential") }
+
+// BMCCredentialLabel is BMCCredentialLabelKey() under the default label domain.
+//
+// Deprecated: use BMCCredentialLabelKey(); correct only for the default label domain.
 const BMCCredentialLabel = "burnin.glimmer.ai/bmc-credential"
 
 // RedfishSpec says which BMC or rack manager a redfish-oob test reads, and
@@ -492,6 +531,34 @@ type SoakSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	AbortEarly *bool `json:"abortEarly,omitempty"`
+
+	// MaxInterruptions is a budget for segments lost to the CLUSTER rather
+	// than to the hardware, kept apart from the run's retryOnErrorLimit.
+	//
+	// A segment that errors because its pod was deleted, evicted or found
+	// hung by the heartbeat watchdog (an Error whose message starts with
+	// PodVanished, PodInterrupted or HeartbeatLost) is charged here first, and
+	// the soak resumes at the SAME segment index — nothing it measured is
+	// lost, and nothing it did not measure is counted. Only once this budget
+	// is spent does an interruption draw on retryOnErrorLimit, as every Error
+	// did before. Other Errors (a runner exit 3, an image pull) are never
+	// charged here: they say the measurement went wrong, and that budget is
+	// the run's.
+	//
+	// Why a second budget: over a week, the cluster's own housekeeping is the
+	// most likely thing to end a soak, and a per-run error budget that never
+	// resets meant the fourth drain on day six ended a week-long soak as
+	// Error. Unset or 0 keeps that behaviour. Every interruption, and the
+	// longest gap in load between segments, is recorded on the result's
+	// continuity block either way.
+	//
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MaxInterruptions *int32 `json:"maxInterruptions,omitempty"`
+	// ThermalCycle makes every segment a load phase of a thermal cycle,
+	// followed by a cool-down and a health check. Node scope only.
+	// +optional
+	ThermalCycle *ThermalCycleSpec `json:"thermalCycle,omitempty"`
 }
 
 // RunnerSpec is an explicit test container.
@@ -600,8 +667,14 @@ type RunnerSpec struct {
 	// Enumerated rather than a free string, matching ImagesByVendor's own
 	// reasoning (#274/#257): a typo'd capability name is accepted by the
 	// apiserver either way, but an enum makes it a validation error instead of
-	// a silently ineffective grant that looks like broken hardware. Widen the
-	// enum the moment a runner legitimately needs another one.
+	// a silently ineffective grant that looks like broken hardware.
+	//
+	// SYSLOG is the ONLY value, and that is a decision rather than a backlog
+	// (#302): this field is not a general capability escape hatch. A need for
+	// any other capability — CAP_SYS_ADMIN for NVMe admin commands, say — is a
+	// design question about that grant's blast radius, answered on its own
+	// issue, not by widening this enum. pkg/plan refuses any other value for
+	// `burnin run` too, where no apiserver enforces the schema.
 	//
 	// ONLY MEANINGFUL WITH RunAsUser: 0. A capability added to the bounding
 	// set does nothing for a non-root uid without ambient capabilities — the
@@ -611,7 +684,7 @@ type RunnerSpec struct {
 	// reads nothing and reads as broken hardware.
 	// +optional
 	// +listType=set
-	// +kubebuilder:validation:MaxItems=4
+	// +kubebuilder:validation:MaxItems=1
 	Capabilities []Capability `json:"capabilities,omitempty"`
 
 	// SupplementalGroups are extra gids the runner pod's processes belong to,
@@ -782,6 +855,14 @@ type VendorImage struct {
 	//
 	// +kubebuilder:validation:MinLength=1
 	Image string `json:"image"`
+
+	// Resources replaces spec.resources for this vendor, including when an
+	// explicit runner.image overrides the image. Include any CPU, memory and
+	// fabric requirements here too. With vendor-specific resources, dispatch
+	// requires a matching vendor entry. A matching entry that omits resources
+	// uses spec.resources.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 // HostPathMount makes ONE path on the node visible inside the runner container.

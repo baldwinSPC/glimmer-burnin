@@ -135,6 +135,14 @@ spec:
                       that has to be re-declared by hand every time is one somebody eventually
                       runs against an acceptance profile.
                     type: boolean
+                  deadlineOverheadSeconds:
+                    description: |-
+                      DeadlineOverheadSeconds is stamped onto each created run's
+                      spec.deadlineOverheadSeconds, the per-attempt allowance in the default
+                      deadline. Unset leaves the run's own default (600).
+                    format: int32
+                    minimum: 0
+                    type: integer
                   deadlineSeconds:
                     description: |-
                       DeadlineSeconds bounds each created run. A periodic schedule especially
@@ -284,6 +292,14 @@ spec:
                     default: 0
                     description: RetryOnErrorLimit re-runs ERRORED tests only, never
                       Failed ones.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  stallSeconds:
+                    description: |-
+                      StallSeconds is stamped onto each created run's spec.stallSeconds, the
+                      no-progress window before it is reported as stalled. Unset derives it
+                      from the plan; 0 turns stall reporting off.
                     format: int32
                     minimum: 0
                     type: integer
@@ -815,6 +831,14 @@ spec:
                       that has to be re-declared by hand every time is one somebody eventually
                       runs against an acceptance profile.
                     type: boolean
+                  deadlineOverheadSeconds:
+                    description: |-
+                      DeadlineOverheadSeconds is stamped onto each created run's
+                      spec.deadlineOverheadSeconds, the per-attempt allowance in the default
+                      deadline. Unset leaves the run's own default (600).
+                    format: int32
+                    minimum: 0
+                    type: integer
                   deadlineSeconds:
                     description: |-
                       DeadlineSeconds bounds each created run. A periodic schedule especially
@@ -964,6 +988,14 @@ spec:
                     default: 0
                     description: RetryOnErrorLimit re-runs ERRORED tests only, never
                       Failed ones.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  stallSeconds:
+                    description: |-
+                      StallSeconds is stamped onto each created run's spec.stallSeconds, the
+                      no-progress window before it is reported as stalled. Unset derives it
+                      from the plan; 0 turns stall reporting off.
                     format: int32
                     minimum: 0
                     type: integer

@@ -30,7 +30,11 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindFabricSoak, true, "the ib-write-bw measurement iterated over hours, to find what fails once warm"},
 		{contract.KindMemoryStress, true, "stressapptest for the whole window; host RAM, which the watchdog also judges"},
 		{contract.KindVRAMPattern, true, "streams nearly all of device memory through write and read passes for its window; the retention pause is a small part of each round"},
+		{contract.KindPCIeLinkSoak, true, "copies at full link rate on every device for its whole window; the heat in the copy engines and the host bridge is the point"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
+		{contract.KindCPUSoak, true, "every allowed core under a checked integer/FMA kernel for the whole window"},
+		{contract.KindHPLMxP, true, "a dense solve over every accelerator of every target node, repeated for the window: the rack-level worst case"},
+		{contract.KindP2PLinkSoak, true, "peer copies over every NVLink/XGMI link back to back for the whole window"},
 		{contract.KindDCGMDiag, true, "levels 3 and 4 run targeted_stress and sm_stress for ~15 min, and the level is a runner env var this operator must not read"},
 
 		{contract.KindComputeSmoke, false, "one GEMM in milliseconds; burst-only"},
@@ -39,8 +43,11 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindMemoryBW, false, "nvbandwidth takes a bandwidth measurement and stops"},
 		{contract.KindGemmSweep, false, "one execution per precision; a correctness and throughput measurement, not a held load"},
 		{contract.KindDiskIO, false, "storage throughput and latency; it does not hold the accelerator or the CPU package"},
+		{contract.KindDiskSoak, false, "holds the DRIVE under load; the declaration serves a watchdog judging the accelerator and the CPU package, which it does not heat"},
+		{contract.KindGPUDirectStorage, false, "storage-to-GPU DMA and a fill/compare per pass; it does not hold the accelerator's compute or the CPU package"},
 		{contract.KindNCCL, false, "a collective bandwidth measurement over the fabric"},
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
+		{contract.KindFabricBW, false, "the same right-now link question as ib-write-bw, asked through libfabric over any provider"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
 		{contract.KindTCPBaseline, false, "a plain-TCP throughput measurement, and one that refuses the management path"},
 		{contract.KindRedfishOOB, false, "an out-of-band Redfish read of the BMC; it touches no device on the node and applies no load"},
@@ -62,7 +69,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 	classified := map[contract.TestKind]bool{
 		contract.KindThermalSoak: true, contract.KindGPUBurn: true,
-		contract.KindPowerSwing: true,
+		contract.KindPowerSwing: true, contract.KindP2PLinkSoak: true,
 		contract.KindClockProbe: true, contract.KindFabricSoak: true,
 		contract.KindMemoryStress: true, contract.KindDCGMDiag: true,
 		contract.KindComputeSmoke: true, contract.KindFingerprintProbe: true,
@@ -70,12 +77,19 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindGemmSweep: true, contract.KindDiskIO: true,
 		contract.KindNCCL: true, contract.KindIBWriteBW: true,
 		contract.KindGPUDirect: true, contract.KindTCPBaseline: true,
-		contract.KindMemoryRetention: true,
-		contract.KindVRAMPattern:     true,
-		contract.KindXPUDiag:         true,
-		contract.KindCPUBench:        true,
-		contract.KindRedfishOOB:      true,
-		contract.KindNodeCycle:       true,
+		contract.KindMemoryRetention:  true,
+		contract.KindVRAMPattern:      true,
+		contract.KindPCIeLinkSoak:     true,
+		contract.KindXPUDiag:          true,
+		contract.KindRVSDiag:          true,
+		contract.KindCPUBench:         true,
+		contract.KindCPUSoak:          true,
+		contract.KindDiskSoak:         true,
+		contract.KindHPLMxP:           true,
+		contract.KindFabricBW:         true,
+		contract.KindRedfishOOB:       true,
+		contract.KindNodeCycle:        true,
+		contract.KindGPUDirectStorage: true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {
@@ -106,7 +120,8 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindThermalSoak: true, contract.KindGPUBurn: true,
 		contract.KindPowerSwing: true, contract.KindClockProbe: true,
 		contract.KindFabricSoak: true, contract.KindMemoryStress: true,
-		contract.KindCPUBench: true,
+		contract.KindCPUBench: true, contract.KindP2PLinkSoak: true,
+		contract.KindPCIeLinkSoak: true,
 		// Held load, but the length is a diagnostic level, not the duration.
 		contract.KindDCGMDiag: false, contract.KindXPUDiag: false,
 		contract.KindComputeSmoke: false, contract.KindFingerprintProbe: false,
@@ -115,11 +130,20 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindNCCL: false, contract.KindIBWriteBW: false,
 		contract.KindGPUDirect: false, contract.KindTCPBaseline: false,
 		contract.KindMemoryRetention: false,
+		// Fill their window, but report no elapsed window yet, so the implicit
+		// elapsedS floor would fail every segment. A later decision.
+		contract.KindCPUSoak: false, contract.KindDiskSoak: false,
+		contract.KindHPLMxP: false, contract.KindFabricBW: false,
+		// A fixed diagnostic suite, like dcgm-diag: its length is not the duration.
+		contract.KindRVSDiag: false,
 		// No load at all: an out-of-band BMC read, and a reboot/power/link cycle.
 		contract.KindRedfishOOB: false, contract.KindNodeCycle: false,
 		// Holds load for its window, but its rounds are a pattern sweep with no
 		// elapsed-window report yet; segmenting it is a later decision.
 		contract.KindVRAMPattern: false,
+		// Not a held load (see TestDrivesSustainedLoad), and its passes have no
+		// elapsed-window report yet; segmenting it is a later decision.
+		contract.KindGPUDirectStorage: false,
 	}
 	for _, k := range contract.BuiltInKinds {
 		w, ok := want[k]

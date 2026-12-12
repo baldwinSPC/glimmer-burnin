@@ -53,8 +53,10 @@
 // Pulse mode (BURNIN_POWER_SWING_MODE=pulse): synchronised millisecond load
 // steps on every device, judged on the faults a step provokes. Its own engine;
 // see pulse_train.cuh's header comment.
+#include "ecc_gate.h"
 #include "pulse_train.cuh"
 
+#include "rack_barrier.h"
 #include "soak_core.cuh"
 #include "sync_schedule.h"
 
@@ -166,6 +168,22 @@ int main() {
                  std::getenv("BURNIN_POWER_SWING_OFF_SECONDS") != nullptr)) {
     return soak::errored(kKeys, "BURNIN_POWER_SWING_ON_SECONDS/_OFF_SECONDS are set alongside a shared "
                                 "BURNIN_SYNC_* schedule; the schedule decides the phases, so set one or the other");
+  }
+
+  // ── Group scope: the rack start barrier ─────────────────────────────────
+  //
+  // BURNIN_NRANKS set means every rank meets at the start barrier pulse mode
+  // uses (rack_barrier.h), once its devices are set up and idle, and the
+  // swing then runs on one grid from the instant the barrier agreed. The
+  // operator's stamped schedule is the Node-scope answer to the same question;
+  // both at once would be two anchors for one edge.
+  rackbarrier::Config barrier;
+  if (!rackbarrier::resolveConfig([](const char *k) { return std::getenv(k); }, &barrier, &cfgErr)) {
+    return soak::errored(kKeys, "group start barrier: " + cfgErr);
+  }
+  if (barrier.enabled && synced) {
+    return soak::errored(kKeys, "BURNIN_SYNC_START_UNIX_NS is set on a Group-scope rank; the group's start barrier "
+                                "picks the start, and two anchors would put the ranks on different grids");
   }
 
   // ── duty-cycle configuration ────────────────────────────────────────────
@@ -323,6 +341,46 @@ int main() {
     };
   }
 
+  if (barrier.enabled) {
+    // The root's listener opens before device setup, so a worker that is set
+    // up first finds a backlog to wait in rather than a refused connection.
+    int barrierFd = -1;
+    if (barrier.rank == 0) {
+      barrierFd = rackbarrier::listenOn(barrier.port, &cfgErr);
+      if (barrierFd < 0) return soak::errored(kKeys, "group start barrier: " + cfgErr);
+    }
+    // The gate runs inside soak::run(), after setup. It sets the grid: OFF
+    // until the agreed start, then on/off from it, on CLOCK_MONOTONIC. The
+    // window is counted from the start so the wait does not eat the duration.
+    duty.startGate = [&barrier, barrierFd, &duty]() -> std::string {
+      rackbarrier::Outcome bo;
+      std::string err;
+      const bool ok = barrier.rank == 0
+                          ? rackbarrier::runRoot(barrierFd, barrier, rackbarrier::realtimeNs, &bo, &err)
+                          : rackbarrier::runWorker(barrier, rackbarrier::realtimeNs, &bo, &err);
+      if (!ok) return "group start barrier: " + err;
+      std::printf("sync_barrier_wait_ms=%.3f\n", bo.waitNs / 1e6);
+      if (barrier.rank == 0) {
+        std::printf("sync_barrier_ranks=%d\n", bo.ranks);
+        std::printf("sync_barrier_skew_bound_ms=%.3f\n", bo.skewBoundNs / 1e6);
+        std::printf("sync_barrier_clock_offset_max_ms=%.3f\n", bo.offsetMaxNs / 1e6);
+      }
+      std::fflush(stdout);
+      const double anchor = soak::nowSeconds() + static_cast<double>(bo.startNs - wallNowNs()) / 1e9;
+      const double on = duty.onSeconds, off = duty.offSeconds;
+      duty.windowStart = anchor;
+      duty.schedule = [anchor, on, off](double mono) {
+        const burnin::sync::GridPhase g = burnin::sync::gridPhaseAt(anchor, on, off, mono);
+        soak::DutyPhase p;
+        p.on = g.on;
+        p.until = g.until;
+        p.edge = g.edge;
+        return p;
+      };
+      return "";
+    };
+  }
+
   soak::Measurement m;
   const int rc = soak::run(kKeys, kDeviceFold, &m, &duty);
   if (rc != 0) return rc; // Skip, Error, or a fault latched mid-soak; the marker is already printed.
@@ -343,6 +401,11 @@ int main() {
     std::snprintf(reason, sizeof(reason), "%llu non-finite value(s) in the result under load",
                   m.nonfinite);
     return soak::fail(kKeys, reason);
+  }
+  // Data the part could not protect, gpu-burn's rule (ecc_gate.h, #950). Not a
+  // swing threshold: an uncorrected error is a fault at any load.
+  if (std::string why; eccgate::judge(m.eccKnown, m.eccUncorrected, eccgate::kNvidiaUncorrected, &why)) {
+    return soak::fail(kKeys, why);
   }
 
   return soak::pass(kKeys);

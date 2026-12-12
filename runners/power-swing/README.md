@@ -85,7 +85,9 @@ point still parses into a complete, coherent snapshot.
 ### Skip (exit 2) / Error (exit 3)
 
 Identical causes to [`thermal-soak`'s own list](../thermal-soak/README.md#skip-exit-2--the-test-does-not-apply):
-no accelerator visible or MIG enabled (Skip); the CUDA driver unusable from
+no accelerator visible or MIG enabled on every device (Skip — a MIG device
+beside measured ones is counted in `devices_unjudged` instead, and the
+measured ones are judged); the CUDA driver unusable from
 the container, `libnvidia-ml.so.1` absent while an accelerator is visible,
 allocation or launch failures, no iterations completed, mean utilization
 under load below 50% (averaged over the load-on phases only, so the off time
@@ -102,6 +104,9 @@ Checked in this order:
 1. `miscompares > 0` — silent data corruption.
 2. `nonfiniteCount > 0` — a NaN or Inf in a result whose operands are all
    finite.
+3. `eccUncorrected > 0` — an uncorrected ECC error during the window, gpu-burn's
+   rule (`ecc_gate.h`, #950). Judged only when the counter was read; an unread
+   counter is omitted, so a profile's `eccUncorrected` gate fails closed.
 
 **That is the whole list.** Unlike `thermal-soak`, there is no throttle check
 and no clock-floor check here — see the next section.
@@ -203,7 +208,12 @@ from the shared engine — `sustainedClockPct`, `smClockMHz`, `gpuTempC`,
 `powerDrawW`, `throttleEvents`, `throttleReasons`, `eccErrors` (or `n/a` on a
 part with no ECC subsystem, e.g. GB10), `xidEvents`, `sustainedThroughputTflops`
 — is reported here too, from the identical GEMM+verify load. None of it gates
-this kind; correctness is the only acceptance decision it makes.
+this kind; correctness is the only acceptance decision it makes, with one
+exception from the shared engine: a kernel-log line the signature table
+(`kmsg/kernsig_table.h`) classes as **fatal**, naming a device this run
+exercised, is exit 1 (`POWER_SWING_FAIL`, counted as `xid_fatal_count`), as in
+[thermal-soak](../thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it).
+The `xidEvents` count itself never changes the exit code.
 
 ### Multi-device
 
@@ -292,9 +302,8 @@ error; the clock figure is the daemon's claim, not a measurement — a node
 cannot measure its offset from its peers without talking to them, and this
 design deliberately does not.
 
-**Not done here** (left for follow-ups): correlating with out-of-band
-power-shelf telemetry, and folding the per-node alignment figures into one
-rack-level figure. **`burnin run` is single-host**: it has no host-list path
+Pulse mode's rack-level alignment, and its correlation with the power
+shelf, is in "Rack alignment" below. **`burnin run` is single-host**: it has no host-list path
 (multi-machine runs are one invocation per machine), so it stamps no schedule
 and enforces no ceiling; a single host may still be driven on a schedule by
 setting the `BURNIN_SYNC_*` variables in the suite's `runner.env`.
@@ -457,8 +466,9 @@ baseline to fail a node. The default mode stays thresholdless.
 
 Error (exit 3): a CUDA error that nothing corroborates (no lost device, no
 attributed Xid), fewer than 10 completed steps, or a configuration problem.
-Skip (exit 2, `POWER_SWING_SKIP`): no accelerator visible, or a device in MIG
-mode.
+Skip (exit 2, `POWER_SWING_SKIP`): no accelerator visible, or every device in
+MIG mode. A MIG device beside measured ones is counted in `devices_unjudged`
+rather than skipping the whole run.
 
 ### Metrics
 
@@ -511,10 +521,21 @@ the start, and two anchors would split the grid. A rank that cannot reach rank
 0, or a rank 0 that does not see every rank within
 `BURNIN_SYNC_BARRIER_TIMEOUT_S`, exits Error and names the missing ranks.
 
+The soak swing (the default mode) meets at the same barrier at Group scope:
+once every rank's devices are set up and idle, the duty cycle starts at the
+agreed instant and its later edges stay on that grid, so every node's OFF to ON
+ramp lands together. It reports the same `syncBarrier*` figures, plus
+`syncSteps` and `syncStepLag*` against the grid. `power-swing-rocm` carries a
+byte-identical `rack_barrier.h` and `pulse_core.h`, and does the same in both
+its soak swing and its pulse mode, so a mixed rack can run as one group.
+Sequential device
+concurrency is an Error at Group scope, because only one device per node would
+start on the grid.
+
 The operator refuses a Group-scope power-swing at start, before any cordon or
 pod, unless:
 
-- the runner is in pulse mode (the soak mode has no barrier);
+- the runner mode is `soak` (or unset) or `pulse`;
 - the BurnInRun carries `burnin.glimmer.ai/rack-power-budget-watts`, a positive
   whole number of watts;
 - every target Node carries `burnin.glimmer.ai/power-watts`, whole watts, and
@@ -548,15 +569,46 @@ grid, attribution, self-check reference and verdict order are unit-tested in
   period below which NVML stops seeing the steps on each part.
 - Confirm the FMA load draws enough power to make a step worth having. It is
   lighter than the GEMM, by design: it starts and stops within microseconds.
-- **MI355**: this mode is NVIDIA-only. The ROCm port (#882's power-swing-rocm)
-  has the seconds-scale swing only. A pulse port needs the same grid, an amdgpu
-  power-cap and RAS read, and its own hardware pass.
+- **MI355**: power-swing-rocm now has this mode (same grid and verdicts, an
+  amdgpu power-cap, RAS and kernel-log read). It needs its own hardware pass;
+  nothing in it has run on an AMD part.
 - Cross-node: check a Group-scope run's alignment across a rack against BMC
   or power-shelf timestamps, and that `syncBarrierSkewBoundMs` holds against
   them. The barrier is tested on loopback only (`rack_barrier_test.cc`).
 
+## Rack alignment
+
+In pulse mode every rank also reports where its step train sat in time:
+
+| key | canonical | notes |
+|---|---|---|
+| `pulse_onset_lag_ms` | `pulseOnsetLagMs` | latest device's first launch after the shared start (Group) or its own first edge |
+| `pulse_window_start_unix_ms` / `_end_unix_ms` | `pulseWindowStartUnixMs` / `pulseWindowEndUnixMs` | the train on the node's realtime clock |
+| `pulse_power_peak_w` | `pulsePowerPeakW` | sum over devices of each one's highest on-phase sample |
+
+Each is omitted unless every device contributed. The Group fold sums the peaks,
+spans the windows and, when every rank gave an onset, sets
+`pulseOnsetSpreadMs` (max − min across ranks).
+
+At the end of the run the operator lines the window up with what the power
+shelf saw: every `redfish-oob` result in the same run that carries a
+`power-shelf.jsonl` artifact contributes its readings inside the window, and
+the rack result gains `rackPulseShelfPeakW` (each shelf's highest reading,
+summed across shelves), `rackPulseShelfToNodePeakPct` (shelf ÷ node sum ×
+100), `rackPulseShelfSamples` and `rackPulseAlignment`
+(`evidence-only`, `pass`, `fail` or `unjudged`).
+
+All of it is evidence: nothing has been measured on a rack, so there is no
+default bar. A BurnInRun sets one with the annotation
+`burnin.glimmer.ai/rack-pulse-alignment`, a JSON object of
+`maxOnsetSpreadMs`, `minShelfToNodePeakPct`, `maxShelfToNodePeakPct`
+(validated at start). With a bar set, a missed bar fails the rack result, and
+**a missing figure — no shelf reading in the window, no onset spread — makes
+it an Error, never a pass**. The shelf readings are polled (seconds apart),
+so the shelf peak is a sample of the step, not its true peak.
+
 ## Telemetry series and clock drift
 
 This runner shares `soak_core.cuh` and `soak_series.h` with thermal-soak, so it
-emits the same `telemetry.jsonl` artifact (#546) and `smClockSteadyStateDeltaPct`
-(#547). See `runners/thermal-soak/README.md`.
+emits the same `telemetry.jsonl` artifact (#546), from which `burnin compare
+--drift` fits the clock's drift. See `runners/thermal-soak/README.md`.

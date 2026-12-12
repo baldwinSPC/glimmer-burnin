@@ -12,15 +12,19 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // Rack-synchronised power steps: power-swing at Group scope.
 //
 // # What it is
 //
-// A Group-scope power-swing test runs pulse mode on every target node, and the
-// ranks meet at a start barrier (runners/power-swing/rack_barrier.h) so every
-// node's devices step idle -> full at the same instant. That is the transient a
+// A Group-scope power-swing test runs on every target node, and the ranks meet
+// at a start barrier (rack_barrier.h, carried byte-identically by
+// runners/power-swing and runners/power-swing-rocm) so every node's devices
+// step idle -> full at the same instant: the millisecond step train in pulse
+// mode, or the seconds-scale duty cycle in soak mode, whose later ramps stay
+// on the grid the barrier agreed. That is the transient a
 // power shelf or busbar sees, and no single node can produce it. The operator
 // side needs nothing new to run it: Group scope already gives each rank its
 // rank, the group size and the root's DNS name, which is all the barrier needs.
@@ -46,16 +50,18 @@ import (
 // The node read is UNCACHED. Its answer decides whether hardware is driven past
 // what it was budgeted for, which is the rule APIReader's comment states.
 //
-// Only pulse mode has the barrier, so a Group-scope power-swing in the default
-// soak mode is refused too: its ranks would each start whenever their pod did,
-// and a result naming every node of a rack would claim a synchronised step that
-// never happened. For a seconds-scale swing in step across nodes, use Node scope
-// with a shared start instead.
+// Both modes meet at the barrier on both images (the ROCm image's pulse mode
+// shares pulse_core.h with the CUDA one). A mode neither image knows is
+// refused here, because a rank that ran something else would report a rack
+// step that never happened. The rack alignment against the power shelf is
+// read at the end of the run, in rackalign.go.
 const (
-	rackPulseBudgetAnnotation    = "burnin.glimmer.ai/rack-power-budget-watts"
-	rackPulseNodeWattsAnnotation = "burnin.glimmer.ai/power-watts"
-	rackPulseModeEnv             = "BURNIN_POWER_SWING_MODE"
+	rackPulseModeEnv = "BURNIN_POWER_SWING_MODE"
 )
+
+func rackPulseBudgetAnnotation() string { return identity.Key("rack-power-budget-watts") }
+
+func rackPulseNodeWattsAnnotation() string { return identity.Key("power-watts") }
 
 // isRackPulse reports whether a planned test is a rack-synchronised power step.
 func isRackPulse(t plannedTest) bool {
@@ -109,28 +115,29 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 	}
 
 	for _, t := range rack {
-		if mode := pulseModeOf(&t.Spec); mode != "pulse" {
+		switch mode := pulseModeOf(&t.Spec); mode {
+		case "", "soak", "pulse":
+		default:
 			return fmt.Errorf(
 				"test %q is power-swing at Group scope, which steps every target node at one instant, but its runner "+
-					"mode is %q: only pulse mode meets at the group's start barrier, so the ranks would start whenever "+
-					"their pods did and the result would claim a rack-wide step that never happened — set "+
-					"runner.env %s=pulse, or run the soak swing at Node scope",
+					"mode is %q, which no power-swing image meets the group's start barrier in — set runner.env "+
+					"%s to soak or pulse",
 				t.Name, displayMode(mode), rackPulseModeEnv), nil
 		}
 	}
 
-	raw, ok := run.Annotations[rackPulseBudgetAnnotation]
+	raw, ok := run.Annotations[rackPulseBudgetAnnotation()]
 	if !ok {
 		return fmt.Errorf(
 			"test %q steps all %d target nodes' power at one instant, and this run declares no power budget for that — "+
 				"set the BurnInRun annotation %s to the watts the facility has agreed this step may draw; the sum of "+
 				"the targets' %s annotations must fit it",
-			rack[0].Name, len(targets), rackPulseBudgetAnnotation, rackPulseNodeWattsAnnotation), nil
+			rack[0].Name, len(targets), rackPulseBudgetAnnotation(), rackPulseNodeWattsAnnotation()), nil
 	}
 	budget, ok := parseWatts(raw)
 	if !ok || budget == 0 {
 		return fmt.Errorf("the BurnInRun annotation %s=%q is not a positive whole number of watts",
-			rackPulseBudgetAnnotation, raw), nil
+			rackPulseBudgetAnnotation(), raw), nil
 	}
 
 	var total int64
@@ -144,7 +151,7 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 			}
 			return nil, err
 		}
-		v, has := node.Annotations[rackPulseNodeWattsAnnotation]
+		v, has := node.Annotations[rackPulseNodeWattsAnnotation()]
 		w, ok := parseWatts(v)
 		switch {
 		case !has:
@@ -160,13 +167,13 @@ func (r *BurnInRunReconciler) refuseUnbudgetedRackPulse(
 		return fmt.Errorf(
 			"test %q steps every target at one instant, so each target's draw must be known: %d node(s) have no "+
 				"readable %s annotation (whole watts): %s",
-			rack[0].Name, len(unknown), rackPulseNodeWattsAnnotation, strings.Join(unknown, ", ")), nil
+			rack[0].Name, len(unknown), rackPulseNodeWattsAnnotation(), strings.Join(unknown, ", ")), nil
 	}
 	if total > budget {
 		return fmt.Errorf(
 			"test %q would step %d nodes drawing %d W together, over this run's power budget of %d W (%s) — "+
 				"target fewer nodes, or raise the budget once the facility agrees",
-			rack[0].Name, len(targets), total, budget, rackPulseBudgetAnnotation), nil
+			rack[0].Name, len(targets), total, budget, rackPulseBudgetAnnotation()), nil
 	}
 	return nil, nil
 }

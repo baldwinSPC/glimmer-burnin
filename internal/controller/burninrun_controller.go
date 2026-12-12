@@ -29,6 +29,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/internal/metrics"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
@@ -108,6 +109,12 @@ type BurnInRunReconciler struct {
 	// wires this from a plain clientset; tests stub it.
 	PodLogs func(ctx context.Context, namespace, name string) (string, error)
 
+	// Events records the run's Kubernetes Events (see observe.go). SetupWithManager
+	// fills it from the manager when nil; a unit test that leaves it nil gets no
+	// Events and no failure, because observability must never be the reason a
+	// reconcile does not finish.
+	Events record.EventRecorder
+
 	// ArtifactArchive, when set, receives payloads the run's artifact
 	// ConfigMap evicts to stay within budget (artifacts.go). Nil means an
 	// evicted payload is gone and its ref says so.
@@ -115,6 +122,10 @@ type BurnInRunReconciler struct {
 
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
+
+	// heartbeats is the heartbeat watchdog's soft state (see watchdog.go).
+	// Losing it on a restart delays a stall's detection and never causes one.
+	heartbeats heartbeatWatch
 
 	// FingerprintNamespace is where NodeFingerprints live, so a run can read the
 	// accelerator vendor of a node it is about to test and pick that vendor's
@@ -312,40 +323,51 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var run burninv1alpha1.BurnInRun
 	if err := r.Get(ctx, req.NamespacedName, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			metrics.ClearRunStalled(req.Namespace, req.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	return r.reconcileObserved(ctx, &run, r.reconcileRun)
+}
 
+func (r *BurnInRunReconciler) reconcileRun(ctx context.Context, run *burninv1alpha1.BurnInRun) (ctrl.Result, error) {
 	// Deletion outranks every other consideration. The run is going away; the
 	// only thing that still matters is that the nodes it took out of the
 	// scheduler are given back, which is what the finalizer is holding
 	// deletion open for.
 	if !run.DeletionTimestamp.IsZero() {
-		return r.reconcileDeleted(ctx, &run)
+		return r.reconcileDeleted(ctx, run)
+	}
+
+	// A finished run has no stall to report, whichever way it finished.
+	if isTerminal(run.Status.Phase) {
+		metrics.ClearRunStalled(run.Namespace, run.Name)
 	}
 
 	if isTerminal(run.Status.Phase) {
-		return r.reconcileTerminal(ctx, &run)
+		return r.reconcileTerminal(ctx, run)
 	}
 
-	p, pinned, err := loadPlan(&run)
+	p, pinned, err := loadPlan(run)
 	if err != nil {
 		// A pinned plan that no longer decodes is unrecoverable corruption of
 		// our own annotation; the honest verdict is Error.
-		return r.finalizeError(ctx, &run, nil, err)
+		return r.finalizeError(ctx, run, nil, err)
 	}
 	if !pinned {
-		return r.start(ctx, &run)
+		return r.start(ctx, run)
 	}
 	// Every decision below reads status.results, so it must see the executions
 	// whose detail has moved to BurnInResult records too. See results.go.
-	hydrate(&run, p)
-	ctx = contextWithPlan(ctx, &run, p)
+	hydrate(run, p)
+	ctx = contextWithPlan(ctx, run, p)
 	if run.Status.Phase == "" || run.Status.Phase == burninv1alpha1.RunPending {
 		// Crash landed between pinning the plan and writing Running status:
 		// finish the transition.
-		return r.markRunning(ctx, &run, p)
+		return r.markRunning(ctx, run, p)
 	}
-	return r.step(ctx, &run, p)
+	return r.step(ctx, run, p)
 }
 
 // ─── Start: resolve once, pin the plan ────────────────────────────────────────
@@ -357,6 +379,10 @@ func (r *BurnInRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.BurnInRun) (ctrl.Result, error) {
 	profile, tests, resolveErr := r.resolveProfile(ctx, run)
 	var targets []string
+	var watch *plannedTest
+	if resolveErr == nil {
+		watch, resolveErr = r.resolveFaultWatch(ctx, run, profile)
+	}
 	if resolveErr == nil {
 		targets, resolveErr = r.resolveTargets(ctx, run)
 	}
@@ -412,12 +438,23 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	} else if refusal != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
 	}
+	// Its alignment thresholds must be readable before the rack draws power;
+	// see rackalign.go.
+	if refusal := refuseMalformedRackAlignment(run, tests); refusal != nil {
+		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
+	}
 
 	labels, err := r.pairScheduleLabels(ctx, tests, targets)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	p, err := buildPlanWithLabels(profile, tests, targets, labels, maxConcurrentNodes(run), isBaseline(run))
+	if err == nil {
+		err = attachFaultWatch(p, watch)
+		if err == nil {
+			err = planStages(p, profile.Spec.Order, run.Spec.Order) // stages.go
+		}
+	}
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
@@ -435,6 +472,14 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		return r.refuse(ctx, run, p.Sinks, preflightRefusal(outcome))
 	}
 	if err := r.checkRackFit(ctx, run, p); err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
+	// A mixed-load stage whose members' summed requests a target cannot hold
+	// at once is refused now, while the run holds nothing (stages.go).
+	if err := r.checkStageFit(ctx, p); err != nil {
 		if !isConfigError(err) {
 			return ctrl.Result{}, err
 		}
@@ -526,6 +571,7 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	run.Status.ObservedGeneration = run.Generation
 	r.applyThresholdsSoundCondition(ctx, run, p)
 	r.applyPlanExpandedCondition(ctx, run, p)
+	pinEffectiveDeadline(run, p)
 
 	// Deliver before writing: a crash in between redelivers with the same
 	// derived DeliveryID, which receivers dedupe. The reverse order would
@@ -650,10 +696,10 @@ func (r *BurnInRunReconciler) resolveProfile(ctx context.Context, run *burninv1a
 			if err := r.Get(ctx, types.NamespacedName{Namespace: run.Namespace, Name: pt.TestRef}, &t); err != nil {
 				return &profile, nil, fmt.Errorf("testRef %q: %w", pt.TestRef, err)
 			}
-			tests = append(tests, expandVariants(t.Name, t.Spec, required, pt.Variants)...)
+			tests = append(tests, inStage(pt.Stage, expandVariants(t.Name, t.Spec, required, pt.Variants))...)
 		case pt.Inline != nil:
-			tests = append(tests, expandVariants(
-				fmt.Sprintf("inline-%d-%s", i, pt.Inline.Kind), *pt.Inline, required, pt.Variants)...)
+			tests = append(tests, inStage(pt.Stage, expandVariants(
+				fmt.Sprintf("inline-%d-%s", i, pt.Inline.Kind), *pt.Inline, required, pt.Variants))...)
 		default:
 			return &profile, nil, fmt.Errorf("profile test %d names no testRef and no inline spec", i)
 		}
@@ -741,7 +787,7 @@ func (r *BurnInRunReconciler) captureFingerprint(ctx context.Context, targets []
 			"arch=" + node.Status.NodeInfo.Architecture,
 		}
 		// Accelerator identity labels if present (device-plugin / GFD / glimmer).
-		for _, k := range []string{"nvidia.com/gpu.product", "glimmer.ai/gpu-arch", "glimmer.ai/hw-class"} {
+		for _, k := range []string{"nvidia.com/gpu.product", identity.NodeLabel("gpu-arch"), identity.NodeLabel("hw-class")} {
 			if v, ok := node.Labels[k]; ok {
 				parts = append(parts, k+"="+v)
 			}
@@ -763,10 +809,10 @@ func (r *BurnInRunReconciler) captureFingerprint(ctx context.Context, targets []
 func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
 	// Before anything else, cancel included: a run that has decided its terminal
 	// phase must never execute again. See resumeTermination.
-	if phase := run.Annotations[terminatingAnnotation]; phase != "" {
+	if phase := run.Annotations[terminatingAnnotation()]; phase != "" {
 		return r.resumeTermination(ctx, run, p, burninv1alpha1.RunPhase(phase))
 	}
-	if cancelRequested(run) || run.Annotations[cancellingAnnotation] != "" {
+	if cancelRequested(run) || run.Annotations[cancellingAnnotation()] != "" {
 		return r.cancel(ctx, run, p)
 	}
 	if r.deadlineExceeded(run) {
@@ -776,11 +822,19 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	// manager's outbox lost — goes back into the outbox before anything else
 	// is sent, and a settled one has its marker cleared.
 	r.replayCheckpoint(ctx, run, p)
+	// The same for a Running or TestCompleted envelope still owed, and a
+	// settled one is struck off (issue #635).
+	if err := r.replayPendingDeliveries(ctx, run, p); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	pass, err := r.execute(ctx, run, p, !suspended(run))
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// Progress and stall bookkeeping rides the status write this pass makes
+	// anyway; a change in it makes the pass dirty so it is written.
+	pass.dirty = r.observeProgress(ctx, run, p) || pass.dirty
 	// #686: the rack-level fold of a synchronised power-swing test's per-node
 	// alignment, as evidence. See powersync.go.
 	if r.applyPowerSyncAlignment(run, p) {
@@ -958,6 +1012,9 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 	for node := range holdingNodes(run) {
 		busy[node] = true
 	}
+	for node := range nodeMajorHolding(run, p) { // stages.go
+		busy[node] = true
+	}
 	// A pod that exists and has not started keeps the fast cadence: that is the
 	// window where scheduling problems appear — unschedulable, ImagePullBackOff,
 	// a node that went away — and where a fast reaction is worth the traffic.
@@ -1033,8 +1090,20 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			apply(state, effect)
 		default:
 			for _, node := range p.Targets {
+				if !reachable(run, p, i, node) { // node-major: an earlier step is owed here (stages.go)
+					apply(advancePending, advanceEffect{})
+					continue
+				}
 				if isNodeCycle(&t.Spec) { // a loop across reboots: cycle.go
 					state, effect, err := r.advanceCycle(ctx, run, p, i, t, node, launch, busy, w)
+					if err != nil {
+						return out, err
+					}
+					apply(state, effect)
+					continue
+				}
+				if isThermalCycle(&t.Spec) { // load, cool-down, health: thermalcycle.go
+					state, effect, err := r.advanceThermalCycle(ctx, run, p, i, t, node, launch, busy, w)
 					if err != nil {
 						return out, err
 					}
@@ -1075,14 +1144,27 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		// The one exception is a wave of a pair matrix: its pairs are
 		// node-disjoint by construction (pkg/plan.SchedulePairs), so the next
 		// pair of the SAME wave may start beside this one, still subject to
-		// the interlock in startPair. The next wave waits for this one.
-		if test.running || test.pending || test.harvested {
+		// the interlock in startPair. The next wave waits for this one. The
+		// members of a mixed-load stage, and every test under node-major order,
+		// are swept on too (sweepOn, stages.go).
+		if (test.running || test.pending || test.harvested) && !sweepOn(p, i) {
 			if sameMatrixWave(p, i) {
 				continue
 			}
 			break
 		}
 	}
+
+	// The run-scoped fault watch follows the wave onto each node, in the same
+	// pass as the node's first test pod. A watcher is not load and is not in
+	// busy; see faultwatch.go.
+	if launch {
+		if err := r.ensureFaultWatchers(ctx, run, p, busy); err != nil {
+			return out, err
+		}
+	}
+
+	out.dirty = foldStages(run, p, r.now()) || out.dirty // stages.go
 
 	// Give back everything this run is holding that it is no longer using.
 	// busy is the wave — nodes with a live pod, plus the ones admitted during
@@ -1257,6 +1339,9 @@ func (r *BurnInRunReconciler) advance(
 		if !launch {
 			return advancePending, none, nil
 		}
+		if paused, changed := r.pauseSegment(ctx, run, res, nodes); paused {
+			return advancePending, advanceEffect{dirty: changed}, nil
+		}
 		// The facility interlock. This is the single place a run can add load
 		// to the room, and the cap is enforced here rather than by slicing the
 		// target list up front so that it is honoured across tests, across
@@ -1266,7 +1351,11 @@ func (r *BurnInRunReconciler) advance(
 		if !oob && !w.admits(busy, nodes) {
 			return advancePending, none, nil
 		}
+		// Admitted: a soak resumed from an earlier run opens its result now.
+		r.resumeSoak(ctx, run, t, nodes)
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
+		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt) // see nodeagent.go
+		r.expectAccelerators(ctx, node, newPod)
 		setRunNodeCount(newPod, len(p.Targets))
 		if buildErr != nil {
 			// Unbuildable pod (no image for the kind): machinery error, and
@@ -1274,6 +1363,13 @@ func (r *BurnInRunReconciler) advance(
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+		// Segment N runs on its own operands and compares its reference against the
+		// last segment that used the same ones. Prepended so
+		// an explicit spec.runner.env still wins.
+		if carry := segmentRunnerEnv(string(run.UID), &t.Spec, res); len(carry) > 0 && len(newPod.Spec.Containers) > 0 {
+			c := &newPod.Spec.Containers[0]
+			c.Env = append(carry, c.Env...)
 		}
 		if oob {
 			refusal, oobErr := r.prepareOutOfBand(ctx, run, p, t, newPod)
@@ -1338,7 +1434,7 @@ func (r *BurnInRunReconciler) advance(
 
 	// An out-of-band pod runs OFF its node by design (oob.go), so only its
 	// label can say which node it is about.
-	if !podOnNode(&pod, node) && !(isOutOfBand(&t.Spec) && pod.Labels[labelNode] == node) {
+	if !podOnNode(&pod, node) && !(isOutOfBand(&t.Spec) && pod.Labels[labelNode()] == node) {
 		// Issue #627: the name resolved to some OTHER execution's pod. Nothing
 		// it reports is about this node, so it is neither harvested nor killed;
 		// this attempt is closed as an Error and the next one gets a new name.
@@ -1383,6 +1479,13 @@ func (r *BurnInRunReconciler) advance(
 			// Scheduled but not executing. Nothing has been tested yet, so no
 			// result is opened and StartedAt stays unset.
 			return advanceRunning, none, nil
+		}
+		if verdict, ended := r.liveVerdict(ctx, t, nodes, &pod); ended {
+			// Recorded now, destroyed by step once the record is durable —
+			// the overdue rule, for a node lost or a runner hung under load.
+			stalled := pod
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, verdict)
+			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{&stalled}}, nil
 		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, &pod)
 		checkpointed := r.checkpoint(ctx, run, t, node, &pod)
@@ -1474,7 +1577,7 @@ func segmentPodsToReap(namespace string, before map[int32]bool, res *burninv1alp
 func collisionMessage(pod *corev1.Pod, planned string) string {
 	return fmt.Sprintf("pod %s is labelled for node %q but this execution planned it on node %q — "+
 		"a pod name collision; its result is not this node's and no verdict was taken from it",
-		pod.Name, pod.Labels[labelNode], planned)
+		pod.Name, pod.Labels[labelNode()], planned)
 }
 
 // harvestPod turns a terminated pod into a parsed runner result, plus whatever
@@ -1488,7 +1591,9 @@ func collisionMessage(pod *corev1.Pod, planned string) string {
 func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod *corev1.Pod) (runner.Result, error) {
 	exitCode, _, reason, detail := podOutcome(pod)
 	stdout, logErr := r.fetchLogs(ctx, pod)
-	parsed := r.applyManifest(ctx, t, pod.Spec.NodeName, runner.Parse(string(t.Spec.Kind), stdout, exitCode)) // see manifest.go
+	parsed := runner.Parse(string(t.Spec.Kind), stdout, exitCode)
+	parsed = mergeNodeAgentWindow(ctx, pod, parsed)             // see nodeagent.go
+	parsed = r.applyManifest(ctx, t, pod.Spec.NodeName, parsed) // see manifest.go
 	if parsed.Verdict == runner.VerdictError {
 		// THE KUBELET'S OWN DETAIL, and it is the whole point of carrying it
 		// (#52). A container that never started produces no stdout at all, so
@@ -1693,9 +1798,13 @@ func (r *BurnInRunReconciler) beginAttempt(
 //
 // This stays the ONLY place a verdict is decided, for Node, Pair and Group scope
 // and for segmented and unsegmented tests alike. attemptOutcome and gateOutcome
-// are called from here and from nowhere else; a second decision point would be
-// two answers to one question, and the answer that matters is which hardware
-// gets shipped.
+// are called from here and from one other place: the run-scoped fault watch
+// (faultWatchResult), which has a verdict but no ATTEMPT — no retry, no repeat,
+// no segment — and so takes the same verdict rules without the attempt
+// bookkeeping around them. A second decision point would be two answers to one
+// question, and the answer that matters is which hardware gets shipped. (A
+// thermal cycle's health check reads attemptOutcome to judge its own pod, then
+// settles the soak through here.)
 func (r *BurnInRunReconciler) completeAttempt(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -1725,6 +1834,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 			phase, message = burninv1alpha1.RunFailed, msg
 		}
 	}
+	metrics.Operator.AttemptFinished(phase)
 
 	// A SEGMENT THAT STOPPED SHORT WAS INTERRUPTED, whatever it exited with.
 	// Counting it as completed would shorten the soak by every early exit, so
@@ -1746,6 +1856,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	if podName != "" {
 		a.PodName = podName
 	}
+	recordContinuity(res, a, now)
 
 	// Only ever grows the history it is given, so it must run after the last
 	// write through `a` above and before anything can return.
@@ -1766,30 +1877,26 @@ func (r *BurnInRunReconciler) completeAttempt(
 	// attempt — a retry that then passes must not keep the gates its predecessor
 	// missed.
 	settle := func(final burninv1alpha1.RunPhase, msg string, metrics map[string]string, ev attemptEvidence) {
-		res.Phase = final
-		res.FinishedAt = &now
-		res.Message = msg
-		res.Metrics = metrics
-		res.Violations = ev.violations
-		res.NotEvaluated = ev.notEvaluated
-		res.Applied = ev.applied
-		res.Unmeasurable = ev.unmeasurable
-		// Each node's own readings from the deciding attempt, for a Pair or
-		// Group execution. Carried in memory to the BurnInResult records and
-		// never written into status (issue #121).
-		res.NodeMetrics = parsed.PerNode
-		recount(run)
-		// One completion per execution unit: the nodes are part of the event
-		// identity, or a second node's completion would dedupe away against
-		// the first's. A pair is one unit and gets one key naming both ends.
-		r.deliverTestCompleted(ctx, run, p.Sinks, res.Name+"/"+strings.Join(nodes, "+"))
+		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
 	}
 
 	switch phase {
 	case burninv1alpha1.RunPassed:
 		if res.SegmentsRequired > 0 {
 			foldSegment(res, parsed)
+			publishContinuity(res)
 			if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
+				if isThermalCycle(&t.Spec) && res.SegmentsCompleted >= res.SegmentsRequired {
+					// A thermal cycling soak (#943) still owes the last
+					// window's cool-down and health check, and the gates may
+					// read the loop's own metrics (thermalSwingMinC), which
+					// do not exist yet: concludeThermalCycle renders this same
+					// segmentVerdict once they do. AbortEarly, which fires
+					// before the last window, still settles here.
+					res.Message = fmt.Sprintf("segment %d/%d complete; the last cool-down and health check are next",
+						res.SegmentsCompleted, res.SegmentsRequired)
+					break
+				}
 				if final == burninv1alpha1.RunPassed {
 					// The one repeat a segmented test owes is the soak itself.
 					res.RepeatsCompleted = res.RepeatsRequired
@@ -1871,7 +1978,15 @@ func (r *BurnInRunReconciler) completeAttempt(
 			})
 			return
 		}
-		if res.ErrorRetries < retryOnErrorLimit(run) {
+		if chargeInterruption(t, res, message) {
+			// The cluster took this segment, not the hardware: it is paid for
+			// from the soak's interruption budget and resumes at the SAME index,
+			// exactly as a retry would (see SoakSpec.MaxInterruptions).
+			res.Message = fmt.Sprintf("segment %d interrupted (%s); resuming (%d of %d interruption(s) allowed)",
+				res.SegmentsCompleted+1, message, res.Continuity.Interruptions, maxInterruptions(&t.Spec))
+			return
+		}
+		if res.ErrorRetries < retryLimitFor(run, t) { // a stage member: never (stages.go)
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
 			// repeat nor a segment: RepeatsCompleted and SegmentsCompleted are
@@ -1913,6 +2028,43 @@ func (r *BurnInRunReconciler) completeAttempt(
 	recount(run)
 }
 
+// settleResult writes a terminal phase and its evidence onto a result and
+// delivers the completion. It is completeAttempt's settle, and the one other
+// caller is concludeThermalCycle, which renders the verdict completeAttempt
+// deferred for a thermal cycling soak through the same segmentVerdict.
+func (r *BurnInRunReconciler) settleResult(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	p *plan,
+	res *burninv1alpha1.TestResult,
+	nodes []string,
+	now metav1.Time,
+	final burninv1alpha1.RunPhase,
+	msg string,
+	metrics map[string]string,
+	ev attemptEvidence,
+	perNode map[string]map[string]string,
+) {
+	res.Phase = final
+	res.FinishedAt = &now
+	res.Message = msg
+	res.Metrics = metrics
+	res.Violations = ev.violations
+	res.NotEvaluated = ev.notEvaluated
+	res.Applied = ev.applied
+	res.Unmeasurable = ev.unmeasurable
+	// Each node's own readings from the deciding attempt, for a Pair or
+	// Group execution. Carried in memory to the BurnInResult records and
+	// never written into status (issue #121).
+	res.NodeMetrics = perNode
+	recount(run)
+	r.verdictEvent(run, res, nodes)
+	// One completion per execution unit: the nodes are part of the event
+	// identity, or a second node's completion would dedupe away against
+	// the first's. A pair is one unit and gets one key naming both ends.
+	r.deliverTestCompleted(ctx, run, p.Sinks, res.Name+"/"+strings.Join(nodes, "+"))
+}
+
 // foldSegment records one CLEAN segment against the soak's running aggregate.
 //
 // Only a segment that exited 0 reaches here, and that is the rule: an errored
@@ -1921,7 +2073,9 @@ func (r *BurnInRunReconciler) completeAttempt(
 // attempt truncation and a controller restart mid-soak safe.
 func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
 	res.SegmentsCompleted++
+	prior := res.SegmentsCompleted - 1
 	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
+	res.AggregatedMetrics = foldSlopes(res.AggregatedMetrics, parsed.Metrics, deviceSeries(parsed.Artifacts), prior, res.SegmentSeconds)
 	res.Unmeasurable = foldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, res.AggregatedMetrics)
 	// A reader mid-soak wants the accumulated numbers, not the last window's:
 	// the soak is the thing being measured, and the window is an implementation
@@ -2287,11 +2441,12 @@ func violationsFor(out verdict.Outcome) []burninv1alpha1.Violation {
 	violations := make([]burninv1alpha1.Violation, 0, len(out.Violations))
 	for _, v := range out.Violations {
 		violations = append(violations, burninv1alpha1.Violation{
-			Index:  int32(v.Index),
-			Metric: v.Metric,
-			Cause:  string(v.Cause),
-			Kind:   string(v.Kind),
-			Reason: v.Reason,
+			Index:      int32(v.Index),
+			Metric:     v.Metric,
+			Cause:      string(v.Cause),
+			Kind:       string(v.Kind),
+			Reason:     v.Reason,
+			Provenance: string(v.Provenance),
 		})
 	}
 	return violations
@@ -2311,6 +2466,7 @@ func appliedFor(out verdict.Outcome) []burninv1alpha1.AppliedGate {
 			Metric:     a.Metric,
 			Comparison: string(a.Comparison),
 			Value:      a.Value,
+			Provenance: string(a.Provenance),
 		})
 	}
 	return applied
@@ -2506,7 +2662,7 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 	// Cancellation is one-way. Record that it was observed before doing
 	// anything irreversible, so clearing spec.cancel mid-drain cannot resume a
 	// run that has already begun releasing what it was holding.
-	if run.Annotations[cancellingAnnotation] == "" {
+	if run.Annotations[cancellingAnnotation()] == "" {
 		reason := run.Spec.CancelReason
 		if reason == "" {
 			reason = "cancelled with no reason given"
@@ -2514,13 +2670,13 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 		if run.Annotations == nil {
 			run.Annotations = map[string]string{}
 		}
-		run.Annotations[cancellingAnnotation] = reason
+		run.Annotations[cancellingAnnotation()] = reason
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
-	message := "run cancelled: " + run.Annotations[cancellingAnnotation]
+	message := "run cancelled: " + run.Annotations[cancellingAnnotation()]
 
 	// Harvest under BOTH policies before doing anything else. An execution
 	// whose pod has already terminated is not "in flight" under any reading of
@@ -2553,6 +2709,10 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 	}
 
 	r.settleRemaining(run, p, burninv1alpha1.RunCancelled, message)
+	// A cancelled run is stopped now, so the watch is read as it stands.
+	if _, err := r.harvestFaultWatch(ctx, run, p, false); err != nil {
+		return ctrl.Result{}, err
+	}
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunCancelled)
 }
 
@@ -2579,7 +2739,11 @@ func (r *BurnInRunReconciler) expire(ctx context.Context, run *burninv1alpha1.Bu
 	// deadline of a run whose spec sets none.
 	message := fmt.Sprintf("run deadline of %ds expired before this execution completed — the hardware was not judged",
 		int64(runDeadline(run)/time.Second))
+	r.markStuck(ctx, run, message)
 	r.settleRemaining(run, p, burninv1alpha1.RunError, message)
+	if _, err := r.harvestFaultWatch(ctx, run, p, false); err != nil {
+		return ctrl.Result{}, err
+	}
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunError)
 }
 
@@ -2640,12 +2804,30 @@ func (r *BurnInRunReconciler) settleRemaining(
 // know" — with the EvidenceSufficient condition naming it, rather than certify
 // hardware no acceptance test ran on.
 func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan) (ctrl.Result, error) {
+	// The fault watch is read BEFORE the phase is derived, because a required
+	// watch that saw a fault fails the run like any required test. It may ask
+	// to wait for a report that reaches past the last test; the wait is
+	// bounded by faultWatchSettle. Status is written while waiting so whatever
+	// the pass changed (a released cordon) is not held only in memory.
+	if wait, err := r.harvestFaultWatch(ctx, run, p, true); err != nil {
+		return ctrl.Result{}, err
+	} else if wait > 0 {
+		if err := r.Status().Update(ctx, run); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
 	// Before any rule reads a phase: an execution whose detail cannot be shown
 	// is unknown, and unknown is never a pass. See verifyRecords.
 	if err := r.verifyRecords(ctx, run); err != nil {
 		return ctrl.Result{}, err
 	}
 	applyFleetGates(ctx, run, p) // #699: fleet-relative gates need every node's result, so they run here
+	// #686: a Group pulse run's alignment needs the run's out-of-band shelf
+	// readings, which are only all in now.
+	if err := r.applyRackPulseAlignment(ctx, run, p); err != nil {
+		return ctrl.Result{}, err
+	}
 	// Settle the rack verdicts: a tray still owed a result now never ran.
 	recountRacks(run, true)
 	phase := burninv1alpha1.RunPassed
@@ -2719,8 +2901,8 @@ func (r *BurnInRunReconciler) finalizeError(ctx context.Context, run *burninv1al
 //
 // THE ORDER, and why each step is where it is:
 //
-//  1. Intent, as METADATA: terminatingAnnotation (the decided phase) and
-//     pendingDeliveryAnnotation, in one small write. Nothing has been destroyed
+//  1. Intent, as METADATA: terminatingAnnotation() (the decided phase) and
+//     pendingDeliveryAnnotation(), in one small write. Nothing has been destroyed
 //     yet, so a failure here costs one pass and nothing else.
 //  2. Kill the live pods, then — only if that succeeded — release the cordons.
 //     Kill before release is issue #246: releasing first put a node under full
@@ -2769,7 +2951,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// no pass that could harvest anything, so it needs no intent mark either.
 	holds := controllerutil.ContainsFinalizer(run, burninv1alpha1.FinalizerCordonCleanup)
 
-	// 1. INTENT. pendingDeliveryAnnotation rides along: the envelope is owed
+	// 1. INTENT. pendingDeliveryAnnotation() rides along: the envelope is owed
 	// from this point, and until #461 a terminate that exited early could leave
 	// the verdict terminal with the annotation never set, so
 	// reconcileTerminal's retry loop never knew a delivery was owed. It is
@@ -2777,11 +2959,14 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	if run.Annotations == nil {
 		run.Annotations = map[string]string{}
 	}
-	run.Annotations[pendingDeliveryAnnotation] = string(phase)
-	// The verdict supersedes any checkpoint still owed.
+	run.Annotations[pendingDeliveryAnnotation()] = string(phase)
+	// The verdict supersedes any checkpoint still owed, and every Running or
+	// TestCompleted envelope still owed: the terminal envelope carries them.
+	// The list is cleared in memory here and written with the verdict below.
 	r.dropCheckpoints(run, sinks)
+	dropPendingDeliveries(run)
 	if holds {
-		run.Annotations[terminatingAnnotation] = string(phase)
+		run.Annotations[terminatingAnnotation()] = string(phase)
 	}
 	if err := r.updateKeepingStatus(ctx, run); err != nil {
 		return ctrl.Result{}, err
@@ -2819,8 +3004,8 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		if r.Recorder != nil {
 			r.Recorder.Eventf(run, corev1.EventTypeWarning, "StatusWriteFailing",
 				"terminal phase %s cannot be written to status (%v); pods killed: %t, cordons released: %t — "+
-					"retrying; the burnin.glimmer.ai/terminating annotation names the decided phase",
-				phase, err, holds && sideErr == nil, released)
+					"retrying; the %s annotation names the decided phase",
+				phase, err, holds && sideErr == nil, released, terminatingAnnotation())
 		}
 		log.FromContext(ctx).Error(err, "terminal status cannot be written; pods and cordons were released regardless",
 			"run", run.Name, "phase", phase, "released", released)
@@ -2841,7 +3026,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// single checkpoint key once the verdict is written.
 	delivered := r.deliverTerminal(ctx, run, sinks, phase)
 	if delivered {
-		delete(run.Annotations, pendingDeliveryAnnotation)
+		delete(run.Annotations, pendingDeliveryAnnotation())
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -2853,8 +3038,8 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	// failed pod deletion would leave a runner burning a node with nothing left
 	// to reap it. The intent mark goes with it: the phase is durable now, and a
 	// terminal run is never routed to step again.
-	_, marked := run.Annotations[terminatingAnnotation]
-	delete(run.Annotations, terminatingAnnotation)
+	_, marked := run.Annotations[terminatingAnnotation()]
+	delete(run.Annotations, terminatingAnnotation())
 	if controllerutil.RemoveFinalizer(run, burninv1alpha1.FinalizerCordonCleanup) || marked {
 		if err := r.updateKeepingStatus(ctx, run); err != nil {
 			return ctrl.Result{}, err
@@ -2869,7 +3054,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 // resumeTermination finishes a termination whose status write was lost after
 // its intent was recorded — issue #631.
 //
-// It NEVER EXECUTES. By the time terminatingAnnotation is durable, terminate may
+// It NEVER EXECUTES. By the time terminatingAnnotation() is durable, terminate may
 // already have killed the run's pods, and execute would harvest those as
 // interrupted or crashed attempts: issue #84, the operator condemning a node
 // for its own act. Instead it re-derives the terminal decision from durable
@@ -2883,7 +3068,7 @@ func (r *BurnInRunReconciler) resumeTermination(ctx context.Context, run *burnin
 	switch {
 	case phase == burninv1alpha1.RunCancelled:
 		message := "run cancelled"
-		if reason := run.Annotations[cancellingAnnotation]; reason != "" {
+		if reason := run.Annotations[cancellingAnnotation()]; reason != "" {
 			message += ": " + reason
 		}
 		r.settleRemaining(run, p, burninv1alpha1.RunCancelled, message)
@@ -2907,7 +3092,7 @@ func (r *BurnInRunReconciler) setStuck(run *burninv1alpha1.BurnInRun, stuck bool
 // updateKeepingStatus writes an object's METADATA without letting the write
 // clobber the status the caller has just computed.
 //
-// Update() refreshes the object in place from the server's response, and the
+// Update refreshes the object in place from the server's response, and the
 // server still holds the PRE-terminal status — so a bare Update silently
 // reverts everything the caller wrote into run.Status and the subsequent
 // Status().Update persists the reversion. This exists so that trap is written
@@ -2961,11 +3146,11 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 		}
 	}
 
-	if phase, pending := run.Annotations[pendingDeliveryAnnotation]; pending {
+	if phase, pending := run.Annotations[pendingDeliveryAnnotation()]; pending {
 		p, pinned, err := loadPlan(run)
 		if err != nil || !pinned {
 			// No plan means no sinks were ever known; nothing to deliver.
-			delete(run.Annotations, pendingDeliveryAnnotation)
+			delete(run.Annotations, pendingDeliveryAnnotation())
 			if updErr := r.Update(ctx, run); updErr != nil {
 				return ctrl.Result{}, updErr
 			}
@@ -2973,7 +3158,7 @@ func (r *BurnInRunReconciler) reconcileTerminal(ctx context.Context, run *burnin
 		}
 		ctx = contextWithPlan(ctx, run, p)
 		if r.deliverTerminal(ctx, run, p.Sinks, burninv1alpha1.RunPhase(phase)) {
-			delete(run.Annotations, pendingDeliveryAnnotation)
+			delete(run.Annotations, pendingDeliveryAnnotation())
 			if err := r.Update(ctx, run); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -3047,7 +3232,7 @@ func holdingNodes(run *burninv1alpha1.BurnInRun) map[string]bool {
 // already running and fan out on top of it.
 func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1.BurnInRun) (map[string]bool, bool, error) {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun: run.Name}); err != nil {
+	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun(): run.Name}); err != nil {
 		return nil, false, err
 	}
 	busy := map[string]bool{}
@@ -3065,10 +3250,10 @@ func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1
 		if !podStarted(pod) {
 			awaitingStart = true
 		}
-		if pod.Labels[labelOutOfBand] == "true" {
+		if pod.Labels[labelOutOfBand()] == "true" {
 			continue // not load on the node it is labelled with (oob.go)
 		}
-		busy[pod.Labels[labelNode]] = true
+		busy[pod.Labels[labelNode()]] = true
 	}
 	return busy, awaitingStart, nil
 }
@@ -3081,7 +3266,7 @@ func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1
 // may already have handed back to the scheduler.
 func (r *BurnInRunReconciler) deleteLivePods(ctx context.Context, run *burninv1alpha1.BurnInRun) error {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun: run.Name}); err != nil {
+	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelRun(): run.Name}); err != nil {
 		return err
 	}
 	for i := range pods.Items {
@@ -3093,7 +3278,10 @@ func (r *BurnInRunReconciler) deleteLivePods(ctx context.Context, run *burninv1a
 			return err
 		}
 	}
-	return nil
+	// The fault watchers carry their own label (they are not load, so nothing
+	// that counts a run's pods may see them) and are swept here, on every
+	// terminal path, for the same reason as the runners: after the verdict.
+	return r.deleteFaultWatchers(ctx, run)
 }
 
 // handleTTL garbage-collects a finished run after TTLSecondsAfterFinished.
@@ -3261,6 +3449,9 @@ func hasRequiredFailure(run *burninv1alpha1.BurnInRun, p *plan) bool {
 }
 
 func hasRequiredError(run *burninv1alpha1.BurnInRun, p *plan) bool {
+	if hasRequiredStageError(run, p) { // stages.go
+		return true
+	}
 	req := p.requiredByName()
 	for _, res := range run.Status.Results {
 		if res.Phase != burninv1alpha1.RunError {
@@ -3297,6 +3488,10 @@ func isTerminal(p burninv1alpha1.RunPhase) bool {
 // settled, so the run clears its pending marker at once rather than on its next
 // timed retry.
 func (r *BurnInRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Events == nil {
+		r.Events = mgr.GetEventRecorderFor("burnin-operator")
+	}
+	metrics.Operator.Watch(mgr.GetCache())
 	workers := r.MaxConcurrentReconciles
 	if workers < 1 {
 		workers = 1

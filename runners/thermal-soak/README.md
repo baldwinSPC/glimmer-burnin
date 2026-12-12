@@ -115,8 +115,15 @@ evidence for.
 ### Skip (exit 2) — the test does not apply
 
 - no accelerator is visible to the container
-- MIG is enabled: clock, temperature and power are device-wide properties and
-  cannot be attributed to one instance's load
+- MIG is enabled on **every** allocated device: clock, temperature and power
+  are device-wide properties and cannot be attributed to one instance's load
+
+A MIG-enabled device beside devices that were measured does **not** make the
+test a Skip: the measured devices are judged as usual, and the MIG device is
+set aside, named on stderr and counted in `devices_unjudged` (→
+`devicesUnjudged`, always printed when the run is not a Skip, `0` included).
+`deviceCount` counts only the measured devices, so a `deviceCount Equal N`
+gate still fails a board measured short.
 
 ### Error (exit 3) — we do not know, and will not guess
 
@@ -157,10 +164,13 @@ Otherwise, checked in this order, so the most serious finding is the one reporte
 1. `miscompares > 0` — silent data corruption. Reported first because a part
    that got the wrong answer has failed regardless of how cool it stayed.
 2. `nonfiniteCount > 0` — a NaN or Inf in a result whose operands are all finite.
-3. `throttleEvents > 0` — the part had to protect itself. **This is the thermal
+3. `eccUncorrected > 0` — an uncorrected ECC error during the window, gpu-burn's
+   rule (`ecc_gate.h`, #950). Judged only when the counter was read; an unread
+   counter is omitted, so a profile's `eccUncorrected` gate fails closed.
+4. `throttleEvents > 0` — the part had to protect itself. **This is the thermal
    verdict proper.**
-4. `sustainedClockPct` below `THERMAL_SOAK_MIN_CLOCK_PCT`.
-5. peak temperature above `THERMAL_SOAK_MAX_TEMP_C`, **only if that variable is
+5. `sustainedClockPct` below `THERMAL_SOAK_MIN_CLOCK_PCT`.
+6. peak temperature above `THERMAL_SOAK_MAX_TEMP_C`, **only if that variable is
    set** — see [What is deliberately not asserted](#what-is-deliberately-not-asserted).
 
 ---
@@ -346,11 +356,10 @@ node** instead of certifying it, exactly the fail-closed rule every other
 counter here follows. A site that declines root soak pods simply leaves the
 gate off this kind and keeps it on `host-health`.
 
-**The Xid watch never changes this runner's own exit code.** Like `eccErrors`,
-`xidEvents` is a metric for a *profile* to gate via `spec.thresholds`: the
-runner's own pass/fail stays exactly the five checks listed above, because a
-verdict baked into the binary would depend on whether an optional host grant
-was remembered.
+**The Xid count never changes this runner's own exit code; a fatal kernel-log
+event does.** Like `eccErrors` (the corrected-plus-uncorrected total), `xidEvents` is a metric for a *profile* to gate
+via `spec.thresholds`, because a verdict baked into the binary would depend on
+whether an optional host grant was remembered. The one exception is a line the shared signature table (`kmsg/kernsig_table.h`) classes as **fatal** — hardware damage, such as a GPU fallen off the bus — naming a device this run exercised: that is exit 1 (`THERMAL_SOAK_FAIL`), counted as `xid_fatal_count`, and it outranks an Error, because a GPU that fell off the bus also makes its own measurement fail and reporting that as "could not measure" would hide the cause. A fatal line naming a device not under test is only recorded (`xid_fatal_other_devices`), and a watch that read nothing cannot reach this verdict.
 
 Three companion keys complete the story. `last_xid_code` says *which* Xid
 arrived — window-scoped, unlike `dcgm-diag`'s lifetime-scoped reading of the
@@ -510,6 +519,7 @@ on.**
 | `BURNIN_SOAK_MATRIX_N` | 8192 | GEMM dimension. Rounded down to a multiple of 64 and shrunk to fit free device memory |
 | `BURNIN_SOAK_SAMPLE_INTERVAL_MS` | 250 | NVML sampling cadence, clamped to [10, 5000] |
 | `BURNIN_SOAK_PROGRESS_INTERVAL_S` | 15 | how often the full metric block is re-emitted, clamped to [5, 3600] |
+| `BURNIN_SOAK_HANG_FLOOR_S` | 300 | the kernel-hang watchdog's floor: a kernel in flight longer than max(floor, 50 x the device's mean kernel time) — 2 x floor before the first completes — ends the run `_ERROR: KernelHang` (exit 3); clamped to [30, 86400], `0` turns it off (`hang_watch.h`) |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | 0 | **self-test only** — see below |
 | `BURNIN_LOAD_RAMP_SECONDS` | 0 (off) | bring each device up to full load in steps over this many seconds instead of at once (#761); the operator stamps it from a run's `burnin.glimmer.ai/load-shaping` annotation. The ramp is inside the window, counted as warm-up and not sampled, and is shortened to half the device window. Echoed as `load_ramp_s` |
 | `BURNIN_LOAD_RAMP_STEPS` | 4 | how many equal steps the ramp takes, in [1, 20]. Each step's share of full load is applied as a duty cycle over a 1 s period, each device on its own phase so a node's devices fill the period between them (`load_ramp.h`). Echoed as `load_ramp_steps` |
@@ -701,12 +711,14 @@ sample per device, a field omitted on any sample where the driver did not
 return it, bounded to 200 KiB and thinned evenly with a header saying so. It is
 evidence about the verdict and never part of it.
 
-`smClockSteadyStateDeltaPct` (#547) is the signed split-half drift of the SM
-clock over the post-warm-up samples. Negative means the clock was still sliding
-when the soak ended, so the sustained figure describes a transient. On a GB10
-at 90 s it read −4.43 % while the soak passed, with `sustained_clock_pct`
-falling from 79.35 to 76.87 over the run. It is evidence and cannot be gated:
-how long a soak runs is a scheduling choice, not a property of the part.
+Whether the clock settled is answered from that artifact, not printed:
+`burnin compare --drift --telemetry <telemetry.jsonl>` cuts each device's
+post-warm-up SM clock into 16 window means and fits a Theil-Sen slope with its
+interval and a Holm-corrected trend test (docs/bare-metal.md). It replaced
+`smClockSteadyStateDeltaPct` (#547), the signed split-half drift this runner
+used to print (on a GB10 at 90 s it read −4.43 % while the soak passed); images
+built before that still print it. Drift is evidence and cannot be gated: how
+long a soak runs is a scheduling choice, not a property of the part.
 
 Shared byte-for-byte with gpu-burn and power-swing through `soak_series.h`,
 whose unit test lives in `runners/gpu-burn/soak_series_test.cc`.

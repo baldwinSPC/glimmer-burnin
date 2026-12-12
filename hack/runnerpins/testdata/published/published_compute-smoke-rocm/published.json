@@ -1,0 +1,1 @@
+{"runner":"compute-smoke-rocm","image":"ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-rocm","tag":"v0.2.0","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","verification":"hardware-verified","run_url":"https://github.com/baldwinSPC/glimmer-burnin/actions/runs/1000"}

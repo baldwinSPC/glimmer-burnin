@@ -20,8 +20,8 @@
 //
 //	exit 0                                  the link was soaked
 //	exit 1                                  measured and wrong: iterations failed
-//	exit 2  FABRIC_SOAK_SKIP: <reason>      no fabric here, or not half of a Pair
-//	exit 3  FABRIC_SOAK_ERROR: <reason>     machinery; the link is UNJUDGED
+//	exit 2  FABRIC_SOAK_SKIP: <reason>      no RDMA device here, or a Node-scope run (no Pair)
+//	exit 3  FABRIC_SOAK_ERROR: <reason>     machinery, or Group scope; the link is UNJUDGED
 //
 // It speaks the ordinary Pair rendezvous and adds no environment of its own
 // beyond its tuning knobs — one image is the server on one node and the client
@@ -112,7 +112,11 @@ func run() int {
 	peerNode := strings.TrimSpace(os.Getenv("BURNIN_PEER_NODE"))
 
 	if os.Getenv("BURNIN_RANK") != "" && role == "" {
-		return fin(exitSkip, "BURNIN_RANK is set, so this is a Group execution; this runner speaks "+
+		// An Error, never a Skip (docs/runner-contract.md §5, issue #118): "this
+		// image cannot do Group scope" is a fact about the image, not the
+		// hardware, and a Skip would settle the run around a collective nobody
+		// ran.
+		return fin(exitError, "BURNIN_RANK is set, so this is a Group execution; this runner speaks "+
 			"only the Pair rendezvous. Group-scope fabric soak is not wired up yet")
 	}
 	if role == "" {
@@ -148,11 +152,15 @@ func run() int {
 	}
 
 	ports, err := discoverPorts()
+	// errNoRDMA is positive evidence — sysfs has no RDMA class at all, or no
+	// device under it has a port — so it is the documented Skip, exactly as in
+	// ib-write-bw. Any other enumeration failure is machinery.
+	if errors.Is(err, errNoRDMA) || (err == nil && len(ports) == 0) {
+		return fin(exitSkip, "this node has no RDMA device (%s is absent or empty), so there is no fabric to soak",
+			sysInfiniband)
+	}
 	if err != nil {
 		return fin(exitError, "enumerating RDMA devices: %v", err)
-	}
-	if len(ports) == 0 {
-		return fin(exitSkip, "this node has no RDMA device, so there is no fabric to soak")
 	}
 
 	// THE MEMLOCK LIMIT, CHECKED UP FRONT.
@@ -277,6 +285,11 @@ func run() int {
 	logf("fabric-soak: %s, peer %s (node %s), %ds in %ds windows, %s x %d QP",
 		role, peerHost, peerNode, duration, windowSeconds, humanBytes(uint64(messageBytes)), qps)
 
+	// The kernel-log watch spans this endpoint's whole soak and is published on
+	// every exit, so a driver or link fault during THIS test's window is
+	// attributed to it and nothing earlier is. Both ends watch their own node.
+	defer watchKernelLog(metric)()
+
 	if role == pairRoleServer {
 		// The server is the far end of every window, so its own port counters
 		// are half of the evidence about the link. The baseline is taken
@@ -284,6 +297,9 @@ func run() int {
 		// request always has one to difference against.
 		sysfs := sysfsRoot()
 		before := readRailCounters(sysfs, ports)
+		// The shared reader's wider set (#948) over the same span, reported by
+		// this end itself as serverFabricErrorDelta.
+		fw := StartFabricWatch(sysfs, fabricActivePorts(ports), FabricSystemEthtool())
 		railReason := ""
 		if railErr != nil {
 			railReason = railErr.Error()
@@ -304,7 +320,7 @@ func run() int {
 			}
 			return fin(exitError, "a rail on this node cannot be exercised: %v", railErr)
 		}
-		result := runServer(deadline, cs, ports, before)
+		result := runServer(deadline, cs, ports, before, fw)
 		debugNeverExit(result)
 		return result
 	}
@@ -358,8 +374,15 @@ func debugNeverExit(result int) {
 	logf("fabric-soak: FABRIC_SOAK_DEBUG_NEVER_EXIT is set — the server already finished its loop "+
 		"(would have exited %d) but is now blocking forever instead of returning. Debug/test only; "+
 		"never set this on a real fleet.", result)
-	select {}
+	blockForever()
 }
+
+// blockForever is debugNeverExit's block. A variable only so its test can run
+// debugNeverExit to completion on the test goroutine: a real block there would
+// leave a goroutine behind that had written to os.Stdout with no ordering
+// against the next test's captureStdout swapping it, which the race detector
+// reports against that unrelated test (#983).
+var blockForever = func() { select {} }
 
 // serverDeadline is when the server stops restarting ib_write_bw, computed
 // from its own start time rather than the client's — the server never learns
@@ -389,7 +412,7 @@ func serverDeadline(start time.Time, durationSeconds, windowSeconds int) time.Ti
 // everywhere in this project. It takes its part in each window when the client
 // asks over the control channel (controlServer.window): a listener for a
 // forward window, the sender for a reverse one.
-func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before railCounters) int {
+func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before railCounters, fw *FabricWatch) int {
 	time.Sleep(time.Until(deadline))
 	cs.stopRunning()
 	launches := cs.launches.Load()
@@ -400,6 +423,9 @@ func runServer(deadline time.Time, cs *controlServer, ports []rdmaPort, before r
 	// client fetched after its last window (serveControl): the client decides
 	// the pair, so that is where a threshold on it is evaluated.
 	logServerCounters(before, readRailCounters(sysfsRoot(), ports))
+	if why := FabricReport(fw.Finish(), true, metric, logf); why != "" {
+		return fin(exitError, "%s (the %s end)", why, pairRoleServer)
+	}
 	// "launch(es)", never "window(s)": this counts how many times THIS END
 	// started perftest, not how many windows completed — the server has no
 	// view of that and never decides the verdict (see above). Printed as a
@@ -418,14 +444,22 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 	// not at process start: everything between is setup, and a delta that
 	// included it would attribute the setup's errors to the soak.
 	sysfs := sysfsRoot()
-	before := readRailCounters(sysfs, ports)
+	before, unreadBefore := readRailCountersWithReasons(sysfs, ports)
+	logRailUnread("baseline", unreadBefore)
+	// The shared reader (#948): the run's delta, and a reading after every
+	// window for the series.
+	fports := fabricActivePorts(ports)
+	fw := StartFabricWatch(sysfs, fports, FabricSystemEthtool())
 
 	var s soak
+	s.fabric = newFabricWindowLog(sysfs, fports, FabricSystemEthtool())
+	s.begin(time.Now())
 	if msg := soakWindows(&s, rot, wr, deadline, memlockSoft); msg != "" {
 		return fin(exitError, "%s", msg)
 	}
 
-	after := readRailCounters(sysfs, ports)
+	after, unreadAfter := readRailCountersWithReasons(sysfs, ports)
+	logRailUnread("final", unreadAfter)
 	rails, clean, read := railDelta(before, after)
 
 	// The server end's counters, over the same soak, from the server itself.
@@ -436,10 +470,25 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 		logf("fabric-soak: %v; serverLinkErrorEvents is n/a", ferr)
 	} else {
 		server.rails, server.clean, server.read = railDelta(sb, sa)
+		server.readCount = counterCoverage(sb, sa)
+		server.complete = server.readCount == len(countersOfInterest)
 	}
 
-	emit(&s, rot, &counterReport{rails: rails, clean: clean, read: read}, false)
+	// Any counter of interest unread on any ACTIVE rail at EITHER end makes the
+	// sum a partial one.
+	usable := usableCounters(unreadBefore, unreadAfter)
+	emit(&s, rot, &counterReport{
+		rails: rails, clean: clean, read: read,
+		complete:  usable == len(countersOfInterest),
+		readCount: usable,
+	}, false)
 	emitServerCounters(server)
+	fabricWhy := FabricReport(fw.Finish(), false, metric, logf)
+	writeArtifact(os.Stdout, s.fabric.artifact())
+	// The per-window series, once, at the end: evidence for burnin compare
+	// --drift, never part of the verdict (pkg/runner lifts the fence out before
+	// the metric scanner sees it).
+	writeArtifact(os.Stdout, s.telemetry(wr.seconds, telemetryBudgetBytes))
 
 	st, ok := s.stats()
 	if !ok {
@@ -473,6 +522,9 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 			"during the soak, so its port was reset mid-run and the error delta over the window does not exist; "+
 			"the link is unjudged", pairRoleServer, peerNode)
 	}
+	if fabricWhy != "" {
+		return fin(exitError, "%s (against %s, node %s)", fabricWhy, peerHost, peerNode)
+	}
 
 	logf("fabric-soak: %d windows, min %.2f / mean %.2f / max %.2f Gb/s, sd %.2f",
 		st.count, st.min, st.mean, st.max, st.stddev)
@@ -495,7 +547,11 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 // later window would repeat.
 func soakWindows(s *soak, rot *rotation, wr windowRunner, deadline time.Time, memlockSoft uint64) string {
 	lastEmit := time.Now()
+	var hb heartbeat
 	for n := 0; time.Now().Before(deadline); n++ {
+		// Beaten from the loop itself, once per window, so it stops when a
+		// window wedges — see heartbeat in zz_runnerlib.go.
+		hb.beat()
 		sl := rot.at(n)
 		pair, dir := rot.pairs[rot.slots[sl].pair], rot.slots[sl].dir
 		out, retries, err := wr.run(pair, dir)
@@ -542,6 +598,8 @@ func soakWindows(s *soak, rot *rotation, wr windowRunner, deadline time.Time, me
 			}
 		}
 
+		s.fabric.window()
+
 		if time.Since(lastEmit) >= emitEverySeconds*time.Second {
 			emit(s, rot, nil, true)
 			lastEmit = time.Now()
@@ -566,6 +624,15 @@ func sysfsRoot() string {
 func emitServerCounters(c counterReport) {
 	if !c.read || !c.clean {
 		metric("serverLinkErrorEvents", "n/a")
+		return
+	}
+	if !c.complete {
+		// The server omits a counter it could not read or found pegged at its
+		// ceiling (readPortCountersWithReasons), so a sum over what it sent
+		// would be narrower than the metric claims. Withheld, as on this end.
+		metric("serverLinkErrorEvents", "n/a")
+		logf("fabric-soak: only %d of %d server port counters were usable on every rail, so serverLinkErrorEvents is not reported",
+			c.readCount, len(countersOfInterest))
 		return
 	}
 	metric("serverLinkErrorEvents", strconv.FormatInt(c.rails.total(), 10))
@@ -615,6 +682,12 @@ type counterReport struct {
 	clean bool
 	// read is false when no counter could be read at all — no sysfs mount.
 	read bool
+	// complete is false when any counter of interest was unreadable or pegged
+	// at either end. The sum would then cover fewer counters than its name
+	// claims, so it is withheld rather than reported.
+	complete bool
+	// readCount is how many counters of interest were usable at both ends.
+	readCount int
 }
 
 // emit prints the cumulative figures.
@@ -635,9 +708,6 @@ func emit(s *soak, rot *rotation, c *counterReport, partial bool) {
 		metric("peakBandwidthGbps", trim(st.max))
 		metric("bandwidthStdDevGbps", trim(st.stddev))
 		metric("p1BandwidthGbps", trim(st.p1))
-		if st.driftOK {
-			metric("bandwidthSteadyStateDeltaPct", trim(st.driftPct))
-		}
 	}
 	emitRotation(s, rot)
 
@@ -647,12 +717,21 @@ func emit(s *soak, rot *rotation, c *counterReport, partial bool) {
 		// finished, and the final emission replaces this anyway.
 		return
 	}
+	metric("linkErrorCountersRead", strconv.Itoa(c.readCount))
 	switch {
 	case !c.read:
 		// Nothing was read, so nothing is declared. NOT a zero: an unread
 		// counter reported as zero is a fabric certified by a file nobody
 		// opened. `n/a` says the runner looked and found nothing to read.
 		metric("linkErrorEvents", "n/a")
+	case !c.complete:
+		// Some counters were read and some were not. A partial sum is a
+		// narrower claim than linkErrorEvents makes, and a zero from it would
+		// certify a link on the counters that happened to exist. The reasons
+		// were logged when the counters were read.
+		metric("linkErrorEvents", "n/a")
+		logf("fabric-soak: only %d of %d port counters were usable, so linkErrorEvents is not reported",
+			c.readCount, len(countersOfInterest))
 	case !c.clean:
 		// A counter went backwards: the port was reset during the soak, so no
 		// delta over the window exists to report.
@@ -672,7 +751,7 @@ func emit(s *soak, rot *rotation, c *counterReport, partial bool) {
 		}
 	}
 	_ = partial
-	fmt.Print(s.devlogArtifact(c)) // #755: after the final figures, once
+	writeDevlog(os.Stdout, s.devlogArtifact(c)) // #755: after the final figures, once
 }
 
 func trim(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
@@ -783,4 +862,22 @@ func clientArgs(p rdmaPort, peerHost string, seconds, messageBytes, qps int) []s
 		a = append(a, "-x", strconv.Itoa(p.GIDIndex))
 	}
 	return append(a, peerHost)
+}
+
+// watchKernelLog opens the shared kernel-log watch at the tail of
+// BURNIN_KMSG_PATH (default /dev/kmsg) and returns the function that drains it
+// and publishes the window's counters through set. When the log cannot be read
+// the counters are absent and xid_source says why, which fails a gate on them
+// closed.
+func watchKernelLog(set func(key, value string)) func() {
+	path := envOr("BURNIN_KMSG_PATH", "/dev/kmsg")
+	w, openErr := kmwStart(path, kmwOptionsFromEnv())
+	return func() {
+		var drainErr error
+		if w != nil {
+			drainErr = w.Drain()
+			defer w.Close()
+		}
+		kmwEmit(set, path, w, openErr, drainErr)
+	}
 }

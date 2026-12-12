@@ -5,8 +5,11 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math/bits"
+	"reflect"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -60,7 +63,9 @@ func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf f
 		}
 
 		fillStart := time.Now()
-		fillPatternParallel(buf, want, p.workers)
+		if addr, faulted := fillPatternParallel(buf, want, p.workers); faulted {
+			return res, newRegionFault("filling", buf, addr, want)
+		}
 		logf("pattern %d/%d: filled %d MiB with 0x%02X in %s",
 			res.patternsCompleted+1, len(patternBytes), len(buf)/int(mib), want, time.Since(fillStart))
 
@@ -71,6 +76,16 @@ func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf f
 
 		verifyStart := time.Now()
 		vr := verifyPatternParallel(buf, want, p.workers)
+		if vr.faulted {
+			// Whatever the other workers found still counts: a flip read
+			// back wrong before the fault is corruption either way.
+			res.bitFlips += vr.bitFlips
+			res.bytesFlipped += vr.bytesFlipped
+			if vr.firstOffsetValid && !res.firstOffsetValid {
+				res.firstOffsetValid, res.firstOffset, res.firstOffsetPattern = true, vr.firstOffset, want
+			}
+			return res, newRegionFault("verifying", buf, vr.faultAddr, want)
+		}
 		logf("pattern %d/%d: verified against 0x%02X in %s — %d bit flip(s) in %d byte(s)",
 			res.patternsCompleted+1, len(patternBytes), want, time.Since(verifyStart), vr.bitFlips, vr.bytesFlipped)
 
@@ -118,6 +133,58 @@ func waitOrStop(d time.Duration, stop func() (string, bool)) bool {
 	}
 }
 
+// regionFault is runTest's error when touching the region raised a memory
+// fault. On an ECC host that is how an UNCORRECTED memory error ends the
+// read: the machine check poisons the page and the kernel sends SIGBUS to the
+// process that touches it. Go turns that into a recoverable panic only where
+// debug.SetPanicOnFault is on (guardFault), so the runner can still report and
+// decide instead of dying without a verdict.
+type regionFault struct {
+	op      string
+	offset  int64 // into the region; -1 when the address is outside it
+	addr    uintptr
+	pattern byte
+}
+
+func newRegionFault(op string, buf []byte, addr uintptr, pattern byte) *regionFault {
+	f := &regionFault{op: op, offset: -1, addr: addr, pattern: pattern}
+	if len(buf) > 0 {
+		base := reflect.ValueOf(buf).Pointer()
+		if addr >= base && addr-base < uintptr(len(buf)) {
+			f.offset = int64(addr - base)
+		}
+	}
+	return f
+}
+
+func (f *regionFault) Error() string {
+	where := fmt.Sprintf("at address 0x%x", f.addr)
+	if f.offset >= 0 {
+		where = fmt.Sprintf("at offset %d (address 0x%x)", f.offset, f.addr)
+	}
+	return fmt.Sprintf("the runner took a memory fault (SIGBUS or SIGSEGV) %s its own region %s, pattern 0x%02X",
+		f.op, where, f.pattern)
+}
+
+// guardFault runs fn with a memory fault on this goroutine turned into a
+// recoverable panic, and reports the faulting address. Any other panic is not
+// ours to swallow and is re-raised.
+func guardFault(fn func()) (addr uintptr, faulted bool) {
+	prev := debug.SetPanicOnFault(true)
+	defer debug.SetPanicOnFault(prev)
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(interface{ Addr() uintptr })
+			if !ok {
+				panic(r)
+			}
+			addr, faulted = e.Addr(), true
+		}
+	}()
+	fn()
+	return 0, false
+}
+
 func stopErr(reason string) error { return &stopError{reason: reason} }
 
 type stopError struct{ reason string }
@@ -160,6 +227,11 @@ type verifyResult struct {
 	// fabricated-zero this project's runners are built to avoid.
 	firstOffsetValid bool
 	firstOffset      int64
+	// faulted is set when reading the region raised a memory fault; faultAddr
+	// is the lowest faulting address. The counts above then cover only what
+	// was read before it.
+	faulted   bool
+	faultAddr uintptr
 }
 
 // verifyPattern reads every byte of buf and compares it against want, on as
@@ -200,22 +272,31 @@ func chunkBounds(n, workers int) [][2]int {
 
 // fillPatternParallel is fillPattern across workers. On a terabyte region the
 // single-threaded fill was most of the time the run spent before it could start
-// holding, and the first touch of every page happens here.
-func fillPatternParallel(buf []byte, value byte, workers int) {
+// holding, and the first touch of every page happens here. A memory fault in
+// any worker is reported, lowest address first, rather than killing the
+// runner.
+func fillPatternParallel(buf []byte, value byte, workers int) (faultAddr uintptr, faulted bool) {
 	chunks := chunkBounds(len(buf), workers)
 	if len(chunks) == 1 {
-		fillPattern(buf, value)
-		return
+		return guardFault(func() { fillPattern(buf, value) })
 	}
 	var wg sync.WaitGroup
+	var mu sync.Mutex
 	for _, c := range chunks {
 		wg.Add(1)
 		go func(part []byte) {
 			defer wg.Done()
-			fillPattern(part, value)
+			if a, f := guardFault(func() { fillPattern(part, value) }); f {
+				mu.Lock()
+				if !faulted || a < faultAddr {
+					faultAddr, faulted = a, true
+				}
+				mu.Unlock()
+			}
 		}(buf[c[0]:c[1]])
 	}
 	wg.Wait()
+	return faultAddr, faulted
 }
 
 // verifyPatternParallel reads every byte of buf and compares it against want.
@@ -232,7 +313,9 @@ func verifyPatternParallel(buf []byte, want byte, workers int) verifyResult {
 		wg.Add(1)
 		go func(i, lo, hi int) {
 			defer wg.Done()
-			results[i] = verifyRange(buf, want, lo, hi)
+			if a, f := guardFault(func() { results[i] = verifyRange(buf, want, lo, hi) }); f {
+				results[i].faulted, results[i].faultAddr = true, a
+			}
 		}(i, c[0], c[1])
 	}
 	wg.Wait()
@@ -244,6 +327,9 @@ func verifyPatternParallel(buf []byte, want byte, workers int) verifyResult {
 		if r.firstOffsetValid && (!total.firstOffsetValid || r.firstOffset < total.firstOffset) {
 			total.firstOffsetValid = true
 			total.firstOffset = r.firstOffset
+		}
+		if r.faulted && (!total.faulted || r.faultAddr < total.faultAddr) {
+			total.faulted, total.faultAddr = true, r.faultAddr
 		}
 	}
 	return total

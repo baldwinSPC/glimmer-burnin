@@ -1,0 +1,52 @@
+# fabric-bw: link bandwidth and latency through libfabric, over whichever
+# provider the node lands on (#685). See runners/fabric-bw/README.md.
+#
+# THRESHOLDLESS BY DESIGN. Nothing has been measured with this runner yet, and
+# a floor written from a NIC's label fails every healthy node whose host
+# attachment is narrower than its wire (see pair-network-acceptance.yaml's
+# ib-write-bw floor for the measured case). Run it, promote a baseline with
+# `burnin baseline promote`, then gate fabricBandwidthGbps, fabricLatencyUs
+# and linkRateGbps on what the fleet actually does.
+#
+# What this sample DOES gate on, without a number: the provider. With
+# BURNIN_FABRIC_EXPECT_PROVIDER set, a node that lands on any other provider —
+# the silent fall back to tcp when the fast provider did not load — fails the
+# link (exit 1) with fabricProvider in the result.
+#
+# NOTE ON THE IMAGE. Not published yet, so spec.runner.image is REQUIRED and this
+# names a placeholder. Publishing follows verification on real hardware.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: fabric-bw
+spec:
+  kind: fabric-bw
+  scope: Pair
+  durationSeconds: 60
+  # The domain, the port under it and the route table must be the node's.
+  hostNetwork: true
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-fabric-bw:REPLACE-ME
+    # verbs and efa open the uverbs character devices; the mount makes them
+    # visible and privileged lets the container open them (see
+    # pair-network-acceptance.yaml for the measurement). A tcp-only fleet needs
+    # neither.
+    privileged: true
+    hostPaths:
+      - path: /dev/infiniband
+        mountPath: /dev/infiniband
+        readOnly: false
+        type: Directory
+    env:
+      # The provider this fleet must be on. Set it to the core provider name
+      # (verbs, efa, cxi, ...); verbs matches verbs;ofi_rxm.
+      - name: BURNIN_FABRIC_EXPECT_PROVIDER
+        value: verbs
+    # The runner's own control listener, NOT a fabtests port: fabtests'
+    # out-of-band listener accepts exactly one connection, and a probe would be
+    # taken as the peer.
+    readinessProbe:
+      tcpSocket:
+        port: 18520
+      periodSeconds: 2
+  thresholds: []

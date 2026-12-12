@@ -1,0 +1,29 @@
+6,600,1000000,-;Linux version 6.8.0
+3,601,2000000,-;NVRM: Xid (PCI:0000:01:00): 48, pid=0, DBE (double bit error) ECC Error
+3,602,3000000,-;NVRM: Xid (PCI:0000:02:00.0): 64, Row remapping failure
+3,603,4000000,-;NVRM: Xid: 119, GSP RPC timeout
+3,604,5000000,-;NVRM: Xid (PCI:0000:03:00): 9999, a code nobody reviewed
+3,605,6000000,-;NVRM: Xid (0000:01:00) 31 shape no driver generation printed
+3,606,7000000,-;nvidia-fabricmanager: Xid 74 escalated, critical
+3,610,10000000,-;amdgpu 0000:03:00.0: amdgpu: ring comp_1.0.0 timeout, signaled seq=100, emitted seq=102
+4,611,11000000,-;amdgpu 0000:03:00.0: amdgpu: ring gfx_0.0.0 timeout, but soft recovered
+3,612,12000000,-;amdgpu 0000:43:00.0: amdgpu: GPU reset(5) failed with error -22
+3,613,13000000,-;amdgpu 0000:03:00.0: amdgpu: {1}[Hardware Error]: Poison is created
+3,614,14000000,-;amdgpu 0000:03:00.0: amdgpu: GPU reset for umc RAS poison consumption is issued!
+3,615,15000000,-;amdgpu 0000:03:00.0: amdgpu: 1 new uncorrectable hardware errors detected in umc block
+3,616,16000000,-;amdgpu 0000:03:00.0: amdgpu: RAS records:129 exceed threshold:128
+4,617,17000000,-;amdgpu 0000:03:00.0: amdgpu: RAS records:116 exceeds 90% of threshold:128
+3,618,18000000,-;amdgpu 0000:03:00.0: amdgpu: SMU: No response msg_reg: 12 resp_reg: 0
+4,619,19000000,-;amdgpu 0000:03:00.0: amdgpu: SMU: I'm very busy for SMU message
+0,620,20000000,-;amdgpu 0000:03:00.0: amdgpu: ERROR: GPU over temperature range(SW CTF) detected!
+3,621,21000000,-;kfd: Failed to evict queues of process pid 4242
+4,622,22000000,-;amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:153 vmid:8 pasid:32770)
+6,623,23000000,-;amdgpu 0000:03:00.0: amdgpu: RAS: ras features enabled
+3,630,30000000,-;pcieport 0000:00:01.0: AER: Unsupported error message received from 0000:01:00.0
+2,631,31000000,-;{1}[Hardware Error]: event severity: fatal
+4,632,32000000,-;{2}[Hardware Error]: event severity: corrected
+2,633,33000000,-;arm-smmu-v3: Uncorrected error in translation unit
+0,634,34000000,-;Kernel panic - not syncing: Fatal hardware error!
+3,635,35000000,-;pcieport 0000:00:01.0: PCIe Bus Error: severity=Uncorrected (Fatal), type=Transaction Layer, (Receiver ID)
+4,636,36000000,-;pcieport 0000:00:01.0: PCIe Bus Error: severity=Corrected, type=Physical Layer, (Receiver ID)
+3,637,37000000,-;mlx5_core 0000:41:00.0: mlx5_crdump_collect: health poll failed

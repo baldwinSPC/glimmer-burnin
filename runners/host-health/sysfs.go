@@ -40,6 +40,45 @@ type aerSample struct {
 	// rolling over. They are the same measurand as NVML's replay counter, for
 	// hosts (or accelerators) where NVML cannot supply it.
 	replay int64
+
+	// pciReadable is whether the PCI device tree could be listed and held at
+	// least one device: only then does "no device exposes aer_dev_fatal" say
+	// something about the host rather than about our view of it.
+	pciReadable bool
+	// noAER is the kernel's own pci=noaer on the command line: AER is off.
+	noAER bool
+}
+
+// fatalAERAbsent is whether the runner has POSITIVELY established that this
+// host reports no fatal AER at all, which is the one case pcie_aer_fatal may be
+// declared n/a (#950): the kernel booted with pci=noaer, or the PCI tree was
+// read and no device in it exposes aer_dev_fatal. A tree that could not be
+// read establishes nothing, and the count is then omitted so a gate fails
+// closed.
+func (s aerSample) fatalAERAbsent() bool {
+	return s.noAER || (s.pciReadable && !s.haveFatal)
+}
+
+// kernelDisabledAER reports whether the kernel command line carries
+// pci=noaer (alone or among other pci= options). An unreadable command line
+// establishes nothing.
+func kernelDisabledAER(cmdlinePath string) bool {
+	data, err := os.ReadFile(cmdlinePath) //nolint:gosec // a fixed /proc path, or a test fixture
+	if err != nil {
+		return false
+	}
+	for _, arg := range strings.Fields(string(data)) {
+		v, ok := strings.CutPrefix(arg, "pci=")
+		if !ok {
+			continue
+		}
+		for _, opt := range strings.Split(v, ",") {
+			if opt == "noaer" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // probeAER sums the per-device AER counters the kernel exposes.
@@ -49,8 +88,12 @@ type aerSample struct {
 // test would blame on the fabric.
 func probeAER(sysfsRoot string) aerSample {
 	var s aerSample
+	if entries, err := os.ReadDir(filepath.Join(sysfsRoot, "bus", "pci", "devices")); err == nil && len(entries) > 0 {
+		s.pciReadable = true
+	}
 	devs, err := filepath.Glob(filepath.Join(sysfsRoot, "bus", "pci", "devices", "*"))
 	if err != nil {
+		s.pciReadable = false
 		return s
 	}
 	for _, dev := range devs {
@@ -116,6 +159,9 @@ func sumCounts(counts map[string]int64) int64 {
 func emitAER(out *emitter, before, after aerSample) {
 	if !after.present {
 		out.set("aer_status", "absent")
+		if after.fatalAERAbsent() {
+			out.set("pcie_aer_fatal", unmeasurableValue)
+		}
 		return
 	}
 	out.set("aer_status", "ok")
@@ -132,6 +178,9 @@ func emitAER(out *emitter, before, after aerSample) {
 	}
 	if d, ok := delta(before.fatal, after.fatal, before.haveFatal, after.haveFatal); ok {
 		out.setInt("pcie_aer_fatal", d)
+	} else if after.fatalAERAbsent() {
+		// Established, not assumed: see fatalAERAbsent. Otherwise omitted.
+		out.set("pcie_aer_fatal", unmeasurableValue)
 	}
 }
 
@@ -205,106 +254,6 @@ type nicSample struct {
 	// meaningless case indistinguishable from the alarming one.
 	fabricSaturated map[string]bool
 }
-
-// fabricCounters are the IB/RoCE error counters worth reading, with the width
-// each saturates at.
-//
-// THE SATURATION IS THE TRAP, and it fails towards certifying broken hardware.
-// The IB-spec PMA counters do not wrap — they PIN at their maximum and stay
-// there until something resets them. A port that has been throwing symbol errors
-// for a month sits at 65535 forever, so the delta across a burn-in window is
-// zero and the link reads as clean. That is a broken link reported as healthy,
-// which is the one direction this project never accepts.
-//
-// So a counter observed at its ceiling is not a measurement. It is reported
-// unmeasurable — the same rule the ECC probe already applies — and a threshold
-// on it then fails closed rather than passing on a zero that means "pegged".
-//
-// The hw_counters are driver-provided rather than IB-spec: they are 64-bit and
-// do not saturate in any practical time, so their ceiling is recorded as 0
-// meaning "no ceiling".
-var fabricCounters = []struct {
-	// dir is "counters" (IB-spec PMA) or "hw_counters" (driver-provided).
-	dir string
-	// file is the sysfs name; key is the runner's metric key.
-	file, key string
-	// ceiling is the saturating maximum, or 0 when the counter cannot saturate.
-	ceiling int64
-	// why says what a non-zero value means, for the log.
-	why string
-}{
-	// IB-spec PMA counters. Widths are from the InfiniBand Architecture
-	// Specification's PortCounters attribute.
-	{"counters", "symbol_error", "ib_symbol_errors", 65535,
-		"physical-layer errors on the wire: a cable, a transceiver, or a port"},
-	{"counters", "link_error_recovery", "ib_link_error_recovery", 255,
-		"the link retrained itself; a marginal physical link does this repeatedly"},
-	{"counters", "port_rcv_errors", "ib_port_rcv_errors", 65535,
-		"packets received with an error"},
-	{"counters", "port_rcv_remote_physical_errors", "ib_rcv_remote_physical_errors", 65535,
-		"the PEER reported a physical error — the fault is on the other end or in between"},
-	{"counters", "local_link_integrity_errors", "ib_local_link_integrity_errors", 15,
-		"local link integrity threshold exceeded; a very small ceiling, so it pegs quickly"},
-	{"counters", "excessive_buffer_overrun_errors", "ib_excessive_buffer_overruns", 15,
-		"flow control broke down; also a very small ceiling"},
-	{"counters", "port_xmit_discards", "ib_port_xmit_discards", 65535,
-		"packets dropped on transmit, usually congestion or a downed peer"},
-	{"counters", "VL15_dropped", "ib_vl15_dropped", 65535,
-		"subnet-management packets dropped"},
-
-	// Driver-provided. 64-bit, no practical ceiling.
-	{"hw_counters", "packet_seq_err", "roce_packet_seq_errors", 0,
-		"out-of-sequence packets: retransmission, and a direct drag on collective throughput"},
-	{"hw_counters", "out_of_sequence", "roce_out_of_sequence", 0,
-		"receiver saw a gap in the sequence"},
-	{"hw_counters", "out_of_buffer", "roce_out_of_buffer", 0,
-		"no receive buffer was available; the classic RoCE congestion signature"},
-	{"hw_counters", "rnr_nak_retry_err", "roce_rnr_nak_retries", 0,
-		"receiver-not-ready retries exhausted"},
-	{"hw_counters", "local_ack_timeout_err", "roce_local_ack_timeouts", 0,
-		"an acknowledgement never arrived"},
-	{"hw_counters", "rx_icrc_encapsulated", "roce_icrc_errors", 0,
-		"CRC failures on encapsulated RoCE frames — corruption on the wire"},
-
-	// Error counters the mlx5 RDMA driver registers in its Q-counter table
-	// (drivers/infiniband/hw/mlx5/counters.c: resp_cqe_error, req_cqe_error,
-	// req_remote_access_errors, resp_remote_access_errors,
-	// req_remote_invalid_request, resp_local_length_error,
-	// req_transport_retries_exceeded, req_rnr_retries_exceeded,
-	// implied_nak_seq_err). The *_flush_error counters are left out: a flush is
-	// normal at queue-pair teardown. Anything else a driver publishes is
-	// reported as evidence by emitRDMAHwCounters, not gated.
-	{"hw_counters", "req_cqe_error", "roce_req_cqe_errors", 0,
-		"a send-side work request completed in error"},
-	{"hw_counters", "resp_cqe_error", "roce_resp_cqe_errors", 0,
-		"a receive-side work request completed in error"},
-	{"hw_counters", "req_remote_access_errors", "roce_req_remote_access_errors", 0,
-		"the peer rejected our access to its memory"},
-	{"hw_counters", "resp_remote_access_errors", "roce_resp_remote_access_errors", 0,
-		"a peer tried to access memory it has no rights to"},
-	{"hw_counters", "req_remote_invalid_request", "roce_req_remote_invalid_requests", 0,
-		"the peer reported our request invalid"},
-	{"hw_counters", "resp_local_length_error", "roce_resp_local_length_errors", 0,
-		"an incoming message overran the posted receive buffer"},
-	{"hw_counters", "req_transport_retries_exceeded", "roce_req_transport_retries_exceeded", 0,
-		"transport retries exhausted: the peer or the path is gone"},
-	{"hw_counters", "req_rnr_retries_exceeded", "roce_req_rnr_retries_exceeded", 0,
-		"receiver-not-ready retries exhausted"},
-	{"hw_counters", "implied_nak_seq_err", "roce_implied_nak_seq_errors", 0,
-		"an implied NAK for a sequence error"},
-}
-
-// fabricHwCounterFiles is the set of hw_counters file names fabricCounters
-// already reads, for the generic evidence scan to skip.
-var fabricHwCounterFiles = func() map[string]bool {
-	m := map[string]bool{}
-	for _, c := range fabricCounters {
-		if c.dir == "hw_counters" {
-			m[c.file] = true
-		}
-	}
-	return m
-}()
 
 func (n nicSample) linkDownTotal() (int64, bool) {
 	if !n.present || !n.ethDownOK || !n.ibDownOK {

@@ -105,6 +105,30 @@ pair. It comes from reading the link's negotiated rate off a spec sheet rather
 than measuring the host behind it. Derive the gate from a measurement on the
 hardware you have.
 
+## Fabric counters (#948)
+
+Every fabric runner (ib-write-bw, gpudirect-rdma, nccl, nccl-rocm, fabric-bw,
+fabric-soak) reads the ports it exercises before and after the measurement
+with one shared reader, `internal/fabriccounters`, stamped into the Go runners
+as `zz_fabriccounters*.go` (`go run ./hack/fabriccountersstamp`; never edit a
+copy) and written again in C++ as nccl-rocm's `fabric_counters.h`. It reads
+the RDMA port `counters/` and `hw_counters/`, the netdev's ethtool statistics
+by driver (mlx5_core, bnxt_en: per-priority pause, FEC corrected bits and
+uncorrectable blocks, post-FEC frame errors) and the module EEPROM (temperature,
+lane power and bias, the module's own alarm flags; needs CAP_NET_ADMIN).
+
+- `fabricErrorDelta` (client or Group rank) and `serverFabricErrorDelta` (a
+  Pair's server end) sum the error-class counters that moved. Gate `Equal 0`
+  with `RequiredIfMeasurable`. Omitted when no error counter could be read.
+- A counter that went backwards or disappeared, or a port that vanished, makes
+  the run Error: the delta over the run does not exist.
+- Congestion (`fabricPauseFramesDelta`, `fabricEcnMarkedDelta`,
+  `fabricCnpSentDelta`, `fabricCnpHandledDelta`, `fabricOutOfSequenceDelta`)
+  is evidence. Pre-FEC corrections are gated as a rate, `fabricPreFecBer`, and
+  symbol errors as `fabricSymbolErrorRate`, per bit received.
+- fabric-soak also reads after every window and emits the series as the
+  `fabric-counters.jsonl` artifact, one line per port per window.
+
 ## How the two ends find each other
 
 The operator supplies the whole rendezvous contract — `BURNIN_ROLE`,

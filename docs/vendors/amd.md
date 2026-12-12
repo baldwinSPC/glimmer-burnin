@@ -1,84 +1,123 @@
 # AMD
 
-**No ROCm runner image is published by this project yet.** This page says what
-works today, what is planned, and how to run AMD hardware in the meantime — which
-is more than nothing, and considerably more than the coverage table alone
-suggests.
+The Kubernetes operator and bare-metal CLI select the following ROCm images
+for AMD nodes. All five are published for Linux amd64 at `v0.1.0`. Their OCI
+revision labels point to the source tested on one Strix Halo GPU (gfx1151).
+The measurements and driver details are in [the qualification commit](https://github.com/baldwinSPC/glimmer-burnin/commit/368e98649b377b49de61404fc4b02a7e46414533).
 
-## Coverage
-
-| Kind | Measures | State |
+| Kind | Measurement | GPU targets in the image |
 |---|---|---|
-| `memory-stress` | host DIMM stress | **shipped** (vendor-free) |
-| `ib-write-bw` | RDMA write bandwidth over verbs | **shipped** (vendor-free) |
-| `tcp-baseline` | plain TCP throughput and retransmits | in tree (vendor-free) |
-| `disk-io` | storage throughput and latency | in tree (vendor-free) |
-| `memory-bw` | device bandwidth | planned — TransferBench image |
-| `nccl` | collective bandwidth | planned — rccl-tests image |
-| `host-health` | amdgpu RAS counters | planned |
-| `rvs-diag` | ROCm Validation Suite wrapper | planned |
-| `gpu-burn`, `thermal-soak`, `clockprobe` | compute and thermal soak | later — RVS `gst`/`iet` wrappers |
-| `gemm-sweep`, `power-swing` | per-precision matrix-core GEMM; load transients | in tree, unverified on hardware — `runners/gemm-sweep-rocm`, `runners/power-swing-rocm` |
-| `compute-smoke`, `gpudirect-rdma`, `dcgm-diag` | — | not applicable; NVIDIA-specific |
+| `compute-smoke` | Matrix-core GEMM with a host reference | gfx1151, gfx1100 |
+| `memory-bw` | Host/device copies and device memory bandwidth | gfx1151, gfx1100, gfx942 |
+| `clockprobe` | Sustained GPU clock under load | gfx1151, gfx1100, gfx942 |
+| `gpu-burn` | Sustained compute and result checks | gfx1151, gfx1100, gfx942 |
+| `thermal-soak` | Thermal, clock and power behaviour under load | gfx1151, gfx1100, gfx942 |
 
-## What works today
+The published name is `ghcr.io/baldwinspc/glimmer-burnin-<kind>-rocm:v0.1.0`.
+These pins predate the runner change that reports an Error when a positive
+GPU allocation yields zero visible devices. That change needs a new runner
+image release. Qualification on gfx1100, gfx942 and multi-GPU machines is still open. AMD
+`compute-smoke` exercises a different instruction path from NVIDIA FP4 smoke.
+`gemm-sweep` and `power-swing` have AMD runners in tree (`runners/gemm-sweep-rocm`,
+`runners/power-swing-rocm`), unverified on hardware and unpublished.
+The RCCL implementation for `nccl` is in `runners/nccl-rocm` and requires a
+site-supplied image. AMD has no built-in `dcgm-diag` or GPU `host-health` image.
+Host memory, storage and fabric tests can also be used on AMD nodes.
 
-The four vendor-neutral kinds run on AMD nodes **now**, unmodified. That covers
-host memory, the RDMA fabric, the TCP path and storage — and a node failing any
-of those is worth pulling from service regardless of what its accelerators are.
-
-`ib-write-bw` is the one worth emphasising: it measures the wire through verbs
-and never opens a vendor context, so an AMD node's fabric is as measurable today
-as an NVIDIA node's.
-
-## Running AMD accelerators in the meantime
-
-Point a kind at your own image. The runner contract is four exit codes and
-`key=value` lines on stdout; anything obeying it works, and nothing about this
-operator is NVIDIA-specific.
+## Running a bandwidth test
 
 ```yaml
 spec:
   kind: memory-bw
-  runner:
-    imagesByVendor:
-      - vendor: nvidia
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.7.1
-      - vendor: amd
-        image: registry.example.com/our-transferbench:v1
   resources:
     limits:
       amd.com/gpu: 1
 ```
 
+In Kubernetes the AMD device plugin advertises the resource and makes the
+allocated devices available to the pod. On bare metal the CLI translates the
+request into access to `/dev/kfd` and `/dev/dri`. Check the permissions of
+`/dev/kfd` and the render nodes on the target. For group-only devices, add the
+owning GIDs under `spec.runner.supplementalGroups` for the non-root runner.
+Bare-metal GPU access covers all visible GPUs of the requested vendor.
+
+For tests that span vendors, each image entry can declare its own resource
+requirements. Start without a bandwidth threshold, then measure a baseline for
+each SKU and topology. [Mixed-fleet sample](../../config/samples/mixed-fleet.yaml)
+
+`rvs-diag`, a ROCm Validation Suite wrapper, is in tree and unverified on
+hardware. RVS is built from source and bundled in the image; see its
+[licensing](../../runners/rvs-diag/README.md#licensing).
+
 **AGFHC is proprietary** and cannot be redistributed here. A site that has
-licensed it wraps it in an image and points a kind at it — the same pattern
-`dcgm-diag` uses for site-supplied DCGM.
+licensed it wraps it in an image and points a kind at it, the same pattern
+`dcgm-diag` uses for site-supplied DCGM. See [AGFHC: a site-built
+image](#agfhc-a-site-built-image) below.
 
-The upstreams the planned images will be built from are all permissively
-licensed, and a site can use them directly today:
+The upstreams behind the AMD images are permissively licensed:
 
-| Tool | Licence | Would become |
+| Tool | Licence | Becomes |
 |---|---|---|
-| ROCm Validation Suite (RVS) | MIT | `rvs-diag` |
+| ROCm Validation Suite (RVS) | MIT; its `mem` module NCSA; links the distro's GPL libpci; `babel` (BabelStream) left out — see [`rvs-diag`](../../runners/rvs-diag/README.md#licensing) | `rvs-diag` (RVS bundled) |
 | rccl-tests | BSD-3-Clause | the `nccl` AMD image |
 | TransferBench | MIT | the `memory-bw` AMD image |
 
-## Node requirements
+## AGFHC: a site-built image
 
-- A device plugin advertising `amd.com/gpu`. The fingerprint derives the vendor
-  from that resource's DNS domain even on a node with no labels at all.
-- `/dev/kfd` and `/dev/dri` reachable by the pod. Declare them through
-  `spec.runner.hostPaths` — that is the only way a runner pod reaches the node's
-  filesystem, and a test that declares nothing gets no volumes.
+AMD's AGFHC is the vendor's qualification suite for Instinct parts. It is
+proprietary: this project neither bundles nor redistributes it, no image here
+contains it, and none ever will (the licence policy is permissive-only). What
+follows is the shape a **site** builds for itself, once it holds the licence. It
+is a recipe for the wrapper, not a wrapper: this repository holds no AGFHC
+binary, documentation or output sample, so it cannot say how AGFHC is invoked or
+what it prints, and **the mapping below is the site's to write and verify**.
 
-## Thresholds
+1. **Base the image on the site's own AGFHC install**, in a registry the site
+   controls, and keep it private. Nothing about it may reach a public registry.
+2. **Add an entrypoint that speaks the runner contract**, and nothing else is
+   required of the image:
 
-Do not port NVIDIA numbers. A bandwidth floor that is right for one vendor's
-part is meaningless for the other's, and the failure mode is a healthy node
-condemned by a threshold nobody measured. Run thresholdless, look at the fleet,
-then gate.
+   | exit | meaning |
+   |---|---|
+   | `0` | AGFHC ran and every test it was asked for passed |
+   | `1` | AGFHC ran and a test failed — a verdict about the part |
+   | `2` | the suite does not apply to this part, **and** stdout carries a line starting `AGFHC_SKIP:` |
+   | `3` | anything else: AGFHC absent, crashed, timed out, no results, results unreadable |
 
-Counters are the exception and are safe from day one: `ioErrors`,
-`tcpRetransmits` and `eccErrors` are zero on a healthy part regardless of who
-made it.
+   Metrics are `key=value` lines on stdout before one final marker line
+   (`AGFHC_PASS`, `AGFHC_FAIL: <reason>`, `AGFHC_ERROR: <reason>`). The rules that
+   matter are the ones [`dcgm-diag`](../../runners/dcgm-diag/README.md) and
+   [`rvs-diag`](../../runners/rvs-diag/README.md) learned:
+   - **Never trust the process exit code alone.** Decide from the suite's own
+     result records, and treat "exit 0, no records for a requested test" as `3`.
+   - **Never pass on missing output.** A test that wrote nothing, a truncated
+     result file, or a device with no result is `3`, not `0`.
+   - **Exit 1 is only for something measured about the part.** A missing
+     licence file, no device node, a driver error or a timeout is `3`: the
+     operator never retries a `Fail`, so a wrong `1` indicts a healthy node.
+   - **Declare a skip, do not just exit it.** Exit 2 without an `AGFHC_SKIP:`
+     line is an Error.
+   - Bound the run at `BURNIN_DURATION_SECONDS` yourself, so the pod's deadline
+     never `SIGKILL`s it with its results unwritten.
+3. **Point a kind at it**, per vendor:
+
+   ```yaml
+   spec:
+     kind: custom            # or a profile entry that selects the image by vendor
+     runner:
+       image: registry.example.com/site-agfhc-wrapper:1.0
+       hostPaths:
+         - {path: /dev/kfd, mountPath: /dev/kfd, readOnly: false, type: CharDevice}
+         - {path: /dev/dri, mountPath: /dev/dri, readOnly: false, type: Directory}
+     resources:
+       limits:
+         amd.com/gpu: 8
+   ```
+
+4. **Prove the wrapper before trusting it**: run it against a healthy node, a
+   node with a deliberately broken input (no `/dev/kfd`, an unreadable result
+   file) and a kill mid-run, and check each lands on the exit code above. A
+   wrapper that has only ever seen a healthy node has not been tested.
+
+Thresholds do not port to or from this suite either: start without them and
+measure a baseline, as for any other AMD test.

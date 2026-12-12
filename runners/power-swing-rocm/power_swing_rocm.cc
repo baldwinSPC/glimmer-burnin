@@ -29,6 +29,25 @@
 // reading: a dip shows up as a step down the ladder, at the 250 ms sampling
 // cadence. A droop shorter than one DPM transition is below what this can see.
 //
+// GROUP SCOPE: THE RACK START BARRIER
+// ----------------------------------
+// At Group scope (BURNIN_NRANKS set) every rank meets at the start barrier in
+// rack_barrier.h, byte-identical with runners/power-swing's copy: once each
+// rank's devices are set up and idle, the root measures every rank's clock
+// against its own and releases them all at one instant on each rank's own
+// clock. Every node's first OFF -> ON ramp then lands together, and the later
+// ones stay on the same grid, so the rack's feed sees the SUM of the steps.
+// The achieved alignment is reported (sync_barrier_skew_bound_ms), not
+// claimed. A rank that cannot meet the others is an Error: it stepped nothing.
+//
+// PULSE MODE
+// ----------
+// BURNIN_POWER_SWING_MODE=pulse runs the millisecond step train in
+// pulse_train_rocm.h instead: the CUDA image's pulse mode, ported, sharing its
+// configuration rules, grid, verdict order and rack-alignment figures through
+// the byte-identical pulse_core.h. Any other mode but soak is refused rather
+// than answered with a different test reported as the one asked for.
+//
 // THRESHOLDLESS ON THE SWING EVIDENCE, EXACTLY AS ON NVIDIA
 // ---------------------------------------------------------
 // This kind gates on CORRECTNESS ONLY — a miscompare or a non-finite value in
@@ -37,10 +56,16 @@
 // transient on this project's hardware, so there is no calibrated floor to
 // gate on, and an uncalibrated one fails healthy nodes on noise.
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
 #include <string>
 
+#include "pulse_train_rocm.h"
+#include "rack_barrier.h"
+#include "ecc_gate.h"
 #include "soak_core_rocm.h"
 
 namespace {
@@ -78,21 +103,38 @@ const soak::Keys kKeys = {
     /*tflops=*/"sustained_throughput_tflops=",
 };
 
+// sleepUntilRealtime blocks until CLOCK_REALTIME reaches ns: the barrier's
+// start is expressed on this rank's own wall clock.
+void sleepUntilRealtime(long long ns) {
+	timespec ts{};
+	ts.tv_sec = static_cast<time_t>(ns / 1000000000LL);
+	ts.tv_nsec = static_cast<long>(ns % 1000000000LL);
+	while (clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
+	}
+}
+
 }  // namespace
 
 static int runMain() {
 	std::string cfgErr;
 
+	// ── mode ────────────────────────────────────────────────────────────────
+	// "soak" (the default) is the seconds-scale swing below; "pulse" is the
+	// millisecond step train (pulse_train_rocm.h). Anything else would be a
+	// different test reported as the one asked for.
+	if (const char *mode = std::getenv("BURNIN_POWER_SWING_MODE");
+	    mode != nullptr && *mode != '\0' && std::strcmp(mode, "soak") != 0) {
+		if (std::strcmp(mode, "pulse") == 0) return pulse::run();
+		return soak::errored(kKeys, std::string("BURNIN_POWER_SWING_MODE=\"") + mode +
+		                                "\" is neither \"soak\" nor \"pulse\"; hardware unjudged");
+	}
+
 	// ── scope ───────────────────────────────────────────────────────────────
-	// power-swing is on the operator's groupCapableKinds because the CUDA
-	// image's pulse mode joins a rack-wide start barrier (rack_barrier.h). This
-	// image has no pulse mode and no barrier, so a Group test that dispatches it
-	// is refused here rather than run as N unsynchronised node soaks reported as
-	// one rack step.
-	if (const char *nr = std::getenv("BURNIN_NRANKS"); nr != nullptr && *nr != '\0') {
-		return soak::errored(kKeys, "BURNIN_NRANKS is set, so this is a Group-scope run, and power-swing-rocm "
-		                            "has no rack start barrier to join; run it at Node "
-		                            "scope — hardware unjudged");
+	// Group scope (BURNIN_NRANKS set) joins the rack start barrier. Without it
+	// this is the per-node duty cycle, unchanged.
+	rackbarrier::Config barrier;
+	if (!rackbarrier::resolveConfig([](const char *k) { return std::getenv(k); }, &barrier, &cfgErr)) {
+		return soak::errored(kKeys, "group start barrier: " + cfgErr);
 	}
 
 	// ── duty-cycle configuration ────────────────────────────────────────────
@@ -171,10 +213,40 @@ static int runMain() {
 	duty.offSeconds = offSeconds;
 	duty.rampWindowSeconds = rampWindowSeconds;
 
+	// The root's listener opens NOW, before device setup, so a worker that is
+	// set up first finds a backlog to wait in rather than a refused connection.
+	int barrierFd = -1;
+	if (barrier.enabled && barrier.rank == 0) {
+		barrierFd = rackbarrier::listenOn(barrier.port, &cfgErr);
+		if (barrierFd < 0) return soak::errored(kKeys, "group start barrier: " + cfgErr);
+	}
+	if (barrier.enabled) {
+		duty.startGate = [&barrier, &barrierFd]() -> std::string {
+			rackbarrier::Outcome bo;
+			std::string err;
+			const bool ok = barrier.rank == 0
+			                    ? rackbarrier::runRoot(barrierFd, barrier, rackbarrier::realtimeNs, &bo, &err)
+			                    : rackbarrier::runWorker(barrier, rackbarrier::realtimeNs, &bo, &err);
+			barrierFd = -1;  // runRoot closes the listener on every path
+			if (!ok) return "group start barrier: " + err;
+			std::printf("sync_barrier_wait_ms=%.3f\n", bo.waitNs / 1e6);
+			if (barrier.rank == 0) {
+				// The group's own figures, from the one rank that measured every clock.
+				std::printf("sync_barrier_ranks=%d\n", bo.ranks);
+				std::printf("sync_barrier_skew_bound_ms=%.3f\n", bo.skewBoundNs / 1e6);
+				std::printf("sync_barrier_clock_offset_max_ms=%.3f\n", bo.offsetMaxNs / 1e6);
+			}
+			std::fflush(stdout);
+			sleepUntilRealtime(bo.startNs);
+			return "";
+		};
+	}
+
 	const soak::Measurement m =
 	    soak::run(kKeys, kDeviceFold, durationSeconds, static_cast<int>(matrixN), &duty);
 	// #755: the bucketed series and event log, whatever the outcome below.
 	if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
+	if (m.fail) return soak::fail(kKeys, m.error);
 	if (m.skip) return soak::skip(kKeys, m.error);
 	// A device that faulted after it was measured is the runner's own Fail,
 	// never an Error: an Error is retried, and the retry can pass.
@@ -202,6 +274,14 @@ static int runMain() {
 		return soak::fail(kKeys,
 		                  std::to_string(m.nonfinite) + " non-finite value(s) in the result under load");
 	}
+	// Data the part could not protect, gpu-burn-rocm's rule (ecc_gate.h, #950):
+	// m.eccErrors is the ue + de delta. Not a swing threshold.
+	if (std::string why; eccgate::judge(m.eccKnown, m.eccErrors, eccgate::kAmdUncorrectable, &why)) {
+		return soak::fail(kKeys, why);
+	}
+	// The same rule per block (amd_ras.h, #953): it still holds when one block
+	// is unreadable and the summed counter above is therefore unknown.
+	if (m.rasFail) return soak::fail(kKeys, m.rasReason);
 	return soak::pass(kKeys);
 }
 

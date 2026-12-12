@@ -202,9 +202,27 @@ func run() int {
 	}
 
 	after := readNVMeHealth(nvmeSysRoot, nvmeDevRoot, readSmartLog)
-	reportNVMe(before, after)
-	reportAll(outs)
+	report(before, after, outs)
 	return finish(outs)
+}
+
+// reached reports whether a directory's run got as far as moving data to the
+// device. Every exit before that — no free-space reading, the reserve refusal,
+// a leftover file, an open that failed — measured nothing, and its counters are
+// zeros nobody took (#1015).
+func (o outcome) reached() bool { return o.write.bytes > 0 }
+
+// report emits the run's metrics. The drives' health is a before-and-after
+// reading around THIS run's I/O, so a run in which no directory reached the
+// device has nothing to attribute to it and reports none of it.
+func report(before, after []driveHealth, outs []outcome) {
+	for _, o := range outs {
+		if o.reached() {
+			reportNVMe(before, after)
+			break
+		}
+	}
+	reportAll(outs)
 }
 
 // finish prints the one marker for the run and returns its exit code. The worst
@@ -277,10 +295,26 @@ func measureDir(dir string, cfg config, window time.Duration) outcome {
 
 	logf("disk-io: %s, %d MiB in %d KiB blocks, %s free", target, cfg.sizeMB, cfg.blockKB, humanBytes(free))
 
+	// The kernel-log watch spans the whole load (write, read, random read) and
+	// is published on every exit below, so an NVMe timeout or controller reset
+	// during THIS test's window is attributed to it and nothing earlier is. The
+	// reader and signature table are the shared ones in zz_kernsig.go.
+	//
+	// It is published only once the write has reached the device: the refusals
+	// and open failures below the watch measured nothing, and a zero count of a
+	// window in which no I/O ran is not a measurement (#1015).
+	reached := false
+	defer watchKernelLog(func(key, value string) {
+		if reached {
+			metric(key, value)
+		}
+	})()
+
 	writeDeadline, deadline := passDeadlines(time.Now(), window)
 
 	write, werr := writePass(target, cfg.totalBytes, cfg.block, writeDeadline)
 	o.write = write
+	reached = o.reached()
 
 	// CLEANUP IS ARMED ONLY FOR A FILE THIS RUN CREATED, and that is why it is
 	// registered HERE rather than before the write.
@@ -430,10 +464,14 @@ func worst(vals []opt[float64], higher bool) (float64, bool) {
 func reportAll(outs []outcome) {
 	var dirs []string
 	var wbw, rbw, lat, p99, iops, rp99, steady, cov []opt[float64]
-	errs, ran, depth := 0, false, 0
+	errs, ran, depth, allReached := 0, false, 0, true
 	for _, o := range outs {
 		dirs = append(dirs, o.dir)
-		errs += o.write.errors + o.read.errors + o.rnd.errors
+		if o.reached() {
+			errs += o.write.errors + o.read.errors + o.rnd.errors
+		} else {
+			allReached = false
+		}
 
 		var w, r opt[float64]
 		if o.write.bytes > 0 && o.write.elapsed > 0 {
@@ -499,13 +537,21 @@ func reportAll(outs []outcome) {
 		metric("randReadP99LatencyUs", trim(v))
 	}
 
-	// Always emitted, including zero. Unlike bandwidth, a zero here IS a
-	// measurement: the run reached the device and counted no errors, which is
-	// exactly what a gate of `ioErrors Equal 0` needs to see to pass a healthy
-	// node. It is the sum over EVERY pass of every directory, the random-read
-	// pass included: it used to be printed once, before that pass, so a run
-	// that failed there left ioErrors=0 beside exit 1.
-	metric("ioErrors", strconv.Itoa(errs))
+	// Emitted including zero once every directory reached the device. Unlike
+	// bandwidth, a zero here IS a measurement: the run reached the device and
+	// counted no errors, which is exactly what a gate of `ioErrors Equal 0` needs
+	// to see to pass a healthy node. It is the sum over EVERY pass of every
+	// directory, the random-read pass included: it used to be printed once,
+	// before that pass, so a run that failed there left ioErrors=0 beside exit 1.
+	//
+	// A directory that never reached the device counted nothing, so its zero is
+	// not a measurement: with one in the run the sum is reported only when it is
+	// already above zero, a floor that is real however the rest would have gone.
+	// A run where none reached it — the reserve refusal is the common case —
+	// prints no ioErrors at all (#1015).
+	if allReached || errs > 0 {
+		metric("ioErrors", strconv.Itoa(errs))
+	}
 }
 
 // onlyRan keeps the per-directory values of the directories that reached the
@@ -544,3 +590,21 @@ func isExistErr(err error) bool {
 }
 
 func trim(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
+
+// watchKernelLog opens the shared kernel-log watch at the tail of
+// BURNIN_KMSG_PATH (default /dev/kmsg) and returns the function that drains it
+// and publishes the window's counters through set. When the log cannot be read
+// the counters are absent and xid_source says why, which fails a gate on them
+// closed.
+func watchKernelLog(set func(key, value string)) func() {
+	path := envOr("BURNIN_KMSG_PATH", "/dev/kmsg")
+	w, openErr := kmwStart(path, kmwOptionsFromEnv())
+	return func() {
+		var drainErr error
+		if w != nil {
+			drainErr = w.Drain()
+			defer w.Close()
+		}
+		kmwEmit(set, path, w, openErr, drainErr)
+	}
+}

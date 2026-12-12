@@ -138,6 +138,13 @@ func (s *suite) readAll(r io.Reader, name string) error {
 	}
 }
 
+// probeHost reads the machine the CLI is running on. A variable so a test can
+// hand it a simulated machine (internal/simdevice) instead: the vendor that
+// picks a runner image, and the fingerprint an envelope carries, both come from
+// here, and a test that could only ever see the CI runner's own hardware could
+// exercise neither for any part that runner is not.
+var probeHost = func() hostinfo.Host { return hostinfo.Probe(hostinfo.Options{}) }
+
 // buildPlan resolves a profile into something localrun can execute.
 func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.Rendezvous) (localrun.Plan, []string, error) {
 	profile, err := s.profile(profileName)
@@ -149,11 +156,12 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// alternative — probing inside Translate — would make translation depend on
 	// the machine it happens to run on, and would re-answer the same question
 	// per test.
-	h := hostinfo.Probe(hostinfo.Options{})
+	h := probeHost()
 	p := localrun.Plan{
 		Node:              node,
-		Vendor:            vendorOf(h),
+		Vendors:           vendorsOf(h),
 		HostIP:            h.PrimaryIP,
+		PCIAccelerators:   acceleratorsByVendor(h),
 		FailFast:          profile.Spec.FailFast,
 		MinimumEvidence:   minimumEvidence(profile.Spec.MinimumEvidence),
 		RetryOnErrorLimit: retries,
@@ -195,6 +203,9 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 
 			warnings = append(warnings, clusterOnlyFields(cell.Name, cell.Spec, rz)...)
 			warnings = append(warnings, unresolvableEnvWarnings(p, cell.Name, cell.Spec)...)
+			// Every cell of a staged entry joins the entry's stage, as in the
+			// operator; pkg/localrun runs the stage's members concurrently.
+			cell.Stage = pt.Stage
 			p.Tests = append(p.Tests, cell)
 		}
 	}
@@ -212,9 +223,26 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseUnreachableAxes(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	// Mixed-load stages: refused here by the operator's rules, and each
+	// stage's combined window pinned onto its members, so the plan (and its
+	// digest) says what will run. pkg/localrun runs the members together.
+	if err := plan.PlanStages(p.Tests); err != nil {
+		return localrun.Plan{}, nil, fmt.Errorf("profile %s: %w", profile.Name, err)
+	}
+	// The CRD's capability enum (#302: SYSLOG only), which no apiserver
+	// enforces here — without this, a value the operator would never admit
+	// would reach the runtime as --cap-add.
+	if err := plan.RefuseUnsupportedCapabilities(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	// And the operator's refusal of capabilities without uid 0 (#567), which
 	// means as little under --cap-add as under a pod's securityContext.
 	if err := plan.RefuseCapabilitiesWithoutRunAsUserZero(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
+	// A dcgm-diag level that cannot fit its durationSeconds, refused before a
+	// container starts. GPU count is unknown here, so the 4-GPU basis.
+	if err := plan.RefuseDCGMDurationBelowLevel(p.Tests, 0); err != nil {
 		return localrun.Plan{}, nil, err
 	}
 	// fromBaseline resolves here, before anything runs, through the same
@@ -240,7 +268,20 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseMisplacedCycle(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	if err := plan.RefuseMisplacedThermalCycle(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	for _, t := range p.Tests {
+		// A thermal cycling soak (#943) is a loop of load windows, cool-downs
+		// and health checks the operator drives across pods (and, with a
+		// power cycle, across reboots). One container here would run the
+		// load and drop the cycling silently, so it is refused instead.
+		if t.Spec.Soak != nil && t.Spec.Soak.ThermalCycle != nil {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q sets spec.soak.thermalCycle, which `burnin run` does not support: the cool-downs, "+
+					"health checks and optional power cycles between load windows are driven by the operator — "+
+					"run it through the operator", t.Name)
+		}
 		// node-cycle reboots or power-cycles the host it would be running on,
 		// and only the operator can drive a loop across that (#764).
 		if t.Spec.Kind == api.KindNodeCycle {
@@ -253,7 +294,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 			return localrun.Plan{}, nil, fmt.Errorf(
 				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+
 					"Kubernetes Secret labelled %s, and there is none on bare metal — run it through the operator",
-				t.Name, api.KindRedfishOOB, api.BMCCredentialLabel)
+				t.Name, api.KindRedfishOOB, api.BMCCredentialLabelKey())
 		}
 	}
 	// And the host-access deny-lists, which nothing else checks here: these
@@ -347,7 +388,7 @@ func clusterOnlyFields(name string, spec api.BurnInTestSpec, rz *localrun.Rendez
 		if rz == nil || rz.Rank == nil {
 			out = append(out, fmt.Sprintf(
 				"%s is Group-scope and no --rank was given: it will run with BURNIN_RANK unset, which a "+
-					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n on each "+
+					"fabric runner treats as not-applicable and skips — pass --rank i --nranks n --collective-id ID on each "+
 					"machine (--root <ip> on every rank but 0), then `burnin merge` the records", name))
 		}
 	case api.ScopeRack:
@@ -389,29 +430,25 @@ func unresolvableEnvWarnings(p localrun.Plan, name string, spec api.BurnInTestSp
 	return out
 }
 
-// vendorOf is this machine's accelerator vendor, read off the PCI bus.
-//
-// It decides which image a test resolves to, so the operator and this path must
-// answer the same question from equally authoritative sources: the operator asks
-// a NodeFingerprint, which derives the vendor from the DNS domain of a device
-// plugin's label or resource; here there is no apiserver, so it is read from the
-// hardware itself.
-//
-// EMPTY IS THE HONEST ANSWER when nothing is found, and it is not a mismatch —
-// pkg/runnerimages.Resolve treats an unknown vendor exactly as it did before
-// vendors existed. Only the FIRST accelerator is consulted, matching the
-// operator's own vendorOf; a host with two vendors' cards in it is a case
-// neither side handles yet and neither should pretend to.
-//
-// It takes an ALREADY-PROBED host so buildPlan can take the vendor and the
-// primary IP from one probe rather than two.
-func vendorOf(h hostinfo.Host) string {
-	for _, a := range h.Accelerators {
-		if a.Vendor != "" {
-			return a.Vendor
-		}
+// acceleratorsByVendor counts the accelerators the PCI bus lists, per vendor.
+func acceleratorsByVendor(h hostinfo.Host) map[string]int {
+	if len(h.Accelerators) == 0 {
+		return nil
 	}
-	return ""
+	out := map[string]int{}
+	for _, a := range h.Accelerators {
+		out[a.Vendor]++
+	}
+	return out
+}
+
+// vendorsOf preserves the PCI inventory so a profile can select either GPU on a hybrid host.
+func vendorsOf(h hostinfo.Host) []string {
+	var vendors []string
+	for _, a := range h.Accelerators {
+		vendors = append(vendors, a.Vendor)
+	}
+	return vendors
 }
 
 // baselineSource reads fromBaseline entries from --baseline-library by key,
