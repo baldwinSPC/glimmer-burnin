@@ -451,6 +451,9 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		// either fails closed on every node forever while reading as a hardware
 		// verdict.
 		"achievedTflops":    {UnitTeraflops, ThresholdUseAcceptance},
+		"wallTflops":        {UnitTeraflops, ThresholdUseEvidence},
+		"kernelDutyPct":     {UnitPercent, ThresholdUseEvidence},
+		"powerCapSamples":   {UnitNone, ThresholdUseEvidence},
 		"maxRelativeError":  {UnitNone, ThresholdUseAcceptance},
 		"gemmPrecision":     {UnitNone, ThresholdUseEvidence},
 		"gemmShape":         {UnitNone, ThresholdUseEvidence},
