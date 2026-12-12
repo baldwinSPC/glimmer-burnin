@@ -52,12 +52,12 @@ func (r *BurnInRunReconciler) refuseUnlabelledBMCCredentials(ctx context.Context
 		if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: rf.CredentialsSecret}, &s); err != nil {
 			return fmt.Errorf("test %q: BMC credential secret %q: %w", t.Name, rf.CredentialsSecret, err)
 		}
-		if s.Labels[burninv1alpha1.BMCCredentialLabel()] != "true" {
+		if s.Labels[burninv1alpha1.BMCCredentialLabelKey()] != "true" {
 			return fmt.Errorf("test %q: secret %s/%s is not labelled %s: \"true\", so it is refused — "+
 				"the label is the opt-in that lets the operator hand this Secret to a runner that sends it to a BMC; "+
 				"label it if that is what it is for: kubectl label secret %s %s=true",
-				t.Name, namespace, rf.CredentialsSecret, burninv1alpha1.BMCCredentialLabel(),
-				rf.CredentialsSecret, burninv1alpha1.BMCCredentialLabel())
+				t.Name, namespace, rf.CredentialsSecret, burninv1alpha1.BMCCredentialLabelKey(),
+				rf.CredentialsSecret, burninv1alpha1.BMCCredentialLabelKey())
 		}
 		for _, k := range []string{redfishUsernameKey, redfishPasswordKey} {
 			if len(s.Data[k]) == 0 && s.StringData[k] == "" {

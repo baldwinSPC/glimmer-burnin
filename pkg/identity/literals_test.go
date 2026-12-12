@@ -28,6 +28,28 @@ var fixedIdentifiers = []string{
 	APIGroup + "/model-baseline/v1", // schema
 }
 
+// deprecatedConstants are the default-domain key constants kept so Go
+// importers keep compiling, each marked Deprecated beside its function. They
+// are exempt by package directory and name, and nothing else is: tests pin
+// each to its function's default output.
+var deprecatedConstants = map[string]bool{
+	"api/v1alpha1.AnnotationCordonOwner":        true,
+	"api/v1alpha1.AnnotationFabricRails":        true,
+	"api/v1alpha1.AnnotationFailureHold":        true,
+	"api/v1alpha1.AnnotationHeatExpected":       true,
+	"api/v1alpha1.AnnotationLoadedSince":        true,
+	"api/v1alpha1.AnnotationNodePowerWatts":     true,
+	"api/v1alpha1.AnnotationPowerFeeds":         true,
+	"api/v1alpha1.AnnotationPriorUnschedulable": true,
+	"api/v1alpha1.AnnotationReleaseHold":        true,
+	"api/v1alpha1.BMCCredentialLabel":           true,
+	"api/v1alpha1.DefaultFailureTaintKey":       true,
+	"api/v1alpha1.LabelRequalify":               true,
+	"api/v1alpha1.LabelScaleUpDomain":           true,
+	"api/v1alpha1.LabelTray":                    true,
+	"pkg/localrun.LabelRun":                     true,
+}
+
 // bareDomainAllowed lists the files allowed a bare "glimmer.ai" or
 // "burnin.glimmer.ai" literal, and why.
 var bareDomainAllowed = map[string]string{
@@ -70,7 +92,11 @@ func TestNoKeyLiteralsOutsideIdentity(t *testing.T) {
 			return err
 		}
 		checked++
+		dir := filepath.ToSlash(filepath.Dir(rel))
 		ast.Inspect(f, func(n ast.Node) bool {
+			if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Names) == 1 && deprecatedConstants[dir+"."+vs.Names[0].Name] {
+				return false
+			}
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				return true

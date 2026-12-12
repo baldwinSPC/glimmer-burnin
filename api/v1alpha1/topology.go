@@ -17,14 +17,14 @@ import (
 //
 // One key each:
 //
-//   - LabelScaleUpDomain(), a LABEL, because a node is in at most one scale-up
+//   - LabelScaleUpDomainKey(), a LABEL, because a node is in at most one scale-up
 //     domain and a label can be selected on (spec.target.nodeSelector).
-//   - AnnotationFabricRails() and AnnotationPowerFeeds(), ANNOTATIONS, because a
+//   - AnnotationFabricRailsKey() and AnnotationPowerFeedsKey(), ANNOTATIONS, because a
 //     node sits on several of each (one rail per NIC in a rail-optimised
 //     fabric; an A and a B feed behind dual-corded PSUs) and a label value
 //     cannot hold a list.
 
-// LabelScaleUpDomain is a NODE label naming the scale-up domain a node
+// LabelScaleUpDomainKey is a NODE label naming the scale-up domain a node
 // belongs to: the set of nodes whose accelerators share one NVLink or XGMI
 // fabric (for example one NVL72 rack's 18 compute trays). Nodes in one domain
 // are tested together: a Rack- or Group-scope run whose targets take only part
@@ -36,20 +36,35 @@ import (
 // label of any vendor domain, e.g. one published by GPU feature discovery).
 // It never overwrites a value that is already there, so an administrator's
 // label wins; to re-derive it after recabling, remove it.
-func LabelScaleUpDomain() string { return identity.Key("scale-up-domain") }
+func LabelScaleUpDomainKey() string { return identity.Key("scale-up-domain") }
 
-// AnnotationFabricRails is a NODE annotation listing, comma-separated, the
+// LabelScaleUpDomain is LabelScaleUpDomainKey() under the default label domain.
+//
+// Deprecated: use LabelScaleUpDomainKey(); correct only for the default label domain.
+const LabelScaleUpDomain = "burnin.glimmer.ai/scale-up-domain"
+
+// AnnotationFabricRailsKey is a NODE annotation listing, comma-separated, the
 // scale-out fabric rails the node's NICs are cabled to, for example
 // "rail0,rail1,...,rail7". A Rack-scope test's trays are also rolled up into
 // one verdict per rail (status.topologyVerdicts), so a fault shared by every
 // tray on one rail reads as a rail rather than as N unrelated trays.
-func AnnotationFabricRails() string { return identity.Key("fabric-rails") }
+func AnnotationFabricRailsKey() string { return identity.Key("fabric-rails") }
 
-// AnnotationPowerFeeds is a NODE annotation listing, comma-separated, the
+// AnnotationFabricRails is AnnotationFabricRailsKey() under the default label domain.
+//
+// Deprecated: use AnnotationFabricRailsKey(); correct only for the default label domain.
+const AnnotationFabricRails = "burnin.glimmer.ai/fabric-rails"
+
+// AnnotationPowerFeedsKey is a NODE annotation listing, comma-separated, the
 // power feeds (PDU or bus-bar circuits) the node draws from, for example
 // "A,B". A Rack-scope test's trays are also rolled up into one verdict per
 // feed (status.topologyVerdicts).
-func AnnotationPowerFeeds() string { return identity.Key("power-feeds") }
+func AnnotationPowerFeedsKey() string { return identity.Key("power-feeds") }
+
+// AnnotationPowerFeeds is AnnotationPowerFeedsKey() under the default label domain.
+//
+// Deprecated: use AnnotationPowerFeedsKey(); correct only for the default label domain.
+const AnnotationPowerFeeds = "burnin.glimmer.ai/power-feeds"
 
 // ScaleUpDomainPolicy constrains which scale-up domains a multi-node test may
 // span.
@@ -71,11 +86,11 @@ const (
 type TopologyKind string
 
 const (
-	// TopologyScaleUpDomain groups trays by LabelScaleUpDomain().
+	// TopologyScaleUpDomain groups trays by LabelScaleUpDomainKey().
 	TopologyScaleUpDomain TopologyKind = "ScaleUpDomain"
-	// TopologyFabricRail groups trays by each rail in AnnotationFabricRails().
+	// TopologyFabricRail groups trays by each rail in AnnotationFabricRailsKey().
 	TopologyFabricRail TopologyKind = "FabricRail"
-	// TopologyPowerFeed groups trays by each feed in AnnotationPowerFeeds().
+	// TopologyPowerFeed groups trays by each feed in AnnotationPowerFeedsKey().
 	TopologyPowerFeed TopologyKind = "PowerFeed"
 )
 

@@ -61,7 +61,7 @@ const (
 	FinalizerCordonCleanup = identity.APIGroup + "/cordon-cleanup"
 )
 
-// AnnotationCordonOwner is written on a NODE, naming the BurnInRun that
+// AnnotationCordonOwnerKey is written on a NODE, naming the BurnInRun that
 // cordoned it, as "<namespace>/<name>/<uid>".
 //
 // Uncordon is permitted only when this annotation is present AND names the
@@ -75,9 +75,14 @@ const (
 // window between cordoning and stamping is the window in which a crash
 // leaves a cordoned node with no owner and nothing able to claim it; in
 // the other order the worst case is a harmless stamp on an uncordoned node.
-func AnnotationCordonOwner() string { return identity.Key("cordon-owner") }
+func AnnotationCordonOwnerKey() string { return identity.Key("cordon-owner") }
 
-// AnnotationPriorUnschedulable is written on a NODE, recording
+// AnnotationCordonOwner is AnnotationCordonOwnerKey() under the default label domain.
+//
+// Deprecated: use AnnotationCordonOwnerKey(); correct only for the default label domain.
+const AnnotationCordonOwner = "burnin.glimmer.ai/cordon-owner"
+
+// AnnotationPriorUnschedulableKey is written on a NODE, recording
 // spec.unschedulable as it was found BEFORE the run touched it.
 //
 // It exists because "uncordon" is not the inverse of "cordon" when the
@@ -99,9 +104,14 @@ func AnnotationCordonOwner() string { return identity.Key("cordon-owner") }
 //
 // Values are the literal strings "true" and "false"; see
 // PriorUnschedulableTrue and PriorUnschedulableFalse.
-func AnnotationPriorUnschedulable() string { return identity.Key("prior-unschedulable") }
+func AnnotationPriorUnschedulableKey() string { return identity.Key("prior-unschedulable") }
 
-// AnnotationHeatExpected is written on a NODE, declaring that a burn-in is
+// AnnotationPriorUnschedulable is AnnotationPriorUnschedulableKey() under the default label domain.
+//
+// Deprecated: use AnnotationPriorUnschedulableKey(); correct only for the default label domain.
+const AnnotationPriorUnschedulable = "burnin.glimmer.ai/prior-unschedulable"
+
+// AnnotationHeatExpectedKey is written on a NODE, declaring that a burn-in is
 // putting deliberate thermal load on it right now, as
 // "<namespace>/<name>/<uid>/<RFC3339 expiry>".
 //
@@ -125,7 +135,7 @@ func AnnotationPriorUnschedulable() string { return identity.Key("prior-unschedu
 //
 // It is written, refreshed and removed on exactly the cordon's lifecycle,
 // in the same updates, for the same reasons and under the same ownership
-// rule — the UID is here for the reason it is on AnnotationCordonOwner(), so
+// rule — the UID is here for the reason it is on AnnotationCordonOwnerKey(), so
 // a run that never placed this marker can never remove it. A run whose pods
 // outlive one window re-stamps a later expiry as it goes; the marker never
 // grants more than the window it can currently justify.
@@ -133,4 +143,9 @@ func AnnotationPriorUnschedulable() string { return identity.Key("prior-unschedu
 // THE KEY MUST MATCH THE AGENT'S READER BYTE FOR BYTE. A mismatch fails
 // OPEN — the drain still happens, the pod still dies — and looks exactly
 // like the bug this fixes.
-func AnnotationHeatExpected() string { return identity.Key("heat-expected") }
+func AnnotationHeatExpectedKey() string { return identity.Key("heat-expected") }
+
+// AnnotationHeatExpected is AnnotationHeatExpectedKey() under the default label domain.
+//
+// Deprecated: use AnnotationHeatExpectedKey(); correct only for the default label domain.
+const AnnotationHeatExpected = "burnin.glimmer.ai/heat-expected"

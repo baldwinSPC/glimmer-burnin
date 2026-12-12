@@ -36,7 +36,7 @@ const (
 	// would never receive one.
 	PreflightHostnameLabel PreflightCheck = "HostnameLabel"
 	// PreflightNotHeld: no target is held out of service by an earlier run's
-	// failure policy (AnnotationFailureHold()). That node is waiting for a human;
+	// failure policy (AnnotationFailureHoldKey()). That node is waiting for a human;
 	// running on it again would either be blocked by its taint or overwrite the
 	// record of why it was taken out.
 	PreflightNotHeld PreflightCheck = "NotHeld"
@@ -233,7 +233,7 @@ const (
 	// opt-in.
 	FailureRelease FailureAction = "Release"
 	// FailureKeepCordoned leaves each failed node unschedulable and records a
-	// failure hold on it (AnnotationFailureHold()) for a human to clear. The
+	// failure hold on it (AnnotationFailureHoldKey()) for a human to clear. The
 	// DEFAULT: a node that failed acceptance must not go back to the scheduler
 	// on the strength of nobody having acted yet.
 	FailureKeepCordoned FailureAction = "KeepCordoned"
@@ -244,8 +244,13 @@ const (
 	FailureTaint FailureAction = "Taint"
 )
 
-// DefaultFailureTaintKey is the taint key FailureTaint uses when none is set.
-func DefaultFailureTaintKey() string { return identity.Key("failed") }
+// FailureTaintKey is the taint key FailureTaint uses when none is set.
+func FailureTaintKey() string { return identity.Key("failed") }
+
+// DefaultFailureTaintKey is FailureTaintKey() under the default label domain.
+//
+// Deprecated: use FailureTaintKey(); correct only for the default label domain.
+const DefaultFailureTaintKey = "burnin.glimmer.ai/failed"
 
 // FailureTaintSpec is the taint spec.onFailure.taint adds.
 type FailureTaintSpec struct {
@@ -266,7 +271,7 @@ type FailureTaintSpec struct {
 // Passed, Error and Cancelled runs always release. Only the nodes a Failed
 // result names are held — a node that passed in the same run goes back.
 //
-// A held node carries AnnotationFailureHold(), and no cordon stamp, so the
+// A held node carries AnnotationFailureHoldKey(), and no cordon stamp, so the
 // orphaned-cordon reaper leaves it alone and no later run treats it as its
 // own. It is released by a human: `burnin release <node>`, or by setting
 // AnnotationReleaseHold on the node, which the operator acts on — restoring
@@ -299,19 +304,29 @@ func (f *FailurePolicy) EffectiveAction() FailureAction {
 
 const ()
 
-// AnnotationFailureHold is written on a NODE that a Failed run kept out of
+// AnnotationFailureHoldKey is written on a NODE that a Failed run kept out of
 // service under spec.onFailure. Its value is JSON (FailureHoldRecord): the
 // run, the action, what the node's schedulability was before the run, and
 // the taint and label added — everything the release needs to undo exactly
 // what the hold did and nothing else.
-func AnnotationFailureHold() string { return identity.Key("failure-hold") }
+func AnnotationFailureHoldKey() string { return identity.Key("failure-hold") }
 
-// AnnotationReleaseHold is set on a NODE by a human (or `burnin release`) to
+// AnnotationFailureHold is AnnotationFailureHoldKey() under the default label domain.
+//
+// Deprecated: use AnnotationFailureHoldKey(); correct only for the default label domain.
+const AnnotationFailureHold = "burnin.glimmer.ai/failure-hold"
+
+// AnnotationReleaseHoldKey is set on a NODE by a human (or `burnin release`) to
 // clear a failure hold. Any non-empty value. The operator removes it along
 // with the hold.
-func AnnotationReleaseHold() string { return identity.Key("release-hold") }
+func AnnotationReleaseHoldKey() string { return identity.Key("release-hold") }
 
-// FailureHoldRecord is the value of AnnotationFailureHold().
+// AnnotationReleaseHold is AnnotationReleaseHoldKey() under the default label domain.
+//
+// Deprecated: use AnnotationReleaseHoldKey(); correct only for the default label domain.
+const AnnotationReleaseHold = "burnin.glimmer.ai/release-hold"
+
+// FailureHoldRecord is the value of AnnotationFailureHoldKey().
 type FailureHoldRecord struct {
 	// Run is "<namespace>/<name>/<uid>" of the run that held the node.
 	Run string `json:"run"`

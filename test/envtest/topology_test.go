@@ -22,10 +22,10 @@ func topoNode(t *testing.T, name, rack, domain, rails, feeds string) {
 	t.Helper()
 	newRackNode(t, name, rack, 0)
 	node := getNode(t, name)
-	node.Labels[burninv1alpha1.LabelScaleUpDomain()] = domain
+	node.Labels[burninv1alpha1.LabelScaleUpDomainKey()] = domain
 	node.Annotations = map[string]string{
-		burninv1alpha1.AnnotationFabricRails(): rails,
-		burninv1alpha1.AnnotationPowerFeeds():  feeds,
+		burninv1alpha1.AnnotationFabricRailsKey(): rails,
+		burninv1alpha1.AnnotationPowerFeedsKey():  feeds,
 	}
 	if err := admin.Update(context.Background(), node); err != nil {
 		t.Fatalf("label node %s: %v", name, err)
@@ -82,7 +82,7 @@ func TestRackScopeRollsUpByDomainRailAndFeed(t *testing.T) {
 	assertFullyReleased(t, run, a)
 	if held := getNode(t, b); !held.Spec.Unschedulable {
 		t.Errorf("node %s failed and was released; the default onFailure keeps it cordoned", b)
-	} else if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHold()]; !ok {
+	} else if _, ok := held.Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; !ok {
 		t.Errorf("node %s is cordoned without the failure-hold record", b)
 	}
 }

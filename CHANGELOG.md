@@ -57,13 +57,11 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Changed
 
-- **Go API:** the key constants in `api/v1alpha1` and `api/v1beta1`
-  (`AnnotationCordonOwner`, `AnnotationHeatExpected`, `DefaultFailureTaintKey`
-  and the other label, annotation and taint keys), `pkg/localrun.LabelRun`,
-  `internal/sink.SinkCredentialLabel` and `controller.OwnedObjectLabel` are now
-  functions, because their value follows the label domain. Add `()` at each
-  use; a program sharing objects with an operator under another domain calls
-  `identity.SetDomain` first.
+- **Go API (deprecation):** each label, annotation and taint key in
+  `api/v1alpha1`, `api/v1beta1` and `pkg/localrun` now has a function that
+  follows the label domain (`AnnotationCordonOwnerKey()`, `FailureTaintKey()`,
+  `LabelRunKey()`, ...). The old constants stay, with their default-domain
+  values, and are deprecated: they are correct only for the default domain.
 
 - **A node with a device-holding pod on it is refused by default.**
   `spec.target.drain` defaults to `mode: Refuse`: a target with a pod holding

@@ -313,7 +313,7 @@ func scaleUpDomainFrom(labels map[string]string) string {
 // this operator's domain, so it is not a fingerprint input and writing it
 // cannot read as drift.
 func (r *NodeFingerprintReconciler) labelScaleUpDomain(ctx context.Context, node *corev1.Node) error {
-	if node.Labels[burninv1alpha1.LabelScaleUpDomain()] != "" {
+	if node.Labels[burninv1alpha1.LabelScaleUpDomainKey()] != "" {
 		return nil
 	}
 	domain := scaleUpDomainFrom(node.Labels)
@@ -324,7 +324,7 @@ func (r *NodeFingerprintReconciler) labelScaleUpDomain(ctx context.Context, node
 	if node.Labels == nil {
 		node.Labels = map[string]string{}
 	}
-	node.Labels[burninv1alpha1.LabelScaleUpDomain()] = domain
+	node.Labels[burninv1alpha1.LabelScaleUpDomainKey()] = domain
 	if err := r.Patch(ctx, node, patch); err != nil {
 		return fmt.Errorf("label node %s with its scale-up domain: %w", node.Name, err)
 	}
@@ -1245,11 +1245,11 @@ func nodeIdentityChanged() predicate.Predicate {
 			return !maps.Equal(oldNode.Labels, newNode.Labels) ||
 				oldNode.Status.NodeInfo != newNode.Status.NodeInfo ||
 				!maps.EqualFunc(oldNode.Status.Allocatable, newNode.Status.Allocatable, resource.Quantity.Equal) ||
-				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwner()] !=
-					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner()] ||
+				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] !=
+					newNode.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] ||
 				// A release request for a failure hold is acted on here.
-				oldNode.Annotations[burninv1alpha1.AnnotationReleaseHold()] !=
-					newNode.Annotations[burninv1alpha1.AnnotationReleaseHold()]
+				oldNode.Annotations[burninv1alpha1.AnnotationReleaseHoldKey()] !=
+					newNode.Annotations[burninv1alpha1.AnnotationReleaseHoldKey()]
 		},
 	}
 }

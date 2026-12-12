@@ -35,7 +35,7 @@ func newRackNode(t *testing.T, name, rack string, watts int64) {
 	node := getNode(t, name)
 	node.Labels[rackKey] = rack
 	if watts > 0 {
-		node.Annotations = map[string]string{burninv1alpha1.AnnotationNodePowerWatts(): fmt.Sprint(watts)}
+		node.Annotations = map[string]string{burninv1alpha1.AnnotationNodePowerWattsKey(): fmt.Sprint(watts)}
 	}
 	if err := admin.Update(context.Background(), node); err != nil {
 		t.Fatalf("label node %s: %v", name, err)
@@ -360,7 +360,7 @@ func TestARackPowerBudgetBoundsTheWaveAndFailsClosed(t *testing.T) {
 	if unknown.Status.Phase != burninv1alpha1.RunError {
 		t.Fatalf("unknown phase = %q, want Error for a node with no stated draw", unknown.Status.Phase)
 	}
-	if !strings.Contains(resultMessages(unknown), burninv1alpha1.AnnotationNodePowerWatts()) {
+	if !strings.Contains(resultMessages(unknown), burninv1alpha1.AnnotationNodePowerWattsKey()) {
 		t.Errorf("results = %s, want the refusal to name the missing annotation", summarise(unknown))
 	}
 	if len(d.pods("unknown")) != 0 || getNode(t, c).Spec.Unschedulable {

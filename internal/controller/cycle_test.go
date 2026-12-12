@@ -427,7 +427,7 @@ func TestCycle_LinkFlapOnAnUncordonedNodeIsRefused(t *testing.T) {
 	// Somebody else's run holds the node's cordon decision: the run's own
 	// cordon declines, and the node stays schedulable.
 	n := h.node("spark-a")
-	n.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwner(): "someone-else"}
+	n.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwnerKey(): "someone-else"}
 	if err := h.c.Update(context.Background(), n); err != nil {
 		t.Fatal(err)
 	}

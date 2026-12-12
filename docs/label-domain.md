@@ -95,6 +95,6 @@ stop writing the old one once step 3 is done.
 ## For code that imports this module
 
 The keys in `api/v1alpha1` and `api/v1beta1` are functions, not constants
-(`v1alpha1.AnnotationCordonOwner()`), because their value depends on the
+(`v1alpha1.AnnotationCordonOwnerKey()`; the old constants remain, deprecated, correct only for the default domain), because their value depends on the
 setting. A program that imports them and shares objects with the operator calls
 `identity.SetDomain` with the operator's domain at start-up.

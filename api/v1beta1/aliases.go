@@ -270,18 +270,37 @@ const (
 // Label, annotation and taint keys follow the configured label domain
 // (pkg/identity), so they are functions, not constants.
 var (
-	AnnotationCordonOwner        = v1alpha1.AnnotationCordonOwner
-	AnnotationFabricRails        = v1alpha1.AnnotationFabricRails
-	AnnotationFailureHold        = v1alpha1.AnnotationFailureHold
-	AnnotationHeatExpected       = v1alpha1.AnnotationHeatExpected
-	AnnotationLoadedSince        = v1alpha1.AnnotationLoadedSince
-	AnnotationNodePowerWatts     = v1alpha1.AnnotationNodePowerWatts
-	AnnotationPowerFeeds         = v1alpha1.AnnotationPowerFeeds
-	AnnotationPriorUnschedulable = v1alpha1.AnnotationPriorUnschedulable
-	AnnotationReleaseHold        = v1alpha1.AnnotationReleaseHold
-	BMCCredentialLabel           = v1alpha1.BMCCredentialLabel
-	DefaultFailureTaintKey       = v1alpha1.DefaultFailureTaintKey
-	LabelRequalify               = v1alpha1.LabelRequalify
-	LabelScaleUpDomain           = v1alpha1.LabelScaleUpDomain
-	LabelTray                    = v1alpha1.LabelTray
+	AnnotationCordonOwnerKey        = v1alpha1.AnnotationCordonOwnerKey
+	AnnotationFabricRailsKey        = v1alpha1.AnnotationFabricRailsKey
+	AnnotationFailureHoldKey        = v1alpha1.AnnotationFailureHoldKey
+	AnnotationHeatExpectedKey       = v1alpha1.AnnotationHeatExpectedKey
+	AnnotationLoadedSinceKey        = v1alpha1.AnnotationLoadedSinceKey
+	AnnotationNodePowerWattsKey     = v1alpha1.AnnotationNodePowerWattsKey
+	AnnotationPowerFeedsKey         = v1alpha1.AnnotationPowerFeedsKey
+	AnnotationPriorUnschedulableKey = v1alpha1.AnnotationPriorUnschedulableKey
+	AnnotationReleaseHoldKey        = v1alpha1.AnnotationReleaseHoldKey
+	BMCCredentialLabelKey           = v1alpha1.BMCCredentialLabelKey
+	FailureTaintKey                 = v1alpha1.FailureTaintKey
+	LabelRequalifyKey               = v1alpha1.LabelRequalifyKey
+	LabelScaleUpDomainKey           = v1alpha1.LabelScaleUpDomainKey
+	LabelTrayKey                    = v1alpha1.LabelTrayKey
+)
+
+// Deprecated default-domain constants, kept so importers keep compiling; see
+// the functions above.
+const (
+	AnnotationCordonOwner        = v1alpha1.AnnotationCordonOwner        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationFabricRails        = v1alpha1.AnnotationFabricRails        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationFailureHold        = v1alpha1.AnnotationFailureHold        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationHeatExpected       = v1alpha1.AnnotationHeatExpected       //nolint:staticcheck // re-exported deprecated alias
+	AnnotationLoadedSince        = v1alpha1.AnnotationLoadedSince        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationNodePowerWatts     = v1alpha1.AnnotationNodePowerWatts     //nolint:staticcheck // re-exported deprecated alias
+	AnnotationPowerFeeds         = v1alpha1.AnnotationPowerFeeds         //nolint:staticcheck // re-exported deprecated alias
+	AnnotationPriorUnschedulable = v1alpha1.AnnotationPriorUnschedulable //nolint:staticcheck // re-exported deprecated alias
+	AnnotationReleaseHold        = v1alpha1.AnnotationReleaseHold        //nolint:staticcheck // re-exported deprecated alias
+	BMCCredentialLabel           = v1alpha1.BMCCredentialLabel           //nolint:staticcheck // re-exported deprecated alias
+	DefaultFailureTaintKey       = v1alpha1.DefaultFailureTaintKey       //nolint:staticcheck // re-exported deprecated alias
+	LabelRequalify               = v1alpha1.LabelRequalify               //nolint:staticcheck // re-exported deprecated alias
+	LabelScaleUpDomain           = v1alpha1.LabelScaleUpDomain           //nolint:staticcheck // re-exported deprecated alias
+	LabelTray                    = v1alpha1.LabelTray                    //nolint:staticcheck // re-exported deprecated alias
 )

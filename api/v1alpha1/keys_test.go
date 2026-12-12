@@ -12,20 +12,20 @@ import (
 // runbooks) match on these strings.
 func exportedKeys() map[string]func() string {
 	return map[string]func() string{
-		"burnin.glimmer.ai/cordon-owner":        AnnotationCordonOwner,
-		"burnin.glimmer.ai/prior-unschedulable": AnnotationPriorUnschedulable,
-		"burnin.glimmer.ai/heat-expected":       AnnotationHeatExpected,
-		"burnin.glimmer.ai/failed":              DefaultFailureTaintKey,
-		"burnin.glimmer.ai/failure-hold":        AnnotationFailureHold,
-		"burnin.glimmer.ai/release-hold":        AnnotationReleaseHold,
-		"burnin.glimmer.ai/bmc-credential":      BMCCredentialLabel,
-		"burnin.glimmer.ai/scale-up-domain":     LabelScaleUpDomain,
-		"burnin.glimmer.ai/fabric-rails":        AnnotationFabricRails,
-		"burnin.glimmer.ai/power-feeds":         AnnotationPowerFeeds,
-		"burnin.glimmer.ai/requalify":           LabelRequalify,
-		"burnin.glimmer.ai/power-watts":         AnnotationNodePowerWatts,
-		"burnin.glimmer.ai/loaded-since":        AnnotationLoadedSince,
-		"burnin.glimmer.ai/tray":                LabelTray,
+		"burnin.glimmer.ai/cordon-owner":        AnnotationCordonOwnerKey,
+		"burnin.glimmer.ai/prior-unschedulable": AnnotationPriorUnschedulableKey,
+		"burnin.glimmer.ai/heat-expected":       AnnotationHeatExpectedKey,
+		"burnin.glimmer.ai/failed":              FailureTaintKey,
+		"burnin.glimmer.ai/failure-hold":        AnnotationFailureHoldKey,
+		"burnin.glimmer.ai/release-hold":        AnnotationReleaseHoldKey,
+		"burnin.glimmer.ai/bmc-credential":      BMCCredentialLabelKey,
+		"burnin.glimmer.ai/scale-up-domain":     LabelScaleUpDomainKey,
+		"burnin.glimmer.ai/fabric-rails":        AnnotationFabricRailsKey,
+		"burnin.glimmer.ai/power-feeds":         AnnotationPowerFeedsKey,
+		"burnin.glimmer.ai/requalify":           LabelRequalifyKey,
+		"burnin.glimmer.ai/power-watts":         AnnotationNodePowerWattsKey,
+		"burnin.glimmer.ai/loaded-since":        AnnotationLoadedSinceKey,
+		"burnin.glimmer.ai/tray":                LabelTrayKey,
 	}
 }
 
@@ -55,5 +55,34 @@ func TestExportedKeysFollowTheDomain(t *testing.T) {
 	}
 	if FinalizerCordonCleanup != "burnin.glimmer.ai/cordon-cleanup" || GroupVersion.Group != "burnin.glimmer.ai" {
 		t.Errorf("fixed names moved: %q %q", FinalizerCordonCleanup, GroupVersion.Group)
+	}
+}
+
+// The deprecated constants importers still compile against are exactly what
+// their functions return under the default domain.
+func TestDeprecatedConstantsMatchTheDefaultDomain(t *testing.T) {
+	if identity.Domain() != identity.DefaultDomain {
+		t.Fatalf("domain is %q", identity.Domain())
+	}
+	//nolint:staticcheck // the deprecated constants are what this checks
+	for c, f := range map[string]func() string{
+		AnnotationCordonOwner:        AnnotationCordonOwnerKey,
+		AnnotationFabricRails:        AnnotationFabricRailsKey,
+		AnnotationFailureHold:        AnnotationFailureHoldKey,
+		AnnotationHeatExpected:       AnnotationHeatExpectedKey,
+		AnnotationLoadedSince:        AnnotationLoadedSinceKey,
+		AnnotationNodePowerWatts:     AnnotationNodePowerWattsKey,
+		AnnotationPowerFeeds:         AnnotationPowerFeedsKey,
+		AnnotationPriorUnschedulable: AnnotationPriorUnschedulableKey,
+		AnnotationReleaseHold:        AnnotationReleaseHoldKey,
+		BMCCredentialLabel:           BMCCredentialLabelKey,
+		DefaultFailureTaintKey:       FailureTaintKey,
+		LabelRequalify:               LabelRequalifyKey,
+		LabelScaleUpDomain:           LabelScaleUpDomainKey,
+		LabelTray:                    LabelTrayKey,
+	} {
+		if got := f(); got != c {
+			t.Errorf("constant %q, function %q", c, got)
+		}
 	}
 }

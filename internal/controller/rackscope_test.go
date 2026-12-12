@@ -61,7 +61,7 @@ func rackedNode(name, rack, tray string) *corev1.Node {
 		n.Labels[burninv1alpha1.DefaultRackTopologyKey] = rack
 	}
 	if tray != "" {
-		n.Labels[burninv1alpha1.LabelTray()] = tray
+		n.Labels[burninv1alpha1.LabelTrayKey()] = tray
 	}
 	return n
 }

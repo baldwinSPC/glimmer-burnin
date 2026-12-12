@@ -128,7 +128,7 @@ func (r *BurnInRunReconciler) preflight(ctx context.Context, run *burninv1alpha1
 			}
 		}
 		if spec.Enabled(burninv1alpha1.PreflightNotHeld) {
-			if hold, ok := node.Annotations[burninv1alpha1.AnnotationFailureHold()]; ok {
+			if hold, ok := node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; ok {
 				rec, _ := parseFailureHold(hold)
 				fail(name, burninv1alpha1.PreflightNotHeld,
 					"held out of service by failed run %s (%s); clear it with `burnin release %s` once the node is fixed",

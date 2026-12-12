@@ -56,7 +56,7 @@ func TestStale_SoftwareDriftIsRecordedNotHardwareDriftAndClearsOnPassingRun(t *t
 	if c := softCond(fp); c == nil || c.Status != metav1.ConditionTrue || !strings.Contains(c.Message, "kernel") {
 		t.Errorf("SoftwareDrifted = %+v", c)
 	}
-	if staleCond(fp) != nil || fp.Labels[burninv1alpha1.LabelRequalify()] != "" {
+	if staleCond(fp) != nil || fp.Labels[burninv1alpha1.LabelRequalifyKey()] != "" {
 		t.Error("software drift made the verdict stale")
 	}
 	for _, e := range h.events() {
@@ -93,7 +93,7 @@ func TestStale_MeaningfulInventoryChangeMarksStaleAndLabelsUntilARunPasses(t *te
 	if c := staleCond(fp); c == nil || c.Status != metav1.ConditionTrue {
 		t.Fatalf("VerdictStale = %+v", c)
 	}
-	if fp.Labels[burninv1alpha1.LabelRequalify()] != "true" {
+	if fp.Labels[burninv1alpha1.LabelRequalifyKey()] != "true" {
 		t.Errorf("labels = %v", fp.Labels)
 	}
 
@@ -109,7 +109,7 @@ func TestStale_MeaningfulInventoryChangeMarksStaleAndLabelsUntilARunPasses(t *te
 	if staleCond(fp) != nil {
 		t.Error("VerdictStale not cleared by a later passing run")
 	}
-	if _, ok := fp.Labels[burninv1alpha1.LabelRequalify()]; ok {
+	if _, ok := fp.Labels[burninv1alpha1.LabelRequalifyKey()]; ok {
 		t.Error("label not removed")
 	}
 }

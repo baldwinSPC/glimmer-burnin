@@ -184,7 +184,7 @@ const (
 	// change (hardware digest, or a firmware/swap/count/setting/identity change
 	// in the inventory) until a later BurnInRun covering the node passes. It says
 	// every verdict recorded for the node before the change describes other
-	// hardware. A node in this state also carries the label LabelRequalify(), which
+	// hardware. A node in this state also carries the label LabelRequalifyKey(), which
 	// is the selector an external scheduler uses to queue a re-qualification run.
 	ConditionNodeFingerprintVerdictStale = "VerdictStale"
 	ReasonVerdictStaleHardwareChanged    = "HardwareChanged"
@@ -234,9 +234,14 @@ const (
 	EventReasonHardwareDrift = "HardwareDrift"
 )
 
-// LabelRequalify is set to "true" on a NodeFingerprint while its
+// LabelRequalifyKey is set to "true" on a NodeFingerprint while its
 // VerdictStale condition is True, and removed when it clears.
-func LabelRequalify() string { return identity.Key("requalify") }
+func LabelRequalifyKey() string { return identity.Key("requalify") }
+
+// LabelRequalify is LabelRequalifyKey() under the default label domain.
+//
+// Deprecated: use LabelRequalifyKey(); correct only for the default label domain.
+const LabelRequalify = "burnin.glimmer.ai/requalify"
 
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion

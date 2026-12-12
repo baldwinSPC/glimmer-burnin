@@ -123,8 +123,8 @@ func TestRun_PriorSchedulabilityIsNotInheritedFromAStaleCache(t *testing.T) {
 	stale := h.node("spark-85a9").DeepCopy()
 	stale.Spec.Unschedulable = true
 	stale.Annotations = map[string]string{
-		burninv1alpha1.AnnotationCordonOwner():        "burnin/previous-run/uid-previous",
-		burninv1alpha1.AnnotationPriorUnschedulable(): burninv1alpha1.PriorUnschedulableFalse,
+		burninv1alpha1.AnnotationCordonOwnerKey():        "burnin/previous-run/uid-previous",
+		burninv1alpha1.AnnotationPriorUnschedulableKey(): burninv1alpha1.PriorUnschedulableFalse,
 	}
 	sc.nodes = map[string]*corev1.Node{"spark-85a9": stale}
 

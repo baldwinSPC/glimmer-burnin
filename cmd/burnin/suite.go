@@ -280,7 +280,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 			return localrun.Plan{}, nil, fmt.Errorf(
 				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+
 					"Kubernetes Secret labelled %s, and there is none on bare metal — run it through the operator",
-				t.Name, api.KindRedfishOOB, api.BMCCredentialLabel())
+				t.Name, api.KindRedfishOOB, api.BMCCredentialLabelKey())
 		}
 	}
 	// And the host-access deny-lists, which nothing else checks here: these

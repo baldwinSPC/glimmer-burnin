@@ -63,7 +63,7 @@ func requestRelease(ctx context.Context, c client.Client, out io.Writer, now tim
 			}
 			continue
 		}
-		hold, held := node.Annotations[burninv1alpha1.AnnotationFailureHold()]
+		hold, held := node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()]
 		if !held {
 			fmt.Fprintf(out, "%s: no failure hold; nothing to release\n", name)
 			continue
@@ -72,7 +72,7 @@ func requestRelease(ctx context.Context, c client.Client, out io.Writer, now tim
 		if node.Annotations == nil {
 			node.Annotations = map[string]string{}
 		}
-		node.Annotations[burninv1alpha1.AnnotationReleaseHold()] = now.UTC().Format(time.RFC3339)
+		node.Annotations[burninv1alpha1.AnnotationReleaseHoldKey()] = now.UTC().Format(time.RFC3339)
 		if err := c.Patch(ctx, &node, patch); err != nil {
 			fmt.Fprintf(out, "%s: %v\n", name, err)
 			if firstErr == nil {

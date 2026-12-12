@@ -70,7 +70,7 @@ func reapOrphanedCordon(
 ) (stampLive bool, err error) {
 	logger := log.FromContext(ctx)
 
-	stamp, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]
+	stamp, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]
 	if !ok {
 		return false, nil
 	}
@@ -107,7 +107,7 @@ func reapOrphanedCordon(
 	// restores to — the same rule the owning run would have followed, so a reaped
 	// node ends up in the state it would have had if the run had lived to release
 	// it. A node an administrator had already drained stays drained.
-	prior := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable()] == burninv1alpha1.PriorUnschedulableTrue
+	prior := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()] == burninv1alpha1.PriorUnschedulableTrue
 
 	// One update carries the restored schedulability AND the removal of all
 	// three annotations, exactly as releaseCordons does. Splitting them would
@@ -127,9 +127,9 @@ func reapOrphanedCordon(
 	// an expiry for.
 	orig := node.DeepCopy()
 	node.Spec.Unschedulable = prior
-	delete(node.Annotations, burninv1alpha1.AnnotationCordonOwner())
-	delete(node.Annotations, burninv1alpha1.AnnotationLoadedSince())
-	delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulable())
+	delete(node.Annotations, burninv1alpha1.AnnotationCordonOwnerKey())
+	delete(node.Annotations, burninv1alpha1.AnnotationLoadedSinceKey())
+	delete(node.Annotations, burninv1alpha1.AnnotationPriorUnschedulableKey())
 	dropHeatExpected(ctx, node, owner.uid)
 	if updErr := patchNode(ctx, c, orig, node); updErr != nil {
 		if apierrors.IsNotFound(updErr) {

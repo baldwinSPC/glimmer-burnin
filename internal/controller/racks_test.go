@@ -46,7 +46,7 @@ func TestRackPolicy_WattsFailClosed(t *testing.T) {
 	node := func(ann string, set bool) *corev1.Node {
 		n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n"}}
 		if set {
-			n.Annotations = map[string]string{burninv1alpha1.AnnotationNodePowerWatts(): ann}
+			n.Annotations = map[string]string{burninv1alpha1.AnnotationNodePowerWattsKey(): ann}
 		}
 		return n
 	}

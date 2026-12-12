@@ -188,7 +188,7 @@ func TestRun_ASecondRunIsRefusedWhileTheFirstHoldsTheNodes(t *testing.T) {
 	h.assertRefusedForBusyTargets("run2", "run1")
 
 	// And the refusal cost run1 nothing: it still owns its node and its pod.
-	if got := h.node("spark-85a9").Annotations[burninv1alpha1.AnnotationCordonOwner()]; got != "burnin/run1/uid-run1" {
+	if got := h.node("spark-85a9").Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != "burnin/run1/uid-run1" {
 		t.Errorf("cordon owner = %q after run2 was refused, want burnin/run1/uid-run1", got)
 	}
 	if n := len(h.livePods("run1")); n != 1 {
@@ -509,8 +509,8 @@ func TestRun_PriorStateIsReadFromTheStampNotFromAnotherRunsCordon(t *testing.T) 
 				n := gb10Node("spark-85a9")
 				n.Spec.Unschedulable = true
 				n.Annotations = map[string]string{
-					burninv1alpha1.AnnotationCordonOwner():        "burnin/run-a/uid-run-a",
-					burninv1alpha1.AnnotationPriorUnschedulable(): burninv1alpha1.PriorUnschedulableFalse,
+					burninv1alpha1.AnnotationCordonOwnerKey():        "burnin/run-a/uid-run-a",
+					burninv1alpha1.AnnotationPriorUnschedulableKey(): burninv1alpha1.PriorUnschedulableFalse,
 				}
 				return n
 			},
@@ -522,8 +522,8 @@ func TestRun_PriorStateIsReadFromTheStampNotFromAnotherRunsCordon(t *testing.T) 
 				n := gb10Node("spark-85a9")
 				n.Spec.Unschedulable = true
 				n.Annotations = map[string]string{
-					burninv1alpha1.AnnotationCordonOwner():        "burnin/run-a/uid-run-a",
-					burninv1alpha1.AnnotationPriorUnschedulable(): burninv1alpha1.PriorUnschedulableTrue,
+					burninv1alpha1.AnnotationCordonOwnerKey():        "burnin/run-a/uid-run-a",
+					burninv1alpha1.AnnotationPriorUnschedulableKey(): burninv1alpha1.PriorUnschedulableTrue,
 				}
 				return n
 			},
@@ -721,8 +721,8 @@ func stampedNode(name, owner string, priorUnschedulable bool) *corev1.Node {
 		n.Spec.Unschedulable = true
 	}
 	n.Annotations = map[string]string{
-		burninv1alpha1.AnnotationCordonOwner():        owner,
-		burninv1alpha1.AnnotationPriorUnschedulable(): prior,
+		burninv1alpha1.AnnotationCordonOwnerKey():        owner,
+		burninv1alpha1.AnnotationPriorUnschedulableKey(): prior,
 	}
 	return n
 }
@@ -781,10 +781,10 @@ func TestReaper_AStampNamingADeletedRunIsReapedAndTheNodeComesBack(t *testing.T)
 		t.Error("spark-85a9 is still cordoned by a run that does not exist — no future run will ever " +
 			"release it, because no future run owns it")
 	}
-	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]; ok {
+	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; ok {
 		t.Error("the orphaned ownership stamp survived the reap")
 	}
-	if _, ok := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulable()]; ok {
+	if _, ok := node.Annotations[burninv1alpha1.AnnotationPriorUnschedulableKey()]; ok {
 		t.Error("the orphaned prior-state record survived the reap")
 	}
 }
@@ -802,7 +802,7 @@ func TestReaper_ReapRestoresPriorStateRatherThanUncordoning(t *testing.T) {
 		t.Error("a node that was drained before the burn-in was returned to service by the reaper — " +
 			"a node under maintenance is now taking production traffic")
 	}
-	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]; ok {
+	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; ok {
 		t.Error("the orphaned stamp survived; the node is still unreachable by any future run")
 	}
 }
@@ -824,7 +824,7 @@ func TestReaper_AStampNamingALiveRunIsNeverReaped(t *testing.T) {
 	if !node.Spec.Unschedulable {
 		t.Fatal("the reaper uncordoned a node whose owning run is alive and testing it")
 	}
-	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]; got != "burnin/run1/uid-run1" {
+	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != "burnin/run1/uid-run1" {
 		t.Fatalf("cordon owner = %q; the live run can no longer release its own node", got)
 	}
 	if res.RequeueAfter == 0 {
@@ -850,7 +850,7 @@ func TestReaper_ARecreatedRunDoesNotInheritTheCordon(t *testing.T) {
 		t.Error("the stamp of a deleted run survived because a DIFFERENT run took its name; the node " +
 			"is out of the fleet for good")
 	}
-	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]; ok {
+	if _, ok := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; ok {
 		t.Error("the stamp was left in place, so the recreated run now appears to own a node it " +
 			"never cordoned")
 	}
@@ -879,7 +879,7 @@ func TestReaper_ACacheMissIsNotAnAbsence(t *testing.T) {
 		t.Fatal("the reaper released a node on the strength of a CACHE MISS — run1 exists and is " +
 			"testing this node; the informer merely had not caught up")
 	}
-	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]; got != "burnin/run1/uid-run1" {
+	if got := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != "burnin/run1/uid-run1" {
 		t.Fatalf("cordon owner = %q; a live run's ownership was erased by a stale read", got)
 	}
 }
@@ -892,7 +892,7 @@ func TestReaper_AnUnreadableStampIsLeftAlone(t *testing.T) {
 		t.Run("stamp="+stamp, func(t *testing.T) {
 			node := gb10Node("spark-85a9")
 			node.Spec.Unschedulable = true
-			node.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwner(): stamp}
+			node.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwnerKey(): stamp}
 
 			h := newNFPHarness(t, node)
 			h.r.APIReader = h.c
@@ -902,7 +902,7 @@ func TestReaper_AnUnreadableStampIsLeftAlone(t *testing.T) {
 			if !got.Spec.Unschedulable {
 				t.Errorf("a node stamped %q was uncordoned; an unreadable stamp is not proof the node is free", stamp)
 			}
-			if got.Annotations[burninv1alpha1.AnnotationCordonOwner()] != stamp {
+			if got.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] != stamp {
 				t.Errorf("stamp %q was removed by the reaper", stamp)
 			}
 		})
@@ -961,8 +961,8 @@ func TestReaper_CordonStampArmsTheSweepWithoutLookingLikeDrift(t *testing.T) {
 
 	node := h.node("spark-85a9")
 	node.Annotations = map[string]string{
-		burninv1alpha1.AnnotationCordonOwner():        "burnin/run1/uid-run1",
-		burninv1alpha1.AnnotationPriorUnschedulable(): burninv1alpha1.PriorUnschedulableFalse,
+		burninv1alpha1.AnnotationCordonOwnerKey():        "burnin/run1/uid-run1",
+		burninv1alpha1.AnnotationPriorUnschedulableKey(): burninv1alpha1.PriorUnschedulableFalse,
 	}
 	if err := h.c.Update(context.Background(), node); err != nil {
 		t.Fatal(err)
@@ -981,7 +981,7 @@ func TestReaper_CordonStampArmsTheSweepWithoutLookingLikeDrift(t *testing.T) {
 	// ever come back to check whether it has become an orphan.
 	before := gb10Node("spark-85a9")
 	after := gb10Node("spark-85a9")
-	after.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwner(): "burnin/run1/uid-run1"}
+	after.Annotations = map[string]string{burninv1alpha1.AnnotationCordonOwnerKey(): "burnin/run1/uid-run1"}
 	if !nodeIdentityChanged().Update(nodeUpdate(before, after)) {
 		t.Error("a node acquiring a cordon stamp is filtered out of the watch; the reap timer is never armed")
 	}

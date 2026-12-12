@@ -45,8 +45,8 @@ func TestRun_AFailedCordonReleaseDoesNotLoseTheTerminalDelivery(t *testing.T) {
 			if isNode {
 				var current corev1.Node
 				if err := inner.Get(ctx, client.ObjectKeyFromObject(node), &current); err == nil {
-					_, hadStamp := current.Annotations[burninv1alpha1.AnnotationCordonOwner()]
-					_, hasStamp := node.Annotations[burninv1alpha1.AnnotationCordonOwner()]
+					_, hadStamp := current.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]
+					_, hasStamp := node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]
 					if hadStamp && !hasStamp {
 						releaseUpdates++
 						if releaseUpdates == 1 {

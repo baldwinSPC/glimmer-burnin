@@ -162,7 +162,7 @@ func (r *BurnInRunReconciler) rackPolicyFor(run *burninv1alpha1.BurnInRun) rackP
 // unreadable one, which the ramp reads as "loaded long ago": the node is
 // already drawing, so it is not a step still to come.
 func loadedSince(node *corev1.Node) (time.Time, bool) {
-	raw, ok := node.Annotations[burninv1alpha1.AnnotationLoadedSince()]
+	raw, ok := node.Annotations[burninv1alpha1.AnnotationLoadedSinceKey()]
 	if !ok {
 		return time.Time{}, false
 	}
@@ -177,7 +177,7 @@ func loadedSince(node *corev1.Node) (time.Time, bool) {
 // run's default. ok=false means nobody has said, which the gate treats as
 // "cannot be shown to fit" — a power budget that guessed would be no budget.
 func (p rackPolicy) wattsOf(node *corev1.Node) (int64, bool) {
-	if raw, ok := node.Annotations[burninv1alpha1.AnnotationNodePowerWatts()]; ok {
+	if raw, ok := node.Annotations[burninv1alpha1.AnnotationNodePowerWattsKey()]; ok {
 		if w, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && w > 0 {
 			return w, true
 		}
@@ -292,7 +292,7 @@ func (r *BurnInRunReconciler) newRackGate(ctx context.Context, run *burninv1alph
 			} else {
 				g.watts[n.Name] = -1
 			}
-			o := n.Annotations[burninv1alpha1.AnnotationCordonOwner()]
+			o := n.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]
 			if o != "" && o != owner {
 				held[n.Name] = true
 			}
@@ -536,7 +536,7 @@ func (r *BurnInRunReconciler) checkRackFit(ctx context.Context, run *burninv1alp
 				return fmt.Errorf(
 					"rack power budget is %dW but node %s has no usable %s annotation and spec.racks.nodePowerWatts "+
 						"is unset — a budget that has to guess a node's draw is not a budget",
-					policy.budget, name, burninv1alpha1.AnnotationNodePowerWatts())
+					policy.budget, name, burninv1alpha1.AnnotationNodePowerWattsKey())
 			}
 			if w > policy.budget {
 				return fmt.Errorf("node %s draws %dW, more than the %dW rack power budget on its own",

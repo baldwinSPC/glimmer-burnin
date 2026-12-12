@@ -246,15 +246,15 @@ func TestAFailureHoldIsUndoneExactly(t *testing.T) {
 	if len(node.Spec.Taints) != 2 || node.Labels["verdict"] != "Failed" {
 		t.Fatalf("hold did not taint and label: taints=%v labels=%v", node.Spec.Taints, node.Labels)
 	}
-	rec, ok := parseFailureHold(node.Annotations[burninv1alpha1.AnnotationFailureHold()])
-	if !ok || rec.Run != "ns/r/u" || rec.TaintKey != burninv1alpha1.DefaultFailureTaintKey() {
+	rec, ok := parseFailureHold(node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()])
+	if !ok || rec.Run != "ns/r/u" || rec.TaintKey != burninv1alpha1.FailureTaintKey() {
 		t.Fatalf("hold record = %+v", rec)
 	}
 
 	if releaseFailureHold(context.Background(), node) {
 		t.Fatal("a hold was released without a release request")
 	}
-	node.Annotations[burninv1alpha1.AnnotationReleaseHold()] = "x"
+	node.Annotations[burninv1alpha1.AnnotationReleaseHoldKey()] = "x"
 	if !releaseFailureHold(context.Background(), node) {
 		t.Fatal("a requested release did nothing")
 	}
@@ -276,8 +276,8 @@ func TestAFailureHoldIsUndoneExactly(t *testing.T) {
 	if !node.Spec.Unschedulable {
 		t.Fatal("KeepCordoned did not cordon")
 	}
-	node.Annotations[burninv1alpha1.AnnotationCordonOwner()] = "ns/other/u2"
-	node.Annotations[burninv1alpha1.AnnotationReleaseHold()] = "x"
+	node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] = "ns/other/u2"
+	node.Annotations[burninv1alpha1.AnnotationReleaseHoldKey()] = "x"
 	releaseFailureHold(context.Background(), node)
 	if !node.Spec.Unschedulable {
 		t.Error("the release uncordoned a node another run is holding")
