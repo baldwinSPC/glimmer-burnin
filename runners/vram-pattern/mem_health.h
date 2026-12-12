@@ -328,7 +328,7 @@ public:
       if (nvml_ != nullptr && !pci.empty() && nvml_->deviceGetHandleByPciBusId != nullptr) {
         d.resolved = nvml_->deviceGetHandleByPciBusId(pci.c_str(), &d.nvdev) == nvmlrt::kSuccess;
       }
-      if (d.resolved) {
+      if (d.resolved && nvml_ != nullptr) {
         d.before = snapshot(*nvml_, d.nvdev);
         d.haveBefore = true;
         d.link.observe(d.before);
@@ -344,7 +344,7 @@ public:
   // the load is running: an idle link may legitimately sit at a lower speed.
   void observeLink() {
     for (auto &d : devices_) {
-      if (d.resolved) d.link.observe(snapshot(*nvml_, d.nvdev));
+      if (d.resolved && nvml_ != nullptr) d.link.observe(snapshot(*nvml_, d.nvdev));
     }
   }
 
@@ -359,7 +359,7 @@ public:
   void end() {
     drainKernelLog();
     for (auto &d : devices_) {
-      if (!d.resolved) continue;
+      if (!d.resolved || nvml_ == nullptr) continue;
       d.after = snapshot(*nvml_, d.nvdev);
       d.haveAfter = true;
       d.link.observe(d.after);
