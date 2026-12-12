@@ -88,6 +88,8 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"disk-io":           "no accelerator; storage",
 		"cpu-bench":         "no accelerator; host CPU and host memory",
 		"tcp-baseline":      "no accelerator; the kernel TCP stack",
+		"redfish-oob":       "no accelerator; reads a BMC over the network",
+		"node-cycle":        "no accelerator; cycles the node or a link, and the inventory comparison is the fingerprint probe's",
 	}
 
 	// PENDING: every CUDA/HIP kernel that today takes device 0. Each names the

@@ -35,6 +35,16 @@ type NICInfo struct {
 	MTU        int32  `json:"mtu,omitempty"`
 }
 
+// PCIObservation is a fingerprint-probe's count of accelerators and RDMA
+// adapters, as read from the PCI bus. A nil count means the probe could not
+// measure it (acceleratorCount=n/a, for instance), never zero.
+type PCIObservation struct {
+	AcceleratorCount *int32 `json:"acceleratorCount,omitempty"`
+	HCACount         *int32 `json:"hcaCount,omitempty"`
+	// ObservedAt is when the probe's result was recorded.
+	ObservedAt metav1.Time `json:"observedAt,omitempty"`
+}
+
 // NodeFingerprintStatus is the captured identity — the baseline a burn-in
 // verdict is bound to, and the drift detector between runs.
 type NodeFingerprintStatus struct {
@@ -45,8 +55,14 @@ type NodeFingerprintStatus struct {
 	CapturedAt *metav1.Time `json:"capturedAt,omitempty"`
 	GPUs       []GPUInfo    `json:"gpus,omitempty"`
 	NICs       []NICInfo    `json:"nics,omitempty"`
-	OSImage    string       `json:"osImage,omitempty"`
-	Kernel     string       `json:"kernel,omitempty"`
+
+	// PCI is what the last fingerprint-probe run on this node counted on the PCI
+	// bus. It is NOT part of the digest: it is evidence recorded by a run, not
+	// identity observed from the Node object, and it is preserved across
+	// reconciles.
+	PCI     *PCIObservation `json:"pci,omitempty"`
+	OSImage string          `json:"osImage,omitempty"`
+	Kernel  string          `json:"kernel,omitempty"`
 
 	// Labels is the HARDWARE-IDENTITY subset of the node's labels, not a copy
 	// of all of them. Copying every label would fold scheduling state, taints,
@@ -201,6 +217,13 @@ const (
 	// operator upgrade as a fleet-wide hardware change would be a false alarm
 	// on every node at once, which is how a drift signal stops being read.
 	ReasonFingerprintSchemeChanged = "DigestSchemeChanged"
+
+	// ConditionNodeFingerprintAcceleratorCountMismatch is True when the probe's
+	// PCI accelerator count disagrees with the accelerators the node advertises
+	// in status.allocatable (nvidia.com/gpu, amd.com/gpu). A device plugin that
+	// never came up or lost a card is the usual cause. Unlike Drifted it
+	// follows the evidence and clears when the counts agree again.
+	ConditionNodeFingerprintAcceleratorCountMismatch = "AcceleratorCountMismatch"
 
 	// ReasonFingerprintInventoryChanged: a firmware, BIOS-setting or device
 	// identity component of Inventory changed between two fingerprint-probe

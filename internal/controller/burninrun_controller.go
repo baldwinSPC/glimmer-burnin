@@ -139,6 +139,12 @@ type BurnInRunReconciler struct {
 	// a finished run's verdict is exactly what a dashboard is there to show.
 	ForgetMetrics func(namespace, name string)
 
+	// AllowedCycleMethods are the node-cycle methods (#764) this operator may
+	// carry out, from --allow-node-cycling. Nil allows none: rebooting,
+	// power-cycling or flapping a link on a fleet is enabled by whoever runs
+	// the operator, never by a profile alone. See cycle.go.
+	AllowedCycleMethods map[burninv1alpha1.CycleMethod]bool
+
 	// SetStuck raises or clears burnin_run_stuck for a run. Nil uses the
 	// package-level exporter.
 	SetStuck func(namespace, name string, stuck bool)
@@ -297,6 +303,7 @@ const terminalDeliveryRetryInterval = 5 * time.Minute
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=create
 
 // Reconcile is the entrypoint: level-based, so every pass re-derives where the
 // run stands from its pinned plan, its status, its pods and the cluster's
@@ -353,6 +360,16 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	if resolveErr == nil {
 		targets, resolveErr = r.resolveTargets(ctx, run)
 	}
+	if resolveErr == nil {
+		// Before admission and before the plan: a BMC credential Secret that
+		// has not opted in is refused while the run still holds nothing.
+		resolveErr = r.refuseUnlabelledBMCCredentials(ctx, run.Namespace, tests)
+	}
+	if resolveErr == nil {
+		// And a profile that cycles nodes by a method this operator was not
+		// started to allow (cycle.go).
+		resolveErr = r.refuseUnauthorisedCycles(tests)
+	}
 	if resolveErr != nil {
 		if !isConfigError(resolveErr) {
 			// Transient (API throttling, cache warming): let controller-runtime
@@ -396,7 +413,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
 	}
 
-	p, err := buildPlan(profile, tests, targets, maxConcurrentNodes(run), isBaseline(run))
+	labels, err := r.pairScheduleLabels(ctx, tests, targets)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	p, err := buildPlanWithLabels(profile, tests, targets, labels, maxConcurrentNodes(run), isBaseline(run))
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
@@ -637,7 +658,11 @@ func (r *BurnInRunReconciler) resolveProfile(ctx context.Context, run *burninv1a
 			return &profile, nil, fmt.Errorf("profile test %d names no testRef and no inline spec", i)
 		}
 	}
-	return r.withManifest(ctx, run, &profile, tests) // spec.manifestRef; see manifest.go
+	prof, tests, err := r.withManifest(ctx, run, &profile, tests) // spec.manifestRef; see manifest.go
+	if err != nil {
+		return prof, tests, err
+	}
+	return prof, tests, r.resolvePlanBaselines(ctx, run.Namespace, tests) // #699: fromBaseline, pinned with the plan
 }
 
 // expandVariants is pkg/plan's, and lives there so cmd/burnin gets the same
@@ -956,6 +981,10 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		if settled := r.settleWithoutPod(ctx, run, p, t); settled {
 			continue
 		}
+		// A companion runs from its anchor's step below, not in order (oob.go).
+		if drivenByAnchor(run, p, t) {
+			continue
+		}
 
 		var test passResult
 		apply := func(state advanceState, effect advanceEffect) {
@@ -1004,11 +1033,22 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 			apply(state, effect)
 		default:
 			for _, node := range p.Targets {
+				if isNodeCycle(&t.Spec) { // a loop across reboots: cycle.go
+					state, effect, err := r.advanceCycle(ctx, run, p, i, t, node, launch, busy, w)
+					if err != nil {
+						return out, err
+					}
+					apply(state, effect)
+					continue
+				}
 				state, effect, err := r.advance(ctx, run, p, i, t, node, launch, busy, w)
 				if err != nil {
 					return out, err
 				}
 				apply(state, effect)
+				if err := r.advanceCompanions(ctx, run, p, i, t, node, launch, busy, w, apply); err != nil {
+					return out, err
+				}
 			}
 		}
 
@@ -1031,7 +1071,15 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 		// on a node while this one still owes it a result there. Two tests
 		// overlapping on one node would also break the concurrency interlock's
 		// meaning, since the cap counts nodes, not pods.
+		//
+		// The one exception is a wave of a pair matrix: its pairs are
+		// node-disjoint by construction (pkg/plan.SchedulePairs), so the next
+		// pair of the SAME wave may start beside this one, still subject to
+		// the interlock in startPair. The next wave waits for this one.
 		if test.running || test.pending || test.harvested {
+			if sameMatrixWave(p, i) {
+				continue
+			}
 			break
 		}
 	}
@@ -1214,7 +1262,8 @@ func (r *BurnInRunReconciler) advance(
 		// target list up front so that it is honoured across tests, across
 		// repeats, and across a controller restart — the count comes from the
 		// pods that actually exist, not from a wave index nobody persisted.
-		if !w.admits(busy, nodes) {
+		oob := isOutOfBand(&t.Spec) // off-node, no cordon, no slot: see oob.go
+		if !oob && !w.admits(busy, nodes) {
 			return advancePending, none, nil
 		}
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
@@ -1226,22 +1275,41 @@ func (r *BurnInRunReconciler) advance(
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
 			return advanceHarvested, advanceEffect{dirty: true}, nil
 		}
+		if oob {
+			refusal, oobErr := r.prepareOutOfBand(ctx, run, p, t, newPod)
+			if oobErr != nil {
+				return advancePending, none, oobErr
+			}
+			if refusal != "" {
+				r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
+					runner.Result{Verdict: runner.VerdictError, Message: refusal})
+				return advanceHarvested, advanceEffect{dirty: true}, nil
+			}
+		}
 		// #686: the shared wall-clock schedule, for a synchronised power-swing
 		// test only. See powersync.go.
 		if syncErr := r.stampPowerSync(ctx, run, p, t, node, newPod); syncErr != nil {
 			return advancePending, none, syncErr
 		}
 		// #761: start jitter, the facility ceiling and the load ramp. See
-		// loadshaping.go.
-		gate, gateErr := r.gateLaunch(ctx, run, t, nodes, attempt, newPod)
-		if gateErr != nil || gate.wait > 0 {
-			return advancePending, gate.effect(), gateErr
+		// loadshaping.go. An out-of-band test loads no node, so it is not
+		// gated or counted against the ceiling.
+		var gate launchGate
+		if !oob {
+			var gateErr error
+			gate, gateErr = r.gateLaunch(ctx, run, t, nodes, attempt, newPod)
+			if gateErr != nil || gate.wait > 0 {
+				return advancePending, gate.effect(), gateErr
+			}
 		}
 		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
 		// beside a burn-in that is about to saturate it.
-		cordoned, cordonErr := r.cordonNode(ctx, run, node, &t.Spec)
-		if cordonErr != nil {
-			return advancePending, none, cordonErr
+		cordoned := false
+		if !oob {
+			var cordonErr error
+			if cordoned, cordonErr = r.cordonNode(ctx, run, node, &t.Spec); cordonErr != nil {
+				return advancePending, none, cordonErr
+			}
 		}
 		// Cordoned, so nothing new lands; now what was already there. See
 		// drain.go.
@@ -1256,17 +1324,21 @@ func (r *BurnInRunReconciler) advance(
 		if createErr := r.Create(ctx, newPod); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
 			return advancePending, advanceEffect{dirty: cordoned}, createErr
 		}
-		busy[node] = true
+		if !oob {
+			busy[node] = true
+		}
 		return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty}, nil
 	case err != nil:
 		return advancePending, none, err
 	}
 
-	if podLive(&pod) {
+	if podLive(&pod) && !isOutOfBand(&t.Spec) {
 		busy[node] = true
 	}
 
-	if !podOnNode(&pod, node) {
+	// An out-of-band pod runs OFF its node by design (oob.go), so only its
+	// label can say which node it is about.
+	if !podOnNode(&pod, node) && !(isOutOfBand(&t.Spec) && pod.Labels[labelNode] == node) {
 		// Issue #627: the name resolved to some OTHER execution's pod. Nothing
 		// it reports is about this node, so it is neither harvested nor killed;
 		// this attempt is closed as an Error and the next one gets a new name.
@@ -1642,6 +1714,17 @@ func (r *BurnInRunReconciler) completeAttempt(
 	noteRunnerImages(res, pod)
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
+	if phase == burninv1alpha1.RunPassed {
+		r.recordProbeObservation(ctx, t, nodes, parsed.Metrics)
+	}
+	if phase == burninv1alpha1.RunSkipped {
+		// A skip the node's own fingerprint refutes is a fault, not "not
+		// applicable". Fail rather than Error: the hardware was looked at and is
+		// not what the fingerprint says it is, and a retry cannot change that.
+		if msg, contradicted := r.skipContradictedByFingerprint(ctx, t, nodes, message); contradicted {
+			phase, message = burninv1alpha1.RunFailed, msg
+		}
+	}
 
 	// A SEGMENT THAT STOPPED SHORT WAS INTERRUPTED, whatever it exited with.
 	// Counting it as completed would shorten the soak by every early exit, so
@@ -2562,6 +2645,7 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 	if err := r.verifyRecords(ctx, run); err != nil {
 		return ctrl.Result{}, err
 	}
+	applyFleetGates(ctx, run, p) // #699: fleet-relative gates need every node's result, so they run here
 	// Settle the rack verdicts: a tray still owed a result now never ran.
 	recountRacks(run, true)
 	phase := burninv1alpha1.RunPassed
@@ -2945,8 +3029,8 @@ func holdingNodes(run *burninv1alpha1.BurnInRun) map[string]bool {
 	held := map[string]bool{}
 	for i := range run.Status.Results {
 		res := &run.Status.Results[i]
-		if res.Phase.IsTerminal() {
-			continue
+		if res.Phase.IsTerminal() || res.Kind == burninv1alpha1.KindRedfishOOB {
+			continue // an out-of-band result holds no node (oob.go)
 		}
 		for _, n := range res.Nodes {
 			if n != "" {
@@ -2978,10 +3062,13 @@ func (r *BurnInRunReconciler) busyNodes(ctx context.Context, run *burninv1alpha1
 		if !ownedBy(pod, run) || !podLive(pod) {
 			continue
 		}
-		busy[pod.Labels[labelNode]] = true
 		if !podStarted(pod) {
 			awaitingStart = true
 		}
+		if pod.Labels[labelOutOfBand] == "true" {
+			continue // not load on the node it is labelled with (oob.go)
+		}
+		busy[pod.Labels[labelNode]] = true
 	}
 	return busy, awaitingStart, nil
 }
@@ -3071,6 +3158,10 @@ func resultForScan(run *burninv1alpha1.BurnInRun, testName, node string) *burnin
 func executionUnits(p *plan, t plannedTest) [][]string {
 	switch t.Spec.Scope {
 	case burninv1alpha1.ScopePair, burninv1alpha1.ScopeGroup:
+		// One pair of a PairSchedule owes exactly its own two nodes.
+		if len(t.PairNodes) == 2 {
+			return [][]string{append([]string(nil), t.PairNodes...)}
+		}
 		return [][]string{append([]string(nil), p.Targets...)}
 	}
 	out := make([][]string, 0, len(p.Targets))
@@ -3078,6 +3169,16 @@ func executionUnits(p *plan, t plannedTest) [][]string {
 		out = append(out, []string{node})
 	}
 	return out
+}
+
+// sameMatrixWave reports whether plan test i+1 is another pair of the same
+// wave of the same pair matrix as test i, and so shares no node with it.
+func sameMatrixWave(p *plan, i int) bool {
+	if i+1 >= len(p.Tests) {
+		return false
+	}
+	a, b := p.Tests[i], p.Tests[i+1]
+	return a.Matrix != "" && a.Matrix == b.Matrix && a.Wave == b.Wave
 }
 
 // ensureResult returns the open result for one execution unit, creating it if

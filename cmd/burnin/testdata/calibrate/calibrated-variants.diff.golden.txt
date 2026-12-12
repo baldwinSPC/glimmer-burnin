@@ -1,0 +1,9 @@
+calibrated from 5 run(s) on 1 node(s) of gpu-01 (inputs sha256:63c6aeab9fc0d0f1e5af98639f91a614ac5b3dbd9769d00c5a6e7c14afcddd23)
+rule: floor=p5-max(k*1.4826*MAD,margin*|median|); ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0 (k=3, margin=0.02), prediction tolerance 0.25
+
+TEST       METRIC            GATE  PREDICTED  P5      MEDIAN  P95     PROPOSED  N  FLAG   NOTE
+gemm-fp8   throughputTflops  >=    100        1791.2  1800    1808.8  1755      5  OFF    proposed 1755 is +1655% from predicted
+gemm-bf16  throughputTflops  >=    2000       895.6   900     904.4   877.6     5  WRONG  the predicted gate fails 5 of 5 runs; proposed 877.6 (-56%)
+
+2 prediction(s) flagged (WRONG, OFF or UNSTABLE)
+

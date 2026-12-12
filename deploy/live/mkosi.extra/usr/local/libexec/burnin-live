@@ -1,0 +1,110 @@
+#!/bin/sh
+# Boot-time driver for the pre-OS burn-in image. Configuration comes from the
+# kernel command line ONLY:
+#
+#   burnin.suite_url=https://...        required, https only
+#   burnin.suite_sha256=<64 hex>        required; the suite is not run unless
+#                                       its SHA-256 matches
+#   burnin.profile=NAME                 optional, when the suite has several
+#   burnin.node=NAME                    optional, default: hostname
+#   burnin.sink_url=https://...         optional, https only
+#   burnin.sink_token_url=https://...   optional, https only; a bearer token is
+#                                       fetched at boot into a 0600 tmpfs file.
+#                                       Never put a token itself on the command
+#                                       line: /proc/cmdline is world-readable.
+#   burnin.after=hold|poweroff          default hold
+#
+# Fail closed: any malformed or missing setting stops before the suite is
+# fetched, and the machine holds regardless of burnin.after, so a typo cannot
+# power off a machine nobody has looked at.
+set -u -f
+
+work=/run/burnin
+results=$work/results
+exit_code=3
+after=hold
+
+cmdline_get() {
+  for w in $(cat /proc/cmdline); do
+    case "$w" in "burnin.$1="*) printf '%s' "${w#*=}"; return 0 ;; esac
+  done
+  return 1
+}
+
+die() { echo "burnin-live: $*" >&2; echo "burnin-live: holding; nothing was run" >&2; exit 1; }
+
+https_only() { case "$1" in https://*) ;; *) die "$2 must be an https:// URL" ;; esac; }
+
+fetch() { # url dest
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location \
+    --max-redirs 3 --silent --show-error --retry 5 --retry-connrefused \
+    --connect-timeout 20 --max-time 300 -o "$2" "$1"
+}
+
+mkdir -p "$results" && chmod 0700 "$work" || die "cannot create $work"
+
+suite_url=$(cmdline_get suite_url) || die "burnin.suite_url is required"
+suite_sha=$(cmdline_get suite_sha256) || die "burnin.suite_sha256 is required"
+https_only "$suite_url" burnin.suite_url
+case "$suite_sha" in
+  *[!0-9a-f]*|"") die "burnin.suite_sha256 must be lowercase hex" ;;
+esac
+[ ${#suite_sha} -eq 64 ] || die "burnin.suite_sha256 must be 64 hex characters"
+
+profile=$(cmdline_get profile) || profile=
+node=$(cmdline_get node) || node=$(hostname)
+sink_url=$(cmdline_get sink_url) || sink_url=
+token_url=$(cmdline_get sink_token_url) || token_url=
+case "$(cmdline_get after)" in
+  ""|hold) after=hold ;;
+  poweroff) after=poweroff ;;
+  *) die "burnin.after must be hold or poweroff" ;;
+esac
+[ -z "$sink_url" ] || https_only "$sink_url" burnin.sink_url
+[ -z "$token_url" ] || https_only "$token_url" burnin.sink_token_url
+[ -z "$token_url" ] || [ -n "$sink_url" ] || die "burnin.sink_token_url needs burnin.sink_url"
+case "$profile$node" in *[!A-Za-z0-9._-]*) die "burnin.profile and burnin.node may only hold [A-Za-z0-9._-]" ;; esac
+
+suite=$work/suite.yaml
+fetch "$suite_url" "$suite" || die "could not fetch the suite"
+echo "$suite_sha  $suite" | sha256sum --check --strict - >/dev/null 2>&1 \
+  || { rm -f "$suite"; die "suite digest does not match burnin.suite_sha256; refusing to run it"; }
+
+set -- run -f "$suite" --node "$node" --results-dir "$results"
+[ -z "$profile" ] || set -- "$@" --profile "$profile"
+if [ -n "$sink_url" ]; then
+  set -- "$@" --sink-url "$sink_url"
+  if [ -n "$token_url" ]; then
+    umask 077
+    fetch "$token_url" "$work/sink-token" || die "could not fetch the sink token"
+    set -- "$@" --sink-token-file "$work/sink-token"
+  fi
+fi
+
+# The suite's runner images are pulled by the runtime at this point.
+/usr/local/bin/burnin "$@"
+exit_code=$?
+
+# burnin seals the directory last; check the seal before claiming anything.
+if /usr/local/bin/burnin verify "$results"; then sealed=sealed; else sealed=UNSEALED; fi
+rm -f "$work/sink-token"
+
+case $exit_code in
+  0) verdict=PASS ;;
+  1) verdict=FAIL ;;
+  2) verdict="NOTHING JUDGED" ;;
+  *) verdict="ERROR (the run did not complete; not a verdict on the hardware)" ;;
+esac
+echo "=============================================================="
+echo "burnin-live: node=$node verdict=$verdict results=$sealed (exit $exit_code)"
+echo "=============================================================="
+
+# Only a clean PASS powers off unattended. Anything else holds so the console
+# result is read by a person, whatever burnin.after says.
+if [ "$after" = poweroff ] && [ "$exit_code" -eq 0 ] && [ "$sealed" = sealed ]; then
+  echo "burnin-live: powering off"
+  systemctl poweroff
+else
+  echo "burnin-live: holding; results are in $results (tmpfs, lost at reboot)"
+fi
+exit 0

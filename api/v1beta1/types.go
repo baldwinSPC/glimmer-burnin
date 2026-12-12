@@ -189,6 +189,30 @@ type BurnInResultList struct {
 	Items           []BurnInResult `json:"items"`
 }
 
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:shortName=bib,categories=burnin
+// +kubebuilder:printcolumn:name="Key",type=string,JSONPath=`.spec.key`
+// +kubebuilder:printcolumn:name="Revision",type=integer,JSONPath=`.spec.revision`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+
+// BurnInBaseline is what one hardware model normally measures, built from
+// sealed results with provenance (#699). A threshold reads it through
+// fromBaseline when a run's plan is pinned; it is never read again by that run.
+type BurnInBaseline struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              BurnInBaselineSpec `json:"spec,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// BurnInBaselineList contains a list of BurnInBaseline.
+type BurnInBaselineList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BurnInBaseline `json:"items"`
+}
+
 // BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
 // power domain. It is optional: with none, runs are bounded only by their own
 // maxConcurrentNodes.

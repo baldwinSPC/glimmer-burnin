@@ -368,6 +368,70 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    cycle:
+                      description: |-
+                        Cycle is a node-cycle test's progress through its loop. The loop spans
+                        reboots of the node and so many reconciles; this is where it survives
+                        them. Nil for every other kind.
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the current cycle's action
+                            pod was seen running.
+                          format: date-time
+                          type: string
+                        attempt:
+                          description: |-
+                            Attempt is the attempt this progress belongs to. A retry after an Error
+                            starts the loop again from the baseline.
+                          format: int32
+                          type: integer
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the inventory the probe reported
+                            before the first cycle.
+                          type: object
+                        bootID:
+                          description: |-
+                            BootID is the node's boot ID when the current cycle's action was taken;
+                            the cycle has happened only once the node reports a different one.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycleFailures:
+                          description: CycleFailures counts completed cycles after
+                            which inventory was missing.
+                          format: int32
+                          type: integer
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose node returned
+                            and was re-probed.
+                          format: int32
+                          type: integer
+                        findings:
+                          description: Findings records what each failed cycle lost,
+                            newest last, bounded.
+                          items:
+                            type: string
+                          type: array
+                        readyMaxSeconds:
+                          description: ReadyMaxSeconds is the longest any cycle took
+                            to return Ready.
+                          format: int32
+                          type: integer
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                      required:
+                      - attempt
+                      - cycle
+                      - cycleFailures
+                      - cyclesCompleted
+                      - stage
+                      type: object
                     errorRetries:
                       description: |-
                         ErrorRetries is how many attempts were spent recovering from Error. It
@@ -1010,6 +1074,70 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    cycle:
+                      description: |-
+                        Cycle is a node-cycle test's progress through its loop. The loop spans
+                        reboots of the node and so many reconciles; this is where it survives
+                        them. Nil for every other kind.
+                      properties:
+                        actionAt:
+                          description: ActionAt is when the current cycle's action
+                            pod was seen running.
+                          format: date-time
+                          type: string
+                        attempt:
+                          description: |-
+                            Attempt is the attempt this progress belongs to. A retry after an Error
+                            starts the loop again from the baseline.
+                          format: int32
+                          type: integer
+                        baseline:
+                          additionalProperties:
+                            type: string
+                          description: Baseline is the inventory the probe reported
+                            before the first cycle.
+                          type: object
+                        bootID:
+                          description: |-
+                            BootID is the node's boot ID when the current cycle's action was taken;
+                            the cycle has happened only once the node reports a different one.
+                          type: string
+                        cycle:
+                          description: Cycle is the 1-based cycle in flight (0 during
+                            the baseline).
+                          format: int32
+                          type: integer
+                        cycleFailures:
+                          description: CycleFailures counts completed cycles after
+                            which inventory was missing.
+                          format: int32
+                          type: integer
+                        cyclesCompleted:
+                          description: CyclesCompleted counts cycles whose node returned
+                            and was re-probed.
+                          format: int32
+                          type: integer
+                        findings:
+                          description: Findings records what each failed cycle lost,
+                            newest last, bounded.
+                          items:
+                            type: string
+                          type: array
+                        readyMaxSeconds:
+                          description: ReadyMaxSeconds is the longest any cycle took
+                            to return Ready.
+                          format: int32
+                          type: integer
+                        stage:
+                          description: Stage is the step in flight.
+                          type: string
+                      required:
+                      - attempt
+                      - cycle
+                      - cycleFailures
+                      - cyclesCompleted
+                      - stage
+                      type: object
                     errorRetries:
                       description: |-
                         ErrorRetries is how many attempts were spent recovering from Error. It

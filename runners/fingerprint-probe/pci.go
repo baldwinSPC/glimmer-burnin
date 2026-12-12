@@ -53,6 +53,20 @@ var acceleratorClasses = []string{"0x0302", "0x1200"}
 // device exposes a DRM RENDER NODE. See hasRenderNode.
 const displayClass = "0x0300"
 
+// otherDisplayClass is 0x0380, "other display controller". Some parts present
+// there instead of as 0x0300 or 0x0302, and a prefix list that stops at the two
+// documented classes undercounts them. It takes exactly the VGA path: it counts
+// with a render node, is unmeasurable from a known accelerator vendor without
+// one, and is ignored otherwise.
+const otherDisplayClass = "0x0380"
+
+// isDisplay reports whether a PCI class is a display controller this scan has
+// to classify further.
+func isDisplay(class string) bool {
+	c := strings.ToLower(class)
+	return strings.HasPrefix(c, displayClass) || strings.HasPrefix(c, otherDisplayClass)
+}
+
 // pciVendors resolves the IDs this project has names for — held to
 // pkg/contract.AcceleratorVendors and to pkg/hostinfo's own copy by
 // pci_vendors_test.go (a _test.go file, since this package's non-test
@@ -63,6 +77,37 @@ var pciVendors = map[string]string{
 	"0x8086": "intel",
 	"0x1e52": "tenstorrent",
 	"0x1da3": "habana",
+}
+
+// knownAcceleratorIDs are PCI vendor:device pairs known to be compute
+// accelerators, matched whatever class the device presents as and whether or not
+// a DRM render node exists. They settle the one case class codes cannot: a
+// catalogued part presenting as display class with no driver bound is counted
+// rather than reported unmeasurable.
+//
+// A SMALL HAND-KEPT SUBSET, deliberately. It should fold into pkg/hwcatalog
+// (which keys parts by the same vendor and device IDs) once that package
+// lands; until then an ID missing here only means the class rules decide, as
+// they did before. Every entry was checked on 2026-12-11 against the PCI ID
+// Repository (https://pci-ids.ucw.cz/v2.2/pci.ids), whose names are noted
+// below; 0x2e12 was also measured on a GB10. None but that one has been seen on
+// hardware here.
+var knownAcceleratorIDs = map[string]string{
+	"0x10de:0x2e12": "NVIDIA GB10",                   // pci.ids: GB20B [GB10]
+	"0x10de:0x2330": "NVIDIA H100 SXM",               // pci.ids: GH100 [H100 SXM5 80GB]
+	"0x10de:0x2331": "NVIDIA H100 PCIe",              // pci.ids: GH100 [H100 PCIe]
+	"0x10de:0x2335": "NVIDIA H200 SXM",               // pci.ids: GH100 [H200 SXM 141GB]
+	"0x10de:0x2901": "NVIDIA B200",                   // pci.ids: GB100 [B200]
+	"0x10de:0x2bb1": "NVIDIA RTX PRO 6000 Blackwell", // pci.ids: GB202GL [RTX PRO 6000 Blackwell Workstation Edition]
+	"0x1002:0x74a1": "AMD Instinct MI300X",           // pci.ids: Aqua Vanjaram [Instinct MI300X]
+	"0x1002:0x74a5": "AMD Instinct MI325X",           // pci.ids: Aqua Vanjaram [Instinct MI325X]
+	"0x1002:0x75a3": "AMD Instinct MI355X",           // pci.ids: Aqua Vanjaram [Instinct MI355X]
+	"0x1002:0x1586": "AMD Strix Halo (gfx1151)",      // pci.ids: Strix Halo [Radeon Graphics ...]
+}
+
+func knownAcceleratorDevice(vendorID, deviceID string) bool {
+	_, ok := knownAcceleratorIDs[strings.ToLower(vendorID)+":"+strings.ToLower(deviceID)]
+	return ok
 }
 
 // hasRenderNode reports whether a PCI device exposes a DRM render node.
@@ -144,8 +189,9 @@ func scan(sysfsRoot string) scanResult {
 		class := readTrimmed(filepath.Join(dir, "class"))
 		vendorID := readTrimmed(filepath.Join(dir, "vendor"))
 
-		accel := isAccelerator(class)
-		display := strings.HasPrefix(strings.ToLower(class), displayClass)
+		deviceID := readTrimmed(filepath.Join(dir, "device"))
+		accel := isAccelerator(class) || knownAcceleratorDevice(vendorID, deviceID)
+		display := isDisplay(class)
 		render := display && hasRenderNode(dir)
 
 		switch {
@@ -235,4 +281,84 @@ func readTrimmed(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// hcaClasses are the PCI classes an RDMA adapter presents as.
+//
+// 0x0207 is the InfiniBand controller class and is unambiguous. A ConnectX in
+// Ethernet (RoCE) mode presents as 0x0200 instead, and 0x0200 is every NIC on
+// the bus, so it only counts for a vendor whose 0x0200 devices are HCAs —
+// today Mellanox/NVIDIA. A vendor whose plain NICs also do RDMA is left out
+// rather than guessed at: an undercount is a gate that fails closed, an
+// overcount certifies a fabric that is not there.
+const infinibandClass = "0x0207"
+
+const ethernetClass = "0x0200"
+
+var ethernetHCAVendors = map[string]bool{"0x15b3": true}
+
+// scanHCAs lists the RDMA adapters under a sysfs root, found by class and
+// vendor and never by whether a driver bound, so a card the driver dropped is
+// still on the list.
+func scanHCAs(sysfsRoot string) []device {
+	base := filepath.Join(sysfsRoot, "bus", "pci", "devices")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	var out []device
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		class := strings.ToLower(readTrimmed(filepath.Join(dir, "class")))
+		vendorID := strings.ToLower(readTrimmed(filepath.Join(dir, "vendor")))
+		if !strings.HasPrefix(class, infinibandClass) &&
+			!(strings.HasPrefix(class, ethernetClass) && ethernetHCAVendors[vendorID]) {
+			continue
+		}
+		out = append(out, device{
+			PCIAddress: e.Name(), VendorID: vendorID, Class: class,
+			DeviceID: readTrimmed(filepath.Join(dir, "device")), Driver: driverOf(dir),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PCIAddress < out[j].PCIAddress })
+	return out
+}
+
+// driverBoundAddresses lists the PCI addresses the vendor accelerator drivers
+// themselves say they are bound to, read from /sys/bus/pci/drivers/<driver>/.
+// It is the driver's own device list, independent of this scan's class rules.
+func driverBoundAddresses(sysfsRoot string) []string {
+	var out []string
+	for _, drv := range []string{"nvidia", "amdgpu"} {
+		entries, err := os.ReadDir(filepath.Join(sysfsRoot, "bus", "pci", "drivers", drv))
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			// Device bindings are named by PCI address ("0000:01:00.0");
+			// bind, unbind, module and uevent are not.
+			if strings.Count(e.Name(), ":") >= 2 && strings.Contains(e.Name(), ".") {
+				out = append(out, e.Name())
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// uncountedDriverDevices are addresses a vendor driver is bound to that the scan
+// did not count as accelerators. NVSwitches also bind the NVIDIA driver, so this
+// is evidence for a person to read, never a reason to change the count.
+func uncountedDriverDevices(bound []string, counted []device) []string {
+	have := map[string]bool{}
+	for _, d := range counted {
+		have[d.PCIAddress] = true
+	}
+	var out []string
+	for _, a := range bound {
+		if !have[a] {
+			out = append(out, a)
+		}
+	}
+	return out
 }

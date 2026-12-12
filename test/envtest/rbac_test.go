@@ -175,6 +175,66 @@ func TestGeneratedRBACIsEnoughForAPairScopeRun(t *testing.T) {
 	}
 }
 
+// TestGeneratedRBACIsEnoughForABipartitePairMatrix runs a pair schedule under
+// the shipped service account: the bipartite sides are read from Node labels at
+// start, every pair is its own rendezvous, and status.pairMatrix has to survive
+// the status subresource's schema.
+func TestGeneratedRBACIsEnoughForABipartitePairMatrix(t *testing.T) {
+	ns := newNamespace(t)
+	var left, right []string
+	for i, side := range []string{"l", "l", "r", "r"} {
+		n := newNode(t, nodeName(t, fmt.Sprintf("matrix-%s%d", side, i)))
+		n.Labels["matrix-side"] = side + "-" + ns
+		if err := admin.Update(context.Background(), n); err != nil {
+			t.Fatalf("label node: %v", err)
+		}
+		if side == "l" {
+			left = append(left, n.Name)
+		} else {
+			right = append(right, n.Name)
+		}
+	}
+
+	create(t,
+		customTest(ns, "fabric", func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.Scope = burninv1alpha1.ScopePair
+			bt.Spec.PairSchedule = &burninv1alpha1.PairSchedule{
+				Pattern: burninv1alpha1.PairBipartite,
+				Left:    map[string]string{"matrix-side": "l-" + ns},
+				Right:   map[string]string{"matrix-side": "r-" + ns},
+			}
+		}),
+		profile(ns, "fabric-suite", nil, burninv1alpha1.ProfileTest{TestRef: "fabric"}),
+		runFor(ns, "matrix-run", "fabric-suite", append(append([]string{}, left...), right...), func(r *burninv1alpha1.BurnInRun) {
+			r.Spec.MaxConcurrentNodes = int32p(4)
+		}),
+	)
+
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "bandwidthGbps=99.61\n", exitCode: 0})
+	d.reconcilerOver(asShippedServiceAccount(t))
+
+	run := d.run("matrix-run", 120)
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("matrix run phase = %q, want Passed: %s", run.Status.Phase, summarise(run))
+	}
+	if n := len(run.Status.Results); n != 4 {
+		t.Fatalf("a 2x2 bipartite matrix produced %d results, want 4: %s", n, summarise(run))
+	}
+	for _, r := range run.Status.Results {
+		if len(r.Nodes) != 2 || !contains(left, r.Nodes[0]) || !contains(right, r.Nodes[1]) {
+			t.Errorf("pair %s joins %v, want one left server and one right client", r.Name, r.Nodes)
+		}
+	}
+	if m := run.Status.PairMatrix; len(m) != 1 || m[0].Pairs != 4 || m[0].Settled != 4 || m[0].Waves != 2 || len(m[0].SuspectNodes) != 0 {
+		t.Errorf("status.pairMatrix = %+v, want 4 settled pairs in 2 waves and no suspects", m)
+	} else if a := m[0].Artifact; a == nil || a.Dropped != "" || a.Key == "" {
+		// Written under the shipped service account, so a missing configmaps
+		// verb shows up here as a dropped ref rather than passing silently.
+		t.Errorf("matrix artifact = %+v, want it stored", a)
+	}
+}
+
 // TestShippedRBACCoversTheCallsAReconcileCannotExercise is the second guard: a
 // SubjectAccessReview matrix over the verbs the runs above never reach.
 //
