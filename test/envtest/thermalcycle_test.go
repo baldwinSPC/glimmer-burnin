@@ -33,6 +33,7 @@ func TestThermalCyclingSoakResumesAfterASimulatedPowerCycle(t *testing.T) {
 	if err := admin.Status().Update(context.Background(), n); err != nil {
 		t.Fatal(err)
 	}
+	clearLifecycleTaints(t, node)
 	create(t,
 		customTest(ns, "soak", func(bt *burninv1alpha1.BurnInTest) {
 			bt.Spec.DurationSeconds = 900
@@ -121,6 +122,7 @@ func TestThermalCyclingSoakResumesAfterASimulatedPowerCycle(t *testing.T) {
 			if err := admin.Status().Update(context.Background(), back); err != nil {
 				t.Fatal(err)
 			}
+			clearLifecycleTaints(t, node)
 		}
 		d.playKubelet("run")
 	}
@@ -150,5 +152,29 @@ func TestThermalCyclingSoakResumesAfterASimulatedPowerCycle(t *testing.T) {
 	}
 	if getNode(t, node).Spec.Unschedulable {
 		t.Errorf("the node is still cordoned after the run")
+	}
+}
+
+// clearLifecycleTaints does what the node lifecycle controller does once a
+// node reports Ready, and envtest runs no such controller: it lifts the
+// not-ready and unreachable taints. The apiserver's TaintNodesByCondition
+// admission puts not-ready on every Node it creates, and the soak pauses a
+// segment on a node that carries it, so a simulated reboot that only moved
+// the boot ID would leave the node looking down for good.
+func clearLifecycleTaints(t *testing.T, name string) {
+	t.Helper()
+	n := getNode(t, name)
+	kept := n.Spec.Taints[:0]
+	for _, taint := range n.Spec.Taints {
+		if taint.Key != corev1.TaintNodeNotReady && taint.Key != corev1.TaintNodeUnreachable {
+			kept = append(kept, taint)
+		}
+	}
+	if len(kept) == len(n.Spec.Taints) {
+		return
+	}
+	n.Spec.Taints = kept
+	if err := admin.Update(context.Background(), n); err != nil {
+		t.Fatal(err)
 	}
 }
