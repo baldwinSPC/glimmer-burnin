@@ -219,7 +219,8 @@ COPY rocm_targets check_offload.sh /src/
 # with no HIP, so the distro g++ from mpi-build compiles it; it needs only
 # libc and libstdc++, which the ubuntu runtime stage already carries (its ldd
 # check below says so).
-COPY ras_window.cc amd_ras.h amd_health.h /src/ras/
+COPY ras_window.cc /src/ras/
+COPY --from=common amd_ras.h amd_health.h /src/ras/
 RUN mkdir -p /out \
     && g++ -std=c++17 -O2 -Wall -Wextra -o /out/hpl-mxp-ras-window /src/ras/ras_window.cc
 

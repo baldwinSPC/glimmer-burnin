@@ -57,7 +57,7 @@ func TestComputeSmokeRocmBuildsItsCdnaPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyLine := regexp.MustCompile(`(?m)^COPY .*$`).FindString(df)
+	copyLine := strings.Join(regexp.MustCompile(`(?m)^COPY .*$`).FindAllString(df, -1), "\n")
 	for _, inc := range regexp.MustCompile(`(?m)^#include "([^"]+)"`).FindAllStringSubmatch(string(src), -1) {
 		if !strings.Contains(copyLine, inc[1]) {
 			t.Errorf("compute_smoke_rocm.cc includes %q but the Dockerfile COPY line does not carry it", inc[1])

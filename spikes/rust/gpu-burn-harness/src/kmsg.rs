@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 
-//! Port of runners/gpu-burn/kmsg/kmsg_watch.h. Lines are BYTES, not `str`:
+//! Port of runners/common/kmsg/kmsg_watch.h. Lines are BYTES, not `str`:
 //! a kernel log is not guaranteed UTF-8 and the C++ never assumes it is.
 
 use std::fs::{File, OpenOptions};

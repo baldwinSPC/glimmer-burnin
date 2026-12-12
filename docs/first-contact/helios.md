@@ -93,7 +93,7 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
    (`rocm_targets`, byte-identical in every `-rocm` runner) does not include
    `gfx1250`; a part whose target is not in the list gets no device code (HIP
    has no JIT fallback), and the runner reports an error (hardware unjudged),
-   never a measurement. `runners/memory-bw-rocm/gfx_offload_test.cc` holds
+   never a measurement. `runners/common/gfx_offload_test.cc` holds
    that refusal for `gfx1250`. Adding `gfx1250` to the defaults waits for a
    ROCm release whose compatibility matrix lists it, and on the base image
    moving to that release. Until then, a site build is

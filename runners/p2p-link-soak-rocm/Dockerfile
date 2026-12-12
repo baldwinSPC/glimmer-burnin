@@ -47,8 +47,9 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY p2p_link_soak_rocm.cc p2p_soak.h xgmi_ras.h amd_ras.h amd_health.h gfx_offload.h device_fold.h rocm_targets check_offload.sh /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY p2p_link_soak_rocm.cc xgmi_ras.h rocm_targets check_offload.sh /src/
+COPY --from=common p2p_soak.h amd_ras.h amd_health.h gfx_offload.h device_fold.h /src/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.

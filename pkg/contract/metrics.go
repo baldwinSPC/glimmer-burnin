@@ -1750,7 +1750,7 @@ var registry = map[string]Metric{
 	// --- p2p-link-soak (#941) ------------------------------------------------
 	//
 	// Peer copies round-robin over every DIRECTED link between the node's
-	// accelerators for the whole window (runners/p2p-link-soak/p2p_soak.h).
+	// accelerators for the whole window (runners/common/p2p_soak.h).
 	// A link's bandwidth floor is its worst window; the gated figure is the
 	// worst link's floor. A floor depends on the part and the link generation,
 	// so it is a profile threshold, never an internal Fail. Every word that
@@ -1846,7 +1846,7 @@ var registry = map[string]Metric{
 	// counterparts) additionally count them over THEIR OWN load window — the
 	// specific interval this test held the part under stress — using a
 	// deliberately NARROWER amdgpu pattern than host-health's (see
-	// runners/thermal-soak/kmsg/kmsg_watch.h), because this reaches an
+	// runners/common/kmsg/kmsg_watch.h), because this reaches an
 	// Acceptance gate rather than host-health's Evidence-only kernelHwErrors,
 	// and a false positive here is a fabricated hardware verdict rather than a
 	// merely-noisy diagnostic.
@@ -3071,7 +3071,7 @@ var registry = map[string]Metric{
 	// say how well that worked. EVIDENCE: the bound depends on the network
 	// between the nodes, not on the hardware under test. The group-wide
 	// figures come from the root alone (Collective); the wait is every rank's
-	// (Max). See runners/power-swing/rack_barrier.h.
+	// (Max). See runners/common/rack_barrier.h.
 	"syncBarrierRanks": {
 		Name: "syncBarrierRanks", Unit: UnitNone,
 		Description:  "ranks that met at the Group start barrier, the root included; reported by the root, which released none until all had arrived",

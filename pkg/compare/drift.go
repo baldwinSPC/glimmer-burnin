@@ -92,7 +92,7 @@ func WindowMeans(x []float64, k int) []float64 {
 // (runners/fabric-soak/telemetry.go), which share the header line and the
 // device/t/warmup fields and differ in the quantity each point carries, or
 // p2p-link-soak's, whose lines name a directed link and its window bandwidth
-// instead of a device (runners/p2p-link-soak/p2p_soak.h renderTelemetry).
+// instead of a device (runners/common/p2p_soak.h renderTelemetry).
 type telemetryPoint struct {
 	Device        *int     `json:"device"`
 	T             float64  `json:"t"`

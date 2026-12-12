@@ -100,7 +100,7 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 	}
 
 	check := func(r row, want func(contract.Aggregation) bool, what string) {
-		raw, err := os.ReadFile(filepath.Join(r.dir, r.file))
+		raw, err := readRunnerSource(t, r.dir, r.file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,15 +160,11 @@ func TestDeviceAttributionSubjectMatchesEachRunnersFold(t *testing.T) {
 		if !sourceMentions(t, d, `#include "device_fold.h"`) {
 			continue
 		}
-		entries, err := os.ReadDir(d)
-		if err != nil {
-			t.Fatal(err)
-		}
 		var primary, first string
 		frontKey := false
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() || strings.HasSuffix(name, "_test.cc") || name == "device_fold.h" {
+		for _, p := range topLevelSources(t, d) {
+			name := filepath.Base(p)
+			if strings.HasSuffix(name, "_test.cc") || name == "device_fold.h" {
 				continue
 			}
 			switch filepath.Ext(name) {
@@ -176,7 +172,7 @@ func TestDeviceAttributionSubjectMatchesEachRunnersFold(t *testing.T) {
 			default:
 				continue
 			}
-			raw, err := os.ReadFile(filepath.Join(d, name))
+			raw, err := os.ReadFile(p) //nolint:gosec // a path under runners/
 			if err != nil {
 				t.Fatal(err)
 			}

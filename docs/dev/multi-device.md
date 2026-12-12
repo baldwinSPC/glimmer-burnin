@@ -312,9 +312,9 @@ suffix-bearing name must never hold a non-float, and a dimension in
 ## Where the direction lives, and the guards
 
 The direction of every fold is declared ONCE, beside the name, in
-`pkg/contract`. `runners/gpu-burn/device_fold.h` — its home; every converting runner takes a copy — a CUDA-free header, byte-
-identical across every runner that carries it (`sharedsource_test.go` picks up
-any file duplicated across runner directories automatically and refuses drift),
+`pkg/contract`. `runners/common/device_fold.h` — one copy, which every
+converting runner COPYs into its image from the shared `runners/common` tree
+(#693) — a CUDA-free header,
 unit-tested by `device_fold_test.cc` under `make test` — holds the fold and a
 table mapping each raw key to `Min`/`Max`/`Sum`/`Once` plus the `Last`
 allowlist. `runners/devicefold_test.go` reads that table and asserts every

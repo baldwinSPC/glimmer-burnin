@@ -18,6 +18,8 @@ cd "$(dirname "$0")"
 here=$PWD
 root=$(cd ../../.. && pwd)
 cxx=$root/runners/gpu-burn
+# the shared headers gpu-burn COPYs --from=common live in runners/common
+src() { if [ -e "$cxx/$1" ]; then echo "$cxx/$1"; else echo "$root/runners/common/$1"; fi; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 os=$(uname -s)
@@ -51,7 +53,7 @@ pin=a863e338ee952fb6cb8759b33defb290731a9804
 at_pin() { for f in "$@"; do git -C "$root" show "$pin:runners/gpu-burn/$f"; done | ncl; }
 row() { # name, c++ files (space-separated), rust files
   local h=0 f
-  for f in $2; do h=$((h + $(ncl "$cxx/$f"))); done
+  for f in $2; do h=$((h + $(ncl "$(src "$f")"))); done
   # shellcheck disable=SC2086
   printf '  %-12s %8d %9d %6d\n' "$1" "$(at_pin $2)" "$h" "$(ncl $3)"
 }
@@ -113,11 +115,11 @@ echo
 echo "== ROCm sibling effort (sizing, not built: no hipcc)"
 printf '  kernel shim to mirror: gb_kernel_cuda.cu %d lines -> gb_kernel_hip.cpp (hipify-style renames)\n' \
   "$(ncl kernel/gb_kernel_cuda.cu)"
-rocm=$root/runners/gpu-burn-rocm
+rocm=$root/runners/common # the ROCm headers gpu-burn-rocm COPYs --from=common
 printf '  ROCm-only C++ host code to port to Rust: %d lines (amd_health.h %d, hwmon_labels.h %d, hwmon_temp.h %d, gfx_offload.h %d)\n' \
   "$(ncl "$rocm"/amd_health.h "$rocm"/hwmon_labels.h "$rocm"/hwmon_temp.h "$rocm"/gfx_offload.h)" \
   "$(ncl "$rocm/amd_health.h")" "$(ncl "$rocm/hwmon_labels.h")" "$(ncl "$rocm/hwmon_temp.h")" "$(ncl "$rocm/gfx_offload.h")"
-printf '  shared with the NVIDIA port unchanged: fold, kmsg (the ROCm runner carries byte-identical copies)\n'
+printf '  shared with the NVIDIA port unchanged: fold, kmsg (both runners COPY the one copy in runners/common)\n'
 
 echo
 echo "== unsafe / FFI surface"
@@ -129,7 +131,7 @@ printf '  extern "C" declarations: kernel ABI %d, libc %d\n' \
   "$(awk '/^extern "C"/{f=1;next} f&&/^}/{f=0} f&&/ fn /' src/nvml.rs | wc -l)"
 printf '  NVML symbols resolved by name: rust %d, c++ runner %d (c++ includes the unported throttle/power-limit reads)\n' \
   "$(grep -o '"nvml[A-Za-z_0-9]*"' src/nvml.rs | sort -u | wc -l)" \
-  "$(grep -o '"nvml[A-Za-z_0-9]*"' "$cxx/nvml_dynamic.h" | sort -u | wc -l)"
+  "$(grep -o '"nvml[A-Za-z_0-9]*"' "$(src nvml_dynamic.h)" | sort -u | wc -l)"
 
 echo
 echo "== crate graph and licences (cargo metadata, all targets, dev deps included)"

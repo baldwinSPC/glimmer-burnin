@@ -34,14 +34,13 @@ func rocmRunnerDirs(t *testing.T) []string {
 // shared reader (amd_ras.h, which needs amd_health.h beside it), copies both
 // into its image, and lets a rising ue or de turn a pass into a Fail.
 //
-// The drift sweep in sharedsource_test.go keeps the copies identical, but it is
-// derived from filenames: a runner that simply stopped carrying the reader would
-// pass it. This names the property instead.
+// The reader is one file in runners/common, but a runner that simply stopped
+// COPYing it would build without it. This names the property instead.
 func TestEveryROCmRunnerReadsRASPerBlock(t *testing.T) {
 	copyLine := regexp.MustCompile(`(?m)^COPY [^\n]*\bamd_ras\.h\b[^\n]*$`)
 	for _, dir := range rocmRunnerDirs(t) {
 		for _, h := range []string{"amd_ras.h", "amd_health.h"} {
-			if _, err := os.Stat(filepath.Join(dir, h)); err != nil {
+			if err := statRunnerFile(t, dir, h); err != nil {
 				t.Errorf("%s must carry %s (the shared per-block RAS reader): %v", dir, h, err)
 			}
 		}
@@ -57,8 +56,8 @@ func TestEveryROCmRunnerReadsRASPerBlock(t *testing.T) {
 		var src strings.Builder
 		matches, _ := filepath.Glob(filepath.Join(dir, "*.cc"))
 		for _, extra := range []string{"soak_core_rocm.h"} {
-			if _, err := os.Stat(filepath.Join(dir, extra)); err == nil {
-				matches = append(matches, filepath.Join(dir, extra))
+			if p, ok := runnerFile(t, dir, extra); ok {
+				matches = append(matches, p)
 			}
 		}
 		for _, m := range matches {
@@ -137,7 +136,7 @@ func TestROCmMemoryRunnersWatchTheKernelLog(t *testing.T) {
 	copyLine := regexp.MustCompile(`(?m)^COPY [^\n]*\bkmsg/kmsg_watch\.h\b[^\n]*\bkmsg/kernsig_table\.h\b[^\n]*/src/kmsg/\s*$`)
 	for _, dir := range kmsgWatchingROCmMemoryRunners {
 		for _, h := range []string{"kmsg_watch.h", "kernsig_table.h"} {
-			if _, err := os.Stat(filepath.Join(dir, "kmsg", h)); err != nil {
+			if err := statRunnerFile(t, dir, "kmsg/"+h); err != nil {
 				t.Errorf("%s must carry kmsg/%s: %v", dir, h, err)
 			}
 		}

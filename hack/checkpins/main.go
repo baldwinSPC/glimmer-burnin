@@ -19,9 +19,19 @@
 // was actually built from. This program reads that label back via `crane
 // config` (the same tool, and the same invocation shape, publish-runner.yml's
 // own binary-provenance step already uses) and asks git a direct question:
-// has anything under runners/<kind>/ changed between that commit and HEAD? If
-// so, the pin is stale — the published image does not reflect the source this
-// tree now carries for that kind.
+// has anything the image is built from changed between that commit and HEAD?
+// If so, the pin is stale — the published image does not reflect the source
+// this tree now carries for that kind.
+//
+// "What the image is built from" is the runner's directory plus the files its
+// Dockerfile COPYs from runners/common, the shared C++ tree reached through a
+// BuildKit named context (#693). It is compared by CONTENT, keyed by the path
+// the build sees, not by where the file sits in the repository: a header that
+// moved from runners/<kind>/ into runners/common/ unchanged, and a Dockerfile
+// whose COPY of it gained --from=common, build the same image, and calling
+// every pin stale over that move would be exactly the false alarm that invites
+// a bulk repin. Files that never reach an image — *.md, *_test.go, *_test.cc,
+// testdata/ — and Dockerfile comments are left out for the same reason.
 //
 // # Why this is a separate program and not part of `make test`
 //
@@ -41,6 +51,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
@@ -84,20 +95,182 @@ func buildRevision(cfg map[string]any) (string, bool) {
 	return rev, ok && rev != ""
 }
 
-// sourceMovedSince reports whether runners/<kind>/ has any change between rev
-// and HEAD. Uses `git diff --quiet`, whose exit code IS the answer: 0 means no
-// difference, 1 means a difference, anything else is a git failure this
-// program must not read as either.
-func sourceMovedSince(rev, dir string) (bool, error) {
-	cmd := exec.Command("git", "diff", "--quiet", rev, "HEAD", "--", dir)
-	err := cmd.Run()
-	if err == nil {
-		return false, nil
+// sourceMovedSince reports whether the build inputs of runners/<kind> differ
+// between rev and HEAD (see buildInputsAt).
+func sourceMovedSince(rev, kind string) (bool, error) {
+	then, err := buildInputsAt(rev, kind)
+	if err != nil {
+		return false, err
 	}
-	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
-		return true, nil
+	now, err := buildInputsAt("HEAD", kind)
+	if err != nil {
+		return false, err
 	}
-	return false, fmt.Errorf("git diff %s..HEAD -- %s: %w", rev, dir, err)
+	return !then.equal(now), nil
+}
+
+// buildInputs is what an image of one runner is built from at one commit.
+type buildInputs struct {
+	// dockerfile is the Dockerfile as normaliseDockerfile renders it.
+	dockerfile string
+	// files maps each file's path AS THE BUILD SEES IT (relative to the
+	// runner's own directory, or to runners/common for a file it COPYs from
+	// there) to its git blob id.
+	files map[string]string
+}
+
+func (b buildInputs) equal(o buildInputs) bool {
+	if b.dockerfile != o.dockerfile || len(b.files) != len(o.files) {
+		return false
+	}
+	for k, v := range b.files {
+		if o.files[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// buildInputsAt reads runners/<kind>'s build inputs from git at rev.
+func buildInputsAt(rev, kind string) (buildInputs, error) {
+	dir := "runners/" + kind
+	own, err := lsTree(rev, dir)
+	if err != nil {
+		return buildInputs{}, err
+	}
+	in := buildInputs{files: map[string]string{}}
+	for rel, blob := range own {
+		if rel != "Dockerfile" && reachesImage(rel) {
+			in.files[rel] = blob
+		}
+	}
+	if _, ok := own["Dockerfile"]; !ok {
+		return in, nil // no runner at rev; every file above is then a difference
+	}
+	df, err := exec.Command("git", "show", rev+":"+dir+"/Dockerfile").Output() //nolint:gosec // fixed git verb, rev from a registry label
+	if err != nil {
+		return buildInputs{}, fmt.Errorf("git show %s:%s/Dockerfile: %w", rev, dir, err)
+	}
+	var shared []string
+	in.dockerfile, shared = normaliseDockerfile(string(df))
+	if len(shared) > 0 {
+		common, err := lsTree(rev, "runners/common")
+		if err != nil {
+			return buildInputs{}, err
+		}
+		for _, rel := range shared {
+			blob, ok := common[rel]
+			if !ok {
+				return buildInputs{}, fmt.Errorf("%s:%s/Dockerfile COPYs %s --from=common, which runners/common does not have", rev, dir, rel)
+			}
+			in.files[rel] = blob
+		}
+	}
+	return in, nil
+}
+
+// lsTree maps every file under dir at rev, relative to dir, to its blob id.
+func lsTree(rev, dir string) (map[string]string, error) {
+	out, err := exec.Command("git", "ls-tree", "-r", rev, "--", dir+"/").Output() //nolint:gosec // fixed git verb, rev from a registry label
+	if err != nil {
+		return nil, fmt.Errorf("git ls-tree %s -- %s: %w", rev, dir, err)
+	}
+	files := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		// "<mode> <type> <blob>\t<path>"
+		meta, path, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(meta)
+		if len(f) != 3 || f[1] != "blob" {
+			continue
+		}
+		files[strings.TrimPrefix(path, dir+"/")] = f[2]
+	}
+	return files, nil
+}
+
+// reachesImage reports whether a file in a runner directory can affect the
+// image: documentation, tests and test fixtures cannot.
+func reachesImage(rel string) bool {
+	base := rel[strings.LastIndex(rel, "/")+1:]
+	return !strings.HasSuffix(base, ".md") &&
+		!strings.HasSuffix(base, "_test.go") && !strings.HasSuffix(base, "_test.cc") &&
+		!strings.HasPrefix(rel, "testdata/") && !strings.Contains(rel, "/testdata/")
+}
+
+// normaliseDockerfile renders a Dockerfile so that two that build the same
+// image compare equal across the #693 move, and returns the files it COPYs
+// from runners/common. Comments and blank lines go; a COPY from the build
+// context and a COPY --from=common are the same instruction (the file lands
+// at the same path either way); and consecutive such COPYs to one destination
+// with the same flags are one COPY of the union of their sources, which is how
+// a line naming both a runner's own files and shared ones was split in two.
+func normaliseDockerfile(src string) (string, []string) {
+	var out []string
+	var shared []string
+	type copyLine struct {
+		head    string // "COPY <flags> -> <dest>"
+		sources map[string]bool
+	}
+	var pending *copyLine
+	flush := func() {
+		if pending == nil {
+			return
+		}
+		srcs := make([]string, 0, len(pending.sources))
+		for s := range pending.sources {
+			srcs = append(srcs, s)
+		}
+		sort.Strings(srcs)
+		out = append(out, pending.head+" "+strings.Join(srcs, " "))
+		pending = nil
+	}
+	for _, line := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if strings.EqualFold(fields[0], "COPY") && len(fields) >= 3 {
+			var flags []string
+			fromCommon, fromStage := false, false
+			var args []string
+			for _, f := range fields[1:] {
+				switch {
+				case f == "--from=common":
+					fromCommon = true
+				case strings.HasPrefix(f, "--from="):
+					fromStage = true
+					flags = append(flags, f)
+				case strings.HasPrefix(f, "--"):
+					flags = append(flags, f)
+				default:
+					args = append(args, f)
+				}
+			}
+			if !fromStage && len(args) >= 2 {
+				dest := args[len(args)-1]
+				head := "COPY " + strings.Join(flags, " ") + " -> " + dest
+				if pending == nil || pending.head != head {
+					flush()
+					pending = &copyLine{head: head, sources: map[string]bool{}}
+				}
+				for _, s := range args[:len(args)-1] {
+					pending.sources[s] = true
+					if fromCommon {
+						shared = append(shared, s)
+					}
+				}
+				continue
+			}
+		}
+		flush()
+		out = append(out, strings.Join(fields, " "))
+	}
+	flush()
+	return strings.Join(out, "\n"), shared
 }
 
 func main() {
@@ -129,7 +302,7 @@ func main() {
 			continue
 		}
 
-		moved, err := sourceMovedSince(rev, dir)
+		moved, err := sourceMovedSince(rev, string(kind))
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", kind, err))
 			continue

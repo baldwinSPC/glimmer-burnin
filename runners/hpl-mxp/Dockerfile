@@ -172,11 +172,12 @@ COPY --from=mpi-build /opt/ompi/ /opt/ompi/
 # hplmxp_core.h is the CUDA-free maths (unit-tested by cxxtest/ under `make
 # test`); device_fold.h and nvml_dynamic.h are shared with the other NVIDIA
 # runners and runners/sharedsource_test.go refuses drift between the copies.
-COPY hpl_mxp.cu hplmxp_core.h device_fold.h nvml_dynamic.h /src/
+COPY hpl_mxp.cu hplmxp_core.h /src/
+COPY --from=common device_fold.h nvml_dynamic.h /src/
 
 # The gencode this binary is built with, recorded for its probe's own check
 # (cuda_arch_gate.h): the list is read back out of the same string nvcc gets.
-COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+COPY --from=common cuda_arch_gate.h /src/cuda_arch_gate.h
 RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_GENCODE}" \
       | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
       > /src/built_targets.h && cat /src/built_targets.h

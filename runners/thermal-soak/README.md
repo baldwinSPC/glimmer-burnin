@@ -552,7 +552,7 @@ carries a `config_warnings` entry. Never set it in a profile.
 ## Build
 
 ```sh
-docker build -t ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:vX.Y.Z runners/thermal-soak
+docker build --build-context common=runners/common -t ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:vX.Y.Z runners/thermal-soak
 ```
 
 Build args: `CUDA_IMAGE` (default `nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04`)
@@ -721,7 +721,7 @@ built before that still print it. Drift is evidence and cannot be gated: how
 long a soak runs is a scheduling choice, not a property of the part.
 
 Shared byte-for-byte with gpu-burn and power-swing through `soak_series.h`,
-whose unit test lives in `runners/gpu-burn/soak_series_test.cc`.
+whose unit test lives in `runners/common/soak_series_test.cc`.
 
 ## The device log: buckets and events, in UTC
 
@@ -761,5 +761,5 @@ the one before it are never evicted, and an evicted ref keeps its name, size
 and digest with a note saying it was given up for space.
 
 Shared byte-for-byte through `devlog.h`, unit-tested by
-`runners/gpu-burn/devlog_test.cc` and, through the real `pkg/runner` parser and
+`runners/common/devlog_test.cc` and, through the real `pkg/runner` parser and
 a JSON decoder, by `runners/devlog_test.go`.

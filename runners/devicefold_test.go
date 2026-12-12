@@ -21,10 +21,9 @@ import (
 // (docs/dev/multi-device.md). These guards are what keep that true in code
 // rather than in a design note.
 
-// deviceFoldHeader is the shared, CUDA-free header. It is byte-identical in
-// every runner that carries it — each is its own build context — and
-// sharedsource_test.go refuses drift; this file needs one copy to read.
-const deviceFoldHeader = "gpu-burn/device_fold.h"
+// deviceFoldHeader is the shared, CUDA-free header: one copy in
+// runners/common, which every runner that carries it COPYs --from=common.
+const deviceFoldHeader = "common/device_fold.h"
 
 // TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot is the TOTAL table.
 //
@@ -152,7 +151,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 
 	// A CONVERTED runner must also carry the header — the helper is header-only.
 	for d := range converted {
-		if _, err := os.Stat(filepath.Join(d, "device_fold.h")); err != nil {
+		if err := statRunnerFile(t, d, "device_fold.h"); err != nil {
 			t.Errorf("%s is CONVERTED but carries no device_fold.h: %v", d, err)
 		}
 	}
@@ -199,15 +198,8 @@ func TestEveryConvertedRunnerFailsWhenAnExpectedAcceleratorIsMissing(t *testing.
 // directory contains needle.
 func sourceMentions(t *testing.T, dir, needle string) bool {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("reading %s: %v", dir, err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
+	for _, p := range topLevelSources(t, dir) {
+		name := filepath.Base(p)
 		switch filepath.Ext(name) {
 		case ".cu", ".cuh", ".cc", ".h", ".go":
 		default:
@@ -216,9 +208,9 @@ func sourceMentions(t *testing.T, dir, needle string) bool {
 		if strings.HasSuffix(name, "_test.cc") || strings.HasSuffix(name, "_test.go") || name == "device_fold.h" {
 			continue // the header and its test are not a runner including it
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, name))
+		raw, err := os.ReadFile(p) //nolint:gosec // a path under runners/
 		if err != nil {
-			t.Fatalf("reading %s: %v", filepath.Join(dir, name), err)
+			t.Fatalf("reading %s: %v", p, err)
 		}
 		if strings.Contains(string(raw), needle) {
 			return true
@@ -320,18 +312,14 @@ func TestDeviceFoldTablesAgreeWithTheRegistry(t *testing.T) {
 
 	found := 0
 	for _, d := range runnerDirs(t) {
-		if _, err := os.Stat(filepath.Join(d, "device_fold.h")); err != nil {
+		if err := statRunnerFile(t, d, "device_fold.h"); err != nil {
 			continue
 		}
 		includes := sourceMentions(t, d, `#include "device_fold.h"`)
 		perDir := 0
-		entries, err := os.ReadDir(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() || strings.HasSuffix(name, "_test.cc") || name == "device_fold.h" {
+		for _, p := range topLevelSources(t, d) {
+			name := filepath.Base(p)
+			if strings.HasSuffix(name, "_test.cc") || name == "device_fold.h" {
 				continue
 			}
 			switch filepath.Ext(name) {
@@ -339,7 +327,7 @@ func TestDeviceFoldTablesAgreeWithTheRegistry(t *testing.T) {
 			default:
 				continue
 			}
-			raw, err := os.ReadFile(filepath.Join(d, name))
+			raw, err := os.ReadFile(p) //nolint:gosec // a path under runners/
 			if err != nil {
 				t.Fatal(err)
 			}

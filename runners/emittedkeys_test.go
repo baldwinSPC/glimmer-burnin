@@ -335,6 +335,23 @@ func ekPrintedKeys(dir string) ([]string, error) {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	// The shared headers it COPYs from runners/common print keys too: the
+	// soak engines' whole vocabulary is in soak_core.cuh / soak_core_rocm.h.
+	shared, err := readCommonFiles(dir)
+	for path, src := range shared {
+		if strings.HasSuffix(path, "_test.cc") {
+			continue
+		}
+		switch filepath.Ext(path) {
+		case ".cc", ".cu", ".cuh", ".h", ".cpp", ".hip":
+			for _, f := range ekCxxStdoutFormats(string(src)) {
+				ekAddKeys(f, set)
+			}
+		}
+	}
 	out := make([]string, 0, len(set))
 	for k := range set {
 		out = append(out, k)

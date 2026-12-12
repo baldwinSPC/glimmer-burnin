@@ -233,9 +233,10 @@ two runners once shipped in a PR having never been built. The matrix is derived
 from the filesystem, never from a hand-written list:
 
 - on a PR or push: every runner whose **directory the change touches** (a
-  runner's Docker build context is its own directory, so nothing outside it can
-  affect the image), plus the runners with no emulated build stage, as a
-  standing smoke test;
+  runner's Docker build context is its own directory plus, for the C++ runners,
+  the named context `common=runners/common`, so a change under `runners/common`
+  touches every runner whose Dockerfile COPYs `--from=common`), plus the runners
+  with no emulated build stage, as a standing smoke test;
 - **weekly**, and on `workflow_dispatch`: all of them, which is what catches a
   base image or an apt package moving under a runner nobody edited.
 
@@ -303,6 +304,8 @@ internal/fabriccountersstamp/ renders it into every Go fabric runner as
                      zz_fabriccounters*.go (go run ./hack/fabriccountersstamp;
                      a test here holds the copies byte-identical)
 runners/             per-TestKind runner images, one directory each
+runners/common/      the one copy of the C++ headers several runners share,
+                     reached with COPY --from=common (#693); not a runner
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
 internal/simdevice/  simulated nodes of every supported part for TESTS only:
@@ -1226,16 +1229,27 @@ the invariants; the playbook is the procedure, and it does not restate them.
   'refs/tags/<ref>' 'refs/tags/<ref>^{}'`, taking the peeled `^{}` value for an
   annotated tag (DCGM's are annotated) — that is what a shallow clone leaves at
   HEAD. `runners/pins_test.go` fails a `_REF` with no asserted `_SHA`.
-- **Sources duplicated across runners are guarded, not merely copied.** Each
-  runner is its own Docker build context and `COPY` cannot reach outside one, so
-  shared code is physically duplicated. Two contract tests make drift impossible
-  to land silently: `runners/thermal-soak/soak_contract_test.go` for the soak
-  pair (`soak_core.cuh`, and `nvml_dynamic.h`, which every CUDA runner carries
-  byte-identically since #952), and `runners/ib-write-bw/fabric_contract_test.go`
-  for the fabric trio. `runners/sharedsource_test.go` derives the rest from
-  filenames, one subdirectory deep (`kmsg/`), so a shared `kmsg/` header that
-  drifts fails it; every `kmsg/kmsg_watch.h` must also be listed in
-  `internal/kernsigstamp.HeaderDirs` so its `kernsig_table.h` is regenerated.
+- **Shared C++ sources live once, in `runners/common/` (#693).** Each runner is
+  still built from its own directory; `ci.yml`'s runner-images job and
+  `publish-runner.yml` also pass the BuildKit named context
+  `common=runners/common`, and a Dockerfile takes a shared header with
+  `COPY --from=common <file> /src/...`, landing it where its per-runner copy
+  used to be. A local build needs the same flag (`docker build
+  --build-context common=runners/common runners/<name>`). `runners/sharedtree_test.go`
+  holds the wiring (every `--from=common` file exists, no orphan in
+  `runners/common`, no runner re-growing its own copy, both workflows pass the
+  context); `runners/cxxtests_test.go` compiles with `-I runners/common`;
+  `kernsig_table.h` and `hwcatalog_gen.h` are generated straight into
+  `runners/common`. `hack/checkpins` compares a pin's build inputs by content,
+  keyed by the path the build sees, so the move itself left no pin stale.
+- **Sources still duplicated across runners are guarded, not merely copied.**
+  The Go sources (each image builds a throwaway module from its own directory)
+  and the build scripts are not yet in `runners/common`. Two contract tests make
+  drift impossible to land silently: `runners/thermal-soak/soak_contract_test.go`
+  names the soak engine's shared files, and
+  `runners/ib-write-bw/fabric_contract_test.go` the fabric trio.
+  `runners/sharedsource_test.go` derives the rest from filenames, one
+  subdirectory deep, so a copied file that drifts fails it.
   The fabric table is TOTAL — every filename present in two or more of
   ib-write-bw/nccl/gpudirect-rdma must be declared either shared (byte-identical)
   or forked (with the reason), and a new duplicate fails until it is. nccl's
