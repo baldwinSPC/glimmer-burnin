@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -39,6 +42,9 @@ USAGE
       one run against a promoted baseline
   burnin compare --results-dir DIR... --peer-results-dir DIR... [flags]
       two nodes' runs of one profile against each other
+  burnin compare --drift [--results-dir DIR...] [--telemetry FILE...] [flags]
+      is anything trending: across one node's successive runs, or within a
+      soak (a soak runner's telemetry.jsonl artifact, or a log holding it)
 
   A comparison is NOT a verdict. REGRESSION says a number moved against its
   reference by more than the tolerance and more than the reference's own
@@ -50,10 +56,36 @@ USAGE
   INSUFFICIENT_PRECISION (too few replicates), then MATCH,
   NO_SIGNIFICANT_DIFFERENCE, REGRESSION or IMPROVEMENT.
 
+  Significance is Holm-corrected across the metrics in one comparison, so a
+  comparison of many metrics does not flag one by chance. Between nodes, each
+  metric needs at least 2 runs per node and gets a Welch t test; with 1 it is
+  INSUFFICIENT_PRECISION. The same runs always give the same results. A fault
+  counter (ECC, Xid, miscompares) against a zero reference is a REGRESSION on
+  any rise, with no spread needed.
+
+  burnin compare --firmware --results-dir DIR... [--enforce] [--json]
+      firmware across many nodes: for every model (systemProductName and
+      boardName), each component (biosVersion, bmcFirmwareVersion,
+      gpuVbiosVersions, gpuInforomVersions, nicFirmwareVersions,
+      nvmeFirmwareRevisions) whose version differs between nodes, and which
+      nodes run which. Pass a rack's results to find mixed firmware in it.
+      Nodes that could not read a component are listed, never counted as
+      agreeing. A difference is not a verdict either: a manifest says which
+      version is right.
+
+  --drift fits a Theil-Sen slope to each metric across the runs (oldest
+  first, one step per run) and to each device's post-warm-up SM clock within
+  a soak (cut into 16 window means, one step per window), and reports the
+  slope with its interval. DRIFT needs at least 8 points, an interval that
+  excludes zero, a Mann-Kendall p that survives the same Holm correction
+  across everything in the invocation, and a change across the series beyond
+  the tolerance; anything else is STEADY. Drift is never enforced.
+
 FLAGS
   --tolerance       relative change that always counts as a MATCH (default 0.05)
   --tolerance-for   per metric, e.g. bandwidthGbps=0.02 (repeatable)
-  --enforce         exit 1 on a REGRESSION in an enforceable baseline metric
+  --enforce         exit 1 on a REGRESSION in an enforceable baseline metric,
+                    or with --firmware on any firmware drift
   --json            print the results as JSON
 
 EXIT
@@ -114,24 +146,44 @@ func runCompare(args []string) error {
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, compareUsage) }
-	var dirs, peers, tolFor multiFlag
+	var dirs, peers, tolFor, telemetry multiFlag
 	var baselineFile string
 	var tol float64
-	var enforce, asJSON bool
+	var enforce, asJSON, firmware, drift bool
 	fs.Var(&dirs, "results-dir", "the run(s) being compared (repeatable)")
+	fs.BoolVar(&firmware, "firmware", false, "compare firmware across the nodes of every --results-dir")
 	fs.Var(&peers, "peer-results-dir", "the other node's run(s) (repeatable)")
 	fs.StringVar(&baselineFile, "baseline", "", "a promoted baseline file")
 	fs.Float64Var(&tol, "tolerance", 0.05, "relative change that always counts as a MATCH")
 	fs.Var(&tolFor, "tolerance-for", "metric=fraction (repeatable)")
 	fs.BoolVar(&enforce, "enforce", false, "exit 1 on an enforceable regression")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	fs.BoolVar(&drift, "drift", false, "report trends across runs and within soaks")
+	fs.Var(&telemetry, "telemetry", "a soak's telemetry.jsonl or runner log, with --drift (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return exitWith(exitError, err)
 	}
-	if len(dirs) == 0 || (baselineFile == "") == (len(peers) == 0) {
+	if firmware {
+		if len(dirs) == 0 || baselineFile != "" || len(peers) > 0 || drift || len(telemetry) > 0 {
+			fs.Usage()
+			return exitWith(exitError, fmt.Errorf("--firmware takes --results-dir only (one per node, or a directory of several)"))
+		}
+		return compareFirmware(dirs, enforce, asJSON)
+	}
+	switch {
+	case drift && (baselineFile != "" || len(peers) > 0 || enforce):
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--drift takes no --baseline, --peer-results-dir or --enforce"))
+	case drift && len(dirs) == 0 && len(telemetry) == 0:
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--drift needs --results-dir or --telemetry"))
+	case !drift && len(telemetry) > 0:
+		fs.Usage()
+		return exitWith(exitError, fmt.Errorf("--telemetry is read only with --drift"))
+	case !drift && (len(dirs) == 0 || (baselineFile == "") == (len(peers) == 0)):
 		fs.Usage()
 		return exitWith(exitError, fmt.Errorf("give --results-dir and exactly one of --baseline or --peer-results-dir"))
 	}
@@ -143,6 +195,14 @@ func runCompare(args []string) error {
 			return exitWith(exitError, fmt.Errorf("--tolerance-for %q: want metric=fraction", kv))
 		}
 		o.Tolerance[k] = f
+	}
+
+	if drift {
+		series, err := driftSeries(dirs, telemetry)
+		if err != nil {
+			return exitWith(exitError, err)
+		}
+		return emit(compare.Drift(series, o), asJSON)
 	}
 
 	cur, err := loadSide(dirs)
@@ -170,11 +230,8 @@ func runCompare(args []string) error {
 		results = compare.Symmetry(cur, peer, o)
 	}
 
-	if asJSON {
-		b, _ := json.MarshalIndent(results, "", "  ")
-		fmt.Println(string(b))
-	} else {
-		printResults(results)
+	if err := emit(results, asJSON); err != nil {
+		return err
 	}
 	for _, r := range results {
 		if r.Enforced {
@@ -184,7 +241,49 @@ func runCompare(args []string) error {
 	return nil
 }
 
-func printResults(rs []compare.Result) {
+func emit(results []compare.Result, asJSON bool) error {
+	if asJSON {
+		b, _ := json.MarshalIndent(results, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	if err := printResults(results); err != nil {
+		return fmt.Errorf("writing the comparison table: %w", err)
+	}
+	return nil
+}
+
+// driftSeries is everything one --drift invocation tests, so that it is one
+// Holm family: each metric across the runs in dirs, and each device's clock
+// within each telemetry file, keyed by the file's base name.
+func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
+	var out []compare.Series
+	if len(dirs) > 0 {
+		side, err := loadSide(dirs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, compare.RunSeries(side)...)
+	}
+	for _, p := range telemetry {
+		if isSanitized(filepath.Dir(p)) {
+			return nil, fmt.Errorf("%s is in a sanitised result, and a sanitised result is never compared", p)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		s, err := compare.TelemetrySeries(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)), f)
+		_ = f.Close() // read-only; the parse error is the one that matters
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s...)
+	}
+	return out, nil
+}
+
+func printResults(rs []compare.Result) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(w, "METRIC\tOUTCOME\tCURRENT\tREFERENCE\tCHANGE\tDETAIL")
 	num := func(p *float64) string {
@@ -199,20 +298,68 @@ func printResults(rs []compare.Result) {
 			change = fmt.Sprintf("%+.1f%%", 100**r.RelDelta)
 		}
 		detail := r.Cause
-		if detail == "" && len(r.Interval) == 2 {
+		switch {
+		case r.Slope != nil && len(r.Interval) == 2:
+			// A drift row: the slope is the finding, and the cause (which
+			// way, and whether that is worse) follows it.
+			detail = fmt.Sprintf("%s slope %.4g/%s [%.4g, %.4g] over %d", r.Method, *r.Slope, r.Step,
+				r.Interval[0], r.Interval[1], r.Points)
+			if r.AdjustedP != nil {
+				detail += fmt.Sprintf(" adjusted p=%.3g", *r.AdjustedP)
+			}
+			if r.Cause != "" {
+				detail += "; " + r.Cause
+			}
+		case detail == "" && len(r.Interval) == 2:
 			detail = fmt.Sprintf("%s [%.4g, %.4g]", r.Method, r.Interval[0], r.Interval[1])
+			if r.AdjustedP != nil {
+				detail += fmt.Sprintf(" adjusted p=%.3g", *r.AdjustedP)
+			}
+		case detail == "" && r.Method != "":
+			detail = r.Method
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, r.Outcome, num(r.Current), num(r.Reference), change, detail)
 	}
-	w.Flush()
+	return w.Flush()
 }
 
 // loadSide reads every envelope in each results directory (or its envelopes/
 // subdirectory). A sanitised directory is refused: its identity is a
 // pseudonym, so "same hardware?" cannot be answered honestly (#548).
 func loadSide(dirs []string) (*compare.Side, error) {
-	var envs []*contract.Envelope
-	for _, d := range dirs {
+	set, err := readEnvelopes(dirs)
+	if err != nil {
+		return nil, err
+	}
+	return compare.Collect(set.Envs)
+}
+
+// envelopeSet is what readEnvelopes read: the envelopes, the files they came
+// from, and a digest of those files' bytes.
+type envelopeSet struct {
+	Envs []*contract.Envelope
+	// Files are the envelope files read, in the order read. Input is the index
+	// of the argument they came under and Rel their path below it.
+	Files []envelopeFile
+	// Digest is the SHA-256 of the sorted per-file SHA-256s, so it does not
+	// depend on directory order or on what the files are called. A calibrated
+	// profile records it, which makes "which runs was this measured from?" a
+	// question with an answer.
+	Digest string
+}
+
+type envelopeFile struct {
+	Input  int
+	Path   string
+	Rel    string
+	SHA256 string
+}
+
+// readEnvelopes does loadSide's reading and keeps what it read.
+func readEnvelopes(dirs []string) (*envelopeSet, error) {
+	set := &envelopeSet{}
+	var sums []string
+	for i, d := range dirs {
 		if isSanitized(d) || isSanitized(filepath.Dir(d)) {
 			return nil, fmt.Errorf("%s is a sanitised result, and a sanitised result is never compared", d)
 		}
@@ -220,26 +367,152 @@ func loadSide(dirs []string) (*compare.Side, error) {
 		if fi, err := os.Stat(filepath.Join(d, "envelopes")); err == nil && fi.IsDir() {
 			root = filepath.Join(d, "envelopes")
 		}
-		err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || filepath.Ext(p) != ".json" {
-				return err
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			var env contract.Envelope
-			dec := json.NewDecoder(strings.NewReader(string(data)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&env); err != nil {
-				return fmt.Errorf("%s is not an envelope: %w", p, err)
-			}
-			envs = append(envs, &env)
-			return nil
-		})
+		found, err := walkEnvelopes(root)
 		if err != nil {
 			return nil, err
 		}
+		for _, f := range found {
+			set.Envs = append(set.Envs, f.env)
+			sum := sha256.Sum256(f.data)
+			hexsum := hex.EncodeToString(sum[:])
+			sums = append(sums, hexsum)
+			rel, rerr := filepath.Rel(filepath.Dir(root), f.path)
+			if rerr != nil || root == f.path {
+				rel = filepath.Base(f.path)
+			}
+			set.Files = append(set.Files, envelopeFile{Input: i, Path: f.path, Rel: filepath.ToSlash(rel), SHA256: hexsum})
+		}
 	}
-	return compare.Collect(envs)
+	sort.Strings(sums)
+	h := sha256.Sum256([]byte(strings.Join(sums, "\n")))
+	set.Digest = "sha256:" + hex.EncodeToString(h[:])
+	return set, nil
+}
+
+// walkedEnvelope is one envelope file walkEnvelopes read: the envelope, the
+// bytes it was parsed from, and its path under the walked root.
+type walkedEnvelope struct {
+	env  *contract.Envelope
+	data []byte
+	path string
+}
+
+// walkEnvelopes reads every envelope under root, in path order.
+//
+// The walk and every read go through an os.Root opened on root, so a file in
+// the tree that is a symlink out of it — or a directory swapped for one while
+// the walk is under way — is refused rather than followed: a comparison reads
+// what is in the results directory it was pointed at, and nothing else.
+//
+// A root that is one file, not a directory, is read through a Root opened on
+// its parent, by its own name.
+func walkEnvelopes(root string) ([]walkedEnvelope, error) {
+	if fi, err := os.Stat(root); err == nil && !fi.IsDir() {
+		return walkEnvelopeFile(root)
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+
+	var out []walkedEnvelope
+	err = fs.WalkDir(r.FS(), ".", func(rel string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || filepath.Ext(rel) != ".json" {
+			return err
+		}
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		data, err := r.ReadFile(filepath.FromSlash(rel))
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		var env contract.Envelope
+		// Unknown fields are ignored; a newer schema major is refused.
+		if err := json.Unmarshal(data, &env); err != nil {
+			return fmt.Errorf("%s is not an envelope: %w", p, err)
+		}
+		if err := env.CheckReadable(); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		out = append(out, walkedEnvelope{env: &env, data: data, path: p})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// walkEnvelopeFile is walkEnvelopes for a root that is a single file.
+func walkEnvelopeFile(path string) ([]walkedEnvelope, error) {
+	if filepath.Ext(path) != ".json" {
+		return nil, nil
+	}
+	r, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	data, err := r.ReadFile(filepath.Base(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var env contract.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("%s is not an envelope: %w", path, err)
+	}
+	if err := env.CheckReadable(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return []walkedEnvelope{{env: &env, data: data, path: path}}, nil
+}
+
+// loadEnvelopes is readEnvelopes without the record of what was read.
+func loadEnvelopes(dirs []string) ([]*contract.Envelope, error) {
+	set, err := readEnvelopes(dirs)
+	if err != nil {
+		return nil, err
+	}
+	return set.Envs, nil
+}
+
+// compareFirmware is `burnin compare --firmware`.
+func compareFirmware(dirs []string, enforce, asJSON bool) error {
+	envs, err := loadEnvelopes(dirs)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+	invs := compare.FirmwareInventories(envs)
+	if len(invs) == 0 {
+		return exitWith(exitError, fmt.Errorf("no finished run reports firmware; run fingerprint-probe first"))
+	}
+	drift := compare.FirmwareDriftAcross(invs)
+	if asJSON {
+		b, _ := json.MarshalIndent(drift, "", "  ")
+		fmt.Println(string(b))
+	} else {
+		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(w, "MODEL\tCOMPONENT\tVERSION\tNODES")
+		for _, d := range drift {
+			versions := make([]string, 0, len(d.Values))
+			for v := range d.Values {
+				versions = append(versions, v)
+			}
+			sort.Strings(versions)
+			for _, v := range versions {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Model, d.Component, v, strings.Join(d.Values[v], ","))
+			}
+			if len(d.Unknown) > 0 {
+				fmt.Fprintf(w, "%s\t%s\t(unknown)\t%s\n", d.Model, d.Component, strings.Join(d.Unknown, ","))
+			}
+		}
+		if err := w.Flush(); err != nil {
+			return fmt.Errorf("writing the firmware drift table: %w", err)
+		}
+		fmt.Printf("%d node(s), %d component(s) differ across nodes of one model\n", len(invs), len(drift))
+	}
+	if enforce && len(drift) > 0 {
+		return exitWith(exitFail, fmt.Errorf("firmware differs across nodes of one model"))
+	}
+	return nil
 }

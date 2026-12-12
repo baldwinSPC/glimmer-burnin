@@ -23,6 +23,10 @@ type sysInfo struct {
 	// get by with MemAvailable alone.
 	limitBytes int64
 	cpus       int
+	// nodes are the NUMA nodes holding memory; numaPresent is false when the
+	// kernel exposes no NUMA topology at all (one node, positively).
+	nodes       []numaNode
+	numaPresent bool
 }
 
 // readSysInfo probes /proc and /sys beneath root. root is productionRoot ("/")
@@ -36,7 +40,10 @@ func readSysInfo(root string) (sysInfo, error) {
 	if err != nil {
 		return sysInfo{}, err
 	}
+	nodes, present := readNumaNodes(root)
 	return sysInfo{
+		nodes:             nodes,
+		numaPresent:       present,
 		memTotalBytes:     total,
 		memAvailableBytes: available,
 		limitBytes:        readMemoryLimit(root, total),

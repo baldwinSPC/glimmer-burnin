@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -192,12 +193,18 @@ func acceptPeer(ln net.Listener, within time.Duration, log func(string, ...any))
 // endpoint controller and can lag the pod by a moment, and a client that
 // resolved once and gave up would report a fabric fault about a name that was
 // simply not published yet.
-func dialPeer(host string, port int, hello message, within time.Duration, log func(string, ...any)) (*channel, error) {
+//
+// A host that is not on the scheduled-peer allowlist is refused at once and
+// not retried: waiting longer does not make it the peer.
+func dialPeer(peers *peerAllowlist, host string, port int, hello message, within time.Duration, log func(string, ...any)) (*channel, error) {
 	deadline := time.Now().Add(within)
 	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	var lastErr error
 	for attempt := 1; ; attempt++ {
-		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+		conn, err := peers.dial("tcp", host, port, 5*time.Second)
+		if errors.Is(err, errPeerRefused) {
+			return nil, err
+		}
 		if err == nil {
 			ch := newChannel(conn)
 			hello.Kind = kindHello

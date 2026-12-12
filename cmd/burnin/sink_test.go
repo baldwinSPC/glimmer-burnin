@@ -110,7 +110,9 @@ func TestAFiveHundredIsRetriedAndTheVerdictSurvives(t *testing.T) {
 
 func TestTheEnvelopeArrivesWithItsIdempotencyKeyAndToken(t *testing.T) {
 	var gotKey, gotAuth, gotBody string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// TLS: a token is never sent over plain HTTP. The test server's
+	// certificate is self-signed, hence the skip-verify flag.
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotKey = r.Header.Get(sink.IdempotencyKeyHeader)
 		gotAuth = r.Header.Get("Authorization")
 		b := make([]byte, 4096)
@@ -125,7 +127,7 @@ func TestTheEnvelopeArrivesWithItsIdempotencyKeyAndToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sender, err := sinkFlags{url: srv.URL, tokenFile: tokenFile}.deliverer()
+	sender, err := sinkFlags{url: srv.URL, tokenFile: tokenFile, insecure: true}.deliverer()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +165,11 @@ func TestAnUnusableSinkIsRefusedBeforeAnythingRuns(t *testing.T) {
 		want  string
 	}{
 		{"a token with no sink", sinkFlags{tokenFile: "/tmp/x"}, "needs --sink-url"},
-		{"a URL that is not one", sinkFlags{url: "example.com/ingest"}, "http:// or https://"},
+		{"a URL that is not one", sinkFlags{url: "example.com/ingest"}, "not an absolute http(s) URL"},
+		{"a scheme that is not HTTP", sinkFlags{url: "ftp://x/y"}, "not http or https"},
+		// A bearer token over plain HTTP is disclosed to every hop.
+		{"a token over plain HTTP", sinkFlags{url: "http://x/y", tokenFile: "/tmp/x"}, "credential over plain HTTP"},
+		{"userinfo over plain HTTP", sinkFlags{url: "http://user:pw@x/y"}, "credential over plain HTTP"},
 		{"a token file that is not there", sinkFlags{url: "https://x/y", tokenFile: "/nope/token"}, "reading the sink token"},
 	}
 	for _, r := range rows {
@@ -174,6 +180,10 @@ func TestAnUnusableSinkIsRefusedBeforeAnythingRuns(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), r.want) {
 			t.Errorf("%s: %v", r.name, err)
+		}
+		// The refusal names the destination but never what follows the host.
+		if strings.Contains(err.Error(), "/y") || strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: the refusal quotes the URL beyond its host: %v", r.name, err)
 		}
 	}
 

@@ -6,6 +6,7 @@ package main
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,14 @@ var cliDoesNotDeliver = map[string][]string{
 		// A local run is one invocation on one host with no plan to pin, so there
 		// is no denominator to deliver; the console prints its own.
 		"Progress",
+		// A pair matrix is a SCHEDULE over many machines, and a local run is one
+		// machine measuring at most one link; there is nothing to fold.
+		"PairMatrix",
+		// Delta is the operator's diff against the previous checkpoint it built.
+		// The CLI emits one single-result checkpoint at a time and keeps no
+		// per-run history; the full metrics are on every checkpoint, so a local
+		// consumer diffs for itself. Delta is additive and optional.
+		"Delta",
 	},
 	"TestResult": {
 		// Segmented soaks are pod-lifecycle machinery, and they stay here
@@ -94,6 +103,12 @@ func TestTheTwoAssemblersAgreeAboutEveryContractField(t *testing.T) {
 		sink.EnvelopeFor(opRun, "acceptance", contract.ReasonCheckpoint,
 			sink.CheckpointKey(3), time.Now(), cluster, false, nil),
 	}
+	// A second checkpoint with a moved metric, so the operator's Delta is built.
+	for k := range opRun.Status.Results[0].Metrics {
+		opRun.Status.Results[0].Metrics[k] += "1"
+	}
+	opEnvs = append(opEnvs, sink.EnvelopeFor(opRun, "acceptance", contract.ReasonCheckpoint,
+		sink.CheckpointKey(4), time.Now(), cluster, false, nil))
 
 	opEnvelope := map[string]bool{}
 	opResult := map[string]bool{}
@@ -207,6 +222,10 @@ func maximalRun() *api.BurnInRun {
 			Phase:       api.RunCancelled,
 			Fingerprint: map[string]string{"node-a": "kernel=6.8 arch=arm64"},
 			Passed:      1, Failed: 1, Errored: 1, Skipped: 1,
+			PairMatrix: []api.PairMatrixSummary{{
+				Test: "ib-write-bw", Pattern: api.PairAllPairs, Pairs: 1, Waves: 1, Settled: 1,
+				Links: []api.PairMatrixLink{{Server: "node-a", Client: "node-b", Phase: api.RunFailed, Value: "97.2"}},
+			}},
 			Results: []api.TestResult{{
 				Name: "ib-write-bw", Kind: api.KindIBWriteBW, Scope: api.ScopePair,
 				Phase: api.RunFailed, Nodes: []string{"node-a", "node-b"},
@@ -214,6 +233,7 @@ func maximalRun() *api.BurnInRun {
 				Message:          "bandwidthGbps below floor",
 				Unmeasurable:     []string{"eccErrors"},
 				VariantAxes:      map[string]string{"measurand": "bandwidth"},
+				RunnerImages:     []string{"ghcr.io/example/runner@sha256:" + strings.Repeat("a", 64)},
 				SegmentsRequired: 4, SegmentsCompleted: 4, SegmentSeconds: 900,
 				TruncatedAttempts: 1,
 				Violations: []api.Violation{{
@@ -258,6 +278,7 @@ func maximalReport() localrun.Report {
 			}},
 			NotEvaluated: []api.NotEvaluated{{Metric: "eccErrors", Reason: "unmeasurable"}},
 			Unmeasurable: []string{"eccErrors"},
+			RunnerImages: []string{"ghcr.io/example/runner:v1"},
 		}},
 	}
 }
@@ -281,9 +302,11 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// 7 at the start; 6 once variant expansion moved to pkg/plan and both
 	// dispatchers began calling it; 5 once the CLI streamed its runners' stdout
 	// and could publish checkpoints; 6 again for Progress, the operator's pinned
-	// plan, which a local run has none of (#573). Lower this in the same commit
-	// as each entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 6 {
+	// plan, which a local run has none of (#573); 7 for PairMatrix, a schedule
+	// over many machines that one local run cannot be (#682); 8 for Delta, the
+	// operator's checkpoint diff, which needs per-run history the CLI does not
+	// keep. Lower this in the same commit as each entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 8 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

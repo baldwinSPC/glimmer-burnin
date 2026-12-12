@@ -212,12 +212,10 @@ func TestBothStoredShapesLoad(t *testing.T) {
 	}
 }
 
-// An envelope written by a NEWER operator must be reported as not fully
-// understood, never silently narrowed.
-//
-// A `baseline` flag a reader never learned about would turn a measurement sweep
-// into a certification — the exact bug #142 was filed for, one layer up.
-func TestAnUnknownFieldIsRefusedRatherThanDropped(t *testing.T) {
+// Fields a reader does not know are ignored (the envelope only grows within a
+// major version); an envelope from a NEWER MAJOR is refused, because that is the
+// signal that a field's meaning changed.
+func TestAnUnknownFieldIsIgnoredButANewerMajorIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	raw := map[string]any{
 		"version": contract.Version, "deliveryId": "d-1", "reason": string(contract.ReasonPhaseChanged),
@@ -226,9 +224,13 @@ func TestAnUnknownFieldIsRefusedRatherThanDropped(t *testing.T) {
 		"fieldFromAFutureRelease": true,
 	}
 	writeJSON(t, filepath.Join(dir, "future.json"), raw)
+	if _, err := LoadDir(dir); err != nil {
+		t.Fatalf("an additive field must not stop an envelope loading: %v", err)
+	}
+	raw["schemaVersionMajor"] = contract.SchemaMajor + 1
+	writeJSON(t, filepath.Join(dir, "future.json"), raw)
 	if _, err := LoadDir(dir); err == nil {
-		t.Fatal("an envelope with a field this build does not understand loaded cleanly; " +
-			"whatever that field said was dropped without a word")
+		t.Fatal("an envelope from a newer schema major loaded cleanly; whatever changed meaning was misread")
 	}
 }
 
@@ -271,5 +273,39 @@ func writeJSON(t *testing.T, path string, v any) {
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Readers ignore unknown fields but refuse a newer schema major.
+func TestLoadIgnoresUnknownFieldsRefusesNewerMajor(t *testing.T) {
+	doc := func(extra string) []byte {
+		return []byte(`{"version":"burnin.glimmer.ai/v1alpha1","deliveryId":"d","reason":"RunPhaseChanged","sentAt":"2026-01-01T00:00:00Z","run":{"namespace":"n","name":"r","uid":"u"},"phase":"Passed","summary":{"passed":1,"failed":0,"errored":0,"skipped":0}` + extra + `}`)
+	}
+	if _, err := decodeEnvelopes(doc(`,"futureField":{"x":1}`)); err != nil {
+		t.Fatalf("unknown field must be ignored: %v", err)
+	}
+	envs, err := decodeEnvelopes(doc(`,"schemaVersionMajor":99`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Assemble(envs); err == nil || !strings.Contains(err.Error(), "schemaVersionMajor") {
+		t.Fatalf("newer major must be refused, got %v", err)
+	}
+}
+
+// A symlink that leads out of the results directory is refused, not followed:
+// the walk reads through an os.Root scoped to the directory it was given, so a
+// report can only describe what is actually in that directory.
+func TestLoadDirRefusesASymlinkOutOfTheDirectory(t *testing.T) {
+	outside := t.TempDir()
+	writeJSON(t, filepath.Join(outside, "elsewhere.json"), env(nil))
+
+	dir := t.TempDir()
+	writeJSON(t, filepath.Join(dir, "good.json"), env(nil))
+	if err := os.Symlink(filepath.Join(outside, "elsewhere.json"), filepath.Join(dir, "escape.json")); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if _, err := LoadDir(dir); err == nil {
+		t.Fatal("LoadDir followed a symlink out of the directory it was pointed at")
 	}
 }

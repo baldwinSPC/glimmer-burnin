@@ -49,6 +49,9 @@ const (
 	KindTCPBaseline      = contract.KindTCPBaseline
 	KindDiskIO           = contract.KindDiskIO
 	KindCPUBench         = contract.KindCPUBench
+	KindRedfishOOB       = contract.KindRedfishOOB
+	KindNodeCycle        = contract.KindNodeCycle
+	KindVRAMPattern      = contract.KindVRAMPattern
 	KindFabricSoak       = contract.KindFabricSoak
 	KindGemmSweep        = contract.KindGemmSweep
 )
@@ -66,3 +69,10 @@ const (
 
 // BuiltInKinds is the hand-kept list of kinds this project ships a runner for.
 var BuiltInKinds = contract.BuiltInKinds
+
+// The per-model baseline vocabulary (#699), aliased for the same reason.
+type (
+	BaselineRule     = contract.BaselineRule
+	ResolvedBaseline = contract.ResolvedBaseline
+	FleetGate        = contract.FleetGateSpec
+)

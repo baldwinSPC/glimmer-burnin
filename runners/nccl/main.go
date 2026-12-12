@@ -109,6 +109,14 @@ func run() int {
 	peerNode := strings.TrimSpace(os.Getenv("BURNIN_PEER_NODE"))
 	duration := envInt("BURNIN_DURATION_SECONDS", defaultDurationSeconds)
 
+	// A typo'd transport expectation is an authoring error: refuse it up front
+	// at every scope, before any rendezvous, rather than after a full sweep.
+	if expected, err := expectedTransportFromEnv(); err != nil {
+		return fin(exitError, "%v", err)
+	} else if err := expectationConflict(expected, os.Getenv); err != nil {
+		return fin(exitError, "%v", err)
+	}
+
 	// GROUP SCOPE IS ANSWERED FIRST, and before any hardware inspection.
 	//
 	// Which rendezvous this pod is in is a fact about the ENVIRONMENT the operator
@@ -143,7 +151,7 @@ func run() int {
 	// its own named function rather than inline here.
 	if role == "" {
 		if skip, reason := nodeScopeDecision(gpus); skip {
-			return fin(exitSkip, "%s", reason)
+			return fin(exitSkip, "%s", singleNodeLead(envInt("BURNIN_RUN_NODE_COUNT", 0))+reason)
 		}
 		return runNodeScope(gpus)
 	}
@@ -196,6 +204,11 @@ func run() int {
 		iters:         envInt("BURNIN_NCCL_ITERS", defaultTimedIters),
 		sizes:         strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")),
 	}
+	sizes, sizesErr := harnessSizes(os.Getenv(sweepAxisEnv), cfg.sizes)
+	if sizesErr != nil {
+		return fin(exitError, "%v", sizesErr)
+	}
+	cfg.sizes = sizes
 	cfg.peerWait = time.Duration(duration) * time.Second
 	if cfg.peerWait < 2*time.Minute {
 		cfg.peerWait = 2 * time.Minute
@@ -268,6 +281,17 @@ func nodeScopeDecision(gpus int) (skip bool, reason string) {
 	return false, ""
 }
 
+// singleNodeLead is BURNIN_RUN_NODE_COUNT's one use: when the run selected a
+// single node, a skip says so. Wording only — nodeScopeDecision still decides
+// from the device count alone, so an unset or odd value changes nothing but the
+// message.
+func singleNodeLead(runNodes int) string {
+	if runNodes == 1 {
+		return "only one node in scope for a collective; nothing to pair with. "
+	}
+	return ""
+}
+
 // ncclCollectives is every value BURNIN_VARIANT_COLLECTIVE accepts, in the
 // exact spelling collective.h's ParseCollective (nccl_pair.cu) also accepts —
 // the two validate independently and must agree on the vocabulary, not on the
@@ -334,15 +358,15 @@ func runNodeScope(gpus int) int {
 		logf("raised the RLIMIT_MEMLOCK soft limit to the hard limit (%s)", humanLimit(soft))
 	}
 
+	sizes, err := harnessSizes(os.Getenv(sweepAxisEnv), os.Getenv("BURNIN_NCCL_SIZES"))
+	if err != nil {
+		return fin(exitError, "%v", err)
+	}
 	args := nodeScopeArgs(collective, envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
-		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")))
+		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), sizes)
 
-	// NCCL_DEBUG=INFO is requested for THIS run only, never for the cross-node
-	// path: ncclTransport (below) exists specifically to answer the question an
-	// intra-node run raises — did the collective actually use NVLink, or fall
-	// back to something slower — and enabling it broadly would change every
-	// other path's log volume for no reason. See classifyTransport for why
-	// this is safe despite NCCL's own log format being no contract at all.
+	// NCCL_DEBUG=INFO feeds ncclTransport (see classifyTransport); the Pair and
+	// Group paths request it too, via ncclEnv.
 	env := []string{"NCCL_DEBUG=INFO", "NCCL_DEBUG_SUBSYS=INIT,GRAPH"}
 
 	logf("NCCL %s; Node scope, collective=%s, gpus=%d", ncclVersion, collective, gpus)
@@ -374,9 +398,7 @@ func runNodeScope(gpus int) int {
 	// already knows it without asking the harness, because it is the same
 	// count that decided whether to run at all.
 	metric("ranks", strconv.Itoa(gpus))
-	if transport, ok := classifyTransport(out); ok {
-		metric("nccl_transport", transport)
-	}
+	transportEvidence(out)
 
 	return reportCollective(s, gpus, fmt.Sprintf("%d devices on this node", gpus), collective)
 }
@@ -384,21 +406,30 @@ func runNodeScope(gpus int) int {
 // ── server (rank 0) ──────────────────────────────────────────────────────────
 
 func runServer(ports []rdmaPort, cfg plan) int {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort))
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
 
 	ch, err := acceptPeer(ln, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
+
+	// A Pair server is not told its peer (#287): the rendezvous it just
+	// completed is the schedule, so the hello's source is the one address it
+	// may route to.
+	peers, err := newPeerAllowlist(peerIP.String())
+	if err != nil {
+		return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+	}
 
 	if peer := ch.peerHello.Memlock; peer > 0 && !memlockSufficient(peer) {
 		reason := fmt.Sprintf("the %s endpoint reports %s", pairRoleClient, memlockAdvice(peer))
@@ -406,7 +437,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 		return fin(exitError, "%s", reason)
 	}
 
-	env := ncclEnv(ports, peerIP)
+	env := ncclEnv(ports, peers, peerIP)
 	args := harnessArgs(0, "", cfg)
 
 	logf("starting %s", strings.Join(args, " "))
@@ -447,20 +478,55 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	}
 	_ = ch.send(message{Kind: kindEnd})
 
+	// Rank 0 judges its OWN buffers: the client cannot see a miscompare on this
+	// node, so a verdict that ignored it would certify corrupt data.
+	if code, msg := serverVerdict(buf.String(), waitErr, peerIP); code != exitPass {
+		return fin(code, "%s", msg)
+	}
+
 	// NOT a pass on its own: the operator treats a server that exited cleanly
 	// with no client report as an Error, because no collective completed.
-	return fin(exitPass, "rank 0 completed the collective with %s; "+
+	return fin(exitPass, "rank 0 completed the collective with %s and no miscompares; "+
 		"the %s endpoint's measurement is the pair's verdict", peerIP, pairRoleClient)
+}
+
+// serverVerdict decides whether rank 0's own harness run was clean. Anything
+// short of a completed sweep that reported RESULT_WRONG 0 is not a pass: a
+// failed harness or unparseable output is an Error (nothing was established),
+// and a nonzero miscompare count is a Fail (the hardware returned wrong data).
+func serverVerdict(out string, waitErr error, peerIP net.IP) (int, string) {
+	s, err := parseSweep(out)
+	if err != nil {
+		if waitErr != nil {
+			return exitError, fmt.Sprintf("the rank-0 harness failed against %s: %v", peerIP, waitErr)
+		}
+		return exitError, fmt.Sprintf("reading the rank-0 harness output: %v", err)
+	}
+	if s.WrongReported && s.Wrong > 0 {
+		return exitFail, fmt.Sprintf("rank 0: the all-reduce returned %d incorrect element(s) on THIS "+
+			"node across the sweep — the collective completed and the data is wrong", s.Wrong)
+	}
+	if waitErr != nil {
+		return exitError, fmt.Sprintf("the rank-0 harness exited with %v after printing results", waitErr)
+	}
+	if !s.WrongReported {
+		return exitError, "the rank-0 harness never reported its miscompare count, so its data was not verified"
+	}
+	return exitPass, ""
 }
 
 // ── client (rank 1) ──────────────────────────────────────────────────────────
 
 func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the collective was never run", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	m, err := ch.recv(cfg.peerWait)
@@ -478,7 +544,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 		return fin(exitError, "the %s endpoint sent %q instead of a phase", pairRoleServer, m.Kind)
 	}
 
-	env := ncclEnv(ports, peerIP)
+	env := ncclEnv(ports, peers, peerIP)
 	args := harnessArgs(1, peerIP.String(), cfg)
 
 	out, runErr := runHarness(args, env, 20*time.Minute)
@@ -502,6 +568,10 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	}
 	_ = ch.send(message{Kind: kindDone, Phase: phaseCollective})
 
+	// The client reports the pair's metrics (the server's measurement is not
+	// the verdict), so the transport is read from its log. NET channels are
+	// logged by both ends, so this is the pair's path.
+	transportEvidence(out)
 	return reportCollective(s, 2, peerIP.String(), defaultCollective)
 }
 
@@ -557,6 +627,10 @@ func reportCollective(s sweep, nranks int, peers string, collective string) int 
 	if s.WrongReported {
 		metric("wrong_count", strconv.FormatInt(s.Wrong, 10))
 	}
+	// The curve itself, one name per swept size, and its shape. See results.go.
+	for _, kv := range sweepMetrics(s) {
+		metric(kv[0], kv[1])
+	}
 	// A miscompare count that was never produced is NOT emitted as 0: the run
 	// did not establish it, and "never emit a 0 you did not measure" is the rule.
 	// It is not "n/a" either — that sentinel is for hardware which cannot produce
@@ -605,7 +679,12 @@ func harnessArgs(rank int, peer string, cfg plan) []string {
 //
 // An operator's own env wins: these are appended to os.Environ(), which the
 // operator has already populated from spec.runner.env.
-func ncclEnv(ports []rdmaPort, peerIP net.IP) []string {
+func ncclEnv(ports []rdmaPort, peers *peerAllowlist, peerIP net.IP) []string {
+	return append(pinEnv(ports, peers, peerIP), debugEnv()...)
+}
+
+// pinEnv is the fabric-pinning half of ncclEnv.
+func pinEnv(ports []rdmaPort, peers *peerAllowlist, peerIP net.IP) []string {
 	// MULTI-RAIL FIRST — see rdma.go's selectRailPorts for the full reasoning
 	// (#489). A node with no multi-member local subnet gets (nil, "", nil)
 	// back, not an error, and falls straight through to the single-device
@@ -616,7 +695,7 @@ func ncclEnv(ports []rdmaPort, peerIP net.IP) []string {
 		return railEnv(rails)
 	}
 
-	port, why, err := selectPort(ports, peerIP)
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		logf("no RDMA port selected (%v); leaving NCCL to choose its own transport", err)
 		return nil
@@ -858,6 +937,11 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		iters:         envInt("BURNIN_NCCL_ITERS", defaultTimedIters),
 		sizes:         strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")),
 	}
+	sizes, sizesErr := harnessSizes(os.Getenv(sweepAxisEnv), cfg.sizes)
+	if sizesErr != nil {
+		return fin(exitError, "%v", sizesErr)
+	}
+	cfg.sizes = sizes
 
 	if err := checkPorts(cfg); err != nil {
 		return fin(exitError, "%v", err)
@@ -878,13 +962,14 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// This listener re-accepts forever and reads nothing, so a probe against it
 	// is free. Every rank binds it, not just the root, because the probe is part
 	// of the shared pod spec and lands on all of them.
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	if ln, lerr := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort)); lerr != nil {
 		// Not fatal: the collective does not need it, and a port already in use
 		// is a configuration problem rather than a hardware one.
 		logf("could not bind the readiness port %d (%v); a tcpSocket probe against it will fail, "+
 			"and a probe against the bootstrap port would consume a rank's slot", cfg.healthPort, lerr)
 	} else {
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		logf("listening on :%d for readiness probes (NOT the bootstrap port %d)",
 			cfg.healthPort, cfg.bootstrapPort)
 		go func() {
@@ -915,6 +1000,12 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// races that lag from a standing start: startGroup creates the headless
 	// Service and the root pod in the same reconcile, so the root can reach this
 	// line before the EndpointSlice controller has observed its own IP.
+	// The root is the one peer a Group rank is scheduled to reach; nothing
+	// else is routed to. Empty for rank 0, which is told no root.
+	peers, perr := newPeerAllowlist(rootHost)
+	if perr != nil {
+		return fin(exitError, "BURNIN_ROOT_HOST: %v", perr)
+	}
 	var rootIP net.IP
 	if rootHost == "" {
 		// Only rank 0 can reach this with an empty rootHost — groupRendezvous
@@ -965,7 +1056,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		peer = rootIP.String()
 	}
 	args := groupHarnessArgs(rank, nranks, peer, cfg)
-	env := ncclEnv(ports, rootIP)
+	env := ncclEnv(ports, peers, rootIP)
 
 	// The timeout matches the Pair path's. Every rank starts its own harness and
 	// blocks inside ncclCommInitRank until the whole cohort has joined, so a
@@ -1024,6 +1115,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		return fin(exitPass, "rank %d of %d completed the collective with no miscompares; rank %d "+
 			"reports the bandwidth", rank, nranks, groupRootRankIndex)
 	}
+	transportEvidence(out)
 	return reportCollective(parsed, nranks, fmt.Sprintf("%d peer(s)", nranks-1), defaultCollective)
 }
 

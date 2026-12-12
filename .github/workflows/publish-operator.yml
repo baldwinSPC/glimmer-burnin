@@ -29,19 +29,61 @@ on:
         default: false
         type: boolean
 
+# Nothing is granted at the workflow level. Every job below states the exact
+# permissions it uses, because a job-level block replaces this one entirely and
+# a job that forgot to say would otherwise inherit whatever the workflow gave.
 permissions:
   contents: read
-  packages: write
-  # KEYLESS SIGNING. cosign exchanges this token with Sigstore for a
-  # short-lived certificate that binds the signature to THIS workflow, in THIS
-  # repository, at THIS ref — so a consumer can verify not merely that a tag was
-  # signed, but that it was signed by this CI and nothing else.
-  #
-  # There is no private key anywhere: nothing to leak, nothing to rotate,
-  # nothing to lose. The identity IS the workflow.
-  id-token: write
+
+# One publish per version at a time. The registry check below is a read followed
+# much later by a write; without this, two dispatches of the same version both
+# read "free" and both push. Queued, never cancelled: cancelling a run midway
+# through a push is how a half-published tag happens.
+concurrency:
+  group: publish-operator-${{ inputs.version }}
+  cancel-in-progress: false
 
 jobs:
+  # ── guard: only main and release tags may publish ────────────────────────────
+  #
+  # workflow_dispatch offers every branch in the repository, and a branch is
+  # whatever its last pusher says it is. Publishing signs with this workflow's
+  # identity, so a signature from an arbitrary branch would carry the same name
+  # as one from a reviewed commit. Refuse anything else before any job holds a
+  # token, and before the environment below asks a reviewer to approve a run
+  # that was never going to be allowed.
+  #
+  # The refs are matched in shell from an env: value, never interpolated into
+  # the script, so a hostile branch name is data and not code.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Only main and release tags may publish
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "${REF}" in
+            refs/heads/main | refs/tags/v[0-9]*) echo "publishing from ${REF}" ;;
+            *)
+              echo "::error::refusing to publish from '${REF}'. Dispatch this workflow on main or on a release tag (v*)."
+              exit 1
+              ;;
+          esac
+
+      - name: The version is a plain image tag
+        # Checked here, before any job interpolates it into a build argument.
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" | grep -qE '^[A-Za-z0-9._-]+$'; then
+            echo "::error::version '${VERSION}' is not a plain image tag ([A-Za-z0-9._-]+)"
+            exit 1
+          fi
+
   # ── pins: are the runner images this release pins built from this source? ────
   #
   # A release is the artifact whose whole claim is "these pins are what you get",
@@ -64,15 +106,18 @@ jobs:
   # affirmation is recorded in the run's own inputs, where a later reader can
   # find it. Silence is not consent; the default is false.
   pins:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # checkpins diffs an arbitrarily old pinned commit against HEAD, which
           # a shallow clone cannot resolve. Same reason as ci.yml's copy.
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -112,12 +157,104 @@ jobs:
           echo "::error::pinned runner images lag their source; see the job summary"
           exit 1
 
+  # ── scan: is the image clean BEFORE it is pushed? ────────────────────────────
+  #
+  # This used to run only after the push, which made a failure a post-mortem: the
+  # tag already existed, was already signed, and tags are immutable, so the only
+  # remedy was to supersede it. Building the candidate locally and scanning its
+  # binary first means a vulnerable build never reaches the registry at all.
+  #
+  # It holds a read-only token and no OIDC token. It runs a scanner fetched from
+  # the module proxy against an image built from the ref, which is exactly the
+  # work that must not sit next to a registry-write token. linux/amd64 is built
+  # because the Go standard library the binary links does not depend on the
+  # architecture; the same step re-runs against the pushed digest below as a
+  # confirmation that what shipped is what was scanned.
+  scan:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the candidate image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: glimmer-burnin-candidate:scan
+          build-args: |
+            VERSION=${{ inputs.version }}
+            COMMIT=${{ github.sha }}
+
+      - name: Candidate carries a patched standard library
+        # "Ships known-vulnerable code" and "this step could not read the image"
+        # are kept apart on every branch: a scanner that cannot find its binary
+        # must report neither a clean image nor a dirty one.
+        env:
+          IMAGE: glimmer-burnin-candidate:scan
+        run: |
+          set -euo pipefail
+
+          workdir="$(mktemp -d)"
+          entry="$(docker image inspect "${IMAGE}" \
+                   | jq -r '.[0].Config.Entrypoint[0] // .[0].Config.Cmd[0] // empty')"
+          if [ -z "${entry}" ]; then
+            echo "::error::the candidate declares no entrypoint, so this step cannot tell which binary to scan. NOT a verdict about the image."
+            exit 1
+          fi
+          cid="$(docker create "${IMAGE}")"
+          trap 'docker rm -f "${cid}" >/dev/null 2>&1 || true' EXIT
+          if ! docker cp "${cid}:${entry}" "${workdir}/entry"; then
+            echo "::error::could not copy ${entry} out of the candidate. NOT a verdict about the image."
+            exit 1
+          fi
+          if ! go version -m "${workdir}/entry" >/dev/null 2>&1; then
+            echo "::error::${entry} is not a Go binary, so there is no Go build info to read. The operator is always Go, so this means the image or this step is wrong — NOT that the image ships vulnerable code."
+            exit 1
+          fi
+          echo "${entry} was built with: $(go version -m "${workdir}/entry" | head -1 | awk '{print $2}')"
+
+          if go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 -mode=binary "${workdir}/entry"; then
+            echo "no known vulnerabilities in the standard library the candidate ships"
+            exit 0
+          fi
+          echo "::error::the candidate image SHIPS KNOWN-VULNERABLE CODE on a path it drives — the sink webhook parses an operator-supplied URL and opens TLS to it. Nothing was pushed. Rebuild on a patched toolchain (#309)."
+          exit 1
+
   publish:
-    needs: pins
+    needs: [guard, pins, scan]
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Reviewers are a repository setting (Settings > Environments > publish), not
+    # part of this file. Until required reviewers and a deployment-branch rule are
+    # configured this is a label, not a gate; docs/verifying-images.md says so.
+    environment: publish
+    permissions:
+      contents: read
+      # Push the image and its attestation.
+      packages: write
+      # KEYLESS SIGNING. cosign and attest-build-provenance exchange this token
+      # with Sigstore for a short-lived certificate that binds the signature to
+      # THIS workflow, in THIS repository, at THIS ref — so a consumer can verify
+      # not merely that a tag was signed, but that it was signed by this CI and
+      # nothing else. There is no private key anywhere: nothing to leak, nothing
+      # to rotate. The identity IS the workflow. Scoped to this job so nothing
+      # that runs repository code before the push can obtain it.
+      id-token: write
+      # Store the SLSA build provenance attestation.
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve image reference
         # github.repository_owner preserves the account's mixed case
@@ -140,6 +277,7 @@ jobs:
             exit 1
           fi
           echo "package=${package}" >> "$GITHUB_OUTPUT"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
           echo "ref=${image}:${VERSION}" >> "$GITHUB_OUTPUT"
           echo "publishing ${image}:${VERSION}"
 
@@ -171,37 +309,41 @@ jobs:
           fi
           echo "$manifest pins $pinned — matches"
 
-      - name: Refuse to overwrite an existing tag
-        # Published tags are immutable. Silently republishing one would change
-        # what every existing deployment is running with no audit trail.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE: ${{ steps.ref.outputs.package }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -uo pipefail
-          # GITHUB_TOKEN is repo-scoped and may not be able to read user-level
-          # packages. Distinguish "tag is absent" from "could not check": only
-          # the former is safe to treat as a green light.
-          if tags=$(gh api "user/packages/container/${PACKAGE}/versions" \
-                      --jq '.[].metadata.container.tags[]' 2>/dev/null); then
-            if grep -qx "${VERSION}" <<<"${tags}"; then
-              echo "::error::${PACKAGE}:${VERSION} already exists — pick a new version"
-              exit 1
-            fi
-            echo "tag ${VERSION} is free"
-          else
-            echo "::warning::could not list existing tags for ${PACKAGE} (token may lack package read). Proceeding without the immutability check."
-          fi
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+
+      - name: Refuse to overwrite an existing tag
+        # Published tags are immutable. Silently republishing one would change
+        # what every existing deployment is running with no audit trail.
+        #
+        # FAILS CLOSED, against the registry itself. This used to list versions
+        # through the user-scoped packages API, which a repository token cannot
+        # read; it failed, printed a warning and published anyway — an
+        # immutability check that only ran when it was not needed. The manifest
+        # endpoint is the registry's own answer to "does this tag exist", and the
+        # job's token can read it. Only an explicit "not found" counts as free;
+        # a denial, a timeout or anything unrecognised stops the run, because
+        # "could not check" must not read as "checked and clear".
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          set -uo pipefail
+          if out=$(docker buildx imagetools inspect "${REF}" 2>&1); then
+            echo "::error::${REF} already exists — pick a new version"
+            exit 1
+          fi
+          if grep -qiE 'not found|manifest unknown|name unknown' <<<"${out}"; then
+            echo "${REF} is free"
+            exit 0
+          fi
+          echo "::error::could not tell whether ${REF} exists, so refusing to publish: ${out}"
+          exit 1
 
       - name: Build and push (linux/amd64, linux/arm64)
         # Both platforms, because the operator is the one image EVERY adopter
@@ -212,7 +354,7 @@ jobs:
         # This is a small CGO-free Go binary on distroless, so the emulated half
         # costs little — unlike the runner images, it does not compile CUDA.
         id: push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -230,7 +372,9 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.revision=${{ github.sha }}
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.6
 
       - name: Sign the image
         # The DIGEST, never the tag.
@@ -260,7 +404,16 @@ jobs:
           # by-digest reference regardless of what the tag looks like.
           cosign sign --yes "${REF%%:*}@${DIGEST}"
 
-      - name: Assert the published image carries a patched standard library
+      - name: Attest build provenance
+        # A GitHub-signed SLSA attestation for the same digest, stored beside the
+        # image. Verify with `gh attestation verify`; see docs/verifying-images.md.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.ref.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Confirm the pushed digest carries a patched standard library
         # THE OPERATOR IS THE CASE THAT MATTERS MOST. internal/sink/webhook.go
         # imports net/http directly and dials a site-supplied BurnInSink URL, so
         # the standard library's URL parsing and TLS handshake are on a live path
@@ -285,16 +438,20 @@ jobs:
         # Which is exactly why a scan of the ARTEFACT is the right control here:
         # no pin check can catch "built before the patch existed".
         #
-        # A CONFIRMATION, not a gate: there is no image to scan before it is
-        # pushed. A failure means a bad tag already exists, and published tags are
+        # A CONFIRMATION, not the gate: the scan job already refused to let a
+        # vulnerable candidate reach this point. This re-reads the pushed DIGEST
+        # (not the tag) to confirm that what shipped is what was scanned. A
+        # failure here means a bad tag already exists, and published tags are
         # immutable, so the answer is to supersede rather than repush. "Ships
         # known-vulnerable code" and "this step could not read the image" are kept
         # apart on every branch — a scanner that cannot find its binary must
         # report neither a clean image nor a dirty one.
         env:
           REF: ${{ steps.ref.outputs.ref }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
+          REF="${REF%%:*}@${DIGEST}"
 
           workdir="$(mktemp -d)"
           if ! go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 \
@@ -330,13 +487,16 @@ jobs:
           exit 1
 
       - name: Report digest
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           echo "### Published" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "image:  ${{ steps.ref.outputs.ref }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "digest: ${{ steps.push.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "image:  ${REF}" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest: ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
           echo "arch:   linux/amd64, linux/arm64" >> "$GITHUB_STEP_SUMMARY"
-          echo "signed: cosign keyless (see docs/verifying-images.md)" >> "$GITHUB_STEP_SUMMARY"
+          echo "signed: cosign keyless + SLSA provenance (see docs/verifying-images.md)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "NOTE: a newly created GHCR package is PRIVATE. Set the package" >> "$GITHUB_STEP_SUMMARY"
           echo "visibility to Public before anyone tries to deploy this." >> "$GITHUB_STEP_SUMMARY"

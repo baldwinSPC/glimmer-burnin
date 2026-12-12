@@ -33,6 +33,7 @@ const alignment = 4096
 // keeps the whole buffer reachable and the GC out of the question.
 func alignedBuffer(size int) []byte {
 	raw := make([]byte, size+alignment)
+	//nolint:gosec // read-only address arithmetic, see the comment above
 	offset := int(uintptr(unsafe.Pointer(&raw[0])) % alignment)
 	if offset != 0 {
 		offset = alignment - offset
@@ -77,6 +78,12 @@ type result struct {
 	elapsed time.Duration
 	lat     latencies
 	errors  int
+
+	// corrupt counts blocks the read-back found different from what was
+	// written, and firstCorrupt is the file offset of the first differing byte
+	// (-1 when none). Every corrupt block is also counted in errors.
+	corrupt      int
+	firstCorrupt int64
 }
 
 // writePass creates the file and writes it once, sequentially.
@@ -89,15 +96,17 @@ func writePass(path string, totalBytes uint64, block int, deadline time.Time) (r
 	if err != nil {
 		return result{}, err
 	}
-	defer f.Close()
+	// Early-return paths only: the success path closes explicitly below, because
+	// close is where a failed write-back is reported on some filesystems and a
+	// write pass that ignored it would pass a device that lost the data.
+	defer func() { _ = f.Close() }()
 
 	buf := alignedBuffer(block)
-	// A repeating but non-zero pattern. All-zeroes would let a
-	// compressing or deduplicating layer turn the write into almost no device
-	// traffic at all, which is the storage equivalent of measuring the cache.
-	for i := range buf {
-		buf[i] = byte(i%251) + 1
-	}
+	// Seeded pseudo-random data, stamped per block (readback.go). All-zeroes
+	// would let a compressing or deduplicating layer turn the write into almost
+	// no device traffic, and a pattern the read cannot recompute would leave
+	// corruption on the storage path undetected.
+	fillPattern(buf)
 
 	var res result
 	start := time.Now()
@@ -105,6 +114,7 @@ func writePass(path string, totalBytes uint64, block int, deadline time.Time) (r
 		if time.Now().After(deadline) {
 			break
 		}
+		stampBlock(buf, res.bytes/uint64(block))
 		opStart := time.Now()
 		n, err := f.Write(buf)
 		res.lat = append(res.lat, time.Since(opStart))
@@ -126,6 +136,10 @@ func writePass(path string, totalBytes uint64, block int, deadline time.Time) (r
 		return res, fmt.Errorf("flushing: %w", err)
 	}
 	res.lat = append(res.lat, time.Since(syncStart))
+	if err := f.Close(); err != nil {
+		res.errors++
+		return res, fmt.Errorf("closing: %w", err)
+	}
 	res.elapsed = time.Since(start)
 	return res, nil
 }
@@ -139,19 +153,39 @@ func readPass(path string, block int, deadline time.Time) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read side: nothing to lose
 
 	buf := alignedBuffer(block)
-	var res result
+	// What the write put on disk, recomputed from the run's seed rather than
+	// remembered: a block is compared with the pattern for ITS index, so data
+	// that came back from the wrong place fails as surely as data that rotted.
+	expected := make([]byte, block)
+	fillPattern(expected)
+	res := result{firstCorrupt: -1}
+	var verifying time.Duration
 	start := time.Now()
 	for {
 		if time.Now().After(deadline) {
 			break
 		}
 		opStart := time.Now()
-		n, err := f.Read(buf)
+		// ReadFull, so a short read in the middle of the file cannot shift
+		// every later block against its expected index.
+		n, err := io.ReadFull(f, buf)
 		if n > 0 {
 			res.lat = append(res.lat, time.Since(opStart))
+			// The compare is not the device's work: it is left out of elapsed so
+			// verification does not lower the bandwidth it is checking.
+			vStart := time.Now()
+			stampBlock(expected, res.bytes/uint64(block))
+			if at := firstDifference(buf[:n], expected[:n]); at >= 0 {
+				res.corrupt++
+				res.errors++
+				if res.firstCorrupt < 0 {
+					res.firstCorrupt = int64(res.bytes) + int64(at)
+				}
+			}
+			verifying += time.Since(vStart)
 			res.bytes += uint64(n)
 		}
 		if err != nil {
@@ -159,7 +193,7 @@ func readPass(path string, block int, deadline time.Time) (result, error) {
 			// errors.Is rather than by message: os.File wraps its errors, and a
 			// string comparison here would silently start counting every EOF as
 			// an I/O error the day that wrapping changed.
-			if errors.Is(err, io.EOF) {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				break
 			}
 			res.errors++
@@ -169,6 +203,6 @@ func readPass(path string, block int, deadline time.Time) (result, error) {
 			break
 		}
 	}
-	res.elapsed = time.Since(start)
+	res.elapsed = time.Since(start) - verifying
 	return res, nil
 }

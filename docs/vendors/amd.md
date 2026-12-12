@@ -18,6 +18,7 @@ suggests.
 | `host-health` | amdgpu RAS counters | planned |
 | `rvs-diag` | ROCm Validation Suite wrapper | planned |
 | `gpu-burn`, `thermal-soak`, `clockprobe` | compute and thermal soak | later — RVS `gst`/`iet` wrappers |
+| `gemm-sweep`, `power-swing` | per-precision matrix-core GEMM; load transients | in tree, unverified on hardware — `runners/gemm-sweep-rocm`, `runners/power-swing-rocm` |
 | `compute-smoke`, `gpudirect-rdma`, `dcgm-diag` | — | not applicable; NVIDIA-specific |
 
 ## What works today

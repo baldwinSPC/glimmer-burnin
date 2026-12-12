@@ -156,12 +156,13 @@ func TestGeneratedRBACIsEnoughForAPairScopeRun(t *testing.T) {
 		t.Errorf("pair result nodes = %v, want [%s %s]", got, server, peer)
 	}
 
-	// The Service is the artefact the missing rule was about, and it is listed
-	// through the SERVICE ACCOUNT's own client: read as admin, a run that could
-	// not create one would still look fine here.
+	// The Service is the artefact the missing rule was about. It is listed as
+	// ADMIN because the operator only ever creates one — it holds no read verb
+	// on Services. The run above went through the service account, so a
+	// Forbidden create would already have failed it.
 	var services corev1.ServiceList
-	if err := sa.List(context.Background(), &services, client.InNamespace(ns)); err != nil {
-		t.Fatalf("the operator's service account cannot list services: %v%s", err, forbiddenHint(err))
+	if err := admin.List(context.Background(), &services, client.InNamespace(ns)); err != nil {
+		t.Fatalf("list services: %v", err)
 	}
 	if len(services.Items) == 0 {
 		t.Fatal("no headless Service was created for the pair rendezvous")
@@ -171,6 +172,66 @@ func TestGeneratedRBACIsEnoughForAPairScopeRun(t *testing.T) {
 			t.Errorf("rendezvous Service %s has clusterIP %q, want None — per-pod DNS is the whole point",
 				svc.Name, svc.Spec.ClusterIP)
 		}
+	}
+}
+
+// TestGeneratedRBACIsEnoughForABipartitePairMatrix runs a pair schedule under
+// the shipped service account: the bipartite sides are read from Node labels at
+// start, every pair is its own rendezvous, and status.pairMatrix has to survive
+// the status subresource's schema.
+func TestGeneratedRBACIsEnoughForABipartitePairMatrix(t *testing.T) {
+	ns := newNamespace(t)
+	var left, right []string
+	for i, side := range []string{"l", "l", "r", "r"} {
+		n := newNode(t, nodeName(t, fmt.Sprintf("matrix-%s%d", side, i)))
+		n.Labels["matrix-side"] = side + "-" + ns
+		if err := admin.Update(context.Background(), n); err != nil {
+			t.Fatalf("label node: %v", err)
+		}
+		if side == "l" {
+			left = append(left, n.Name)
+		} else {
+			right = append(right, n.Name)
+		}
+	}
+
+	create(t,
+		customTest(ns, "fabric", func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.Scope = burninv1alpha1.ScopePair
+			bt.Spec.PairSchedule = &burninv1alpha1.PairSchedule{
+				Pattern: burninv1alpha1.PairBipartite,
+				Left:    map[string]string{"matrix-side": "l-" + ns},
+				Right:   map[string]string{"matrix-side": "r-" + ns},
+			}
+		}),
+		profile(ns, "fabric-suite", nil, burninv1alpha1.ProfileTest{TestRef: "fabric"}),
+		runFor(ns, "matrix-run", "fabric-suite", append(append([]string{}, left...), right...), func(r *burninv1alpha1.BurnInRun) {
+			r.Spec.MaxConcurrentNodes = int32p(4)
+		}),
+	)
+
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "bandwidthGbps=99.61\n", exitCode: 0})
+	d.reconcilerOver(asShippedServiceAccount(t))
+
+	run := d.run("matrix-run", 120)
+	if run.Status.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("matrix run phase = %q, want Passed: %s", run.Status.Phase, summarise(run))
+	}
+	if n := len(run.Status.Results); n != 4 {
+		t.Fatalf("a 2x2 bipartite matrix produced %d results, want 4: %s", n, summarise(run))
+	}
+	for _, r := range run.Status.Results {
+		if len(r.Nodes) != 2 || !contains(left, r.Nodes[0]) || !contains(right, r.Nodes[1]) {
+			t.Errorf("pair %s joins %v, want one left server and one right client", r.Name, r.Nodes)
+		}
+	}
+	if m := run.Status.PairMatrix; len(m) != 1 || m[0].Pairs != 4 || m[0].Settled != 4 || m[0].Waves != 2 || len(m[0].SuspectNodes) != 0 {
+		t.Errorf("status.pairMatrix = %+v, want 4 settled pairs in 2 waves and no suspects", m)
+	} else if a := m[0].Artifact; a == nil || a.Dropped != "" || a.Key == "" {
+		// Written under the shipped service account, so a missing configmaps
+		// verb shows up here as a dropped ref rather than passing silently.
+		t.Errorf("matrix artifact = %+v, want it stored", a)
 	}
 }
 
@@ -209,11 +270,17 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"burnin.glimmer.ai", "nodefingerprints", "", "create", "default", "NodeFingerprint capture"},
 		{"burnin.glimmer.ai", "nodefingerprints", "status", "update", "default", "NodeFingerprint capture"},
 		{"burnin.glimmer.ai", "burninsinks", "status", "update", "default", "delivery health is recorded on the sink"},
+		// Settled detail is written to a run's BurnInResult records before the
+		// status that settles it, and read back before a verdict (issue #630).
+		{"burnin.glimmer.ai", "burninresults", "", "create", "default", "per-execution detail records"},
+		{"burnin.glimmer.ai", "burninresults", "", "update", "default", "per-execution detail records"},
+		{"burnin.glimmer.ai", "burninresults", "", "list", "default", "verdict-time record check"},
 		// Cordoning is a destructive edit to an object the operator does not own.
 		{"", "nodes", "", "update", "", "cordon and release"},
+		{"", "nodes", "", "patch", "", "cordon and release (patchNode), scale-up domain label"},
 		{"", "nodes", "", "watch", "", "target resolution by selector"},
 		{"", "services", "", "create", "default", "Pair rendezvous"},
-		{"", "services", "", "delete", "default", "Pair rendezvous cleanup"},
+		{"", "services", "", "delete", "default", "rendezvous reaping (--reap-rendezvous)"},
 	}
 	forbidden := []check{
 		// One secret is read by name to resolve a sink token. Listing every
@@ -228,6 +295,15 @@ func TestShippedRBACCoversTheCallsAReconcileCannotExercise(t *testing.T) {
 		{"", "pods", "", "update", "default", "runner pods are created and deleted, never edited"},
 		{"apps", "deployments", "", "get", "default", "the operator has no business with workloads"},
 		{"rbac.authorization.k8s.io", "clusterroles", "", "create", "", "no privilege-escalation path"},
+		// Verbs the role used to grant and no code issued (hack/rbac derives
+		// the set from the source).
+		// Evict drain is opt-in at install (the chart's drain.allowEviction);
+		// the generated role never grants it, and without it the operator
+		// refuses spec.target.drain.mode Evict rather than failing mid-drain.
+		{"", "pods", "eviction", "create", "default", "eviction is granted only by drain.allowEviction"},
+		{"", "configmaps", "", "patch", "default", "the ConfigMap sink and artifacts use Update"},
+		{"burnin.glimmer.ai", "burninschedules", "", "update", "default", "a schedule is only read and status-updated"},
+		{"burnin.glimmer.ai", "nodefingerprints", "", "update", "default", "fingerprints are created and status-updated"},
 	}
 
 	for _, c := range allowed {

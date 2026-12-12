@@ -55,4 +55,10 @@ func TestParse_SoakTelemetryIsLiftedOutAndTheDriftIsRegistered(t *testing.T) {
 	if contract.SafeToThresholdOn("smClockSteadyStateDeltaPct") {
 		t.Error("the drift is evidence and must not be thresholdable")
 	}
+
+	// The CUDA runners print ecc_mode=unsupported verbatim (soak_core.cuh), so
+	// the exported constant must be exactly the value this capture shows.
+	if ecc := got.Metrics["eccMode"]; ecc != contract.ECCModeUnsupported {
+		t.Errorf("eccMode = %q, want %q: the printed value and contract.ECCModeUnsupported disagree", ecc, contract.ECCModeUnsupported)
+	}
 }

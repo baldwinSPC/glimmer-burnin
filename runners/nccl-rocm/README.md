@@ -110,10 +110,13 @@ many devices HIP reports — never the mere absence of those variables.
 This is aimed at a **different** AMD SKU than the rest of this file: a
 multi-GPU-per-box part (MI300X-class), which is what AMD's CVF gates intra-node
 all-reduce bandwidth on. This repository has no such hardware. `ranks` is
-reported (Evidence); `ncclTransport` is **not** — unlike NVIDIA's `nccl`, this
-runner has no wrapper process to capture `RCCL_DEBUG=INFO` from, and adding a
-same-process stderr-capture trick was judged not worth the risk for a label
-that never gates anything.
+reported (Evidence); `ncclTransport` and `ncclTransportMatches` are too: with no wrapper
+process, the binary asks RCCL to write its `INFO` log to a file
+(`NCCL_DEBUG_FILE`, unless the operator set `NCCL_DEBUG`), classifies it with
+`burnin::ClassifyTransport` (the same reading as the NVIDIA runner), prints the
+metrics, and replays the log to stderr at exit. `BURNIN_NCCL_EXPECT_TRANSPORT`
+works as for the NVIDIA runner. The classifier is unit-tested; the RCCL wiring
+is compile-checked only by the image build and has not run on AMD hardware.
 
 Same naming decision as NVIDIA's runner: `busBandwidthGBs`/`algBandwidthGBs`
 keep their names at every scope and for every collective — see
@@ -161,7 +164,7 @@ wrong is the one hardware verdict this runner returns.
 or no size producing a timed result. Hardware unjudged, retry available.
 
 **Skip (2)** — a Node-scope invocation with fewer than two devices — every
-Strix Halo box, one iGPU each.
+Strix Halo box, one iGPU each. When the operator reports `BURNIN_RUN_NODE_COUNT=1` the reason leads with "only one node in scope for a collective; nothing to pair with". That count only changes the wording; the decision is still the device count. A Pair or Group test over one node is refused at plan time as an `Error` (a misconfigured run), not skipped.
 
 ## Status — read before pinning
 
@@ -177,3 +180,14 @@ Strix Halo box, one iGPU each.
   that figure as an order-of-magnitude reference, not a baseline.
 - **No published image, no registered default**; amd64-only (issue #319).
 - Licences: RCCL and rccl-tests are BSD-3-Clause; the HIP runtime is MIT.
+
+## Message-size sweep (#352)
+
+The `messageBytes` variant axis (`BURNIN_VARIANT_MESSAGEBYTES`) replaces the
+fixed geometric sweep with the listed sizes, under the same rules and refusals
+as the NVIDIA runner (powers of two from 4 B to 4 GiB, at most eight, no
+repeats, never together with `BURNIN_NCCL_SIZES`). Every timed size is printed as
+`busBandwidthAt<size>GBs` and `latencyAt<size>Us`, plus `busBandwidthPlateauGBs`
+and `busBandwidthKneeBytes` for three or more sizes, at Node, Pair and Group
+scope. The arithmetic is in `collective_bw.h` and unit-tested; the HIP wiring is
+compile-checked only by the image build and has not run on AMD hardware.

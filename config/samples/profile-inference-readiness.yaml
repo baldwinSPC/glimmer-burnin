@@ -67,7 +67,50 @@ spec:
     # BURNIN_NCCL_SIZES is nccl's own env override (spec.runner.env), read as
     # a comma-separated byte-count list; unset, the runner sweeps its own
     # default range. 262144 = 256 KiB.
+    #
+    # Two transport variants assert WHICH path the collective took, not just
+    # how fast it was. The runner reads NCCL's own transport report and emits
+    # ncclTransportMatches=1 only when it equals BURNIN_NCCL_EXPECT_TRANSPORT;
+    # the gate is Equal 1, and an unreadable log leaves the metric absent,
+    # which fails the gate rather than passing it. A variant's env and
+    # thresholds REPLACE the parent's, so each restates the sweep size and the
+    # miscompare gate. The rdma and tcp cells force NCCL off P2P and SHM so the
+    # intra-node traffic goes through the NIC; rdma needs RDMA devices on the
+    # node. BURNIN_NCCL_EXPECT_TRANSPORT also accepts "fabric" (rdma, tcp or any
+    # NET plugin) for a gate that cares only that it left the box.
     - testRef: nccl-node-inference
+      variants:
+        - name: nvlink
+          axes: {transport: nvlink}
+          env:
+            - {name: BURNIN_NCCL_SIZES, value: "262144"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: nvlink}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+        - name: rdma
+          axes: {transport: rdma}
+          env:
+            - {name: BURNIN_NCCL_SIZES, value: "262144"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: rdma}
+            - {name: NCCL_P2P_DISABLE, value: "1"}
+            - {name: NCCL_SHM_DISABLE, value: "1"}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+        # tcp is the sockets path; expecting it is for a baseline cell, since
+        # silently landing on it is the failure the rdma cell above catches.
+        - name: tcp
+          axes: {transport: tcp}
+          env:
+            - {name: BURNIN_NCCL_SIZES, value: "262144"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: tcp}
+            - {name: NCCL_P2P_DISABLE, value: "1"}
+            - {name: NCCL_SHM_DISABLE, value: "1"}
+            - {name: NCCL_IB_DISABLE, value: "1"}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
     # The fabric half, Pair-scope, at the same small-message shape.
     - testRef: nccl-allreduce-pair
     # MISSING: model-load (time-to-first-token / load-time), partition-smoke

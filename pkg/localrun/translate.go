@@ -47,6 +47,29 @@ type RunSpec struct {
 	// kmsg recipe run as root in-cluster and as 65532 here, with no warning.
 	User   *int64
 	CapAdd []string
+	// Group pairs with User as `--user uid:gid`; nil means uid alone. It is set
+	// only by the non-root default below, which must not hand the container
+	// gid 0 — `--user 65532` on an image with no passwd entry for that uid
+	// runs in the ROOT group.
+	Group *int64
+
+	// The default confinement, mirroring the operator's pod SecurityContext
+	// (internal/controller/podsecurity.go). Every grant the test does not name
+	// is withheld:
+	//
+	//   - CapDropAll: `--cap-drop ALL` before the test's own --cap-add;
+	//   - NoNewPrivileges: `--security-opt no-new-privileges`, except for a
+	//     privileged container, the same exception the apiserver forces;
+	//   - ReadOnlyRoot + Tmpfs: `--read-only` and a tmpfs at the scratch path,
+	//     for the kinds runnerimages.PostureFor marks read-only.
+	//
+	// Seccomp needs no flag: docker, podman and nerdctl all apply their
+	// default profile unless told `seccomp=unconfined`, which nothing here
+	// ever says — the bare-metal form of the pod's RuntimeDefault.
+	CapDropAll      bool
+	NoNewPrivileges bool
+	ReadOnlyRoot    bool
+	Tmpfs           []string
 	// GPUAccess says which accelerator the container needs, if any.
 	GPUAccess GPUAccess
 	// UnlimitedMemlock raises RLIMIT_MEMLOCK. RDMA registration needs it, and
@@ -97,8 +120,18 @@ var vendorResources = map[corev1.ResourceName]GPUAccess{
 // there — the runner's own allow-set (device_fold.h, nvidiaResources) counts
 // these as instances, and runners/devicefold_test.go holds the two tables to
 // each other — so they are recognised by prefix rather than listed.
+//
+// AMD's device plugin names partitioned parts by partition style under
+// -resource_naming_strategy=mixed (amd.com/cpx_nps4) and by product under
+// =product (amd.com/gpu-mi300x-cpx-nps4); each is a count of devices.
 var vendorResourcePrefixes = map[string]GPUAccess{
 	"nvidia.com/mig-": GPUNvidia,
+	"amd.com/gpu-":    GPUAMD,
+	"amd.com/spx_":    GPUAMD,
+	"amd.com/dpx_":    GPUAMD,
+	"amd.com/tpx_":    GPUAMD,
+	"amd.com/qpx_":    GPUAMD,
+	"amd.com/cpx_":    GPUAMD,
 }
 
 // accessFor maps one resource name to the accelerator access it implies, or
@@ -240,6 +273,13 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		}
 	}
 
+	// How many nodes this test spans, from what this host knows: itself alone,
+	// unless a Pair or Group rendezvous says otherwise. The operator sends the
+	// run's whole target list; a bare-metal host cannot know more than its own
+	// rendezvous tells it, and a Group rank that was never told its size is
+	// reported as one rather than guessed.
+	spec.Env[contract.EnvRunNodeCount] = fmt.Sprint(runNodeCount(p, t))
+
 	// Rendezvous, for a test whose scope actually has one.
 	//
 	// Gated on SCOPE, not merely on the flag being present: a Node-scope test in
@@ -289,9 +329,40 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		}
 	}
 
+	confine(&spec, t.Spec)
+
 	sort.Slice(spec.Mounts, func(i, j int) bool { return spec.Mounts[i].Target < spec.Mounts[j].Target })
 	sort.Strings(spec.Devices)
 	return spec, nil
+}
+
+// confine applies the default confinement, from the same per-kind table the
+// operator reads. A runner that breaks under it must break on both
+// dispatchers, or the two are measuring different things.
+func confine(spec *RunSpec, test api.BurnInTestSpec) {
+	posture := runnerimages.PostureFor(test.Kind)
+	spec.CapDropAll = true
+	spec.NoNewPrivileges = !spec.Privileged
+	for _, c := range spec.CapAdd {
+		if c == "SYS_ADMIN" || c == "CAP_SYS_ADMIN" {
+			spec.NoNewPrivileges = false
+		}
+	}
+	// An explicit runAsUser outranks the table, as it does in-cluster.
+	if spec.User == nil && posture.NonRoot {
+		uid, gid := runnerimages.NonRootUID, runnerimages.NonRootUID
+		spec.User, spec.Group = &uid, &gid
+	}
+	if posture.ReadOnlyRoot {
+		spec.ReadOnlyRoot = true
+		for _, m := range spec.Mounts {
+			if m.Target == runnerimages.ScratchPath {
+				// The test's own mount at the scratch path is the one asked for.
+				return
+			}
+		}
+		spec.Tmpfs = []string{runnerimages.ScratchPath}
+	}
 }
 
 // Downward-API field paths this dispatcher can answer for itself.
@@ -515,4 +586,23 @@ func VendorResourcePrefixes() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// runNodeCount is BURNIN_RUN_NODE_COUNT for this host: one, except at Pair scope
+// with a peer (two) and at Group scope with a declared size.
+func runNodeCount(p Plan, t PlannedTest) int {
+	if p.Rendezvous == nil {
+		return 1
+	}
+	switch t.Spec.Scope {
+	case api.ScopePair:
+		if p.Rendezvous.PeerNode != "" || p.Rendezvous.PeerHost != "" {
+			return 2
+		}
+	case api.ScopeGroup:
+		if p.Rendezvous.NRanks > 0 {
+			return int(p.Rendezvous.NRanks)
+		}
+	}
+	return 1
 }

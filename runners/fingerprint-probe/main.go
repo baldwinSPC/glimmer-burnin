@@ -83,7 +83,24 @@ func run() int {
 
 	res := scan(sysfs)
 	report(res)
+	reportModes(sysfs, res.Devices)
 	reportHost(scanHost(sysfs))
+	metric("hcaCount", strconv.Itoa(len(scanHCAs(sysfs))))
+
+	// The vendor driver's own device list, as a cross-check on the class and ID
+	// rules. Evidence only: see uncountedDriverDevices.
+	bound := driverBoundAddresses(sysfs)
+	if len(bound) > 0 {
+		metric("driverBoundDeviceCount", strconv.Itoa(len(bound)))
+		if extra := uncountedDriverDevices(bound, res.Devices); len(extra) > 0 {
+			logf("fingerprint-probe: the vendor driver is bound to %d device(s) this scan did not count as "+
+				"accelerators (%s) — NVSwitch, or a part the class and ID rules miss", len(extra), strings.Join(extra, ", "))
+		}
+	}
+	reportPlatform(sysfs, res.Devices)
+	reportLinks(sysfs)
+	reportPhyAndCabling(sysfs)
+	reportFirmware(sysfs, res.Devices)
 
 	if len(res.Ambiguous) > 0 {
 		logf("fingerprint-probe: %d accelerator(s) under %s, and %d display-class device(s) "+
@@ -155,6 +172,18 @@ func report(res scanResult) {
 	metric("pciAddresses", strings.Join(addresses, ","))
 	metric("pciVendorIds", strings.Join(vendorIDs, ","))
 	metric("pciDeviceIds", strings.Join(deviceIDs, ","))
+
+	// What the hardware catalog says each device is, in the same order. An ID
+	// the catalog does not hold is reported as "unknown" in its position —
+	// never resolved from a family or a neighbouring ID — and named in the
+	// log so the gap is visible rather than silently absent.
+	models, archs, uncatalogued := describe(devices)
+	metric("acceleratorModels", strings.Join(models, ","))
+	metric("acceleratorArchTargets", strings.Join(archs, ","))
+	if len(uncatalogued) > 0 {
+		logf("fingerprint-probe: PCI ID(s) not in the hardware catalog, reported as unknown: %s",
+			strings.Join(uncatalogued, ","))
+	}
 	metric("acceleratorVendors", strings.Join(sortedKeys(vendorSet), ","))
 
 	// OMITTED when nothing is bound, rather than reported as an empty string.

@@ -29,10 +29,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -132,10 +135,16 @@ func run() int {
 	// route-lookup guard for ITS OWN interface, unchanged. That protects the
 	// client's management path; it says nothing about the server's, which is
 	// what the handshake inside runClient establishes next.
-	if code, ok := guardPath(peerHost); !ok {
+	// Every dial this client makes — the route lookup, the guard handshake,
+	// the listener wait — is held to the one peer the rendezvous scheduled.
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	if code, ok := guardPath(peers, peerHost); !ok {
 		return code
 	}
-	return runClient(peerHost, peerNode, port, guardPort, duration)
+	return runClient(peers, peerHost, peerNode, port, guardPort, duration)
 }
 
 // guardPath runs the management-path guard for THIS pod's own route to the
@@ -145,7 +154,7 @@ func run() int {
 // Client-only since #482: a server has no resolvable peer at the point it
 // would need to run this, so its half of the guard is the accept-then-classify
 // handshake in runServer instead.
-func guardPath(peerHost string) (int, bool) {
+func guardPath(peers *peerAllowlist, peerHost string) (int, bool) {
 	route, err := os.ReadFile("/proc/net/route")
 	if err != nil {
 		return fin(exitError, "could not read /proc/net/route (%v), so the management-path guard cannot "+
@@ -159,7 +168,7 @@ func guardPath(peerHost string) (int, bool) {
 	explicit := strings.TrimSpace(os.Getenv("TCP_BASELINE_INTERFACE"))
 	testIface := explicit
 	if testIface == "" && peerHost != "" {
-		testIface, _ = ifaceForAddr(peerHost, hostIfaces())
+		testIface, _ = ifaceForAddr(peers, peerHost, hostIfaces())
 	}
 
 	// Which network namespace this is, established positively where it can be.
@@ -247,14 +256,14 @@ func runServer(port, guardPort, duration int, peerNode string) int {
 // listener.
 const serverGraceSeconds = 60
 
-func runClient(peerHost, peerNode string, port, guardPort, duration int) int {
+func runClient(peers *peerAllowlist, peerHost, peerNode string, port, guardPort, duration int) int {
 	logf("tcp-baseline: client → %s:%d (node %s) for %ds", peerHost, port, peerNode, duration)
 
 	// The handshake, before anything iperf3-shaped: the server cannot classify
 	// its own path until a real peer exists to classify it FROM (#482), and
 	// this is that peer's arrival. dialGuard retries across the same ordering
 	// gap waitForListener already tolerates below.
-	v, err := dialGuard(peerHost, guardPort, time.Duration(connectWaitSeconds)*time.Second)
+	v, err := dialGuard(peers, peerHost, guardPort, time.Duration(connectWaitSeconds)*time.Second)
 	if err != nil {
 		return fin(exitError, "could not complete the management-path handshake with %s:%d (node %s): %v",
 			peerHost, guardPort, peerNode, err)
@@ -284,13 +293,16 @@ func runClient(peerHost, peerNode string, port, guardPort, duration int) int {
 	// operator gates on the server pod being Ready, which without a
 	// readinessProbe only means the container started, and on bare metal the
 	// ordering is whatever a human or a script did.
-	if err := waitForListener(peerHost, port, time.Duration(connectWaitSeconds)*time.Second); err != nil {
+	if err := waitForListener(peers, peerHost, port, time.Duration(connectWaitSeconds)*time.Second); err != nil {
 		return fin(exitError, "no listener on %s:%d after %ds (node %s): %v — the server end never came up, "+
 			"which is a statement about this run and not about the link",
 			peerHost, port, connectWaitSeconds, peerNode, err)
 	}
 
-	out, err := runIperf(peerHost, port, duration)
+	streams, why := chooseStreams(peers, peerHost)
+	logf("tcp-baseline: %d parallel stream(s) (%s)", streams, why)
+
+	out, err := runIperf(peerHost, port, duration, streams)
 	if len(out) > 0 {
 		// Echoed to stderr so a failure is diagnosable from pod logs without
 		// re-running anything, and never to stdout, where it would be parsed
@@ -316,6 +328,20 @@ func runClient(peerHost, peerNode string, port, guardPort, duration int) int {
 	// the run is about to fail, because the number is what explains it.
 	metric("tcpThroughputGbps", trim(res.ThroughputGbps))
 	metric("tcpRetransmits", strconv.Itoa(res.Retransmits))
+	metric("tcpStreams", strconv.Itoa(streams))
+	// The rate is the figure a gate belongs on at 100G and above, where a
+	// healthy path still retransmits a little. Omitted, never zero, when
+	// iperf3 reported no byte count to divide by.
+	if rate, ok := res.retransmitRate(); ok {
+		metric("tcpRetransmitRate", trim(rate))
+	}
+	// One stream has no spread; n/a says the runner looked and there was
+	// nothing to compare, which is not the same as perfectly even.
+	if pct, ok := res.streamImbalancePct(); ok {
+		metric("tcpStreamImbalancePct", trim(pct))
+	} else {
+		metric("tcpStreamImbalancePct", "n/a")
+	}
 	if res.HasRTT {
 		metric("tcpRttUs", trim(res.MeanRttUs))
 	}
@@ -329,11 +355,12 @@ func runClient(peerHost, peerNode string, port, guardPort, duration int) int {
 	return exitPass
 }
 
-func runIperf(peerHost string, port, duration int) (string, error) {
+func runIperf(peerHost string, port, duration, streams int) (string, error) {
 	args := []string{
 		"--client", peerHost,
 		"--port", strconv.Itoa(port),
 		"--time", strconv.Itoa(duration),
+		"--parallel", strconv.Itoa(streams),
 		"--json",
 		// Bounds the connection attempt itself. The RETRY that lets a client
 		// survive starting first is waitForListener, above — see the note
@@ -378,16 +405,20 @@ const connectWaitSeconds = 120
 // A dial and an immediate close: it proves a listener is bound without sending
 // anything iperf3 would have to interpret. The polling interval is short
 // because the wait is usually near-zero — the server is normally already up,
-// and this loop is here for the case where it is not.
-func waitForListener(host string, port int, within time.Duration) error {
+// and this loop is here for the case where it is not. A host that is not the
+// scheduled peer is refused at once rather than polled.
+func waitForListener(peers *peerAllowlist, host string, port int, within time.Duration) error {
 	deadline := time.Now().Add(within)
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
 	var last error
 	for attempt := 1; ; attempt++ {
-		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+		conn, err := peers.dial("tcp", host, port, 5*time.Second)
+		if errors.Is(err, errPeerRefused) {
+			return err
+		}
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			if attempt > 1 {
 				logf("tcp-baseline: listener on %s appeared after %d attempt(s)", addr, attempt)
 			}
@@ -409,6 +440,108 @@ type iperfResult struct {
 	HasRTT         bool
 	Seconds        float64
 	Error          string
+
+	// Bytes is what the sender put on the wire, the denominator of the
+	// retransmit rate. Zero means iperf3 did not say.
+	Bytes float64
+	// StreamGbps is each stream's own sender rate, in iperf3's order.
+	StreamGbps []float64
+}
+
+// retransmitRate is retransmitted segments per gigabyte sent. A rate rather
+// than a count because a count grows with the length of the test and the
+// speed of the link: a healthy 400G path moves tens of gigabytes a second and
+// is entitled to a handful of retransmits that a 10G path would never see.
+func (r iperfResult) retransmitRate() (float64, bool) {
+	if r.Bytes <= 0 {
+		return 0, false
+	}
+	return float64(r.Retransmits) / (r.Bytes / 1e9), true
+}
+
+// streamImbalancePct is (fastest - slowest) / fastest x 100 across the
+// parallel streams. A path that RSS or a bonded hash steers unevenly shows up
+// here while the sum still looks healthy. Not defined for fewer than two
+// streams.
+func (r iperfResult) streamImbalancePct() (float64, bool) {
+	if len(r.StreamGbps) < 2 {
+		return 0, false
+	}
+	lo, hi := r.StreamGbps[0], r.StreamGbps[0]
+	for _, v := range r.StreamGbps {
+		lo, hi = math.Min(lo, v), math.Max(hi, v)
+	}
+	if hi <= 0 {
+		return 0, false
+	}
+	return (hi - lo) / hi * 100, true
+}
+
+const (
+	// maxStreams is iperf3's own ceiling on --parallel.
+	maxStreams = 128
+	// autoStreamsCeiling bounds the sizing so a 800G link does not open a
+	// hundred sockets on a host that cannot schedule them.
+	autoStreamsCeiling = 16
+	// unknownSpeedStreams is used when the link speed cannot be read: more
+	// than one, because a single stream is the false-fail this exists to
+	// avoid, and few enough to be harmless on a slow link.
+	unknownSpeedStreams = 4
+	// mbpsPerStream is how much of the link one stream is expected to fill.
+	mbpsPerStream = 25000
+)
+
+// streamsForLink sizes the stream count to the link: one per 25G, between 1
+// and autoStreamsCeiling. speedMbps <= 0 is an unreadable speed (sysfs reports
+// -1 for a link that is down or a virtual device).
+func streamsForLink(speedMbps int) int {
+	if speedMbps <= 0 {
+		return unknownSpeedStreams
+	}
+	n := (speedMbps + mbpsPerStream - 1) / mbpsPerStream
+	if n < 1 {
+		n = 1
+	}
+	if n > autoStreamsCeiling {
+		n = autoStreamsCeiling
+	}
+	return n
+}
+
+// linkSpeedMbps reads /sys/class/net/<iface>/speed under root; 0 when unreadable.
+func linkSpeedMbps(root, iface string) int {
+	if iface == "" {
+		return 0
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "sys", "class", "net", iface, "speed"))
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+// chooseStreams returns the stream count and the reason, for the log.
+// TCP_BASELINE_STREAMS wins when set to a valid count.
+func chooseStreams(peers *peerAllowlist, peerHost string) (int, string) {
+	if n := envInt("TCP_BASELINE_STREAMS", 0); n > 0 {
+		if n > maxStreams {
+			n = maxStreams
+		}
+		return n, "TCP_BASELINE_STREAMS"
+	}
+	iface := strings.TrimSpace(os.Getenv("TCP_BASELINE_INTERFACE"))
+	if iface == "" {
+		iface, _ = ifaceForAddr(peers, peerHost, hostIfaces())
+	}
+	speed := linkSpeedMbps("/", iface)
+	if speed == 0 {
+		return unknownSpeedStreams, fmt.Sprintf("link speed of %q unreadable", iface)
+	}
+	return streamsForLink(speed), fmt.Sprintf("%s runs at %d Mb/s", iface, speed)
 }
 
 // parseIperf reads iperf3's --json output.
@@ -423,11 +556,13 @@ func parseIperf(raw string) (iperfResult, error) {
 		End   struct {
 			SumSent struct {
 				Bits    float64 `json:"bits_per_second"`
+				Bytes   float64 `json:"bytes"`
 				Retrans *int    `json:"retransmits"`
 				Seconds float64 `json:"seconds"`
 			} `json:"sum_sent"`
 			Streams []struct {
 				Sender struct {
+					Bits    *float64 `json:"bits_per_second"`
 					MeanRtt *float64 `json:"mean_rtt"`
 				} `json:"sender"`
 			} `json:"streams"`
@@ -443,6 +578,7 @@ func parseIperf(raw string) (iperfResult, error) {
 	res := iperfResult{
 		ThroughputGbps: doc.End.SumSent.Bits / 1e9,
 		Seconds:        doc.End.SumSent.Seconds,
+		Bytes:          doc.End.SumSent.Bytes,
 	}
 	if doc.End.SumSent.Retrans != nil {
 		res.Retransmits = *doc.End.SumSent.Retrans
@@ -450,13 +586,21 @@ func parseIperf(raw string) (iperfResult, error) {
 	// mean_rtt is absent on platforms without TCP_INFO. Omitted rather than
 	// reported as zero: a zero RTT is a measurement nobody took, and a gate on
 	// it would certify a path this runner never timed.
+	var rttSum float64
+	var rttN int
 	for _, s := range doc.End.Streams {
+		if s.Sender.Bits != nil {
+			res.StreamGbps = append(res.StreamGbps, *s.Sender.Bits/1e9)
+		}
 		if s.Sender.MeanRtt != nil {
 			// iperf3 reports mean_rtt in microseconds already.
-			res.MeanRttUs = *s.Sender.MeanRtt
-			res.HasRTT = true
-			break
+			rttSum += *s.Sender.MeanRtt
+			rttN++
 		}
+	}
+	if rttN > 0 {
+		res.MeanRttUs = rttSum / float64(rttN)
+		res.HasRTT = true
 	}
 	return res, nil
 }

@@ -73,6 +73,15 @@ type fabricFile struct {
 // fabricRunnerDirs. TestFabricFileTableIsComplete enforces that.
 var fabricFiles = []fabricFile{
 	{
+		name:     "msgsweep.go",
+		sharedBy: []string{ibWriteBWDir, ncclDir},
+		reason: "the messageBytes sweep axis (#352): parsing BURNIN_VARIANT_MESSAGEBYTES, the size " +
+			"spelling pkg/contract's bounded metric families use, and the plateau/knee summary. " +
+			"ib-write-bw and nccl must refuse the same axis values and name the same size the same " +
+			"way, or one link's curve and one collective's curve could not be compared. gpudirect-rdma " +
+			"and fabric-soak do not sweep message size.",
+	},
+	{
 		name:     "groupscope_test.go",
 		sharedBy: []string{ibWriteBWDir, gpudirectDir},
 		reason: "the Group-scope guard, and nccl is a DELIBERATE FORK of it. All three runners once " +
@@ -112,6 +121,19 @@ var fabricFiles = []fabricFile{
 			"discoverPorts/selectPort/resolveGID the other three runners still use unchanged — a " +
 			"node with no qualifying multi-rail subnet falls straight through to the identical " +
 			"single-device answer this file has always given.",
+	},
+	{
+		name:     "peers.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		reason: "the scheduled-peer allowlist every dial goes through: the rendezvous names one peer, " +
+			"and a runner that dials anything else has been handed an address by some other route. " +
+			"One rule for every fabric runner (tcp-baseline carries the same copy, held by " +
+			"runners/sharedsource_test.go), so no fork is declared.",
+	},
+	{
+		name:     "peers_test.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		reason:   "the tests for the above, kept with it so each runner's copy is exercised in its own build.",
 	},
 	{
 		name:     "perftest.go",

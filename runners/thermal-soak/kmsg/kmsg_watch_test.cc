@@ -155,21 +155,85 @@ void testTallyAccumulatesCumulativelyAcrossCalls() {
   check(t.xidCount == 2 && t.lastXidCode == 79, "an empty observation does not reset the running tally");
 }
 
-void testTallyObserveGenericIsAnOrAcrossPatternSetsAndCountsOnceOnOverlap() {
-  Tally t;
-  const std::vector<std::vector<std::string>> amdPatterns = {
-      {"amdgpu", "reset"},
-      {"amdgpu", "uncorrectable"},
-  };
-  t.ObserveGeneric("amdgpu 0000:01:00.0: GPU reset begin", amdPatterns);
-  t.ObserveGeneric("amdgpu 0000:01:00.0: RAS: Uncorrectable Error detected", amdPatterns);
-  t.ObserveGeneric("amdgpu 0000:01:00.0: firmware version 1.2.3", amdPatterns); // matches neither set
-  check(t.xidCount == 2, "two amdgpu fault lines matched, the informational firmware line did not");
-  check(!t.haveLastXidCode, "the generic (AMD) path never fabricates a code — there is none to extract");
+// Fixture lines: upstream kernel format strings (see pkg/kernsig for file and
+// function), with the dev_err prefix the kernel adds. Not captures from hardware.
+const char *kRingTimeout = "amdgpu 0000:03:00.0: amdgpu: ring comp_1.0.0 timeout, signaled seq=100, emitted seq=102";
+const char *kRingSoft = "amdgpu 0000:03:00.0: amdgpu: ring gfx_0.0.0 timeout, but soft recovered";
+const char *kPoisonCreated = "amdgpu 0000:43:00.0: amdgpu: {1}[Hardware Error]: Poison is created";
+const char *kSwCtf = "amdgpu 0000:03:00.0: amdgpu: ERROR: GPU over temperature range(SW CTF) detected!";
+const char *kKfdEvictNoPrefix = "kfd: Failed to evict queues of process pid 4242";
+const char *kResetOk = "amdgpu 0000:03:00.0: amdgpu: GPU reset(5) succeeded!";
 
-  Tally overlap;
-  overlap.ObserveGeneric("amdgpu: GPU reset due to an Uncorrectable RAS event", amdPatterns);
-  check(overlap.xidCount == 1, "a line matching BOTH pattern sets counts once, not twice");
+void testClassifyLine() {
+  Signature s;
+  check(ClassifyLine(kRingTimeout, &s) && s.cls == "ring_timeout" && s.severity == kernsig::kFatal &&
+            s.pci == "0000:03:00.0",
+        "ring timeout is fatal and names its device");
+  check(ClassifyLine(kRingSoft, &s) && s.cls == "ring_timeout_recovered" && s.severity == kernsig::kWarn,
+        "the soft-recovered ring timeout is the narrower row and is not fatal");
+  check(ClassifyLine(kPoisonCreated, &s) && s.cls == "ras_poison_creation" && s.pci == "0000:43:00.0",
+        "poison creation is classified and attributed");
+  check(ClassifyLine(kSwCtf, &s) && s.cls == "thermal_critical" && s.severity == kernsig::kFatal,
+        "software critical temperature is fatal");
+  check(ClassifyLine(kKfdEvictNoPrefix, &s) && s.cls == "kfd_eviction_failed" && s.pci.empty(),
+        "a KFD eviction failure with no device prefix is fatal and unattributed");
+  check(!ClassifyLine(kResetOk, &s), "a successful reset is not a signature");
+  check(!ClassifyLine("amdgpu 0000:03:00.0: amdgpu: firmware version 1.2.3", &s), "an informational line is not");
+
+  check(ClassifyLine("NVRM: Xid (PCI:0000:01:00): 48, pid=0, DBE", &s) && s.isXid && s.xidCode == 48 &&
+            s.cls == "ecc_double_bit" && s.severity == kernsig::kFatal && s.pci == "0000:01:00.0",
+        "Xid 48 is fatal; its PCI address gains a function number");
+  check(ClassifyLine("NVRM: Xid (PCI:0000:01:00): 13, pid=1234, Graphics SM Warp Exception", &s) &&
+            s.severity == kernsig::kInfo,
+        "Xid 13 is an application class");
+  check(ClassifyLine("NVRM: Xid (PCI:0000:01:00): 9999, new", &s) && s.cls == "unclassified" &&
+            s.severity == kernsig::kInfo,
+        "an Xid code with no row is unclassified and not fatal");
+  check(ClassifyLine("NVRM: Xid: 79, GPU has fallen off the bus", &s) && s.pci.empty() && s.severity == kernsig::kFatal,
+        "an Xid with no PCI clause is classified and unattributed");
+}
+
+void testNormalizePci() {
+  check(NormalizePci("00000000:01:00.0") == "0000:01:00.0", "NVML's eight-digit domain is trimmed");
+  check(NormalizePci("0000:C1:00") == "0000:c1:00.0", "lower case, and a missing function is 0");
+  check(NormalizePci("0001:01:00.0") == "0001:01:00.0", "a real non-zero domain is kept");
+}
+
+void testTallyObserveAmdgpuCountsOnlyFatalLines() {
+  Tally t;
+  t.ObserveAmdgpu(kRingTimeout);
+  t.ObserveAmdgpu(kPoisonCreated);
+  t.ObserveAmdgpu(kRingSoft);                                     // warn
+  t.ObserveAmdgpu(kResetOk);                                      // not a signature
+  t.ObserveAmdgpu("amdgpu 0000:01:00.0: firmware version 1.2.3"); // not a signature
+  check(t.xidCount == 2, "two fatal amdgpu lines counted; warn and informational lines were not");
+  check(!t.haveLastXidCode, "the AMD path never fabricates a code");
+}
+
+void testFatalXidIsAttributedByPciToTheDevicesUnderTest() {
+  Tally t;
+  t.ObserveNvidia("NVRM: Xid (PCI:0000:01:00): 48, DBE");   // device under test
+  t.ObserveNvidia("NVRM: Xid (PCI:0000:02:00): 79, off bus"); // another device
+  t.ObserveNvidia("NVRM: Xid (PCI:0000:02:00): 13, app");      // not fatal
+  check(t.xidCount == 3, "every Xid still counts toward xid_count");
+  const std::vector<std::string> under = {"00000000:01:00.0"}; // NVML spelling
+  check(t.FatalOn(under) == 1, "the fatal Xid on the device under test is counted against it");
+  check(t.FatalElsewhere(under) == 1, "the fatal Xid on another device is recorded but not attributed");
+  check(t.FatalLabel() == "0000:01:00.0=xid48:ecc_double_bitx1;0000:02:00.0=xid79:fell_off_busx1",
+        "the label names each device and class");
+}
+
+void testUnattributedFatalCountsAgainstTheDevicesUnderTest() {
+  Tally t;
+  t.ObserveNvidia("NVRM: Xid: 79, GPU has fallen off the bus");
+  check(t.FatalOn({"0000:09:00.0"}) == 1, "a fatal line naming no device cannot be ruled out, so it counts");
+  check(t.FatalElsewhere({"0000:09:00.0"}) == 0, "and is not 'elsewhere'");
+}
+
+void testUnknownDevicesUnderTestFailsClosed() {
+  Tally t;
+  t.ObserveNvidia("NVRM: Xid (PCI:0000:02:00): 48, DBE");
+  check(t.FatalOn({}) == 1, "when the caller cannot name its devices, everything counts");
 }
 
 // ── Watch: real file mechanics, mirroring host-health's own test pattern ───
@@ -366,7 +430,12 @@ int main() {
   testVisitKmsgChunkSplitsAndSkipsContinuations();
   testVisitKmsgChunkHoldsBackPartialRecord();
   testTallyAccumulatesCumulativelyAcrossCalls();
-  testTallyObserveGenericIsAnOrAcrossPatternSetsAndCountsOnceOnOverlap();
+  testClassifyLine();
+  testNormalizePci();
+  testTallyObserveAmdgpuCountsOnlyFatalLines();
+  testFatalXidIsAttributedByPciToTheDevicesUnderTest();
+  testUnattributedFatalCountsAgainstTheDevicesUnderTest();
+  testUnknownDevicesUnderTestFailsClosed();
   testAXidBeforeTheWindowIsNotCountedAndOneDuringItIs();
   testAQuietWindowReportsZeroNeverAbsence();
   testTwoDrainsDoNotDoubleCount();

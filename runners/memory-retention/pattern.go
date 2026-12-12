@@ -4,7 +4,10 @@
 package main
 
 import (
+	"encoding/binary"
 	"math/bits"
+	"runtime"
+	"sync"
 	"time"
 )
 
@@ -22,6 +25,18 @@ type execResult struct {
 	firstOffsetValid   bool
 	firstOffset        int64
 	firstOffsetPattern byte
+
+	// log is the per-pattern series and event log (#755, devlog.go). A
+	// pointer so the result stays copyable; allocated by runTest.
+	log *devLog
+}
+
+// devlogArtifact is the fenced devlog.ndjson, or "" when nothing was logged.
+func (r execResult) devlogArtifact() string {
+	if r.log == nil || r.log.empty() {
+		return ""
+	}
+	return r.log.render(devlogBudget)
 }
 
 // runTest runs planBytes' patterns in order against buf: fill, hold for
@@ -37,7 +52,7 @@ type execResult struct {
 // trivial to fake in a test (a stub returning true on whichever call number a
 // test wants to simulate an interruption at).
 func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf func(string, ...any)) (execResult, error) {
-	var res execResult
+	res := execResult{log: &devLog{}}
 
 	for _, want := range patternBytes {
 		if reason, stopped := stop(); stopped {
@@ -45,7 +60,7 @@ func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf f
 		}
 
 		fillStart := time.Now()
-		fillPattern(buf, want)
+		fillPatternParallel(buf, want, p.workers)
 		logf("pattern %d/%d: filled %d MiB with 0x%02X in %s",
 			res.patternsCompleted+1, len(patternBytes), len(buf)/int(mib), want, time.Since(fillStart))
 
@@ -55,12 +70,21 @@ func runTest(buf []byte, p plan, stop func() (string, bool), em *emitter, logf f
 		}
 
 		verifyStart := time.Now()
-		vr := verifyPattern(buf, want)
+		vr := verifyPatternParallel(buf, want, p.workers)
 		logf("pattern %d/%d: verified against 0x%02X in %s — %d bit flip(s) in %d byte(s)",
 			res.patternsCompleted+1, len(patternBytes), want, time.Since(verifyStart), vr.bitFlips, vr.bytesFlipped)
 
 		res.bitFlips += vr.bitFlips
 		res.bytesFlipped += vr.bytesFlipped
+		now := time.Now()
+		res.log.sample(0, now, map[string]float64{
+			"bitFlips": float64(vr.bitFlips), "bytesFlipped": float64(vr.bytesFlipped),
+			"verifySeconds": now.Sub(verifyStart).Seconds(),
+		})
+		if vr.bitFlips > 0 {
+			res.log.event(0, now, "bit_flips", devlogf("pattern 0x%02X: %d bit flip(s) in %d byte(s)",
+				want, vr.bitFlips, vr.bytesFlipped))
+		}
 		if vr.firstOffsetValid && !res.firstOffsetValid {
 			res.firstOffsetValid = true
 			res.firstOffset = vr.firstOffset
@@ -138,20 +162,119 @@ type verifyResult struct {
 	firstOffset      int64
 }
 
-// verifyPattern reads every byte of buf and compares it against want.
+// verifyPattern reads every byte of buf and compares it against want, on as
+// many workers as there are CPUs.
 func verifyPattern(buf []byte, want byte) verifyResult {
-	var r verifyResult
-	for i, b := range buf {
-		if b == want {
-			continue
+	return verifyPatternParallel(buf, want, 0)
+}
+
+// parallelMinBytes is the size below which splitting the region across workers
+// costs more than it saves.
+const parallelMinBytes = 1 << 20
+
+// chunkBounds splits n bytes into at most `workers` contiguous chunks whose
+// boundaries are multiples of 8, so a word compare never straddles two chunks.
+// The last chunk absorbs the remainder.
+func chunkBounds(n, workers int) [][2]int {
+	if workers < 1 {
+		workers = runtime.NumCPU()
+	}
+	if n < parallelMinBytes || workers == 1 {
+		return [][2]int{{0, n}}
+	}
+	out := make([][2]int, 0, workers)
+	prev := 0
+	for i := 1; i <= workers; i++ {
+		hi := n
+		if i < workers {
+			hi = int(int64(n) * int64(i) / int64(workers))
+			hi &^= 7
 		}
-		diff := b ^ want
-		n := bits.OnesCount8(diff)
-		r.bitFlips += int64(n)
+		if hi > prev {
+			out = append(out, [2]int{prev, hi})
+			prev = hi
+		}
+	}
+	return out
+}
+
+// fillPatternParallel is fillPattern across workers. On a terabyte region the
+// single-threaded fill was most of the time the run spent before it could start
+// holding, and the first touch of every page happens here.
+func fillPatternParallel(buf []byte, value byte, workers int) {
+	chunks := chunkBounds(len(buf), workers)
+	if len(chunks) == 1 {
+		fillPattern(buf, value)
+		return
+	}
+	var wg sync.WaitGroup
+	for _, c := range chunks {
+		wg.Add(1)
+		go func(part []byte) {
+			defer wg.Done()
+			fillPattern(part, value)
+		}(buf[c[0]:c[1]])
+	}
+	wg.Wait()
+}
+
+// verifyPatternParallel reads every byte of buf and compares it against want.
+//
+// Each worker compares eight bytes at a time and only drops to a per-byte
+// count for a word that differs, so the common case, a clean word, costs one
+// load and one compare. The result is the same as a byte-at-a-time scan: bits
+// and bytes are summed across chunks and the first offset is the lowest.
+func verifyPatternParallel(buf []byte, want byte, workers int) verifyResult {
+	chunks := chunkBounds(len(buf), workers)
+	results := make([]verifyResult, len(chunks))
+	var wg sync.WaitGroup
+	for i, c := range chunks {
+		wg.Add(1)
+		go func(i, lo, hi int) {
+			defer wg.Done()
+			results[i] = verifyRange(buf, want, lo, hi)
+		}(i, c[0], c[1])
+	}
+	wg.Wait()
+
+	var total verifyResult
+	for _, r := range results {
+		total.bitFlips += r.bitFlips
+		total.bytesFlipped += r.bytesFlipped
+		if r.firstOffsetValid && (!total.firstOffsetValid || r.firstOffset < total.firstOffset) {
+			total.firstOffsetValid = true
+			total.firstOffset = r.firstOffset
+		}
+	}
+	return total
+}
+
+// verifyRange scans buf[lo:hi]. firstOffset is relative to buf, not to lo.
+func verifyRange(buf []byte, want byte, lo, hi int) verifyResult {
+	var r verifyResult
+	record := func(i int, got byte) {
+		r.bitFlips += int64(bits.OnesCount8(got ^ want))
 		r.bytesFlipped++
 		if !r.firstOffsetValid {
 			r.firstOffsetValid = true
 			r.firstOffset = int64(i)
+		}
+	}
+	wantWord := uint64(want) * 0x0101010101010101
+	i := lo
+	for ; i+8 <= hi; i += 8 {
+		if binary.LittleEndian.Uint64(buf[i:]) == wantWord {
+			continue
+		}
+		for j := i; j < i+8; j++ {
+			if buf[j] != want {
+				record(j, buf[j])
+			}
+		}
+	}
+	for ; i < hi; i++ {
+		if buf[i] != want {
+			record(i, buf[i])
 		}
 	}
 	return r

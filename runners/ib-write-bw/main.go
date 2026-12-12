@@ -202,6 +202,16 @@ func run() int {
 	}
 	logf("measurand=%s (from BURNIN_VARIANT_MEASURAND; unset means both)", measurand)
 
+	sweep, sErr := sweepFromEnv()
+	if sErr != nil {
+		// Exit 3 for the same reason as an unknown measurand: the cell is
+		// labelled with sizes this execution cannot measure under that label.
+		return fin(exitError, "%v", sErr)
+	}
+	if len(sweep) > 0 {
+		logf("message-size sweep %v bytes (from %s)", sweep, sweepAxisEnv)
+	}
+
 	cfg := plan{
 		memlock:      soft,
 		measurand:    measurand,
@@ -210,6 +220,11 @@ func run() int {
 		messageBytes: envInt("BURNIN_MESSAGE_BYTES", defaultMessageBytes),
 		qps:          envInt("BURNIN_QPS", defaultQPs),
 		latIters:     envInt("BURNIN_LATENCY_ITERATIONS", defaultLatencyIterations),
+		sweep:        sweep,
+	}
+	if len(sweep) > 0 {
+		// The memlock plan is sized for the LARGEST point; see fitSweep.
+		cfg.messageBytes = int(sweep[len(sweep)-1])
 	}
 	// The bandwidth window is the run's duration less the slice carved out for
 	// latency — unless latency is not being measured at all, in which case there
@@ -315,6 +330,60 @@ type plan struct {
 	latIters     int
 	bwSeconds    int
 	peerWait     time.Duration
+	// latBytes is ib_write_lat's message size; zero means the historical 2.
+	latBytes int
+	// sweep is the messageBytes axis, ascending, or nil for the historical
+	// single-size run. When set, every size gets its own bandwidth and latency
+	// phase and its own per-size metrics.
+	sweep []int64
+}
+
+// sweepFromEnv reads the messageBytes axis, refusing it alongside
+// BURNIN_MESSAGE_BYTES: two sources for the message size is a cell whose label
+// and measurement could disagree, and the label is what a report groups by.
+func sweepFromEnv() ([]int64, error) {
+	sweep, err := parseSweepSizes(os.Getenv(sweepAxisEnv))
+	if err != nil {
+		return nil, err
+	}
+	if len(sweep) > 0 && strings.TrimSpace(os.Getenv("BURNIN_MESSAGE_BYTES")) != "" {
+		return nil, fmt.Errorf("both %s and BURNIN_MESSAGE_BYTES are set; the sweep axis decides the message "+
+			"sizes, so drop BURNIN_MESSAGE_BYTES from this cell", sweepAxisEnv)
+	}
+	return sweep, nil
+}
+
+// minSweepPointSeconds is the shortest bandwidth window a sweep point gets.
+const minSweepPointSeconds = 5
+
+// sweepPointSeconds divides the bandwidth window across the sweep's points.
+func sweepPointSeconds(bwSeconds, points int) int {
+	if points <= 0 {
+		return bwSeconds
+	}
+	s := bwSeconds / points
+	if s < minSweepPointSeconds {
+		s = minSweepPointSeconds
+	}
+	return s
+}
+
+// fitSweep is fitToMemlock for a sweep, with one difference that matters:
+// it may give up QUEUE PAIRS but never MESSAGE SIZE. A single-size run that
+// shrinks its message to fit still measures the link; a sweep point that
+// shrinks is labelled 8 MiB and measured at 1 MiB, and the per-size metric
+// would carry a number for a size nobody ran. So the largest point must fit at
+// some queue-pair count, and every point then runs at that count.
+func fitSweep(largest, qps int, budget uint64) (int, []string, bool) {
+	for q := qps; q >= 1; q /= 2 {
+		if budget == memlockUnlimited || pinnedBytes(largest, q) <= budget {
+			if q != qps {
+				return q, []string{fmt.Sprintf("queue pairs %d -> %d", qps, q)}, true
+			}
+			return q, nil, true
+		}
+	}
+	return 0, nil, false
 }
 
 func (p plan) latPort() int { return p.perftestPort + 1 }
@@ -322,11 +391,12 @@ func (p plan) latPort() int { return p.perftestPort + 1 }
 // ── server ───────────────────────────────────────────────────────────────────
 
 func runServer(ports []rdmaPort, cfg plan) int {
+	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.healthPort))
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	// From this moment a tcpSocket readinessProbe on healthPort succeeds, and it
 	// means what it says: this end is listening and will accept its peer.
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
@@ -335,12 +405,20 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
 
-	port, why, err := selectPort(ports, peerIP)
+	// A Pair server is not told its peer (#287): the rendezvous it just
+	// completed is the schedule, so the hello's source is the one address it
+	// may route to.
+	peers, err := newPeerAllowlist(peerIP.String())
+	if err != nil {
+		return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
+	}
+
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		// Hardware present, no link up. That is a fact about the fabric.
@@ -358,6 +436,18 @@ func runServer(ports []rdmaPort, cfg plan) int {
 		budget = budgetFor(peer)
 	}
 	fittedBytes, fittedQPs, notes, ok := fitToMemlock(cfg.messageBytes, cfg.qps, budget)
+	if len(cfg.sweep) > 0 {
+		fittedBytes = cfg.messageBytes
+		fittedQPs, notes, ok = fitSweep(cfg.messageBytes, cfg.qps, budget)
+		if !ok {
+			reason := fmt.Sprintf("RLIMIT_MEMLOCK is too small to register the largest swept size, %d bytes, even "+
+				"at one queue pair (%s available to buffers) — a sweep does not shrink its sizes, because each "+
+				"point is reported under its own size; %s", cfg.messageBytes, humanBytes(budget),
+				memlockAdvice(cfg.memlock, pinnedBytes(cfg.messageBytes, 1)))
+			_ = ch.send(message{Kind: kindAbort, Reason: reason})
+			return fin(exitError, "%s", reason)
+		}
+	}
 	if !ok {
 		reason := fmt.Sprintf("RLIMIT_MEMLOCK is too small to register even a minimal RDMA test "+
 			"(%s available to buffers, %s needed at the %d-byte floor) — %s",
@@ -382,16 +472,39 @@ func runServer(ports []rdmaPort, cfg plan) int {
 		args func() []string
 	}
 	var phases []phaseSpec
-	if cfg.measurand.measuresBandwidth() {
-		phases = append(phases, phaseSpec{phaseBandwidth,
-			message{Kind: kindPhase, Phase: phaseBandwidth, Port: cfg.perftestPort,
-				Bytes: cfg.messageBytes, QPs: cfg.qps, Seconds: cfg.bwSeconds},
-			func() []string { return bwArgs(port, cfg, "") }})
-	}
-	if cfg.measurand.measuresLatency() {
-		phases = append(phases, phaseSpec{phaseLatency,
-			message{Kind: kindPhase, Phase: phaseLatency, Port: cfg.latPort(), Iters: cfg.latIters},
-			func() []string { return latArgs(port, cfg, "") }})
+	if len(cfg.sweep) == 0 {
+		if cfg.measurand.measuresBandwidth() {
+			phases = append(phases, phaseSpec{phaseBandwidth,
+				message{Kind: kindPhase, Phase: phaseBandwidth, Port: cfg.perftestPort,
+					Bytes: cfg.messageBytes, QPs: cfg.qps, Seconds: cfg.bwSeconds, Reduced: notes},
+				func() []string { return bwArgs(port, cfg, "") }})
+		}
+		if cfg.measurand.measuresLatency() {
+			phases = append(phases, phaseSpec{phaseLatency,
+				message{Kind: kindPhase, Phase: phaseLatency, Port: cfg.latPort(), Iters: cfg.latIters},
+				func() []string { return latArgs(port, cfg, "") }})
+		}
+	} else {
+		// One phase per size per measurand. The bandwidth window is shared
+		// across the points; the latency phases are iteration-bounded and run
+		// inside the budget carved out for latency.
+		pointSeconds := sweepPointSeconds(cfg.bwSeconds, len(cfg.sweep))
+		for _, size := range cfg.sweep {
+			c := cfg
+			c.messageBytes, c.bwSeconds, c.latBytes = int(size), pointSeconds, int(size)
+			if cfg.measurand.measuresBandwidth() {
+				phases = append(phases, phaseSpec{phaseBandwidth,
+					message{Kind: kindPhase, Phase: phaseBandwidth, Port: c.perftestPort,
+						Bytes: c.messageBytes, QPs: c.qps, Seconds: c.bwSeconds, Reduced: notes},
+					func() []string { return bwArgs(port, c, "") }})
+			}
+			if cfg.measurand.measuresLatency() {
+				phases = append(phases, phaseSpec{phaseLatency,
+					message{Kind: kindPhase, Phase: phaseLatency, Port: c.latPort(), Iters: c.latIters,
+						Bytes: c.latBytes},
+					func() []string { return latArgs(port, c, "") }})
+			}
+		}
 	}
 
 	for _, ph := range phases {
@@ -499,16 +612,20 @@ func tcpListening(port int) bool {
 // ── client ───────────────────────────────────────────────────────────────────
 
 func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
 	if err != nil {
 		// The peer is machinery, not fabric: a server that never came up says
 		// nothing about the link. Error, not Fail — see pair.go's precedence.
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
-	port, why, err := selectPort(ports, peerIP)
+	port, why, err := selectPort(ports, peers, peerIP)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)
@@ -519,6 +636,11 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	var bw bwResult
 	var lat latResult
 	var haveLat bool
+	// The sweep's points, in the order measured. Empty on a single-size run.
+	var bwPoints []bwResult
+	var latPoints []latResult
+	var ran plan
+	var reduced []string
 
 phases:
 	for {
@@ -541,6 +663,7 @@ phases:
 		case phaseBandwidth:
 			c := cfg
 			c.perftestPort, c.messageBytes, c.qps, c.bwSeconds = m.Port, m.Bytes, m.QPs, m.Seconds
+			ran, reduced = c, m.Reduced
 			out, err := runPerftest(bwArgs(port, c, dest), time.Duration(m.Seconds+120)*time.Second)
 			echo(phaseBandwidth, out)
 			if err != nil && !strings.Contains(out, "BW average[") {
@@ -558,11 +681,12 @@ phases:
 				_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 				return fin(exitError, "reading ib_write_bw output: %v", err)
 			}
+			bwPoints = append(bwPoints, bw)
 			_ = ch.send(message{Kind: kindDone, Phase: phaseBandwidth})
 
 		case phaseLatency:
 			c := cfg
-			c.perftestPort, c.latIters = m.Port-1, m.Iters
+			c.perftestPort, c.latIters, c.latBytes = m.Port-1, m.Iters, m.Bytes
 			out, err := runPerftest(latArgs(port, c, dest), 5*time.Minute)
 			echo(phaseLatency, out)
 			if err != nil && !strings.Contains(out, "t_avg[usec]") {
@@ -572,13 +696,44 @@ phases:
 				_ = ch.send(message{Kind: kindDone, Phase: phaseLatency})
 				continue
 			}
-			lat, err = parseLatency(out)
+			parsed, err := parseLatency(out)
 			if err != nil {
 				logf("reading ib_write_lat output: %v; latencyUs will not be reported", err)
 			} else {
-				haveLat = true
+				lat, haveLat = parsed, true
+				latPoints = append(latPoints, parsed)
 			}
 			_ = ch.send(message{Kind: kindDone, Phase: phaseLatency})
+		}
+	}
+
+	// ── a sweep's summary figures ─────────────────────────────────────────────
+	//
+	// On a sweep the historical names still mean ONE figure each, chosen the
+	// way nccl chooses them: bandwidth (and its message rate) from the best
+	// point, latency from the SMALLEST size, where latency is the measurand.
+	// Every point also gets its own per-size metric below.
+	//
+	// latSummary is whether the latency NAMES are emitted; haveLat stays
+	// whether any latency was measured at all, which is what the verdict needs.
+	// They differ only on a sweep whose smallest size lost its latency phase:
+	// the other points still measured the link, but latencyUs must not quietly
+	// become a different size's number.
+	latSummary := haveLat
+	if len(cfg.sweep) > 0 {
+		if cfg.measurand.measuresBandwidth() {
+			best, ok := bestBandwidth(bwPoints)
+			if !ok {
+				return fin(exitError, "the sweep produced no bandwidth reading over %s to %s", port.Device, dest)
+			}
+			bw = best
+		}
+		haveLat = len(latPoints) > 0
+		lat, latSummary = smallestLatency(latPoints, cfg.sweep[0])
+		if haveLat && !latSummary {
+			logf("the smallest swept size produced no latency reading; latencyUs is omitted and only the " +
+				"per-size latencies are reported")
+			lat = latPoints[0]
 		}
 	}
 
@@ -592,6 +747,9 @@ phases:
 	// gate was written for a measurand this execution did not measure.
 	if cfg.measurand.measuresBandwidth() {
 		metric("bw_average", strconv.FormatFloat(bw.AverageGbps, 'f', 2, 64))
+		for _, kv := range planMetrics(ran.messageBytes, ran.qps, ran.bwSeconds, reduced) {
+			metric(kv[0], kv[1])
+		}
 	}
 	// bw_peak is deliberately NOT emitted. perftest measures a peak only in
 	// ITERATION mode; in duration mode (-D), which is the mode a burn-in runs
@@ -609,7 +767,7 @@ phases:
 		// because a collective is many small messages rather than one large one.
 		metric("msg_rate_mpps", strconv.FormatFloat(bw.MsgRateMpps, 'f', 3, 64))
 	}
-	if haveLat {
+	if latSummary {
 		metric("latency_us", strconv.FormatFloat(lat.AvgUs, 'f', 2, 64))
 		metric("latency_min_us", strconv.FormatFloat(lat.MinUs, 'f', 2, 64))
 		metric("latency_max_us", strconv.FormatFloat(lat.MaxUs, 'f', 2, 64))
@@ -631,11 +789,17 @@ phases:
 			metric("latency_p99_us", strconv.FormatFloat(lat.P99Us, 'f', 2, 64))
 		}
 	}
+	// The curve, one metric per point, then its shape. See msgsweep.go.
+	if len(cfg.sweep) > 0 {
+		for _, kv := range sweepMetrics(cfg.sweep, bwPoints, latPoints) {
+			metric(kv[0], kv[1])
+		}
+	}
 
 	if cfg.measurand.measuresBandwidth() {
 		logf("%d bytes x %d iterations over %s to %s", bw.Bytes, bw.Iterations, port.Device, dest)
 	}
-	if haveLat {
+	if latSummary {
 		logf("latency min/typical/avg/max = %.2f/%.2f/%.2f/%.2f us over %d iterations",
 			lat.MinUs, lat.TypicalUs, lat.AvgUs, lat.MaxUs, lat.Iterations)
 	}
@@ -666,8 +830,38 @@ phases:
 			lat.AvgUs, port.Device, dest, lat.Iterations)
 	}
 	return fin(exitPass, "measured %.2f Gb/s average over %s to %s with %d QPs at %d-byte messages; "+
-		"acceptance is the profile's thresholds to decide",
-		bw.AverageGbps, port.Device, dest, cfg.qps, bw.Bytes)
+		"acceptance is the profile's thresholds to decide%s",
+		bw.AverageGbps, port.Device, dest, ran.qps, bw.Bytes, reducedSuffix(reduced))
+}
+
+// planMetrics is the plan the client actually ran, as key=value metrics.
+//
+// A reduced plan measures a healthy number, so the number alone cannot tell a
+// node with a sane RLIMIT_MEMLOCK from one with a ceiling that will fail a real
+// RDMA workload. These keys are what lets a result say which plan produced it.
+// memlock_reduced is 1 only when fitToMemlock actually shrank the request.
+func planMetrics(messageBytes, qps, seconds int, notes []string) [][2]string {
+	reduced := "0"
+	if len(notes) > 0 {
+		reduced = "1"
+	}
+	return [][2]string{
+		{"message_bytes", strconv.Itoa(messageBytes)},
+		{"queue_pairs", strconv.Itoa(qps)},
+		{"bandwidth_window_s", strconv.Itoa(seconds)},
+		{"memlock_reduced", reduced},
+	}
+}
+
+// reducedSuffix is appended to the decision line, which is the Message the
+// operator records, so a reduced run says so where a human reads the result.
+func reducedSuffix(notes []string) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	return "; REDUCED TO FIT RLIMIT_MEMLOCK (" + strings.Join(notes, ", ") +
+		"): the plan was shrunk because the container's memlock limit is small, " +
+		"which will also make real RDMA workloads fail on this node"
 }
 
 // ── perftest invocation ──────────────────────────────────────────────────────
@@ -708,7 +902,7 @@ func latArgs(p rdmaPort, cfg plan, dest string) []string {
 		"-i", strconv.Itoa(p.Port),
 		"-p", strconv.Itoa(cfg.latPort()),
 		"-n", strconv.Itoa(cfg.latIters),
-		"-s", "2",
+		"-s", strconv.Itoa(latBytesOrDefault(cfg.latBytes)),
 		"-F",
 	}
 	if p.GIDIndex >= 0 {
@@ -751,4 +945,77 @@ func oneLine(s string) string {
 		return s[:400] + "…"
 	}
 	return s
+}
+
+// latBytesOrDefault is ib_write_lat's message size: the plan's, or the
+// historical 2 bytes when no sweep set one.
+func latBytesOrDefault(n int) int {
+	if n <= 0 {
+		return 2
+	}
+	return n
+}
+
+// ── message-size sweep ───────────────────────────────────────────────────────
+
+// bestBandwidth is the sweep point with the highest average bandwidth: what
+// bandwidthGbps reports on a sweep, the same choice nccl makes for
+// busBandwidthGBs.
+func bestBandwidth(points []bwResult) (bwResult, bool) {
+	var best bwResult
+	found := false
+	for _, p := range points {
+		if !found || p.AverageGbps > best.AverageGbps {
+			best, found = p, true
+		}
+	}
+	return best, found
+}
+
+// smallestLatency is the latency point at the sweep's smallest size, if that
+// phase produced one.
+func smallestLatency(points []latResult, smallest int64) (latResult, bool) {
+	for _, p := range points {
+		if p.Bytes == smallest {
+			return p, true
+		}
+	}
+	return latResult{}, false
+}
+
+// sweepMetrics renders a sweep's per-size metrics and its shape, as ordered
+// key/value pairs. A point is named by the size PERFTEST REPORTED, and only if
+// that is a size the sweep asked for: a mismatch would put one size's number
+// under another size's name, so such a point is logged and dropped, and a gate
+// on its name fails closed.
+func sweepMetrics(sweep []int64, bwPoints []bwResult, latPoints []latResult) [][2]string {
+	asked := map[int64]bool{}
+	for _, b := range sweep {
+		asked[b] = true
+	}
+	var out [][2]string
+	var shape []sweepPoint
+	for _, p := range bwPoints {
+		tok, ok := sizeToken(p.Bytes)
+		if !ok || !asked[p.Bytes] {
+			logf("ib_write_bw reported %d-byte messages, which this sweep did not ask for; that point is not reported", p.Bytes)
+			continue
+		}
+		out = append(out, [2]string{"bandwidthAt" + tok + "Gbps", strconv.FormatFloat(p.AverageGbps, 'f', 2, 64)})
+		shape = append(shape, sweepPoint{p.Bytes, p.AverageGbps})
+	}
+	for _, p := range latPoints {
+		tok, ok := sizeToken(p.Bytes)
+		if !ok || !asked[p.Bytes] {
+			logf("ib_write_lat reported %d-byte messages, which this sweep did not ask for; that point is not reported", p.Bytes)
+			continue
+		}
+		out = append(out, [2]string{"latencyAt" + tok + "Us", strconv.FormatFloat(p.AvgUs, 'f', 2, 64)})
+	}
+	if plateau, knee, ok := sweepShape(shape); ok {
+		out = append(out,
+			[2]string{"bandwidthPlateauGbps", strconv.FormatFloat(plateau, 'f', 2, 64)},
+			[2]string{"bandwidthKneeBytes", strconv.FormatInt(knee, 10)})
+	}
+	return out
 }

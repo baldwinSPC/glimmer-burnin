@@ -180,3 +180,101 @@ func TestAbsentSysfsIsNotZeroDevices(t *testing.T) {
 		t.Errorf("got %+v, want an empty result", res)
 	}
 }
+
+// Class 0x0380 ("other display controller") takes the same path as 0x0300: it
+// counts with a render node, and from a known vendor without one it makes the
+// count unmeasurable rather than silently absent.
+func TestOtherDisplayClassIsClassifiedLikeVGA(t *testing.T) {
+	root := t.TempDir()
+	writeDev(t, root, "0000:41:00.0", map[string]string{
+		"class": "0x038000", "vendor": "0x1002", "device": "0x74a1",
+	}, []string{"card1", "renderD129"}, "amdgpu")
+	writeDev(t, root, "0000:42:00.0", map[string]string{
+		"class": "0x038000", "vendor": "0x10de", "device": "0x1234",
+	}, []string{"card2"}, "")
+	writeDev(t, root, "0000:43:00.0", map[string]string{
+		"class": "0x038000", "vendor": "0xbeef", "device": "0x0001",
+	}, []string{"card3"}, "")
+
+	res := scan(root)
+	if len(res.Devices) != 1 || res.Devices[0].PCIAddress != "0000:41:00.0" {
+		t.Errorf("Devices = %+v, want only the 0x0380 part with a render node", res.Devices)
+	}
+	if len(res.Ambiguous) != 1 || res.Ambiguous[0].PCIAddress != "0000:42:00.0" {
+		t.Errorf("Ambiguous = %+v, want the known-vendor 0x0380 part with no render node", res.Ambiguous)
+	}
+}
+
+// RDMA adapters are found by PCI class and vendor, not by driver: a ConnectX
+// whose driver never bound still counts, and an ordinary NIC does not.
+func TestHCAsAreFoundByClassAndVendorNotDriver(t *testing.T) {
+	root := t.TempDir()
+	writeDev(t, root, "0000:51:00.0", map[string]string{"class": "0x020700", "vendor": "0x15b3", "device": "0x1021"}, nil, "mlx5_core")
+	writeDev(t, root, "0000:52:00.0", map[string]string{"class": "0x020000", "vendor": "0x15b3", "device": "0x1021"}, nil, "")    // RoCE mode, no driver
+	writeDev(t, root, "0000:53:00.0", map[string]string{"class": "0x020700", "vendor": "0x1077", "device": "0x0001"}, nil, "")    // IB class, other vendor
+	writeDev(t, root, "0000:54:00.0", map[string]string{"class": "0x020000", "vendor": "0x8086", "device": "0x1521"}, nil, "igb") // plain NIC
+	writeDev(t, root, "0000:55:00.0", map[string]string{"class": "0x010802", "vendor": "0x15b3", "device": "0x0001"}, nil, "")    // not a NIC
+
+	var got []string
+	for _, d := range scanHCAs(root) {
+		got = append(got, d.PCIAddress)
+	}
+	want := []string{"0000:51:00.0", "0000:52:00.0", "0000:53:00.0"}
+	if len(got) != len(want) {
+		t.Fatalf("HCAs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("HCAs = %v, want %v", got, want)
+		}
+	}
+	if n := len(scanHCAs(t.TempDir())); n != 0 {
+		t.Errorf("an empty sysfs yielded %d HCAs", n)
+	}
+}
+
+// A catalogued part is counted by its vendor and device ID whatever class it
+// presents as and whether or not a driver or render node exists — the case a
+// class-only rule reports as unmeasurable.
+func TestACataloguedIDCountsWithoutADriverOrRenderNode(t *testing.T) {
+	root := t.TempDir()
+	// RTX PRO 6000 class parts present as VGA; with nvidia-drm absent there is no render node.
+	writeDev(t, root, "0000:61:00.0", map[string]string{"class": "0x030000", "vendor": "0x10de", "device": "0x2bb1"}, []string{"card0"}, "")
+	// A class the rules do not know at all, but an ID that is catalogued.
+	writeDev(t, root, "0000:62:00.0", map[string]string{"class": "0x068000", "vendor": "0x1002", "device": "0x74a1"}, nil, "")
+	// Same vendor, uncatalogued device, VGA, no render node: still unmeasurable.
+	writeDev(t, root, "0000:63:00.0", map[string]string{"class": "0x030000", "vendor": "0x10de", "device": "0xffff"}, []string{"card1"}, "")
+
+	res := scan(root)
+	if len(res.Devices) != 2 || res.Devices[0].PCIAddress != "0000:61:00.0" || res.Devices[1].PCIAddress != "0000:62:00.0" {
+		t.Errorf("Devices = %+v, want the two catalogued parts", res.Devices)
+	}
+	if len(res.Ambiguous) != 1 || res.Ambiguous[0].PCIAddress != "0000:63:00.0" {
+		t.Errorf("Ambiguous = %+v, want only the uncatalogued VGA part", res.Ambiguous)
+	}
+}
+
+// The driver's own device list is read independently of the class rules.
+func TestDriverBoundDevicesAreReadFromTheDriversOwnList(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{
+		"bus/pci/drivers/nvidia/0000:01:00.0", "bus/pci/drivers/nvidia/0000:02:00.0",
+		"bus/pci/drivers/nvidia/bind", "bus/pci/drivers/amdgpu/0000:03:00.0", "bus/pci/drivers/e1000e/0000:04:00.0",
+	} {
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bound := driverBoundAddresses(root)
+	if len(bound) != 3 {
+		t.Fatalf("bound = %v, want the 3 nvidia/amdgpu bindings only", bound)
+	}
+	extra := uncountedDriverDevices(bound, []device{{PCIAddress: "0000:01:00.0"}, {PCIAddress: "0000:03:00.0"}})
+	if len(extra) != 1 || extra[0] != "0000:02:00.0" {
+		t.Errorf("uncounted = %v, want [0000:02:00.0]", extra)
+	}
+}

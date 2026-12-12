@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -33,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // NodeFingerprintReconciler captures each Node's hardware identity as a
@@ -113,7 +115,11 @@ func (r *NodeFingerprintReconciler) uncached() client.Reader {
 // hash input and the stored value, so a change to what counts as salient
 // re-baselines every node instead of announcing a fleet-wide hardware change.
 // Bump it whenever the set of digested facts changes.
-const digestSchemeVersion = "v1"
+//
+// v2: GPU model and architecture come from pkg/hwcatalog where the node
+// publishes PCI IDs (#766), so those values change spelling on such nodes
+// with no hardware change.
+const digestSchemeVersion = "v2"
 
 // maxGPUsPerFingerprint bounds how many GPUInfo entries one label may
 // materialise. A malformed or hostile `gpu.count` must not be able to inflate
@@ -125,12 +131,14 @@ const maxGPUsPerFingerprint = 64
 // POD_NAMESPACE is not injected.
 const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints,verbs=get;list;watch;create;update;patch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints,verbs=get;list;watch;create;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch
 // The reaper reads the run a cordon stamp names, and edits the node to give it
 // back, so this controller needs more than the read access fingerprinting alone
-// would call for. See cordonreaper.go.
+// would call for. See cordonreaper.go. Patch labels a node with its scale-up
+// domain.
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch
 
@@ -144,10 +152,26 @@ const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccou
 // rejected status update — is still a node that may be stranded, and stranded
 // capacity is the more urgent of the two.
 func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var node corev1.Node
+	res, err := r.reconcileNode(ctx, req, &node)
+	if node.Name == "" {
+		return res, err
+	}
+	// Last and independent, like the reap is first: a fingerprint that could
+	// not be written does not stop the domain label, nor the reverse.
+	if labelErr := r.labelScaleUpDomain(ctx, &node); labelErr != nil {
+		return res, errors.Join(err, labelErr)
+	}
+	return res, err
+}
+
+// reconcileNode is the reap and the fingerprint. It leaves node empty when
+// there is no node to work on.
+func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.Request, node *corev1.Node) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var node corev1.Node
-	if err := r.Get(ctx, types.NamespacedName{Name: req.Name}, &node); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Name: req.Name}, node); err != nil {
+		*node = corev1.Node{}
 		if apierrors.IsNotFound(err) {
 			// The node is gone. The fingerprint stays: it is the baseline a
 			// past verdict was bound to, and deleting it would destroy the
@@ -163,22 +187,34 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// res carries the reaper's re-examination timer, which every return below
 	// has to preserve: dropping it on the way out of a fingerprint no-op would
 	// stop the only thing that ever comes back to look at a stamped node.
-	res, err := r.reapCordon(ctx, &node)
+	// A human asking for a failure hold to be cleared (failurehold.go). Before
+	// the reaper, which reads the same node.
+	if err := r.releaseHold(ctx, node); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	res, err := r.reapCordon(ctx, node)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	fp, err := r.ensureFingerprint(ctx, &node)
+	fp, err := r.ensureFingerprint(ctx, node)
 	if err != nil || fp == nil {
 		return res, err
 	}
 
-	desired := observeNode(&node)
+	desired := observeNode(node)
 	desired.Digest = fingerprintDigest(&desired)
 	desired.ObservedGeneration = fp.Generation
 
 	before := fp.Status.DeepCopy()
 	desired.Conditions = slices.Clone(before.Conditions)
+	desired.PCI = before.PCI.DeepCopy() // recorded by probe runs, not observable from the Node
+	// Accelerator modes come from runs' results, not from the node; see
+	// acceleratormodes.go. Deliberately outside the digest.
+	if desired.AcceleratorModes, err = r.nodeModesFromRuns(ctx, before.AcceleratorModes, node.Name); err != nil {
+		return res, err
+	}
 
 	// CapturedAt marks the last CHANGE, not the last look: nodes emit status
 	// heartbeats constantly, and a timestamp that moved with them would rewrite
@@ -196,6 +232,18 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		change = describeDrift(before, &desired)
 	}
 	applyDriftCondition(&desired, drift, change, fp.Generation)
+	drift = r.splitDrift(before, &desired, drift, fp.Generation)                                   // nodefingerprint_stale.go
+	invChange, cosmetic, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if err := r.settleVerdict(ctx, node.Name, &desired, invChange, fp.Generation); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.syncRequalifyLabel(ctx, fp, &desired); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	if reflect.DeepEqual(*before, desired) {
 		return res, nil
@@ -205,6 +253,13 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
+	r.recordCosmeticEvidence(fp, node.Name, cosmetic) // nodefingerprint_driftclass.go
+	if invChange != "" {
+		logger.Info("node firmware inventory drifted", "node", node.Name, "fingerprint", fp.Name, "change", invChange)
+		r.event(fp, corev1.EventTypeWarning, burninv1alpha1.EventReasonHardwareDrift,
+			fmt.Sprintf("firmware inventory of node %s changed: %s — verdicts recorded before it describe other firmware",
+				node.Name, invChange))
+	}
 	if drift == driftChanged {
 		logger.Info("node hardware identity drifted",
 			"node", node.Name, "fingerprint", fp.Name, "change", change)
@@ -214,6 +269,57 @@ func (r *NodeFingerprintReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 				node.Name, change))
 	}
 	return res, nil
+}
+
+// scaleUpDomainLabelName is the NAME part of the label an accelerator's own
+// discovery publishes naming its scale-up (NVLink) domain, under any vendor
+// domain — e.g. GPU feature discovery's "<cluster UUID>.<clique ID>". It is
+// already a salient label (the "gpu." prefix), so the fingerprint reads it.
+const scaleUpDomainLabelName = "gpu.clique"
+
+// scaleUpDomainFrom is the domain the node's own discovery labels name, or ""
+// when none does or the value is not a valid label value.
+func scaleUpDomainFrom(labels map[string]string) string {
+	var keys []string
+	for k := range salientLabels(labels) {
+		if _, name := splitLabelKey(k); name == scaleUpDomainLabelName && labels[k] != "" {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys) // deterministic if two publishers both name one
+	v := labels[keys[0]]
+	if len(validation.IsValidLabelValue(v)) > 0 {
+		return ""
+	}
+	return v
+}
+
+// labelScaleUpDomain writes burnin.glimmer.ai/scale-up-domain on a node that
+// has none, from the domain its discovery labels already name. A value that
+// is already there is never overwritten, whoever wrote it: an administrator's
+// label wins, and to re-derive one after recabling, remove it. The label is in
+// this operator's domain, so it is not a fingerprint input and writing it
+// cannot read as drift.
+func (r *NodeFingerprintReconciler) labelScaleUpDomain(ctx context.Context, node *corev1.Node) error {
+	if node.Labels[burninv1alpha1.LabelScaleUpDomain] != "" {
+		return nil
+	}
+	domain := scaleUpDomainFrom(node.Labels)
+	if domain == "" {
+		return nil
+	}
+	patch := client.MergeFrom(node.DeepCopy())
+	if node.Labels == nil {
+		node.Labels = map[string]string{}
+	}
+	node.Labels[burninv1alpha1.LabelScaleUpDomain] = domain
+	if err := r.Patch(ctx, node, patch); err != nil {
+		return fmt.Errorf("label node %s with its scale-up domain: %w", node.Name, err)
+	}
+	return nil
 }
 
 // ensureFingerprint returns the NodeFingerprint for a node, creating it if it
@@ -549,17 +655,18 @@ func isNonVendorDomain(domain string) bool {
 }
 
 // vendorFromDomain reads the vendor off the domain that published the fact:
-// `nvidia.com/gpu.product` was published by nvidia. That is where the vendor
-// name comes from — not from a table in this file.
-// A PUBLISHER'S DOMAIN MAY BE SUBDOMAINED, so it is the REGISTRABLE domain — the
-// last two labels — whose first label names the organisation. Taking the first
-// label of the whole domain read `gpu.intel.com` as a vendor called "gpu".
+// `nvidia.com/gpu.product` was published by nvidia.
 //
-// That was invisible while labels were the only source: Intel's own facts arrive
-// through NFD under a `kubernetes.io` domain and are filtered out before they
-// reach here. It becomes load-bearing the moment allocatable resources are read,
-// because `gpu.intel.com/i915` is exactly how an Intel node advertises its
-// accelerators — and a vendor of "gpu" resolves against nothing.
+// A PUBLISHER'S DOMAIN MAY BE SUBDOMAINED, so it is the REGISTRABLE domain — the
+// last two labels — that is looked up: `gpu.intel.com` is Intel's. Taking the
+// first label of the whole domain once read it as a vendor called "gpu".
+//
+// The registrable domain is looked up in contract.AcceleratorVendorDomains, an
+// ALLOWLIST, rather than read as a name. Whoever writes a node label chooses its
+// domain, and the vendor chooses the runner image: reading the vendor off any
+// domain's first label let `amd.io/gpu.count` claim an AMD accelerator. A
+// domain not on the list names the vendor "unknown" — its facts are still
+// recorded, and "unknown" resolves no vendor image (vendorOf).
 //
 // Still branch-free, and still no vendor named in this file.
 func vendorFromDomain(domain string) string {
@@ -567,7 +674,10 @@ func vendorFromDomain(domain string) string {
 	if len(labels) > 2 {
 		labels = labels[len(labels)-2:]
 	}
-	return labels[0]
+	if v, ok := contract.AcceleratorVendorDomains[strings.Join(labels, ".")]; ok {
+		return v
+	}
+	return unknownVendor
 }
 
 // gpuFacts is what one publishing domain said about the node's accelerators.
@@ -686,11 +796,18 @@ func (f *gpuFacts) fillFrom(other *gpuFacts) {
 // Labels WIN. They carry the model, the architecture, the driver and the memory;
 // allocatable carries a count. A fallback that overrode the richer source would
 // throw away everything a working discovery stack publishes.
+//
+// Either way, where the node publishes its PCI IDs the hardware catalog then
+// decides the model and architecture (see nodefingerprint_catalog.go): a part
+// identified by what the device reports outranks a publisher's spelling of it.
 func gpusFrom(node *corev1.Node) []burninv1alpha1.GPUInfo {
-	if gpus := gpusFromLabels(node.Labels); len(gpus) > 0 {
-		return gpus
+	gpus := gpusFromLabels(node.Labels)
+	if len(gpus) == 0 {
+		gpus = gpusFromAllocatable(node.Status.Allocatable)
 	}
-	return gpusFromAllocatable(node.Status.Allocatable)
+	// Vendor first: the catalog matches parts to GPUs by vendor name, so a
+	// vendor the devices do not report must not be the key a part is found by.
+	return applyCatalog(applyPCIVendors(gpus, node.Labels), node.Labels)
 }
 
 // acceleratorResourceNames is the NAME part of an extended resource that means
@@ -729,15 +846,10 @@ func gpusFromAllocatable(allocatable corev1.ResourceList) []burninv1alpha1.GPUIn
 	}
 	var groups []found
 	for name, qty := range allocatable {
-		domain, res := splitLabelKey(string(name))
-		if domain == "" || isNonVendorDomain(domain) {
-			// A core resource (cpu, memory, pods) carries no domain at all, and
-			// kubernetes.io is not a silicon vendor.
+		if !isAcceleratorResource(name) {
 			continue
 		}
-		if !acceleratorResourceNames[strings.ToLower(res)] && !isAcceleratorDomain(domain) {
-			continue
-		}
+		domain, _ := splitLabelKey(string(name))
 		n, ok := qty.AsInt64()
 		if !ok || n <= 0 || n > maxGPUsPerFingerprint {
 			continue
@@ -762,6 +874,19 @@ func gpusFromAllocatable(allocatable corev1.ResourceList) []burninv1alpha1.GPUIn
 		}
 	}
 	return out
+}
+
+// isAcceleratorResource reports whether an extended resource is an
+// accelerator, by the rule gpusFromAllocatable documents. Shared with the
+// pre-flight, so "how many accelerators can this node allocate" has one answer.
+func isAcceleratorResource(name corev1.ResourceName) bool {
+	domain, res := splitLabelKey(string(name))
+	if domain == "" || isNonVendorDomain(domain) {
+		// A core resource (cpu, memory, pods) carries no domain at all, and
+		// kubernetes.io is not a silicon vendor.
+		return false
+	}
+	return acceleratorResourceNames[strings.ToLower(res)] || isAcceleratorDomain(domain)
 }
 
 // isAcceleratorDomain reports whether a resource domain is itself a declaration
@@ -1062,6 +1187,8 @@ func (r *NodeFingerprintReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Node{}, builder.WithPredicates(nodeIdentityChanged())).
 		Watches(&burninv1alpha1.NodeFingerprint{}, handler.EnqueueRequestsFromMapFunc(r.nodeForFingerprint)).
+		Watches(&burninv1alpha1.BurnInRun{}, handler.EnqueueRequestsFromMapFunc(r.nodesForInventoryRun)).
+		Watches(&burninv1alpha1.BurnInRun{}, handler.EnqueueRequestsFromMapFunc(r.nodesForRunModes)).
 		Named("nodefingerprint").
 		Complete(r)
 }
@@ -1093,7 +1220,10 @@ func nodeIdentityChanged() predicate.Predicate {
 			return !maps.Equal(oldNode.Labels, newNode.Labels) ||
 				oldNode.Status.NodeInfo != newNode.Status.NodeInfo ||
 				oldNode.Annotations[burninv1alpha1.AnnotationCordonOwner] !=
-					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner]
+					newNode.Annotations[burninv1alpha1.AnnotationCordonOwner] ||
+				// A release request for a failure hold is acted on here.
+				oldNode.Annotations[burninv1alpha1.AnnotationReleaseHold] !=
+					newNode.Annotations[burninv1alpha1.AnnotationReleaseHold]
 		},
 	}
 }

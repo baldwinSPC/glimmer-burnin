@@ -34,6 +34,11 @@ const clusterReadTimeout = 30 * time.Second
 // this reads the record rather than reconstructing one from CRD status. A second
 // reconstruction is a second opinion, and two opinions about one run is the
 // failure this whole package exists to prevent.
+//
+// The one exception is a run with no ConfigMap sink delivery at all. Rather
+// than refuse, it renders the status as a single delivery using the operator's
+// own envelope builder (not a second mapping), says so on stderr, and has no
+// history to chart.
 func loadFromCluster(namespace, name, kubeconfig string) (report.Input, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), clusterReadTimeout)
 	defer cancel()
@@ -42,6 +47,10 @@ func loadFromCluster(namespace, name, kubeconfig string) (report.Input, error) {
 	if err != nil {
 		return report.Input{}, err
 	}
+	return loadWith(ctx, c, namespace, name)
+}
+
+func loadWith(ctx context.Context, c client.Client, namespace, name string) (report.Input, error) {
 
 	var run burninv1alpha1.BurnInRun
 	if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &run); err != nil {
@@ -55,18 +64,21 @@ func loadFromCluster(namespace, name, kubeconfig string) (report.Input, error) {
 	if err != nil {
 		return report.Input{}, err
 	}
-	if len(envelopes) == 0 {
-		return report.Input{}, fmt.Errorf(
-			"run %s/%s has delivered no envelopes to a ConfigMap sink, so there is no record to render.\n"+
-				"A report is built from what was DELIVERED, not from the run's status — add a ConfigMap sink to the profile, "+
-				"or render a stored envelope with --from-file", namespace, name)
+	fromStatus := len(envelopes) == 0
+	if fromStatus {
+		// No sink delivered anything: render the run's current status instead,
+		// as a single delivery with no history.
+		warn("run %s/%s has delivered nothing to a ConfigMap sink; rendering its current status as one delivery, with no checkpoint history or charts", namespace, name)
+		envelopes = []*contract.Envelope{envelopeFromStatus(&run, time.Now())}
 	}
 
 	in, err := report.Assemble(envelopes)
 	if err != nil {
 		return report.Input{}, err
 	}
+	in.FromStatus = fromStatus
 	in.Nodes = fingerprintsFor(ctx, c, &run)
+	in.Artifacts = artifactsFor(ctx, c, namespace, in.Envelopes)
 	return in, nil
 }
 
@@ -173,13 +185,23 @@ func envelopesFor(ctx context.Context, c client.Client, run *burninv1alpha1.Burn
 func fingerprintsFor(ctx context.Context, c client.Client, run *burninv1alpha1.BurnInRun) []report.NodeInfo {
 	seen := map[string]bool{}
 	var names []string
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
 	for _, r := range run.Status.Results {
 		for _, n := range r.Nodes {
-			if n != "" && !seen[n] {
-				seen[n] = true
-				names = append(names, n)
-			}
+			add(n)
 		}
+	}
+	// status.results is bounded on a large run (its settled detail is in the
+	// run's BurnInResult records), so the targets the run recorded at start
+	// are read too: a node whose results were left out is still a node the
+	// report is about.
+	for n := range run.Status.PriorUnschedulable {
+		add(n)
 	}
 	sort.Strings(names)
 

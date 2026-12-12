@@ -47,11 +47,11 @@ const (
 // is only meaningful across at least two nodes, so the operator schedules and
 // correlates multi-node tests, not just per-node ones.
 //
-// Node, Pair and Group all execute. A scope this operator version does not
+// Node, Pair, Group and Rack all execute. A scope this operator version does not
 // recognise is recorded as a terminal Error rather than skipped: a required
 // acceptance test the operator cannot run must never let hardware pass by
 // omission.
-// +kubebuilder:validation:Enum=Node;Pair;Group
+// +kubebuilder:validation:Enum=Node;Pair;Group;Rack
 type TestScope string
 
 const (
@@ -99,17 +99,86 @@ const (
 	// there is no placement decision left for a gang scheduler to make; see the
 	// package comment in internal/controller/group.go for the full reasoning.
 	ScopeGroup TestScope = "Group"
+
+	// ScopeRack runs once per TRAY — each target node is one tray — and adds
+	// one verdict per rack the targets sit in (status.rackVerdicts), over the
+	// targeted trays of that rack, with the dissenting trays named. Use
+	// spec.target.rack to target every tray of a rack.
+	//
+	// A tray is a node, and each tray's execution is exactly a Node-scope
+	// execution with its own TestResult; nothing about the runner changes. The
+	// rack verdict is Passed only when every tray passed. Every target must
+	// carry the rack topology label (see RackPolicy.TopologyKey), checked at
+	// run start: a tray that cannot be placed in a rack cannot be counted in a
+	// rack's verdict, and leaving it out would let the rack pass without it.
+	ScopeRack TestScope = "Rack"
+)
+
+// HardwareApplicability is how a skip for absent hardware is judged against what
+// the node is known to carry.
+type HardwareApplicability string
+
+const (
+	// ApplicabilityExpected: the hardware is expected, so a skip for its absence
+	// is a Fail when the node is known to have it. The default.
+	ApplicabilityExpected HardwareApplicability = "Expected"
+	// ApplicabilityIfPresent: the skip is honoured whatever the fingerprint says.
+	ApplicabilityIfPresent HardwareApplicability = "IfPresent"
 )
 
 // BurnInTestSpec defines one acceptance test.
+//
+// The soak rules are also refused at plan time (validateSoak); stating them
+// here too means a malformed test is rejected when it is applied, not when a
+// run first cordons a node for it.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.soak) || (has(self.durationSeconds) && self.durationSeconds > 0)",message="spec.soak requires spec.durationSeconds: a soak that does not say how long it soaks cannot be divided into segments"
+// +kubebuilder:validation:XValidation:rule="!has(self.soak) || !has(self.durationSeconds) || self.soak.segmentSeconds <= self.durationSeconds",message="spec.soak.segmentSeconds must not exceed spec.durationSeconds: a segment longer than the soak burns the fleet longer than it was asked to"
 type BurnInTestSpec struct {
 	// Kind selects built-in runner defaults + result parsing.
 	// +kubebuilder:validation:Required
 	Kind TestKind `json:"kind"`
 
+	// RequireOutput makes an exit 0 that printed nothing an Error rather than
+	// a Pass: no key=value line, no "n/a" declaration, and no upper-case
+	// `*_PASS` marker at the start of a line means the runner measured nothing.
+	//
+	// Every built-in kind is held to this whether or not it is set — each of
+	// their runners prints its measurements, so silence there is a runner that
+	// died or was killed before its first line. It exists for `custom` (and any
+	// other kind this project does not ship), whose exit 0 alone is honoured
+	// unless this is true, because a site's own image may legitimately report
+	// by exit code only.
+	// +optional
+	RequireOutput bool `json:"requireOutput,omitempty"`
+
 	// Scope is the topology the test needs.
 	// +kubebuilder:default=Node
 	Scope TestScope `json:"scope,omitempty"`
+
+	// Applicability says what a runner's "this node has no such hardware" skip
+	// means when the node is known to carry that hardware.
+	//
+	// Expected (the default) makes the skip a Fail with reason
+	// ExpectedHardwareAbsent, for the fabric kinds (ib-write-bw, fabric-soak) in a
+	// Pair, when the node's NodeFingerprint records an RDMA device or the
+	// fingerprint-probe's hcaCount. A dead or missing HCA on a node that has a
+	// fabric is a fault. IfPresent keeps the skip, for fleets where only some
+	// nodes are meant to have one.
+	// +kubebuilder:validation:Enum=Expected;IfPresent
+	// +optional
+	Applicability HardwareApplicability `json:"applicability,omitempty"`
+
+	// ScaleUpDomain constrains a Pair- or Group-scope test to the nodes of ONE
+	// scale-up domain (the NVLink/XGMI domain named by each node's
+	// burnin.glimmer.ai/scale-up-domain label). Same refuses the run at start
+	// unless every target carries the label with one value, so a test written
+	// to measure a scale-up fabric never quietly measures the scale-out one
+	// between two domains instead. Any, the default, constrains nothing. To
+	// pick WHICH domain, select it in spec.target.nodeSelector on the same
+	// label. Ignored at Node and Rack scope.
+	// +optional
+	ScaleUpDomain ScaleUpDomainPolicy `json:"scaleUpDomain,omitempty"`
 
 	// DurationSeconds bounds a single execution (0 = the kind's default).
 	//
@@ -180,12 +249,163 @@ type BurnInTestSpec struct {
 	// thresholds passes on a clean (exit 0) run.
 	Thresholds []Threshold `json:"thresholds,omitempty"`
 
+	// FleetGates judge each node against its peers of the same hardware model
+	// in the same run, by robust z-score, when the run ends (#699; the rule is
+	// pkg/verdict.EvaluateFleet's). An outlier or a missing value fails that
+	// node's result; a group too small to judge is recorded as not evaluated,
+	// never as a pass. Only Node-scope tests may carry them. A variant cell
+	// inherits its parent's.
+	// +optional
+	FleetGates []FleetGate `json:"fleetGates,omitempty"`
+
 	// Resources requested per test pod (e.g. nvidia.com/gpu, rdma/rdma_shared_device_a).
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 
 	// HostNetwork runs the test pod on the host network (needed for direct host
 	// RDMA in some fabrics). Defaults false.
 	HostNetwork bool `json:"hostNetwork,omitempty"`
+
+	// PairSchedule expands a Pair-scope test over N target nodes instead of
+	// exactly two. Unset means the test is one pair over exactly two targets,
+	// as before. Only valid at Pair scope; refused at run start anywhere else.
+	//
+	// Each pair the pattern produces is an ordinary Pair unit — two pods, one
+	// rendezvous, ONE TestResult naming both nodes, the same verdict rule —
+	// planned as "<test>-pair-<k>". The pairs are grouped into WAVES in which no
+	// node appears twice (an edge colouring of the pattern's graph), and a wave
+	// only starts when the previous one has settled, so a node is never under
+	// two link tests at once. Within a wave, spec.maxConcurrentNodes still
+	// decides how many pairs run concurrently: each pair costs two slots.
+	//
+	// See docs/pair-matrix.md for the per-node fold, which says which ENDPOINT
+	// a set of failing links points at without ever turning a link verdict into
+	// a node verdict.
+	// +optional
+	PairSchedule *PairSchedule `json:"pairSchedule,omitempty"`
+
+	// Redfish is the out-of-band endpoint a redfish-oob test reads. Required
+	// for that kind and refused on every other kind, so a credential is never
+	// handed to an image that did not ask for one.
+	// +optional
+	Redfish *RedfishSpec `json:"redfish,omitempty"`
+
+	// Cycle says how a node-cycle test cycles the node. Required for that kind
+	// and refused on every other. See CycleSpec.
+	// +optional
+	Cycle *CycleSpec `json:"cycle,omitempty"`
+}
+
+// PairPattern is which pairs a PairSchedule produces from the run's targets.
+// +kubebuilder:validation:Enum=AllPairs;Ring;Bipartite;RailByRail
+type PairPattern string
+
+const (
+	// PairAllPairs measures every unordered pair of targets: N(N-1)/2 pairs in
+	// N-1 waves (N even) or N waves (N odd), by the round-robin (circle) method.
+	PairAllPairs PairPattern = "AllPairs"
+	// PairRing measures each target against the next one in target order, and
+	// the last against the first: N pairs in 2 waves (N even) or 3 (N odd).
+	// Two targets are one pair, not a ring of two identical links.
+	PairRing PairPattern = "Ring"
+	// PairBipartite measures every target matching Left against every target
+	// matching Right, and never two nodes on the same side: |L|*|R| pairs in
+	// max(|L|,|R|) waves. The Left node is the server.
+	PairBipartite PairPattern = "Bipartite"
+	// PairRailByRail measures rail k of every target against rail k of every
+	// other target, for each rail in Rails: AllPairs once PER RAIL, rails one
+	// after another, so a node is never under two rails' tests at once. The
+	// rail reaches the runner as BURNIN_VARIANT_RAIL (an opaque label, echoed
+	// as the variant axis "rail"), and each rail gets its own fold.
+	//
+	// The runner must SELECT the device for that rail. No shipped default
+	// image reads BURNIN_VARIANT_RAIL — they pick the port carrying the route
+	// to the peer — so a RailByRail test that would fall back to a default
+	// image is refused at run start: it would measure the same port N times
+	// and report it under N rail labels.
+	PairRailByRail PairPattern = "RailByRail"
+)
+
+// PairSchedule expands one Pair test into a set of pair units.
+type PairSchedule struct {
+	// Pattern selects which pairs are measured.
+	// +kubebuilder:validation:Required
+	Pattern PairPattern `json:"pattern"`
+
+	// Left and Right pick the two sides of a Bipartite schedule from the run's
+	// RESOLVED targets, by node label (every key/value must match). Required
+	// for Bipartite and refused for every other pattern. A target on both sides
+	// is refused; a target on neither is simply not paired by this test.
+	// +optional
+	Left map[string]string `json:"left,omitempty"`
+	// +optional
+	Right map[string]string `json:"right,omitempty"`
+
+	// Rails names the rails of a RailByRail schedule, in the order they run.
+	// Required for RailByRail and refused for every other pattern. Each is an
+	// opaque label the runner maps to a device, and appears in result names
+	// and ConfigMap keys, so it is a lowercase DNS label.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:items:MaxLength=20
+	Rails []string `json:"rails,omitempty"`
+}
+
+// BMCCredentialLabel is the opt-in a Secret must carry before the operator
+// will hand its username and password to a redfish-oob runner. The runner
+// sends them to whatever endpoint the test names, so an unlabelled Secret is
+// refused rather than any Secret in the namespace being one profile edit away
+// from leaving the cluster.
+const BMCCredentialLabel = "burnin.glimmer.ai/bmc-credential"
+
+// RedfishSpec says which BMC or rack manager a redfish-oob test reads, and
+// with what. See runners/redfish-oob/README.md.
+type RedfishSpec struct {
+	// Endpoint is https://host[:port] of the Redfish service, with no path.
+	// The literal {node} is replaced with the name of the node under test, so
+	// one profile can name each node's own BMC (https://{node}-bmc.example).
+	// Plain http is refused: the credentials ride on every request.
+	// +kubebuilder:validation:Pattern=`^https://[^/?#@\s]+/?$`
+	Endpoint string `json:"endpoint"`
+
+	// CredentialsSecret names a Secret in the run's namespace with the keys
+	// `username` and `password`. It must carry the label
+	// burnin.glimmer.ai/bmc-credential: "true"; an unlabelled one is refused
+	// at run start, before any node is touched.
+	// +kubebuilder:validation:MinLength=1
+	CredentialsSecret string `json:"credentialsSecret"`
+
+	// CABundle selects a ConfigMap key holding PEM CA certificates. When set,
+	// those certificates are the ONLY roots the runner trusts for this
+	// endpoint; when unset, the image's system roots are used. Certificate
+	// verification cannot be turned off.
+	// +optional
+	CABundle *RedfishCABundle `json:"caBundle,omitempty"`
+
+	// PollIntervalSeconds is how often the runner re-reads the BMC during the
+	// window. Defaults to 30.
+	// +kubebuilder:validation:Minimum=5
+	// +optional
+	PollIntervalSeconds *int32 `json:"pollIntervalSeconds,omitempty"`
+
+	// ConcurrentWith names another test in the same profile — a Node-scope,
+	// in-band load test — that this one WATCHES. Its pod for a node is started
+	// once that test's pod on the node has started, and its window is pinned
+	// to that test's window, so the BMC is read while the load is on. Unset,
+	// the test runs on its own in profile order. The named test must be
+	// exactly one planned execution: not a variant parent, not segmented and
+	// not repeated.
+	// +optional
+	ConcurrentWith string `json:"concurrentWith,omitempty"`
+}
+
+// RedfishCABundle names a key in a ConfigMap in the run's namespace.
+type RedfishCABundle struct {
+	// +kubebuilder:validation:MinLength=1
+	ConfigMap string `json:"configMap"`
+	// Key defaults to ca.crt.
+	// +optional
+	Key string `json:"key,omitempty"`
 }
 
 // SoakSpec turns ONE long execution into a SEQUENCE of shorter ones.
@@ -275,6 +495,8 @@ type SoakSpec struct {
 }
 
 // RunnerSpec is an explicit test container.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.capabilities) || size(self.capabilities) == 0 || (has(self.runAsUser) && self.runAsUser == 0)",message="spec.runner.capabilities requires spec.runner.runAsUser: 0 — a capability added for a non-root uid does nothing, and a probe that silently reads nothing looks like broken hardware"
 type RunnerSpec struct {
 	// Image overrides the built-in image for the test's Kind. Empty means "use
 	// the default for this Kind", and a Kind with no default refuses at plan
@@ -476,6 +698,7 @@ type RunnerSpec struct {
 	// +optional
 	// +listType=map
 	// +listMapKey=mountPath
+	// +kubebuilder:validation:MaxItems=16
 	HostPaths []HostPathMount `json:"hostPaths,omitempty"`
 
 	// Prepare seeds a scratch volume from an IMAGE before the runner starts —
@@ -570,11 +793,21 @@ type VendorImage struct {
 // See RunnerSpec.HostPaths for what this costs and why a burn-in runner needs
 // it anyway. The short version: this is host access, it is granted only where
 // named, and it is granted read-only unless the entry says otherwise.
+//
+// The deny-lists are pkg/plan.DeniedHostPaths and ReadOnlyOnlyHostPaths,
+// refused here at admission and again at plan time; see pkg/plan/hostaccess.go.
+//
+// +kubebuilder:validation:XValidation:rule="self.path != '/'",message="spec.runner.hostPaths[].path must not be the root directory: that hands the runner the whole node"
+// +kubebuilder:validation:XValidation:rule="!['/etc', '/proc', '/root', '/boot', '/var/lib/kubelet', '/var/lib/docker', '/var/lib/containerd', '/var/lib/containers', '/run/containerd', '/var/run/containerd', '/run/crio', '/var/run/crio', '/run/docker.sock', '/var/run/docker.sock', '/run/podman', '/var/run/podman'].exists(d, self.path == d || self.path.startsWith(d + '/'))",message="spec.runner.hostPaths[].path is under a host directory no burn-in runner may reach (node configuration, /proc, the kubelet's or container runtime's state or socket)"
+// +kubebuilder:validation:XValidation:rule="!['/sys'].exists(d, self.path == d || self.path.startsWith(d + '/')) || !has(self.readOnly) || self.readOnly",message="spec.runner.hostPaths[].path under /sys may only be mounted readOnly"
 type HostPathMount struct {
 	// Path is the absolute path ON THE HOST, e.g. "/dev/infiniband".
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:Pattern=`^/`
+	// One spelling only — absolute, no empty, . or .. segment, no trailing
+	// slash — so the deny-lists' prefix rules cannot be walked around.
+	// +kubebuilder:validation:Pattern=`^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$`
+	// +kubebuilder:validation:MaxLength=256
 	Path string `json:"path"`
 
 	// MountPath is where that path appears INSIDE the runner container.
@@ -633,6 +866,12 @@ type HostPathMount struct {
 // PrepareStep copies ONE path out of an image into the runner container,
 // before the runner starts. See RunnerSpec.Prepare for what this is for and
 // why it is not a general initContainer.
+//
+// The deny-lists are pkg/plan.DeniedPrepareMountPaths(Exact), refused here at
+// admission and again at plan time; see pkg/plan/hostaccess.go.
+//
+// +kubebuilder:validation:XValidation:rule="!(['/', '/usr', '/var', '/run'].exists(d, self.mountPath == d))",message="spec.runner.prepare[].mountPath would replace a system directory of the runner"
+// +kubebuilder:validation:XValidation:rule="!['/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/proc', '/sys', '/dev', '/boot', '/usr/bin', '/usr/sbin', '/usr/lib', '/usr/lib32', '/usr/lib64', '/var/run/secrets', '/run/secrets'].exists(d, self.mountPath == d || self.mountPath.startsWith(d + '/'))",message="spec.runner.prepare[].mountPath is under a system directory of the runner (binaries, libraries, /etc, /proc, /sys, /dev or the service-account secrets)"
 type PrepareStep struct {
 	// Image is pulled and run as an initContainer purely to be copied from —
 	// its own entrypoint is never invoked; the step overrides it with a copy
@@ -653,7 +892,10 @@ type PrepareStep struct {
 	// a MountPath, the same rule and the same reason as HostPathMount's.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:Pattern=`^/`
+	// One spelling only — absolute, no empty, . or .. segment, no trailing
+	// slash — so the deny-lists' prefix rules cannot be walked around.
+	// +kubebuilder:validation:Pattern=`^(/|(/([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))+)$`
+	// +kubebuilder:validation:MaxLength=256
 	MountPath string `json:"mountPath"`
 }
 
@@ -665,6 +907,7 @@ type BurnInTestStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=bit,categories=burnin
 // +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.kind`

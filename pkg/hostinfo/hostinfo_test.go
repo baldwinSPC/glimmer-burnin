@@ -312,7 +312,13 @@ func vgaFixture(t *testing.T, vendor string, renderNode bool) Options {
 	}
 	write("class", "0x030000\n")
 	write("vendor", vendor+"\n")
-	write("device", "0x2e12\n")
+	// 0x2e12 is the GB10, which the ID table counts regardless of render node;
+	// the no-render-node case needs an ID the table does not know.
+	if renderNode {
+		write("device", "0x2e12\n")
+	} else {
+		write("device", "0x1234\n")
+	}
 	if renderNode {
 		if err := os.MkdirAll(filepath.Join(dir, "drm", "renderD128"), 0o755); err != nil {
 			t.Fatal(err)
@@ -376,5 +382,17 @@ func TestPCIVendorsAgreeWithTheContractList(t *testing.T) {
 			t.Errorf("contract.AcceleratorVendors names %q, which pciVendors has no PCI ID for — "+
 				"add one, or the vendor can never actually be detected from hardware", name)
 		}
+	}
+}
+
+// A catalogued ID settles what the class rules cannot: the same GB10 with no
+// render node (nvidia-drm absent) is still an accelerator.
+func TestACataloguedIDCountsWithoutARenderNode(t *testing.T) {
+	opts := vgaFixture(t, "0x10de", false)
+	if err := os.WriteFile(filepath.Join(opts.SysfsRoot, "bus/pci/devices/000f:01:00.0/device"), []byte("0x2e12\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(Probe(opts).Accelerators); got != 1 {
+		t.Errorf("got %d accelerators, want 1", got)
 	}
 }
