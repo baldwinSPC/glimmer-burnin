@@ -25,8 +25,8 @@ func TestEachMetricIsEmittedOnce(t *testing.T) {
 		}
 		seen[key]++
 	}
-	if seen["edac_ce_delta"] == 0 {
-		t.Fatalf("edac_ce_delta was not emitted at all:\n%s", stdout)
+	if seen["edac_status"] == 0 {
+		t.Fatalf("edac_status was not emitted at all:\n%s", stdout)
 	}
 	for k, n := range seen {
 		if n > 1 {

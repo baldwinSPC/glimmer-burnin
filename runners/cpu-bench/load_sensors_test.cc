@@ -98,7 +98,7 @@ int main() {
   std::stringstream ss;
   ss << in.rdbuf();
   MachineCheckTally tally;
-  const std::string rest = burnin::kmsg::VisitKmsgChunk(ss.str(), [&](const std::string &l) { tally.observe(l); });
+  const std::string rest = burnin::kmsg::VisitKmsgChunk(ss.str(), [&](const burnin::kmsg::Record &r) { tally.observe(r.msg); });
   CHECK(rest.empty(), "trailing partial record");
   CHECK(tally.corrected == 4, "corrected %ld (events logged, bank record, GHES corrected, EDAC CE)", tally.corrected);
   CHECK(tally.uncorrected == 1, "uncorrected %ld (bank record with UC set)", tally.uncorrected);

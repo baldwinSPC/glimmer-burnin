@@ -483,7 +483,7 @@ int main() {
       }
       const std::vector<int> loaded = loadedCpus();
       if (!loaded.empty()) freq.add(cpubench::readCurFreq("", loaded));
-      kmsgWatch.Collect([&](const std::string &line) { mce.observe(line); });
+      kmsgWatch.Collect([&](const burnin::kmsg::Record &r) { mce.observe(r.msg); });
       for (int i = 0; i < 10 && sampling.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   });
@@ -563,7 +563,7 @@ int main() {
     }
 
     // Machine checks, only where a quiet log would mean something.
-    kmsgWatch.Collect([&](const std::string &line) { mce.observe(line); });
+    kmsgWatch.Collect([&](const burnin::kmsg::Record &r) { mce.observe(r.msg); });
     if (kmsgWatch.Available() && !kmsgWatch.Dropped() && !mceReportingPath.empty()) {
       std::printf("cpuMceSource=kmsg\n");
       std::printf("cpuMceCorrected=%ld\n", mce.corrected);
