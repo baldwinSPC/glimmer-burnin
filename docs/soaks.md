@@ -202,7 +202,8 @@ the *runner's* property: `host-health` clamps its window to 30 seconds and
 `compute-smoke` is declared burst-only, so segmenting either would run the same
 short measurement over and over and report it as a week. Only kinds that fill the
 window they are given may be segmented (`thermal-soak`, `gpu-burn`, `power-swing`,
-`clockprobe`, `fabric-soak`, `memory-stress`, `cpu-bench`, and `custom`); any other
+`clockprobe`, `fabric-soak`, `memory-stress`, `cpu-bench`, `p2p-link-soak`,
+`pcie-link-soak`, and `custom`); any other
 kind is refused at plan time, in the operator and in `burnin run`. Every soak also
 carries an implicit `elapsedS >= 0.95 x` (segments x segmentSeconds) gate, so a
 runner that exits 0 early fails the soak instead of counting full segments.

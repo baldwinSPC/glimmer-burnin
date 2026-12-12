@@ -98,6 +98,7 @@ struct Config {
   long confirmSamples = kDefaultConfirmSamples;
   long warmupSeconds = kDefaultWarmupSeconds;
   long corMaxPerHour = -1;  // unset: no runner-level gate on the rate
+  unsigned int segmentSeed = 0;  // BURNIN_SOAK_SEGMENT_SEED; 0 when unsegmented
   std::string sysfsRoot;
 };
 
@@ -114,7 +115,8 @@ struct DeviceResult {
   pl::LinkTally link;
   pl::AerTally aerDev, aerPort;
   pl::Series series;
-  double measuredSeconds = 0;
+  double measuredSeconds = 0;  // the recorded window, after the warm-up
+  double loadedSeconds = 0;    // the whole time this device was copying, which is also the AER window
   long long copyMiscompares = 0;
 };
 
@@ -194,7 +196,7 @@ void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r
       return error(std::string("hipEventCreate: ") + hipGetErrorString(e));
     }
   }
-  fillPattern(hSrc, words, static_cast<std::uint64_t>(index) + 1);
+  fillPattern(hSrc, words, pl::patternSeed(index, cfg.segmentSeed));
 
   // One timed copy in each direction. The sysfs reading, when asked for, is
   // taken between issuing the H2D copy and waiting for it.
@@ -222,21 +224,25 @@ void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r
   const double warmEnd = start + static_cast<double>(std::min(cfg.warmupSeconds, windowSeconds / 4));
   float h2dMs = 0, d2hMs = 0;
   pl::Reading devR, portR;
-  // Warm-up: the link trains up from its idle state and the clocks settle.
-  // Nothing here is recorded.
-  while (nowSeconds() < warmEnd) {
-    if ((e = copyPair(false, &devR, &portR, &h2dMs, &d2hMs)) != hipSuccess) {
-      release();
-      return error(std::string("copy during warm-up: ") + hipGetErrorString(e));
-    }
-  }
-  // The AER baseline, read under load like every other sample.
+  // The AER baseline, read under the first copy and BEFORE the warm-up: the
+  // link training up from idle is exactly when a marginal one throws errors,
+  // and on a segmented soak that happens at the start of every segment. Only
+  // the counters are kept; the link state of a link still training is not a
+  // reading.
   if ((e = copyPair(true, &devR, &portR, &h2dMs, &d2hMs)) != hipSuccess) {
     release();
     return error(std::string("copy: ") + hipGetErrorString(e));
   }
   r->aerDev.observe(devR);
   r->aerPort.observe(portR);
+  // Warm-up: the link trains up from its idle state and the clocks settle.
+  // Nothing but the AER window above is recorded.
+  while (nowSeconds() < warmEnd) {
+    if ((e = copyPair(false, &devR, &portR, &h2dMs, &d2hMs)) != hipSuccess) {
+      release();
+      return error(std::string("copy during warm-up: ") + hipGetErrorString(e));
+    }
+  }
 
   const double measureStart = nowSeconds();
   double intervalStart = measureStart;
@@ -275,11 +281,13 @@ void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r
     }
     if (nowSeconds() >= deadline && !r->series.empty()) break;
   }
-  r->measuredSeconds = nowSeconds() - measureStart;
+  const double end = nowSeconds();
+  r->measuredSeconds = end - measureStart;
+  r->loadedSeconds = end - start;
   release();
   r->measured = true;
 
-  pl::Judgement j = pl::judge(r->link, r->aerDev, r->aerPort, r->measuredSeconds / 3600.0,
+  pl::Judgement j = pl::judge(r->link, r->aerDev, r->aerPort, r->loadedSeconds / 3600.0,
                               static_cast<double>(cfg.corMaxPerHour));
   if (r->copyMiscompares > 0) {
     j.fail = true;
@@ -315,7 +323,7 @@ devices::DeviceReport toReport(const DeviceResult &r) {
   if (cor) {
     const double n = static_cast<double>(r.aerDev.correctable() + r.aerPort.correctable());
     rep.values["pcie_aer_correctable"] = n;
-    if (r.measuredSeconds > 0) rep.values["pcie_aer_correctable_per_hour"] = n / (r.measuredSeconds / 3600.0);
+    if (r.loadedSeconds > 0) rep.values["pcie_aer_correctable_per_hour"] = n / (r.loadedSeconds / 3600.0);
   }
   if (r.aerDev.haveUncorrectable() || r.aerPort.haveUncorrectable()) {
     rep.values["pcie_aer_uncorrectable"] = static_cast<double>(r.aerDev.uncorrectable() + r.aerPort.uncorrectable());
@@ -374,6 +382,14 @@ int main() {
                     "BURNIN_PCIE_CHUNK_MIB between 1 and 4096");
   }
   cfg.sysfsRoot = pl::sysfsRoot(std::getenv("BURNIN_SYSFS_ROOT"));
+  // A seed that does not parse is refused rather than read as 0: 0 would send
+  // the same pattern as every other segment, and nothing would say so.
+  bool seedPresent = false;
+  if (!devices::parseSegmentSeed(std::getenv("BURNIN_SOAK_SEGMENT_SEED"), &cfg.segmentSeed, &seedPresent)) {
+    return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError,
+                    std::string("BURNIN_SOAK_SEGMENT_SEED=\"") + std::getenv("BURNIN_SOAK_SEGMENT_SEED") +
+                        "\" is not an unsigned 32-bit integer");
+  }
 
   // ── how many devices, and how ────────────────────────────────────────────
   int visible = 0;
@@ -454,9 +470,19 @@ int main() {
 
   std::vector<devices::DeviceReport> reports;
   std::vector<std::string> busIds;
+  std::vector<double> loaded;
   for (const auto &r : results) {
     if (!r.busId.empty()) busIds.push_back(r.busId);
-    if (r.measured) reports.push_back(toReport(r));
+    if (r.measured) {
+      reports.push_back(toReport(r));
+      loaded.push_back(r.loadedSeconds);
+    }
+  }
+  // The window this run can claim, which a segmented soak holds to 95% of the
+  // segment (pcie_link.h, soakElapsedS). Absent when nothing was measured.
+  double elapsedS = 0;
+  if (pl::soakElapsedS(loaded, conc.mode == devices::Concurrency::All, &elapsedS)) {
+    std::printf("elapsed_s=%.1f\n", elapsedS);
   }
   for (const char *k : {"pcie_link_downgrades", "pcie_link_degraded_samples", "pcie_link_samples",
                         "pcie_aer_correctable", "pcie_aer_correctable_per_hour", "pcie_aer_uncorrectable",

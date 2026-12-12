@@ -50,7 +50,7 @@ sample is counted (`pcieLinkDegradedSamples`) but is not a downgrade: one
 sample can land on a power-state transition, and exit 1 is never retried.
 
 The first `BURNIN_PCIE_WARMUP_S` (default 5, at most a quarter of the window)
-is not recorded. Devices run concurrently by default
+is not recorded, except that the AER window starts before it. Devices run concurrently by default
 (`BURNIN_DEVICE_CONCURRENCY=sequential` divides the window instead), which is
 the shared root-complex and switch load a real workload applies — and why the
 per-device bandwidth on a full board is lower than one device alone. Calibrate
@@ -92,6 +92,7 @@ without it `xid_source=none` and the kernel-log keys are omitted.
 | `pcie_link_downgrades` | `pcieLinkDowngrades` | Sum | confirmed episodes below the expected link — gate `Equal 0` |
 | `pcie_link_degraded_samples` | `pcieLinkDegradedSamples` | Sum | samples below it, confirmed or not |
 | `pcie_link_samples` | `pcieLinkSamples` | Min | samples that read the link |
+| `elapsed_s` | `elapsedS` | (see below) | the window the run can claim |
 | `pcie_aer_correctable` | `pcieAerCorrectable` | Sum | correctable AER errors at both ends over the window |
 | `pcie_aer_correctable_per_hour` | `pcieAerCorrectablePerHour` | Max | the same as a rate — **gate a ceiling** |
 | `pcie_aer_uncorrectable` | `pcieAerUncorrectable` | Sum | non-fatal + fatal at both ends — gate `Equal 0` |
@@ -108,6 +109,29 @@ undercount as the board's total. A gate on an omitted key fails closed.
 The drift series is the `pcie-series.jsonl` artifact: one line per sample per
 device (`t`, `h2dGBs`, `d2hGBs`, `linkGTs`, `linkWidth`), thinned evenly to
 stay inside the artifact budget, with a header line saying so.
+
+## Segmented soaks (`spec.soak`)
+
+The kind may be segmented. Each segment is a fresh process with its own window,
+so every figure above is that segment's: the AER counts are deltas from a
+baseline read at the segment's first copy, before the warm-up (the link
+training up from idle at the start of each segment is inside the window), the
+link-state counts are that segment's samples, and the bandwidth figures are
+that segment's. The operator folds them by each metric's registered rule:
+the counts `Sum`, the bandwidth floors `Min`, the correctable rate `Max`.
+
+- `elapsed_s` is the window the run can claim: the shortest measured device's
+  loaded time when devices run concurrently, their sum when sequential. A
+  segment that exits 0 below 95% of its window is interrupted, not passed, and
+  a run that measured no device prints no `elapsed_s`.
+- `BURNIN_SOAK_SEGMENT_SEED` varies the copy pattern between segments, so the
+  soak does not send the same buffer for a week. Unset (an unsegmented run) is
+  the original pattern; a value that does not parse is exit 3.
+- Not covered: AER errors that accrue in the gap between two segments' pods,
+  when the link is idle. A segment's baseline is read when it starts.
+- A downgrade episode is confirmed within one segment; one that straddles a
+  boundary is still counted in `pcieLinkDegradedSamples`, and is confirmed
+  again by the next segment if it persists.
 
 ## Exit codes
 
@@ -128,6 +152,7 @@ stay inside the artifact budget, with a header line saying so.
 | `BURNIN_PCIE_DOWNGRADE_SAMPLES` | 2 | consecutive degraded samples that make a downgrade |
 | `BURNIN_PCIE_WARMUP_S` | 5 | unrecorded warm-up |
 | `BURNIN_PCIE_AER_COR_MAX_PER_HOUR` | unset | runner-level ceiling on the correctable rate; the profile may gate `pcieAerCorrectablePerHour` instead |
+| `BURNIN_SOAK_SEGMENT_SEED` | unset | set by the operator on a segmented soak; varies the copy pattern |
 | `BURNIN_SYSFS_ROOT` | `/sys` | where sysfs is read |
 | `BURNIN_KMSG_PATH` | `/dev/kmsg` | where the kernel log is read |
 

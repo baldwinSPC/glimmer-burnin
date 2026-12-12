@@ -688,6 +688,9 @@ var soakKinds = map[TestKind]bool{
 	KindMemoryStress: true,
 	KindCPUBench:     true,
 	KindP2PLinkSoak:  true,
+	// Reports elapsed_s, and every link and AER figure it prints is a delta
+	// over its own window, so each segment is a window of the soak (#966).
+	KindPCIeLinkSoak: true,
 }
 
 // CanSoak reports whether spec.soak may segment this kind.
