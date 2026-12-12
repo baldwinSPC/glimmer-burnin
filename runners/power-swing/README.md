@@ -381,6 +381,180 @@ window-scoped watch — `/dev/kmsg` reachable via `spec.runner.hostPaths`, which
 degrades honestly (`xid_source=none`, `xidEvents` omitted) rather than
 fabricating a zero when it is not mounted.
 
+## Pulse mode — synchronised millisecond load steps
+
+`BURNIN_POWER_SWING_MODE=pulse` replaces the seconds-scale GEMM swing with a
+step train: every device on the node goes idle → full → idle on one shared
+millisecond grid, so the board's power path sees the SUM of the steps at the
+same instant. The default mode (`soak`, or unset) is unchanged.
+
+**This mode is built to provoke a power-delivery fault.** A VRM that cannot
+slew, a PSU that sags, or a rail that trips when every GPU steps together is
+what it is looking for. `maxConcurrentNodes` (and #861's `maxHighNodes`, once
+merged) decides how many nodes on one feed step at once; start with one.
+
+### How a step is made
+
+One host thread per device. Each computes the same grid from one anchor
+(edge *k* = anchor + *k* × period), sleeps to 200 µs before the edge, spins
+the rest, and launches an in-house FMA kernel on every SM that runs until
+`edge + on-phase` on the device's global timer and then exits. The off-phase
+has no kernel in flight. Each step's host-side lateness against its edge is
+measured and reported; every device targets the same edges, so the worst
+lateness also bounds the skew between devices.
+
+The kernel checks itself: each thread runs eight fused-multiply-add chains
+whose end values the host computes in advance with `std::fmaf` (IEEE 754 makes
+a correctly rounded FMA exact), and any other result is a miscompare.
+
+**Across nodes.** When `BURNIN_SYNC_START_UNIX_NS` is set (#861's power-sync
+annotation injects it), the grid is anchored to that epoch on `CLOCK_REALTIME`
+and every node steps in phase. A node that starts late joins at the next grid
+point. Phase offsets are not applied in this mode, so every node steps
+together. Alignment is only as good as the nodes' clock agreement, which must
+be well under the period. Without the variable the grid is node-local
+(`CLOCK_MONOTONIC`).
+
+### Configuration
+
+| env | default | meaning |
+|---|---|---|
+| `BURNIN_POWER_SWING_MODE` | `soak` | `pulse` selects this mode; anything else but `soak` is an Error |
+| `BURNIN_POWER_PULSE_PERIOD_MS` | 100 | one idle→full→idle step; 2 to 10000 |
+| `BURNIN_POWER_PULSE_DUTY_PCT` | 50 | share of the period at full load; 1 to 99 |
+| `BURNIN_POWER_PULSE_SAMPLE_INTERVAL_MS` | 20 | NVML is read at most this often, once late in an on-phase and once late in the following off-phase |
+| `BURNIN_DURATION_SECONDS` | 900 | wall-time budget, counted from start, or from the shared start when it is still ahead |
+| `BURNIN_SYNC_START_UNIX_NS` | unset | shared grid anchor (see above) |
+| `BURNIN_SYNC_BARRIER_PORT` | 29411 | Group scope: the port rank 0's start barrier listens on |
+| `BURNIN_SYNC_BARRIER_TIMEOUT_S` | 240 | Group scope: how long a rank waits at the barrier for the rest; 10 to 280 |
+| `BURNIN_SYNC_BARRIER_LEAD_MS` | 2000 | Group scope: how far ahead of the release the shared start is set; 500 to 15000 |
+
+Out-of-range values are **refused** (Error), not clamped: the period and duty
+are the test. Both phases must be at least 1 ms, and the duration must fit at
+least 10 steps after a 500 ms lead and one period of waiting.
+
+At short periods the NVML reads themselves can make the next edge late; that
+lateness is reported, not hidden. Raise the sample interval if
+`pulseStepLagMaxMs` is dominated by it.
+
+### Verdict
+
+Fail (exit 1), in this order, stopping every device at the first:
+
+1. a device NVML reports lost or needing a reset (`pulseLostDevices`)
+2. a kernel-log Xid whose PCI address names a device under test
+   (`pulseXidEvents`; needs `/dev/kmsg`, see thermal-soak's README)
+3. an uncorrectable volatile ECC error during the steps (`pulseEccUncorrected`)
+4. the enforced power limit falling below its idle value: the platform
+   capping the board (`pulsePowerCapDrops`)
+5. a hardware-slowdown or power-brake throttle bit asserting that was not
+   asserted at idle (`pulseHwSlowdownEvents`). Software power capping is not
+   counted.
+6. a miscompare or non-finite result from the self-checking kernel
+
+Each of these is an event the run observed, so this mode needs no fleet
+baseline to fail a node. The default mode stays thresholdless.
+
+Error (exit 3): a CUDA error that nothing corroborates (no lost device, no
+attributed Xid), fewer than 10 completed steps, or a configuration problem.
+Skip (exit 2, `POWER_SWING_SKIP`): no accelerator visible, or a device in MIG
+mode.
+
+### Metrics
+
+| raw key | canonical | gate? | |
+|---|---|---|---|
+| `pulse_lost_devices` | `pulseLostDevices` | Equal 0 | devices lost or needing reset |
+| `pulse_xid_events` | `pulseXidEvents` | Equal 0 | Xids attributed to a device under test; omitted without `/dev/kmsg` |
+| `pulse_ecc_uncorrected` | `pulseEccUncorrected` | Equal 0, `RequiredIfMeasurable` | `n/a` on a part with no ECC (GB10) |
+| `pulse_power_cap_drops` | `pulsePowerCapDrops` | Equal 0, `RequiredIfMeasurable` | `n/a` where no power limit is reported (GB10) |
+| `pulse_hw_slowdown_events` | `pulseHwSlowdownEvents` | Equal 0, `RequiredIfMeasurable` | `n/a` where throttle reasons are unsupported |
+| `miscompares`, `nonfinite_count` | `miscompares`, `nonfiniteCount` | Equal 0 | the kernel's self-check |
+| `pulse_steps` | `pulseSteps` | evidence | steps completed by every device |
+| `pulse_missed_steps` | `pulseMissedSteps` | evidence | grid steps skipped because the host was over half an on-phase late |
+| `pulse_edges_per_second` | `pulseEdgesPerSecond` | evidence | achieved edges per second |
+| `pulse_step_lag_max_ms`, `pulse_step_lag_mean_ms` | `pulseStepLagMaxMs`, `pulseStepLagMeanMs` | evidence | host-side lateness against the grid |
+| `pulse_power_on_w`, `pulse_power_off_w`, `pulse_power_delta_w` | `pulsePowerOnW`, `pulsePowerOffW`, `pulsePowerDeltaW` | evidence | node power late in each phase, summed over devices, and the step between them |
+| `pulse_power_delta_min_device_w` | `pulsePowerDeltaMinDeviceW` | evidence | smallest single-device step; near 0 means a device is not stepping |
+| `pulse_min_clock_pct` | `pulseMinClockPct` | evidence | lowest on-phase SM clock, % of rated boost |
+| `pulse_cuda_errors`, `pulse_xid_unattributed` | `pulseCudaErrors`, `pulseXidUnattributed` | evidence | |
+| `power_swing_mode`, `pulse_sync`, `pulse_period_ms`, `pulse_duty_pct` | | evidence | configuration, echoed before the run |
+| `sync_barrier_ranks`, `sync_barrier_skew_bound_ms`, `sync_barrier_clock_offset_max_ms` | `syncBarrierRanks`, `syncBarrierSkewBoundMs`, `syncBarrierClockOffsetMaxMs` | evidence | Group scope, rank 0 only: ranks that met, the worst start skew between any two, and the largest clock offset the barrier corrected |
+| `sync_barrier_wait_ms` | `syncBarrierWaitMs` | evidence | Group scope: time this rank waited at the barrier |
+
+**`pulsePowerDeltaW` is a lower bound.** NVML averages board power over a
+window longer than a millisecond phase on most parts, so the delta shrinks
+toward zero as the period shortens. It shows that the devices are stepping;
+it does not measure the edge.
+
+Metrics are re-emitted every `BURNIN_SOAK_PROGRESS_INTERVAL_S` (default 15 s)
+and at the end, so a log cut off partway through still parses into a
+snapshot. Pulse mode reports node-level folds only. It does not write the soak
+engine's per-device artifact or telemetry series.
+
+### Across a rack: Group scope
+
+At `scope: Group` every target node is one rank, and the ranks start the grid
+together. Each rank sets its devices up and holds them idle, then checks in
+with rank 0 over TCP (`BURNIN_ROOT_HOST`, port `BURNIN_SYNC_BARRIER_PORT`).
+Rank 0 pings each rank eight times and keeps the exchange with the smallest
+round trip, which gives that rank's clock offset to within half the round
+trip. Once **every** rank has checked in, rank 0 picks a start
+`BURNIN_SYNC_BARRIER_LEAD_MS` ahead and sends each rank that instant on the
+rank's own clock. So no rank steps until all are present, and the alignment
+does not depend on NTP: `syncBarrierSkewBoundMs` is the measured worst start
+skew between any two ranks (the two largest per-rank bounds added). Host-side
+step lateness (`pulseStepLagMaxMs`) comes on top.
+
+`BURNIN_SYNC_START_UNIX_NS` set on a Group rank is an Error: the barrier picks
+the start, and two anchors would split the grid. A rank that cannot reach rank
+0, or a rank 0 that does not see every rank within
+`BURNIN_SYNC_BARRIER_TIMEOUT_S`, exits Error and names the missing ranks.
+
+The operator refuses a Group-scope power-swing at start, before any cordon or
+pod, unless:
+
+- the runner is in pulse mode (the soak mode has no barrier);
+- the BurnInRun carries `burnin.glimmer.ai/rack-power-budget-watts`, a positive
+  whole number of watts;
+- every target Node carries `burnin.glimmer.ai/power-watts`, whole watts, and
+  the targets' draws sum to no more than the budget.
+
+Stage the amplitude through the target list: two nodes first, then more, run by
+run, while the budget allows. `config/samples/power-pulse-rack.yaml` is a
+worked example.
+
+**Verdict.** Each rank judges its own devices exactly as at Node scope (the
+Fail list above). The Group fold is the rack's result: Fail if any rank failed,
+with a message naming each rank's node and verdict, and the metrics combined
+across ranks. The fault counters and the power figures are summed, so
+`pulsePowerDeltaW` is the rack's step as NVML saw it, lateness takes the
+maximum, and clocks and step counts the minimum. The result names every node,
+as every Group result does.
+
+### What needs hardware
+
+Nothing in pulse mode has run on a GPU. CI compiles it with `nvcc`, and the
+grid, attribution, self-check reference and verdict order are unit-tested in
+`pulse_core_test.cc`. Still to do on real parts:
+
+- **GB300 / B300 (HGX and NVL72)**: run a 100 ms and a 10 ms period on a full
+  board and line the step train up against the PSU and BMC power logs
+  (Redfish `PowerSubsystem` / power-shelf telemetry). Confirm that the
+  platform's response to a step (EDPp, power brake) shows up in
+  `pulsePowerCapDrops` or `pulseHwSlowdownEvents` when it happens, and that a
+  healthy board passes.
+- Measure the real step amplitude against `pulsePowerDeltaW` to find the
+  period below which NVML stops seeing the steps on each part.
+- Confirm the FMA load draws enough power to make a step worth having. It is
+  lighter than the GEMM, by design: it starts and stops within microseconds.
+- **MI355**: this mode is NVIDIA-only. The ROCm port (#882's power-swing-rocm)
+  has the seconds-scale swing only. A pulse port needs the same grid, an amdgpu
+  power-cap and RAS read, and its own hardware pass.
+- Cross-node: check a Group-scope run's alignment across a rack against BMC
+  or power-shelf timestamps, and that `syncBarrierSkewBoundMs` holds against
+  them. The barrier is tested on loopback only (`rack_barrier_test.cc`).
+
 ## Telemetry series and clock drift
 
 This runner shares `soak_core.cuh` and `soak_series.h` with thermal-soak, so it

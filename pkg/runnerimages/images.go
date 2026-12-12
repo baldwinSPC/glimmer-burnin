@@ -523,6 +523,9 @@ func WithoutDefault() []contract.TestKind {
 		// #685: source and a CI-built image, never run on hardware. No pin
 		// until a tag has been verified on a real fabric.
 		contract.KindFabricBW,
+		// #649: source only. Neither the image nor the kernel has been built or
+		// run on real hardware yet, so no tag exists to default to.
+		contract.KindVRAMPattern,
 	}
 }
 

@@ -100,13 +100,14 @@ scarce resource, which is time on silicon.
 | TestKind | Measures | Scope | NVIDIA | AMD | Intel | Status |
 |---|---|---|---|---|---|---|
 | `compute-smoke` | FP4 block-scaled GEMM, exact instruction path | Node | shipped | — | — | shipped (burst-only) |
-| `gemm-sweep` | GEMM across FP64→FP4/INT8 | Node | shipped | later | — | shipped (image published, #350) |
+| `gemm-sweep` | GEMM across FP64→FP4/INT8 | Node | shipped | in tree | — | shipped (image published, #350) |
 | `gpu-burn` | Sustained compute, SDC detection | Node | shipped | later | — | shipped |
 | `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | later | — | shipped |
 | `clockprobe` | Sustained clock under load | Node | shipped | later | — | shipped |
-| `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | — | — | in tree, not hardware-verified · [#166] |
+| `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | in tree | — | in tree, not hardware-verified · [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | planned | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
+| `vram-pattern` | Device memory patterns over the VRAM the soak never touches | Node | in tree | in tree | — | in tree, not hardware-verified · [#649] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
@@ -336,6 +337,7 @@ because a runner image is executed by a node's readiness gate and a bad tag
 degrades a whole fleet at once. Published tags are immutable; a fix is a new
 version, never a re-push.
 
+[#649]: https://github.com/baldwinSPC/glimmer-burnin/issues/649
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139
 [#140]: https://github.com/baldwinSPC/glimmer-burnin/issues/140

@@ -40,8 +40,8 @@ type ifreq struct {
 func ethtoolCall(fd int, iface string, buf []byte) error {
 	var ifr ifreq
 	copy(ifr.name[:15], iface)
-	ifr.data = unsafe.Pointer(&buf[0])
-	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(&ifr)))
+	ifr.data = unsafe.Pointer(&buf[0])                                                                     //nolint:gosec // G103: SIOCETHTOOL ioctl ABI
+	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(&ifr))) //nolint:gosec // G103: SIOCETHTOOL ioctl ABI
 	if e != 0 {
 		return e
 	}
@@ -170,8 +170,12 @@ func readDrvinfo(ifname string) (driver, firmware string, err error) {
 	defer func() { _ = syscall.Close(fd) }() // an ioctl socket; nothing was written
 
 	info := &ethtoolDrvinfo{cmd: ethtoolGDrvinfo}
-	req := &ifreq{data: unsafe.Pointer(info)}
+	// G103: SIOCETHTOOL takes a pointer to an ifreq whose data field points at
+	// the ethtool command; the kernel ABI has no form without unsafe.Pointer.
+	// Both structs are Go-allocated and live for the whole call.
+	req := &ifreq{data: unsafe.Pointer(info)} //nolint:gosec // G103: ioctl ABI, see above
 	copy(req.name[:], ifname)
+	//nolint:gosec // G103: ioctl ABI, see above
 	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(req))); errno != 0 {
 		return "", "", errno
 	}

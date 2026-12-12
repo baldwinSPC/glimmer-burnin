@@ -226,6 +226,11 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseDCGMDurationBelowLevel(p.Tests, 0); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	// And the host-access deny-lists, which nothing else checks here: these
+	// files never pass an apiserver's CEL rules.
+	if err := plan.RefuseUnsafeHostAccess(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	return p, warnings, nil
 }
 

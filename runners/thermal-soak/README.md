@@ -512,6 +512,8 @@ on.**
 | `BURNIN_SOAK_PROGRESS_INTERVAL_S` | 15 | how often the full metric block is re-emitted, clamped to [5, 3600] |
 | `BURNIN_SOAK_HANG_FLOOR_S` | 300 | the kernel-hang watchdog's floor: a kernel in flight longer than max(floor, 50 x the device's mean kernel time) — 2 x floor before the first completes — ends the run `_ERROR: KernelHang` (exit 3); clamped to [30, 86400], `0` turns it off (`hang_watch.h`) |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | 0 | **self-test only** — see below |
+| `BURNIN_LOAD_RAMP_SECONDS` | 0 (off) | bring each device up to full load in steps over this many seconds instead of at once (#761); the operator stamps it from a run's `burnin.glimmer.ai/load-shaping` annotation. The ramp is inside the window, counted as warm-up and not sampled, and is shortened to half the device window. Echoed as `load_ramp_s` |
+| `BURNIN_LOAD_RAMP_STEPS` | 4 | how many equal steps the ramp takes, in [1, 20]. Each step's share of full load is applied as a duty cycle over a 1 s period, each device on its own phase so a node's devices fill the period between them (`load_ramp.h`). Echoed as `load_ramp_steps` |
 
 A value that cannot be parsed is a configuration Error, not a default: guessing
 would run a different test than the one that was asked for while reporting
@@ -709,3 +711,44 @@ how long a soak runs is a scheduling choice, not a property of the part.
 
 Shared byte-for-byte with gpu-burn and power-swing through `soak_series.h`,
 whose unit test lives in `runners/gpu-burn/soak_series_test.cc`.
+
+## The device log: buckets and events, in UTC
+
+Beside `telemetry.jsonl`, every soak engine (this one, gpu-burn, power-swing
+and both ROCm soaks) emits a fenced `devlog.ndjson` artifact (#755), bounded to
+96 KiB. Its first line is a header carrying `"schema":1`; every other line is
+either
+
+- a **bucket**: one device's count and `[min, mean, max]` of temperature,
+  power, SM clock and per-kernel throughput (`tflops`: the slowest, mean and
+  fastest kernel that completed in the window), with the OR of the throttle
+  masks seen in it and the window's first and last reading as UTC timestamps;
+  or
+- an **event**: a throttle-mask transition, a gap in the sampler, new data
+  miscompares, a rise in the ECC error count (NVIDIA), or a kernel fault line
+  verbatim (NVIDIA Xid; amdgpu reset and uncorrectable-RAS lines on ROCm,
+  matched with the same patterns the ROCm verdict counts), each with the UTC
+  time it was observed.
+
+When a device's buckets fill, neighbours merge and the width doubles, so a
+week-long soak keeps the whole run at a coarser resolution, and a short
+excursion is still the max of whatever bucket now covers it, which plain
+subsampling cannot promise. Events keep the first and the last of the run and
+count what was dropped between them; throttle transitions are kept apart so a
+chattering power cap cannot push a miscompare out. A field the driver did not
+return is omitted, never written as zero. ROCm buckets carry no throttle mask.
+
+fabric-soak, memory-stress and memory-retention emit the same artifact from a
+Go copy (`devlog.go`, byte-identical in the three): per-window bandwidth and
+failed or refused windows with port-counter rises; stressapptest's hardware
+errors and final status; per-pattern bit flips and verify time.
+
+In-cluster, a run's artifacts share one 900 KiB ConfigMap. When a pod's
+evidence would not fit, the operator evicts the MIDDLE of the record first:
+the first and latest segment of each result, every non-passing segment and
+the one before it are never evicted, and an evicted ref keeps its name, size
+and digest with a note saying it was given up for space.
+
+Shared byte-for-byte through `devlog.h`, unit-tested by
+`runners/gpu-burn/devlog_test.cc` and, through the real `pkg/runner` parser and
+a JSON decoder, by `runners/devlog_test.go`.

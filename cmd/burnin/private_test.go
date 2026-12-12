@@ -114,16 +114,22 @@ spec:
 
 func planFor(t *testing.T, image, hostPath string) localrun.Plan {
 	t.Helper()
+	p, err := tryPlanFor(t, image, hostPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func tryPlanFor(t *testing.T, image, hostPath string) (localrun.Plan, error) {
+	t.Helper()
 	suite := strings.Replace(strings.Replace(policySuite, "%s", image, 1), "%s", hostPath, 1)
 	s, err := loadSuite([]string{writeSuite(t, suite)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, _, err := s.buildPlan("", "n1", 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
+	return p, err
 }
 
 func TestCheckPolicyRefusesASuiteThatNamesAnUnsafeImageOrMount(t *testing.T) {
@@ -137,7 +143,16 @@ func TestCheckPolicyRefusesASuiteThatNamesAnUnsafeImageOrMount(t *testing.T) {
 		{pinned, "/var/run/docker.sock", "control socket"},
 		{pinned, "/home/u", "outside the allowed host paths"},
 	} {
-		err := checkPolicy(planFor(t, tc.image, tc.path), pol)
+		p, err := tryPlanFor(t, tc.image, tc.path)
+		if err != nil {
+			// The plan's own host-access deny-list (pkg/plan) can refuse first;
+			// that is the same outcome, one step earlier.
+			if !strings.Contains(err.Error(), `"smoke"`) {
+				t.Errorf("image %q path %q: plan refused without naming the test: %v", tc.image, tc.path, err)
+			}
+			continue
+		}
+		err = checkPolicy(p, pol)
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "test smoke") {
 			t.Errorf("image %q path %q: err = %v, want %q naming the test", tc.image, tc.path, err, tc.want)
 		}

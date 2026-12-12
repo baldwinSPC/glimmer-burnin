@@ -36,8 +36,8 @@ answer.** Two precisions, gated independently:
 
 | Precision | Path | Why it is here |
 |---|---|---|
-| bf16 | `v_wmma_f32_16x16x16_bf16` | what inference on this hardware actually runs |
-| fp16 | `v_wmma_f32_16x16x16_f16` | the older path much software still reaches for |
+| bf16 | `v_wmma_f32_16x16x16_bf16` (gfx11) / `v_mfma_f32_16x16x16bf16_1k` (CDNA) | what inference on this hardware actually runs |
+| fp16 | `v_wmma_f32_16x16x16_f16` (gfx11) / `v_mfma_f32_16x16x16f16` (CDNA) | the older path much software still reaches for |
 
 A part can pass one and fail the other, so both must pass; a partial pass is a
 **FAIL** naming the precision that failed, never a pass with a footnote.
@@ -64,11 +64,28 @@ instructions as gfx1100, and clang exposes them as builtins for the whole
 pattern this hardware keeps producing, where AMD's own libraries lag the APU
 (compare `amd-smi` reporting N/A on gfx1151 while the kernel has the data).
 
-So the kernels call the wave32 builtins directly. The cost is real and worth
-stating: rocWMMA would have covered CDNA's MFMA from the same source, and these
-builtins cover gfx11 only. **CDNA parts are not covered by this image** and are
-reported as an Error (hardware unjudged), never a Skip. The alternative was a
-runner that cannot measure the hardware it was written for.
+So the gfx11 kernels call the wave32 builtins directly. rocWMMA would have
+covered CDNA's MFMA from the same source, so CDNA has its own second kernel path
+(next section) rather than rocWMMA.
+
+## CDNA: the MFMA path
+
+On gfx90a, gfx94x and gfx950 the runner issues `v_mfma_f32_16x16x16f16` and
+`v_mfma_f32_16x16x16bf16_1k` from one **wave64**, through the compiler's
+`__builtin_amdgcn_mfma_*` builtins, on the same inputs and against the same host
+reference as the WMMA path. Which path runs is decided per device from its own
+arch (`matrixPathFor` in `gfx_gate.h`) and the reported wavefront width must
+match the path's (32 for WMMA, 64 for MFMA), or the device is an Error.
+
+The lane layout is `tile_layout.h`, **copied byte-for-byte from
+`gemm-sweep-rocm`** and held identical by `sharedsource_test.go`. Parts that are
+in scope for matrix cores but have no kernel here (gfx908 lacks the `bf16_1k`
+form; gfx12 uses other WMMA builtins) are an Error, never a Skip.
+
+The image builds for gfx1151, gfx1100 and **gfx942** by default; gfx90a and
+gfx950 have guarded kernels but are not built until a build adds them to
+`GPU_TARGETS`. The Dockerfile refuses to build unless each target's device
+assembly contains the matrix instruction its kernels claim.
 
 ## The fragment layout is unit-tested
 
@@ -84,6 +101,10 @@ HIP in it, and `wmma_tile_test.cc` checks it as a permutation without a GPU:
 - both halves of the wave load the same fragments — the wave32 form, asserted so
   a "fix" that makes them differ fails;
 - a **simulated wave** in plain C++ reproduces the reference GEMM end to end.
+
+`mfma_tile_test.cc` does the same for the wave64 MFMA layout (`tile_layout.h`):
+a simulated wave64 reproduces `referenceGemm` on the runner's own inputs, every
+output is written once, and a deliberately wrong layout is shown to be rejected.
 
 ## The three arch questions
 
@@ -171,8 +192,10 @@ the multi-device engine was written.
 - **No published image, no registered default** — publication is hardware-gated
   by policy, and `pkg/runnerimages` lists nothing before it is published.
 - **linux/amd64 only** (issue #319 covers teaching the publish workflow).
-- **CDNA (MFMA) is not covered** — a follow-up, blocked on rocWMMA supporting
-  gfx1151 or on a second MFMA kernel path.
+- **The CDNA MFMA path has not run on hardware** — an MI300X run is required
+  before this image is published or pinned. `mfma_tile_test.cc` replays the
+  lane layout against the host reference, but only silicon confirms that the
+  documented layout is the real one; a wrong layout would FAIL a healthy part.
 - **No fault-injection macros**, unlike the CUDA compute-smoke. Its pair exists
   because its Skip path had never executed anywhere; here that path is covered
   by unit tests over `scopeOf`. Add them if the on-hardware pass finds the

@@ -119,6 +119,19 @@ var fabricFiles = []fabricFile{
 			"that file from `unused` for that reason.",
 	},
 	{
+		name:     "peers.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		reason: "the scheduled-peer allowlist every dial goes through: the rendezvous names one peer, " +
+			"and a runner that dials anything else has been handed an address by some other route. " +
+			"One rule for every fabric runner (tcp-baseline carries the same copy, held by " +
+			"runners/sharedsource_test.go), so no fork is declared.",
+	},
+	{
+		name:     "peers_test.go",
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		reason:   "the tests for the above, kept with it so each runner's copy is exercised in its own build.",
+	},
+	{
 		name:     "perftest.go",
 		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir},
 		reason: "the perftest output parser. nccl does not run perftest at all — it has results.go " +

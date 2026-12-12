@@ -57,6 +57,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"power-swing":        true,
 		"gpu-burn-rocm":      true,
 		"thermal-soak-rocm":  true,
+		"power-swing-rocm":   true,
 		"clockprobe":         true,
 		"clockprobe-rocm":    true,
 		"compute-smoke":      true,
@@ -65,13 +66,16 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		// hpl-mxp's solver binary reads its allocation through the header
 		// (probe) and folds every device's power and temperature through it
 		// (watch); the solve itself is one MPI rank per allocated device.
-		"hpl-mxp": true,
+		"hpl-mxp":         true,
+		"gemm-sweep-rocm": true,
 		// memory-bw's conversion is the allocation budget check around
 		// nvbandwidth (#431) — see noFoldTable below for why it carries no
 		// kDeviceFold table despite being CONVERTED. memory-bw-rocm's HIP loop
 		// got the full per-device conversion, mirroring clockprobe-rocm.
-		"memory-bw":      true,
-		"memory-bw-rocm": true,
+		"memory-bw":         true,
+		"memory-bw-rocm":    true,
+		"vram-pattern":      true,
+		"vram-pattern-rocm": true,
 	}
 
 	exempt := map[string]string{

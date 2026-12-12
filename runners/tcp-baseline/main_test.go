@@ -153,7 +153,7 @@ func TestAClientThatStartsFirstWaitsInsteadOfDying(t *testing.T) {
 	}()
 
 	start := time.Now()
-	if err := waitForListener("127.0.0.1", port, 10*time.Second); err != nil {
+	if err := waitForListener(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 10*time.Second); err != nil {
 		t.Fatalf("a listener that appeared after 300ms was not waited for: %v", err)
 	}
 	if time.Since(start) < 200*time.Millisecond {
@@ -169,7 +169,7 @@ func TestWaitingGivesUpEventuallyRatherThanHanging(t *testing.T) {
 	ln.Close()
 
 	start := time.Now()
-	if err := waitForListener("127.0.0.1", port, 1500*time.Millisecond); err == nil {
+	if err := waitForListener(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 1500*time.Millisecond); err == nil {
 		t.Fatal("waiting on a port nobody listens to succeeded")
 	}
 	if elapsed := time.Since(start); elapsed > 8*time.Second {

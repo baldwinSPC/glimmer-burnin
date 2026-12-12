@@ -314,6 +314,8 @@ load is one place for them to disagree.
 | `BURNIN_SOAK_PROGRESS_INTERVAL_S` | 15 | how often the full metric block is re-emitted, clamped to [5, 3600] |
 | `BURNIN_SOAK_HANG_FLOOR_S` | 300 | the kernel-hang watchdog's floor: a kernel in flight longer than max(floor, 50 x the device's mean kernel time) — 2 x floor before the first completes — ends the run `_ERROR: KernelHang` (exit 3); clamped to [30, 86400], `0` turns it off (`hang_watch.h`) |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | 0 | **self-test only** — see below |
+| `BURNIN_LOAD_RAMP_SECONDS` | 0 (off) | bring each device up to full load in steps over this many seconds instead of at once (#761); the operator stamps it from a run's `burnin.glimmer.ai/load-shaping` annotation. The ramp is inside the window, counted as warm-up and not sampled, and is shortened to half the device window. Echoed as `load_ramp_s` |
+| `BURNIN_LOAD_RAMP_STEPS` | 4 | how many equal steps the ramp takes, in [1, 20]. Each step's share of full load is applied as a duty cycle over a 1 s period, each device on its own phase so a node's devices fill the period between them (`load_ramp.h`). Echoed as `load_ramp_steps` |
 
 A value that cannot be parsed is a configuration Error, not a default.
 

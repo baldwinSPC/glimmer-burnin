@@ -222,6 +222,10 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 		// publish-workflow check are directory-keyed on BOTH sides and stay so.
 		kind, _ := kindForDir(d)
 		reads := false
+		root, rootErr := os.OpenRoot(d)
+		if rootErr != nil {
+			t.Fatalf("opening runners/%s: %v", d, rootErr)
+		}
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() || reads {
 				return err
@@ -247,7 +251,7 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 			if filepath.Base(path) == "device_fold.h" {
 				return nil
 			}
-			src, readErr := os.ReadFile(path)
+			src, readErr := readUnder(root, d, path)
 			if readErr != nil {
 				return readErr
 			}
@@ -256,6 +260,7 @@ func TestDurationIsHonouredOrDeclaredBurstOnly(t *testing.T) {
 			}
 			return nil
 		})
+		_ = root.Close()
 		if err != nil {
 			t.Errorf("walking runners/%s: %v", d, err)
 			continue
@@ -761,6 +766,10 @@ func TestEverySkipMarkerIsOneTheParserRecognises(t *testing.T) {
 	for _, d := range runnerDirs(t) {
 		found := map[string]bool{}
 		var suffixes, prefixes []string
+		root, rootErr := os.OpenRoot(d)
+		if rootErr != nil {
+			t.Fatalf("opening %s: %v", d, rootErr)
+		}
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() {
 				return err
@@ -773,7 +782,7 @@ func TestEverySkipMarkerIsOneTheParserRecognises(t *testing.T) {
 			if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "_test.cc") {
 				return nil
 			}
-			src, readErr := os.ReadFile(path)
+			src, readErr := readUnder(root, d, path)
 			if readErr != nil {
 				return readErr
 			}
@@ -790,6 +799,7 @@ func TestEverySkipMarkerIsOneTheParserRecognises(t *testing.T) {
 			prefixes = append(prefixes, markerPrefixesIn(string(src))...)
 			return nil
 		})
+		_ = root.Close()
 		if err != nil {
 			t.Errorf("walking runners/%s: %v", d, err)
 			continue
@@ -935,11 +945,14 @@ func TestDriverInjectionIsDeclaredWhereItIsNeeded(t *testing.T) {
 	amdAccelerator := map[string]string{
 		"clockprobe-rocm":    "drives the AMD accelerator through HIP; /dev/kfd and /dev/dri arrive from the amd.com/gpu device plugin, not from NVIDIA driver injection",
 		"compute-smoke-rocm": "runs a matrix-core GEMM through HIP; same device-plugin path, no NVIDIA driver injection",
+		"vram-pattern-rocm":  "writes and verifies patterns over device memory through HIP; same device-plugin path, no NVIDIA driver injection",
 		"memory-bw-rocm":     "measures copy paths and a STREAM triad through HIP; same device-plugin path, no NVIDIA driver injection",
 		"nccl-rocm":          "runs an RCCL all-reduce through HIP; same device-plugin path, no NVIDIA driver injection",
 		"thermal-soak-rocm":  "holds a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
 		"gpu-burn-rocm":      "holds a HIP SGEMM and checks it bitwise; same device-plugin path, no NVIDIA driver injection",
 		"hpl-mxp-rocm":       "runs rocHPL-MxP through HIP and rocBLAS; same device-plugin path, no NVIDIA driver injection",
+		"power-swing-rocm":   "duty-cycles a HIP SGEMM and samples sysfs; same device-plugin path, no NVIDIA driver injection",
+		"gemm-sweep-rocm":    "runs one HIP matrix-instruction GEMM per precision; same device-plugin path, no NVIDIA driver injection",
 	}
 
 	// Runners whose accelerator is Intel's. Same reasoning as amdAccelerator,
@@ -1022,7 +1035,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 	// the kind, and every vendor's image for a group-capable kind has to speak
 	// the rendezvous for that gate to be honest — so a variant directory is held
 	// to exactly the same requirement as the base one.
-	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true, burninv1alpha1.KindHPLMxP: true}
+	groupCapable := map[burninv1alpha1.TestKind]bool{burninv1alpha1.KindNCCL: true, burninv1alpha1.KindHPLMxP: true, burninv1alpha1.KindPowerSwing: true}
 
 	// BURNIN_ROOT_HOST is the discriminator, and picking the right one mattered:
 	// a first attempt keyed on BURNIN_RANK/BURNIN_NRANKS and failed, because
@@ -1035,8 +1048,18 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 	// actually joins a collective.
 	const rootVar = "BURNIN_ROOT_HOST"
 
+	// groupRefusers are images of a group-capable kind that do not implement
+	// that kind's Group form and refuse Group scope with an Error instead.
+	groupRefusers := map[string]string{
+		"power-swing-rocm": "no pulse mode, so no rack start barrier; only the CUDA power-swing joins a Group",
+	}
+
 	for _, d := range runnerDirs(t) {
 		var reads bool
+		root, rootErr := os.OpenRoot(d)
+		if rootErr != nil {
+			t.Fatalf("opening %s: %v", d, rootErr)
+		}
 		err := filepath.WalkDir(d, func(path string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() || strings.HasSuffix(path, "_test.go") {
 				return err
@@ -1052,7 +1075,7 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 			default:
 				return nil
 			}
-			body, rerr := os.ReadFile(path)
+			body, rerr := readUnder(root, d, path)
 			if rerr != nil {
 				return rerr
 			}
@@ -1061,12 +1084,20 @@ func TestGroupCapableRunnersReallyReadTheGroupContract(t *testing.T) {
 			}
 			return nil
 		})
+		_ = root.Close()
 		if err != nil {
 			t.Fatalf("walking %s: %v", d, err)
 		}
 
 		kind, _ := kindForDir(d)
 		switch {
+		case groupCapable[kind] && !reads && groupRefusers[filepath.Base(d)] != "":
+			// An image of a group-capable kind that cannot join the collective
+			// must REFUSE Group scope as an Error, never run it as Node scope.
+			if !sourceMentions(t, d, "BURNIN_NRANKS") {
+				t.Errorf("%s is listed in groupRefusers (%s) but no source reads BURNIN_NRANKS to refuse Group scope",
+					d, groupRefusers[filepath.Base(d)])
+			}
 		case groupCapable[kind] && !reads:
 			t.Errorf("%s implements kind %q, which is on the operator's groupCapableKinds list, but "+
 				"no non-test source in runners/%s reads %s. The operator will dispatch this image "+

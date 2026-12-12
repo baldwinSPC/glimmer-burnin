@@ -131,6 +131,8 @@ func TestWebhookErrorsNeverQuoteMoreThanTheHost(t *testing.T) {
 func TestWebhookResponseSnippetIsCappedAndScrubbed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
+		// Echoing the header back IS the test: the client must scrub it.
+		//nolint:gosec // G705: a test receiver, deliberately reflecting the token
 		_, _ = w.Write([]byte("bad auth: " + r.Header.Get("Authorization") + "\x1b[31m\n" + strings.Repeat("x", 4000)))
 	}))
 	defer srv.Close()

@@ -385,6 +385,15 @@ discovery label, is written only where none is set); a Rack- or Group-scope run
 that takes part of a scale-up domain is refused at start, from membership read
 uncached.
 
+**Who may test what is the operator's word, enforced at admission.** A
+cluster-scoped `BurnInPolicy` named `default` lists which nodes each namespace's
+runs may target, that namespace's ceilings, and facility ceilings across all
+runs. With no policy nothing is restricted; with one, every doubt refuses — an
+unlisted namespace, a node that cannot be read, a node whose power draw is
+unknown under a power budget. It is checked once, before the plan is pinned,
+and the ceilings a run was admitted under are kept in its status, where its
+author cannot raise them. A refusal never names another namespace's run.
+
 **What the run found is captured once, at start, and never re-derived.** Because
 a node is cordoned and released per wave, "was this node already cordoned when I
 got here?" would otherwise be re-asked several times per run and answered from
