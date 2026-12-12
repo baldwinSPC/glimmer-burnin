@@ -72,6 +72,10 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"memory-bw-rocm":    true,
 		"vram-pattern":      true,
 		"vram-pattern-rocm": true,
+		// #941: one verdict over every directed link among every allocated
+		// device; the fold names an end of the slowest link.
+		"p2p-link-soak":      true,
+		"p2p-link-soak-rocm": true,
 	}
 
 	exempt := map[string]string{

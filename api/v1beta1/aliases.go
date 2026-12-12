@@ -149,6 +149,7 @@ const (
 	KindMemoryStress                                 = v1alpha1.KindMemoryStress
 	KindNCCL                                         = v1alpha1.KindNCCL
 	KindPowerSwing                                   = v1alpha1.KindPowerSwing
+	KindP2PLinkSoak                                  = v1alpha1.KindP2PLinkSoak
 	KindTCPBaseline                                  = v1alpha1.KindTCPBaseline
 	KindThermalSoak                                  = v1alpha1.KindThermalSoak
 	LTE                                              = v1alpha1.LTE

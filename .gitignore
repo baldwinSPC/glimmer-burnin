@@ -53,6 +53,8 @@ cover.out
 /nccl-rocm
 /power-swing
 /power-swing-rocm
+/p2p-link-soak
+/p2p-link-soak-rocm
 /tcp-baseline
 /thermal-soak
 /thermal-soak-rocm

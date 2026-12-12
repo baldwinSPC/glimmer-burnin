@@ -79,6 +79,7 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindClockProbe:   {NonRoot: true, Why: gpuRuntime},
 	contract.KindGemmSweep:    {NonRoot: true, Why: gpuRuntime},
 	contract.KindVRAMPattern:  {NonRoot: true, Why: gpuRuntime},
+	contract.KindP2PLinkSoak:  {NonRoot: true, Why: gpuRuntime},
 }
 
 // PostureFor returns a kind's row, and the zero Posture for a kind with none.

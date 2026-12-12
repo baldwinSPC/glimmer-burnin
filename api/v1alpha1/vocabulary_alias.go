@@ -37,6 +37,7 @@ const (
 	KindDCGMDiag         = contract.KindDCGMDiag
 	KindThermalSoak      = contract.KindThermalSoak
 	KindPowerSwing       = contract.KindPowerSwing
+	KindP2PLinkSoak      = contract.KindP2PLinkSoak
 	KindNCCL             = contract.KindNCCL
 	KindIBWriteBW        = contract.KindIBWriteBW
 	KindGPUDirect        = contract.KindGPUDirect
