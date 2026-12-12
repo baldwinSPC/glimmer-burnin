@@ -5197,7 +5197,7 @@ var registry = map[string]Metric{
 	},
 	"amdBadPagesWindow": {
 		Name: "amdBadPagesWindow", Unit: UnitNone,
-		Description:  "count of VRAM pages amdgpu added to ras/gpu_vram_bad_pages during the window, any flag (reserved, pending or unreservable)",
+		Description:  "count of VRAM pages amdgpu added to ras/gpu_vram_bad_pages during the window, any flag (reserved, pending or unreservable), summed over the cards read. host-health prints it, and so does every -rocm runner around its own run (amd_ras.h, #953); a rise fails the node in the runner's own exit code",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,

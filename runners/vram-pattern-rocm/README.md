@@ -40,7 +40,9 @@ the kernel launch syntax and the device API differ.
 - **RAS.** `amd_ras.h` reads the amdgpu RAS counters per block around the
   whole run and prints `amd_ras_<block>_{ue,ce,de}_window` and
   `amd_ras_worst_card`. A rising ue or de turns a pass into a Fail; ce is
-  gated only by a profile. A block that cannot be read is omitted (#953).
+  gated only by a profile. A block that cannot be read is omitted (#953). It
+  also prints `amd_bad_pages_window`, the growth of `ras/gpu_vram_bad_pages`
+  (host-health's key); a page retired during the run is a Fail.
 - **Kernel log.** The soak family's `kmsg/kmsg_watch.h` watches `/dev/kmsg`
   over the device windows and prints the NVIDIA image's keys (`xid_source`,
   `xid_windows_watched`, `xid_count`, `xid_fatal_count`,

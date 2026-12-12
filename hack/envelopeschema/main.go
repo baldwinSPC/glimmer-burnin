@@ -75,6 +75,13 @@ func Generate() ([]byte, error) {
 	// Properties that are closed vocabularies in the contract package.
 	props := doc["properties"].(obj)
 	props["version"] = obj{"const": contract.Version}
+	// Any major, so the schema still parses a newer envelope far enough for a
+	// reader to see its major and refuse it (contract.CheckReadable).
+	props["schemaVersion"] = obj{
+		"type":        "string",
+		"pattern":     "^v[1-9][0-9]*$",
+		"description": "Envelope schema major, \"" + contract.SchemaVersion + "\" for this schema. Absent means v1. Refuse a major you do not understand.",
+	}
 	reasons := make([]string, 0, len(contract.Reasons))
 	for _, r := range contract.Reasons {
 		reasons = append(reasons, string(r))

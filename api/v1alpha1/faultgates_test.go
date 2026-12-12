@@ -72,6 +72,9 @@ var faultCounterEvidenceOnly = map[string]string{
 		"about cooling as about the part, with no measured ceiling",
 	"nodeCpuPackageThrottleEvents": nodeNotPublished + "; and throttling under a burn-in load says as much " +
 		"about cooling as about the part, with no measured ceiling",
+	"nodeUncleanStops": "reported only through the node agent's window sidecar (spec.nodeAgent), never by " +
+		"`burnin run`, so a shipped-sample gate fails every node without the agent closed; gate it Equal 0 in " +
+		"a profile that sets spec.nodeAgent (docs/node-agent.md)",
 }
 
 const nodeNotPublished = "node telemetry the operator does not publish yet, so a shipped-sample gate " +

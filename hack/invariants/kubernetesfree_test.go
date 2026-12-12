@@ -122,6 +122,13 @@ var kubernetesCoupled = map[string]string{
 	"pkg/plan": "Test holds api.BurnInTestSpec whole and ExpandVariants overlays " +
 		"api.TestVariant onto it; it is the profile-resolution half of the same " +
 		"execution vocabulary pkg/localrun is coupled through",
+	// The attempt verdict both dispatchers call (#646). Coupled for the same
+	// reason as pkg/plan: Outcome reads an api.BurnInTestSpec and returns the
+	// stored RunPhase, Violation and AppliedGate shapes, so it leaves this
+	// ledger with pkg/localrun and pkg/plan.
+	"pkg/engine": "Outcome reads api.BurnInTestSpec and returns api.RunPhase, " +
+		"api.Violation, api.NotEvaluated and api.AppliedGate, the execution " +
+		"vocabulary pkg/localrun and pkg/plan are coupled through",
 }
 
 func TestPublicPackagesDeclareWhatTheyCostAConsumer(t *testing.T) {

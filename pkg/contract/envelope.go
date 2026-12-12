@@ -14,7 +14,10 @@ package contract
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,14 +25,27 @@ import (
 // whose Version they do not recognise rather than guess at its shape.
 const Version = "burnin.glimmer.ai/v1alpha1"
 
+// SchemaVersion is the envelope schema this build writes, carried on the wire
+// as Envelope.SchemaVersion. It is "v" followed by SchemaMajor.
+//
+// v1 is a SUMMARY-ONLY envelope: every delivery carries the run's cumulative
+// state (phase, summary, every result, stage and pair-matrix fold), one per run
+// event as the outbox delivers it, so a consumer can act on any single
+// envelope without having seen the ones before it. Envelopes that carry only
+// what changed (deltas) were deferred to a later major by decision on
+// 2026-12-12, and must not be added within v1: a reader that treats each
+// envelope as the whole run would silently under-count from a delta.
+const SchemaVersion = "v1"
+
 // SchemaMajor is the major version of the envelope schema this build
-// understands, carried on the wire as Envelope.SchemaVersionMajor.
+// understands; SchemaVersion is its wire form.
 //
 // It increments only on a breaking change (a field removed, retyped or given a
-// new meaning). Additive changes do not move it. A reader ignores unknown
-// fields but refuses an envelope whose major is greater than this: it cannot
-// know what changed meaning, and guessing is how a measurement run gets read as
-// a certification.
+// new meaning, or an envelope that no longer carries the whole run, such as a
+// delta). Additive changes do not move it. A reader ignores unknown fields but
+// refuses an envelope whose major is greater than this: it cannot know what
+// changed meaning, and guessing is how a measurement run gets read as a
+// certification.
 const SchemaMajor = 1
 
 // Reason is why a delivery was sent. It exists so a receiver can tell a routine
@@ -400,35 +416,15 @@ type Progress struct {
 	CurrentNodes []string `json:"currentNodes,omitempty"`
 }
 
-// Delta is what changed since an earlier checkpoint of the same run.
-//
-// It is an ADDITIVE convenience on a checkpoint envelope that is still sent in
-// full: a consumer that ignores it loses nothing, and one that follows progress
-// can read the change without diffing. Absent on the first checkpoint, and
-// whenever the operator no longer holds the previous one (a restart); absence
-// means "not computed", never "nothing changed".
-type Delta struct {
-	// SinceSequence is the checkpoint sequence the change is measured from.
-	SinceSequence int `json:"sinceSequence"`
-	// Results carries only the metrics whose value differs from, or is new
-	// since, that checkpoint. A result with no such metric is left out.
-	Results []DeltaResult `json:"results"`
-}
-
-// DeltaResult is the changed metrics of one result, identified by Name and Nodes
-// as in Envelope.Results.
-type DeltaResult struct {
-	Name    string            `json:"name"`
-	Nodes   []string          `json:"nodes,omitempty"`
-	Metrics map[string]string `json:"metrics"`
-}
-
-// Envelope is the delivered document.
+// Envelope is the delivered document: a summary of the whole run at the moment
+// of one delivery. See SchemaVersion for why it is never a delta.
 type Envelope struct {
 	Version string `json:"version"`
-	// SchemaVersionMajor is the integer major of the schema, see SchemaMajor.
-	// Absent on envelopes from operators that predate it, which are major 1.
-	SchemaVersionMajor int `json:"schemaVersionMajor,omitempty"`
+	// SchemaVersion is the schema this envelope was written to, "v<major>"
+	// (SchemaVersion). The operator and the CLI always set it; it is absent on
+	// envelopes from releases that predate it, which are v1. A reader refuses a
+	// major it does not understand; see CheckReadable.
+	SchemaVersion string `json:"schemaVersion,omitempty"`
 
 	// Baseline says this run MEASURED rather than certified.
 	//
@@ -508,10 +504,6 @@ type Envelope struct {
 	// as "no suspects". It is ATTRIBUTION, never a verdict: Phase and Results
 	// already decide, and nothing here changes them.
 	PairMatrix []PairMatrixSummary `json:"pairMatrix,omitempty"`
-
-	// Delta is the change since the previous checkpoint. Only on a checkpoint;
-	// see Delta.
-	Delta *Delta `json:"delta,omitempty"`
 }
 
 // StageResult is one mixed-load stage's folded verdict on one node.
@@ -632,13 +624,51 @@ func (e *Envelope) Validate() error {
 }
 
 // CheckReadable refuses an envelope from a newer major schema than this build
-// understands. It is the whole of a reader's compatibility check: tolerant of
-// unknown fields, closed on the major version.
+// understands, and one whose schemaVersion it cannot parse. It is the whole of
+// a reader's compatibility check: tolerant of unknown fields, closed on the
+// major version.
 func (e *Envelope) CheckReadable() error {
-	if e.SchemaVersionMajor > SchemaMajor {
-		return &ValidationError{Field: "schemaVersionMajor", Reason: "envelope is schema major " + strconv.Itoa(e.SchemaVersionMajor) + " but this build understands up to " + strconv.Itoa(SchemaMajor) + "; upgrade to read it"}
+	major, err := ParseSchemaMajor(e.SchemaVersion)
+	if err != nil {
+		return &ValidationError{Field: "schemaVersion", Reason: err.Error()}
+	}
+	if major > SchemaMajor {
+		return &ValidationError{Field: "schemaVersion", Reason: "envelope is schema " + e.SchemaVersion + " but this build understands up to " + SchemaVersion + "; upgrade to read it"}
 	}
 	return nil
+}
+
+// ParseSchemaMajor returns the major of a schemaVersion string, "v<N>" with N
+// a positive integer and no leading zero. An empty string is 1: releases that
+// predate the field wrote v1 envelopes. Anything else is an error, never a
+// guess.
+func ParseSchemaMajor(v string) (int, error) {
+	if v == "" {
+		return 1, nil
+	}
+	digits, ok := strings.CutPrefix(v, "v")
+	if !ok || digits == "" || digits[0] == '0' || strings.TrimLeft(digits, "0123456789") != "" {
+		return 0, errors.New("schemaVersion " + strconv.Quote(v) + " is not of the form v<major>")
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil {
+		return 0, errors.New("schemaVersion " + strconv.Quote(v) + " is out of range")
+	}
+	return n, nil
+}
+
+// DecodeEnvelope decodes one envelope the way every reader should: unknown
+// fields are ignored, and an envelope from a newer major schema (or with an
+// unparseable schemaVersion) is refused rather than half-read.
+func DecodeEnvelope(data []byte) (*Envelope, error) {
+	var e Envelope
+	if err := json.Unmarshal(data, &e); err != nil {
+		return nil, err
+	}
+	if err := e.CheckReadable(); err != nil {
+		return nil, err
+	}
+	return &e, nil
 }
 
 // ValidationError names the offending field so a failure is actionable from a

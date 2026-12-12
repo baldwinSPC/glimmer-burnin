@@ -192,15 +192,57 @@ that does not fit, the sidecar reports the window as truncated. The operator
 then merges nothing and writes the reason into the test's result message, as
 it does for every window it does not merge.
 
+## A lock-up as run evidence: nodeUncleanStops
+
+A node that hard-locks mid-test takes its runner, its window and the agent
+down with it. What survives is the agent's persisted sample, which has no
+clean stop, and the next boot's new boot id. The agent turns each such pair
+into an **unclean stop** and keeps a bounded record of them (the last 16) in
+its state file, carried from boot to boot. `GET /v1/snapshot` serves it as
+`boots`, beside `previousBoot` with that boot's last kernel records.
+
+The operator passes the run's start to every window sidecar (`--since`). A
+window opened with a start reports one more metric, `nodeUncleanStops`: how
+many boots of this node ended without a clean stop since the run began. Each
+window reports the whole run so far, so once a node has come back from a
+lock-up every later test carries it. A profile gates it like any `node*`
+metric:
+
+```yaml
+thresholds:
+  - metric: nodeUncleanStops
+    comparison: Equal
+    value: "0"
+```
+
+A stop counts when the boot after it began at or after the run's start. A
+node that was already down when the run started and came back during it is
+counted too, because the record cannot place the stop more exactly.
+
+**Omitted, never zero.** The count is reported only when the record covers
+the whole run. It is omitted, and a gate on it fails closed, when:
+
+- the kernel's boot id is unreadable, so a reboot cannot be told from an
+  agent restart;
+- the record began after the run started: a new install, or a state file
+  that was lost or does not parse;
+- more than 16 stops overflowed the record past the run's start;
+- the window was opened without a start (`burnin agent window` with no
+  `--since`).
+
+The reason is in the sidecar's log. `burnin run` never reports this metric:
+it cannot outlive a reboot, so a gate on it fails closed there.
+
+The record assumes the agent runs on every boot, as both installs above do.
+It cannot see a crash during a boot the agent did not run in, or one after
+the agent was stopped by hand: a stop on SIGTERM is recorded as clean.
+
 ## Not yet
 
 This is part of #647. Each item below is a follow-up:
 
-- **Kernel records and the heartbeat as run evidence.** host-health could read
-  kernel records from the agent instead of needing its own privileged grant.
-  The operator could treat a stale heartbeat, or a previous boot without a
-  clean stop, as evidence on the run. Today only the node-telemetry windows
-  are read.
+- **host-health reading kernel records from the agent** instead of needing
+  its own privileged `/dev/kmsg` grant.
 - **In-process NVML** for host-health counters on large nodes, moved here from
   #624. It needs `dlopen`, which Go only gets through cgo. That is a build and
   image decision, so it is not taken here.

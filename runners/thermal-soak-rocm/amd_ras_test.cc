@@ -96,6 +96,15 @@ int main() {
 		check(!detail::ParseBlock("Query currently inaccessible\n", &c), "inaccessible is not a zero");
 		check(!detail::ParseBlock("ue: 1\n", &c), "ce missing refuses");
 		check(!detail::ParseBlock("ue: x\nce: 0\n", &c), "garbage refuses");
+
+		unsigned long long n = 99;
+		check(detail::ParseBadPages("", &n) && n == 0, "an empty bad-page list is zero pages");
+		check(detail::ParseBadPages("0x00001234 : 0x00001000 : R\n0x00005678 : 0x00001000 : P\n"
+		                            "0x00009abc : 0x00001000 : F\n", &n) && n == 3,
+		      "every flag counts as a retired page");
+		check(!detail::ParseBadPages("0x00001234 : 0x00001000 : X\n", &n), "an unknown flag refuses");
+		check(!detail::ParseBadPages("Query currently inaccessible\n", &n), "a non-list body refuses");
+		check(!detail::ParseBadPages("1234 : 0x00001000 : R\n", &n), "a pfn without 0x refuses");
 	}
 
 	// ── gfx942: an eight-card MI300X-shaped node, two cards visible to the pod ──
@@ -138,6 +147,7 @@ int main() {
 		check(has(out, "amd_ras_xgmi_wafl_ue_window=0"), "gfx942: a quiet block reads 0");
 		check(out.find("amd_ras_xgmi_wafl_de_window") == std::string::npos, "gfx942: no de line, no de metric");
 		check(has(out, "amd_ras_worst_card=0000:12:00.0"), "gfx942: worst card");
+		check(has(out, "amd_bad_pages_window=0"), "gfx942: an empty bad-page list at both ends reads 0");
 		std::string again;
 		check(w.Close(nullptr, &again) && again == why, "Close is idempotent");
 	}
@@ -189,9 +199,71 @@ int main() {
 		w.Open(r / "sys", r / "dev" / "dri");
 		std::FILE *f = std::tmpfile();
 		check(!w.Close(f, nullptr), "Absent never fails");
-		check(std::ftell(f) == 0, "Absent prints nothing");
+		std::rewind(f);
+		std::string out;
+		char buf[256];
+		while (std::fgets(buf, sizeof buf, f)) out += buf;
 		std::fclose(f);
+		check(out == "amd_bad_pages_window=n/a\n",
+		      "Absent prints no block key, and declares the bad-page count n/a: no ras/ at all");
 		check(Fold({{"a", Diff(CardRas{}, CardRas{})}}).state == State::Unknown, "unread is Unknown");
+	}
+
+	// ── gpu_vram_bad_pages: growth fails; n/a only when positively absent ───
+	{
+		const fs::path r = root / "badpages";
+		const fs::path a = card(r, "card0", "renderD128", "0000:21:00.0");
+		const fs::path b = card(r, "card1", "renderD129", "0000:22:00.0");
+		gfx942(a, 0, 0, 0, 0);
+		gfx942(b, 0, 0, 0, 0);
+		write(b / "ras" / "gpu_vram_bad_pages", "0x00000010 : 0x00001000 : R\n");
+
+		// Two pages retired on card1 (one reserved, one pending), ce only.
+		Window w;
+		w.Open(r / "sys", r / "dev" / "dri");
+		gfx942(b, 0, 3, 0, 0);
+		write(b / "ras" / "gpu_vram_bad_pages",
+		      "0x00000010 : 0x00001000 : R\n0x00000020 : 0x00001000 : R\n0x00000030 : 0x00001000 : P\n");
+		std::FILE *f = std::tmpfile();
+		std::string why;
+		check(w.Close(f, &why), "bad pages: a page retired during the test fails");
+		check(why.find("gpu_vram_bad_pages +2 (worst 0000:22:00.0)") != std::string::npos,
+		      "bad pages: reason names the growth and the card");
+		std::rewind(f);
+		std::string out;
+		char buf[256];
+		while (std::fgets(buf, sizeof buf, f)) out += buf;
+		std::fclose(f);
+		check(has(out, "amd_bad_pages_window=2"), "bad pages: growth summed across the pod's cards");
+
+		const CardRas startA = ReadCard(a), startB = ReadCard(b);
+		check(startA.badState == State::Value && startA.badPages == 0, "bad pages: empty list is Value 0");
+		check(startB.badState == State::Value && startB.badPages == 3, "bad pages: three entries read");
+
+		// A list that shrank (the table was reset) is omitted, not a zero.
+		write(b / "ras" / "gpu_vram_bad_pages", "0x00000010 : 0x00001000 : R\n");
+		NodeDelta n = Fold({{"a", Diff(startA, ReadCard(a))}, {"b", Diff(startB, ReadCard(b))}});
+		check(n.badState == State::Unknown && capture(n).find("amd_bad_pages_window") == std::string::npos,
+		      "bad pages: a list that shrank is omitted");
+
+		// An unreadable list at one end is omitted, and never fails.
+		write(b / "ras" / "gpu_vram_bad_pages", "garbage\n");
+		n = Fold({{"a", Diff(startA, ReadCard(a))}, {"b", Diff(startB, ReadCard(b))}});
+		check(n.badState == State::Unknown && !Judge(n, nullptr), "bad pages: a malformed list is omitted");
+
+		// One card with the list and one without disagree: omitted, not n/a.
+		fs::remove(b / "ras" / "gpu_vram_bad_pages");
+		const CardRas noListB = ReadCard(b);
+		check(noListB.badState == State::Absent, "bad pages: ras/ without the list is Absent");
+		n = Fold({{"a", Diff(startA, ReadCard(a))}, {"b", Diff(noListB, ReadCard(b))}});
+		check(n.badState == State::Unknown && capture(n).find("amd_bad_pages_window") == std::string::npos,
+		      "bad pages: cards that disagree are omitted");
+
+		// Every card has ras/ but no list: the driver keeps none, n/a.
+		fs::remove(a / "ras" / "gpu_vram_bad_pages");
+		n = Fold({{"a", Diff(ReadCard(a), ReadCard(a))}, {"b", Diff(noListB, ReadCard(b))}});
+		check(n.badState == State::Absent && has(capture(n), "amd_bad_pages_window=n/a"),
+		      "bad pages: no card keeps a list is n/a");
 	}
 
 	// ── no render nodes visible: every amdgpu card counts ───────────────────

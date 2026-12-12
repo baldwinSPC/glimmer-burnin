@@ -232,9 +232,30 @@ data survived intact.
 
 **Fail (1)** — **data corruption only, on that device.** Bytes that did not
 survive a host→device→host round trip, or a triad result that does not match
-the host reference, are a hardware verdict about that device. This is the sole
-path to exit 1, and a corruption fault on one device does not stop another
-device's own measurement.
+the host reference, are a hardware verdict about that device. A corruption
+fault on one device does not stop another device's own measurement. The other
+paths to exit 1 are a peer link under its floor (below), and the two
+whole-run memory-health checks that follow.
+
+**RAS and the kernel log (#953).** HIP surfaces an uncorrectable error only
+when a call happens to return it, so two more readers bracket the run:
+
+- `amd_ras.h` reads the amdgpu RAS counters per block, and
+  `ras/gpu_vram_bad_pages`, before and after. It prints
+  `amd_ras_<block>_{ue,ce,de}_window`, `amd_ras_worst_card` and
+  `amd_bad_pages_window` (host-health's key). A rising ue or de, or a page
+  retired during the run, is a Fail; ce is gated only by a profile. A block or
+  page list that cannot be read is omitted, and `amd_bad_pages_window=n/a` only
+  when no card keeps the list at all.
+- The soak family's `kmsg/kmsg_watch.h` watches `/dev/kmsg` over the device
+  windows and the peer matrix and prints the NVIDIA image's keys
+  (`xid_source`, `xid_windows_watched`, `xid_count`, `xid_fatal_count`,
+  `xid_fatal_other_devices`, `kernel_fatal_devices`). A fatal amdgpu line on a
+  device under test, or one that names no device, is a Fail. The watch needs
+  `/dev/kmsg` mounted with `privileged: true` and `runAsUser: 0`; without it
+  `xid_source=none` and the counts are omitted, so a gate on them fails
+  closed. On an Error or Skip only `xid_source` and the evidence keys are
+  printed, never a count.
 
 **Error (3)** — any HIP failure on that device, or a device where every
 interval fell under the timer's resolution. Hardware unjudged, retry

@@ -33,8 +33,9 @@ func TestRASWindowRelaysDeltasAndJudges(t *testing.T) {
 		failed  bool
 		wantErr bool
 	}{
-		{"quiet", "echo open\ncat >/dev/null\necho amd_ras_umc_ce_window=2\nexit 0\n", false, false},
-		{"ue rose", "echo open\ncat >/dev/null\necho amd_ras_umc_ue_window=1\necho 'RAS_WINDOW_FAIL: umc ue rose by 1'\nexit 1\n", true, false},
+		{"quiet", "echo open\ncat >/dev/null\necho amd_bad_pages_window=0\necho amd_ras_umc_ce_window=2\nexit 0\n", false, false},
+		{"page retired", "echo open\ncat >/dev/null\necho amd_bad_pages_window=1\necho 'RAS_WINDOW_FAIL: gpu_vram_bad_pages +1'\nexit 1\n", true, false},
+		{"ue rose", "echo open\ncat >/dev/null\necho amd_bad_pages_window=n/a\necho amd_ras_umc_ue_window=1\necho 'RAS_WINDOW_FAIL: umc ue rose by 1'\nexit 1\n", true, false},
 		{"crashed", "echo open\ncat >/dev/null\nexit 139\n", false, true},
 	}
 	for _, c := range cases {
@@ -53,7 +54,7 @@ func TestRASWindowRelaysDeltasAndJudges(t *testing.T) {
 			if failed != c.failed || (err != nil) != c.wantErr {
 				t.Fatalf("failed=%v why=%q err=%v, want failed=%v err=%v", failed, why, err, c.failed, c.wantErr)
 			}
-			if c.failed && !strings.Contains(why, "umc ue rose") {
+			if c.failed && !strings.Contains(why, "rose") && !strings.Contains(why, "gpu_vram_bad_pages") {
 				t.Errorf("why = %q", why)
 			}
 			if strings.Contains(out, "RAS_WINDOW_FAIL") || strings.Contains(out, "open\n") {
@@ -63,6 +64,11 @@ func TestRASWindowRelaysDeltasAndJudges(t *testing.T) {
 				res := runner.Parse(kind, out, exitPass)
 				if len(res.Metrics) == 0 || len(res.InvalidNames) != 0 {
 					t.Errorf("relayed deltas did not parse to metrics: %+v\n%s", res, out)
+				}
+				_, measured := res.Metrics["amdBadPagesWindow"]
+				_, declared := res.Unmeasurable["amdBadPagesWindow"]
+				if !measured && !declared {
+					t.Errorf("the bad-page growth was not relayed: %+v\n%s", res.Metrics, out)
 				}
 			}
 		})

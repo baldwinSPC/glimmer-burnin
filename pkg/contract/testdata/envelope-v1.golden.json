@@ -1,0 +1,173 @@
+{
+  "version": "burnin.glimmer.ai/v1alpha1",
+  "schemaVersion": "v1",
+  "baseline": false,
+  "provisionalThresholds": true,
+  "deliveryId": "b4f1fdb5e7b4d38ff1e761f4f18566b1",
+  "reason": "RunPhaseChanged",
+  "sentAt": "2025-06-15T16:06:40Z",
+  "run": {
+    "namespace": "burnin",
+    "name": "acceptance-1",
+    "uid": "9f1c2f4e-0000-4000-8000-000000000001",
+    "profile": "node-acceptance"
+  },
+  "producer": {
+    "name": "glimmer-burnin-operator",
+    "version": "v1.0.0",
+    "commit": "0123456789abcdef"
+  },
+  "cluster": {
+    "name": "lab-a",
+    "uid": "c-1"
+  },
+  "phase": "Cancelled",
+  "cancelReason": "operator requested",
+  "checkpointSequence": 3,
+  "fingerprint": {
+    "gpuModel": "NVIDIA GB10"
+  },
+  "results": [
+    {
+      "name": "soak",
+      "kind": "thermal-soak",
+      "scope": "Node",
+      "phase": "Failed",
+      "nodes": [
+        "node-a"
+      ],
+      "startedAt": "2025-06-15T15:06:40Z",
+      "finishedAt": "2025-06-15T15:56:40Z",
+      "metrics": {
+        "gpuTempMaxC": "91"
+      },
+      "message": "gpuTempMaxC 91 \u003e 85",
+      "violations": [
+        {
+          "index": 0,
+          "metric": "gpuTempMaxC",
+          "cause": "Measurement",
+          "kind": "Unsatisfied",
+          "reason": "91 \u003e 85",
+          "provenance": "predicted"
+        }
+      ],
+      "notEvaluated": [
+        {
+          "metric": "eccUncorrected",
+          "reason": "n/a on this part"
+        }
+      ],
+      "applied": [
+        {
+          "index": 0,
+          "metric": "gpuTempMaxC",
+          "comparison": "LessThanOrEqual",
+          "value": "85",
+          "provenance": "predicted"
+        }
+      ],
+      "unmeasurable": [
+        "eccUncorrected"
+      ],
+      "artifacts": [
+        {
+          "name": "devlog.ndjson",
+          "mediaType": "application/x-ndjson",
+          "sizeBytes": 42,
+          "digest": "sha256:00",
+          "configMap": "cm",
+          "key": "k",
+          "dropped": "TooLarge"
+        }
+      ],
+      "variantAxes": {
+        "precision": "fp4"
+      },
+      "segments": {
+        "completed": 2,
+        "required": 3,
+        "segmentSeconds": 1000,
+        "truncatedAttempts": 1
+      },
+      "runnerImages": [
+        "ghcr.io/example/runner@sha256:00"
+      ]
+    }
+  ],
+  "summary": {
+    "passed": 0,
+    "failed": 1,
+    "errored": 0,
+    "skipped": 0
+  },
+  "progress": {
+    "plannedExecutions": 1,
+    "nodes": [
+      "node-a"
+    ],
+    "currentNodes": [
+      "node-a"
+    ]
+  },
+  "stages": [
+    {
+      "name": "mix",
+      "node": "node-a",
+      "phase": "Failed",
+      "tests": [
+        "soak"
+      ],
+      "windowSeconds": 3000,
+      "overlapSeconds": 2900,
+      "overlapStartedAt": "2025-06-15T15:06:50Z",
+      "overlapEndedAt": "2025-06-15T15:55:10Z",
+      "finishedAt": "2025-06-15T15:56:40Z",
+      "message": "member soak failed"
+    }
+  ],
+  "pairMatrix": [
+    {
+      "test": "nccl-pairs",
+      "rail": "rail0",
+      "pattern": "Ring",
+      "pairs": 1,
+      "waves": 1,
+      "settled": 1,
+      "suspectNodes": [
+        "node-b"
+      ],
+      "suspectLinks": [
+        "node-a/node-b"
+      ],
+      "nodes": [
+        {
+          "node": "node-b",
+          "failedWith": [
+            "node-a"
+          ],
+          "passedWith": [
+            "node-c"
+          ],
+          "suspect": true
+        }
+      ],
+      "metric": "busBandwidthGBs",
+      "links": [
+        {
+          "server": "node-a",
+          "client": "node-b",
+          "phase": "Failed",
+          "value": "12"
+        }
+      ],
+      "worstLink": "node-a/node-b",
+      "worstValue": "12",
+      "bestValue": "40",
+      "spreadPercent": "70",
+      "artifact": {
+        "name": "matrix.csv"
+      }
+    }
+  ]
+}

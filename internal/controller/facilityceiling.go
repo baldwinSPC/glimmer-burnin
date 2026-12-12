@@ -105,8 +105,9 @@ func (r *BurnInRunReconciler) facilityAdmits(ctx context.Context, run *burninv1a
 		byName[nodeList.Items[i].Name] = &nodeList.Items[i]
 	}
 	sort.Slice(ceilings.Items, func(i, j int) bool { return ceilings.Items[i].Name < ceilings.Items[j].Name })
+	share := runPowerPercent(ctx, run) // powershare.go
 	for i := range ceilings.Items {
-		if ok, why := ceilingAdmits(&ceilings.Items[i], byName, loaded, nodes); !ok {
+		if ok, why := ceilingAdmits(&ceilings.Items[i], byName, loaded, nodes, share); !ok {
 			return false, why, nil
 		}
 		if ok, why := ceilingRampAdmits(&ceilings.Items[i], byName, loaded, nodes, r.now()); !ok {
@@ -304,9 +305,11 @@ func nodeWatts(c *burninv1alpha1.BurnInFacilityCeiling, node *corev1.Node) (int6
 }
 
 // ceilingAdmits says whether one ceiling admits launching on candidates while
-// loaded are under load. Pure, so every case is a table row.
+// loaded are under load. share is the launching run's share of a node's draw;
+// a loaded node counts at its own load-percent stamp (powershare.go). Pure, so
+// every case is a table row.
 func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*corev1.Node,
-	loaded map[string]bool, candidates []string) (bool, string) {
+	loaded map[string]bool, candidates []string, share int) (bool, string) {
 	refuse := func(format string, a ...any) (bool, string) {
 		return false, fmt.Sprintf("BurnInFacilityCeiling %s: "+format, append([]any{c.Name}, a...)...)
 	}
@@ -357,12 +360,19 @@ func ceilingAdmits(c *burninv1alpha1.BurnInFacilityCeiling, nodes map[string]*co
 		}
 		if c.Spec.MaxWatts != nil {
 			var sum int64
-			for _, name := range append(append([]string{}, current...), adding[d]...) {
+			for _, name := range current {
 				w, err := nodeWatts(c, nodes[name])
 				if err != nil {
 					return refuse("%s — the draw cannot be bounded, so nothing more is admitted", err.Error())
 				}
-				sum += w
+				sum += scaledWatts(w, loadPercentOf(nodes[name]))
+			}
+			for _, name := range adding[d] {
+				w, err := nodeWatts(c, nodes[name])
+				if err != nil {
+					return refuse("%s — the draw cannot be bounded, so nothing more is admitted", err.Error())
+				}
+				sum += scaledWatts(w, share)
 			}
 			if sum > *c.Spec.MaxWatts {
 				return refuse("%s would carry %d W of burn-in load with %s, over its %d W — waiting",
