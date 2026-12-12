@@ -15,9 +15,8 @@ import (
 // pkg/contract and pkg/runner are described as carrying NO Kubernetes
 // dependency, and that is the reason a consumer can decode a burn-in envelope
 // or parse runner output without linking controller-runtime. pkg/verdict is
-// NOT in that set — it takes []burninv1alpha1.Threshold and so brings
-// api/v1alpha1 with it (issue #274), which is why it is absent below rather
-// than forgotten.
+// also Kubernetes-free (#274) but is guarded by hack/invariants, which owns the
+// full ledger of public packages; this test covers the two it started with.
 //
 // Measured rather than asserted: a fresh module importing each package alone
 // and running `go mod tidy` gets 0, 0 and 9 Kubernetes modules respectively.
@@ -47,8 +46,8 @@ func TestTheKubernetesFreePackagesStayThatWay(t *testing.T) {
 				t.Errorf("%s reaches %s (via %s).\n"+
 					"CLAUDE.md tells adopters this package carries no Kubernetes dependency, which is what "+
 					"lets a consumer decode results without linking controller-runtime. If the dependency is "+
-					"genuinely needed, the documentation has to change with it — see pkg/verdict and #274 for "+
-					"what that costs.", pkg, path, via)
+					"genuinely needed, the documentation has to change with it — see hack/invariants for the "+
+					"full ledger and #274 for the history of pkg/verdict.", pkg, path, via)
 				return
 			}
 			// Only walk this module's own packages; the standard library and

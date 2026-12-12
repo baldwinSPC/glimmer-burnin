@@ -311,6 +311,13 @@ type TestResult struct {
 	Applied      []api.AppliedGate
 	Unmeasurable []string
 
+	// RunnerImages are the image references this dispatcher handed to the
+	// container runtime, one per distinct image across the attempts, sorted.
+	// The operator records the kubelet's imageID for the same field; here the
+	// resolved reference is what is known, and it is a digest only where the
+	// reference was pinned by one. See contract.TestResult.RunnerImages.
+	RunnerImages []string
+
 	RepeatsRequired  int32
 	RepeatsCompleted int32
 	ErrorRetries     int32
@@ -604,6 +611,10 @@ func runTest(
 				// retry budget applies, rather than aborting the whole run: a
 				// transient docker hiccup is exactly what retries are for.
 				exec = Execution{ExitCode: -1, Stderr: err.Error()}
+			} else {
+				// The runtime ran the container, whatever its verdict. A runtime
+				// that could not run it at all ran no image, so names none.
+				res.RunnerImages = addSorted(res.RunnerImages, spec.Image)
 			}
 
 			// Compared with the pinned manifest before anything reads the result,
@@ -1279,4 +1290,19 @@ func NodesFor(p Plan, t PlannedTest) []string {
 		return p.Rendezvous.groupNodes(p.Node)
 	}
 	return []string{p.Node}
+}
+
+// addSorted inserts v into the sorted list once, ignoring an empty v.
+func addSorted(list []string, v string) []string {
+	if v == "" {
+		return list
+	}
+	i := sort.SearchStrings(list, v)
+	if i < len(list) && list[i] == v {
+		return list
+	}
+	list = append(list, "")
+	copy(list[i+1:], list[i:])
+	list[i] = v
+	return list
 }

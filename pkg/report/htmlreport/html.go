@@ -68,6 +68,7 @@ func (Renderer) ContentType() string { return "text/html; charset=utf-8" }
 // Render produces the document.
 func (Renderer) Render(in report.Input) ([]report.Output, error) {
 	p := build(report.BuildView(in))
+	addTimeSections(&p, in)
 
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, p); err != nil {
@@ -88,8 +89,14 @@ type page struct {
 	Links     []linkBlock
 	Nodes     []nodeBlock
 	Inventory []invRow
+	History   []historyRow
+	Charts    []chartBlock
+	Devices   []deviceBlock
+	Faults    []faultRow
 	Warnings  []string
-	Meta      metaBlock
+	// StatusBanner is non-empty when the run was built from live status.
+	StatusBanner string
+	Meta         metaBlock
 }
 
 type runBlock struct {

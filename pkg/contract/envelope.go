@@ -153,6 +153,22 @@ type TestResult struct {
 	// single reading in the other, and a consumer has no way to know which it is
 	// holding.
 	Segments *SegmentSummary `json:"segments,omitempty"`
+
+	// RunnerImages are the runner images this test actually EXECUTED, sorted
+	// and de-duplicated across every attempt and every pod of the unit.
+	//
+	// In-cluster each is the kubelet's report of the runner container's image
+	// (pod status imageID), normally "registry/repo@sha256:…": the digest that
+	// ran, not the tag that was asked for. From `burnin run` each is the image
+	// reference the CLI resolved and handed to the container runtime, which is
+	// a digest only where the reference was pinned by one. Absent on a
+	// synthetic result and where no container started: absence means "no image
+	// is known to have run", never "the default image ran".
+	//
+	// A signed verdict's predicate names these as the code that measured the
+	// hardware, so a runner defect found later can be traced to the verdicts
+	// it produced.
+	RunnerImages []string `json:"runnerImages,omitempty"`
 }
 
 // The names of the two synthetic results. See TestResult.

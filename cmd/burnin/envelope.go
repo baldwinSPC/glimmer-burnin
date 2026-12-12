@@ -176,6 +176,7 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 		Message:      r.Message,
 		Unmeasurable: r.Unmeasurable,
 		VariantAxes:  r.VariantAxes,
+		RunnerImages: r.RunnerImages,
 	}
 	if !r.StartedAt.IsZero() {
 		t := r.StartedAt.UTC()

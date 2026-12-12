@@ -1607,6 +1607,10 @@ func (r *BurnInRunReconciler) completeAttempt(
 	parsed runner.Result,
 ) {
 	res, _ := r.beginAttempt(run, t, nodes, attempt, pod)
+	// Before settle, which delivers: the completion envelope must already name
+	// the image that produced it. Pair and Group callers note their other
+	// pods' images before calling here.
+	noteRunnerImages(res, pod)
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
 

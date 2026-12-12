@@ -5,9 +5,12 @@
 
 package main
 
-import "errors"
+// There is no SIOCETHTOOL off Linux; the FEC and optic metrics read n/a.
+func readEthtoolStats(string) (map[string]uint64, error) { return nil, errNoEthtool }
 
-// There is no SIOCETHTOOL off Linux; Ethernet NIC firmware reads unknown.
+func readEthtoolModule(string) (uint32, []byte, error) { return 0, nil, errNoEthtool }
+
+// Ethernet NIC firmware reads unknown off Linux.
 func readDrvinfo(string) (driver, firmware string, err error) {
-	return "", "", errors.New("ethtool ioctl is Linux-only")
+	return "", "", errNoEthtool
 }

@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -39,6 +40,32 @@ const (
 	// wedged run's metrics still reach stdout instead of being taken by a
 	// kubelet SIGKILL.
 	hardCapGraceSeconds = 60
+)
+
+// The cost model for allocate, fill and verify.
+//
+// The reserve used to be capped at maxReserveSeconds whatever the region was,
+// and verification was one single-threaded byte loop. On a 1 to 2 TB host the
+// auto-sized region (half of what is available) could not be filled and
+// verified inside any reserve the cap allowed, so the run hit its own hard cap
+// and reported an Error for every large node. The reserve is now derived from
+// the region, and the region is shrunk (auto-sized) or refused (explicit) when
+// the work cannot fit.
+//
+// The rate is deliberately pessimistic: one GiB/s per worker is far below what
+// a word compare or a memmove achieves, because the first touch of a fresh
+// region pays page faults and zeroing, and an estimate that errs slow only
+// costs some coverage on the largest hosts, never a hard-cap Error.
+const (
+	assumedBytesPerSecondPerWorker = 1 << 30
+	// maxModelWorkers stops the model crediting more parallelism than memory
+	// bandwidth delivers: past a few dozen threads a node is bandwidth-bound.
+	maxModelWorkers = 32
+	// workPasses is how many times the whole region is touched: the first
+	// touch at allocation, then fill and verify for each pattern.
+	workPasses = 1 + 2*len(patternBytes)
+	// workMargin pads the estimate for everything the model leaves out.
+	workMargin = 1.25
 )
 
 // minHoldSeconds is the floor a PER-PATTERN hold must clear, whichever
@@ -148,6 +175,20 @@ func floatVar(getenv getenvFunc, name string, def, minimum, maximum float64) (fl
 // plan is the concrete test one execution will run.
 type plan struct {
 	regionMB int64
+	// workers is how many goroutines fill and verify the region.
+	workers int
+	// reserveSeconds is the time budgeted for allocate, fill and verify across
+	// both patterns, derived from the region size.
+	reserveSeconds int
+	// nodes and nodeMB, with two or more NUMA nodes holding memory, split the
+	// region across them in proportion to each node's free memory; the region is
+	// bound node by node so every node's DIMMs are tested. nodeMB sums to
+	// regionMB. Empty means one unbound region.
+	nodes  []numaNode
+	nodeMB []int64
+	// shrunk records that auto-sizing reduced the region below the configured
+	// fraction of the budget so the work fits the duration.
+	shrunk bool
 	// holdSeconds is PER PATTERN — the same value is held for both
 	// patternBytes entries.
 	holdSeconds int
@@ -157,10 +198,11 @@ type plan struct {
 	explicitHold   bool
 }
 
-// reserveSeconds is how much of the duration budget is held back from the
-// hold for allocating, filling and verifying the region — across BOTH
-// patterns, since the operation happens twice.
-func reserveSeconds(duration int) int {
+// baseReserveSeconds is the lower bound on the reserve: a tenth of the duration,
+// within [minReserveSeconds, maxReserveSeconds]. It is what the reserve was for
+// every host before the region size was taken into account, and it still
+// covers small hosts exactly as before.
+func baseReserveSeconds(duration int) int {
 	r := duration / 10
 	if r < minReserveSeconds {
 		r = minReserveSeconds
@@ -171,10 +213,45 @@ func reserveSeconds(duration int) int {
 	return r
 }
 
+// modelWorkers is how many workers the cost model credits.
+func modelWorkers(cpus int) int {
+	if cpus < 1 {
+		return 1
+	}
+	if cpus > maxModelWorkers {
+		return maxModelWorkers
+	}
+	return cpus
+}
+
+// workSeconds is the estimated time to allocate, fill and verify a region of
+// the given size across every pattern, padded by workMargin.
+func workSeconds(regionBytes int64, workers int) int {
+	rate := float64(assumedBytesPerSecondPerWorker) * float64(workers)
+	return int(math.Ceil(float64(workPasses) * float64(regionBytes) / rate * workMargin))
+}
+
+// reserveSeconds is how much of the duration budget is held back from the hold
+// for allocating, filling and verifying the region — across BOTH patterns,
+// since the operation happens twice. It is never below the base reserve, and
+// above it grows with the region.
+func reserveSeconds(duration int, regionBytes int64, workers int) int {
+	r := baseReserveSeconds(duration)
+	if w := workSeconds(regionBytes, workers); w > r {
+		r = w
+	}
+	return r
+}
+
 // planRun decides the test region and the per-pattern hold, or refuses with a
 // verdict-carrying error.
 func planRun(cfg config, sys sysInfo) (plan, error) {
 	var p plan
+	p.workers = sys.cpus
+	if p.workers < 1 {
+		p.workers = 1
+	}
+	model := modelWorkers(p.workers)
 
 	budget := sys.memAvailableBytes
 	if sys.limitBytes > 0 && sys.limitBytes < budget {
@@ -189,7 +266,39 @@ func planRun(cfg config, sys sysInfo) (plan, error) {
 		if p.regionMB < cfg.minMB {
 			return plan{}, tooSmallRegion(cfg, sys, p.regionMB)
 		}
+		if cfg.holdSeconds <= 0 {
+			// Shrink to what can be filled and verified while still leaving
+			// every pattern its minimum hold. An explicit hold is not shrunk
+			// for: the operator chose it, and it is checked below.
+			spare := cfg.durationSeconds - len(patternBytes)*minHoldSeconds
+			if spare > 0 {
+				rate := float64(assumedBytesPerSecondPerWorker) * float64(model)
+				maxMB := int64(float64(spare) * rate / (float64(workPasses) * workMargin) / float64(mib))
+				if maxMB < p.regionMB {
+					p.regionMB = maxMB
+					p.shrunk = true
+					if p.regionMB < cfg.minMB {
+						return plan{}, &runnerError{code: exitError, msg: fmt.Sprintf(
+							"BURNIN_DURATION_SECONDS=%d leaves time to fill and verify only %d MiB on this node, "+
+								"below the %d MiB minimum test region — raise BURNIN_DURATION_SECONDS; this node's "+
+								"memory was not judged", cfg.durationSeconds, maxMB, cfg.minMB)}
+					}
+				}
+			}
+		}
 	}
+
+	if len(sys.nodes) >= 2 {
+		p.nodes = sys.nodes
+		p.nodeMB = splitMBByNode(p.regionMB, sys.nodes)
+		var sum int64
+		for _, mb := range p.nodeMB {
+			sum += mb
+		}
+		p.nodeMB[len(p.nodeMB)-1] += p.regionMB - sum // flooring remainder
+	}
+
+	p.reserveSeconds = reserveSeconds(cfg.durationSeconds, p.regionMB*mib, model)
 
 	if cfg.holdSeconds > 0 {
 		if cfg.holdSeconds < minHoldSeconds {
@@ -200,17 +309,26 @@ func planRun(cfg config, sys sysInfo) (plan, error) {
 		}
 		p.holdSeconds = cfg.holdSeconds
 		p.explicitHold = true
+		// The wrapper ends a run at duration + hardCapGraceSeconds, so a plan
+		// that cannot finish before then is doomed; refuse it up front and say
+		// why instead of letting the hard cap report it as an interruption.
+		if need := p.reserveSeconds + len(patternBytes)*p.holdSeconds; need > cfg.durationSeconds+hardCapGraceSeconds {
+			return plan{}, &runnerError{code: exitError, msg: fmt.Sprintf(
+				"a %d MiB region needs about %ds to fill and verify plus %d patterns x %ds of hold, which cannot "+
+					"finish inside BURNIN_DURATION_SECONDS=%d — shorten BURNIN_RETENTION_HOLD_SECONDS, shrink "+
+					"BURNIN_RETENTION_MB or raise the duration; this node's memory was not judged",
+				p.regionMB, p.reserveSeconds, len(patternBytes), p.holdSeconds, cfg.durationSeconds)}
+		}
 	} else {
-		reserve := reserveSeconds(cfg.durationSeconds)
-		remaining := cfg.durationSeconds - reserve
+		remaining := cfg.durationSeconds - p.reserveSeconds
 		perPattern := remaining / len(patternBytes)
 		if perPattern < minHoldSeconds {
 			return plan{}, &runnerError{code: exitError, msg: fmt.Sprintf(
 				"BURNIN_DURATION_SECONDS=%d leaves only %ds per pattern after a %ds allocate/fill/verify "+
 					"reserve across %d patterns — below the %ds floor a hold needs to test retention rather "+
-					"than merely verify a write; raise BURNIN_DURATION_SECONDS or set "+
-					"BURNIN_RETENTION_HOLD_SECONDS explicitly",
-				cfg.durationSeconds, perPattern, reserve, len(patternBytes), minHoldSeconds)}
+					"than merely verify a write; raise BURNIN_DURATION_SECONDS, shrink BURNIN_RETENTION_MB or "+
+					"set BURNIN_RETENTION_HOLD_SECONDS explicitly",
+				cfg.durationSeconds, perPattern, p.reserveSeconds, len(patternBytes), minHoldSeconds)}
 		}
 		p.holdSeconds = perPattern
 	}

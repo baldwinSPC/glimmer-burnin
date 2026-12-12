@@ -52,6 +52,7 @@ COMMANDS
   baseline   promote replicate runs into a baseline
   compare    compare a run against a baseline, or two nodes
   verify     check that a sealed results directory is unchanged
+  attest     sign or verify results with an Ed25519 key (DSSE + in-toto)
   sanitize   write a copy of a result that can leave the site
   rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
@@ -91,6 +92,8 @@ func main() {
 		err = runCompare(os.Args[2:])
 	case "verify":
 		err = runVerify(os.Args[2:])
+	case "attest":
+		err = runAttest(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
 	case "rma":

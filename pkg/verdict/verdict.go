@@ -2,12 +2,14 @@
 // It performs no I/O, so the pass/fail logic every BurnInRun depends on is
 // unit-testable in isolation.
 //
-// IT IS NOT KUBERNETES-FREE, unlike pkg/contract and pkg/runner, and this
-// comment used to claim otherwise. Evaluate takes []contract.Threshold,
-// so importing this package brings api/v1alpha1 and with it apimachinery and
-// controller-runtime — nine modules a consumer links. Issue #274 tracks whether
-// to move the threshold types down into pkg/contract and make this genuinely
-// standalone; that breaks every caller and is not something to do silently.
+// This package is Kubernetes-free, like pkg/contract and pkg/runner: it imports
+// only the standard library and pkg/contract, so a consumer links no k8s.io or
+// sigs.k8s.io module. Evaluate takes []contract.Threshold; the acceptance
+// vocabulary (Threshold, TestKind, Comparison, Applicability) lives in
+// pkg/contract, and api/v1alpha1 keeps the same names as aliases (#274).
+// Do not import api/v1alpha1 or any other Kubernetes-bearing package here:
+// hack/invariants/kubernetesfree_test.go fails if this package acquires a
+// Kubernetes dependency.
 //
 // This is public API. It exists outside internal/ so that a burn-in dispatcher
 // which is not this operator — notably a pre-Kubernetes, agent-native path —

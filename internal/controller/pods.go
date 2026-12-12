@@ -10,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -505,6 +506,38 @@ func runnerImage(spec *burninv1alpha1.BurnInTestSpec, vendor string) (string, er
 	return runnerimages.Resolve(spec.Kind, spec.Runner, vendor)
 }
 
+// cpuBenchDefaultCPURequest is what a cpu-bench pod asks for when the test says
+// nothing about CPU. A request makes the scheduler place the pod where a core is
+// actually free, instead of a BestEffort pod landing on a node that is busy.
+//
+// There is deliberately NO default limit. cpu-bench pins one thread per CPU in
+// its affinity mask, and a CFS quota below that many CPUs throttles the pinned
+// threads, which reads as a slow core and condemns healthy hardware. A profile
+// that wants a limit, or the exclusive cores a Guaranteed pod gets under the
+// static CPU manager policy, sets spec.resources itself and is obeyed.
+var cpuBenchDefaultCPURequest = resource.MustParse("1")
+
+// kindDefaultResources fills in CPU for a kind that measures the CPU, only where
+// the test set neither a CPU request nor a CPU limit. Everything the test did
+// set is copied through untouched.
+func kindDefaultResources(kind burninv1alpha1.TestKind, in corev1.ResourceRequirements) corev1.ResourceRequirements {
+	if kind != burninv1alpha1.KindCPUBench {
+		return in
+	}
+	if _, ok := in.Requests[corev1.ResourceCPU]; ok {
+		return in
+	}
+	if _, ok := in.Limits[corev1.ResourceCPU]; ok {
+		return in // a limit alone already becomes the request
+	}
+	out := *in.DeepCopy()
+	if out.Requests == nil {
+		out.Requests = corev1.ResourceList{}
+	}
+	out.Requests[corev1.ResourceCPU] = cpuBenchDefaultCPURequest.DeepCopy()
+	return out
+}
+
 // setRunNodeCount tells the runner how many nodes the run selected, from the
 // PINNED plan's target list. Applied by every caller that holds the plan rather
 // than threaded through podForTest, whose signature a dozen tests share. It
@@ -555,7 +588,7 @@ func podForTest(
 	container := corev1.Container{
 		Name:      "runner",
 		Image:     image,
-		Resources: spec.Resources,
+		Resources: kindDefaultResources(spec.Kind, spec.Resources),
 		// Runners that honour a duration read it from the environment; ones
 		// that do not are still bounded by the pod's activeDeadlineSeconds.
 		Env: []corev1.EnvVar{{
@@ -1052,6 +1085,48 @@ func podStarted(pod *corev1.Pod) bool {
 	default:
 		return false
 	}
+}
+
+// runnerImageID is the image the kubelet says the pod's runner container ran,
+// or "" when that container never started. The value is the runtime's own
+// report, normally "registry/repo@sha256:…"; the "docker-pullable://" and
+// "docker://" scheme prefixes some runtimes add are dropped so one image reads
+// the same whichever runtime ran it.
+func runnerImageID(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != "runner" {
+			continue
+		}
+		id := strings.TrimPrefix(cs.ImageID, "docker-pullable://")
+		return strings.TrimPrefix(id, "docker://")
+	}
+	return ""
+}
+
+// noteRunnerImages adds what each pod's runner container ran to
+// res.RunnerImages, keeping the list sorted and de-duplicated. It only ever
+// adds: an image that ran in an earlier attempt still ran. Reports whether the
+// result changed.
+func noteRunnerImages(res *burninv1alpha1.TestResult, pods ...*corev1.Pod) bool {
+	changed := false
+	for _, pod := range pods {
+		id := runnerImageID(pod)
+		if id == "" {
+			continue
+		}
+		i := sort.SearchStrings(res.RunnerImages, id)
+		if i < len(res.RunnerImages) && res.RunnerImages[i] == id {
+			continue
+		}
+		res.RunnerImages = append(res.RunnerImages, "")
+		copy(res.RunnerImages[i+1:], res.RunnerImages[i:])
+		res.RunnerImages[i] = id
+		changed = true
+	}
+	return changed
 }
 
 // attemptStart is when an execution began: the kubelet's own StartTime when it
