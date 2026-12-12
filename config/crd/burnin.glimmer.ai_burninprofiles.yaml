@@ -1886,8 +1886,9 @@ spec:
                         judged on its own thresholds and keeps its own result;
                         status.stages records the folded verdict per node, and a stage whose
                         members never actually overlapped is an Error. Members of one stage must
-                        be able to schedule side by side — two members requesting every GPU of
-                        a node cannot, and the second ends as an unschedulable Error.
+                        be able to schedule side by side: their summed requests must fit every
+                        target's allocatable, or the run is refused at start. A stage member is
+                        never retried, since its retry would run alone.
 
                         Empty means the entry runs on its own, exactly as before. Every cell of
                         a varied entry joins the entry's stage.
@@ -4207,8 +4208,9 @@ spec:
                         judged on its own thresholds and keeps its own result;
                         status.stages records the folded verdict per node, and a stage whose
                         members never actually overlapped is an Error. Members of one stage must
-                        be able to schedule side by side — two members requesting every GPU of
-                        a node cannot, and the second ends as an unschedulable Error.
+                        be able to schedule side by side: their summed requests must fit every
+                        target's allocatable, or the run is refused at start. A stage member is
+                        never retried, since its retry would run alone.
 
                         Empty means the entry runs on its own, exactly as before. Every cell of
                         a varied entry joins the entry's stage.

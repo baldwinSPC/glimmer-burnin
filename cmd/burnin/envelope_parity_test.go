@@ -61,8 +61,8 @@ var cliDoesNotDeliver = map[string][]string{
 		// is no denominator to deliver; the console prints its own.
 		"Progress",
 		// Stages run their members concurrently only under the operator; the
-		// CLI runs a stage's members one after another and warns that no mixed
-		// load was applied, so it has no overlap to report and must not claim one.
+		// CLI refuses a staged profile, so it has no overlap to report and must
+		// not claim one.
 		"Stages",
 		// A pair matrix is a SCHEDULE over many machines, and a local run is one
 		// machine measuring at most one link; there is nothing to fold.
