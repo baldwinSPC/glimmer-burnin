@@ -113,6 +113,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -478,6 +479,330 @@ constexpr unsigned long long kThermalReasons = nvmlrt::kReasonSwThermalSlowdown 
 
 constexpr unsigned long long kPowerCapReasons = nvmlrt::kReasonSwPowerCap;
 
+// ── extended NVML telemetry (#652) ──────────────────────────────────────────
+//
+// The sampler above sees SM/memory clock, GPU temperature, power, utilisation and
+// the INSTANTANEOUS throttle mask at one sample interval, so a protective event
+// that starts and ends between two samples is invisible to it. This block adds
+// what NVML keeps for itself: memory temperature, the thermal margin to the
+// nearest slowdown threshold, fan speed, the driver's own cumulative
+// violation-time counters (which do not miss a short event, because the driver
+// integrates them), the PCIe link as trained against what it could train to, the
+// PCIe replay counter, and the enforced power limit against the default.
+//
+// Every read is optional and resolved at runtime (nvml_dynamic.h). Three
+// outcomes, kept apart on purpose:
+//   Ok           a measurement: reported.
+//   Unsupported  the driver, or its absent entry point, has nothing to report:
+//                declared "n/a" when EVERY device said so, so a gate written
+//                RequiredIfMeasurable is not evaluated rather than failed.
+//   Failed       we could not look (a lost GPU, an unexpected error): omitted,
+//                so a threshold on it fails closed.
+// A 0 that was never measured is never printed.
+struct ReadState {
+  long ok = 0, unsupported = 0, failed = 0;
+  void note(nvmlrt::Read r) {
+    if (r == nvmlrt::Read::Ok) ok++;
+    else if (r == nvmlrt::Read::Unsupported) unsupported++;
+    else failed++;
+  }
+  // A read the driver has said it cannot answer is not retried every sample;
+  // NOT_SUPPORTED does not become supported mid-soak. A transient failure is.
+  bool worthTrying() const { return ok > 0 || unsupported == 0; }
+  // True only when nothing was ever measured and every answer was "nothing to
+  // report": the sole state in which "n/a" is a positive claim.
+  bool declaredUnsupported() const { return ok == 0 && failed == 0 && unsupported > 0; }
+};
+
+enum TeleSource {
+  kSrcMemTemp,
+  kSrcMargin,
+  kSrcFan,
+  kSrcPcieLink,
+  kSrcPowerLimit,
+  kSrcReplay,
+  kSrcViolPower,
+  kSrcViolThermal,
+  kSrcViolBoard,
+  kSrcViolReliability,
+  kNumTeleSources,
+};
+
+// A driver counter that is cumulative since driver load, reported as a delta
+// over THIS device's own load window: read at the window's start and again at
+// every report. A counter that went backwards (a driver reload) is not a delta.
+struct TeleCounter {
+  bool haveStart = false;
+  double start = 0.0;
+  bool haveDelta = false;
+  double delta = 0.0;
+};
+
+struct Telemetry {
+  ReadState src[kNumTeleSources];
+
+  double memTempMaxC = 0.0;
+  int marginMinC = 0;
+
+  bool fanCountKnown = false;
+  std::vector<double> fanPeakPct; // per fan, in index order
+
+  unsigned int pcieGenMin = 0, pcieWidthMin = 0; // trained, worst seen under load
+  bool pcieMaxKnown = false;
+  unsigned int pcieGenMax = 0, pcieWidthMax = 0; // what the link could train to
+
+  bool haveDefaultLimit = false;
+  ReadState defaultLimitState;
+  double defaultLimitW = 0.0;
+  double enforcedMinW = 0.0;
+
+  TeleCounter ctr[kNumTeleSources]; // only kSrcReplay and kSrcViol* are used
+  // A device whose window is over stops moving: later reports (sequential mode
+  // reports finished devices while the next one runs) must not extend its delta.
+  bool endFrozen = false;
+};
+
+inline nvmlrt::Read combineReads(nvmlrt::Read a, nvmlrt::Read b) {
+  if (a == nvmlrt::Read::Failed || b == nvmlrt::Read::Failed) return nvmlrt::Read::Failed;
+  if (a == nvmlrt::Read::Unsupported || b == nvmlrt::Read::Unsupported) return nvmlrt::Read::Unsupported;
+  return nvmlrt::Read::Ok;
+}
+
+inline nvmlrt::Read readUint(nvmlrt::Return (*fn)(nvmlrt::Device, unsigned int *), nvmlrt::Device dev,
+                             unsigned int *out) {
+  if (fn == nullptr) return nvmlrt::Read::Unsupported;
+  return nvmlrt::classify(fn(dev, out));
+}
+
+// noteRead records one outcome and, the first time a source is refused outright,
+// names it in nvml_unsupported= like every other optional read.
+inline void noteRead(ReadState *st, nvmlrt::Read r, const char *name) {
+  st->note(r);
+  if (r == nvmlrt::Read::Unsupported && st->ok == 0) noteUnsupported(name);
+}
+
+constexpr int kMaxFansRead = 64;
+
+// teleSample takes the per-sample reads: the ones whose peak or floor matters.
+inline void teleSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Telemetry *t) {
+  using nvmlrt::Read;
+
+  if (ReadState &st = t->src[kSrcMemTemp]; st.worthTrying()) {
+    const unsigned id = nvmlrt::kFieldMemoryTemp;
+    double v = 0.0;
+    Read r = Read::Unsupported;
+    nvml.readFields(dev, 1, &id, &v, &r);
+    noteRead(&st, r, "memTemp");
+    if (r == Read::Ok) t->memTempMaxC = st.ok == 1 ? v : std::max(t->memTempMaxC, v);
+  }
+
+  if (ReadState &st = t->src[kSrcMargin]; st.worthTrying()) {
+    Read r = Read::Unsupported;
+    nvmlrt::MarginTemperature mt{nvmlrt::kMarginTemperatureVersion, 0};
+    if (nvml.deviceGetMarginTemperature != nullptr) {
+      r = nvmlrt::classify(nvml.deviceGetMarginTemperature(dev, &mt));
+    }
+    noteRead(&st, r, "thermalMargin");
+    if (r == Read::Ok) {
+      t->marginMinC = st.ok == 1 ? mt.marginTemperature : std::min(t->marginMinC, mt.marginTemperature);
+    }
+  }
+
+  if (ReadState &st = t->src[kSrcFan]; st.worthTrying()) {
+    if (!t->fanCountKnown) {
+      unsigned int n = 0;
+      Read r = nvml.deviceGetFanSpeed_v2 == nullptr ? Read::Unsupported
+                                                    : readUint(nvml.deviceGetNumFans, dev, &n);
+      // A part that reports zero fans has positively said it has nothing to read.
+      if (r == Read::Ok && n == 0) r = Read::Unsupported;
+      if (r == Read::Ok) {
+        t->fanCountKnown = true;
+        t->fanPeakPct.assign(std::min<unsigned int>(n, kMaxFansRead), 0.0);
+      } else {
+        noteRead(&st, r, "fanSpeed");
+      }
+    }
+    if (t->fanCountKnown) {
+      std::vector<double> now(t->fanPeakPct.size(), 0.0);
+      Read all = Read::Ok;
+      for (size_t i = 0; i < now.size() && all == Read::Ok; ++i) {
+        unsigned int pct = 0;
+        if (nvml.deviceGetFanSpeed_v2 == nullptr) {
+          all = Read::Unsupported;
+        } else {
+          all = nvmlrt::classify(nvml.deviceGetFanSpeed_v2(dev, static_cast<unsigned int>(i), &pct));
+        }
+        now[i] = pct;
+      }
+      noteRead(&st, all, "fanSpeed");
+      if (all == Read::Ok) {
+        for (size_t i = 0; i < now.size(); ++i) t->fanPeakPct[i] = std::max(t->fanPeakPct[i], now[i]);
+      }
+    }
+  }
+
+  if (ReadState &st = t->src[kSrcPcieLink]; st.worthTrying()) {
+    unsigned int gen = 0, width = 0;
+    const Read r = combineReads(readUint(nvml.deviceGetCurrPcieLinkGeneration, dev, &gen),
+                                readUint(nvml.deviceGetCurrPcieLinkWidth, dev, &width));
+    noteRead(&st, r, "pcieLink");
+    if (r == Read::Ok) {
+      t->pcieGenMin = st.ok == 1 ? gen : std::min(t->pcieGenMin, gen);
+      t->pcieWidthMin = st.ok == 1 ? width : std::min(t->pcieWidthMin, width);
+      if (!t->pcieMaxKnown) {
+        unsigned int mg = 0, mw = 0;
+        if (combineReads(readUint(nvml.deviceGetMaxPcieLinkGeneration, dev, &mg),
+                         readUint(nvml.deviceGetMaxPcieLinkWidth, dev, &mw)) == Read::Ok) {
+          t->pcieMaxKnown = true;
+          t->pcieGenMax = mg;
+          t->pcieWidthMax = mw;
+        }
+      }
+    }
+  }
+
+  if (ReadState &st = t->src[kSrcPowerLimit]; st.worthTrying()) {
+    unsigned int mw = 0;
+    const Read r = readUint(nvml.deviceGetEnforcedPowerLimit, dev, &mw);
+    noteRead(&st, r, "enforcedPowerLimit");
+    if (r == Read::Ok) {
+      const double w = mw / 1000.0;
+      t->enforcedMinW = st.ok == 1 ? w : std::min(t->enforcedMinW, w);
+    }
+    if (!t->haveDefaultLimit && t->defaultLimitState.worthTrying()) {
+      unsigned int dmw = 0;
+      const Read dr = readUint(nvml.deviceGetPowerManagementDefaultLimit, dev, &dmw);
+      noteRead(&t->defaultLimitState, dr, "defaultPowerLimit");
+      if (dr == Read::Ok) {
+        t->haveDefaultLimit = true;
+        t->defaultLimitW = dmw / 1000.0;
+      }
+    }
+  }
+}
+
+// The cumulative counters and the field each is read from. Violation times are
+// nanoseconds the clock spent held below its requested value for that reason.
+// Thermal uses the software-thermal-slowdown field, which is the replacement
+// NVIDIA's header names for the deprecated thermal violation query.
+inline const struct {
+  TeleSource src;
+  unsigned field;
+  const char *name;
+} kViolationFields[] = {
+    {kSrcViolPower, nvmlrt::kFieldPerfPolicyPower, "powerViolationTime"},
+    {kSrcViolThermal, nvmlrt::kFieldClocksEventReasonSwThermSlowdown, "thermalViolationTime"},
+    {kSrcViolBoard, nvmlrt::kFieldPerfPolicyBoardLimit, "boardLimitViolationTime"},
+    {kSrcViolReliability, nvmlrt::kFieldPerfPolicyReliability, "reliabilityViolationTime"},
+};
+constexpr int kNumViolationFields = 4;
+
+// teleReadCounters reads the cumulative counters once. With start=true it
+// records the baseline; otherwise it turns the reading into a delta.
+inline void teleReadCounters(const nvmlrt::Library &nvml, nvmlrt::Device dev, Telemetry *t, bool start) {
+  using nvmlrt::Read;
+  unsigned ids[nvmlrt::Library::kMaxFields];
+  double v[nvmlrt::Library::kMaxFields];
+  Read r[nvmlrt::Library::kMaxFields];
+  for (int i = 0; i < kNumViolationFields; ++i) ids[i] = kViolationFields[i].field;
+  nvml.readFields(dev, kNumViolationFields, ids, v, r);
+
+  auto apply = [&](TeleSource src, Read rd, double value, const char *name) {
+    TeleCounter &c = t->ctr[src];
+    if (start) {
+      if (rd == Read::Ok) {
+        c.haveStart = true;
+        c.start = value;
+      } else {
+        noteRead(&t->src[src], rd, name);
+      }
+      return;
+    }
+    if (!c.haveStart) return;
+    if (rd == Read::Ok && value >= c.start) {
+      c.haveDelta = true;
+      c.delta = value - c.start;
+      t->src[src].note(Read::Ok);
+    } else {
+      // Backwards means the counter was reset under us; that is not a delta.
+      noteRead(&t->src[src], rd == Read::Ok ? Read::Failed : rd, name);
+    }
+  };
+
+  for (int i = 0; i < kNumViolationFields; ++i) {
+    apply(kViolationFields[i].src, r[i], v[i], kViolationFields[i].name);
+  }
+  unsigned int replay = 0;
+  const Read rr = readUint(nvml.deviceGetPcieReplayCounter, dev, &replay);
+  apply(kSrcReplay, rr, replay, "pcieReplay");
+}
+
+// teleValues adds what was measured to one device's report. A source that never
+// produced a reading adds nothing: absence is not a zero.
+inline void teleValues(const Telemetry &t, devices::DeviceReport *r) {
+  if (t.src[kSrcMemTemp].ok > 0) r->values["peak_mem_temp_c"] = t.memTempMaxC;
+  if (t.src[kSrcMargin].ok > 0) r->values["min_thermal_margin_c"] = t.marginMinC;
+  if (t.src[kSrcFan].ok > 0) {
+    double peak = 0.0;
+    // Per fan, for the per-device artifact: the folded key below is the worst fan.
+    for (size_t i = 0; i < t.fanPeakPct.size(); ++i) {
+      r->values["fan_" + std::to_string(i) + "_peak_speed_pct"] = t.fanPeakPct[i];
+      peak = std::max(peak, t.fanPeakPct[i]);
+    }
+    r->values["peak_fan_speed_pct"] = peak;
+  }
+  if (t.src[kSrcPcieLink].ok > 0) {
+    r->values["min_pcie_link_gen"] = t.pcieGenMin;
+    r->values["min_pcie_link_width"] = t.pcieWidthMin;
+    if (t.pcieMaxKnown) {
+      r->values["max_pcie_link_gen"] = t.pcieGenMax;
+      r->values["max_pcie_link_width"] = t.pcieWidthMax;
+    }
+  }
+  if (t.src[kSrcPowerLimit].ok > 0) {
+    r->values["enforced_power_limit_w"] = t.enforcedMinW;
+    if (t.haveDefaultLimit) {
+      r->values["default_power_limit_w"] = t.defaultLimitW;
+      if (t.defaultLimitW > 0.0) r->values["power_limit_ratio_pct"] = 100.0 * t.enforcedMinW / t.defaultLimitW;
+    }
+  }
+  if (t.ctr[kSrcReplay].haveDelta) r->values["pcie_replay_count"] = t.ctr[kSrcReplay].delta;
+  static const struct {
+    TeleSource src;
+    const char *key;
+  } kViolationKeys[] = {
+      {kSrcViolPower, "power_violation_s"},
+      {kSrcViolThermal, "thermal_violation_s"},
+      {kSrcViolBoard, "board_limit_violation_s"},
+      {kSrcViolReliability, "reliability_violation_s"},
+  };
+  for (const auto &k : kViolationKeys) {
+    if (t.ctr[k.src].haveDelta) r->values[k.key] = t.ctr[k.src].delta / 1e9;
+  }
+}
+
+// How the telemetry keys fold across devices. Directions are the registry's
+// (pkg/contract), checked by runners/devicefold_test.go; the three max_/default
+// entries are Last across windows there, so their direction is the engine's: the
+// smaller capability or budget is the worse one.
+inline const devices::FoldRule kTelemetryFold[] = {
+    {"peak_mem_temp_c", devices::Fold::Max},
+    {"min_thermal_margin_c", devices::Fold::Min},
+    {"peak_fan_speed_pct", devices::Fold::Max},
+    {"power_violation_s", devices::Fold::Sum},
+    {"thermal_violation_s", devices::Fold::Sum},
+    {"board_limit_violation_s", devices::Fold::Sum},
+    {"reliability_violation_s", devices::Fold::Sum},
+    {"min_pcie_link_gen", devices::Fold::Min},
+    {"min_pcie_link_width", devices::Fold::Min},
+    {"max_pcie_link_gen", devices::Fold::Min},
+    {"max_pcie_link_width", devices::Fold::Min},
+    {"pcie_replay_count", devices::Fold::Sum},
+    {"enforced_power_limit_w", devices::Fold::Min},
+    {"default_power_limit_w", devices::Fold::Min},
+    {"power_limit_ratio_pct", devices::Fold::Min},
+};
+
 struct Samples {
   long n = 0;
 
@@ -530,6 +855,9 @@ struct Samples {
   // The bounded per-sample record, emitted as telemetry.jsonl (#546) and the
   // input to the steady-state drift (#547). See soak_series.h.
   soakseries::Series series;
+
+  // The reads NVML keeps for itself, beyond the sampled ones above (#652).
+  Telemetry tele;
 
   double mean(double sum, long count) const { return count > 0 ? sum / count : 0.0; }
 };
@@ -630,6 +958,8 @@ inline void takeSample(const nvmlrt::Library &nvml, nvmlrt::Device dev, Samples 
       noteUnsupported("throttleReasons");
     }
   }
+
+  teleSample(nvml, dev, &s->tele);
 }
 
 // ── the duty cycle (power-swing only) ───────────────────────────────────────
@@ -1264,6 +1594,17 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
     }
   }
 
+  // Extended NVML telemetry (#652). The cumulative counters are differenced
+  // against the baseline taken when this device's window began, and stop moving
+  // once the device's window is over.
+  if (d.haveHandle) {
+    if (!d.s.tele.endFrozen) {
+      teleReadCounters(nvml, d.nvdev, &d.s.tele, /*start=*/false);
+      if (!d.active) d.s.tele.endFrozen = true;
+    }
+    teleValues(d.s.tele, &r);
+  }
+
   // Duty-cycle evidence. swing_transitions is driven purely by wall clock and
   // CUDA event completion — no NVML involved — so it is always a genuine
   // measurement once duty cycling ran at all, and is reported unconditionally
@@ -1348,6 +1689,70 @@ inline std::vector<std::string> pciAddressesOf(const std::vector<DeviceCtx *> &d
   return out;
 }
 
+// One printed telemetry key. worstKey names the device that set the folded
+// value. declareNA says whether "every device answered not-supported" may be
+// printed as n/a: the power-limit trio is deliberately omitted instead, matching
+// clockprobe and the registry's powerLimitRatioPct, which tells authors a missing
+// limit read is an omission.
+struct TeleOut {
+  const char *key;
+  const char *worstKey;
+  int decimals;
+  TeleSource src;
+  bool declareNA;
+};
+inline const TeleOut kTeleOut[] = {
+    {"peak_mem_temp_c=", "peak_mem_temp_c_worst_device_index=", 1, kSrcMemTemp, true},
+    {"min_thermal_margin_c=", "min_thermal_margin_c_worst_device_index=", 1, kSrcMargin, true},
+    {"peak_fan_speed_pct=", "peak_fan_speed_pct_worst_device_index=", 1, kSrcFan, true},
+    {"power_violation_s=", "power_violation_s_worst_device_index=", 3, kSrcViolPower, true},
+    {"thermal_violation_s=", "thermal_violation_s_worst_device_index=", 3, kSrcViolThermal, true},
+    {"board_limit_violation_s=", "board_limit_violation_s_worst_device_index=", 3, kSrcViolBoard, true},
+    {"reliability_violation_s=", "reliability_violation_s_worst_device_index=", 3, kSrcViolReliability, true},
+    {"min_pcie_link_gen=", "min_pcie_link_gen_worst_device_index=", 0, kSrcPcieLink, true},
+    {"min_pcie_link_width=", "min_pcie_link_width_worst_device_index=", 0, kSrcPcieLink, true},
+    {"max_pcie_link_gen=", "max_pcie_link_gen_worst_device_index=", 0, kSrcPcieLink, true},
+    {"max_pcie_link_width=", "max_pcie_link_width_worst_device_index=", 0, kSrcPcieLink, true},
+    {"pcie_replay_count=", "pcie_replay_count_worst_device_index=", 0, kSrcReplay, true},
+    {"enforced_power_limit_w=", "enforced_power_limit_w_worst_device_index=", 2, kSrcPowerLimit, false},
+    {"default_power_limit_w=", "default_power_limit_w_worst_device_index=", 2, kSrcPowerLimit, false},
+    {"power_limit_ratio_pct=", "power_limit_ratio_pct_worst_device_index=", 2, kSrcPowerLimit, false},
+};
+
+// emitTelemetry prints each folded telemetry key and the device that set it, or
+// n/a when every device in the report positively said it has nothing to report.
+inline void emitTelemetry(const std::vector<devices::DeviceReport> &reports,
+                          const std::vector<DeviceCtx *> &ctxs, const devices::Folded &folded) {
+  for (const TeleOut &o : kTeleOut) {
+    std::string raw(o.key);
+    raw.pop_back(); // the '=' every key literal carries
+    const auto it = folded.values.find(raw);
+    if (it != folded.values.end()) {
+      std::printf("%s%.*f\n", o.key, o.decimals, it->second);
+      devices::Fold dir = devices::Fold::Max;
+      for (const auto &rule : kTelemetryFold) {
+        if (raw == rule.key) dir = rule.fold;
+      }
+      int worst = -1;
+      double best = 0.0;
+      for (const auto &r : reports) {
+        const auto v = r.values.find(raw);
+        if (v == r.values.end()) continue;
+        if (worst < 0 || (dir == devices::Fold::Min ? v->second < best : v->second > best)) {
+          worst = r.index;
+          best = v->second;
+        }
+      }
+      if (worst >= 0) std::printf("%s%d\n", o.worstKey, worst);
+      continue;
+    }
+    if (!o.declareNA || ctxs.empty()) continue;
+    bool all = true;
+    for (const DeviceCtx *c : ctxs) all = all && c->s.tele.src[o.src].declaredUnsupported();
+    if (all) std::printf("%sn/a\n", o.key);
+  }
+}
+
 // emitDeviceMeasurementImpl folds `reportable` and prints the same
 // acceptance block a single-device run always has, PLUS the multi-device
 // bookkeeping (device_count, worst device, homogeneity, spreads) — then, on
@@ -1372,7 +1777,9 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
     if (d->iterations == 0 && d->exitCode != kExitPass) continue;
     reports.push_back(buildDeviceReport(*d, k, nvml, duty));
   }
-  const devices::Folded folded = devices::fold(reports, foldRules, foldRules.empty() ? nullptr : foldRules.front().key);
+  std::vector<devices::FoldRule> rules = foldRules;
+  rules.insert(rules.end(), std::begin(kTelemetryFold), std::end(kTelemetryFold));
+  const devices::Folded folded = devices::fold(reports, rules, foldRules.empty() ? nullptr : foldRules.front().key);
 
   Measurement m;
   fillMeasurementFromFold(&m, folded);
@@ -1418,6 +1825,7 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
   }
 
   emitMeasurement(k, m, ++(*seq));
+  emitTelemetry(reports, reportable, folded);
 
   const std::vector<devices::SpreadSpec> spreads = {
       {"sustainedClockSpreadPct", "sustained_clock_pct", /*absoluteFigure=*/false},
@@ -1902,6 +2310,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     for (auto &d : ctxs) {
       if (!d.active) continue;
       d.started = nowSeconds();
+      teleReadCounters(nvml, d.nvdev, &d.s.tele, /*start=*/true);
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
       // Every device starts in the ON phase (DeviceCtx::dutyOn defaults true),
@@ -1939,6 +2348,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
       std::vector<DeviceCtx *> reportable = finishedSoFar;
       reportable.push_back(&d);
       d.started = nowSeconds();
+      teleReadCounters(nvml, d.nvdev, &d.s.tele, /*start=*/true);
       d.warmupUntil = d.started + effectiveWarmup;
       d.deadline = d.started + windowS;
       if (duty != nullptr) d.dutyPhaseUntil = d.started + duty->onSeconds;
