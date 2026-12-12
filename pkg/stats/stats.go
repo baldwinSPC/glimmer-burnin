@@ -1,7 +1,7 @@
 // Package stats is the arithmetic behind baselines and comparison (#536):
 // location and spread, the type-7 quantile, a percentile bootstrap, the
 // normal-theory prediction interval with a stdlib-only Student-t quantile, and
-// a split-half steady-state test.
+// a split-half steady-state test and a Theil-Sen trend.
 //
 // It has no dependency outside the standard library, so the same numbers come
 // out of the operator, the bare-metal CLI and any consumer that imports it.
@@ -105,15 +105,33 @@ func TrimmedMean(x []float64, trim float64) float64 {
 // each resample draws x and then y independently, with replacement, from one
 // seeded stream, so the interval is reproducible from the two vectors and the
 // seed alone. conclusive is whether the interval excludes zero.
+//
+// A percentile bootstrap is anticonservative on few samples: the resamples
+// cannot spread wider than the handful of values drawn from. Under the null
+// its test flags about 0.33 of comparisons at two runs a side, 0.10 at five
+// and still about 0.07 at ten (alpha 0.05), so compare decides on WelchDiff
+// instead; see TestThePercentileBootstrapIsAnticonservativeAtFive.
 func BootstrapDiffCI(x, y []float64, resamples int, level float64, seed uint64) (lo, hi float64, conclusive bool, err error) {
+	lo, hi, _, err = BootstrapDiffTest(x, y, resamples, level, seed)
+	return lo, hi, lo > 0 || hi < 0, err
+}
+
+// BootstrapDiffTest is BootstrapDiffCI plus a two-sided p-value for "the
+// difference is zero", read off the same resamples: twice the smaller tail of
+// the resampled differences on either side of zero, counting the observed
+// difference as one more resample so p is never exactly 0.
+func BootstrapDiffTest(x, y []float64, resamples int, level float64, seed uint64) (lo, hi, p float64, err error) {
 	if len(x) == 0 || len(y) == 0 {
-		return 0, 0, false, errors.New("bootstrap needs samples on both sides")
+		return 0, 0, 0, errors.New("bootstrap needs samples on both sides")
+	}
+	if resamples < 1 {
+		return 0, 0, 0, errors.New("bootstrap needs at least one resample")
 	}
 	if err := checkFinite(x); err != nil {
-		return 0, 0, false, err
+		return 0, 0, 0, err
 	}
 	if err := checkFinite(y); err != nil {
-		return 0, 0, false, err
+		return 0, 0, 0, err
 	}
 	//nolint:gosec // bootstrap resampling needs a seeded, reproducible stream, not unpredictability
 	r := rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15))
@@ -133,8 +151,167 @@ func BootstrapDiffCI(x, y []float64, resamples int, level float64, seed uint64) 
 	sort.Float64s(stats)
 	lo = Quantile7(stats, (1-level)/2)
 	hi = Quantile7(stats, (1+level)/2)
-	return lo, hi, lo > 0 || hi < 0, nil
+	var le, ge int
+	for _, d := range stats {
+		if d <= 0 {
+			le++
+		}
+		if d >= 0 {
+			ge++
+		}
+	}
+	tail := float64(min(le, ge)+1) / float64(resamples+1)
+	return lo, hi, math.Min(1, 2*tail), nil
 }
+
+// WelchDiff is the Welch t interval for mean(x) - mean(y) at the given level,
+// with the two-sided p-value for a zero difference. It needs two samples per
+// side, makes no equal-variance assumption, and is the small-sample counterpart
+// to the bootstrap: the t quantile carries the uncertainty of an SD estimated
+// from two to four runs. With no spread on either side the interval is the
+// point difference and p is 0 or 1.
+func WelchDiff(x, y []float64, level float64) (lo, hi, p float64, err error) {
+	if len(x) < 2 || len(y) < 2 {
+		return 0, 0, 0, errors.New("a Welch interval needs at least two samples per side")
+	}
+	if err := checkFinite(x); err != nil {
+		return 0, 0, 0, err
+	}
+	if err := checkFinite(y); err != nil {
+		return 0, 0, 0, err
+	}
+	if !(level > 0 && level < 1) {
+		return 0, 0, 0, errors.New("level must be in (0,1)")
+	}
+	sx, _ := SampleSD(x)
+	sy, _ := SampleSD(y)
+	nx, ny := float64(len(x)), float64(len(y))
+	a, b := sx*sx/nx, sy*sy/ny
+	d := Mean(x) - Mean(y)
+	if a+b == 0 {
+		if d == 0 {
+			return d, d, 1, nil
+		}
+		return d, d, 0, nil
+	}
+	se := math.Sqrt(a + b)
+	df := (a + b) * (a + b) / (a*a/(nx-1) + b*b/(ny-1))
+	q, err := StudentTQuantile(1-(1-level)/2, df)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return d - q*se, d + q*se, tTwoSidedP(d/se, df), nil
+}
+
+func tTwoSidedP(t, df float64) float64 {
+	return math.Min(1, 2*(1-studentTCDF(math.Abs(t), df)))
+}
+
+// PredictionPValue is the two-sided p-value that one new observation x came
+// from the population a replicate baseline was drawn from: the same Student t
+// statistic PredictionInterval inverts. It needs n >= 2. With sd == 0 the
+// baseline has no spread, so any x other than the mean has p == 0.
+func PredictionPValue(x, mean, sd float64, n int) (float64, error) {
+	if n < 2 {
+		return 0, errors.New("a prediction p-value needs at least two replicates")
+	}
+	if sd == 0 {
+		if x == mean {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	return tTwoSidedP((x-mean)/(sd*math.Sqrt(1+1/float64(n))), float64(n-1)), nil
+}
+
+// HolmAdjust returns Holm's step-down adjusted p-values, in the order given.
+// Rejecting every hypothesis whose adjusted p is at most alpha controls the
+// probability of ANY false rejection across the family at alpha, with no
+// independence assumption.
+func HolmAdjust(p []float64) []float64 {
+	m := len(p)
+	idx := make([]int, m)
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return p[idx[a]] < p[idx[b]] })
+	out := make([]float64, m)
+	run := 0.0
+	for rank, i := range idx {
+		run = math.Max(run, math.Min(1, float64(m-rank)*p[i]))
+		out[i] = run
+	}
+	return out
+}
+
+// TheilSen is the Theil-Sen trend of a series sampled at equal steps: the
+// median of the slopes between every pair of points, per step. It is robust to
+// a few wild windows where a least-squares slope or a split-half difference is
+// not. [lo, hi] is the Sen confidence interval at the given level and p the
+// two-sided Mann-Kendall p-value for "no trend", both from the normal
+// approximation to Kendall's S with the tie correction; the approximation is
+// poor below about eight points, so ok is false below four. A flat series
+// has slope 0 and p 1.
+func TheilSen(y []float64, level float64) (slope, lo, hi, p float64, ok bool) {
+	n := len(y)
+	if n < 4 || checkFinite(y) != nil || !(level > 0 && level < 1) {
+		return 0, 0, 0, 0, false
+	}
+	slopes := make([]float64, 0, n*(n-1)/2)
+	var s float64
+	for i := 0; i < n; i++ {
+		for j := i + 1; j < n; j++ {
+			slopes = append(slopes, (y[j]-y[i])/float64(j-i))
+			switch {
+			case y[j] > y[i]:
+				s++
+			case y[j] < y[i]:
+				s--
+			}
+		}
+	}
+	sort.Float64s(slopes)
+	slope = Quantile7(slopes, 0.5)
+
+	// Var(S) = [n(n-1)(2n+5) - sum_t t(t-1)(2t+5)] / 18 over tie groups of y.
+	nf := float64(n)
+	v := nf * (nf - 1) * (2*nf + 5)
+	sorted := append([]float64(nil), y...)
+	sort.Float64s(sorted)
+	for i := 0; i < n; {
+		j := i
+		for j < n && sorted[j] == sorted[i] {
+			j++
+		}
+		t := float64(j - i)
+		v -= t * (t - 1) * (2*t + 5)
+		i = j
+	}
+	v /= 18
+	if v <= 0 {
+		return slope, slope, slope, 1, true
+	}
+	sd := math.Sqrt(v)
+	switch {
+	case s > 0:
+		p = 2 * (1 - normalCDF((s-1)/sd))
+	case s < 0:
+		p = 2 * (1 - normalCDF((-s-1)/sd))
+	default:
+		p = 1
+	}
+	z := normalQuantile(1 - (1-level)/2)
+	nn := float64(len(slopes))
+	c := z * sd
+	// Ranks (1-based) of the interval's ends among the sorted slopes.
+	lowRank := math.Max(1, math.Floor((nn-c)/2))
+	highRank := math.Min(nn, math.Ceil((nn+c)/2)+1)
+	return slope, slopes[int(lowRank)-1], slopes[int(highRank)-1], math.Min(1, p), true
+}
+
+func normalCDF(z float64) float64 { return 0.5 * math.Erfc(-z/math.Sqrt2) }
+
+func normalQuantile(p float64) float64 { return math.Sqrt2 * math.Erfinv(2*p-1) }
 
 // PredictionInterval is the normal-theory interval for ONE new observation
 // from the population a replicate baseline was drawn from:

@@ -36,3 +36,36 @@ spec:
     - metric: acceleratorCount
       comparison: GreaterThanOrEqual
       value: "1"
+    # Platform conformance. Every value below is a PLACEHOLDER for the platform
+    # you are accepting; the runner holds none. Unreadable reads n/a and a
+    # Required gate fails closed, so uncomment only what your node exposes
+    # (smbios needs the runner to read /sys/firmware/dmi/tables/DMI, mode 0400).
+    #
+    # - {metric: cpuOnlineCount, comparison: GreaterThanOrEqual, value: "128"}
+    # - {metric: cpuSocketCount, comparison: Equal, value: "2"}
+    # - {metric: smtActive, comparison: Equal, value: "1"}
+    # - {metric: cpuGovernorsDistinct, comparison: Equal, value: "1"}
+    # - {metric: cpuMicrocodeMin, comparison: GreaterThanOrEqual, value: "168825160"}  # decimal of the hex revision
+    # - {metric: kernelTaintFaultBits, comparison: Equal, value: "0"}
+    # - {metric: acceleratorsNumaUnbound, comparison: Equal, value: "0"}
+    # - {metric: dimmCount, comparison: GreaterThanOrEqual, value: "24"}
+    # - {metric: dimmsBelowRatedSpeed, comparison: Equal, value: "0"}
+    #
+    # Links (#718, #724). The maximum a PCIe link is compared with is the
+    # device's own; port rates are the profile's. Set the env below for
+    # portsBelowExpectedSpeed, or gate the minimums directly.
+    # - {metric: pcieLinksDegraded, comparison: Equal, value: "0"}
+    # - {metric: ibPortsNotActive, comparison: Equal, value: "0"}
+    # - {metric: ibPortRateMinGbps, comparison: GreaterThanOrEqual, value: "400"}
+    # - {metric: portsBelowExpectedSpeed, comparison: Equal, value: "0"}  # needs spec.runner.env FINGERPRINT_PROBE_EXPECTED_PORT_GBPS
+    #
+    # Firmware (#681). Versions are labels and are never gated directly; a
+    # model running two firmware versions on one node needs no expectation.
+    # - {metric: gpuVbiosMixed, comparison: Equal, value: "0"}
+    # - {metric: nicFirmwareMixed, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    # - {metric: nvmeFirmwareMixed, comparison: Equal, value: "0"}
+    # Against expected versions: the profile names a ConfigMap of allowed
+    # versions in spec.manifestRef ({"components": [{"metric": "biosVersion",
+    # "allowed": ["2.3.4"]}]}), and these derived figures are gated:
+    # - {metric: manifestNonConformant, comparison: Equal, value: "0"}
+    # - {metric: biosVersionConformant, comparison: Equal, value: "1"}

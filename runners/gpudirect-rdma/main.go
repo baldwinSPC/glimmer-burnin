@@ -238,14 +238,14 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "binding the rendezvous/readiness port %d: %v", cfg.healthPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	logf("listening on :%d for the %s endpoint (this is the readinessProbe port)", cfg.healthPort, pairRoleClient)
 
 	ch, err := acceptPeer(ln, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	logf("%s endpoint connected from %s", pairRoleClient, peerIP)
@@ -380,7 +380,7 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
 	port, why, err := selectPort(ports, peerIP)

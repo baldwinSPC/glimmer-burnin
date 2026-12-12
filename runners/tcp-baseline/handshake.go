@@ -102,7 +102,7 @@ func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string
 			"accept-then-classify handshake needs it to learn which interface the peer actually reaches "+
 			"this node through", guardPort, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	deadline := time.Now().Add(within)
 	for {
@@ -125,7 +125,7 @@ func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string
 
 		local, isHello := readHello(conn)
 		if !isHello {
-			conn.Close()
+			_ = conn.Close()
 			continue // a health probe or stray connection; keep waiting for the real peer
 		}
 
@@ -141,7 +141,7 @@ func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string
 		}
 
 		respondGuard(conn, result)
-		conn.Close()
+		_ = conn.Close()
 		return result, nil
 	}
 }
@@ -224,7 +224,7 @@ func tryGuardHandshake(addr string) (guardVerdict, error) {
 	if err != nil {
 		return guardVerdict{}, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	if _, err := fmt.Fprintf(conn, "%s\n", guardHello); err != nil {

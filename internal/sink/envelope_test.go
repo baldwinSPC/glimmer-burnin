@@ -112,7 +112,7 @@ func TestBuildWebhookResolvesToken(t *testing.T) {
 		},
 	}
 
-	d, err := Build(context.Background(), c, s, time.Second)
+	d, err := Build(context.Background(), c, s, time.Second, TransportPolicy{})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestBuildRejectsMisconfiguredSinks(t *testing.T) {
 		},
 	}
 	for what, s := range cases {
-		_, err := Build(context.Background(), c, s, time.Second)
+		_, err := Build(context.Background(), c, s, time.Second, TransportPolicy{})
 		if err == nil {
 			t.Errorf("%s: Build = nil, want an error", what)
 			continue
@@ -492,5 +492,55 @@ func TestEnvelopeFor_CarriesTheProgressItIsGiven(t *testing.T) {
 	}
 	if bare := EnvelopeFor(run, "p", contract.ReasonCheckpoint, CheckpointKey(1), time.Now(), nil, false, nil); bare.Progress != nil {
 		t.Errorf("an operator with no plan delivered progress %+v", bare.Progress)
+	}
+}
+
+func TestEnvelopeCarriesSchemaMajor(t *testing.T) {
+	run := sampleRun()
+	env := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, PhaseKey(run.Status.Phase), time.Unix(1, 0), nil, false, nil)
+	if env.SchemaVersionMajor != contract.SchemaMajor {
+		t.Fatalf("schemaVersionMajor = %d, want %d", env.SchemaVersionMajor, contract.SchemaMajor)
+	}
+}
+
+func TestCheckpointDeltaCarriesOnlyChangedMetrics(t *testing.T) {
+	run := sampleRun()
+	run.UID = "delta-uid"
+	run.Status.Phase = burninv1alpha1.RunRunning
+	run.Status.Results[0].Metrics = map[string]string{"same": "1", "moves": "1"}
+	now := time.Unix(1, 0)
+	cp := func(n int) *contract.Envelope {
+		return EnvelopeFor(run, "p", contract.ReasonCheckpoint, CheckpointKey(n), now, nil, false, nil)
+	}
+	if first := cp(1); first.Delta != nil {
+		t.Fatalf("first checkpoint has nothing to diff against, got %+v", first.Delta)
+	}
+	run.Status.Results[0].Metrics = map[string]string{"same": "1", "moves": "2", "new": "9"}
+	second := cp(2)
+	if second.Delta == nil || second.Delta.SinceSequence != 1 || len(second.Delta.Results) != 1 {
+		t.Fatalf("unexpected delta: %+v", second.Delta)
+	}
+	got := second.Delta.Results[0].Metrics
+	if len(got) != 2 || got["moves"] != "2" || got["new"] != "9" {
+		t.Fatalf("delta must hold exactly the changed metrics, got %v", got)
+	}
+	// The full envelope is still sent, so existing consumers are unaffected.
+	if len(second.Results[0].Metrics) != 3 {
+		t.Fatalf("full metrics must remain: %v", second.Results[0].Metrics)
+	}
+	// A re-build of an earlier sequence cannot be diffed honestly.
+	if again := cp(2); again.Delta != nil {
+		t.Fatalf("rebuilding a sequence must not carry a delta, got %+v", again.Delta)
+	}
+	// A non-checkpoint never carries one, and a terminal envelope forgets the run.
+	run.Status.Phase = burninv1alpha1.RunPassed
+	if fin := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, "Passed", now, nil, false, nil); fin.Delta != nil {
+		t.Fatal("terminal envelope must not carry a delta")
+	}
+	lastCheckpointMu.Lock()
+	_, kept := lastCheckpoint["delta-uid"]
+	lastCheckpointMu.Unlock()
+	if kept {
+		t.Fatal("terminal envelope must release the run's checkpoint state")
 	}
 }

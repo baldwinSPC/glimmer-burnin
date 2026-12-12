@@ -90,7 +90,10 @@ func writePass(path string, totalBytes uint64, block int, deadline time.Time) (r
 	if err != nil {
 		return result{}, err
 	}
-	defer f.Close()
+	// Early-return paths only: the success path closes explicitly below, because
+	// close is where a failed write-back is reported on some filesystems and a
+	// write pass that ignored it would pass a device that lost the data.
+	defer func() { _ = f.Close() }()
 
 	buf := alignedBuffer(block)
 	// A repeating but non-zero pattern. All-zeroes would let a
@@ -127,6 +130,10 @@ func writePass(path string, totalBytes uint64, block int, deadline time.Time) (r
 		return res, fmt.Errorf("flushing: %w", err)
 	}
 	res.lat = append(res.lat, time.Since(syncStart))
+	if err := f.Close(); err != nil {
+		res.errors++
+		return res, fmt.Errorf("closing: %w", err)
+	}
 	res.elapsed = time.Since(start)
 	return res, nil
 }
@@ -140,7 +147,7 @@ func readPass(path string, block int, deadline time.Time) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read side: nothing to lose
 
 	buf := alignedBuffer(block)
 	var res result

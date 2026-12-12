@@ -44,6 +44,7 @@ USAGE
 
 COMMANDS
   plan       resolve a suite and print what would run
+  plan estimate  wall-clock, node-hours and energy for a profile
   run        execute a profile on this machine
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
@@ -51,6 +52,8 @@ COMMANDS
   compare    compare a run against a baseline, or two nodes
   verify     check that a sealed results directory is unchanged
   sanitize   write a copy of a result that can leave the site
+  rma        bundle the evidence for a failing node into a sealed archive
+  release    return a node a failed run held out of service
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -67,6 +70,10 @@ func main() {
 	case "run":
 		err = runRun(os.Args[2:])
 	case "plan":
+		if len(os.Args) > 2 && os.Args[2] == "estimate" {
+			err = runEstimate(os.Args[3:], os.Stdout)
+			break
+		}
 		// A dry run under its own name, because "show me what this would do" is
 		// a question people ask before they trust a tool with their hardware.
 		err = runRun(append([]string{"--dry-run"}, os.Args[2:]...))
@@ -82,6 +89,10 @@ func main() {
 		err = runVerify(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
+	case "rma":
+		err = runRMA(os.Args[2:])
+	case "release":
+		err = runRelease(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

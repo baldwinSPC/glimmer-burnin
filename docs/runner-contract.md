@@ -86,6 +86,17 @@ which means, precisely:
 - at least one character before the `_SKIP`, so a bare `SKIP` does not count;
 - a word boundary after it, so `NCCL_SKIPPED` does not count. `NCCL_SKIP:` does.
 
+- on a line the runner printed itself: a line inside a fenced artifact payload
+  never counts, even if it starts with `FOO_SKIP`. The marker may sit on any
+  such line, not only the last, because stderr is merged into the log and
+  runners log prose after printing it.
+
+For a **built-in kind** the marker must also be one that kind's runners can
+print (`pkg/runner.SkipMarkers`, kept equal to the runners' sources by
+`runners/skipregistry_test.go`); any other marker, and any marker from a kind
+with no skip at all, makes exit 2 an `Error`. A custom kind may declare any
+marker.
+
 Shipped examples: `FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`,
 `GPUDIRECT_RDMA_SKIP:`, `STRESSAPPTEST_SKIP:`, `DCGM_DIAG_SKIP:`,
 `MEMORY_BW_SKIP:`, `CLOCKPROBE_SKIP:`.
@@ -328,10 +339,10 @@ Two consequences a runner author should know:
   emitting one is outside that machinery; document it, and do not gate on it.
 
 Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`)
-saying how the number combines when a test runs in segments. Nothing consumes it
-yet. The distinction that bites is lifetime versus windowed: `xidEvents` is
-differenced over the window and sums, while `eccErrors` and `remappedRows` are
-NVML aggregates since reset and take `Last` — summing those would report a node
+saying how the number combines when a test runs in segments. The segmented-soak
+path (`internal/controller/soak.go`) folds each window through it. The distinction that bites is lifetime versus windowed: `xidEvents` is
+differenced over the window and sums, while `eccUncorrectedLifetime` and
+`remappedRows` are NVML aggregates since reset and take `Last` — summing those would report a node
 with four remapped rows as having twelve after a three-segment soak.
 
 ---
@@ -344,6 +355,7 @@ with four remapped rows as having twelve after a three-segment soak.
 |---|---|
 | `BURNIN_DURATION_SECONDS` | how long the test should run |
 | `BURNIN_ATTEMPT` | which attempt this is (1-based). A runner may use it for seeding or logging; nothing in the contract depends on it |
+| `BURNIN_RUN_NODE_COUNT` | how many nodes the run selected for this test: the whole target list in a cluster, at every scope. On bare metal, this host alone (1), two at Pair scope with a peer, `BURNIN_NRANKS` at Group scope. Explanatory only: a runner may use it to say *why* it skipped ("only one node in scope for a collective; nothing to pair with"), no verdict may depend on it, and its absence means "unknown", never "one". Reserved: a profile cannot set it |
 | `BURNIN_VARIANT_<AXIS>` | one per variant axis, axis name upper-cased, value passed through uninterpreted |
 | `BURNIN_RESOURCE_LIMITS` | the pod's own `spec.resources.limits`, verbatim: `name=quantity,…` in sorted key order (`memory=2Gi,nvidia.com/gpu=8,rdma/hca=1`). Absent when the test declares no limits. A multi-device runner reads its own vendor's count-shaped names out of it to learn how many accelerators it was ALLOCATED, as distinct from how many it can see — the operator interprets nothing. See [docs/dev/multi-device.md](dev/multi-device.md) |
 

@@ -350,7 +350,7 @@ func TestBothKindsReportTheSameMeasurands(t *testing.T) {
 	shared := []string{
 		"elapsedS", "iterationsCompleted", "miscompares", "sdcDetections",
 		"nonfiniteCount", "sustainedThroughputTflops", "sustainedClockPct",
-		"gpuTempC", "powerDrawW", "throttleEvents", "xidEvents",
+		"gpuTempC", "powerDrawW", "throttleEvents", "xidEvents", "deviceLost",
 	}
 	for _, name := range shared {
 		if !containsValue(thermal, name) {

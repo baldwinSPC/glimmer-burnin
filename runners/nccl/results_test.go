@@ -4,7 +4,9 @@
 package main
 
 import (
+	"errors"
 	"math"
+	"net"
 	"strings"
 	"testing"
 )
@@ -153,5 +155,31 @@ func TestHarnessArgs(t *testing.T) {
 	}
 	if !strings.Contains(client, "--port 18535") {
 		t.Errorf("both ranks must agree on the bootstrap port: %q", client)
+	}
+}
+
+func TestServerVerdict(t *testing.T) {
+	ip := net.ParseIP("10.0.0.2")
+	good := "RESULT size_bytes=8 time_us=1.0 algbw_gbs=1.0 busbw_gbs=1.0\nRESULT_WRONG 0\n"
+	bad := strings.Replace(good, "RESULT_WRONG 0", "RESULT_WRONG 5", 1)
+	noWrong := strings.Replace(good, "RESULT_WRONG 0\n", "", 1)
+	exit := errors.New("exit status 1")
+	for _, tc := range []struct {
+		name string
+		out  string
+		err  error
+		want int
+	}{
+		{"clean", good, nil, exitPass},
+		{"miscompare on rank 0", bad, nil, exitFail},
+		{"miscompare wins over a later nonzero exit", bad, exit, exitFail},
+		{"no miscompare line", noWrong, nil, exitError},
+		{"no output, harness failed", "", exit, exitError},
+		{"no output, exited zero", "", nil, exitError},
+		{"results but nonzero exit", good, exit, exitError},
+	} {
+		if got, msg := serverVerdict(tc.out, tc.err, ip); got != tc.want {
+			t.Errorf("%s: code %d (%s), want %d", tc.name, got, msg, tc.want)
+		}
 	}
 }

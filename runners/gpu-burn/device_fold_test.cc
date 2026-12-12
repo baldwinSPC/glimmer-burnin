@@ -414,6 +414,66 @@ void testArtifactNumbers() {
   check(a.find("\"big\": 10000000000000000") != std::string::npos, "a huge integral value falls back to %.17g, which for 1e16 is its exact digits");
 }
 
+// ── partitions ─────────────────────────────────────────────────────────────
+
+void testPartitions() {
+  // AMD's mixed and product naming strategies are counts of devices, summed
+  // like amd.com/gpu; an unknown amd.com name still refuses.
+  Budget b = parseBudget("amd.com/cpx_nps4=8", amdResources());
+  check(b.state == Budget::Established && b.count == 8, "amd.com/cpx_nps4 counts partitions");
+  b = parseBudget("amd.com/spx_nps1=1,amd.com/cpx_nps1=8", amdResources());
+  check(b.state == Budget::Established && b.count == 9, "mixed-strategy names on one node sum");
+  b = parseBudget("amd.com/gpu-mi300x-cpx-nps4=8", amdResources());
+  check(b.state == Budget::Established && b.count == 8, "product-strategy names count");
+  b = parseBudget("amd.com/gpumem=8", amdResources());
+  check(b.state == Budget::Unrecognised, "an amd.com name in no family is still unrecognised");
+
+  // One MI300X in CPX: eight HIP devices behind one PCI bus id, beside an
+  // unpartitioned part.
+  std::vector<DeviceReport> board;
+  for (int i = 0; i < 8; ++i) board.push_back(dev(i, "0000:0C:00.0", "MI300X", "gfx942", {{"sustained_clock_pct", 90.0 + i}}));
+  board.push_back(dev(8, "0000:22:00.0", "MI300X", "gfx942", {{"sustained_clock_pct", 60}}));
+  PartitionMap m = mapPartitions(board);
+  check(m.partitioned, "devices sharing a bus id are partitions");
+  check(m.parts == 2, "nine devices on two parts");
+  check(m.partOf[0] == 0 && m.partOf[7] == 0 && m.partOf[8] == 1, "each device maps to its part");
+  check(m.partitionOf[0] == 0 && m.partitionOf[7] == 7 && m.partitionOf[8] == 0, "each device maps to its slice of the part");
+
+  board[3].busId = "0000:0c:00.0";
+  check(mapPartitions(board).partOf[3] == 0, "bus ids compare case-insensitively");
+
+  std::vector<DeviceReport> unread = {dev(0, "", "MI300X", "gfx942", {}), dev(1, "", "MI300X", "gfx942", {})};
+  m = mapPartitions(unread);
+  check(!m.partitioned && m.parts == 2, "an unread bus id is not evidence that two devices are one part");
+
+  const std::vector<FoldRule> rules = {{"sustained_clock_pct", Fold::Min}};
+  Folded f = fold(board, rules, "sustained_clock_pct");
+  Spread sp = spreadOf(board, "sustained_clock_pct", false, f, false);
+  check(sp.state == Spread::NotApplicable, "a spread across partitions of one part is n/a");
+
+  char *buf = nullptr;
+  size_t len = 0;
+  std::FILE *mem = open_memstream(&buf, &len);
+  printFold(mem, board, 9, 15, Concurrency::Sequential, f, {{"sustained_clock_spread_pct", "sustained_clock_pct", false}}, false);
+  std::fclose(mem);
+  std::string out(buf, len);
+  std::free(buf);
+  check(out.find("device_count=9\n") != std::string::npos, "device_count counts partitions");
+  check(out.find("device_parts=2\n") != std::string::npos, "device_parts names the physical parts");
+  check(out.find("sustained_clock_spread_pct=n/a\n") != std::string::npos, "the spread is declared n/a");
+
+  std::vector<DeviceReport> whole = {dev(0, "0000:01:00.0", "H100", "9.0", {}), dev(1, "0000:02:00.0", "H100", "9.0", {})};
+  Folded wf = fold(whole, rules, nullptr);
+  buf = nullptr;
+  len = 0;
+  mem = open_memstream(&buf, &len);
+  printFold(mem, whole, 2, 15, Concurrency::Sequential, wf, {}, false);
+  std::fclose(mem);
+  out.assign(buf, len);
+  std::free(buf);
+  check(out.find("device_parts=") == std::string::npos, "device_parts is printed only when partitioned");
+}
+
 }  // namespace
 
 int main() {
@@ -426,6 +486,7 @@ int main() {
   testArtifact();
   testPrintFold();
   testArtifactNumbers();
+  testPartitions();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

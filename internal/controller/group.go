@@ -159,7 +159,7 @@ func (r *BurnInRunReconciler) advanceGroup(
 	t plannedTest,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
@@ -179,6 +179,19 @@ func (r *BurnInRunReconciler) advanceGroup(
 		return advancePending, none, err
 	}
 
+	// Issue #627: every rank's pod must be the one this group planned on that
+	// rank's node. A pod found under the name but placed for another node is
+	// some other execution's, so it is neither held, harvested nor killed.
+	for rank, pod := range pods {
+		if pod != nil && !podOnNode(pod, nodes[rank]) {
+			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
+				Verdict: runner.VerdictError,
+				Message: collisionMessage(pod, nodes[rank]),
+			})
+			return advanceHarvested, advanceEffect{dirty: true}, nil
+		}
+	}
+
 	// A group in flight holds EVERY one of its nodes, including in the window
 	// where only the root has a pod. The workers' nodes are committed from the
 	// moment the root starts: they must not be handed to another unit, and they
@@ -195,11 +208,27 @@ func (r *BurnInRunReconciler) advanceGroup(
 
 	switch {
 	case pods[groupRootRank] == nil:
-		return r.startGroup(ctx, run, p, index, attempt, t, nodes, launch, busy, capNodes)
+		return r.startGroup(ctx, run, p, index, attempt, t, nodes, launch, busy, w)
 	case anyNil(pods[1:]):
 		return r.gateWorkersOnRoot(ctx, run, p, index, attempt, t, nodes, pods, launch)
 	default:
-		return r.harvestGroup(ctx, run, p, t, nodes, attempt, pods)
+		kept := passedAttempts(resultFor(run, t.Name, nodes[groupRootRank]))
+		state, effect, err := r.harvestGroup(ctx, run, p, t, nodes, attempt, pods)
+		if err == nil && state == advanceHarvested {
+			podsOf := func(a int32) []string {
+				names := make([]string, len(nodes))
+				for rank, node := range nodes {
+					names[rank] = podNameForRole(run, index, node, a, groupRole(rank))
+				}
+				return names
+			}
+			// Issue #765, every rank of every dropped segment.
+			effect.reap = segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, nodes[groupRootRank]), podsOf)
+			// Issue #645, when enabled: this attempt's Service, and every
+			// rank's pod if it passed.
+			effect = r.reapRendezvous(run, index, attempt, t.Name, nodes[groupRootRank], effect, podsOf)
+		}
+		return state, effect, err
 	}
 }
 
@@ -238,7 +267,7 @@ func (r *BurnInRunReconciler) startGroup(
 	nodes []string,
 	launch bool,
 	busy map[string]bool,
-	capNodes int,
+	w *wave,
 ) (advanceState, advanceEffect, error) {
 	var none advanceEffect
 
@@ -246,13 +275,7 @@ func (r *BurnInRunReconciler) startGroup(
 		return advancePending, none, nil
 	}
 
-	need := 0
-	for _, n := range nodes {
-		if !busy[n] {
-			need++
-		}
-	}
-	if len(busy)+need > capNodes {
+	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
 	}
 
@@ -266,6 +289,7 @@ func (r *BurnInRunReconciler) startGroup(
 
 	pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[groupRootRank], r.vendorFor(ctx, nodes[groupRootRank]), run.Spec.Target,
 		groupRendezvous(groupRootRank, nodes, svc.Name))
+	setRunNodeCount(pod, len(p.Targets))
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
 		// and it is machinery, not hardware.
@@ -282,6 +306,11 @@ func (r *BurnInRunReconciler) startGroup(
 	if cordonErr != nil {
 		return advancePending, advanceEffect{dirty: cordoned}, cordonErr
 	}
+	proceed, state, effect, drainErr := r.drainBeforeLoad(ctx, run, p, t, nodes, attempt, busy, cordoned)
+	if !proceed {
+		return state, effect, drainErr
+	}
+	cordoned = effect.dirty
 	if err := controllerutil.SetControllerReference(run, pod, r.Scheme); err != nil {
 		return advancePending, advanceEffect{dirty: cordoned}, err
 	}
@@ -370,6 +399,7 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		}
 		pod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, nodes[rank], r.vendorFor(ctx, nodes[rank]), run.Spec.Target,
 			groupRendezvous(rank, nodes, service))
+		setRunNodeCount(pod, len(p.Targets))
 		if buildErr != nil {
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root,
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
@@ -456,7 +486,7 @@ func (r *BurnInRunReconciler) harvestGroup(
 			r.harvestArtifacts(ctx, run, t.Name, nodes, m.pod, m.result.Artifacts)
 		}
 	}
-	return advanceHarvested, advanceEffect{dirty: true}, nil
+	return advanceHarvested, advanceEffect{dirty: true, logsRead: harvested.logErr == nil}, nil
 }
 
 // anyOverdue reports whether any rank has outlived its whole window. One rank
@@ -555,6 +585,25 @@ func combineGroup(members []groupMember, logErr error, spec *burninv1alpha1.Burn
 		InvalidNames: c.InvalidNames,
 		Verdict:      c.Verdict,
 		ExitCode:     c.ExitCode,
+	}
+	// Each rank's own readings, on its own node (issue #121). out.Metrics is
+	// the per-key election the gates are judged on — a collective figure, or
+	// the worst of a per-node one by its registered Combination — and is not a
+	// statement about any one node; this is.
+	for _, m := range members {
+		if readings := registeredReadings(m.result); readings != nil {
+			if out.PerNode == nil {
+				out.PerNode = map[string]map[string]string{}
+			}
+			out.PerNode[m.node] = readings
+		}
+	}
+	// A pass marker from any rank counts as the group having said something,
+	// exactly as a metric from any rank does: Silent is about TOTAL absence.
+	for _, m := range members {
+		if m.result != nil && m.result.DeclaredPass {
+			out.DeclaredPass = true
+		}
 	}
 
 	// THE ORDER HERE IS THE POINT. groupMessage is the unbounded half — it embeds

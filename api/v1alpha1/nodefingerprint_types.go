@@ -64,8 +64,70 @@ type NodeFingerprintStatus struct {
 	Digest             string `json:"digest,omitempty"`
 	ObservedGeneration int64  `json:"observedGeneration,omitempty"`
 
+	// HardwareDigest and SoftwareDigest are Digest split in two (#732).
+	// HardwareDigest covers the labels, GPUs and NICs; SoftwareDigest covers the
+	// OS image and kernel. A change in the hardware one means the node is a
+	// different machine and its verdict is stale (ConditionNodeFingerprintVerdictStale);
+	// a change in the software one alone is routine patching and sets
+	// ConditionNodeFingerprintSoftwareDrifted until a later run passes. Digest
+	// itself is unchanged, so the split moves no scheme version. Empty on a
+	// fingerprint captured before the split: the first pass fills them without
+	// any claim about change.
+	// +optional
+	HardwareDigest string `json:"hardwareDigest,omitempty"`
+	// +optional
+	SoftwareDigest string `json:"softwareDigest,omitempty"`
+
+	// Inventory is what the node's own hardware reported about itself in the
+	// latest finished fingerprint-probe result for it: BIOS, BMC, GPU VBIOS
+	// and InfoROM, NIC and NVMe firmware, the BIOS settings the OS can read,
+	// driver and CUDA versions, and identities as digests only (GPU UUIDs and
+	// serials, system and board serials). Keyed by the metric name the runner
+	// emitted; "n/a" where the runner declared it could not read one.
+	//
+	// It is NOT part of Digest. A component that changes between two
+	// fingerprint-probe results, with both values known, sets Drifted with
+	// reason InventoryChanged; a component that becomes unreadable, or is seen
+	// for the first time, is not drift. Keeping it out of the digest means the
+	// first ingestion on every node is not reported as a fleet-wide change and
+	// the digest scheme need not move.
+	// +optional
+	Inventory map[string]string `json:"inventory,omitempty"`
+	// InventorySource names the result Inventory was read from.
+	// +optional
+	InventorySource *InventorySource `json:"inventorySource,omitempty"`
+
 	// Conditions carries the drift signal; see ConditionNodeFingerprintDrifted.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// AcceleratorModes is the node's accelerator mode as the runners last
+	// MEASURED it: MIG, CC and virtualisation from host-health, AMD partitions
+	// from host-health or fingerprint-probe. A run reads it at start and
+	// refuses a node in a mode its profile did not declare.
+	//
+	// NOT part of Digest. A mode change is a change in what a verdict
+	// describes and arguably belongs in it, but folding a new field in changes
+	// the digest scheme, which is a decision taken once, deliberately, and not
+	// as a side effect of recording a field.
+	// +optional
+	AcceleratorModes *ObservedAcceleratorModes `json:"acceleratorModes,omitempty"`
+}
+
+// ObservedAcceleratorModes is what the runners reported about a node's
+// accelerator modes. A field is empty where no runner reported it — the mode
+// is unknown, not the default. A node whose devices disagree records every
+// distinct value joined by "+" ("disabled+enabled").
+type ObservedAcceleratorModes struct {
+	MIG              string `json:"mig,omitempty"`
+	CC               string `json:"cc,omitempty"`
+	Virtualization   string `json:"virtualization,omitempty"`
+	ComputePartition string `json:"computePartition,omitempty"`
+	MemoryPartition  string `json:"memoryPartition,omitempty"`
+	// Sources names the results the modes were read from, as
+	// "<namespace>/<run>/<test>".
+	Sources []string `json:"sources,omitempty"`
+	// ObservedAt is when the newest of those results finished.
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
 // Drift signalling.
@@ -100,6 +162,25 @@ const (
 	// its own, and it does not launch runs on drift — that is future policy.
 	ConditionNodeFingerprintDrifted = "Drifted"
 
+	// ConditionNodeFingerprintVerdictStale is True from a meaningful hardware
+	// change (hardware digest, or a firmware/swap/count/setting/identity change
+	// in the inventory) until a later BurnInRun covering the node passes. It says
+	// every verdict recorded for the node before the change describes other
+	// hardware. A node in this state also carries the label LabelRequalify, which
+	// is the selector an external scheduler uses to queue a re-qualification run.
+	ConditionNodeFingerprintVerdictStale = "VerdictStale"
+	ReasonVerdictStaleHardwareChanged    = "HardwareChanged"
+
+	// ConditionNodeFingerprintSoftwareDrifted is True when only the OS image or
+	// kernel changed. It is recorded, never sticky, and clears on the next
+	// passing BurnInRun that covers the node. It does not make the verdict stale.
+	ConditionNodeFingerprintSoftwareDrifted = "SoftwareDrifted"
+	ReasonSoftwareChanged                   = "SoftwareChanged"
+
+	// LabelRequalify is set to "true" on a NodeFingerprint while its
+	// VerdictStale condition is True, and removed when it clears.
+	LabelRequalify = "burnin.glimmer.ai/requalify"
+
 	// ReasonFingerprintBaselineCaptured marks the first capture for a node.
 	// There is nothing to compare against yet, so this is not evidence that the
 	// hardware is unchanged — only that a baseline now exists.
@@ -121,12 +202,19 @@ const (
 	// on every node at once, which is how a drift signal stops being read.
 	ReasonFingerprintSchemeChanged = "DigestSchemeChanged"
 
+	// ReasonFingerprintInventoryChanged: a firmware, BIOS-setting or device
+	// identity component of Inventory changed between two fingerprint-probe
+	// results, with both values known. A firmware update, a reflashed card or
+	// a swapped GPU: the verdicts recorded before it describe other firmware.
+	ReasonFingerprintInventoryChanged = "InventoryChanged"
+
 	// EventReasonHardwareDrift is the Event reason emitted alongside a
 	// transition to Drifted=True.
 	EventReasonHardwareDrift = "HardwareDrift"
 )
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=nfp,categories=burnin
 // +kubebuilder:printcolumn:name="Node",type=string,JSONPath=`.spec.nodeName`
@@ -147,4 +235,15 @@ type NodeFingerprintList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []NodeFingerprint `json:"items"`
+}
+
+// InventorySource identifies the BurnInRun result an Inventory came from.
+type InventorySource struct {
+	// Run is the BurnInRun, as namespace/name.
+	Run string `json:"run"`
+	// Test is the result's test name within the run.
+	Test string `json:"test"`
+	// FinishedAt is when that result finished.
+	// +optional
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
 }
