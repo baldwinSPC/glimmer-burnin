@@ -195,6 +195,12 @@ type BurnInRunReconciler struct {
 	// (--reap-rendezvous); off keeps every Service and pod until the run is
 	// collected. Issue #645.
 	ReapRendezvous bool
+	// AllowEviction says the operator was installed with create on
+	// pods/eviction (the chart's drain.allowEviction; --allow-eviction). The
+	// generated role never grants it. Without it a run whose drain mode is
+	// Evict is refused at start with Admitted=False, reason
+	// EvictionNotGranted, before it holds anything. The zero value refuses.
+	AllowEviction bool
 	// Racks are the operator-wide rack limits from the manager's flags. The
 	// zero value bounds nothing, which is the behaviour before rack limits
 	// existed. See racks.go.
@@ -260,31 +266,35 @@ const settledPollInterval = 5 * time.Minute
 // on, so it gets its own retry loop.
 const terminalDeliveryRetryInterval = 5 * time.Minute
 
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/status,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninruns/finalizers,verbs=update
 // +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninprofiles;burnintests;burninsinks;nodefingerprints,verbs=get;list;watch
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninsinks/status,verbs=update
 // A run's per-execution detail lives in BurnInResult records it owns. See results.go.
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninresults,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=burninresults,verbs=get;list;create;update
+// +kubebuilder:rbac:groups=burnin.glimmer.ai,resources=nodefingerprints/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
-// spec.target.drain evicts through the Eviction API, never a delete, because
-// eviction is what honours a PodDisruptionBudget. See drain.go.
-// +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
-// Pair-scope tests rendezvous through a headless Service, which is the only
-// thing that lets the client name the server. See pair.go.
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;delete
+// spec.target.drain mode Evict needs create on pods/eviction (the Eviction API,
+// never a delete, because eviction is what honours a PodDisruptionBudget). It
+// is deliberately NOT a marker: the generated role omits it, and the chart
+// grants it only with drain.allowEviction, which also passes --allow-eviction.
+// Without it the operator refuses an Evict drain. See drain.go.
+// Pair- and Group-scope tests rendezvous through a headless Service, which is
+// the only thing that lets the members name each other. See pair.go. Created,
+// and deleted by --reap-rendezvous (gc.go); never read back.
+// +kubebuilder:rbac:groups="",resources=services,verbs=create;delete
 // Nodes are updated, not just read: a run holds its targets out of the
-// scheduler for its duration and restores them afterwards. See cordon.go.
+// scheduler for its duration and restores them afterwards. See cordon.go
+// (patchNode: a merge patch with a resourceVersion precondition).
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update;patch
 // The kube-system namespace UID is the closest thing Kubernetes has to a stable
 // cluster identity, and it rides in every envelope so a stored verdict is
 // portable evidence. Read once at manager start; an RBAC that does not grant it
 // is a legitimate deployment and the envelope simply carries less.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
@@ -353,6 +363,17 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 		}
 		return r.finalizeError(ctx, run, profileSinks(profile), resolveErr)
+	}
+
+	// An Evict drain this operator has no permission to perform is refused
+	// now, while the run holds nothing, rather than as a Forbidden eviction on
+	// a node it has already cordoned.
+	if run.Spec.Target.Drain.EffectiveMode() == burninv1alpha1.DrainEvict && !r.AllowEviction {
+		msg := "EvictionNotGranted: spec.target.drain.mode is Evict, but this operator was installed without " +
+			"permission to evict pods (set the chart's drain.allowEviction=true, which grants create on " +
+			"pods/eviction and passes --allow-eviction); use drain mode Refuse or None, or reinstall; no verdict"
+		r.setAdmitted(run, metav1.ConditionFalse, burninv1alpha1.ReasonEvictionNotGranted, msg)
+		return r.refuse(ctx, run, profileSinks(profile), msg)
 	}
 
 	// ADMISSION, and it is here for a reason: after the targets are known and

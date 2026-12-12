@@ -195,6 +195,11 @@ func buildPlan(profile *burninv1alpha1.BurnInProfile, tests []plannedTest, targe
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}
+	// Host access no runner may have, for objects stored before the CRD's CEL
+	// rules existed. See pkg/plan/hostaccess.go.
+	if err := burninplan.RefuseUnsafeHostAccess(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseUnsatisfiableThresholds(tests); err != nil {
 		return nil, err
 	}

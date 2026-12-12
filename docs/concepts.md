@@ -51,6 +51,34 @@ are the ones that do not reproduce on the first try.
 A BurnInTest's status is deliberately almost empty. The definition is reusable;
 execution state belongs to the run.
 
+#### Limits and refused host access
+
+The apiserver enforces these at apply time, and both dispatchers refuse the
+same host access again at plan time (`pkg/plan/hostaccess.go`):
+
+| limit | value | largest shipped sample |
+|---|---|---|
+| `spec.runner.hostPaths` entries per test | 16 | 2 |
+| `spec.runner.prepare` entries per test | 4 | 1 |
+| length of a `hostPaths[].path` or `prepare[].mountPath` | 256 characters | 37 |
+| `spec.tests` entries per BurnInProfile | 64 | 12 |
+
+The bounds exist so the apiserver can afford the CEL rules below on every
+inline profile test. Objects already stored above them keep working until
+edited (CRD validation ratcheting).
+
+- A host path must have one spelling: absolute, no `//`, no `.` or `..`
+  segment, no trailing `/`.
+- `hostPaths[].path` may not be `/`, or under `/etc`, `/proc`, `/root`,
+  `/boot`, `/var/lib/{kubelet,docker,containerd,containers}`, or a container
+  runtime's state directory or socket (`/run` and `/var/run` forms of
+  containerd, CRI-O, docker and podman). `/sys` is admitted only with
+  `readOnly` left at its default of `true`.
+- `prepare[].mountPath` may not be `/`, `/usr`, `/var` or `/run`, or under the
+  runner's `/bin`, `/sbin`, `/lib*`, `/etc`, `/proc`, `/sys`, `/dev`, `/boot`,
+  `/usr/{bin,sbin,lib,lib32,lib64}` or its service-account secrets.
+  `/usr/local`, `/usr/libexec` and `/opt` stay open.
+
 ### BurnInProfile
 
 An ordered list of entries, each of which either names a BurnInTest
@@ -400,6 +428,11 @@ again on the next pass, with the node held cordoned and unloaded, until
 behaviour of running beside whatever is there. Refuse is also re-checked at each
 wave, so a tenant that landed after admission makes that attempt an `Error`
 (`NodeOccupied`) rather than a contaminated measurement.
+Evicting other people's pods is a power the operator does not hold by default:
+the chart grants `create` on `pods/eviction` only with `drain.allowEviction:
+true`, which also starts the manager with `--allow-eviction`. Without it a run
+asking for `drain.mode: Evict` is refused at start, before it holds a node, as
+`Error` with `Admitted=False`, reason `EvictionNotGranted`.
 **`spec.admission: Queue`** waits instead, and never silently. The run stays
 `Pending` with `Admitted=False`, reason `Queued`, a message naming the run in
 the way, and `status.queuePosition` — how many active runs are ahead of it on

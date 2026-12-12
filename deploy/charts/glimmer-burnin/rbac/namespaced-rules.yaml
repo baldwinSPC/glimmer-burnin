@@ -1,0 +1,93 @@
+# Used only when rbac.watchNamespaces is set: granted by a Role in each watched
+# namespace and in the release namespace. See cluster-rules.yaml.
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - create
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  - secrets
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - create
+  - delete
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - create
+  - delete
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninprofiles
+  - burninschedules
+  - burninsinks
+  - burnintests
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninresults
+  verbs:
+  - create
+  - get
+  - list
+  - update
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninruns
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - burninruns/finalizers
+  - burninruns/status
+  - burninschedules/finalizers
+  - burninschedules/status
+  - burninsinks/status
+  - nodefingerprints/status
+  verbs:
+  - update
+- apiGroups:
+  - burnin.glimmer.ai
+  resources:
+  - nodefingerprints
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch

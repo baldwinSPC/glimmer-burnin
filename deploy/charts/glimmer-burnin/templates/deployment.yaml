@@ -51,6 +51,10 @@ spec:
             {{- with .Values.gc.scheduleRunTTL }}
             - --schedule-run-ttl={{ . }}
             {{- end }}
+            - --allow-eviction={{ .Values.drain.allowEviction }}
+            {{- with .Values.rbac.watchNamespaces }}
+            - --watch-namespaces={{ join "," . }}
+            {{- end }}
             {{- with .Values.extraArgs }}{{- toYaml . | nindent 12 }}{{- end }}
           env:
             # Two things need the operator's own namespace and neither may guess

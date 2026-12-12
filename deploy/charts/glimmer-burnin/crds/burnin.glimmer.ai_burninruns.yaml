@@ -133,7 +133,14 @@ spec:
                   Cancelled is terminal and is NOT a hardware verdict. Tests that finished
                   before the cancel keep their real results; tests that had not run are
                   left unjudged rather than being marked failed.
+
+                  The apiserver enforces the one-way rule: once true, cancel cannot be set
+                  back to false.
                 type: boolean
+                x-kubernetes-validations:
+                - message: cancel is one-way; a cancelled run cannot be resumed —
+                    create a new BurnInRun
+                  rule: self || !oldSelf
               cancelPolicy:
                 default: Graceful
                 description: |-
@@ -206,7 +213,13 @@ spec:
                   records the node's PRE-BURN-IN schedulability rather than the cordon it
                   finds — a forced overlap must not be able to launder another run's cordon
                   into permanent prior state.
+
+                  Immutable: admission is decided once, and a force added afterwards would
+                  claim a deliberate overlap nobody decided on at the time.
                 type: boolean
+                x-kubernetes-validations:
+                - message: force is immutable; create a new BurnInRun to change it
+                  rule: self == oldSelf
               maxConcurrentNodes:
                 default: 1
                 description: |-
@@ -412,9 +425,16 @@ spec:
                   DeadlineSeconds. Attempts are recorded individually on the TestResult so
                   a node that only passes after three retries is visible as such, not
                   indistinguishable from one that passed first time.
+
+                  Immutable: a retry budget raised mid-run would let a run keep re-rolling
+                  a node until the arithmetic came out differently.
                 format: int32
                 minimum: 0
                 type: integer
+                x-kubernetes-validations:
+                - message: retryOnErrorLimit is immutable; create a new BurnInRun
+                    to change it
+                  rule: self == oldSelf
               startingDeadlineSeconds:
                 description: |-
                   StartingDeadlineSeconds bounds how long a queued run may wait, measured
@@ -1804,7 +1824,14 @@ spec:
                   Cancelled is terminal and is NOT a hardware verdict. Tests that finished
                   before the cancel keep their real results; tests that had not run are
                   left unjudged rather than being marked failed.
+
+                  The apiserver enforces the one-way rule: once true, cancel cannot be set
+                  back to false.
                 type: boolean
+                x-kubernetes-validations:
+                - message: cancel is one-way; a cancelled run cannot be resumed —
+                    create a new BurnInRun
+                  rule: self || !oldSelf
               cancelPolicy:
                 default: Graceful
                 description: |-
@@ -1877,7 +1904,13 @@ spec:
                   records the node's PRE-BURN-IN schedulability rather than the cordon it
                   finds — a forced overlap must not be able to launder another run's cordon
                   into permanent prior state.
+
+                  Immutable: admission is decided once, and a force added afterwards would
+                  claim a deliberate overlap nobody decided on at the time.
                 type: boolean
+                x-kubernetes-validations:
+                - message: force is immutable; create a new BurnInRun to change it
+                  rule: self == oldSelf
               maxConcurrentNodes:
                 default: 1
                 description: |-
@@ -2083,9 +2116,16 @@ spec:
                   DeadlineSeconds. Attempts are recorded individually on the TestResult so
                   a node that only passes after three retries is visible as such, not
                   indistinguishable from one that passed first time.
+
+                  Immutable: a retry budget raised mid-run would let a run keep re-rolling
+                  a node until the arithmetic came out differently.
                 format: int32
                 minimum: 0
                 type: integer
+                x-kubernetes-validations:
+                - message: retryOnErrorLimit is immutable; create a new BurnInRun
+                    to change it
+                  rule: self == oldSelf
               startingDeadlineSeconds:
                 description: |-
                   StartingDeadlineSeconds bounds how long a queued run may wait, measured
