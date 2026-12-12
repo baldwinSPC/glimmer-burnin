@@ -1133,6 +1133,11 @@ struct Measurement {
   long xidFatalOnTest = 0;
   long xidFatalElsewhere = 0;
   std::string xidFatalLabel;
+  // The tally's aggregates, the host table's per-class counters, the first
+  // classified lines and the resume point, pre-rendered by kmsg::EvidenceLines
+  // in the key=value spelling host-health emits. Printed only for a window that
+  // was watched start to finish, exactly like xid_count.
+  std::string kmsgEvidence;
 
   // Duty-cycle evidence (power-swing only). ALL of it stays at its zero value
   // for thermal-soak and gpu-burn, whose runs never pass a DutyCycle — that is
@@ -1251,6 +1256,7 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     // counted Xid whose line shape defeated extraction, where 0 would
     // positively claim "none" about an event the same result counts.
     if (m.haveLastXidCode) std::printf("last_xid_code=%ld\n", m.lastXidCode);
+    std::fputs(m.kmsgEvidence.c_str(), stdout);
   } else if (m.xidAvailable) {
     // The watch ran but a drain wrapped (EPIPE), errored, or was cut at its
     // bound: the tally is a FLOOR over a window with unread gaps, which is
@@ -2042,6 +2048,7 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
     m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
     m.xidFatalLabel = xidTally.FatalLabel();
   }
+  m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
   if (!reportable.empty()) {
@@ -2424,9 +2431,12 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, std::vector<Devic
       // same reason a single-device run does: a pod killed between two
       // progress prints still has an xidCount current as of the last drain.
       // The watch is process-wide, not per device.
-      xidWatch.Collect([&](const std::string &line) {
-        xidTally.ObserveNvidia(line);
-        if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+      xidWatch.Collect([&](const kmsg::Record &r) {
+        xidTally.ObserveNvidia(r);
+        kmsg::Signature sig;
+        if (kmsg::ClassifyLine(r.msg, &sig) && sig.family == "xid") {
+          devlog::process().event(-1, devlog::wallNow(), "xid", r.msg);
+        }
       });
       emitDeviceMeasurementImpl(k, reportable, foldRules, nvml, seq, nowSeconds() - runStart, visible,
                                windowS, mode, /*underMig=*/false, /*final=*/false, xidWatch, xidTally,
@@ -2724,9 +2734,12 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
 
   const double finished = nowSeconds();
-  xidWatch.Collect([&](const std::string &line) {
-    xidTally.ObserveNvidia(line);
-    if (kmsg::LineHasXid(line)) devlog::process().event(-1, devlog::wallNow(), "xid", line);
+  xidWatch.Collect([&](const kmsg::Record &r) {
+    xidTally.ObserveNvidia(r);
+    kmsg::Signature sig;
+    if (kmsg::ClassifyLine(r.msg, &sig) && sig.family == "xid") {
+      devlog::process().event(-1, devlog::wallNow(), "xid", r.msg);
+    }
   });
   m->xidAvailable = xidWatch.Available();
   m->xidDropped = xidWatch.Dropped();
@@ -2740,6 +2753,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   m->xidFatalOnTest = xidTally.FatalOn(devicesUnderTest);
   m->xidFatalElsewhere = xidTally.FatalElsewhere(devicesUnderTest);
   m->xidFatalLabel = xidTally.FatalLabel();
+  m->kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
   // ── final report ─────────────────────────────────────────────────────────
   bool underMig = false;

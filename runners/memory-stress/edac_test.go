@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // copyFixture copies a testdata sysfs tree into a temp dir so a test can bump
@@ -46,68 +48,104 @@ func copyFixture(t *testing.T, name string) string {
 
 func setCounter(t *testing.T, root, rel, v string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, edacMCDir, rel), []byte(v+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "sys", edacMCDir, rel), []byte(v+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestReadEDACEpycAndXeonLayouts(t *testing.T) {
-	snap, ok, err := readEDAC(copyFixture(t, "edac-epyc"))
-	if err != nil || !ok {
-		t.Fatalf("epyc: ok=%v err=%v", ok, err)
+// probe reads the fixture's EDAC tree the way execute does.
+func probe(root string) edacSample { return probeEDAC(filepath.Join(root, "sys")) }
+
+// emitted runs emitEDAC over two samples and collects what it printed.
+func emitted(before, after edacSample) (map[string]string, edacReport) {
+	m := map[string]string{}
+	rep := emitEDAC(func(k, v string) { m[k] = v }, before, after)
+	return m, rep
+}
+
+func TestProbeEDACEpycAndXeonLayouts(t *testing.T) {
+	s := probe(copyFixture(t, "edac-epyc"))
+	if !s.present || s.err != nil {
+		t.Fatalf("epyc: present=%v err=%v", s.present, s.err)
 	}
-	if len(snap.controllers) != 2 || snap.controllers["mc0"].ce != 3 || len(snap.dimms) != 4 {
-		t.Errorf("epyc snapshot = %+v", snap)
+	if len(s.controllers) != 2 || s.controllers["mc0"].ce != 3 || len(s.detail) != 4 {
+		t.Errorf("epyc sample = %+v", s)
 	}
-	if snap.labels["mc0/dimm0"] != "CPU_SrcID#0_Ha#0_Chan#0_DIMM#0" {
-		t.Errorf("label = %q", snap.labels["mc0/dimm0"])
+	if s.labels["mc0/dimm0"] != "CPU_SrcID#0_Ha#0_Chan#0_DIMM#0" {
+		t.Errorf("label = %q", s.labels["mc0/dimm0"])
 	}
 
 	// Controller totals alone are enough: not every driver exposes DIMMs.
-	snap, ok, err = readEDAC(copyFixture(t, "edac-xeon"))
-	if err != nil || !ok || len(snap.controllers) != 1 || len(snap.dimms) != 0 {
-		t.Errorf("xeon: snap=%+v ok=%v err=%v", snap, ok, err)
+	s = probe(copyFixture(t, "edac-xeon"))
+	if !s.present || s.err != nil || len(s.controllers) != 1 || len(s.detail) != 0 {
+		t.Errorf("xeon: %+v", s)
 	}
 }
 
-func TestReadEDACAbsentIsNotZero(t *testing.T) {
-	_, ok, err := readEDAC(t.TempDir())
-	if ok || err != nil {
-		t.Errorf("no EDAC tree: ok=%v err=%v, want ok=false err=nil", ok, err)
+func TestProbeEDACAbsentAndUnreadable(t *testing.T) {
+	if s := probe(t.TempDir()); s.present || s.err != nil {
+		t.Errorf("no EDAC tree: present=%v err=%v, want absent", s.present, s.err)
 	}
 	// A controller whose counter is unreadable is an error, not a clean node.
 	root := copyFixture(t, "edac-xeon")
 	setCounter(t, root, "mc0/ue_count", "garbage")
-	if _, _, err := readEDAC(root); err == nil {
+	if s := probe(root); !s.present || s.err == nil {
 		t.Error("garbage counter must be an error")
 	}
 }
 
-func TestDiffEDAC(t *testing.T) {
+func TestEmitEDACTotalsAndMovedSlots(t *testing.T) {
 	root := copyFixture(t, "edac-epyc")
-	before, _, _ := readEDAC(root)
+	before := probe(root)
 	setCounter(t, root, "mc0/ce_count", "10")
 	setCounter(t, root, "mc0/dimm1/dimm_ce_count", "7")
 	setCounter(t, root, "mc1/ue_count", "1")
-	after, _, _ := readEDAC(root)
-
-	d, ok := diffEDAC(before, after)
-	if !ok || d.ce != 7 || d.ue != 1 || d.controllers != 2 {
-		t.Fatalf("delta = %+v ok=%v", d, ok)
+	m, rep := emitted(before, probe(root))
+	if m["edac_ce_delta"] != "7" || m["edac_ue_delta"] != "1" || m["edac_controllers"] != "2" || m["edac_status"] != "ok" {
+		t.Fatalf("metrics = %v", m)
 	}
-	if len(d.perDIMM) != 1 || !strings.Contains(d.perDIMM[0], "mc0/dimm1") || !strings.Contains(d.perDIMM[0], "ce +7") {
-		t.Errorf("perDIMM = %v", d.perDIMM)
+	if m["edac_mc0_ce_delta"] != "7" || m["edac_mc1_ue_delta"] != "1" || m["edac_mc0_dimm1_ce_delta"] != "7" {
+		t.Errorf("per-controller / per-slot = %v", m)
 	}
-
-	// A counter that went backwards (reset_counters) is not a delta.
-	setCounter(t, root, "mc0/ce_count", "0")
-	reset, _, _ := readEDAC(root)
-	if _, ok := diffEDAC(after, reset); ok {
-		t.Error("a decreasing counter must be untrusted, not wrapped or zeroed")
+	if _, ok := m["edac_mc0_dimm0_ce_delta"]; ok {
+		t.Error("a slot that did not move was emitted")
+	}
+	if !rep.measured || rep.ue != 1 {
+		t.Errorf("report = %+v", rep)
+	}
+	var logged bool
+	for _, n := range rep.notes {
+		if strings.Contains(n, "mc0/dimm1") && strings.Contains(n, "ce +7") {
+			logged = true
+		}
+	}
+	if !logged {
+		t.Errorf("the moved DIMM was not logged: %v", rep.notes)
 	}
 }
 
-func TestExecuteReportsEDACDeltaAndNAWhenAbsent(t *testing.T) {
+// A counter that went backwards (reset_counters) is not a delta: the totals
+// are omitted, never wrapped or zeroed.
+func TestEmitEDACResetOmitsTheTotals(t *testing.T) {
+	root := copyFixture(t, "edac-epyc")
+	setCounter(t, root, "mc0/ce_count", "10")
+	before := probe(root)
+	setCounter(t, root, "mc0/ce_count", "0")
+	m, rep := emitted(before, probe(root))
+	if m["edac_status"] != "reset" || rep.measured {
+		t.Errorf("status = %q measured = %v, want reset and unmeasured", m["edac_status"], rep.measured)
+	}
+	for _, k := range []string{"edac_ce_delta", "edac_ue_delta", "edac_mc0_ce_delta", "dimm_uncorrected_delta"} {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s = %q after a reset; it must be omitted", k, v)
+		}
+	}
+	if m["edac_mc1_ce_delta"] != "0" {
+		t.Errorf("the coherent controller lost its figures: %v", m)
+	}
+}
+
+func TestExecuteReportsEDACDeltaAndOmitsItWhenAbsent(t *testing.T) {
 	// Present: the fake stressapptest cannot bump counters, so a clean run
 	// reports zeros plus the controller count.
 	root := copyFixture(t, "edac-epyc")
@@ -123,13 +161,100 @@ func TestExecuteReportsEDACDeltaAndNAWhenAbsent(t *testing.T) {
 		t.Errorf("edac metrics = %v", m)
 	}
 
-	// Absent: n/a, never 0.
+	// Absent: omitted, never 0 and never n/a — an empty EDAC directory cannot
+	// tell non-ECC RAM from an unloaded driver, so a gate on them fails closed.
 	_, _, stdout, _ = runExecute(t, cleanRun, 0, nil)
 	m = metrics(t, stdout)
-	if m["edac_ce_delta"] != "n/a" || m["edac_ue_delta"] != "n/a" {
-		t.Errorf("without EDAC the deltas must be n/a, got %v", m)
+	for _, k := range []string{"edac_ce_delta", "edac_ue_delta", "edac_controllers", "dimm_uncorrected_delta", "dimm_corrected_per_hour", "edac_dimms"} {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s = %q without EDAC; it must be omitted", k, v)
+		}
 	}
-	if _, ok := m["edac_controllers"]; ok {
-		t.Error("edac_controllers must not be emitted when nothing was sampled")
+	if m["edac_status"] != "absent" {
+		t.Errorf("edac_status = %q, want absent", m["edac_status"])
+	}
+}
+
+func TestEmitEDACReportsTheWorstDIMM(t *testing.T) {
+	root := copyFixture(t, "edac-epyc")
+	before := probe(root)
+	setCounter(t, root, "mc0/dimm1/dimm_ce_count", "7")
+	setCounter(t, root, "mc0/ce_count", "10")
+	setCounter(t, root, "mc1/dimm0/dimm_ue_count", "2")
+	setCounter(t, root, "mc1/dimm1/dimm_ue_count", "1")
+	setCounter(t, root, "mc1/ue_count", "3")
+	m, _ := emitted(before, probe(root))
+	// The worst DIMM, not the sum: two DIMMs with 2 and 1 uncorrected errors
+	// are a DIMM with 2, which is what a per-slot gate is about.
+	if m["edac_dimms"] != "4" || m["dimm_uncorrected_delta"] != "2" || m["edac_ue_delta"] != "3" {
+		t.Errorf("metrics = %v", m)
+	}
+}
+
+// emitEDAC against each driver shape: per-DIMM, totals only, and per-DIMM
+// counters that could not be compared.
+func TestEmitEDACPerDIMMMetrics(t *testing.T) {
+	// Per-DIMM: an hour-long window with 6 corrected errors on one DIMM.
+	root := copyFixture(t, "edac-epyc")
+	before := probe(root)
+	before.at = before.at.Add(-time.Hour)
+	setCounter(t, root, "mc0/dimm0/dimm_ce_count", "9") // fixture holds 3
+	setCounter(t, root, "mc0/ce_count", "9")
+	setCounter(t, root, "mc1/dimm0/dimm_ue_count", "1")
+	setCounter(t, root, "mc1/ue_count", "1")
+	m, rep := emitted(before, probe(root))
+	if m["dimm_uncorrected_delta"] != "1" || m["edac_dimms"] != "4" || m["edac_ue_delta"] != "1" {
+		t.Errorf("metrics = %v", m)
+	}
+	// A few milliseconds past the hour: just under 6/h, never more.
+	if r, err := strconv.ParseFloat(m["dimm_corrected_per_hour"], 64); err != nil || r > 6 || r < 5.9 {
+		t.Errorf("dimm_corrected_per_hour = %q, want about 6", m["dimm_corrected_per_hour"])
+	}
+	if !rep.measured || rep.ue != 1 {
+		t.Errorf("report = %+v", rep)
+	}
+
+	// Totals only: positively no per-DIMM answer, so n/a.
+	root = copyFixture(t, "edac-xeon")
+	before = probe(root)
+	m, _ = emitted(before, probe(root))
+	if m["dimm_uncorrected_delta"] != "n/a" || m["dimm_corrected_per_hour"] != "n/a" || m["edac_ue_delta"] != "0" {
+		t.Errorf("totals-only metrics = %v", m)
+	}
+	if _, ok := m["edac_dimms"]; ok {
+		t.Error("edac_dimms must not be emitted when no DIMM was read")
+	}
+
+	// Per-DIMM counters that changed shape: nothing established, so omitted
+	// (a gate on them fails closed), while the controller totals stand.
+	root = copyFixture(t, "edac-epyc")
+	before = probe(root)
+	if err := os.RemoveAll(filepath.Join(root, "sys", edacMCDir, "mc0/dimm1")); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = emitted(before, probe(root))
+	for _, k := range []string{"dimm_uncorrected_delta", "dimm_corrected_per_hour", "edac_dimms"} {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s = %q, want it omitted", k, v)
+		}
+	}
+	if m["edac_ue_delta"] != "0" {
+		t.Errorf("controller totals lost: %v", m)
+	}
+
+	// A per-DIMM counter that went backwards, controllers intact: omitted.
+	root = copyFixture(t, "edac-epyc")
+	setCounter(t, root, "mc0/dimm0/dimm_ce_count", "9")
+	before = probe(root)
+	setCounter(t, root, "mc0/dimm0/dimm_ce_count", "0")
+	m, _ = emitted(before, probe(root))
+	if v, ok := m["dimm_uncorrected_delta"]; ok || m["edac_ue_delta"] != "0" {
+		t.Errorf("backwards DIMM counter: dimm_uncorrected_delta=%q (present=%v), metrics=%v", v, ok, m)
+	}
+
+	// No EDAC at all: every EDAC metric omitted and the report is unmeasured.
+	m, rep = emitted(edacSample{}, edacSample{})
+	if rep.measured || len(m) != 1 || m["edac_status"] != "absent" {
+		t.Errorf("absent: rep=%+v metrics=%v", rep, m)
 	}
 }

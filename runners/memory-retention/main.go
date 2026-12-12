@@ -44,6 +44,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -161,8 +162,36 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	stop, cleanup := newStopSignal(cfg.durationSeconds)
 	defer cleanup()
 
-	res, runErr := runTest(buf, p, stop, em, func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) })
+	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) }
+	// The memory controllers' own counters bracket the hold (edac.go, shared
+	// with host-health and memory-stress). A cell that decays during the hold
+	// but is CORRECTED on the read-back never shows up as a bit flip here; ECC
+	// hid it, and only ce_count saw it.
+	sysfsRoot := filepath.Join(root, "sys")
+	edacBefore := probeEDAC(sysfsRoot)
 
+	// The kernel-log watch opens at the tail immediately before the hold and is
+	// read immediately after it, so a fault is attributed to THIS test's window.
+	// The reader and signature table are the shared ones in zz_kernsig.go.
+	kmsgPath := "/dev/kmsg"
+	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
+		kmsgPath = v
+	}
+	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
+
+	res, runErr := runTest(buf, p, stop, em, logf)
+
+	edac := emitEDAC(em.metric, edacBefore, probeEDAC(sysfsRoot))
+	for _, line := range edac.notes {
+		logf("%s", line)
+	}
+
+	var drainErr error
+	if watch != nil {
+		drainErr = watch.Drain()
+		defer watch.Close()
+	}
+	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
 	emitNodeCoverage(em, sys, p, bound, res.patternsCompleted == len(patternBytes))
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))

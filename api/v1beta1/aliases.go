@@ -86,6 +86,7 @@ type (
 	ObservedAcceleratorModes  = v1alpha1.ObservedAcceleratorModes
 	AcceleratorModePolicy     = v1alpha1.AcceleratorModePolicy
 	ManifestRef               = v1alpha1.ManifestRef
+	FaultWatchSpec            = v1alpha1.FaultWatchSpec
 	InventorySource           = v1alpha1.InventorySource
 	StageResult               = v1alpha1.StageResult
 	ExecutionOrder            = v1alpha1.ExecutionOrder

@@ -305,3 +305,53 @@ func TestExecuteRefusesALimitedPodAndStillReportsCoverage(t *testing.T) {
 		t.Errorf("marker is not the error marker:\n%s", stdout)
 	}
 }
+
+// End to end: the kernel's memory-failure handler kills the tool with SIGBUS
+// after the controller logged an uncorrected error. The fake tool bumps the
+// counters itself and then raises SIGBUS on itself.
+func TestExecuteFailsOnSIGBUSWithAnUncorrectedError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		bumpUE   bool
+		wantCode int
+	}{
+		{"machine check recorded", true, exitFail},
+		{"no machine check recorded", false, exitError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := copyFixture(t, "edac-epyc")
+			if err := os.MkdirAll(filepath.Join(root, "proc"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte(meminfo128G), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			mc := filepath.Join(root, "sys", edacMCDir, "mc1")
+			script := "#!/bin/sh\n"
+			if tc.bumpUE {
+				script += fmt.Sprintf("echo 1 > %q\necho 1 > %q\n", filepath.Join(mc, "ue_count"), filepath.Join(mc, "dimm0", "dimm_ue_count"))
+			}
+			script += "kill -BUS $$\n"
+			bin := filepath.Join(t.TempDir(), "stressapptest")
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			code, reason := execute(&out, &errOut, env(map[string]string{
+				"BURNIN_DURATION_SECONDS":  "60",
+				"BURNIN_STRESSAPPTEST_BIN": bin,
+			}), root)
+			if code != tc.wantCode || !strings.Contains(reason, "SIGBUS") {
+				t.Fatalf("exit = %d (%s), want %d naming SIGBUS\nstderr:\n%s", code, reason, tc.wantCode, errOut.String())
+			}
+			m := metrics(t, out.String())
+			want := "0"
+			if tc.bumpUE {
+				want = "1"
+			}
+			if m["dimm_uncorrected_delta"] != want || m["edac_ue_delta"] != want {
+				t.Errorf("dimm_uncorrected_delta=%q edac_ue_delta=%q, want %s", m["dimm_uncorrected_delta"], m["edac_ue_delta"], want)
+			}
+		})
+	}
+}

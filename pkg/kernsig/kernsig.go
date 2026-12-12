@@ -4,16 +4,25 @@
 // Package kernsig is the single table of kernel-log signatures: what a line in
 // the kernel log means, how bad it is, and which PCI device it is about.
 //
-// It is the source of truth for consumers that cannot import it at run time.
-// runners/host-health (Go), the soak family's kmsg/kmsg_watch.h (C++) and
-// cpu-bench's host machine-check count (kmsg/machine_check_table.h) are built
-// from copies of this table written by `go run ./hack/kernsigstamp` and held
-// byte-identical to it by a test in internal/kernsigstamp. Edit the table here,
-// regenerate, commit the output.
+// It is the source of truth for consumers that cannot import it at run time:
+// the Go runners that watch the kernel log (host-health and the load runners
+// listed in internal/kernsigstamp.GoTargets, through zz_kernsig.go), the soak
+// family's kmsg/kmsg_watch.h (C++, through kernsig_table.h) and cpu-bench's host
+// machine-check count (kmsg/machine_check_table.h). Every copy is written by
+// `go run ./hack/kernsigstamp` and held byte-identical to it by a test in
+// internal/kernsigstamp. Edit the table here, regenerate, commit the output.
+// There is no other signature table in the repository.
 //
 // Patterns are written in the subset RE2 (Go) and ECMAScript (C++ std::regex)
 // both accept: no inline flags, no lookaround, only (?:...) groups, \d \S \b.
-// A test enforces the subset. Matching is case-sensitive, except XidLine.
+// A test enforces the subset. Matching is case-sensitive, except XidLine,
+// XidAny and the Hosts rows marked Fold.
+//
+// ONE CLASS PER LINE. A line is classified once, by the first family that
+// claims it, in this order: an Xid (XidLine, else XidAny), then the AMDGPUs
+// rows, then the Hosts rows, each table first-match-wins. Every counter a
+// consumer emits is derived from that one classification, and
+// testdata/kmsg/classes.tsv pins it for a corpus both languages run.
 //
 // Sources are cited per row. The amdgpu strings are format strings in the
 // upstream Linux kernel tree, read from the master branch; the Xid classes
@@ -50,6 +59,26 @@ const NoDevice = "unattributed"
 //
 // Older drivers print "NVRM: Xid: 79" with no PCI clause.
 const XidLine = `NVRM:\s*Xid\s*(?:\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\))?\s*:\s*(\d+)`
+
+// XidAny is the loose Xid test, matched case-insensitively: a line that says
+// "NVRM: Xid" but whose shape defeats XidLine (a driver generation that moved
+// the code) is still an Xid. It is classed XidUnparsed, never dropped: a scan
+// that silently stops counting Xids after a driver upgrade is worse than one
+// that cannot name the code.
+const XidAny = `NVRM:\s*Xid`
+
+// XidUnparsed is the class of a line XidAny matches and XidLine does not;
+// XidUnclassified the class of a parsed code with no row in Xids. Both are
+// Info.
+const (
+	XidUnparsed     = "unparsed"
+	XidUnclassified = "unclassified"
+)
+
+// PCIAddress finds the first PCI address in a line, for the evidence record of
+// a Hosts-table event. It is NOT attribution: only the Xid and amdgpu families
+// attribute a fatal line to a device, through XidLine and AMDGPUDevice.
+const PCIAddress = `\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?\b`
 
 // AMDGPUDevice names the device in a kernel dev_err prefix:
 //
@@ -132,6 +161,98 @@ var AMDGPUs = []AMDGPU{
 		`amdkfd/kfd_process.c kfd_process_evict_queues(), kfd_process_restore_queues(), evict_process_worker(), restore_process_helper(), kfd_resume_all_processes(): "Failed to evict process queues\n", "Failed to restore process queues\n", "Failed to evict queues of process pid %d\n", "Failed to restore queues of process pid %d\n", "Restore process pid %d failed during resume\n"`},
 	{"gpu_page_fault", Info, `page fault \(src_id:\d+ ring:\d+ vmid:\d+ pasid:\d+\)`, "amdgpu",
 		`gmc_v9_0.c: "[%s] %s page fault (src_id:%u ring:%u vmid:%u pasid:%u)\n"`},
+}
+
+// Host is one row of the host table: everything in the kernel log that is not
+// an Xid or an amdgpu driver message. NVSwitch, PCIe AER, machine checks,
+// EDAC, firmware-first (GHES) records, NIC firmware health, NVMe, and the
+// kernel's own distress (lockups, stalls, OOM kills, panics).
+type Host struct {
+	Class    string
+	Severity Severity
+	// Counter is the per-class counter a consumer emits as kmsg_<Counter>_events.
+	// Several rows can share one (the fatal and non-fatal SXid rows both count
+	// as sxid). Empty: the row feeds only the aggregates below.
+	Counter string
+	// HW marks a hardware-reported event, counted in kernel_hw_errors (an
+	// evidence-only aggregate). The kernel's own distress is not hardware.
+	HW bool
+	// Fold matches case-insensitively.
+	Fold     bool
+	Pattern  string
+	Requires string // as AMDGPU.Requires; case-sensitive
+	Source   string
+}
+
+const (
+	srcGlimmerHost = "carried over from host-health's kernel-log heuristics (GHES behaviour measured on a DGX Spark boot log)"
+	srcAER         = "drivers/pci/pcie/aer.c: \"%s%s error message received from %04x:%02x:%02x.%d\", \"PCIe Bus Error: severity=%s, type=%s, (%s)\""
+	srcMCE         = "arch/x86/kernel/cpu/mce/core.c: \"Machine check events logged\", \"Machine Check Exception: ...\", mce_panic(\"Fatal machine check\")"
+	srcEDAC        = "drivers/edac/edac_mc.c edac_mc_handle_error(): \"%d CE ...\" / \"%d UE ...\""
+	srcSXid        = "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\""
+)
+
+// Hosts is ORDERED, first match wins: a narrower or more severe row precedes
+// the wider one it is a case of (an AER Uncorrected (Fatal) report before the
+// catch-all AER error row, an uncorrected machine check before the plain one,
+// the GHES severity field before the bare "[Hardware Error]" prefix).
+var Hosts = []Host{
+	// NVSwitch. ", Non-fatal," must not read as fatal: the comma-space-fatal anchor excludes it.
+	{"sxid_fatal", Fatal, "sxid", true, true, `\bSXid\b[^,]*:\s*\d+,\s*fatal\b`, "", srcSXid},
+	{"sxid", Warn, "sxid", true, true, `\bSXid\b`, "", srcSXid},
+	// An Xid escalated as critical by a line XidAny does not claim.
+	{"xid_critical", Fatal, "", false, true, `\bXid\b.*\bcritical\b`, "", srcGlimmerHost},
+	// PCIe AER. The catch-all keys on an ERROR report, never the "AER: enabled
+	// with IRQ" boot line every root port prints.
+	{"aer_uncorrected_fatal", Fatal, "aer_uncorrected", true, true,
+		`\bAER:\s*(?:multiple\s+)?uncorrected\s*\(fatal\)|PCIe Bus Error:.*severity=uncorrected\s*\(fatal\)`, "", srcAER},
+	{"aer_uncorrected", Warn, "aer_uncorrected", true, true,
+		`\bAER:\s*(?:multiple\s+)?uncorrected\s*\((?:non-)?fatal\)|PCIe Bus Error:.*severity=uncorrected`, "", srcAER},
+	{"aer_corrected", Info, "aer_corrected", true, true,
+		`\bAER:\s*(?:multiple\s+)?corrected\s+error|PCIe Bus Error:.*severity=corrected`, "", srcAER},
+	{"aer_error", Info, "", true, true, `pcieport.*\bAER:.*\berror\b`, "", srcAER},
+	// Firmware-first (GHES) records state their own severity. "recoverable" is
+	// uncorrected-but-handled: the data was lost, the kernel survived.
+	{"ghes_uncorrected", Fatal, "", true, true, `event severity:\s*(?:fatal|recoverable)`, "", srcGlimmerHost},
+	// Machine checks.
+	{"mce_uncorrected", Fatal, "mce_uncorrected", true, true,
+		`\bmachine check exception\b|\bfatal machine check\b|\b(?:mce|hardware error\]):.*\buncorrected\b|\bMCE:.*hardware event\b`, "", srcMCE},
+	{"mce", Warn, "mce", true, true, `\bmce:|machine check`, "", srcMCE},
+	// EDAC. Case-sensitive: "UE"/"CE" are the driver's own tokens.
+	{"edac_ue", Warn, "edac_ue", true, false, `\bEDAC\b.*\bUE\b`, "EDAC", srcEDAC},
+	{"edac_ce", Info, "edac_ce", true, false, `\bEDAC\b.*\bCE\b`, "EDAC", srcEDAC},
+	{"uncorrected_error", Fatal, "", true, true, `\buncorrected error\b`, "", srcGlimmerHost},
+	{"uncorrectable_error", Warn, "", true, true, `uncorrectable error`, "", srcGlimmerHost},
+	// An amdgpu reset or RAS line no AMDGPUs row names (a success message,
+	// a reworded one): evidence that the driver was in recovery.
+	{"amdgpu_unclassified", Info, "", true, true, `amdgpu.*(?:gpu reset|ras)`, "", srcGlimmerHost},
+	{"hardware_error", Info, "", true, true, `\[hardware error\]`, "", srcGlimmerHost},
+	// NIC firmware health and storage.
+	{"mlx5_health", Warn, "mlx5_health", true, true,
+		`\bmlx5_core\b.*(?:health compromised|fatal error|assert_var|firmware internal error|health poll failed|fw_fatal)`, "", "drivers/net/ethernet/mellanox/mlx5/core/health.c"},
+	{"nvme_timeout", Warn, "nvme_timeout", true, true,
+		`\bnvme\d*\b.*(?:\btimeout\b|controller is down|resetting controller)`, "", "drivers/nvme/host/core.c, pci.c: \"I/O %d QID %d timeout\", \"controller is down; will reset\""},
+	// The kernel's own distress: as likely a symptom of the load as of a part.
+	{"kernel_panic", Fatal, "", false, true, `\bkernel panic\b`, "", srcGlimmerHost},
+	{"thermal_trip", Warn, "thermal_trip", false, true, `\bcritical temperature reached\b|\btemperature above threshold\b`, "", "drivers/thermal/thermal_core.c"},
+	{"soft_lockup", Warn, "soft_lockup", false, true, `\bBUG: soft lockup\b`, "", "kernel/watchdog.c: \"BUG: soft lockup - CPU#%d stuck for %us!\""},
+	{"hung_task", Warn, "hung_task", false, true, `\bINFO: task .* blocked for more than \d+ seconds`, "", "kernel/hung_task.c"},
+	{"rcu_stall", Warn, "rcu_stall", false, true, `\brcu\b.*\b(?:self-detected stall|detected stalls)\b`, "", "kernel/rcu/tree_stall.h"},
+	{"oom_kill", Info, "oom_kill", false, true, `\bout of memory: kill(?:ed)? process\b|\boom-kill:`, "", "mm/oom_kill.c"},
+}
+
+// HostCounters lists every Counter the Hosts rows produce, in the order a
+// consumer emits them as kmsg_<name>_events.
+func HostCounters() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range Hosts {
+		if h.Counter != "" && !seen[h.Counter] {
+			seen[h.Counter] = true
+			out = append(out, h.Counter)
+		}
+	}
+	return out
 }
 
 // MachineCheck is one row of the host machine-check table: a line saying the

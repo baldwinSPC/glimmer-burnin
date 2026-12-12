@@ -28,7 +28,9 @@ func TestCopiesMatchTheTable(t *testing.T) {
 			t.Errorf("%s has drifted from pkg/kernsig; run go run ./hack/kernsigstamp", path)
 		}
 	}
-	check(GoTarget, goSrc)
+	for _, d := range GoDirs {
+		check(filepath.Join("runners", d, GoName), goSrc)
+	}
 	for _, d := range HeaderDirs {
 		check(filepath.Join("runners", d, HeaderName), RenderHeader())
 	}
