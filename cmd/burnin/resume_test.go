@@ -361,6 +361,17 @@ func TestAHangupDoesNotStopARun(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "results")
 	cli, stderr, exited := startCLI(t, "run", "-f", writeSuite(t, plainSuite), "--node", "n1", "--runtime", "docker", "--results-dir", dir)
 	waitJournal(t, dir, stderr, "the test in flight", func(st journalState) bool { return st.InFlight != nil })
+	// The journal records the test in flight before its runtime client starts.
+	// Wait for the container, so the hangup cannot land in the instant the
+	// client is forked but not yet in its own process group.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if m, _ := filepath.Glob(filepath.Join(state, "running.*")); len(m) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the container never started; stderr:\n%s", stderr.String())
+		}
+	}
 
 	// What a dropped SSH session sends to the CLI's process group.
 	_ = syscall.Kill(-cli.Process.Pid, syscall.SIGHUP)
