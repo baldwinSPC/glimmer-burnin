@@ -1,27 +1,41 @@
-# fixture	counter	count — asserted by runners/host-health/kmw_test.go. A second implementation
-# of the matcher (the C++ soak watch) is expected to be asserted against this same file.
+# fixture	counter	count
+# The counters that follow from classes.tsv, asserted by runners/host-health/kmw_test.go
+# and runners/thermal-soak/kmsg/kmsg_watch_test.cc. xid, hw and fatal are the aggregates
+# (xid_count, kernel_hw_errors, kernel_fatal_errors); xid_fatal and amdgpu_fatal the
+# per-GPU fatal totals (xid_fatal_count, amdgpu_fatal_count); the rest are the host
+# table's per-class counters (kmsg_<counter>_events).
 nvidia.log	xid	2
-nvidia.log	sxid	2
+nvidia.log	hw	2
 nvidia.log	fatal	2
 nvidia.log	xid_fatal	1
-nvidia.log	hw	2
-amd.log	amdgpu_reset	2
-amd.log	amdgpu_ras_ue	1
-amd.log	fatal	1
+nvidia.log	amdgpu_fatal	0
+nvidia.log	sxid	2
 amd.log	xid	0
+amd.log	hw	3
+amd.log	fatal	1
+amd.log	amdgpu_fatal	1
+amd.log	xid_fatal	0
+host.log	xid	0
+host.log	hw	9
+host.log	fatal	1
 host.log	aer_corrected	2
 host.log	aer_uncorrected	2
-host.log	fatal	1
 host.log	mce	1
+host.log	mce_uncorrected	0
 host.log	edac_ce	1
 host.log	edac_ue	1
 host.log	nvme_timeout	2
-host.log	xid	0
 healthy.log	xid	0
+healthy.log	hw	1
 healthy.log	fatal	0
+healthy.log	xid_fatal	0
 healthy.log	sxid	1
 healthy.log	aer_corrected	0
 healthy.log	aer_uncorrected	0
+healthy.log	oom_kill	0
+system.log	xid	0
+system.log	hw	2
+system.log	fatal	1
 system.log	mlx5_health	1
 system.log	soft_lockup	1
 system.log	hung_task	1
@@ -29,8 +43,11 @@ system.log	rcu_stall	1
 system.log	oom_kill	1
 system.log	thermal_trip	1
 system.log	mce_uncorrected	1
-system.log	fatal	1
-system.log	xid	0
-host.log	mce_uncorrected	0
-healthy.log	xid_fatal	0
-healthy.log	oom_kill	0
+signatures.log	xid	5
+signatures.log	hw	21
+signatures.log	fatal	17
+signatures.log	xid_fatal	3
+signatures.log	amdgpu_fatal	9
+signatures.log	aer_corrected	1
+signatures.log	aer_uncorrected	1
+signatures.log	mlx5_health	1

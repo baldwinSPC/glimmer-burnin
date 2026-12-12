@@ -278,7 +278,7 @@ func localSourceIP(peer net.IP) (net.IP, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	ua, ok := c.LocalAddr().(*net.UDPAddr)
 	if !ok {
 		return nil, fmt.Errorf("unexpected local address type %T", c.LocalAddr())

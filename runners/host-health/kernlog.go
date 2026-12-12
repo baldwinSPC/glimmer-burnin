@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"strings"
+	"syscall"
 )
 
 // Kernel-log probe: the Xid scan.
@@ -29,21 +31,24 @@ import (
 // passing it on a zero nobody measured. See the README for what the pod needs
 // in order for /dev/kmsg to be readable at all.
 
-// The patterns themselves live in the shared kernel-log table (kmwPatterns, in
-// zz_runnerlib.go), which every load runner reads too, so that two sources of
-// one metric cannot disagree about identical hardware. Three counters keep the
-// meaning this probe always gave them:
+// The signatures themselves are pkg/kernsig's table, applied by the shared
+// matcher in zz_kernsig.go (kmwClassify), which every load runner and the C++
+// soak watch apply too: one class per line, so two sources of one metric cannot
+// disagree about identical hardware. The counters keep the meaning this probe
+// always gave them:
 //
-//   - xid: the driver's own Xid line, matched loosely ("NVRM: Xid") because the
-//     body has changed shape across driver generations and a scan that
+//   - xid: every line of the Xid family, matched loosely ("NVRM: Xid") because
+//     the body has changed shape across driver generations and a scan that
 //     silently stops matching after an upgrade is worse than one that
 //     over-matches.
-//   - hw: vendor-neutral hardware-fault markers (MCE, EDAC, amdgpu reset/RAS,
-//     AER error reports). Heuristic, so EVIDENCE ONLY and never gated; noisy on
-//     firmware-first platforms (a DGX Spark prints "[Hardware Error]:" on every
-//     line of every GHES record, corrected ones included, #538).
-//   - fatal: lines that state an UNCORRECTED or fatal event by the severity
-//     field itself, which is what makes kernelFatalErrors safe to gate.
+//   - hw: lines whose class is hardware-reported (MCE, EDAC, AER, amdgpu,
+//     NVSwitch, NIC and NVMe health). Heuristic, so EVIDENCE ONLY and never
+//     gated; noisy on firmware-first platforms (a DGX Spark prints
+//     "[Hardware Error]:" on every line of every GHES record, corrected ones
+//     included, #538).
+//   - fatal: lines whose class is Fatal, which the table assigns by the field
+//     that states severity, never by a prefix: what makes kernelFatalErrors
+//     safe to gate.
 
 // kernelLog is a differenceable source of kernel messages.
 type kernelLog interface {
@@ -145,19 +150,39 @@ func (k *kernelLogProbe) why() string {
 	parts := make([]string, 0, len(k.tried))
 	permission := false
 	for _, a := range k.tried {
-		w := kmwWhy(a.path, a.err)
-		// kmwWhy appends the shared three-part-grant remedy; it is said once
-		// below for the whole list instead of once per candidate.
-		if base, _, ok := strings.Cut(w, kmwGrantRemedy); ok {
-			w, permission = base, true
+		reason := "cannot open"
+		switch {
+		case errors.Is(a.err, os.ErrNotExist), errors.Is(a.err, syscall.ENOENT):
+			reason = "not present in this container (mount it with spec.runner.hostPaths)"
+		case errors.Is(a.err, os.ErrPermission), errors.Is(a.err, syscall.EACCES), errors.Is(a.err, syscall.EPERM):
+			reason = "present but not readable by this process"
+			permission = true
 		}
-		parts = append(parts, w)
+		parts = append(parts, a.path+": "+reason)
 	}
 	out := strings.Join(parts, "; ")
 	if permission {
-		out += kmwGrantRemedy + ". Alternatively mount a text kernel log this uid can read and point " +
-			"BURNIN_KERN_LOG_PATHS at it, though one is usually mode -rw-r----- syslog:adm and unreadable " +
-			"for the same reason"
+		// The remedy nobody can guess from an errno. A privileged pod does NOT
+		// supply CAP_SYSLOG to a container running as a non-root uid, because
+		// the effective set is dropped on the switch away from root — so
+		// "privileged: true" looks like it should be enough and is not.
+		out += ". This image runs as uid 65532 by design, and reading /dev/kmsg needs THREE " +
+			"things at once — measured on GB10, issues #134 and #302: (1) a DEVICE-CGROUP " +
+			"GRANT, because the runtime denies a character device that was never granted; " +
+			"(2) uid 0, because a capability added to the bounding set does nothing for a " +
+			"non-root uid; and (3) CAP_SYSLOG wherever kernel.dmesg_restrict=1. Any two of " +
+			"the three still report none. HOW TO GET (1) DEPENDS ON WHO STARTED THIS POD. " +
+			"In Kubernetes it is privileged: true, and ONLY that: a hostPath volume grants " +
+			"no device cgroup even with type: CharDevice, which makes the kubelet assert " +
+			"the path is a character device and nothing more — measured, with CAP_SYSLOG " +
+			"effective and klogctl working while this open still returned EPERM. So " +
+			"in-cluster the one working recipe is privileged: true WITH runAsUser: 0, and " +
+			"privileged alone buys nothing because it grants everything to root and nothing " +
+			"to uid 65532. Under the burnin CLI the least-privilege form does work, because " +
+			"hostPaths type: CharDevice becomes --device there, which really is a grant. " +
+			"Alternatively mount a text kernel log this uid can read and point " +
+			"BURNIN_KERN_LOG_PATHS at it, though one is usually mode -rw-r----- syslog:adm " +
+			"and unreadable for the same reason"
 	}
 	return out
 }
@@ -231,20 +256,10 @@ func (k *kernelLogProbe) emit(out *emitter) {
 		return
 	}
 	if k.baselineOK && k.windowOK {
-		out.setInt(keyXidCount, k.win.n("xid"))
-		out.setInt("kernel_hw_errors", k.win.n("hw"))
-		out.setInt("kernel_fatal_errors", k.win.n("fatal"))
-		// The per-class counters of the shared table, windowed like the three
-		// above and under the same both-samples rule.
-		for _, name := range kmwCounters[3:] {
-			out.setInt("kmsg_"+name+"_events", k.win.n(name))
-		}
-		if len(k.win.t.Events) > 0 {
-			out.set("kmsg_event_detail", kmwDescribe(k.win.t.Events, 3))
-		}
-		if k.win.t.LastXid > 0 {
-			out.setInt("last_xid_code", int64(k.win.t.LastXid))
-		}
+		// The window's counters, classified signatures and per-class counters
+		// (zz_kernsig.go). They always print, zero included, because they come
+		// from the same completed scan as xid_count.
+		kmwEmitTally(out.set, &k.win.t)
 	}
 	if k.baselineOK {
 		out.setInt("xid_preexisting", k.pre.n("xid"))
@@ -261,23 +276,21 @@ func (k *kernelLogProbe) emit(out *emitter) {
 }
 
 // messageCounter is the entire reason the scan ever produced messages: the
-// shared table's tallies. It is a struct with a visit method rather than a closure so the same
-// counting rule is reachable from a test without re-stating it.
-//
-// The tallies are independent, not a partition: a fatal GHES line also carries
-// the "[Hardware Error]" prefix and is counted by both hw and fatal.
+// shared matcher's tally. It is a struct with a visit method rather than a
+// closure so the same counting rule is reachable from a test without
+// re-stating it.
 type messageCounter struct{ t kmwTally }
 
 func (c *messageCounter) visit(m string) { c.t.Add(kmwRecord{Level: -1, Msg: m}) }
 
-// n is one counter from the shared table, by name.
+// n is one counter of the tally, by name.
 func (c *messageCounter) n(name string) int64 { return c.t.Counts[name] }
 
 // ---------------------------------------------------------------------------
 // /dev/kmsg
 // ---------------------------------------------------------------------------
 
-// kmsgSource adapts the shared reader (kmwSource, zz_runnerlib.go: raw-fd
+// kmsgSource adapts the shared reader (kmwSource, zz_kernsig.go: raw-fd
 // reads, EAGAIN/EPIPE and read-bound handling) to this probe's string visitor.
 // host-health differences two full drains, so it opens at the START of the ring
 // and counts what was already there as preexisting; a load runner opens at the

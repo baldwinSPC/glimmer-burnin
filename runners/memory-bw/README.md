@@ -340,9 +340,9 @@ above, that changes nothing for these three copy-engine testcases.
 
 ## Still unverified
 
-Before this is published by the `publish-runner` workflow, and before an entry
-for `memory-bw` is added to `defaultRunnerImages` in
-[`internal/controller/pods.go`](../../internal/controller/pods.go):
+`memory-bw` is published and has a `defaults` entry in
+[`pkg/runnerimages/images.go`](../../pkg/runnerimages/images.go). These items
+were open before that and remain unverified:
 
 1. **A multi-GPU node**, where the min and max metrics should diverge and the
    matrix scan has more than one cell to read per testcase.

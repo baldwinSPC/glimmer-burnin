@@ -82,7 +82,10 @@ func Promote(name string, s *Side, producer *contract.Producer, now time.Time) (
 		if cv, ok := stats.CV(o.Values); ok {
 			m.CV = &cv
 		}
-		m.Enforceable = m.N >= 2 && m.N >= MinReplicates && m.CV != nil
+		// A fault counter that read zero every time has no CV, because a relative
+		// spread from a zero mean is undefined, yet it is the most enforceable
+		// baseline there is: its rule is "any rise", which needs no spread.
+		m.Enforceable = m.N >= MinReplicates && (m.CV != nil || (m.Mean == 0 && isCounter(m.Metric)))
 		b.Metrics[k] = m
 	}
 	if len(b.Metrics) == 0 {

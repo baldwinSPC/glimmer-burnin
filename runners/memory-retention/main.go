@@ -149,7 +149,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 
 	// The kernel-log watch opens at the tail immediately before the hold and is
 	// read immediately after it, so a fault is attributed to THIS test's window.
-	// The reader and pattern table are the shared ones in zz_runnerlib.go.
+	// The reader and signature table are the shared ones in zz_kernsig.go.
 	kmsgPath := "/dev/kmsg"
 	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
 		kmsgPath = v

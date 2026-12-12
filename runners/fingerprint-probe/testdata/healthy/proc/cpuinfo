@@ -1,0 +1,20 @@
+processor	: 0
+model name	: AMD EPYC 9654 96-Core Processor
+stepping	: 1
+microcode	: 0xa101148
+
+processor	: 1
+model name	: AMD EPYC 9654 96-Core Processor
+stepping	: 1
+microcode	: 0xa101148
+
+processor	: 2
+model name	: AMD EPYC 9654 96-Core Processor
+stepping	: 1
+microcode	: 0xa101148
+
+processor	: 3
+model name	: AMD EPYC 9654 96-Core Processor
+stepping	: 1
+microcode	: 0xa101148
+

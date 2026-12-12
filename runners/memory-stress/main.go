@@ -152,18 +152,22 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		sizing, p.testMB, p.coveredPct, sys.memTotalBytes/mib, p.threads, p.satSeconds,
 		cfg.durationSeconds, sys.limitBytes/mib, sys.memAvailableBytes/mib)
 
+	edacBefore, edacOK, edacErr := readEDAC(root)
+	if edacErr != nil {
+		fmt.Fprintf(stderr, "memory-stress: EDAC counters unreadable before the run: %v\n", edacErr)
+	}
+
 	// The kernel-log watch opens at the TAIL immediately before the load and is
 	// read immediately after it, so a driver or memory fault is attributed to
 	// THIS test's window and nothing from before it is charged to it. The
-	// mechanism and the pattern table are the shared ones in zz_runnerlib.go;
-	// when /dev/kmsg is unreadable the counters are absent and xid_source says
-	// why, which fails a gate on them closed.
+	// reader and the signature table are the shared ones in zz_kernsig.go
+	// (pkg/kernsig); when /dev/kmsg is unreadable the counters are absent and
+	// xid_source says why, which fails a gate on them closed.
 	kmsgPath := "/dev/kmsg"
 	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
 		kmsgPath = v
 	}
-	kmsgOpts := kmwOptionsFromEnv()
-	watch, kmsgErr := kmwStart(kmsgPath, kmsgOpts)
+	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
 
 	res, wall, runErr := runStressapptest(cfg, p, em, stderr)
 
@@ -173,6 +177,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		defer watch.Close()
 	}
 	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
+	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
 
 	// Every measurement first, decision second.
 	em.float("elapsed_s", wall.Seconds())
@@ -197,6 +202,39 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	return decide(res, runErr)
 }
 
+// emitEDAC reports what the memory controllers counted during the run. A node
+// without EDAC, or whose counters could not be compared, reports the reserved
+// n/a value rather than 0: "the controller counted nothing" and "nobody looked"
+// must not read the same to a threshold.
+func emitEDAC(em *emitter, logTo io.Writer, root string, before edacSnapshot, haveBefore bool) {
+	unmeasurable := func() {
+		em.text("edac_ce_delta", "n/a")
+		em.text("edac_ue_delta", "n/a")
+	}
+	if !haveBefore {
+		unmeasurable()
+		return
+	}
+	after, ok, err := readEDAC(root)
+	if err != nil || !ok {
+		fmt.Fprintf(logTo, "memory-stress: EDAC counters unreadable after the run (present=%v, err=%v)\n", ok, err)
+		unmeasurable()
+		return
+	}
+	d, ok := diffEDAC(before, after)
+	if !ok {
+		fmt.Fprintln(logTo, "memory-stress: EDAC counters moved backwards or a controller changed during the run; delta not trusted")
+		unmeasurable()
+		return
+	}
+	em.int("edac_controllers", int64(d.controllers))
+	em.text("edac_ce_delta", strconv.FormatUint(d.ce, 10))
+	em.text("edac_ue_delta", strconv.FormatUint(d.ue, 10))
+	for _, line := range d.perDIMM {
+		fmt.Fprintf(logTo, "memory-stress: EDAC %s\n", line)
+	}
+}
+
 // runStressapptest runs the tool to completion and returns what it reported,
 // the wall clock of the whole test body (allocation and pattern fill included),
 // and an error if the run did not finish on its own terms.
@@ -218,12 +256,12 @@ func runStressapptest(cfg config, p plan, em *emitter, logTo io.Writer) (satResu
 	fmt.Fprintf(logTo, "memory-stress: exec %s %v\n", cfg.binary, p.args(cfg))
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		pw.Close()
-		pr.Close()
+		_ = pw.Close()
+		_ = pr.Close()
 		return res, 0, fmt.Errorf("cannot start %s: %w", cfg.binary, err)
 	}
 	// The parent's write end must go, or the reader below never sees EOF.
-	pw.Close()
+	_ = pw.Close()
 
 	// reaped is closed once cmd.Wait() has returned. After that the child's pid
 	// may be recycled by the kernel, so nothing may signal it again — an
@@ -311,7 +349,7 @@ func runStressapptest(cfg config, p plan, em *emitter, logTo io.Writer) (satResu
 	scanErr := scanner.Err()
 	waitErr := cmd.Wait()
 	close(reaped)
-	pr.Close()
+	_ = pr.Close()
 
 	// Stop the helpers before the caller emits the final metrics, so a
 	// heartbeat cannot land after — and, being last, overwrite — the real

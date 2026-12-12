@@ -1,0 +1,118 @@
+# PREDICTED — NOT MEASURED. An acceptance profile for ONE compute tray of a
+# GB300 NVL72 rack (2 Grace CPUs, 4 Blackwell Ultra GPUs), written before this
+# project has run on one. It is the Node-scope half of a rack plan: the
+# 72-GPU NVLink domain, the switch trays and the rack's power and coolant are
+# not judged here (#776, #676, #679, #680).
+#
+# Every gate below is derived from a vendor specification figure with a wide
+# margin, never from a measurement. The provenance annotation on each object
+# says so in a form a tool can read; replace it with measured thresholds after
+# first contact, and delete the annotation when you do.
+#
+# Rules every predicted profile follows (config/samples/predicted-*.yaml):
+#   - A floor is at most 50% of the vendor's peak figure, per direction.
+#   - A count is the vendor's stated count, gated Equal.
+#   - A figure no primary source confirms, or one the runner cannot yet
+#     measure on this part, has NO threshold. The comment says why.
+#   - Counters that read zero on any healthy part (miscompares) are gated.
+#
+# Sources (checked 2026-12-10, and the same values as pkg/hwcatalog):
+#   NVIDIA GB300 NVL72 page: 72 Blackwell Ultra GPUs and 36 Grace CPUs per
+#     rack, 130 TB/s NVLink.
+#   NVIDIA DGX GB rack scale user guide, Hardware: 18 compute trays per rack,
+#     each with 2 Grace CPUs and 4 GPUs; 9 NVLink switch trays.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: NVLink 1.8 TB/s
+#     bidirectional per GPU; NVLink-C2C to Grace at 900 GB/s.
+#   Not found in any primary source: a per-GPU power figure.
+#
+# Runner images: the NVIDIA defaults. GB300 is sm_103; architecture
+# coverage is asserted by #774, and this profile does not re-check it.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-nvl72-tray-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA Blackwell Ultra blog: NVLink 1.8 TB/s per GPU; DGX GB user guide: 4 GPUs per compute tray"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  thresholds:
+    # NO THRESHOLD on hostToDeviceBandwidthGBs or deviceToHostBandwidthGBs:
+    # host memory is Grace's, reached over NVLink-C2C, not PCIe. The blog's
+    # 900 GB/s does not say whether it is per GPU or per Grace, and there are
+    # two GPUs per Grace (72 GPUs, 36 CPUs), so no floor can be derived.
+    # NVLink 1.8 TB/s bidirectional per GPU is 900 GB/s per direction, all of
+    # it reachable by a peer in the same tray through the NVLink switch
+    # trays; 50% is 450. The worst cell of the all-pairs matrix is what is
+    # gated, so one degraded link fails the node. RequiredIfMeasurable
+    # because the registry marks the peer matrix n/a on a single-device
+    # node; gpu-burn's deviceCount gate below is what proves all four devices
+    # were there. Only the four GPUs of this tray are in the matrix: a
+    # degraded switch tray that only carries traffic between trays is
+    # invisible here.
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "450"
+      applicability: RequiredIfMeasurable
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "450"
+      applicability: RequiredIfMeasurable
+    # NO THRESHOLD on deviceToDeviceBandwidthGBs: whether nvbandwidth counts a
+    # device-local copy's bytes once or twice against the 8 TB/s figure is
+    # not established here, so no floor can be derived from the spec. The
+    # NVIDIA runner does not emit memoryBandwidthGBs or claim deviceCount.
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-nvl72-tray-gpu-burn
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "DGX GB user guide: 4 GPUs per compute tray; miscompares and eccErrors are zero on any healthy part"
+spec:
+  kind: gpu-burn
+  scope: Node
+  durationSeconds: 600
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: eccErrors
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # 4 GPUs per compute tray (DGX GB user guide; 72 GPUs / 18 trays).
+    - metric: deviceCount
+      comparison: Equal
+      value: "4"
+    # NO THRESHOLD on throttleEvents or sustainedClockPct: no primary source
+    # gives a per-GPU GB300 power figure (the vendor states rack power), so a
+    # power-capped sustained clock is not a fault this spec can tell from a
+    # healthy part.
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb300-nvl72-tray
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "NVIDIA GB300 NVL72 page, DGX GB user guide and Blackwell Ultra blog; margins in config/samples/predicted-gb300-nvl72-tray.yaml"
+spec:
+  failFast: false
+  tests:
+    - testRef: gb300-nvl72-tray-memory-bw
+    - testRef: gb300-nvl72-tray-gpu-burn
+    # NOT INCLUDED: a rack-wide NCCL all-reduce over the 72-GPU NVLink
+    # domain and DCGM level 3 or 4. Bus bandwidth depends on the algorithm
+    # and message size as much as on the link, so no spec figure gives a
+    # floor, and a Group over 18 trays needs rack scope (#676, #677).
+  sinks: []
