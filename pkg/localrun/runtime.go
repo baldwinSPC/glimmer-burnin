@@ -455,18 +455,25 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 		}
 	case GPUAMD:
 		// AMD is device nodes rather than a runtime integration.
-		args = append(args, "--device", "/dev/kfd", "--device", "/dev/dri")
+		if !spec.Privileged {
+			args = append(args, "--device", "/dev/kfd", "--device", "/dev/dri")
+		}
 	}
 
 	for _, m := range spec.Mounts {
+		if runtimeCreatesNode(spec, m) {
+			continue
+		}
 		v := m.Source + ":" + m.Target
 		if m.ReadOnly {
 			v += ":ro"
 		}
 		args = append(args, "-v", v)
 	}
-	for _, d := range spec.Devices {
-		args = append(args, "--device", d)
+	if !spec.Privileged {
+		for _, d := range spec.Devices {
+			args = append(args, "--device", d)
+		}
 	}
 	for _, g := range spec.GroupAdd {
 		args = append(args, "--group-add", strconv.FormatInt(g, 10))
@@ -487,6 +494,35 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	}
 	args = append(args, spec.Args...)
 	return args
+}
+
+// isDeviceNode reports whether a host path is a block or character device.
+var isDeviceNode = func(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeDevice != 0
+}
+
+// runtimeCreatesNode reports whether the runtime creates a mount's target as a
+// device node itself, so the bind mount would name that container path twice.
+//
+// --privileged adds every host device node to the spec, and --device adds the
+// one it names. youki creates the mounts first and then mknods each device,
+// and fails the create on EEXIST; runc ignores EEXIST. The node the runtime
+// creates is the same device, and a read-only bind mount does not stop writes
+// to a device node, so dropping the mount loses nothing (#986).
+func runtimeCreatesNode(spec RunSpec, m Mount) bool {
+	if m.Source != m.Target {
+		return false
+	}
+	if spec.Privileged {
+		return isDeviceNode(m.Source)
+	}
+	for _, d := range spec.Devices {
+		if d == m.Target {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedKeys(m map[string]string) []string {
