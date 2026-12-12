@@ -120,9 +120,19 @@ func run() int {
 	nodes := renderNodes(devDRI)
 	raw, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
 	state, budget, detail := parseBudget(raw, set)
-	switch {
-	case state == budgetMalformed:
+	if state == budgetMalformed {
 		return fin(exitError, "BURNIN_RESOURCE_LIMITS is unusable (%s); the allocation cannot be established", detail)
+	}
+	// A node the operator knows carries accelerators (its fingerprint) that
+	// this pod cannot see has a fault, not a test that does not apply. Asked
+	// before the visible-count errors below, as device_fold.h's planIteration
+	// asks it, so a node that lost its cards is a Fail and not an Error.
+	if msg, err := acceleratorShortfallFromEnv(len(nodes), "amd.com/gpu"); err != nil {
+		return fin(exitError, "%v", err)
+	} else if msg != "" {
+		return fin(exitFail, "%s", msg)
+	}
+	switch {
 	case len(nodes) == 0:
 		return fin(exitError, "no AMD accelerator render node under %s; nothing to solve on (is the amd.com/gpu device plugin allocating to this pod?)", devDRI)
 	case state == budgetEstablished && budget == 0:
@@ -136,8 +146,17 @@ func run() int {
 	// has no JIT fallback, and the failure would otherwise arrive as a rocBLAS
 	// error from inside the solve. Unknown (no KFD topology readable) is not a
 	// mismatch.
-	if bad := unsupported(gfxTargets(kfdTopology), builtTargets); len(bad) > 0 {
+	present := gfxTargets(kfdTopology)
+	if bad := unsupported(present, builtTargets); len(bad) > 0 {
 		return fin(exitError, "this image carries no code for %s (built for %q); rebuild with GPU_TARGETS including it", strings.Join(bad, " "), builtTargets)
+	}
+	// The image carries code for the RDNA parts in the shared list, but the
+	// solve has never run on one and upstream targets CDNA only, so such a
+	// part is not judged: exit 3, before anything launches.
+	if rdna := unjudged(present); len(rdna) > 0 {
+		return fin(exitError, "%s: rocHPL-MxP is a CDNA (Instinct) benchmark upstream and has never been run on this architecture "+
+			"by this project, so the hardware is not judged; the image carries code for it only because every -rocm image builds the shared target list",
+			strings.Join(rdna, " "))
 	}
 	vram := vramBytes(sysDRM, nodes)
 

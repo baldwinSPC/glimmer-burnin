@@ -61,8 +61,11 @@ ARG CUTLASS_SHA=e05f953a5b3d38adc240df2ff928e0421c2abba3
 #   sm_120  RTX PRO 6000 Blackwell and the other CC 12.0 parts, and GB10
 #           (CC 12.1 runs CC 12.0 cubins)
 # The tensor-core GEMM is CUTLASS's Sm80 mma.sync path, which every one of
-# those executes.  The wrapper asks the loader, before anything launches,
-# whether each device can run this binary, and refuses (exit 3) if not.
+# those executes.  The probe holds each device to this list (cuda_arch_gate.h,
+# from built_targets.h written below) and then asks the loader, before
+# anything launches, whether it can run this binary, and refuses (exit 3) if
+# not.  assert-cuda-arch.sh proves at build time that the list covers the
+# catalog.
 ARG CUDA_GENCODE="-gencode=arch=compute_80,code=sm_80 -gencode=arch=compute_90,code=sm_90 -gencode=arch=compute_100,code=sm_100 -gencode=arch=compute_120,code=sm_120 -gencode=arch=compute_120,code=compute_120"
 
 # ── Open MPI: the launcher and the host-buffer transport ─────────────────────
@@ -171,6 +174,13 @@ COPY --from=mpi-build /opt/ompi/ /opt/ompi/
 # runners and runners/sharedsource_test.go refuses drift between the copies.
 COPY hpl_mxp.cu hplmxp_core.h device_fold.h nvml_dynamic.h /src/
 
+# The gencode this binary is built with, recorded for its probe's own check
+# (cuda_arch_gate.h): the list is read back out of the same string nvcc gets.
+COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_GENCODE}" \
+      | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
+      > /src/built_targets.h && cat /src/built_targets.h
+
 # -cudart static is nvcc's default on Linux, stated so the intent survives a
 # toolchain change.  -static-libstdc++/-static-libgcc must go through
 # -Xcompiler; passed bare, nvcc fails outright.  libmpi is found through the
@@ -178,7 +188,7 @@ COPY hpl_mxp.cu hplmxp_core.h device_fold.h nvml_dynamic.h /src/
 RUN set -eu; mkdir -p /out; \
     /usr/local/cuda/bin/nvcc -std=c++17 -O3 ${CUDA_GENCODE} --expt-relaxed-constexpr \
       -cudart static -Xcompiler -static-libstdc++ -Xcompiler -static-libgcc \
-      -I /cutlass/include -I /opt/ompi/include \
+      -I /src -I /cutlass/include -I /opt/ompi/include \
       -o /out/hpl-mxp-solver /src/hpl_mxp.cu \
       -L /opt/ompi/lib -lmpi -Xlinker -rpath=/opt/ompi/lib
 
@@ -193,6 +203,11 @@ RUN set -eu; \
     for lib in /opt/ompi/lib/*.so*; do \
       if ldd "$lib" | grep -qiE 'libcud(art|a)|libnv|libcublas|libcusolver'; then echo "refusing: $lib links an NVIDIA library" >&2; exit 1; fi; \
     done
+
+# The image must carry device code for every part in the catalog; the target
+# list lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
+COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+RUN sh /assert-cuda-arch.sh /out/hpl-mxp-solver
 
 # Every cubin the image claims is really in the binary, and the PTX fallback
 # too: a gencode flag that silently dropped one would ship an image that

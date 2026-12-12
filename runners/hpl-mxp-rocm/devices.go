@@ -143,6 +143,20 @@ func unsupported(present []string, built string) []string {
 	return out
 }
 
+// unjudged returns the targets present that are not CDNA (gfx9). The image
+// builds every entry of the shared rocm_targets list, RDNA included, but the
+// solve has only ever been meant for Instinct parts: a gfx11 part is refused
+// as unjudged rather than measured by an unverified port.
+func unjudged(present []string) []string {
+	var out []string
+	for _, t := range present {
+		if !strings.HasPrefix(t, "gfx9") {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // vramBytes is the SMALLEST total VRAM across this pod's render nodes, read
 // from amdgpu's mem_info_vram_total. The smallest, because the benchmark's
 // local matrix is the same size on every rank and must fit on the smallest.

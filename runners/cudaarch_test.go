@@ -238,8 +238,8 @@ func TestArchScriptWithoutCuobjdumpIsNotAPass(t *testing.T) {
 // satisfy the catalog the script enforces, so a trimmed ARG fails here, in
 // seconds, rather than after an image build.
 func TestSoakDockerfileGencodeListsCoverTheCatalog(t *testing.T) {
-	re := regexp.MustCompile(`-gencode arch=compute_(\d+),code=(sm|compute)_(\d+)`)
-	for _, d := range []string{"clockprobe", "thermal-soak", "gpu-burn", "power-swing", "vram-pattern"} {
+	re := regexp.MustCompile(`-gencode[ =]arch=compute_(\d+),code=(sm|compute)_(\d+)`)
+	for _, d := range []string{"clockprobe", "thermal-soak", "gpu-burn", "power-swing", "vram-pattern", "hpl-mxp"} {
 		body, err := os.ReadFile(filepath.Join(d, "Dockerfile"))
 		if err != nil {
 			t.Fatal(err)
