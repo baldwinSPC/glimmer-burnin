@@ -259,13 +259,15 @@ inline void sleepMillis(long ms) { std::this_thread::sleep_for(std::chrono::mill
 // the device log (#755), timed when they appeared rather than when the soak
 // ended. It reads /dev/kmsg through a Watch of its own, opened on the first
 // call: each reader of /dev/kmsg keeps its own position, so the verdict's
-// watch in run() still sees every line. The patterns are the ones run() counts
-// as faults; a line here is evidence and changes no count.
+// watch in run() still sees every line. The lines are the ones run() counts
+// as faults (Tally::ObserveAmdgpu: the kernsig table's amdgpu FATAL classes);
+// a line here is evidence and changes no count.
 inline void drainKernelEventsForDevlog() {
 	static kmsg::Watch watch;
-	watch.Collect([](const std::string &line) {
-		if (kmsg::MatchesAll(line, {"amdgpu", "reset"}) || kmsg::MatchesAll(line, {"amdgpu", "uncorrectable"})) {
-			devlog::process().event(-1, devlog::wallNow(), "amdgpu", line);
+	watch.Collect([](const kmsg::Record &r) {
+		kmsg::Signature sig;
+		if (kmsg::ClassifyLine(r.msg, &sig) && sig.family == "amdgpu" && sig.severity == kmsg::kernsig::kFatal) {
+			devlog::process().event(-1, devlog::wallNow(), "amdgpu", r.msg);
 		}
 	});
 }
