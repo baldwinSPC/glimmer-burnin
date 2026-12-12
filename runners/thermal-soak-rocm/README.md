@@ -125,7 +125,8 @@ deferred RAS error (ue + de) during the window — gpu-burn-rocm's rule, shared
 through `ecc_gate.h` (#950). Correctness failures
 fail this kind too: a part that changed its answer during a soak has failed the
 soak, and staying silent because another kind owns that question would let a run
-pass on evidence of corruption it had in hand.
+pass on evidence of corruption it had in hand. Before anything runs, it is also
+a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 A kernel-log line the signature table (`kmsg/kernsig_table.h`) classes as
 **fatal**, naming a device this run exercised, is also a Fail

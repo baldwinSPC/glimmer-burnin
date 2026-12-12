@@ -189,7 +189,9 @@ struct Device {
 	// Idle baselines, read before the first edge.
 	bool capKnown = false;
 	double baseCapW = 0;
-	amdhealth::RasCounts rasStart, rasEnd;
+	// Per block (amd_ras.h), so a deferred (de) error counts beside ue, as the
+	// soak swing and every other -rocm runner count it (#953).
+	amdras::CardRas rasStart, rasEnd;
 
 	// Run results. Written by the device's own thread under mu; read by the
 	// main thread under mu for the periodic snapshot.
@@ -467,9 +469,11 @@ inline Fold foldDevices(std::vector<Device> &devs, const Shared &s, const Kernel
 			f.minClockPct = f.haveClock ? std::min(f.minClockPct, d.minClockPct) : d.minClockPct;
 			f.haveClock = true;
 		}
-		const amdhealth::RasDelta rd = amdhealth::RasWindow(d.rasStart, d.rasEnd);
+		const amdras::CardDelta rd = amdras::Diff(d.rasStart, d.rasEnd);
 		eccStates.push_back(rd.state);
-		if (rd.state == amdhealth::State::Value) f.obs.eccUncorrected += rd.uncorrected;
+		if (rd.state == amdhealth::State::Value) {
+			for (const auto &kv : rd.blocks) f.obs.eccUncorrected += kv.second.ue + kv.second.de;
+		}
 		if (d.onPowerN > 0 && d.offPowerN > 0) {
 			const double on = d.onPowerSumW / d.onPowerN, off = d.offPowerSumW / d.offPowerN;
 			f.onW += on;
@@ -595,7 +599,7 @@ inline std::string setupDevice(Device *d) {
 		d->baseCapW = *cap;
 		d->minCapW = *cap;
 	}
-	d->rasStart = d->card.found ? amdhealth::ReadRas(d->card.device) : amdhealth::RasCounts{};
+	d->rasStart = d->card.found ? amdras::ReadCard(d->card.device) : amdras::CardRas{};
 	return "";
 }
 
@@ -673,6 +677,9 @@ inline int run() {
 		if (!why.empty()) return errored("device " + std::to_string(i) + ": " + why);
 	}
 	std::printf("device_count=%d\n", plan.count);
+	// The CUDA pulse mode sets a MIG device aside and counts it here; AMD has no
+	// such mode, so every allocated device is pulsed and none is set aside.
+	std::printf("devices_unjudged=0\n");
 
 	s.args.a = kFmaA;
 	s.args.b = kFmaB;
@@ -733,7 +740,7 @@ inline int run() {
 	drain();
 
 	for (Device &d : devs) {
-		d.rasEnd = d.card.found ? amdhealth::ReadRas(d.card.device) : amdhealth::RasCounts{};
+		d.rasEnd = d.card.found ? amdras::ReadCard(d.card.device) : amdras::CardRas{};
 	}
 
 	const Fold f = foldDevices(devs, s, klog);

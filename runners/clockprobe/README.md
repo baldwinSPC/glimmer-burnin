@@ -200,6 +200,8 @@ charting it beside real ones would make a broken run look like a slow node.
 
 ### Fail (exit 1)
 
+Also a Fail, before anything is measured: the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
+
 `sustainedClockPct` below the applied floor. Two floors exist, and which one was
 applied is reported as `clockFloorBasis`:
 

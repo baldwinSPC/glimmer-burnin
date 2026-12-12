@@ -38,7 +38,7 @@ carries compute-smoke's measured 1% bound.
 | exit | meaning here |
 |---|---|
 | 0 | measured, correct |
-| 1 | **measured and wrong**: NaN/Inf in device output, all-zero device output, or mismatch beyond tolerance. Nothing else. Never retried. |
+| 1 | **measured and wrong**: NaN/Inf in device output, all-zero device output, or mismatch beyond tolerance. Besides those, only one thing, before anything launches: the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches. Never retried. |
 | 2 | the PART lacks this precision (e.g. `fp4` on Hopper), declared with a `GEMM_SWEEP_SKIP:` marker |
 | 3 | the measurement did not happen — no usable device, unreadable compute capability, a wrong-arch image, a CUDA/CUTLASS error, an unrecognised precision, `BURNIN_VARIANT_PRECISION` unset. The part is UNJUDGED and the attempt retryable. |
 

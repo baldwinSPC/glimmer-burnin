@@ -54,6 +54,7 @@ As `gemm-sweep`, with the per-target table in `gfx_precision.h` (unit-tested in
 
 A kernel whose body was compiled out for the target it is launched on is
 caught by a device-side flag and reported as Error, not as an all-zeros Fail.
+As in `gemm-sweep`, it is a Fail before anything launches when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 ## Metrics
 

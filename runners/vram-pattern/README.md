@@ -132,7 +132,7 @@ NVML key is omitted and the reason is on stderr. One
 | exit | meaning here |
 |---|---|
 | 0 | every device clean (`VRAM_PATTERN_PASS`) |
-| 1 | a miscompare or an uncorrectable ECC error on any device, or a fatal Xid on one during the window (`VRAM_PATTERN_FAIL`) |
+| 1 | a miscompare or an uncorrectable ECC error on any device, or a fatal Xid on one during the window (`VRAM_PATTERN_FAIL`); before anything runs, `ExpectedHardwareAbsent`: the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see |
 | 2 | nothing to measure: no device, or **every** device an **integrated** part whose memory is host RAM (`VRAM_PATTERN_SKIP`) |
 
 An integrated device beside discrete devices that were measured does not make

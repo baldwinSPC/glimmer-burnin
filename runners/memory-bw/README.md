@@ -179,7 +179,8 @@ figure, and nvbandwidth's post-copy data verification found no corruption.
 **Fail (1)** — nvbandwidth's data verification found bytes that did not survive
 a copy. This is the only hardware verdict the runner reaches on its own while it
 is thresholdless, and it is a real one: a copy engine that returns success and
-wrong data is silent corruption.
+wrong data is silent corruption. The one other Fail is decided before anything
+runs: the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 **Skip (2)** — the test does not apply to this node:
 

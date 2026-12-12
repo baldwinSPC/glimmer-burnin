@@ -478,6 +478,10 @@ int main() {
       loaded.push_back(r.loadedSeconds);
     }
   }
+  // A device whose bus ID could not be read cannot be told apart in the kernel
+  // log, so its fatal lines would count as another device's and never as a
+  // verdict. Unknown, as in p2p-link-soak: every fatal line counts.
+  if (busIds.size() != results.size()) busIds.clear();
   // The window this run can claim, which a segmented soak holds to 95% of the
   // segment (pcie_link.h, soakElapsedS). Absent when nothing was measured.
   double elapsedS = 0;

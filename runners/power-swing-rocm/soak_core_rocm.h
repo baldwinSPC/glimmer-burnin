@@ -929,7 +929,26 @@ inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction, unsign
 	// was free at start. A set the allocator refuses ends the fill; fewer sets
 	// is reported, not an error.
 	if (memoryFraction > 0.0) {
-		if (freeKnown) {
+		// As the NVIDIA engine: a fill that cannot be sized with its safety
+		// reserve, or that has no room past it, is refused (Error), never
+		// skipped with a warning — a soak asked to cover memory and silently
+		// not doing so would pass as if it had.
+		auto refuse = [&](const std::string &why) {
+			d->exitCode = kExitError;
+			d->detail = why;
+			releaseDevice(d);
+		};
+		if (!freeKnown) {
+			(void)hipGetLastError();
+			return refuse("BURNIN_SOAK_MEMORY_FRACTION is set but hipMemGetInfo failed, so the fill cannot be sized "
+			              "with its safety reserve; refusing rather than guessing");
+		}
+		if (vram::budgetBytes(freeAtStart, memoryFraction) == 0) {
+			return refuse("BURNIN_SOAK_MEMORY_FRACTION is set but only " + std::to_string(freeAtStart >> 20) +
+			              " MiB is free, no more than the " + std::to_string(vram::kHeadroomBytes >> 20) +
+			              " MiB safety reserve; refusing rather than filling past it");
+		}
+		{
 			const long want = vram::operandSets(vram::budgetBytes(freeAtStart, memoryFraction), d->bytes);
 			for (long s = 1; s < want; ++s) {
 				OperandSet os;
@@ -955,8 +974,6 @@ inline void setupDevice(DeviceCtx *d, int matrixN, double memoryFraction, unsign
 				if ((e = hipGetLastError()) != hipSuccess) return fail("operand set gemm launch", e);
 				if ((e = hipStreamSynchronize(d->stream.get())) != hipSuccess) return fail("operand set reference", e);
 			}
-		} else {
-			warn("device " + std::to_string(d->index) + ": hipMemGetInfo failed; memory fill skipped");
 		}
 	}
 	if (d->index == 0) {  // informational, device 0 only, like matrix_n

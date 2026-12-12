@@ -836,7 +836,9 @@ int runSolve(int argc, char **argv) {
 int runProbe() {
   int visible = 0;
   const cudaError_t e = cudaGetDeviceCount(&visible);
-  if (e == cudaErrorNoDevice || e == cudaErrorInsufficientDriver) {
+  // Only cudaErrorNoDevice means "no device". An insufficient driver on a node
+  // whose pod was handed GPUs is a broken node, and a Skip would certify it.
+  if (e == cudaErrorNoDevice) {
     visible = 0;
   } else if (e != cudaSuccess) {
     std::printf("probe_error=cudaGetDeviceCount: %s\n", cudaGetErrorString(e));

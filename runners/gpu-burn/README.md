@@ -133,6 +133,7 @@ of the burn so far.
 
 **Fail (exit 1)**, in order: `miscompares > 0`, then `nonfiniteCount > 0`, then
 `eccUncorrected > 0` — the last only when a real ECC delta could be computed.
+Before any of those, it is a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 Corrected ECC errors never fail the runner: they are ECC doing its job, and are
 reported as `eccCorrected` for a profile to gate if it wants to. The
 first wrong or non-finite element, and a device that stops responding after it

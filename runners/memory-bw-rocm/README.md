@@ -233,8 +233,9 @@ data survived intact.
 **Fail (1)** — **data corruption only, on that device.** Bytes that did not
 survive a host→device→host round trip, or a triad result that does not match
 the host reference, are a hardware verdict about that device. This is the sole
-path to exit 1, and a corruption fault on one device does not stop another
-device's own measurement.
+path to exit 1 once devices are measured, and a corruption fault on one device
+does not stop another device's own measurement. Before anything is measured, it
+is also a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 **Error (3)** — any HIP failure on that device, or a device where every
 interval fell under the timer's resolution. Hardware unjudged, retry

@@ -89,10 +89,13 @@ reason:
 
 ```
 exit 0  GPUDIRECT_STORAGE_PASS            every device clean
-exit 1  GPUDIRECT_STORAGE_FAIL: <why>     a miscompare (GPU or host side) or an EIO — measured
+exit 1  GPUDIRECT_STORAGE_FAIL: <why>     a miscompare (GPU or host side) or an EIO — measured;
+                                          or ExpectedHardwareAbsent (below)
 exit 2  GPUDIRECT_STORAGE_SKIP: <why>     no accelerator allocated (device_fold.h's plan)
 exit 3  GPUDIRECT_STORAGE_ERROR: <why>    no direct path, no libcufile, no space, configuration, driver error
 ```
+
+`ExpectedHardwareAbsent`: a Fail before anything runs when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 A miscompare or EIO found before something else cut a device short is still a
 Fail: a finding is never lost to an interruption. A device with no complete

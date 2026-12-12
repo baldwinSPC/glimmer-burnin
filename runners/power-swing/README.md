@@ -108,6 +108,8 @@ Checked in this order:
    rule (`ecc_gate.h`, #950). Judged only when the counter was read; an unread
    counter is omitted, so a profile's `eccUncorrected` gate fails closed.
 
+Before any of those, it is a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches (both modes).
+
 **That is the whole list.** Unlike `thermal-soak`, there is no throttle check
 and no clock-floor check here — see the next section.
 

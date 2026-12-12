@@ -537,7 +537,8 @@ func decide(out *emitter) (int, string) {
 		// Not a hardware verdict: we could not look. Error, never Fail, and
 		// never Skip — host health applies to every node.
 		msg := "HOST_HEALTH_ERROR: no host-health counter could be read on this node " +
-			"(no NVML, no readable kernel log, no PCIe AER, no NIC link counters) — the node is unjudged, not healthy"
+			"(no NVML, no amdgpu RAS, no readable kernel log, no PCIe AER, no NIC link counters, no EDAC, no NVMe SMART log) " +
+			"— the node is unjudged, not healthy"
 		if len(unmeasurable) > 0 {
 			msg += "; unmeasurable on this hardware: " + strings.Join(unmeasurable, ", ")
 		}

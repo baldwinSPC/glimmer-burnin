@@ -149,6 +149,8 @@ gate still fails a board measured short.
 
 ### Fail (exit 1) — a verdict about the hardware
 
+Before anything runs, it is a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
+
 **The burn stops at the first fault.** The first iteration that returns a wrong
 or non-finite element, or a device that stops responding after it has completed
 an iteration (off the bus, an uncorrectable ECC error, a kernel that dies

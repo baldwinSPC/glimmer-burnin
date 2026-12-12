@@ -28,7 +28,8 @@ Per device the pod was allocated:
 - every byte copied to the device came back unchanged;
 - no kernel-log line the signature table classes fatal named the device
   (`kmsg/kernsig_table.h`, generated from `pkg/kernsig`; an Xid 79 "fell off
-  the bus" is the PCIe-shaped one).
+  the bus" is the PCIe-shaped one). When any device's bus ID cannot be read,
+  the run cannot tell devices apart in the log, so every fatal line counts.
 
 The **minimum bandwidth is reported, never judged by the runner**: what a
 healthy link carries depends on the platform (generation, width, root complex,
@@ -138,7 +139,7 @@ the counts `Sum`, the bandwidth floors `Min`, the correctable rate `Max`.
 | code | when |
 |---|---|
 | 0 | every device clean (`PCIE_LINK_SOAK_PASS`) |
-| 1 | a confirmed downgrade, an uncorrectable AER error, a correctable rate over the gate, a corrupted copy, or a fatal kernel-log line on a device under test |
+| 1 | a confirmed downgrade, an uncorrectable AER error, a correctable rate over the gate, a corrupted copy, a fatal kernel-log line on a device under test, or `ExpectedHardwareAbsent`: the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see |
 | 2 | `PCIE_LINK_SOAK_SKIP`: no device, or an integrated part (GB10, an APU) with no PCIe link between host and device memory |
 | 3 | the measurement could not be taken (allocation, a copy error, a bad setting) |
 
