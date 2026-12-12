@@ -2370,7 +2370,7 @@ var registry = map[string]Metric{
 	"kernelFatalErrors": {
 		Name: "kernelFatalErrors", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "count of kernel log lines reporting an uncorrected or fatal hardware event during the test window: a GHES record with severity fatal or recoverable, an uncorrected error, an MCE hardware event, a critical Xid, or a kernel panic. Corrected events are never counted",
+		Description:  "count of kernel log lines whose one class in the signature table (pkg/kernsig) is fatal, during the test window: a fatal Xid or amdgpu class, a GHES record with severity fatal or recoverable, an uncorrected error, an uncorrected machine check, a fatal AER or SXid report, a critical Xid, or a kernel panic. Corrected events are never counted",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -2381,6 +2381,124 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// The per-class kernel-log counters of the host table in pkg/kernsig (the
+	// one signature table; GPU classes are xidFatalEvents, amdgpuFatalEvents
+	// and their labels), windowed like xidEvents and therefore Sum. Each line
+	// has ONE class, so a line feeds at most one of these. Acceptance is
+	// reserved for classes whose wording itself states an uncorrected event;
+	// the rest are Evidence because their lines are emitted for corrected or
+	// informational events as well. A counter is ABSENT, never zero, when the
+	// kernel log could not be read (see xidSource).
+	"kmsgAerUncorrectedEvents": {
+		Name: "kmsgAerUncorrectedEvents", Unit: UnitNone,
+		Description:  "count of PCIe AER uncorrected (fatal or non-fatal) error reports in the kernel log during the test window, including the 'PCIe Bus Error: severity=Uncorrected' form",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgEdacUeEvents": {
+		Name: "kmsgEdacUeEvents", Unit: UnitNone,
+		Description:  "count of EDAC uncorrectable (UE) memory error lines in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgAerCorrectedEvents": {
+		Name: "kmsgAerCorrectedEvents", Unit: UnitNone,
+		Description:  "count of PCIe AER corrected error reports in the kernel log during the test window. Corrected errors are the link coping, not failing: worth trending, never a verdict on their own",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgEdacCeEvents": {
+		Name: "kmsgEdacCeEvents", Unit: UnitNone,
+		Description:  "count of EDAC corrected (CE) memory error lines in the kernel log during the test window. Trend it; one is a working part",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgMceEvents": {
+		Name: "kmsgMceEvents", Unit: UnitNone,
+		Description:  "count of machine check lines in the kernel log during the test window that do not state an uncorrected event (those are kmsgMceUncorrectedEvents). Evidence only: the mcelog 'Machine check events logged' notice is printed for corrected events too",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgSxidEvents": {
+		Name: "kmsgSxidEvents", Unit: UnitNone,
+		Description:  "count of NVIDIA NVSwitch SXid lines in the kernel log during the test window, of every severity. The fatal ones also count toward kernelFatalErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgNvmeTimeoutEvents": {
+		Name: "kmsgNvmeTimeoutEvents", Unit: UnitNone,
+		Description:  "count of NVMe I/O timeouts and controller resets in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgMceUncorrectedEvents": {
+		Name: "kmsgMceUncorrectedEvents", Unit: UnitNone,
+		Description:  "count of uncorrected or fatal machine check lines in the kernel log during the test window. Also counted in kernelFatalErrors",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"kmsgMlx5HealthEvents": {
+		Name: "kmsgMlx5HealthEvents", Unit: UnitNone,
+		Description:  "count of mlx5_core firmware-health failure lines (health compromised, fatal error, assert_var, internal firmware error) in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgSoftLockupEvents": {
+		Name: "kmsgSoftLockupEvents", Unit: UnitNone,
+		Description:  "count of kernel soft-lockup reports in the log during the test window; a symptom of the load as often as of the part",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgHungTaskEvents": {
+		Name: "kmsgHungTaskEvents", Unit: UnitNone,
+		Description:  "count of hung-task reports (task blocked for more than N seconds) in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgRcuStallEvents": {
+		Name: "kmsgRcuStallEvents", Unit: UnitNone,
+		Description:  "count of RCU stall reports in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgOomKillEvents": {
+		Name: "kmsgOomKillEvents", Unit: UnitNone,
+		Description:  "count of OOM-killer kills in the kernel log during the test window. Evidence: a memory test is expected to press on memory, so whether a kill is a fault depends on what was being tested",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgThermalTripEvents": {
+		Name: "kmsgThermalTripEvents", Unit: UnitNone,
+		Description:  "count of critical-temperature or temperature-above-threshold lines in the kernel log during the test window",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgEventDetail": {
+		Name: "kmsgEventDetail", Unit: UnitNone,
+		Description:  "the first matched kernel-log events of the window, one line each: severity, sequence number, PCI address and the raw line. Free text for a human; never a number, never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kmsgLastSeq": {
+		Name: "kmsgLastSeq", Unit: UnitNone,
+		Description:  "the newest /dev/kmsg sequence number this test consumed: where the next segment of a soak resumes so the gap between segments is watched, not skipped",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	// Host identity from fingerprint-probe (#541). The counts and capacities are
 	// Acceptance — a node that should have 20 CPUs and reports 10 has lost a

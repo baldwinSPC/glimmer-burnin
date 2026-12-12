@@ -466,7 +466,27 @@ var aliases = map[string]map[string]string{
 		"sdc_count":           "sdcDetections",
 		"read_bandwidth_mbs":  "readBandwidthMBs",
 		"write_bandwidth_mbs": "writeBandwidthMBs",
+		// The shared kernel-log watch (zz_kernsig.go, pkg/kernsig), scoped to
+		// this test's own load window, with host-health's spellings; the
+		// per-class kmsg_*_events keys need no alias.
+		"xid_count":          "xidEvents",
+		"xid_fatal_count":    "xidFatalEvents",
+		"amdgpu_fatal_count": "amdgpuFatalEvents",
 	},
+	// The three below carry the same shared kernel-log watch over their own
+	// load window.
+	"disk-io":          kernelLogWatchAliases,
+	"fabric-soak":      kernelLogWatchAliases,
+	"memory-retention": kernelLogWatchAliases,
+}
+
+// kernelLogWatchAliases are the keys the shared kernel-log watch (zz_kernsig.go)
+// prints whose generic normalisation would land on the wrong name, for a kind
+// whose other keys need no alias.
+var kernelLogWatchAliases = map[string]string{
+	"xid_count":          "xidEvents",
+	"xid_fatal_count":    "xidFatalEvents",
+	"amdgpu_fatal_count": "amdgpuFatalEvents",
 }
 
 // Parse turns a runner's stdout and exit code into a Result.

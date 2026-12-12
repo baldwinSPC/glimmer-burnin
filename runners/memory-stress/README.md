@@ -361,3 +361,18 @@ the growth. Per-DIMM deltas, where the driver exposes them, go to the log with
 the DIMM label. The deltas are `n/a`, never `0`, when there is nothing to read
 or a counter went backwards mid-run. They are evidence a profile can gate on
 (`edacUeDelta Equal 0`); the runner does not fail a run on them by itself.
+
+## Kernel-log watch
+
+The test window is also watched through the shared kernel-log matcher in
+`zz_kernsig.go`, generated from `pkg/kernsig` (the same reader, signature table
+and one-class-per-line classifier host-health and the soak family use). It
+opens `/dev/kmsg` (`BURNIN_KMSG_PATH`) at the tail just before the load and
+reads it just after, so a fault is attributed to this test and nothing earlier
+is charged to it. It emits `xid_source` always; `xid_count`, `last_xid_code`,
+`kernel_hw_errors`, `kernel_fatal_errors`, `xid_fatal_count`,
+`amdgpu_fatal_count`, the per-class `kmsg_*_events` counters (EDAC UE/CE and
+machine checks among them) only when the drain completed; `xid_source_detail`
+when the log could not be opened (it needs the same grant as host-health);
+`xid_log_dropped=1` when records were lost. `BURNIN_KMSG_AFTER_SEQ` makes it
+resume from a prior segment's `kmsg_last_seq` instead of the tail.

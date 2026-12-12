@@ -259,13 +259,15 @@ inline void sleepMillis(long ms) { std::this_thread::sleep_for(std::chrono::mill
 // the device log (#755), timed when they appeared rather than when the soak
 // ended. It reads /dev/kmsg through a Watch of its own, opened on the first
 // call: each reader of /dev/kmsg keeps its own position, so the verdict's
-// watch in run() still sees every line. The patterns are the ones run() counts
-// as faults; a line here is evidence and changes no count.
+// watch in run() still sees every line. The lines are the ones run() counts
+// as faults (Tally::ObserveAmdgpu: the kernsig table's amdgpu FATAL classes);
+// a line here is evidence and changes no count.
 inline void drainKernelEventsForDevlog() {
 	static kmsg::Watch watch;
-	watch.Collect([](const std::string &line) {
-		if (kmsg::MatchesAll(line, {"amdgpu", "reset"}) || kmsg::MatchesAll(line, {"amdgpu", "uncorrectable"})) {
-			devlog::process().event(-1, devlog::wallNow(), "amdgpu", line);
+	watch.Collect([](const kmsg::Record &r) {
+		kmsg::Signature sig;
+		if (kmsg::ClassifyLine(r.msg, &sig) && sig.family == "amdgpu" && sig.severity == kmsg::kernsig::kFatal) {
+			devlog::process().event(-1, devlog::wallNow(), "amdgpu", r.msg);
 		}
 	});
 }
@@ -600,6 +602,9 @@ struct Measurement {
 	long xidFatalOnTest = 0;
 	long xidFatalElsewhere = 0;
 	std::string xidFatalLabel;
+	// The tally's aggregates, per-class counters and resume point; see the
+	// NVIDIA engine's Measurement and kmsg::EvidenceLines.
+	std::string kmsgEvidence;
 };
 
 // What THIS engine counts as a driver-logged GPU fault on AMD hardware is the
@@ -1186,11 +1191,13 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	m.xidDropped = xidWatch.Dropped();
 	m.xidUnavailableReason = xidWatch.Why();
 	m.xidCount = xidTally.xidCount;
+	m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 	std::printf("xid_source=%s\n", m.xidAvailable ? "kmsg" : "none");
 	const bool xidClean = m.xidAvailable && !m.xidDropped;
 	std::printf("xid_windows_watched=%d\n", xidClean ? 1 : 0);
 	if (xidClean) {
 		std::printf("xid_count=%ld\n", m.xidCount);
+		std::fputs(m.kmsgEvidence.c_str(), stdout);
 	} else if (m.xidAvailable) {
 		std::printf("xid_log_dropped=1\n");
 	} else if (!m.xidUnavailableReason.empty()) {
@@ -1569,7 +1576,7 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	}
 
 	const double finished = nowSeconds();
-	xidWatch.Collect([&](const std::string &line) { xidTally.ObserveAmdgpu(line); });
+	xidWatch.Collect([&](const kmsg::Record &r) { xidTally.ObserveAmdgpu(r); });
 	m.xidAvailable = xidWatch.Available();
 	m.xidDropped = xidWatch.Dropped();
 	m.xidUnavailableReason = xidWatch.Why();
@@ -1582,6 +1589,7 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
 		m.xidFatalLabel = xidTally.FatalLabel();
 	}
+	m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
 	std::vector<DeviceCtx *> allPtrs;
 	for (auto &d : ctxs) allPtrs.push_back(&d);

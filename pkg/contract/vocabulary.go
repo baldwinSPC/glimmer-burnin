@@ -748,7 +748,12 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
-	"BURNIN_RUN_NODE_COUNT":   {},
+	// The run-scoped fault watch (#717). A profile that could set these on an
+	// ordinary test would turn a 15-second host-health sample into a watcher
+	// that never exits, killed at its deadline and recorded as an Error.
+	"BURNIN_FAULT_WATCH":       {},
+	"BURNIN_FAULT_WATCH_SINCE": {},
+	"BURNIN_RUN_NODE_COUNT":    {},
 }
 
 // EnvRunNodeCount names the variable carrying how many nodes the run selected

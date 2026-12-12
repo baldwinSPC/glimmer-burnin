@@ -143,6 +143,38 @@ spec:
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              faultWatch:
+                description: |-
+                  FaultWatch watches every target node for the WHOLE run, not one test's
+                  window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+                  NIC and InfiniBand link state, and GPU error counters. Each fault is
+                  recorded with the time it happened and attributed to the test that was
+                  running on that node at that moment.
+
+                  Unset (the default) runs no watcher. When set, the operator starts one
+                  watcher pod per node as the run first puts work on it, reads it when the
+                  run ends, and records one result per node named "fault-watch" (a name
+                  the profile's own tests may then not use). The watcher is a host-health
+                  runner in its run-scoped mode, so the spec's thresholds are written in
+                  host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+                  and judged over the whole run.
+                properties:
+                  required:
+                    default: true
+                    description: |-
+                      Required marks whether the watch's verdict counts towards the run's
+                      (default true), exactly as ProfileTest.required does. A watch that could
+                      not cover the run is an Error, and with required it leaves the run
+                      unjudged rather than passing it.
+                    type: boolean
+                  testRef:
+                    description: TestRef names an existing BurnInTest of kind host-health.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - testRef
+                type: object
               manifestRef:
                 description: |-
                   ManifestRef names a ConfigMap (same namespace) holding the expected
@@ -1848,6 +1880,38 @@ spec:
                   FailFast stops the run at the first failing test (default false — a full
                   acceptance sweep usually wants every result even after one failure).
                 type: boolean
+              faultWatch:
+                description: |-
+                  FaultWatch watches every target node for the WHOLE run, not one test's
+                  window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+                  NIC and InfiniBand link state, and GPU error counters. Each fault is
+                  recorded with the time it happened and attributed to the test that was
+                  running on that node at that moment.
+
+                  Unset (the default) runs no watcher. When set, the operator starts one
+                  watcher pod per node as the run first puts work on it, reads it when the
+                  run ends, and records one result per node named "fault-watch" (a name
+                  the profile's own tests may then not use). The watcher is a host-health
+                  runner in its run-scoped mode, so the spec's thresholds are written in
+                  host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+                  and judged over the whole run.
+                properties:
+                  required:
+                    default: true
+                    description: |-
+                      Required marks whether the watch's verdict counts towards the run's
+                      (default true), exactly as ProfileTest.required does. A watch that could
+                      not cover the run is an Error, and with required it leaves the run
+                      unjudged rather than passing it.
+                    type: boolean
+                  testRef:
+                    description: TestRef names an existing BurnInTest of kind host-health.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - testRef
+                type: object
               manifestRef:
                 description: |-
                   ManifestRef names a ConfigMap (same namespace) holding the expected

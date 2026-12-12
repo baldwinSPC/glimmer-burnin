@@ -163,11 +163,27 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		fmt.Fprintf(stderr, "memory-stress: EDAC counters unreadable before the run: %v\n", edacErr)
 	}
 
+	// The kernel-log watch opens at the TAIL immediately before the load and is
+	// read immediately after it, so a driver or memory fault is attributed to
+	// THIS test's window and nothing from before it is charged to it. The
+	// reader and the signature table are the shared ones in zz_kernsig.go
+	// (pkg/kernsig); when /dev/kmsg is unreadable the counters are absent and
+	// xid_source says why, which fails a gate on them closed.
+	kmsgPath := "/dev/kmsg"
+	if v, ok := getenv("BURNIN_KMSG_PATH"); ok && v != "" {
+		kmsgPath = v
+	}
+	watch, kmsgErr := kmwStart(kmsgPath, kmwOptionsFromEnv())
+
 	res, wall, runErr, cover := runAll(cfg, p, sys, em, stderr)
 	emitNodeCoverage(em, sys, cover)
 
-	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
-
+	var drainErr error
+	if watch != nil {
+		drainErr = watch.Drain()
+		defer watch.Close()
+	}
+	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
 	emitEDAC(em, stderr, root, edacBefore, edacOK && edacErr == nil)
 
 	// Every measurement first, decision second.

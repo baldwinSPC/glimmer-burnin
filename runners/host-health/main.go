@@ -79,9 +79,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -144,6 +146,11 @@ const (
 // evidence; how many historical remaps a given part model tolerates is policy,
 // so it is a threshold in the BurnInTest rather than a fail baked into the image.
 //
+// edac_ue_delta is gated too. A new uncorrected host memory error is a fault on
+// any reading of the word — the same judgement ecc_errors makes for device
+// memory — and on a node without EDAC the key is simply absent, so it neither
+// condemns nor passes a node on its own.
+//
 // Everything else this runner prints is EVIDENCE: real, worth storing, and
 // available to a stricter profile as a threshold, but not something the runner
 // condemns a node for on its own. Where that line falls is a policy decision,
@@ -156,6 +163,7 @@ var gatedKeys = []string{
 	keyRowsRemappedPending,
 	keyPCIeReplayCount,
 	keyNICLinkDown,
+	keyEDACUeDelta,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps
@@ -163,7 +171,7 @@ var gatedKeys = []string{
 // constants so the gating list above cannot drift from what the probes emit.
 const (
 	keyXidCount = "xid_count"
-	// Classified kernel-log signatures (kernsig.go). The Xid one is evidence:
+	// Classified kernel-log signatures (pkg/kernsig, via zz_kernsig.go). The Xid one is evidence:
 	// xid_count already gates every Xid. The amdgpu one gates, because the
 	// amdgpu path had no gated counter for a ring timeout or a RAS fault.
 	keyXidFatalCount    = "xid_fatal_count"
@@ -185,7 +193,23 @@ const (
 const unmeasurableValue = "n/a"
 
 func main() {
-	os.Exit(run(configFromEnv(time.Now()), os.Stdout))
+	cfg := configFromEnv(time.Now())
+	if wc := watchConfigFromEnv(); wc.enabled {
+		// Run-scoped watch (#717): no deadline of its own — the operator ends
+		// it, after reading it, when the run ends. See watch.go.
+		cfg.deadline = time.Time{}
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+		os.Exit(watch(cfg, wc, os.Stdout, func() bool {
+			select {
+			case <-sig:
+				return true
+			default:
+				return false
+			}
+		}))
+	}
+	os.Exit(run(cfg, os.Stdout))
 }
 
 // config is everything the probes need. It is a struct rather than a pile of
@@ -309,6 +333,7 @@ func run(cfg config, w io.Writer) (code int) {
 	nh0 := probeNICHealth(cfg.sysfsRoot)
 	dl0 := probeDevlink(devlinkExchange)
 	amd0 := probeAMD(cfg.sysfsRoot)
+	edac0 := probeEDAC(cfg.sysfsRoot)
 
 	st.reached(stageProbeModes)
 	modes := probeModes(cfg)
@@ -326,6 +351,7 @@ func run(cfg config, w io.Writer) (code int) {
 	nh1 := probeNICHealth(cfg.sysfsRoot)
 	dl1 := probeDevlink(devlinkExchange)
 	amd1 := probeAMD(cfg.sysfsRoot)
+	edac1 := probeEDAC(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
 	klog.collect()
@@ -341,6 +367,7 @@ func run(cfg config, w io.Writer) (code int) {
 	emitNICHealth(out, nh0, nh1)
 	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
+	emitEDAC(out, edac0, edac1)
 	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))

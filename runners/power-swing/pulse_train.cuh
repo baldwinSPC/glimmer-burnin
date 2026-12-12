@@ -839,8 +839,12 @@ inline int run() {
   // The main thread drains the kernel log, attributes Xids, and re-emits a
   // complete snapshot on the progress interval.
   auto drain = [&]() {
-    watch.Collect([&](const std::string &line) {
-      if (!burnin::kmsg::LineHasXid(line)) return;
+    watch.Collect([&](const burnin::kmsg::Record &r) {
+      // One classification per line, from the shared kernsig table: the Xid
+      // family is every line the loose Xid match claims, parsed or not.
+      const std::string &line = r.msg;
+      burnin::kmsg::Signature sig;
+      if (!burnin::kmsg::ClassifyLine(line, &sig) || sig.family != "xid") return;
       const std::string key = xidLinePciKey(line);
       bool ours = false;
       for (const Device &d : devs) ours = ours || (!key.empty() && key == d.busKey);
@@ -849,10 +853,9 @@ inline int run() {
         return;
       }
       ++xid.attributed;
-      long code = 0;
       if (xid.detail.size() < 200) {
         if (!xid.detail.empty()) xid.detail += "; ";
-        xid.detail += key + (burnin::kmsg::ExtractXidCode(line, &code) ? " Xid " + std::to_string(code) : " Xid");
+        xid.detail += key + (sig.haveCode ? " Xid " + std::to_string(sig.xidCode) : " Xid");
       }
       s.stop = true;
     });
