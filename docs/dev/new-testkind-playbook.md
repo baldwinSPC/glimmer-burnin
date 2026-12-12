@@ -392,12 +392,18 @@ not found, kernel fault mid-window, truncated output, timeout, SIGTERM
 mid-window — the row says how fail-closed behaviour is proven: executed against
 the real binary with injected fakes (Go runners only), delegated to a named
 test, not applicable, or a gap with the reason. A Go runner must execute at
-least one case. Values printed to stdout go through `sanitize()`/`metric()`.
+least one case. Values printed to stdout go through `sanitize()`/`metric()` in
+Go, and through `burnin::devices::sanitizeValue` (`device_fold.h`) in
+C++/CUDA/HIP — every string a runner did not write itself, including the reason
+after a `*_SKIP`/`*_FAIL`/`*_ERROR` marker and any environment value quoted in a
+warning. A header a C++ source includes must be in the Dockerfile's `COPY`.
 
 > **Guards:** `runners/conformance_test.go` → `TestEveryRunnerIsInTheConformanceMatrix`,
 > `TestEveryRequiredCaseIsAccountedFor`, `TestDelegatedConformanceTestsExist`;
 > `conformance_exec_test.go` → `TestRunnerConformance`;
-> `conformance_sanitize_test.go` → `TestEveryGoRunnerPrintsValuesThroughASanitiser`.
+> `conformance_sanitize_test.go` → `TestEveryGoRunnerPrintsValuesThroughASanitiser`,
+> `TestEveryCxxRunnerPrintsValuesThroughASanitiser`;
+> `cxxincludes_test.go` → `TestEveryIncludedHeaderIsCopiedIntoTheImage`.
 
 ---
 

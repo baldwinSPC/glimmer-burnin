@@ -347,7 +347,7 @@ void omitUnlessEveryDevice(std::vector<devices::DeviceReport> *reports, const ch
 }
 
 int wholeRun(const char *marker, int code, const std::string &why) {
-  std::printf("%s: %s\n", marker, why.c_str());
+  std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(why).c_str());
   return code;
 }
 

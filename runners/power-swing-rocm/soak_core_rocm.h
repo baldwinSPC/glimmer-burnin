@@ -1109,7 +1109,7 @@ inline int emitMarker(const Keys &k, const char *suffix, const std::string &reas
 	if (reason.empty()) {
 		std::printf("%s%s\n", k.markerPrefix, suffix);
 	} else {
-		std::printf("%s%s: %s\n", k.markerPrefix, suffix, reason.c_str());
+		std::printf("%s%s: %s\n", k.markerPrefix, suffix, burnin::devices::sanitizeValue(reason).c_str());
 	}
 	return code;
 }
@@ -1381,7 +1381,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 		d->detail = what;
 		d->active = false;
 		d->lost = lost;
-		std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, what.c_str());
+		std::printf("fault: device %d: %s; the soak stops at the first fault\n", d->index, burnin::devices::sanitizeValue(what).c_str());
 		if (lost) {
 			int n = 0;
 			for (DeviceCtx *o : active) n += o->lost ? 1 : 0;

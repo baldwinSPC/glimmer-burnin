@@ -556,15 +556,15 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // gCurrent, which is null at this point in main(), so this prints the marker
 // directly instead.
 int wholeRunError(const std::string &why) {
-	std::printf("WMMA_GEMM_ERROR: %s\n", why.c_str());
+	std::printf("WMMA_GEMM_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitError;
 }
 int wholeRunFail(const std::string &why) {
-	std::printf("WMMA_GEMM_FAIL: %s\n", why.c_str());
+	std::printf("WMMA_GEMM_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitFail;
 }
 int wholeRunSkip(const std::string &why) {
-	std::printf("WMMA_GEMM_SKIP: %s\n", why.c_str());
+	std::printf("WMMA_GEMM_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
 	return kExitSkip;
 }
 
@@ -603,7 +603,7 @@ static int runMain() {
 		std::printf(
 		    "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"; "
 		    "compute-smoke-rocm is a burst and iterates sequentially regardless\n",
-		    concEnv);
+		    burnin::devices::sanitizeValue(concEnv).c_str());
 	}
 
 	std::vector<DeviceResult> results(planCount);
@@ -660,7 +660,7 @@ static int runMain() {
 	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
 		if (std::string why; amdras::process().Close(stdout, &why)) {
-			std::printf("WMMA_GEMM_FAIL: %s\n", why.c_str());
+			std::printf("WMMA_GEMM_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
 			return kExitFail;
 		}
 		std::printf("WMMA_GEMM_PASS\n");
@@ -677,7 +677,7 @@ static int runMain() {
 	const char *marker = combined == kExitFail   ? "WMMA_GEMM_FAIL"
 	                    : combined == kExitSkip ? "WMMA_GEMM_SKIP"
 	                                            : "WMMA_GEMM_ERROR";
-	std::printf("%s: %s\n", marker, reasons.c_str());
+	std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reasons).c_str());
 	return combined;
 }
 

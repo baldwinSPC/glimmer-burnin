@@ -642,15 +642,15 @@ devices::DeviceReport toDeviceReport(const DeviceResult &r) {
 // record into gCurrent, which is null at this point in main(), so these two
 // print the marker directly instead.
 int wholeRunError(const char *why) {
-  std::printf("FP4_GEMM_ERROR: %s\n", why);
+  std::printf("FP4_GEMM_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitError;
 }
 int wholeRunFail(const char *why) {
-  std::printf("FP4_GEMM_FAIL: %s\n", why);
+  std::printf("FP4_GEMM_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitFail;
 }
 int wholeRunSkip(const char *why) {
-  std::printf("FP4_GEMM_SKIP: %s\n", why);
+  std::printf("FP4_GEMM_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitSkip;
 }
 
@@ -692,7 +692,7 @@ int main() {
     std::printf(
         "config_warnings=BURNIN_DEVICE_CONCURRENCY=\"%s\" is neither \"all\" nor \"sequential\"; "
         "compute-smoke is a burst and iterates sequentially regardless\n",
-        concEnv);
+        burnin::devices::sanitizeValue(concEnv).c_str());
   }
   // device_window_s and device_concurrency are printed once, below, by
   // printFold — printing them here too would emit each key twice, and
@@ -781,6 +781,6 @@ int main() {
   const char *marker = combined == kExitFail   ? "FP4_GEMM_FAIL"
                        : combined == kExitSkip ? "FP4_GEMM_SKIP"
                                                : "FP4_GEMM_ERROR";
-  std::printf("%s: %s\n", marker, reasons.c_str());
+  std::printf("%s: %s\n", marker, burnin::devices::sanitizeValue(reasons).c_str());
   return combined;
 }

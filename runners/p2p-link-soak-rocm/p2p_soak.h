@@ -633,13 +633,13 @@ inline int finish(std::FILE *out, Result::Outcome o, const std::string &reason) 
       std::fprintf(out, "P2P_LINK_SOAK_PASS\n");
       break;
     case Result::Fail:
-      std::fprintf(out, "P2P_LINK_SOAK_FAIL: %s\n", reason.c_str());
+      std::fprintf(out, "P2P_LINK_SOAK_FAIL: %s\n", burnin::devices::sanitizeValue(reason).c_str());
       break;
     case Result::Skip:
-      std::fprintf(out, "P2P_LINK_SOAK_SKIP: %s\n", reason.c_str());
+      std::fprintf(out, "P2P_LINK_SOAK_SKIP: %s\n", burnin::devices::sanitizeValue(reason).c_str());
       break;
     default:
-      std::fprintf(out, "P2P_LINK_SOAK_ERROR: %s\n", reason.c_str());
+      std::fprintf(out, "P2P_LINK_SOAK_ERROR: %s\n", burnin::devices::sanitizeValue(reason).c_str());
       break;
   }
   std::fflush(out);
