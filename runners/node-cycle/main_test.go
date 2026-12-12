@@ -295,7 +295,10 @@ type fakeLinks struct {
 	retrainPolls int
 	polls        int
 	errs         []uint64
-	sets         []string
+	// unreadable lists which errorCounters reads (0 the first) fail.
+	unreadable map[int]bool
+	errReads   int
+	sets       []string
 }
 
 func (f *fakeLinks) exists(i string) bool                      { _, ok := f.ifaces[i]; return ok }
@@ -322,6 +325,11 @@ func (f *fakeLinks) state(i string) (bool, error) {
 	return f.retrainPolls >= 0 && f.polls > f.retrainPolls, nil
 }
 func (f *fakeLinks) errorCounters(string) (uint64, error) {
+	read := f.errReads
+	f.errReads++
+	if f.unreadable[read] {
+		return 0, errors.New("statistics/rx_crc_errors: no such file or directory")
+	}
 	v := f.errs[0]
 	if len(f.errs) > 1 {
 		f.errs = f.errs[1:]
@@ -429,6 +437,43 @@ func TestLinkFlapThatDoesNotRetrainFails(t *testing.T) {
 	}
 	if f.sets[len(f.sets)-1] != "up" {
 		t.Errorf("left the link %s", f.sets[len(f.sets)-1])
+	}
+}
+
+// An error counter that cannot be read, before the flaps or after them, makes
+// linkErrorsDelta unknown: it is omitted, never reported as zero errors and
+// never declared n/a, while the retrain measurements still stand.
+func TestLinkFlapOmitsAnUnreadableErrorCounter(t *testing.T) {
+	// The readable side is chosen so that treating the failed read as 0 would
+	// print a plausible delta: 7 errors, or a clean 0.
+	for name, tc := range map[string]struct {
+		unreadable map[int]bool
+		readable   uint64
+	}{
+		"before": {unreadable: map[int]bool{0: true}, readable: 7},
+		"after":  {unreadable: map[int]bool{1: true}, readable: 0},
+		"both":   {unreadable: map[int]bool{0: true, 1: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeLinks()
+			f.unreadable = tc.unreadable
+			f.errs = []uint64{tc.readable}
+			var out bytes.Buffer
+			code := runLinkFlap(context.Background(), flapCfg("enp1s0f1", 2), f, &out)
+			if code != exitPass {
+				t.Fatalf("exit %d, want 0:\n%s", code, out.String())
+			}
+			if strings.Contains(out.String(), "linkErrorsDelta") {
+				t.Errorf("printed linkErrorsDelta from an unreadable counter:\n%s", out.String())
+			}
+			res := runner.Parse("node-cycle", out.String(), code)
+			if _, ok := res.Metrics["linkErrorsDelta"]; ok {
+				t.Errorf("linkErrorsDelta = %q, want it omitted", res.Metrics["linkErrorsDelta"])
+			}
+			if res.Metrics["linkFlapsCompleted"] != "2" {
+				t.Errorf("linkFlapsCompleted = %q, want 2 (all: %v)", res.Metrics["linkFlapsCompleted"], res.Metrics)
+			}
+		})
 	}
 }
 
