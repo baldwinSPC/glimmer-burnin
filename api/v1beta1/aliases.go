@@ -261,6 +261,7 @@ const (
 	PairRailByRail                                   = v1alpha1.PairRailByRail
 	ReasonEvictionNotGranted                         = v1alpha1.ReasonEvictionNotGranted
 	KindVRAMPattern                                  = v1alpha1.KindVRAMPattern
+	KindPCIeLinkSoak                                 = v1alpha1.KindPCIeLinkSoak
 	BurnInPolicyName                                 = v1alpha1.BurnInPolicyName
 	ReasonFacilityCeiling                            = v1alpha1.ReasonFacilityCeiling
 	ReasonNotPermitted                               = v1alpha1.ReasonNotPermitted

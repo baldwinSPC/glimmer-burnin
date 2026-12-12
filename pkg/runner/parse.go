@@ -297,6 +297,19 @@ var aliases = map[string]map[string]string{
 		"vram_tested_gb": "vramTestedGB",
 	},
 
+	// #942. "gbs" folds to "Gbs", not the registered "GBs" suffix, so every
+	// bandwidth would otherwise be stored as a bare number; and the soak
+	// family's kernel-log keys, read the same way from the same kmsg_watch.h.
+	"pcie-link-soak": {
+		"pcie_bandwidth_min_gbs": "pcieBandwidthMinGBs",
+		"pcie_h2d_min_gbs":       "pcieH2dMinGBs",
+		"pcie_d2h_min_gbs":       "pcieD2hMinGBs",
+		"pcie_h2d_mean_gbs":      "pcieH2dMeanGBs",
+		"pcie_d2h_mean_gbs":      "pcieD2hMeanGBs",
+		"xid_count":              "xidEvents",
+		"xid_fatal_count":        "xidFatalEvents",
+	},
+
 	"gpu-burn": {
 		// gpu_burn calls a mismatched result an "error"; ours is the more
 		// specific word, and keeping it distinct from eccErrors matters — a

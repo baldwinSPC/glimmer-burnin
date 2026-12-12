@@ -50,6 +50,7 @@ var SkipMarkers = map[contract.TestKind][]string{
 	contract.KindMemoryStress:     {"STRESSAPPTEST_SKIP"},
 	contract.KindMemoryRetention:  {"MEMORY_RETENTION_SKIP"},
 	contract.KindVRAMPattern:      {"VRAM_PATTERN_SKIP"},
+	contract.KindPCIeLinkSoak:     {"PCIE_LINK_SOAK_SKIP"},
 	contract.KindGemmSweep:        {"GEMM_SWEEP_SKIP"},
 	contract.KindPowerSwing:       {"POWER_SWING_SKIP"},
 	contract.KindCPUBench:         {},

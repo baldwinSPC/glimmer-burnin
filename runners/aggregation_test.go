@@ -63,6 +63,14 @@ func TestRunnerEmittedCountersAggregateByTheirWindow(t *testing.T) {
 		{"power-swing", "soak_core.cuh", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		{"gpu-burn-rocm", "soak_core_rocm.h", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
 		{"thermal-soak-rocm", "soak_core_rocm.h", "xid_count", `std::printf("xid_count=%ld\n", m.xidCount);`},
+		// pcie-link-soak: the kernel log and both ends' AER counters over its
+		// own window (#942); pcie_link.h's Counter keeps the delta.
+		{"pcie-link-soak", "pcie_link_soak.cu", "xid_count", `std::printf("xid_count=%ld\n", tally.xidCount);`},
+		{"pcie-link-soak-rocm", "pcie_link_soak_rocm.cc", "xid_count", `std::printf("xid_count=%ld\n", tally.xidCount);`},
+		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_aer_correctable", `rep.values["pcie_aer_correctable"] = n;`},
+		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_aer_uncorrectable", `rep.values["pcie_aer_uncorrectable"] = static_cast<double>(r.aerDev.uncorrectable() + r.aerPort.uncorrectable());`},
+		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_link_downgrades", `rep.values["pcie_link_downgrades"] = static_cast<double>(r.link.downgrades);`},
+		{"pcie-link-soak", "pcie_link_soak.cu", "pcie_copy_miscompares", `rep.values["pcie_copy_miscompares"] = static_cast<double>(r.copyMiscompares);`},
 		// host-health's windowed event counters.
 		{"host-health", "kernlog.go", "xid_count", `out.setInt(keyXidCount, k.win.xid)`},
 		{"host-health", "sysfs.go", "pcie_replay_count", `out.setInt(keyPCIeReplayCount, d)`},

@@ -525,6 +525,9 @@ func WithoutDefault() []contract.TestKind {
 		// #649: source only. Neither the image nor the kernel has been built or
 		// run on real hardware yet, so no tag exists to default to.
 		contract.KindVRAMPattern,
+		// #942: source and fake-sysfs tests only. Neither image has been
+		// built or run on real hardware, so no tag exists to default to.
+		contract.KindPCIeLinkSoak,
 	}
 }
 
