@@ -25,9 +25,10 @@
 // sensors where there is no k10temp, coretemp or RAPL), and host machine checks
 // from the kernel log. See load_sensors.h and machine_check.h.
 //
-// Every figure is the MEDIAN of its samples. The kernels and sizing rules are
-// ported from an independent GB10 acceptance toolkit; this runner uses plain
-// threads rather than OpenMP so the image carries no GPL runtime.
+// Every figure is the MEDIAN of its samples. The kernel method and sizing rules
+// are ported from an independent GB10 acceptance toolkit (see NOTICE); the
+// kernels themselves are written here. This runner uses plain threads rather
+// than OpenMP so the image carries no GPL runtime.
 //
 // Contract (a runner may only declare what it positively established):
 //   exit 0  CPU_BENCH_PASS    everything measured

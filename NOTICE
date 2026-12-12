@@ -312,6 +312,65 @@ DMTF Redfish mockups (test fixtures only)
   with that LICENSE.md beside them. They are read by that runner's Go tests and
   are not copied into any image: its Dockerfile copies *.go only.
 
+ristoh/dgx-spark-tools (https://github.com/ristoh/dgx-spark-tools)
+  Author: GitHub user ristoh. This project's source comments refer to it as
+  "an independent GB10 acceptance toolkit".
+
+  NO LICENCE. The repository has no LICENSE file and the GitHub API reports
+  "license: null"; its PROVENANCE.md says MIT will be added only after a
+  provenance review. Until then it is all rights reserved, so nothing here is
+  taken under a licence on hack/licenses-allowed.txt.
+
+  PERMISSION EXCEPTION, recorded 2026-10-21. The author gave this project's
+  maintainer permission to port and adapt from the repository, and on
+  2026-10-21 the maintainer recorded that as an exception to this project's
+  licensing rules: ports and adaptations from ristoh/dgx-spark-tools are
+  permitted, with attribution to the author and the repository in this
+  NOTICE. The exception covers the ports listed below. It is not a precedent
+  for any other unlicensed source. Tracked in #549 and #583.
+
+  What was ported or adapted (#536 to #548). In every case the code here is
+  this project's own, written in Go, C++ or CUDA; the source is Python. What
+  came across is the method, the rule set, the thresholds and the measured
+  hardware traps, not the source text.
+    - Statistics: replicate aggregation, type-7 quantile, percentile
+      bootstrap, Student-t prediction interval, split-half steady-state test
+      (#536, #547). pkg/stats/stats.go
+    - Baseline promotion and comparison: the outcome vocabulary and its
+      precedence, symmetry between nodes, shared-drive and cloned-identity
+      checks (#536, #540). pkg/compare/compare.go, pkg/compare/baseline.go,
+      cmd/burnin/compare.go
+    - Result sealing and verify: staged write, SHA256SUMS, the
+      no-foreign-entries walk, producer provenance (#537).
+      cmd/burnin/seal.go, pkg/contract/producer.go
+    - The sanitizer ruleset, including its row numbering (#548).
+      pkg/sanitize/rules.go, pkg/sanitize/sanitize.go, cmd/burnin/sanitize.go
+    - cpu-bench: the FMA roofline and STREAM method, core selection and array
+      sizing (#542). runners/cpu-bench/cpu_bench.cc,
+      runners/cpu-bench/cpu_topology.h, runners/cpu-bench/README.md.
+      #542 asked for the source's C kernels "verbatim"; that is not what was
+      built. The kernels were written here, and the only line they share with
+      the source is the FMA constants.
+    - The managed (unified) memory triad (#543).
+      runners/memory-bw/managed_triad.cu
+    - The load envelope: clock, temperature, power and throttle state
+      captured immediately after a measurement (#544).
+      runners/gemm-sweep/load_envelope.h
+    - The 4 KiB random-read IOPS and p99 method, without fio (#545).
+      runners/disk-io/randread.go
+    - The per-sample telemetry series and the clock-drift signal (#546, #547).
+      runners/thermal-soak/soak_series.h, runners/gpu-burn/soak_series.h,
+      runners/power-swing/soak_series.h, runners/clockprobe/soak_series.h,
+      runners/fabric-soak/soak.go
+    - Host checks: kernel-log fatal signatures that ignore corrected records
+      (#538), NVMe SMART health and its Kelvin temperature (#539), CPU, memory
+      and NVMe identity (#541). runners/host-health/kernlog.go,
+      runners/host-health/nvmehealth.go, runners/fingerprint-probe/host.go
+    - GB10 platform facts and reference numbers (#549).
+      docs/vendors/nvidia.md
+  hack/invariants/provenance_test.go fails if a file that names the toolkit
+  is missing from this list.
+
 Runner images are built multi-stage so the NVIDIA CUDA toolchain is used at build
 time only. Published runner images contain this project's Apache-2.0 binaries on a
 distroless base and no NVIDIA-licensed redistributable libraries; the driver
