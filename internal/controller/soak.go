@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"sort"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // ─── Segmented soaks ──────────────────────────────────────────────────────────
@@ -98,6 +100,72 @@ func executionDurationSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
 		return spec.DurationSeconds
 	}
 	return defaultDurationSeconds
+}
+
+// ─── Reference carry and operand seeds ────────────────────────────────────────
+
+const (
+	referenceDigestEnv = "BURNIN_SOAK_REFERENCE_DIGEST"
+	segmentSeedEnv     = "BURNIN_SOAK_SEGMENT_SEED"
+)
+
+// maxReferenceDigest is the largest value the runner emits: 52 bits, so the
+// digest is an exact integer in a float64 and survives the metric pipeline.
+const maxReferenceDigest = uint64(1)<<52 - 1
+
+// seedVariants is how many distinct operand sets a soak cycles through. A
+// digest is only comparable with one computed from the SAME operands, so the
+// seed repeats every seedVariants segments and each segment is compared with
+// the last one that used its seed. It has to stay below the passing attempts
+// the history keeps (keptPassingSegments) or the previous same-seed segment
+// would already be truncated away.
+const seedVariants = 2
+
+// segmentSeed derives a segment's operand seed from the run's identity and the
+// segment index. Stable across a retry of the same segment, different between
+// runs, and never 0 (0 means "the original operands" to a runner).
+func segmentSeed(uid string, index int32) uint32 {
+	h := fnv.New32a()
+	_, _ = fmt.Fprintf(h, "%s/%d", uid, index%seedVariants)
+	if v := h.Sum32(); v != 0 {
+		return v
+	}
+	return 1
+}
+
+// segmentRunnerEnv is the env a segmented soak's next pod gets: this segment's
+// operand seed, and the digest the last segment with the SAME seed produced.
+//
+// The reference GEMM is recomputed from deterministic operands in every pod, so
+// within one process it can only agree with itself; carrying it across
+// segments is what lets a part that starts computing a different answer be seen
+// at all, and varying the operands stops a part passing by being good at one
+// fixed matrix. The digest is read from the attempt history (each attempt
+// records the seed it ran), so an errored segment, which contributes nothing,
+// leaves its retry comparing against the same prior.
+//
+// A digest that does not parse is not carried: handing a runner something it
+// cannot read would turn a bookkeeping gap into an Error, and the missing
+// comparison already fails closed at a gate on referenceChecked.
+func segmentRunnerEnv(uid string, spec *burninv1alpha1.BurnInTestSpec, res *burninv1alpha1.TestResult) []corev1.EnvVar {
+	if res == nil || segmentSeconds(spec) == 0 {
+		return nil
+	}
+	seed := segmentSeed(uid, res.SegmentsCompleted)
+	seedStr := strconv.FormatUint(uint64(seed), 10)
+	env := []corev1.EnvVar{{Name: segmentSeedEnv, Value: seedStr}}
+	for i := len(res.Attempts) - 1; i >= 0; i-- {
+		a := res.Attempts[i]
+		if a.Phase != burninv1alpha1.RunPassed || a.Metrics["referenceSeed"] != seedStr {
+			continue
+		}
+		v, err := strconv.ParseUint(a.Metrics["referenceDigest"], 10, 64)
+		if err == nil && v <= maxReferenceDigest {
+			env = append(env, corev1.EnvVar{Name: referenceDigestEnv, Value: strconv.FormatUint(v, 10)})
+		}
+		break
+	}
+	return env
 }
 
 // ─── Folding ──────────────────────────────────────────────────────────────────

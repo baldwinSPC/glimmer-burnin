@@ -530,6 +530,29 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		}{UnitNone, ThresholdUseAcceptance}
 	}
 
+	// The cross-segment reference and trend metrics are asserted separately so
+	// this table's column alignment is not widened by their long names.
+	for name, w := range map[string]struct {
+		unit Unit
+		use  ThresholdUse
+	}{
+		"referenceDigest":                 {UnitNone, ThresholdUseAcceptance},
+		"referenceChecked":                {UnitNone, ThresholdUseAcceptance},
+		"referenceDrift":                  {UnitNone, ThresholdUseAcceptance},
+		"referenceSeed":                   {UnitNone, ThresholdUseEvidence},
+		"throughputSlopePctPerHour":       {UnitNone, ThresholdUseAcceptance},
+		"throughputSlopeWorstDeviceIndex": {UnitNone, ThresholdUseEvidence},
+		"throughputSlopeState":            {UnitNone, ThresholdUseEvidence},
+		"tempSlopePctPerHour":             {UnitNone, ThresholdUseAcceptance},
+		"tempSlopeWorstDeviceIndex":       {UnitNone, ThresholdUseEvidence},
+		"tempSlopeState":                  {UnitNone, ThresholdUseEvidence},
+		"clockSlopePctPerHour":            {UnitNone, ThresholdUseAcceptance},
+		"clockSlopeWorstDeviceIndex":      {UnitNone, ThresholdUseEvidence},
+		"clockSlopeState":                 {UnitNone, ThresholdUseEvidence},
+	} {
+		want[name] = w
+	}
+
 	for name, w := range want {
 		m, ok := Lookup(name)
 		if !ok {

@@ -218,6 +218,67 @@ is evaluated at segment boundaries only, from harvested metrics — never from a
 checkpoint's parse of a bounded log tail — and a metric no segment has reported
 yet never aborts anything.
 
+### Did the part keep computing the same answer? (`referenceDrift`)
+
+The soak family's GEMM runners (`gpu-burn`, `thermal-soak`, `power-swing` and their
+ROCm siblings) compute a reference result from deterministic operands in every
+process and compare each later iteration to it. Within one pod the reference can
+only agree with itself, so a part that computes a different answer in segment 40
+than in segment 1 is invisible. The runner therefore prints a digest of the
+reference (`referenceDigest`).
+
+On a segmented soak the operator gives each pod two variables. `BURNIN_SOAK_SEGMENT_SEED`
+is derived from the run's UID and the segment index and alternates between two values,
+so the operands change between segments and a part cannot pass by being good at one
+fixed matrix; the runner echoes it as `referenceSeed`. `BURNIN_SOAK_REFERENCE_DIGEST`
+is the digest of the last clean segment that used the **same** seed, so the comparison
+is always like with like. The pod reports `referenceChecked` (1) and `referenceDrift`
+(0 or 1).
+
+```yaml
+thresholds:
+  - metric: referenceDrift          # Sum: any disagreement fails the soak
+    comparison: Equal
+    value: "0"
+  - metric: referenceChecked        # the coverage pair: segments - 2
+    comparison: GreaterThanOrEqual
+    value: "670"
+```
+
+Both keys are absent on a segment with nothing to compare against (the first two
+segments, and any segment whose same-seed predecessor is no longer in the attempt
+history), so a gate on `referenceDrift` fails closed on an unsegmented run and the
+`referenceChecked` floor refuses a soak whose comparisons were lost. For a golden
+value, gate `referenceDigest Equal <value>`; it is only meaningful for one GPU model,
+driver and runner image, **and for the seed of the final segment**, so a golden is
+practical on an unsegmented run (seed 0, the original operands). `burnin run`
+executes a soak as one process with the original operands, so it reports
+`referenceDigest` only.
+
+### Is it sliding? (`…SlopePctPerHour`)
+
+For each clean segment the operator reads every device's throughput, peak
+temperature and sustained clock from the segment's `per-device.json` artifact and
+keeps a running least-squares fit per device over hours of soak.
+`throughputSlopePctPerHour`, `tempSlopePctPerHour` and `clockSlopePctPerHour` are
+the **worst device's** slope as a percentage of that device's mean per hour
+(negative is falling; for temperature the worst is the most positive), reported
+once a device has three segments, and gateable. `throughputSlopeWorstDeviceIndex`,
+`tempSlopeWorstDeviceIndex` and `clockSlopeWorstDeviceIndex` name that device:
+
+```yaml
+  - metric: clockSlopePctPerHour
+    comparison: GreaterThanOrEqual
+    value: "-0.5"
+```
+
+A device missing from one segment's table loses that point from its own fit only.
+If a segment's table was not harvested (dropped for size, or the runner prints
+none) that segment feeds a node-level fit of the device-folded value instead, which
+is reported, without a device index, only while no device has three points of its
+own. The running sums persist as `…SlopeState`, which is why the history cap does
+not affect the fit.
+
 ### Reading a segmented soak
 
 `status.results[]` gains `segmentsRequired`, `segmentsCompleted`, `interruptedFaults`,

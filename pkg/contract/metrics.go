@@ -1874,6 +1874,101 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The cross-segment reference check for the soak family. The reference GEMM
+	// is recomputed from deterministic operands in every process, so a healthy
+	// part yields the same bit pattern in every segment; within one process the
+	// reference can only be compared with itself. The operator carries the last
+	// clean segment's digest into the next segment (BURNIN_SOAK_REFERENCE_DIGEST)
+	// and the runner reports whether it still matches.
+	//
+	// A 52-bit value so it is an exact integer in a float64 and a threshold can
+	// compare it: `referenceDigest Equal <golden>` is the optional per-model,
+	// per-driver golden gate, written in a profile selected for that model.
+	"referenceDigest": {
+		Name: "referenceDigest", Unit: UnitNone,
+		Description:  "order-independent 52-bit digest of the reference GEMM result, combined across the node's devices in device order. Deterministic for a given part, driver and image, so it is comparable across segments and against a golden value; carried by the operator into the next segment. Not a magnitude: gate it only with Equal",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"referenceSeed": {
+		Name: "referenceSeed", Unit: UnitNone,
+		Description:  "the operand seed this window's reference was computed from (0 is the original operands). The operator varies it per segment and carries a digest only between segments of the SAME seed, so this is what makes referenceDigest comparable; an identifier, with no order a threshold could use",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"referenceChecked": {
+		Name: "referenceChecked", Unit: UnitNone,
+		Description:  "1 when this window's reference digest was compared with one carried from an earlier segment, absent otherwise; summed across a segmented soak. Pair a gate on referenceDrift with a floor on this (segments minus one) so a soak whose comparisons were lost does not pass",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"referenceDrift": {
+		Name: "referenceDrift", Unit: UnitNone,
+		Description:  "count of segments whose reference digest differed from the previous clean segment's: the part computed a different answer from the same operands. Absent when nothing was compared, so a gate on it fails closed on a run with no earlier segment",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// Operator-side trends across a segmented soak. A soak that holds clock and
+	// throughput for hours and then slides is a part that is degrading, and a floor
+	// on the worst window only fires once it has slid far enough. These are
+	// derived by internal/controller from each clean segment, never printed by a
+	// runner.
+	"throughputSlopePctPerHour": {
+		Name: "throughputSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment sustained throughput across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedThroughputTflops (or throughputTflops) once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"throughputSlopeWorstDeviceIndex": {
+		Name: "throughputSlopeWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose throughput slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"throughputSlopeState": {
+		Name: "throughputSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind throughputSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempSlopePctPerHour": {
+		Name: "tempSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment peak temperature (gpuTempC) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from gpuTempC once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"tempSlopeWorstDeviceIndex": {
+		Name: "tempSlopeWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose temp slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempSlopeState": {
+		Name: "tempSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind tempSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"clockSlopePctPerHour": {
+		Name: "clockSlopePctPerHour", Unit: UnitNone,
+		Description:  "least-squares slope of the per-segment sustained clock (sustainedClockPct) across a segmented soak, as a percentage of its mean per hour of soak (negative is falling). Computed by the operator from sustainedClockPct once at least three segments have reported, and absent before that or when the mean is zero, so a gate fails closed. Fitted per device from each segment's per-device table, and this is the WORST device's slope (its index is the matching …SlopeWorstDeviceIndex); when no per-device table was harvested it is the fit of the node-level, already device-folded, series",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"clockSlopeWorstDeviceIndex": {
+		Name: "clockSlopeWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose clock slope is the worst (lowest for a quantity that should hold, highest for temperature), taken from the per-segment per-device table. An identifier, with no order a threshold could use; absent when the slope came from the node-level fit because no per-device table was harvested",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"clockSlopeState": {
+		Name: "clockSlopeState", Unit: UnitNone,
+		Description:  "the operator's running regression sums behind clockSlopePctPerHour (per device, idx:n,sumX,sumY,sumXX,sumXY joined by semicolons; -1 is the node-level series), persisted so the slope survives attempt truncation and a controller restart. Bookkeeping, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// host-health's count of Xids already in the kernel log when its window
 	// OPENED — this boot's earlier history, as distinct from xidEvents' "during
 	// the window". Registered now because host-health's own README has always

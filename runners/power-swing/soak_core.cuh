@@ -311,7 +311,10 @@ enum : int {
   kCounterMiscompares = 0,
   kCounterNonfinite = 1,
   kCounterFirstBadIndex = 2,
-  kCounterSlots = 3,
+  // The reference digest accumulator. Written once, by referenceDigestKernel in
+  // setupDevice, and never touched by the load loop.
+  kCounterReferenceDigest = 3,
+  kCounterSlots = 4,
 };
 
 // verifyKernel runs on the GPU so the comparison itself is part of the load
@@ -331,6 +334,30 @@ __global__ void verifyKernel(const float *__restrict__ c, const float *__restric
       atomicMin(&counters[kCounterFirstBadIndex], static_cast<unsigned long long>(i));
     }
   }
+}
+
+// referenceDigestKernel digests the reference into one 64-bit value by SUMMING a
+// mixed word per element (position and bit pattern), so the result does not
+// depend on thread scheduling: integer addition commutes. The mix is the same
+// splitmix64 finalizer as devices::mixReferenceWord (device_fold.h), repeated
+// here because that header is host-only.
+__device__ inline unsigned long long mixReferenceWordDevice(unsigned long long x) {
+  x += 0x9E3779B97F4A7C15ULL;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
+}
+
+__global__ void referenceDigestKernel(const float *__restrict__ ref, size_t total,
+                                      unsigned long long *out) {
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  unsigned long long acc = 0;
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x; i < total;
+       i += stride) {
+    acc += mixReferenceWordDevice((static_cast<unsigned long long>(__float_as_uint(ref[i])) << 32) ^
+                                  static_cast<unsigned long long>(i));
+  }
+  atomicAdd(out, acc);
 }
 
 // ── small helpers ───────────────────────────────────────────────────────────
@@ -913,7 +940,11 @@ struct DeviceCtx {
   long iterations = 0;
   long sdcDetections = 0;
   unsigned long long prevMiscompares = 0;
-  unsigned long long hostCounters[kCounterSlots] = {0, 0, ~0ULL};
+  unsigned long long hostCounters[kCounterSlots] = {0, 0, ~0ULL, 0};
+  // Digest of the reference GEMM, taken before any fault injection. Known only
+  // once setupDevice got that far.
+  bool referenceKnown = false;
+  unsigned long long referenceDigest = 0;
 
   double started = 0, warmupUntil = 0, deadline = 0, lastSampleAt = 0;
   bool launched = false;        // a kernel is currently in flight for this device
@@ -967,7 +998,8 @@ inline void releaseDevice(DeviceCtx *d) {
 // the caller excludes this device from the load loop but keeps whatever was
 // read. This is the single-device engine's old top half, unchanged in what it
 // checks, now scoped to one device among several instead of the whole process.
-inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml) {
+inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, const nvmlrt::Library &nvml,
+                        unsigned int segmentSeed = 0) {
   if (cudaSetDevice(d->index) != cudaSuccess ||
       cudaGetDeviceProperties(&d->props, d->index) != cudaSuccess) {
     d->exitCode = kExitError;
@@ -1116,8 +1148,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   }
 
   const int fillBlocks = std::min(65535, std::max(1, d->props.multiProcessorCount * 32));
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dA, d->elems, 0x9E3779B9u);
-  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dB, d->elems, 0x85EBCA6Bu);
+  unsigned int seedA = 0, seedB = 0;
+  devices::operandSeeds(segmentSeed, &seedA, &seedB);
+  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dA, d->elems, seedA);
+  fillKernel<<<fillBlocks, 256, 0, d->stream>>>(d->dB, d->elems, seedB);
   cudaError_t e = cudaGetLastError();
   if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
   if (e != cudaSuccess) {
@@ -1149,6 +1183,22 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
     fail((std::string("reference verify failed: ") + cudaGetErrorString(e)).c_str());
     return;
   }
+
+  // The cross-segment reference: digest it BEFORE injection, so a self-test of
+  // the detector does not also look like a part that drifted.
+  referenceDigestKernel<<<verifyBlocks, 256, 0, d->stream>>>(
+      d->dRef, d->elems, d->dCounters + kCounterReferenceDigest);
+  e = cudaGetLastError();
+  if (e == cudaSuccess) e = cudaStreamSynchronize(d->stream);
+  if (e == cudaSuccess) {
+    e = cudaMemcpy(&d->referenceDigest, d->dCounters + kCounterReferenceDigest,
+                   sizeof(unsigned long long), cudaMemcpyDeviceToHost);
+  }
+  if (e != cudaSuccess) {
+    fail((std::string("reference digest failed: ") + cudaGetErrorString(e)).c_str());
+    return;
+  }
+  d->referenceKnown = true;
 
   // Fault injection, if it was asked for. Deliberately AFTER the reference has
   // been verified against itself, so the injected damage is attributed to the
@@ -1717,6 +1767,22 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     return errored(k, cfgErr);
   }
   if (injectMiscompares < 0) injectMiscompares = 0;
+  // The previous clean segment's reference digest, carried by the operator.
+  // Malformed is an Error, not a skipped check: a drift gate would otherwise
+  // pass on a comparison that never ran.
+  unsigned long long carriedDigest = 0;
+  bool haveCarriedDigest = false;
+  if (!devices::parseReferenceDigest(std::getenv("BURNIN_SOAK_REFERENCE_DIGEST"), &carriedDigest,
+                                     &haveCarriedDigest)) {
+    return errored(k, "BURNIN_SOAK_REFERENCE_DIGEST is not a decimal integer below 2^52");
+  }
+  // This segment's operand seed, derived by the operator from the run and the
+  // segment index. Unset is seed 0: the operands every earlier image used.
+  unsigned int segmentSeed = 0;
+  bool haveSegmentSeed = false;
+  if (!devices::parseSegmentSeed(std::getenv("BURNIN_SOAK_SEGMENT_SEED"), &segmentSeed, &haveSegmentSeed)) {
+    return errored(k, "BURNIN_SOAK_SEGMENT_SEED is not a decimal integer below 2^32");
+  }
   const long durationRequested = durationSeconds;
   if (durationSeconds < kMinDurationSeconds) {
     warn("BURNIN_DURATION_SECONDS raised to the " + std::to_string(kMinDurationSeconds) +
@@ -1817,7 +1883,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   std::vector<DeviceCtx> ctxs(planCount);
   for (int i = 0; i < planCount; ++i) {
     ctxs[i].index = i;
-    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml);
+    setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, segmentSeed);
   }
 
   std::vector<DeviceCtx *> allPtrs;
@@ -2010,6 +2076,20 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     }
     if (d0.hostCounters[kCounterFirstBadIndex] != ~0ULL) {
       std::printf("first_miscompare_index=%llu\n", d0.hostCounters[kCounterFirstBadIndex]);
+    }
+  }
+
+  // The cross-segment reference digest. Only when EVERY planned device produced
+  // one: a node digest over a subset would differ from the last segment's for a
+  // reason that is not the part's arithmetic.
+  {
+    std::vector<unsigned long long> digests;
+    for (const auto &d : ctxs) {
+      if (d.referenceKnown) digests.push_back(d.referenceDigest);
+    }
+    if (!digests.empty() && digests.size() == ctxs.size()) {
+      devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests), segmentSeed, haveCarriedDigest,
+                                    carriedDigest);
     }
   }
 
