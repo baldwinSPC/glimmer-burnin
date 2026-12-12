@@ -6,6 +6,7 @@ package plan
 import (
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -253,5 +254,52 @@ func TestCopyAxes(t *testing.T) {
 	dst["a"] = "2"
 	if src["a"] != "1" {
 		t.Error("CopyAxes returned an alias")
+	}
+}
+
+func dcgmTest(level string, seconds int32) Test {
+	return Test{Name: "dcgm", Spec: api.BurnInTestSpec{
+		Kind: api.KindDCGMDiag, DurationSeconds: seconds,
+		Runner: &api.RunnerSpec{Env: []corev1.EnvVar{{Name: "BURNIN_DCGM_LEVEL", Value: level}}},
+	}}
+}
+
+// A level that cannot fit its duration is refused at plan time, naming both.
+func TestRefuseDCGMDurationBelowLevel(t *testing.T) {
+	refused := []Test{dcgmTest("3", 600), dcgmTest("xlong", 2400), dcgmTest("2", 100), dcgmTest("medium", 149)}
+	for _, tc := range refused {
+		if err := RefuseDCGMDurationBelowLevel([]Test{tc}, 0); err == nil {
+			t.Errorf("level %s with %ds was accepted", tc.Spec.Runner.Env[0].Value, tc.Spec.DurationSeconds)
+		}
+	}
+	accepted := []Test{dcgmTest("3", 900), dcgmTest("4", 2700), dcgmTest("2", 150), dcgmTest("2", 0), dcgmTest("bogus", 5)}
+	for _, tc := range accepted {
+		if err := RefuseDCGMDurationBelowLevel([]Test{tc}, 0); err != nil {
+			t.Errorf("level %s with %ds refused: %v", tc.Spec.Runner.Env[0].Value, tc.Spec.DurationSeconds, err)
+		}
+	}
+	other := Test{Name: "x", Spec: api.BurnInTestSpec{Kind: api.KindComputeSmoke, DurationSeconds: 5}}
+	if err := RefuseDCGMDurationBelowLevel([]Test{other}, 0); err != nil {
+		t.Errorf("a non-dcgm test was refused: %v", err)
+	}
+}
+
+// The budget scales with the target's GPU count when it is known.
+func TestRefuseDCGMDurationBelowLevel_ScalesWithGPUs(t *testing.T) {
+	tc := dcgmTest("2", 300)
+	if err := RefuseDCGMDurationBelowLevel([]Test{tc}, 4); err != nil {
+		t.Errorf("4 GPUs: %v", err)
+	}
+	if err := RefuseDCGMDurationBelowLevel([]Test{tc}, 8); err == nil {
+		t.Error("8 GPUs with 5m for level 2 accepted; documented figure is 10.5 min")
+	}
+	want := map[[2]int]time.Duration{
+		{2, 0}: 150 * time.Second, {2, 8}: 630 * time.Second, {3, 8}: 35 * time.Minute,
+		{4, 8}: 135 * time.Minute, {4, 16}: 270 * time.Minute, {1, 8}: time.Minute,
+	}
+	for k, d := range want {
+		if got := DCGMLevelBudget(k[0], k[1]); got != d {
+			t.Errorf("DCGMLevelBudget(%d, %d) = %s, want %s", k[0], k[1], got, d)
+		}
 	}
 }
