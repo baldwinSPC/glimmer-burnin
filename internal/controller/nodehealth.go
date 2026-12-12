@@ -34,7 +34,7 @@ import (
 //   - Ready=Unknown: the control plane has LOST CONTACT. That is just as
 //     consistent with a switch, a cable or an apiserver problem as with the
 //     node, and nothing here can tell them apart — so it is an Error,
-//     NodeUnreachable, and an interruption (see chargeInterruption), never a
+//     NodeUnreachable, and an interruption (see engine.Loop.Next), never a
 //     Fail. Indicting a part for its network is the confusion Error exists to
 //     prevent.
 //

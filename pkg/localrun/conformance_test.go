@@ -29,7 +29,9 @@ import (
 // answer (#646). Its first slice is pkg/engine: the phase rules below now run
 // through one engine.Outcome in both dispatchers, and engine_test.go runs
 // pkg/engine/enginetest's table through this package's path. The repeat/retry
-// rows still mirror completeAttempt, which each dispatcher keeps.
+// and segment rules are pkg/engine's Loop too, and engine_loop_test.go runs
+// enginetest's loop table through runTest; the rows below stay as this
+// package's own record of them.
 
 // fakeRuntime replays scripted executions, so the engine can be exercised with
 // no container runtime present.
