@@ -588,22 +588,69 @@ jobs:
         # report a clean image, and must not report a dirty one either.
         env:
           IMAGE: ${{ matrix.image }}
+          DIGESTS: /tmp/digests
         run: |
           set -euo pipefail
 
+          crane() { go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 "$@"; }
+
+          # The platform a pushed digest is for, read from the registry.
+          #
+          # WHY. With provenance and sbom on, each per-platform digest buildx
+          # pushes is an INDEX: that platform's image plus an attestation
+          # manifest whose platform is unknown/unknown. crane resolves an index
+          # to linux/amd64 unless told otherwise, so on this amd64 runner every
+          # arm64 digest failed with "no child with platform linux/amd64 in
+          # index" — every two-platform runner went untagged while amd64-only
+          # runners passed. The platform is taken from the digest itself, never
+          # assumed: an index must name exactly one real platform, and anything
+          # else is "could not read", not a verdict.
+          platform_of() {
+            local REF="$1" manifest platforms
+            if ! manifest="$(crane manifest "${REF}")"; then
+              echo "::error::could not read the manifest of ${REF}. NOT a verdict about the image." >&2
+              return 1
+            fi
+            case "$(jq -r '.mediaType // empty' <<<"${manifest}")" in
+              application/vnd.oci.image.index.v1+json|application/vnd.docker.distribution.manifest.list.v2+json)
+                platforms="$(jq -r '[.manifests[]
+                    | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")
+                    | .platform | select(. != null and .os != "unknown")
+                    | "\(.os)/\(.architecture)\(if .variant then "/" + .variant else "" end)"]
+                    | unique | .[]' <<<"${manifest}")"
+                ;;
+              *)
+                platforms="$(crane config "${REF}" \
+                    | jq -r '"\(.os)/\(.architecture)\(if .variant then "/" + .variant else "" end)"')"
+                ;;
+            esac
+            if [ -z "${platforms}" ] || [ "$(wc -l <<<"${platforms}")" -ne 1 ]; then
+              echo "::error::${REF} does not name exactly one platform (found: $(tr '\n' ' ' <<<"${platforms}")). NOT a verdict about the image." >&2
+              return 1
+            fi
+            echo "${platforms}"
+          }
+
           scan_one() {
-            local REF="$1"
+            local REF="$1" platform
             workdir="$(mktemp -d)"
-            if ! go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 \
-                   export "${REF}" - 2>"${workdir}/crane.err" | tar x -C "${workdir}" 2>/dev/null; then
-              echo "::error::could not export ${REF} to scan it. This proves NOTHING about the image — do not read it as a verdict, and do not supersede a tag over it. $(tail -1 "${workdir}/crane.err" || true)"
+            if ! platform="$(platform_of "${REF}")"; then
+              exit 1
+            fi
+            echo "${REF} is ${platform}"
+            # pipefail makes a failed export fail this branch even though tar
+            # reads an empty stream happily.
+            if ! crane export --platform "${platform}" "${REF}" - 2>"${workdir}/crane.err" \
+                   | tar x -C "${workdir}" 2>/dev/null; then
+              # crane's own reason, not `go run`'s trailing "exit status 1".
+              echo "::error::could not export ${REF} (${platform}) to scan it. This proves NOTHING about the image — do not read it as a verdict, and do not supersede a tag over it. $(grep -m1 '^Error' "${workdir}/crane.err" || tail -1 "${workdir}/crane.err" || true)"
               exit 1
             fi
 
             # The entrypoint is the binary this image exists to run. Resolving it
             # from the config rather than guessing a path keeps this working for
             # runners that install under a different name.
-            entry="$(go run github.com/google/go-containerregistry/cmd/crane@v0.21.9 config "${REF}" \
+            entry="$(crane config --platform "${platform}" "${REF}" \
                      | jq -r '.config.Entrypoint[0] // .config.Cmd[0] // empty')"
             if [ -z "${entry}" ]; then
               echo "::error::${REF} declares no entrypoint, so this step cannot tell which binary to scan. NOT a verdict about the image."
@@ -642,7 +689,7 @@ jobs:
             exit 1
           }
 
-          for f in /tmp/digests/*; do
+          for f in "${DIGESTS}"/*; do
             scan_one "${IMAGE}@sha256:$(basename "${f}")"
           done
       - name: Record that this runner's scan passed

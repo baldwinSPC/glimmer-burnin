@@ -247,3 +247,135 @@ func TestTheScanLegsHoldNoSigningIdentity(t *testing.T) {
 		t.Error("merge lost id-token: write; keyless signing happens there")
 	}
 }
+
+// fakeGo stands in for `go` in the scan step: `go run …crane@… <cmd>` answers
+// from files in $FAKE the way crane answers from a registry, including
+// resolving an index to linux/amd64 when no --platform is given, and
+// `go version -m` reports "not a Go binary" so the step ends without
+// govulncheck. Nothing is fetched.
+const fakeGo = `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = version ]; then exit 1; fi
+[ "$1" = run ] || { echo "fake go: unexpected $*" >&2; exit 2; }
+case "$2" in *crane@*) ;; *) echo "fake go: unexpected go run $2" >&2; exit 2 ;; esac
+shift 2
+cmd="$1"; shift
+plat=""
+if [ "${1:-}" = --platform ]; then plat="$2"; shift 2; fi
+ref="$1"
+resolve() {
+  case "$(jq -r '.mediaType // empty' "$FAKE/manifest.json")" in
+    *index*|*list*)
+      want="${plat:-linux/amd64}"
+      if ! jq -e --arg w "$want" '[.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $w)] | length > 0' "$FAKE/manifest.json" >/dev/null; then
+        echo "Error: no child with platform $want in index $ref" >&2; echo "exit status 1" >&2; exit 1
+      fi ;;
+  esac
+}
+case "$cmd" in
+  manifest) [ -f "$FAKE/manifest.json" ] || { echo "Error: MANIFEST_UNKNOWN" >&2; exit 1; }; cat "$FAKE/manifest.json" ;;
+  config) resolve; cat "$FAKE/config.json" ;;
+  export) resolve; [ ! -f "$FAKE/export_fails" ] || { echo "Error: unexpected EOF" >&2; exit 1; }; cat "$FAKE/rootfs.tar" ;;
+  *) echo "fake go: unexpected crane $cmd" >&2; exit 2 ;;
+esac
+`
+
+// The scan step reads each pushed digest on an amd64 runner. buildx pushes
+// each platform's digest as an index (the image plus its attestation
+// manifest), and crane resolves an index to linux/amd64 unless given a
+// platform, so an arm64 digest could not be exported and every two-platform
+// runner went untagged. The step must read each digest's own platform, and
+// must still fail on anything it cannot read.
+func TestTheScanReadsEachDigestAtItsOwnPlatform(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not available")
+	}
+	scan := stepByName(t, "scan", "Every pushed digest carries a patched standard library")
+	if scan.Env["DIGESTS"] != "/tmp/digests" {
+		t.Fatalf("scan step DIGESTS = %q; it must read the downloaded digests", scan.Env["DIGESTS"])
+	}
+
+	const digest = "4444444444444444444444444444444444444444444444444444444444444444"
+	index := func(children ...string) string {
+		return `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[` + strings.Join(children, ",") + `]}`
+	}
+	child := func(os, arch string) string {
+		return `{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aa","size":1,"platform":{"os":"` + os + `","architecture":"` + arch + `"}}`
+	}
+	const attestation = `{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bb","size":1,` +
+		`"annotations":{"vnd.docker.reference.type":"attestation-manifest"},"platform":{"os":"unknown","architecture":"unknown"}}`
+	const plain = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}`
+
+	cases := []struct {
+		name        string
+		manifest    string // "" means the registry has no such manifest
+		arch        string
+		exportFails bool
+		accept      bool
+	}{
+		{"arm64 digest pushed as an index with its attestation", index(child("linux", "arm64"), attestation), "arm64", false, true},
+		{"amd64 digest pushed as an index with its attestation", index(child("linux", "amd64"), attestation), "amd64", false, true},
+		{"arm64 digest pushed as a plain image manifest", plain, "arm64", false, true},
+		{"an index naming two platforms", index(child("linux", "amd64"), child("linux", "arm64"), attestation), "amd64", false, false},
+		{"an index holding only an attestation", index(attestation), "amd64", false, false},
+		{"a digest whose export fails", index(child("linux", "arm64"), attestation), "arm64", true, false},
+		{"a digest the registry does not have", "", "arm64", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fake := t.TempDir()
+			bin := t.TempDir()
+			digests := t.TempDir()
+			write := func(p string, b []byte, mode os.FileMode) {
+				if err := os.WriteFile(p, b, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(bin, "go"), []byte(fakeGo), 0o755)
+			write(filepath.Join(digests, digest), nil, 0o644)
+			if c.manifest != "" {
+				write(filepath.Join(fake, "manifest.json"), []byte(c.manifest), 0o644)
+			}
+			write(filepath.Join(fake, "config.json"),
+				[]byte(`{"os":"linux","architecture":"`+c.arch+`","config":{"Entrypoint":["/usr/local/bin/runner"]}}`), 0o644)
+			if c.exportFails {
+				write(filepath.Join(fake, "export_fails"), nil, 0o644)
+			}
+			root := t.TempDir()
+			binDir := filepath.Join(root, "usr", "local", "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write(filepath.Join(binDir, "runner"), []byte("not a Go binary"), 0o755)
+			if out, err := exec.Command("tar", "cf", filepath.Join(fake, "rootfs.tar"), "-C", root, "usr").CombinedOutput(); err != nil {
+				t.Fatalf("tar: %v\n%s", err, out)
+			}
+
+			cmd := exec.Command(bash, "-c", scan.Run)
+			cmd.Env = []string{
+				"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"FAKE=" + fake,
+				"DIGESTS=" + digests,
+				"IMAGE=ghcr.io/example/runner",
+				"TMPDIR=" + t.TempDir(),
+			}
+			out, err := cmd.CombinedOutput()
+			if c.accept {
+				if err != nil {
+					t.Fatalf("scan refused a readable digest: %v\n%s", err, out)
+				}
+				if !strings.Contains(string(out), "not a Go binary") {
+					t.Errorf("scan passed without reaching the binary check\n%s", out)
+				}
+				return
+			}
+			if err == nil {
+				t.Errorf("scan passed a digest it could not read; it must fail\n%s", out)
+			}
+		})
+	}
+}
