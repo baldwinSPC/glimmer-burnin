@@ -138,6 +138,15 @@ kind is refused at plan time, in the operator and in `burnin run`. Every soak al
 carries an implicit `elapsedS >= 0.95 x` (segments x segmentSeconds) gate, so a
 runner that exits 0 early fails the soak instead of counting full segments.
 
+**A segmented soak cannot join a mixed-load stage** (`spec.tests[].stage`), in
+the operator or in `burnin run`, and is refused at plan time. A stage is one
+window that every member shares; a segmented soak is a sequence of windows with
+a gap between each. Joining them would make every partner stop and restart at
+the soak's segment boundaries, and one stage verdict over the result would claim
+a continuous combined load the node never carried. Run the long soak as its own
+test before or after the stage. The full reasoning is in
+[bare-metal.md](bare-metal.md#mixed-load-stages-members-run-together-as-in-a-cluster).
+
 ### The verdict is rendered once, over the aggregate
 
 This is the part to understand before writing a threshold. **Per segment only the

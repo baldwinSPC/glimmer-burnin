@@ -308,6 +308,40 @@ two-dispatcher design spends its tests preventing, so there is none:
 `spec.soak.abortEarly` is not applied here: such a soak runs to its last
 segment and reaches the same verdict later.
 
+### Mixed-load stages: members run together, as in a cluster
+
+Profile entries that share a `stage` name start together, one container each,
+and the host is held under all of their loads for one combined window: every
+member that honours a duration runs for the longest member's. Each member is
+judged on its own thresholds and keeps its own result, and the envelope's
+`stages[]` carries the fold per stage, with the operator's precedence and its
+fail-closed rule: members that passed but never ran at the same time make the
+stage `Error`, and a required stage that is `Error` makes the run `Error`.
+
+The stage rules are the operator's, from `pkg/plan` (`PlanStages`, `FoldStage`)
+and checked before any container starts: members are adjacent, at least two,
+Node scope, not out-of-band, and neither segmented nor repeated. A member is
+never retried, because its retry would run alone. Nothing sizes the members
+against the host: containers do not reserve devices the way pods do, so two
+members that ask for every GPU both get every GPU, which is the combined load
+the stage asked for.
+
+With `--results-dir`, every member's container is journalled as in flight
+together, and the members settle together. A resume after a crash or reboot
+mid-stage stops every member's container and does **not** run the stage again
+in part: its window went with the session, so each member that had not settled
+is an `Error` charged as the interruption, and the stage folds to `Error`.
+
+**Why a segmented soak cannot be a member.** A segment is its own container
+(its own pod, in a cluster) that starts only after the previous one has been
+folded, with a gap between them; a stage is one window every member shares.
+Joining them would need every partner to stop and restart at the soak's
+segment boundaries, so the stage would be several short stages, each gap a
+moment with no combined load, and one stage verdict over them would claim a
+continuous combined window the node never carried. Segmenting exists so an
+eviction costs one window; a stage's window is whole-or-nothing already. Run the
+long soak as a test of its own, before or after the stage.
+
 ---
 
 ## Soaks that survive a dropped session and a reboot

@@ -76,6 +76,9 @@ type journalState struct {
 	Settled    []localrun.TestResult `json:"settled,omitempty"`
 	InProgress *localrun.TestResult  `json:"inProgress,omitempty"`
 	InFlight   *localrun.InFlight    `json:"inFlight,omitempty"`
+	// StageInFlight are a mixed-load stage's members, in flight together.
+	// Additive: a journal without stages never writes it.
+	StageInFlight []localrun.InFlight `json:"stageInFlight,omitempty"`
 	// Finished is set once every test has settled; nothing is resumed past it.
 	Finished bool `json:"finished,omitempty"`
 }
@@ -147,7 +150,7 @@ type fileJournal struct {
 	seq     int
 }
 
-var _ localrun.Journal = (*fileJournal)(nil)
+var _ localrun.StageJournal = (*fileJournal)(nil)
 
 func (j *fileJournal) sessionDir() string {
 	return filepath.Join(j.dir, sessionsName, sessionDirName(j.session))
@@ -192,6 +195,33 @@ func (j *fileJournal) TestSettled(r localrun.TestResult) error {
 	}
 	j.st.Settled = append(j.st.Settled, r)
 	j.st.InProgress, j.st.InFlight = nil, nil
+	return j.save()
+}
+
+// StageMemberStarting records one stage member's attempt before its container
+// starts, beside its partners already in flight.
+func (j *fileJournal) StageMemberStarting(a localrun.InFlight) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.record("started", a); err != nil {
+		return err
+	}
+	j.st.StageInFlight = append(j.st.StageInFlight, a)
+	return j.save()
+}
+
+// StageSettled records every member of a stage at once, so a resume never
+// finds half a stage settled and runs the other half alone.
+func (j *fileJournal) StageSettled(rs []localrun.TestResult) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, r := range rs {
+		if err := j.record("settled", r); err != nil {
+			return err
+		}
+	}
+	j.st.Settled = append(j.st.Settled, rs...)
+	j.st.InProgress, j.st.InFlight, j.st.StageInFlight = nil, nil, nil
 	return j.save()
 }
 
@@ -393,8 +423,10 @@ func (j *fileJournal) resumeState(cause, from string) *localrun.Resume {
 		Settled:    j.st.Settled,
 		InProgress: j.st.InProgress,
 		InFlight:   j.st.InFlight,
-		Cause:      cause,
-		From:       from,
+		// A copy: the engine reads it while this journal appends.
+		StageInFlight: append([]localrun.InFlight(nil), j.st.StageInFlight...),
+		Cause:         cause,
+		From:          from,
 	}
 }
 
@@ -411,6 +443,12 @@ func (j *fileJournal) interruptionCause(rebooted bool) string {
 		if f.Segment > 0 {
 			what = fmt.Sprintf("segment %d of %s", f.Segment, f.Test)
 		}
+	} else if fs := j.st.StageInFlight; len(fs) > 0 {
+		names := make([]string, 0, len(fs))
+		for _, f := range fs {
+			names = append(names, f.Test)
+		}
+		what = "the mixed-load stage running " + strings.Join(names, ", ")
 	}
 	switch {
 	case strings.HasPrefix(last.End, "stopped"):

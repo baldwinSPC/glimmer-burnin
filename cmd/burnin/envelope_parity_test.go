@@ -60,10 +60,6 @@ var cliDoesNotDeliver = map[string][]string{
 		// A local run is one invocation on one host with no plan to pin, so there
 		// is no denominator to deliver; the console prints its own.
 		"Progress",
-		// Stages run their members concurrently only under the operator; the
-		// CLI runs a stage's members one after another and warns that no mixed
-		// load was applied, so it has no overlap to report and must not claim one.
-		"Stages",
 		// A pair matrix is a SCHEDULE over many machines, and a local run is one
 		// machine measuring at most one link; there is nothing to fold.
 		"PairMatrix",
@@ -259,6 +255,7 @@ func maximalRun() *api.BurnInRun {
 // maximalReport is the CLI's equivalent: every field pkg/localrun can carry.
 func maximalReport() localrun.Report {
 	start := time.Now().Add(-time.Minute)
+	mstart, mend := metav1.NewTime(start), metav1.NewTime(time.Now())
 	return localrun.Report{
 		Node:      "spark-a",
 		Phase:     api.RunFailed,
@@ -285,6 +282,11 @@ func maximalReport() localrun.Report {
 			Unmeasurable: []string{"eccErrors"},
 			Segments:     &localrun.Segments{Required: 4, Completed: 2, SegmentSeconds: 900},
 			RunnerImages: []string{"ghcr.io/example/runner:v1"},
+		}},
+		Stages: []api.StageResult{{
+			Name: "mix", Node: "spark-a", Phase: api.RunPassed, Tests: []string{"ib-write-bw"},
+			WindowSeconds: 600, OverlapSeconds: 600, OverlapStartedAt: &mstart, OverlapEndedAt: &mend,
+			FinishedAt: &mend, Message: "every member passed together",
 		}},
 	}
 }
@@ -313,9 +315,10 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// a journalled run segmented its soaks so a reboot costs one segment (#759);
 	// 7 for PairMatrix, a schedule over many machines that one local run cannot
 	// be (#682); 8 for Stages, whose overlap only the operator's concurrent
-	// launch can produce (#760). Lower this in the same commit as each entry
-	// that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 8 {
+	// launch could produce (#760); 7 again once `burnin run` ran a stage's
+	// members concurrently too (#966). Lower this in the same commit as each
+	// entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 7 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

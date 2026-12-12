@@ -476,6 +476,14 @@ func runRunWith(args []string, res *resumeRun) error {
 			report, _ := rt.StopContainer(f.Container)
 			res.note.StoppedContainer = report
 		}
+		// And every member of a mixed-load stage it had running together.
+		for _, f := range journal.st.StageInFlight {
+			if f.Container == "" {
+				continue
+			}
+			report, _ := rt.StopContainer(f.Container)
+			res.note.StoppedContainer = strings.TrimPrefix(res.note.StoppedContainer+"; "+report, "; ")
+		}
 		if err := journal.startSession(res.host, res.note); err != nil {
 			return exitWith(exitError, fmt.Errorf("opening a new session: %w", err))
 		}
@@ -624,12 +632,31 @@ func exitWith(code int, err error) error {
 // Hooks writes progress as it happens.
 //
 // To stderr, so a document or a summary on stdout stays clean and pipeable.
+//
+// A test's line is opened when it starts and finished when it settles. The
+// members of a mixed-load stage all start before any settles, so a line still
+// open when another test starts or settles is closed as "started", and the
+// settled test gets a line of its own.
 func Hooks(w *os.File) localrun.Hooks {
+	open := ""
+	closeOpen := func() {
+		if open != "" {
+			fmt.Fprintf(w, "started\n")
+			open = ""
+		}
+	}
 	return localrun.Hooks{
 		OnTestStart: func(name string) {
+			closeOpen()
 			fmt.Fprintf(w, "  %-28s ", name)
+			open = name
 		},
 		OnTestComplete: func(r localrun.TestResult) {
+			if open != r.Name {
+				closeOpen()
+				fmt.Fprintf(w, "  %-28s ", r.Name)
+			}
+			open = ""
 			fmt.Fprintf(w, "%-8s %s\n", r.Phase, firstLineOf(r.Message))
 		},
 	}
