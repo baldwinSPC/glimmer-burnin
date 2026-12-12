@@ -520,6 +520,9 @@ func WithoutDefault() []contract.TestKind {
 		// never run on hardware, and no tag is published. There is no NVIDIA
 		// image at all — see the kind's doc comment.
 		contract.KindHPLMxP,
+		// #685: source and a CI-built image, never run on hardware. No pin
+		// until a tag has been verified on a real fabric.
+		contract.KindFabricBW,
 	}
 }
 

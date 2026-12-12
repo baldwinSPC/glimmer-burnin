@@ -33,6 +33,7 @@ cover.out
 /dcgm-diag
 /disk-io
 /fabric-soak
+/fabric-bw
 /fingerprint-probe
 /gemm-sweep
 /gpu-burn

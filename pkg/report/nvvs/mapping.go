@@ -70,7 +70,7 @@ func categoryFor(kind string) string {
 	switch kind {
 	case "gpu-burn", "thermal-soak", "clockprobe", "power-swing", "memory-bw", "gemm-sweep":
 		return catStress
-	case "ib-write-bw", "gpudirect-rdma", "nccl", "fabric-soak", "tcp-baseline":
+	case "ib-write-bw", "gpudirect-rdma", "nccl", "fabric-soak", "fabric-bw", "tcp-baseline":
 		return catIntegration
 	case "compute-smoke", "host-health", "memory-stress", "disk-io", "dcgm-diag", "rvs-diag", "xpum-diag":
 		return catHardware

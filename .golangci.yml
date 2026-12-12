@@ -91,6 +91,19 @@ linters:
       - path: runners/fabric-soak/perftest\.go
         linters: [unused]
 
+      # The same trade for fabric-bw's shared copies (#685). rdma.go is
+      # byte-identical with the other fabric runners and fabric-bw uses only its
+      # sysfs value normaliser (readTrimmed): libfabric picks its own domain, so
+      # the verbs device and GID selection is unused. mgmtguard.go is
+      # byte-identical with tcp-baseline's and fabric-bw uses the guard itself
+      # (classifyRoute, defaultRouteIface, netnsFromLinks) but not the
+      # peer-address lookup beside it, because the interface it judges comes from
+      # libfabric's domain rather than from a route. Trimming either would break
+      # the shared-source guards (runners/ib-write-bw/fabric_contract_test.go,
+      # runners/sharedsource_test.go).
+      - path: runners/fabric-bw/(rdma|mgmtguard)\.go
+        linters: [unused]
+
 # errcheck: ENABLED. Counted at about 105 findings with the defaults, which is
 #   more than a single reviewable PR of per-site judgement, so the two
 #   false-positive classes are excluded by rule (fmt.Fprint* to a stdout/terminal

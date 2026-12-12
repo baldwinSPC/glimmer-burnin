@@ -143,6 +143,16 @@ const (
 	// delta measured across the run rather than the NIC's lifetime total.
 	KindFabricSoak TestKind = "fabric-soak"
 
+	// KindFabricBW is a Pair-scope link bandwidth and latency measurement
+	// through libfabric (fabtests fi_rdm_bw / fi_rdm_pingpong), over whichever
+	// provider the node lands on — verbs, efa, cxi, tcp, or an Ultra Ethernet
+	// provider — rather than over verbs only, as ib-write-bw is. The provider
+	// is reported as evidence, and the link fails when it differs from
+	// BURNIN_FABRIC_EXPECT_PROVIDER: a node whose fast provider did not load
+	// falls back to tcp and still "works". Each end also reports what the port
+	// under its libfabric domain negotiated, from sysfs (#685).
+	KindFabricBW TestKind = "fabric-bw"
+
 	// KindFingerprintProbe reports what the hardware says about itself: PCI
 	// vendor and device IDs read from a read-only sysfs mount.
 	//
@@ -353,6 +363,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryBW,
 	KindDiskIO,
 	KindFabricSoak,
+	KindFabricBW,
 	KindFingerprintProbe,
 	KindHostHealth,
 	KindClockProbe,

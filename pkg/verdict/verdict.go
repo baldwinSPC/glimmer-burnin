@@ -352,9 +352,13 @@ func Evaluate(
 	}
 
 	for i, th := range thresholds {
-		raw, reported := metrics[th.Metric]
+		// A vendor-neutral alias reads its canonical name's value (aliases.go
+		// in pkg/contract); the reasons below still name the threshold as
+		// written.
+		key := contract.MeasuredKey(th.Metric, metrics, unmeasurable)
+		raw, reported := metrics[key]
 
-		if unmeasurable[th.Metric] {
+		if unmeasurable[key] {
 			if reported {
 				// The runner said both things about one metric. Which claim is
 				// true is unknowable from here, so the gate fails closed rather

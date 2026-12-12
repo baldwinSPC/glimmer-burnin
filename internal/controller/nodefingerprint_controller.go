@@ -120,11 +120,19 @@ func (r *NodeFingerprintReconciler) uncached() client.Reader {
 // with no hardware change.
 const digestSchemeVersion = "v2"
 
-// maxGPUsPerFingerprint bounds how many GPUInfo entries one label may
-// materialise. A malformed or hostile `gpu.count` must not be able to inflate
-// a status object without limit; the raw label is retained in Status.Labels
-// either way, so nothing is lost from the record or from the digest.
-const maxGPUsPerFingerprint = 64
+// maxGPUsPerFingerprint bounds how many GPUInfo entries one count may
+// materialise, and how many one source (labels, or allocatable) may produce in
+// total. A malformed or hostile `gpu.count` must not be able to inflate a status
+// object without limit; the raw label is retained in Status.Labels either way,
+// so nothing is lost from the record or from the digest.
+//
+// The bound is sized for rack-scale nodes, where one Node object can stand for
+// a whole scale-up domain: 72 accelerators in today's rack-scale systems, and
+// 576 in the largest scale-up domain announced. 64 refused all of them. At 576
+// entries of a few hundred bytes each the status stays far below the
+// apiserver's object size limit. A count above it is not believed, exactly as
+// before: the entry falls back to what is proven.
+const maxGPUsPerFingerprint = 576
 
 // serviceAccountNamespaceFile is the in-cluster namespace, used when
 // POD_NAMESPACE is not injected.
@@ -856,7 +864,7 @@ func gpusFromAllocatable(allocatable corev1.ResourceList) []burninv1alpha1.GPUIn
 	var out []burninv1alpha1.GPUInfo
 	index := int32(0)
 	for _, g := range groups {
-		for i := 0; i < g.count; i++ {
+		for i := 0; i < g.count && len(out) < maxGPUsPerFingerprint; i++ {
 			// Vendor and index only. Allocatable says how many and who made
 			// them, and says nothing about the model, the architecture, the
 			// driver or the memory — so those stay EMPTY rather than being
@@ -955,7 +963,7 @@ func gpusFromLabels(labels map[string]string) []burninv1alpha1.GPUInfo {
 		if arch == "" {
 			arch = f.family
 		}
-		for i := 0; i < n; i++ {
+		for i := 0; i < n && len(out) < maxGPUsPerFingerprint; i++ {
 			out = append(out, burninv1alpha1.GPUInfo{
 				Index:       index,
 				Vendor:      f.vendor,

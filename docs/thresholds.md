@@ -437,6 +437,33 @@ first repair.
 
 ---
 
+## Vendor-neutral metric names
+
+Some metric names come from NVIDIA's tooling: `smClockMHz`, `xidEvents`,
+`gpuTempC`, `nvmlUnsupported`. The ROCm runners report under the same names.
+For example, an AMD `xidEvents` counts amdgpu resets and uncorrectable RAS
+events. A threshold may use a vendor-neutral alias instead:
+
+| Alias | Canonical name |
+|---|---|
+| `coreClockMHz` | `smClockMHz` |
+| `minCoreClockPct` / `maxCoreClockPct` | `minSmClockPct` / `maxSmClockPct` |
+| `coreClockSteadyStateDeltaPct` | `smClockSteadyStateDeltaPct` |
+| `acceleratorTempC` | `gpuTempC` |
+| `acceleratorUtilizationPct` | `gpuUtilizationPct` |
+| `acceleratorName` | `gpuName` |
+| `acceleratorFaultEvents` | `xidEvents` |
+| `lastAcceleratorFaultCode` | `lastXidCode` |
+| `acceleratorFaultSource`, `acceleratorFaultSourceDetail`, `acceleratorFaultLogDropped`, `acceleratorFaultWindowsWatched`, `acceleratorFaultsPreexisting` | `xidSource`, `xidSourceDetail`, `xidLogDropped`, `xidWindowsWatched`, `xidPreexisting` |
+| `driverRefusedReads` | `nvmlUnsupported` |
+
+An alias is resolved where a threshold meets the result. The linter,
+aggregation, Pair and soak evaluation all treat it as its canonical name, so
+an alias of an evidence label is refused exactly as the label is. Results,
+statuses and envelopes still carry only the canonical name, and the old names
+keep working. A violation names the threshold as you wrote it. The table lives
+in `pkg/contract/aliases.go`.
+
 ## See also
 
 - [The runner contract](./runner-contract.md) — exit codes, `key=value` output,
