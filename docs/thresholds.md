@@ -456,6 +456,10 @@ events. A threshold may use a vendor-neutral alias instead:
 | `lastAcceleratorFaultCode` | `lastXidCode` |
 | `acceleratorFaultSource`, `acceleratorFaultSourceDetail`, `acceleratorFaultLogDropped`, `acceleratorFaultWindowsWatched`, `acceleratorFaultsPreexisting` | `xidSource`, `xidSourceDetail`, `xidLogDropped`, `xidWindowsWatched`, `xidPreexisting` |
 | `driverRefusedReads` | `nvmlUnsupported` |
+| `fabricLinkPortCount`, `fabricLinkPortsNotActive`, `fabricLinkPortsNotLinkUp` | `ibPortCount`, `ibPortsNotActive`, `ibPortsNotLinkUp` |
+| `fabricLinkRateMinGbps`, `fabricLinkWidthMin` | `ibPortRateMinGbps`, `ibPortWidthMin` |
+| `fabricLinkSymbolErrorsDelta`, `fabricLinkSymbolErrorsTotal` | `ibSymbolErrorsDelta`, `ibSymbolErrorsTotal` |
+| `fabricLinkErrorRecoveryDelta`, `fabricLinkDownedDelta`, `fabricLinkRcvErrorsDelta` | `ibLinkErrorRecoveryDelta`, `ibLinkDownedDelta`, `ibPortRcvErrorsDelta` |
 
 An alias is resolved where a threshold meets the result. The linter,
 aggregation, Pair and soak evaluation all treat it as its canonical name, so
