@@ -1012,7 +1012,12 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
-	EnvExpectedAccelerators:   {},
+	// The run-scoped fault watch (#717). A profile that could set these on an
+	// ordinary test would turn a 15-second host-health sample into a watcher
+	// that never exits, killed at its deadline and recorded as an Error.
+	"BURNIN_FAULT_WATCH":       {},
+	"BURNIN_FAULT_WATCH_SINCE": {},
+	EnvExpectedAccelerators:    {},
 
 	// The redfish-oob contract (#680). The operator renders these from
 	// spec.redfish, and the credentials only ever from a Secret that carries
