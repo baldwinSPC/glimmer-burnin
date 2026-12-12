@@ -1396,7 +1396,7 @@ int main() {
     std::printf("%s\n", burnin::refuseMessage(p, raw, 0).c_str());
     return kExitError;
   }
-  std::printf("gemm_precision=%s\n", burnin::precisionName(p));
+  std::printf("gemm_precision=%s\n", burnin::devices::sanitizeValue(burnin::precisionName(p)).c_str());
 
   const long windowSecondsTotal = readWindowSeconds();
   std::printf("window_seconds=%ld\n", windowSecondsTotal);
@@ -1438,7 +1438,7 @@ int main() {
                            ? 0
                            : devices::deviceWindowSeconds(windowSecondsTotal, planCount, conc.mode);
   std::printf("device_window_s=%ld\n", windowS);
-  std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+  std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
   // NVML for the load envelope (#544). Its absence costs the envelope and
   // nothing else: the GEMM verdict never depends on it.
@@ -1485,9 +1485,9 @@ int main() {
   // it.
   if (!results.empty() && results.front().identityRead) {
     const DeviceResult &d0 = results.front();
-    std::printf("gpu_name=%s\n", d0.name.c_str());
-    std::printf("compute_cap=%s\n", d0.computeCap.c_str());
-    std::printf("pci_bus_id=%s\n", d0.busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(d0.computeCap).c_str());
+    std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(d0.busId).c_str());
   }
 
   // ── fold and report ──────────────────────────────────────────────────────
@@ -1544,7 +1544,7 @@ int main() {
     }
     if (any) {
       std::printf("throttle_reasons_mask=%llu\n", mask);
-      std::printf("throttle_reasons=%s\n", loadenv::reasonLabels(mask).c_str());
+      std::printf("throttle_reasons=%s\n", burnin::devices::sanitizeValue(loadenv::reasonLabels(mask)).c_str());
     }
   }
   // The timed problem's shape, device 0's. It is sized to each device, so a board
@@ -1558,7 +1558,7 @@ int main() {
       if (first.empty()) first = r.shape;
       else if (r.shape != first) differ = true;
     }
-    if (!first.empty()) std::printf("gemm_shape=%s\n", first.c_str());
+    if (!first.empty()) std::printf("gemm_shape=%s\n", burnin::devices::sanitizeValue(first).c_str());
     if (differ) std::printf("config_warnings=the timed GEMM shape differs between devices\n");
   }
   // Evidence: device 0's, exactly as the single-device engine always reported.

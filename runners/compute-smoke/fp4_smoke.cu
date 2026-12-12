@@ -503,9 +503,9 @@ void processDevice(int index, DeviceResult *out) {
   // for the fold (worst_device_pci_bus_id needs it) and is the one identity
   // field that can fail independently, so it alone is gated a second time.
   if (index == 0) {
-    std::printf("gpu_name=%s\n", out->name.c_str());
-    std::printf("compute_cap=%s\n", out->computeCap.c_str());
-    if (out->identityRead) std::printf("pci_bus_id=%s\n", out->busId.c_str());
+    std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(out->name).c_str());
+    std::printf("compute_cap=%s\n", burnin::devices::sanitizeValue(out->computeCap).c_str());
+    if (out->identityRead) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(out->busId).c_str());
   }
 
   // The SCOPE gate — "is NVFP4 block-scaled GEMM a thing this part can be asked

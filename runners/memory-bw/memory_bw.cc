@@ -580,7 +580,7 @@ int main() {
   if (probe == Probe::Error) return error(detail);
 
   if (probe == Probe::Ok) {
-    std::printf("gpu_name=%s\ndevices_visible=%d\ncuda_driver_version=%d\n", device.name.c_str(),
+    std::printf("gpu_name=%s\ndevices_visible=%d\ncuda_driver_version=%d\n", burnin::devices::sanitizeValue(device.name).c_str(),
                 device.count, device.driverVersion);
   }
 
