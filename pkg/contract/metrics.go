@@ -324,6 +324,11 @@ var attributionSubjects = map[TestKind]string{
 	KindMemoryBW:     "memoryBandwidthGBs",
 	KindComputeSmoke: "nonfiniteCount",
 	KindVRAMPattern:  "vramCoveragePct",
+	KindPCIeLinkSoak: "pcieBandwidthMinGBs",
+	// The slowest device's read path is the worst device: a degraded PCIe
+	// path between one GPU and the storage shows there first.
+	KindGPUDirectStorage: "gdsReadBandwidthGBs",
+	KindP2PLinkSoak:      "p2pLinkMinBandwidthGBs",
 }
 
 // AttributionSubject returns the metric a kind's Attribution-aggregated names
@@ -1488,6 +1493,340 @@ var registry = map[string]Metric{
 	"vramFirstFaultPattern": {
 		Name: "vramFirstFaultPattern", Unit: UnitNone,
 		Description:  "the pattern (walking-ones, walking-zeros, checkerboard, address-in-address, random, retention) being verified when the first wrong word was found — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// --- pcie-link-soak (#942) ------------------------------------------------
+	//
+	// Every reading is taken while a copy is in flight and every count is a
+	// delta over the runner's own window, hence Sum for the counters. A link
+	// or AER key is OMITTED, never zero, when it could not be read on every
+	// device. The recommended gates are pcieLinkDowngrades, pcieAerUncorrectable
+	// and pcieCopyMiscompares Equal 0, a pcieAerCorrectablePerHour ceiling, and
+	// a pcieBandwidthMinGBs floor calibrated on the platform: what a healthy
+	// link carries depends on its generation, width and what shares the root
+	// complex, so this project ships no default floor.
+	"pcieBandwidthMinGBs": {
+		Name: "pcieBandwidthMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "lowest host-device copy bandwidth over any sample interval, in either direction, on the slowest device — the floor a profile gates; the runner judges none",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieH2dMinGBs": {
+		Name: "pcieH2dMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "lowest host-to-device copy bandwidth over any sample interval, on the slowest device",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieD2hMinGBs": {
+		Name: "pcieD2hMinGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "lowest device-to-host copy bandwidth over any sample interval, on the slowest device",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieH2dMeanGBs": {
+		Name: "pcieH2dMeanGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "mean host-to-device copy bandwidth over the window's sample intervals, on the device with the lowest mean — context for the floor",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieD2hMeanGBs": {
+		Name: "pcieD2hMeanGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "mean device-to-host copy bandwidth over the window's sample intervals, on the device with the lowest mean — context for the floor",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieBandwidthDriftPct": {
+		Name: "pcieBandwidthDriftPct", Unit: UnitPercent,
+		Description:  "signed split-half drift of total copy bandwidth across the window, 100·(second half − first half)/max, on the device that drifted most negative; negative is a link still slowing when the window ended. The series is the pcie-series.jsonl artifact",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieCopyMiscompares": {
+		Name: "pcieCopyMiscompares", Unit: UnitNone,
+		Description:  "count of 8-byte words that came back from the device different from what was copied to it, over every checked round trip and device",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkDowngrades": {
+		Name: "pcieLinkDowngrades", Unit: UnitNone,
+		Description:  "count of confirmed episodes in which a device's link ran below the speed or width both its ends are capable of — a run of at least BURNIN_PCIE_DOWNGRADE_SAMPLES consecutive degraded samples, each read while a copy was in flight; summed over devices",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinkDegradedSamples": {
+		Name: "pcieLinkDegradedSamples", Unit: UnitNone,
+		Description:  "count of samples, confirmed or not, in which a device's link read below the expected speed or width; a non-zero value with no downgrade is a transient the confirmation rule did not count",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinkSamples": {
+		Name: "pcieLinkSamples", Unit: UnitNone,
+		Description:  "samples that read the link state, on the device with fewest — context for the downgrade count",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieAerCorrectable": {
+		Name: "pcieAerCorrectable", Unit: UnitNone,
+		Description:  "correctable AER errors that accrued at both ends of each device's link (the device and its upstream port) over the window, summed over devices; a counter reset mid-window adds the new reading",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieAerCorrectablePerHour": {
+		Name: "pcieAerCorrectablePerHour", Unit: UnitNone,
+		Description:  "correctable AER errors at both ends of the link per hour of the measured window, on the device with the highest rate — the ceiling a profile gates for a correctable-error storm",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieAerUncorrectable": {
+		Name: "pcieAerUncorrectable", Unit: UnitNone,
+		Description:  "uncorrectable AER errors (non-fatal plus fatal) that accrued at both ends of each device's link over the window, summed over devices; any is a runner Fail",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// LABELS: a link spelled "32.0GT/s-x16" and a PCI address. A gate on one
+	// compares a word as a number and fails closed on every node.
+	"pcieLinkExpected": {
+		Name: "pcieLinkExpected", Unit: UnitNone,
+		Description:  "the link device 0 and its upstream port are both capable of, as speed and width (\"32.0GT/s-x16\")",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinkWorst": {
+		Name: "pcieLinkWorst", Unit: UnitNone,
+		Description:  "the lowest speed and the narrowest width device 0's link read in any sample (\"16.0GT/s-x16\"); the per-device record is the per-device.json artifact",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieUpstreamPort": {
+		Name: "pcieUpstreamPort", Unit: UnitNone,
+		Description:  "PCI address of the root port or switch downstream port at the other end of device 0's link",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// --- gpudirect-storage (#944) ----------------------------------------------
+	//
+	// Every figure is over COMPLETE passes only and is folded across devices to
+	// the worst. The runner wrote every word of each file itself and verified it
+	// twice — on the GPU after the cuFile read, and on the host with an
+	// independent O_DIRECT read — so a wrong word is corruption on the direct
+	// path, Acceptance with no calibration. There is no bandwidth floor to
+	// recommend: like disk-io, it depends on the drive, filesystem and topology,
+	// and is pinned from a measured fleet baseline, never a datasheet.
+	"gdsWriteBandwidthGBs": {
+		Name: "gdsWriteBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "slowest complete pass's GPU-memory-to-NVMe write bandwidth through GPUDirect Storage, including the fdatasync that makes it durable, on the slowest device",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsReadBandwidthGBs": {
+		Name: "gdsReadBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "slowest complete pass's NVMe-to-GPU-memory read bandwidth through GPUDirect Storage, on the slowest device; the verify time is excluded",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsWriteLatencyUs": {
+		Name: "gdsWriteLatencyUs", Unit: UnitMicroseconds,
+		Description:  "mean latency of one cuFileWrite of GDS_IO_KB, on the device with the worst mean",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsWriteP99LatencyUs": {
+		Name: "gdsWriteP99LatencyUs", Unit: UnitMicroseconds,
+		Description:  "99th-percentile latency of one cuFileWrite of GDS_IO_KB, on the device with the worst tail",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsReadLatencyUs": {
+		Name: "gdsReadLatencyUs", Unit: UnitMicroseconds,
+		Description:  "mean latency of one cuFileRead of GDS_IO_KB, on the device with the worst mean",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsReadP99LatencyUs": {
+		Name: "gdsReadP99LatencyUs", Unit: UnitMicroseconds,
+		Description:  "99th-percentile latency of one cuFileRead of GDS_IO_KB, on the device with the worst tail",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsMiscompares": {
+		Name: "gdsMiscompares", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of 32-bit words that read back wrong into GPU memory through cuFile, over every pass and device",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsHostMiscompares": {
+		Name: "gdsHostMiscompares", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of 32-bit words wrong in the file as read back by the HOST with O_DIRECT, bypassing cuFile — the end-to-end check that the bytes reached storage in the right place; wrong here and clean in gdsMiscompares means storage or the write path, the reverse means the read DMA",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsIoErrors": {
+		Name: "gdsIoErrors", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of EIO results from cuFile transfers and fdatasync, totalled over every device including one whose pass the error ended; a zero is a measurement",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsVerifiedGB": {
+		Name: "gdsVerifiedGB", Unit: UnitGigabytes,
+		Description:  "data written, read back and verified through GPUDirect Storage, summed over passes and devices, in decimal gigabytes",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsPasses": {
+		Name: "gdsPasses", Unit: UnitNone,
+		Description:  "complete write-read-verify passes on the device that finished fewest — context for the counts; the first pass always completes",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// LABELS: a backend list, versions, a device index, a hex offset and a
+	// side. A gate on any of them compares a word or a position as a magnitude.
+	"gdsBackends": {
+		Name: "gdsBackends", Unit: UnitNone,
+		Description:  "the direct-path backends the host's cuFile driver reports (nvme, nvmeof, nvme-p2pdma)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsNvfsVersion": {
+		Name: "gdsNvfsVersion", Unit: UnitNone,
+		Description:  "major.minor of the GPUDirect Storage kernel driver as the host's cuFile reports it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cufileVersion": {
+		Name: "cufileVersion", Unit: UnitNone,
+		Description:  "the host libcufile's version number (cuFileGetVersion) — omitted where the library is too old to report it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsFirstFaultDevice": {
+		Name: "gdsFirstFaultDevice", Unit: UnitNone,
+		Description:  "index of the lowest-numbered device whose file read back a wrong word — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsFirstFaultOffset": {
+		Name: "gdsFirstFaultOffset", Unit: UnitNone,
+		Description:  "byte offset (hex) of the first wrong word in that device's file — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsFirstFaultSide": {
+		Name: "gdsFirstFaultSide", Unit: UnitNone,
+		Description:  "which check found the first wrong word: gpu (the cuFile read back into GPU memory) or host (the independent O_DIRECT read) — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// --- p2p-link-soak (#941) ------------------------------------------------
+	//
+	// Peer copies round-robin over every DIRECTED link between the node's
+	// accelerators for the whole window (runners/p2p-link-soak/p2p_soak.h).
+	// A link's bandwidth floor is its worst window; the gated figure is the
+	// worst link's floor. A floor depends on the part and the link generation,
+	// so it is a profile threshold, never an internal Fail. Every word that
+	// crosses is verified on the receiver, so p2pMiscompares is Acceptance
+	// with no calibration, like miscompares.
+	"p2pLinkMinBandwidthGBs": {
+		Name: "p2pLinkMinBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "peer-copy bandwidth of the slowest directed GPU-to-GPU link in its worst window, in GB/s — the floor a degraded NVLink/XGMI lane or a narrow-trained PCIe path shows up in",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkBandwidthSpreadPct": {
+		Name: "p2pLinkBandwidthSpreadPct", Unit: UnitPercent,
+		Description:       "(fastest - slowest) / fastest of the directed links' bandwidth floors, in percent; a healthy mesh of like links is flat, so one slow link reads high however fast the others are. The runner skips a single-device node rather than print n/a, but gate it RequiredIfMeasurable like every spread",
+		Aggregation:       AggMax,
+		Combination:       CombineMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"p2pLinkWindowSpreadPct": {
+		Name: "p2pLinkWindowSpreadPct", Unit: UnitPercent,
+		Description:       "the largest (best window - worst window) / best window of any one link over the soak, in percent — a link that degraded or flapped while warm. n/a when the budget was one window (under ten seconds), so gate it RequiredIfMeasurable",
+		Aggregation:       AggMax,
+		Combination:       CombineMax,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"p2pMiscompares": {
+		Name: "p2pMiscompares", Unit: UnitNone,
+		Description:  "count of 32-bit words that arrived over a peer link different from what the source wrote, over every link and batch; any nonzero is a Fail",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkErrors": {
+		Name: "p2pLinkErrors", Unit: UnitNone,
+		Description:  "link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkUncorrectedErrors": {
+		Name: "p2pLinkUncorrectedErrors", Unit: UnitNone,
+		Description:  "uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pLinkCount": {
+		Name: "p2pLinkCount", Unit: UnitNone,
+		Description:  "directed GPU-to-GPU links the soak measured: n x (n - 1) for n devices",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pBufferBytes": {
+		Name: "p2pBufferBytes", Unit: UnitNone,
+		Description:  "bytes in one peer copy (BURNIN_P2P_BUFFER_MB); the configuration the bandwidth was measured at",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pWindows": {
+		Name: "p2pWindows", Unit: UnitNone,
+		Description:  "windows the soak was cut into; each link's floor is its worst window",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pWindowS": {
+		Name: "p2pWindowS", Unit: UnitSeconds,
+		Description:  "length of one window, in seconds",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"p2pCycles": {
+		Name: "p2pCycles", Unit: UnitNone,
+		Description:  "complete round-robin passes over every link; at least one however short the budget",
+		Aggregation:  AggSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// A LABEL: "src->dst" runtime device ordinals.
+	"p2pWorstLink": {
+		Name: "p2pWorstLink", Unit: UnitNone,
+		Description:  "the directed link (src->dst, runtime device ordinals) whose floor is p2pLinkMinBandwidthGBs",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -4984,6 +5323,26 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// A thermal cycling soak's own metrics (#943), written by the operator,
+	// which drives the cycles.
+	"thermalCyclesCompleted": {
+		Name: "thermalCyclesCompleted", Unit: UnitNone,
+		Description:  "thermal cycles (a load window, a cool-down and, with powerCycleTest, a power cycle) after which the post-cycle health check passed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"thermalSwingMinC": {
+		Name: "thermalSwingMinC", Unit: UnitCelsius,
+		Description:  "the smallest temperature swing of any thermal cycle: the load window's peak minus the post-cool-down health check's reading. A floor on it says every cycle actually cycled. Absent when no cycle had both readings",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"thermalEccGrowth": {
+		Name: "thermalEccGrowth", Unit: UnitNone,
+		Description:  "how far the health test's lifetime ECC counters (eccUncorrectedLifetime plus remappedRows) grew over its pre-cycling baseline, at the last post-cycle check. Past spec.soak.thermalCycle.maxEccGrowth (default 0) is a Fail",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"linkFlapsCompleted": {
 		Name: "linkFlapsCompleted", Unit: UnitNone,
 		Description:  "link flaps (down, hold, up) the node-cycle runner performed on the named interface",
@@ -5094,6 +5453,11 @@ var SpreadMetrics = []string{
 	// Across a fabric soak's rails rather than a node's devices, but the same
 	// shape and the same trap: n/a on a node with one rail.
 	"railBandwidthSpreadPct",
+	// Across a node's directed peer links, and across one link's windows
+	// (p2p-link-soak). Never n/a in practice — the runner skips below two
+	// devices — but the same registered shape.
+	"p2pLinkBandwidthSpreadPct",
+	"p2pLinkWindowSpreadPct",
 }
 
 // IsSpreadMetric reports whether name is one of SpreadMetrics.

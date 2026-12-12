@@ -190,12 +190,16 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		// warnings) then applies PER CELL, which is what makes a cell's name a
 		// result identity here as well.
 		if pt.Stage != "" {
-			// Said rather than refused: each member still runs and is still
-			// judged on its own, which is true here too. What is NOT reproduced
-			// is the combined load, and a report must not imply it was.
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: stage %q runs its members concurrently only under the operator; burnin run executes them "+
-					"one after another, so no mixed load is applied", name, pt.Stage))
+			// REFUSED, not warned about. This engine runs tests one after
+			// another, so a stage here would be its members run apart: every
+			// member's verdict would be honest, but the run would exist only
+			// to answer "does this node hold up under these loads AT ONCE",
+			// and it would answer a question nobody asked while a warning
+			// scrolled past. The operator runs a stage concurrently.
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"profile %s: %s is in mixed-load stage %q, and burnin run executes tests one after another, "+
+					"so the stage's combined load would never be applied — run this profile under the operator, "+
+					"or remove the stage field to run its members one at a time", profile.Name, name, pt.Stage)
 		}
 		for _, cell := range plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants) {
 			// Test name is result identity, and the operator enforces
@@ -267,7 +271,20 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	if err := plan.RefuseMisplacedCycle(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
 	}
+	if err := plan.RefuseMisplacedThermalCycle(p.Tests); err != nil {
+		return localrun.Plan{}, nil, err
+	}
 	for _, t := range p.Tests {
+		// A thermal cycling soak (#943) is a loop of load windows, cool-downs
+		// and health checks the operator drives across pods (and, with a
+		// power cycle, across reboots). One container here would run the
+		// load and drop the cycling silently, so it is refused instead.
+		if t.Spec.Soak != nil && t.Spec.Soak.ThermalCycle != nil {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q sets spec.soak.thermalCycle, which `burnin run` does not support: the cool-downs, "+
+					"health checks and optional power cycles between load windows are driven by the operator — "+
+					"run it through the operator", t.Name)
+		}
 		// node-cycle reboots or power-cycles the host it would be running on,
 		// and only the operator can drive a loop across that (#764).
 		if t.Spec.Kind == api.KindNodeCycle {

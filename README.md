@@ -128,10 +128,10 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Fourteen more built-in kinds have a runner in the tree but **no published image**, so
+Seventeen more built-in kinds have a runner in the tree but **no published image**, so
 a test of that kind must name `spec.runner.image` explicitly:
 `fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
-`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern`, `pcie-link-soak`, `gpudirect-storage`, `p2p-link-soak` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
 [roadmap](docs/roadmap.md#the-test-matrix).
 
@@ -238,6 +238,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
 | [`docs/tenancy.md`](docs/tenancy.md) | namespace-per-team tenancy and the opt-in admission policies |
+| [`docs/qualification-coverage.md`](docs/qualification-coverage.md) | every component class: what stresses it, what telemetry is read and when, what gates a verdict, and the open gaps |
 | [`docs/bare-metal.md`](docs/bare-metal.md) | `burnin run` on a host that is not a cluster member, and exactly what differs |
 | [`docs/vendors/`](docs/vendors/README.md) | running a mixed fleet: what works on which vendor, and what to bring yourself |
 | [`docs/first-contact/`](docs/first-contact/README.md) | what to capture, run and decide in the first hours with a new platform, written before the hardware arrives |

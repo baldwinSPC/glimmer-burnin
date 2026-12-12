@@ -97,6 +97,7 @@ type (
 	PairMatrixSummary         = v1alpha1.PairMatrixSummary
 	PairMatrixLink            = v1alpha1.PairMatrixLink
 	PairPattern               = v1alpha1.PairPattern
+	PendingDelivery           = v1alpha1.PendingDelivery
 	HardwareApplicability     = v1alpha1.HardwareApplicability
 	CycleSpec                 = v1alpha1.CycleSpec
 	S3Sink                    = v1alpha1.S3Sink
@@ -110,6 +111,10 @@ type (
 	PCIObservation            = v1alpha1.PCIObservation
 	CycleMethod               = v1alpha1.CycleMethod
 	BurnInFacilityCeilingSpec = v1alpha1.BurnInFacilityCeilingSpec
+	ThermalCycleSpec          = v1alpha1.ThermalCycleSpec
+	ThermalCycleStage         = v1alpha1.ThermalCycleStage
+	ThermalCycleRecord        = v1alpha1.ThermalCycleRecord
+	ThermalCycleProgress      = v1alpha1.ThermalCycleProgress
 )
 
 const (
@@ -153,6 +158,7 @@ const (
 	KindMemoryStress                                 = v1alpha1.KindMemoryStress
 	KindNCCL                                         = v1alpha1.KindNCCL
 	KindPowerSwing                                   = v1alpha1.KindPowerSwing
+	KindP2PLinkSoak                                  = v1alpha1.KindP2PLinkSoak
 	KindTCPBaseline                                  = v1alpha1.KindTCPBaseline
 	KindThermalSoak                                  = v1alpha1.KindThermalSoak
 	LTE                                              = v1alpha1.LTE
@@ -276,8 +282,16 @@ const (
 	BMCCredentialLabel                               = v1alpha1.BMCCredentialLabel
 	MaxCycles                                        = v1alpha1.MaxCycles
 	CycleMethodLinkFlap                              = v1alpha1.CycleMethodLinkFlap
+	ThermalStageBaseline                             = v1alpha1.ThermalStageBaseline
+	ThermalStageLoad                                 = v1alpha1.ThermalStageLoad
+	ThermalStageIdle                                 = v1alpha1.ThermalStageIdle
+	ThermalStageAction                               = v1alpha1.ThermalStageAction
+	ThermalStageAwaitingReady                        = v1alpha1.ThermalStageAwaitingReady
+	ThermalStageHealth                               = v1alpha1.ThermalStageHealth
 	KindNodeCycle                                    = v1alpha1.KindNodeCycle
 	PairRing                                         = v1alpha1.PairRing
 	PairBipartite                                    = v1alpha1.PairBipartite
 	PairRailByRail                                   = v1alpha1.PairRailByRail
+	KindPCIeLinkSoak                                 = v1alpha1.KindPCIeLinkSoak
+	KindGPUDirectStorage                             = v1alpha1.KindGPUDirectStorage
 )

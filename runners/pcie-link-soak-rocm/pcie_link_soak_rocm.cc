@@ -1,0 +1,559 @@
+// pcie_link_soak_rocm.cc — the "pcie-link-soak" TestKind on AMD accelerators,
+// selected per node through spec.runner.imagesByVendor ({vendor: amd}).
+//
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+//
+// The ROCm sibling of runners/pcie-link-soak/pcie_link_soak.cu (#942), and the
+// same test: sustain host-to-device and device-to-host copies on every
+// allocated accelerator for the window, reading each device's PCIe link state
+// and the AER counters at both ends of its link while a copy is in flight.
+//
+// pcie_link.h is BYTE-IDENTICAL to the NVIDIA runner's copy —
+// runners/sharedsource_test.go refuses drift — so the sysfs reading, the
+// downgrade rule, the AER deltas, the verdict and the series are one
+// implementation on both vendors, and the fake-sysfs tests beside the NVIDIA
+// runner cover both. kmsg/ is the soak family's, with the table generated from
+// pkg/kernsig. Only the runtime API below differs.
+//
+// See runners/pcie-link-soak/pcie_link_soak.cu and its README for what a pass
+// claims and the exit codes; they are identical here, with these AMD notes:
+//
+//   - An APU (gfx1151 and kin) reports `integrated`: its memory is host RAM,
+//     reached without a PCIe link, and it is a declared skip.
+//   - The kernel log is classified with the amdgpu rows of the signature
+//     table (Tally::ObserveAmdgpu), so xid_count counts FATAL lines only, as
+//     it does for the ROCm soak family.
+//   - There is no device code of its own, so there is no gfx_offload.h
+//     refusal: hipMemcpyAsync launches nothing from the image. The image is
+//     still built for the shared rocm_targets list and checked with
+//     check_offload.sh, as every -rocm image is (see the Dockerfile).
+//
+// UNVERIFIED: not yet compiled with hipcc or run on AMD hardware.
+
+#include <hip/hip_runtime.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <functional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "amd_ras.h"
+#include "device_fold.h"
+#include "kmsg/kmsg_watch.h"
+#include "pcie_link.h"
+
+namespace {
+
+namespace devices = burnin::devices;
+namespace kmsg = burnin::kmsg;
+namespace pl = burnin::pcielink;
+
+constexpr int kExitPass = 0;
+constexpr int kExitFail = 1;
+constexpr int kExitSkip = 2;
+constexpr int kExitError = 3;
+
+constexpr long kDefaultDurationSeconds = 600;
+constexpr long kDefaultSampleSeconds = 5;
+constexpr long kDefaultChunkMiB = 256;
+constexpr long kDefaultConfirmSamples = 2;
+constexpr long kDefaultWarmupSeconds = 5;
+constexpr size_t kSeriesBudgetBytes = 200 * 1024;
+
+double nowSeconds() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+}
+
+// envLong is strict: a value that does not parse is a configuration error, not
+// a default — guessing would run a different test than the one asked for.
+bool envLong(const char *name, long dflt, long *out, std::string *err) {
+  const char *v = std::getenv(name);
+  *out = dflt;
+  if (v == nullptr || *v == '\0') return true;
+  char *end = nullptr;
+  const long n = std::strtol(v, &end, 0);
+  if (end == v || *end != '\0' || n < 0) {
+    *err = std::string(name) + "=\"" + v + "\" is not a non-negative integer";
+    return false;
+  }
+  *out = n;
+  return true;
+}
+
+struct Config {
+  long sampleSeconds = kDefaultSampleSeconds;
+  long chunkMiB = kDefaultChunkMiB;
+  long confirmSamples = kDefaultConfirmSamples;
+  long warmupSeconds = kDefaultWarmupSeconds;
+  long corMaxPerHour = -1;  // unset: no runner-level gate on the rate
+  std::string sysfsRoot;
+};
+
+struct DeviceResult {
+  int index = 0;
+  int exitCode = kExitError;
+  std::string reason;
+  bool measured = false;
+
+  std::string name, busId, computeCap;
+  bool identityRead = false;
+
+  pl::Endpoints ends;
+  pl::LinkTally link;
+  pl::AerTally aerDev, aerPort;
+  pl::Series series;
+  double measuredSeconds = 0;
+  long long copyMiscompares = 0;
+};
+
+// fillPattern writes a position-dependent word into every 8 bytes, so a copy
+// that drops, duplicates or shifts a block reads back wrong.
+void fillPattern(std::uint64_t *p, size_t words, std::uint64_t seed) {
+  for (size_t i = 0; i < words; ++i) p[i] = (seed + i) * 0x9E3779B97F4A7C15ull;
+}
+
+long long countMismatches(const std::uint64_t *a, const std::uint64_t *b, size_t words) {
+  long long n = 0;
+  for (size_t i = 0; i < words; ++i) n += a[i] != b[i];
+  return n;
+}
+
+// runDevice copies host-to-device and device-to-host for the window, taking a
+// sample every cfg.sampleSeconds. Each sysfs reading is taken while a copy is
+// IN FLIGHT: a GPU lowers its link speed at idle on purpose, and a reading
+// taken between copies would report that as a fault.
+void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r) {
+  r->index = index;
+  r->link.confirmSamples = static_cast<int>(cfg.confirmSamples);
+  auto error = [&](const std::string &why) {
+    r->exitCode = kExitError;
+    r->reason = why;
+  };
+
+  hipDeviceProp_t props{};
+  if (hipSetDevice(index) != hipSuccess || hipGetDeviceProperties(&props, index) != hipSuccess) {
+    return error("could not read HIP device properties");
+  }
+  r->name = props.name;
+  r->computeCap = props.gcnArchName;  // the gfx target, as every -rocm runner reports it
+  char bus[32] = {0};
+  if (hipDeviceGetPCIBusId(bus, sizeof(bus), index) == hipSuccess) r->busId = bus;
+  r->identityRead = !r->busId.empty();
+
+  // An APU shares host memory: there is no host-device PCIe link to soak.
+  // Declared, not passed.
+  if (props.integrated) {
+    r->exitCode = kExitSkip;
+    r->reason = "integrated accelerator (APU): its memory is host RAM, not joined to it by a PCIe link";
+    return;
+  }
+
+  r->ends = pl::resolveEndpoints(cfg.sysfsRoot, r->busId);
+  if (!r->ends.why.empty()) {
+    std::fprintf(stderr, "# pcie-link-soak device %d: link not watched: %s\n", index, r->ends.why.c_str());
+  }
+
+  const size_t bytes = static_cast<size_t>(cfg.chunkMiB) << 20;
+  const size_t words = bytes / sizeof(std::uint64_t);
+  std::uint64_t *hSrc = nullptr, *hDst = nullptr, *dBuf = nullptr;
+  hipStream_t stream = nullptr;
+  hipEvent_t ev[4] = {nullptr, nullptr, nullptr, nullptr};
+  auto release = [&]() {
+    if (hSrc != nullptr) (void)hipHostFree(hSrc);
+    if (hDst != nullptr) (void)hipHostFree(hDst);
+    if (dBuf != nullptr) (void)hipFree(dBuf);
+    for (auto &e : ev) {
+      if (e != nullptr) (void)hipEventDestroy(e);
+    }
+    if (stream != nullptr) (void)hipStreamDestroy(stream);
+  };
+  hipError_t e = hipFree(nullptr);
+  if (e != hipSuccess) return error(std::string("context creation failed: ") + hipGetErrorString(e));
+  // Pinned host memory: a pageable copy is staged through a driver bounce
+  // buffer and measures the host's memcpy as much as the link.
+  if ((e = hipHostMalloc(&hSrc, bytes)) != hipSuccess || (e = hipHostMalloc(&hDst, bytes)) != hipSuccess ||
+      (e = hipMalloc(&dBuf, bytes)) != hipSuccess || (e = hipStreamCreate(&stream)) != hipSuccess) {
+    release();
+    return error(std::string("could not allocate the copy buffers: ") + hipGetErrorString(e));
+  }
+  for (auto &x : ev) {
+    if ((e = hipEventCreate(&x)) != hipSuccess) {
+      release();
+      return error(std::string("hipEventCreate: ") + hipGetErrorString(e));
+    }
+  }
+  fillPattern(hSrc, words, static_cast<std::uint64_t>(index) + 1);
+
+  // One timed copy in each direction. The sysfs reading, when asked for, is
+  // taken between issuing the H2D copy and waiting for it.
+  auto copyPair = [&](bool sample, pl::Reading *dev, pl::Reading *port, float *h2dMs, float *d2hMs) -> hipError_t {
+    hipError_t err = hipEventRecord(ev[0], stream);
+    if (err == hipSuccess) err = hipMemcpyAsync(dBuf, hSrc, bytes, hipMemcpyHostToDevice, stream);
+    if (err == hipSuccess) err = hipEventRecord(ev[1], stream);
+    if (err != hipSuccess) return err;
+    if (sample) {
+      *dev = pl::readEnd(r->ends.deviceDir);
+      *port = pl::readEnd(r->ends.portDir);
+    }
+    if ((err = hipEventSynchronize(ev[1])) != hipSuccess) return err;
+    if ((err = hipEventElapsedTime(h2dMs, ev[0], ev[1])) != hipSuccess) return err;
+    err = hipEventRecord(ev[2], stream);
+    if (err == hipSuccess) err = hipMemcpyAsync(hDst, dBuf, bytes, hipMemcpyDeviceToHost, stream);
+    if (err == hipSuccess) err = hipEventRecord(ev[3], stream);
+    if (err == hipSuccess) err = hipEventSynchronize(ev[3]);
+    if (err == hipSuccess) err = hipEventElapsedTime(d2hMs, ev[2], ev[3]);
+    return err;
+  };
+
+  const double start = nowSeconds();
+  const double deadline = start + static_cast<double>(windowSeconds);
+  const double warmEnd = start + static_cast<double>(std::min(cfg.warmupSeconds, windowSeconds / 4));
+  float h2dMs = 0, d2hMs = 0;
+  pl::Reading devR, portR;
+  // Warm-up: the link trains up from its idle state and the clocks settle.
+  // Nothing here is recorded.
+  while (nowSeconds() < warmEnd) {
+    if ((e = copyPair(false, &devR, &portR, &h2dMs, &d2hMs)) != hipSuccess) {
+      release();
+      return error(std::string("copy during warm-up: ") + hipGetErrorString(e));
+    }
+  }
+  // The AER baseline, read under load like every other sample.
+  if ((e = copyPair(true, &devR, &portR, &h2dMs, &d2hMs)) != hipSuccess) {
+    release();
+    return error(std::string("copy: ") + hipGetErrorString(e));
+  }
+  r->aerDev.observe(devR);
+  r->aerPort.observe(portR);
+
+  const double measureStart = nowSeconds();
+  double intervalStart = measureStart;
+  double h2dSum = 0, d2hSum = 0;  // milliseconds in the current interval
+  long copies = 0;
+  for (;;) {
+    const bool sample = nowSeconds() - intervalStart >= static_cast<double>(cfg.sampleSeconds);
+    if ((e = copyPair(sample, &devR, &portR, &h2dMs, &d2hMs)) != hipSuccess) {
+      release();
+      return error(std::string("copy: ") + hipGetErrorString(e));
+    }
+    h2dSum += h2dMs;
+    d2hSum += d2hMs;
+    ++copies;
+    if (sample) {
+      // The round trip of this sample's buffer: what went to the device must
+      // come back. Checked per sample, not per copy, so the check costs one
+      // memcmp-sized pass every few seconds rather than halving the traffic.
+      r->copyMiscompares += countMismatches(hSrc, hDst, words);
+      std::memset(hDst, 0, bytes);
+      pl::Sample s;
+      s.t = nowSeconds() - measureStart;
+      const double gb = static_cast<double>(bytes) * static_cast<double>(copies) / 1e9;
+      s.h2dGBs = h2dSum > 0 ? gb / (h2dSum / 1e3) : 0;
+      s.d2hGBs = d2hSum > 0 ? gb / (d2hSum / 1e3) : 0;
+      s.haveLink = devR.haveSpeed && devR.haveWidth;
+      s.linkGTs = devR.curGTs;
+      s.linkWidth = devR.curWidth;
+      r->series.points.push_back(s);
+      r->link.observe(devR, portR);
+      r->aerDev.observe(devR);
+      r->aerPort.observe(portR);
+      intervalStart = nowSeconds();
+      h2dSum = d2hSum = 0;
+      copies = 0;
+    }
+    if (nowSeconds() >= deadline && !r->series.empty()) break;
+  }
+  r->measuredSeconds = nowSeconds() - measureStart;
+  release();
+  r->measured = true;
+
+  pl::Judgement j = pl::judge(r->link, r->aerDev, r->aerPort, r->measuredSeconds / 3600.0,
+                              static_cast<double>(cfg.corMaxPerHour));
+  if (r->copyMiscompares > 0) {
+    j.fail = true;
+    j.reason += (j.reason.empty() ? "" : "; ") + std::to_string(r->copyMiscompares) +
+                " 8-byte word(s) came back from the device different from what was sent";
+  }
+  r->exitCode = j.fail ? kExitFail : kExitPass;
+  r->reason = j.reason;
+}
+
+devices::DeviceReport toReport(const DeviceResult &r) {
+  devices::DeviceReport rep;
+  rep.index = r.index;
+  rep.busId = r.busId;
+  rep.name = r.name;
+  rep.computeCap = r.computeCap;
+  rep.identityRead = r.identityRead;
+  const double h2dMin = r.series.minOf(true), d2hMin = r.series.minOf(false);
+  rep.values["pcie_bandwidth_min_gbs"] = std::min(h2dMin, d2hMin);
+  rep.values["pcie_h2d_min_gbs"] = h2dMin;
+  rep.values["pcie_d2h_min_gbs"] = d2hMin;
+  rep.values["pcie_h2d_mean_gbs"] = r.series.meanOf(true);
+  rep.values["pcie_d2h_mean_gbs"] = r.series.meanOf(false);
+  rep.values["pcie_copy_miscompares"] = static_cast<double>(r.copyMiscompares);
+  double drift = 0;
+  if (r.series.driftPct(&drift)) rep.values["pcie_bandwidth_drift_pct"] = drift;
+  if (r.link.watched) {
+    rep.values["pcie_link_downgrades"] = static_cast<double>(r.link.downgrades);
+    rep.values["pcie_link_degraded_samples"] = static_cast<double>(r.link.degradedSamples);
+    rep.values["pcie_link_samples"] = static_cast<double>(r.link.samples);
+  }
+  const bool cor = r.aerDev.haveCorrectable() || r.aerPort.haveCorrectable();
+  if (cor) {
+    const double n = static_cast<double>(r.aerDev.correctable() + r.aerPort.correctable());
+    rep.values["pcie_aer_correctable"] = n;
+    if (r.measuredSeconds > 0) rep.values["pcie_aer_correctable_per_hour"] = n / (r.measuredSeconds / 3600.0);
+  }
+  if (r.aerDev.haveUncorrectable() || r.aerPort.haveUncorrectable()) {
+    rep.values["pcie_aer_uncorrectable"] = static_cast<double>(r.aerDev.uncorrectable() + r.aerPort.uncorrectable());
+  }
+  return rep;
+}
+
+// omitUnlessEveryDevice removes a key from every report unless every report
+// has it. A Sum over the devices that could be read, presented as the board's
+// total, would be an undercount nobody could see; absent, a gate fails closed.
+void omitUnlessEveryDevice(std::vector<devices::DeviceReport> *reports, const char *key) {
+  for (const auto &r : *reports) {
+    if (r.values.count(key) == 0) {
+      for (auto &x : *reports) x.values.erase(key);
+      std::fprintf(stderr, "# %s omitted: device %d could not report it\n", key, r.index);
+      return;
+    }
+  }
+}
+
+int wholeRun(const char *marker, int code, const std::string &why) {
+  // The RAS deltas as evidence on every path; a no-op once the pass path has
+  // already printed and judged them.
+  amdras::process().Close(stdout, nullptr);
+  std::printf("%s: %s\n", marker, why.c_str());
+  return code;
+}
+
+}  // namespace
+
+int main() {
+  // RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on a
+  // card this pod drove is a measured fault, so it turns a pass into a Fail.
+  amdras::process().Open();
+  // ── configuration ─────────────────────────────────────────────────────────
+  std::string err, warnings;
+  auto warn = [&](const std::string &w) {
+    if (!w.empty()) warnings += (warnings.empty() ? "" : "; ") + w;
+  };
+  Config cfg;
+  long durationSeconds = 0, corMax = 0;
+  const bool corSet = std::getenv("BURNIN_PCIE_AER_COR_MAX_PER_HOUR") != nullptr &&
+                      *std::getenv("BURNIN_PCIE_AER_COR_MAX_PER_HOUR") != '\0';
+  if (!envLong("BURNIN_DURATION_SECONDS", kDefaultDurationSeconds, &durationSeconds, &err) ||
+      !envLong("BURNIN_PCIE_SAMPLE_S", kDefaultSampleSeconds, &cfg.sampleSeconds, &err) ||
+      !envLong("BURNIN_PCIE_CHUNK_MIB", kDefaultChunkMiB, &cfg.chunkMiB, &err) ||
+      !envLong("BURNIN_PCIE_DOWNGRADE_SAMPLES", kDefaultConfirmSamples, &cfg.confirmSamples, &err) ||
+      !envLong("BURNIN_PCIE_WARMUP_S", kDefaultWarmupSeconds, &cfg.warmupSeconds, &err) ||
+      !envLong("BURNIN_PCIE_AER_COR_MAX_PER_HOUR", 0, &corMax, &err)) {
+    return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError, err);
+  }
+  if (corSet) cfg.corMaxPerHour = corMax;
+  if (cfg.sampleSeconds < 1 || cfg.chunkMiB < 1 || cfg.chunkMiB > 4096 || cfg.confirmSamples < 1) {
+    return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError,
+                    "BURNIN_PCIE_SAMPLE_S and BURNIN_PCIE_DOWNGRADE_SAMPLES must be at least 1, and "
+                    "BURNIN_PCIE_CHUNK_MIB between 1 and 4096");
+  }
+  cfg.sysfsRoot = pl::sysfsRoot(std::getenv("BURNIN_SYSFS_ROOT"));
+
+  // ── how many devices, and how ────────────────────────────────────────────
+  int visible = 0;
+  const hipError_t countErr = hipGetDeviceCount(&visible);
+  if (countErr != hipSuccess && countErr != hipErrorNoDevice) {
+    return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError,
+                    std::string("hipGetDeviceCount: ") + hipGetErrorString(countErr));
+  }
+  if (countErr == hipErrorNoDevice) visible = 0;
+  const devices::Budget budget =
+      devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::amdResources());
+  const devices::Plan plan = devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+  if (plan.outcome == devices::Plan::Fail) return wholeRun("PCIE_LINK_SOAK_FAIL", kExitFail, plan.message);
+  if (plan.outcome == devices::Plan::Skip) return wholeRun("PCIE_LINK_SOAK_SKIP", kExitSkip, plan.message);
+  if (plan.outcome == devices::Plan::Error) return wholeRun("PCIE_LINK_SOAK_ERROR", kExitError, plan.message);
+
+  // Concurrent by default: every device's link is held under load for the
+  // whole window at once, which is the shared root-complex and switch load a
+  // fleet's real workload puts on them. Sequential divides the window.
+  const char *concEnv = std::getenv("BURNIN_DEVICE_CONCURRENCY");
+  const devices::ConcurrencyChoice conc = devices::resolveConcurrency(concEnv, devices::Concurrency::All);
+  if (!conc.recognised) {
+    warn(std::string("BURNIN_DEVICE_CONCURRENCY=\"") + concEnv + "\" is neither \"all\" nor \"sequential\"; using all");
+  }
+  const long windowS = devices::deviceWindowSeconds(durationSeconds, plan.count, conc.mode);
+  // At least four samples per window, so the drift has something to read.
+  if (windowS > 0 && cfg.sampleSeconds > std::max(1L, windowS / 4)) {
+    warn("BURNIN_PCIE_SAMPLE_S=" + std::to_string(cfg.sampleSeconds) + " reduced to " +
+         std::to_string(std::max(1L, windowS / 4)) + " (a quarter of the device window)");
+    cfg.sampleSeconds = std::max(1L, windowS / 4);
+  }
+
+  std::printf("duration_requested_s=%ld\n", durationSeconds);
+  std::printf("pcie_sample_s=%ld\n", cfg.sampleSeconds);
+  std::printf("pcie_chunk_mib=%ld\n", cfg.chunkMiB);
+  std::printf("pcie_downgrade_samples=%ld\n", cfg.confirmSamples);
+  if (cfg.corMaxPerHour >= 0) std::printf("pcie_aer_cor_max_per_hour=%ld\n", cfg.corMaxPerHour);
+  if (!warnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(warnings).c_str());
+
+  // ── run ─────────────────────────────────────────────────────────────────
+  // The kernel log is watched from here, for the whole window, while the
+  // device threads copy: a link that drops off the bus mid-soak is a fatal
+  // Xid line before it is anything else.
+  kmsg::Watch watch;
+  kmsg::Tally tally;
+  auto drain = [&]() { watch.Collect([&](const kmsg::Record &r) { tally.ObserveAmdgpu(r); }); };
+  std::vector<DeviceResult> results(plan.count);
+  std::atomic<int> running{1};
+  std::thread worker([&]() {
+    if (conc.mode == devices::Concurrency::All) {
+      std::vector<std::thread> threads;
+      for (int i = 0; i < plan.count; ++i) threads.emplace_back(runDevice, i, std::cref(cfg), windowS, &results[i]);
+      for (auto &t : threads) t.join();
+    } else {
+      for (int i = 0; i < plan.count; ++i) runDevice(i, cfg, windowS, &results[i]);
+    }
+    running = 0;
+  });
+  while (running.load()) {
+    drain();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  worker.join();
+  drain();
+
+  // ── report ──────────────────────────────────────────────────────────────
+  for (const auto &r : results) {
+    if (r.index != 0) continue;
+    if (!r.name.empty()) std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(r.name).c_str());
+    if (!r.computeCap.empty()) std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(r.computeCap).c_str());
+    if (!r.busId.empty()) std::printf("pci_bus_id=%s\n", burnin::devices::sanitizeValue(r.busId).c_str());
+    if (r.link.watched) {
+      std::printf("pcie_link_expected=%s\n", pl::linkLabel(r.link.expected.gts, burnin::devices::sanitizeValue(r.link.expected.width)).c_str());
+      std::printf("pcie_link_worst=%s\n", pl::linkLabel(r.link.worstGTs, burnin::devices::sanitizeValue(r.link.worstWidth)).c_str());
+    }
+    if (!r.ends.portBdf.empty()) std::printf("pcie_upstream_port=%s\n", burnin::devices::sanitizeValue(r.ends.portBdf).c_str());
+  }
+
+  std::vector<devices::DeviceReport> reports;
+  std::vector<std::string> busIds;
+  for (const auto &r : results) {
+    if (!r.busId.empty()) busIds.push_back(r.busId);
+    if (r.measured) reports.push_back(toReport(r));
+  }
+  for (const char *k : {"pcie_link_downgrades", "pcie_link_degraded_samples", "pcie_link_samples",
+                        "pcie_aer_correctable", "pcie_aer_correctable_per_hour", "pcie_aer_uncorrectable",
+                        "pcie_bandwidth_drift_pct"}) {
+    omitUnlessEveryDevice(&reports, k);
+  }
+  static const std::vector<devices::FoldRule> kDeviceFold = {
+      {"pcie_bandwidth_min_gbs", devices::Fold::Min},
+      {"pcie_h2d_min_gbs", devices::Fold::Min},
+      {"pcie_d2h_min_gbs", devices::Fold::Min},
+      {"pcie_h2d_mean_gbs", devices::Fold::Min},
+      {"pcie_d2h_mean_gbs", devices::Fold::Min},
+      {"pcie_bandwidth_drift_pct", devices::Fold::Min},
+      {"pcie_copy_miscompares", devices::Fold::Sum},
+      {"pcie_link_downgrades", devices::Fold::Sum},
+      {"pcie_link_degraded_samples", devices::Fold::Sum},
+      {"pcie_link_samples", devices::Fold::Min},
+      {"pcie_aer_correctable", devices::Fold::Sum},
+      {"pcie_aer_correctable_per_hour", devices::Fold::Max},
+      {"pcie_aer_uncorrectable", devices::Fold::Sum},
+  };
+  const devices::Folded folded = devices::fold(reports, kDeviceFold, "pcie_bandwidth_min_gbs");
+  for (const auto &rule : kDeviceFold) {
+    if (auto it = folded.values.find(rule.key); it != folded.values.end()) {
+      const bool counter = rule.fold == devices::Fold::Sum || std::strcmp(rule.key, "pcie_link_samples") == 0;
+      std::printf(counter ? "%s=%.0f\n" : "%s=%.2f\n", rule.key, it->second);
+    }
+  }
+
+  // The kernel log, with the soak family's discipline: xid_source always; a
+  // count only from a watch that saw the whole window.
+  const bool xidClean = watch.Available() && !watch.Dropped();
+  const long fatalOn = tally.FatalOn(busIds), fatalElsewhere = tally.FatalElsewhere(busIds);
+  std::printf("xid_source=%s\n", watch.Available() ? "kmsg" : "none");
+  std::printf("xid_windows_watched=%d\n", xidClean ? 1 : 0);
+  if (xidClean) {
+    std::printf("xid_count=%ld\n", tally.xidCount);
+    if (tally.haveLastXidCode) std::printf("last_xid_code=%ld\n", tally.lastXidCode);
+  } else if (watch.Available()) {
+    std::printf("xid_log_dropped=1\n");
+  } else {
+    std::fprintf(stderr, "# kernel log not watched: %s\n", watch.Why().c_str());
+  }
+  if (xidClean || fatalOn > 0 || fatalElsewhere > 0) {
+    std::printf("xid_fatal_count=%ld\n", fatalOn);
+    std::printf("xid_fatal_other_devices=%ld\n", fatalElsewhere);
+    if (!tally.FatalLabel().empty()) std::printf("kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(tally.FatalLabel()).c_str());
+  }
+
+  devices::printFold(stdout, reports, visible, windowS, conc.mode, folded, /*spreads=*/{}, /*underMig=*/false);
+  if (reports.size() > 1) std::fputs(devices::renderPerDeviceArtifact(reports).c_str(), stdout);
+  std::vector<pl::DeviceSeries> series;
+  for (const auto &r : results) {
+    if (r.measured) series.push_back({r.index, &r.series});
+  }
+  if (!series.empty()) {
+    std::fputs(pl::renderSeriesArtifact(series, kSeriesBudgetBytes, static_cast<double>(cfg.sampleSeconds)).c_str(),
+               stdout);
+  }
+
+  std::vector<int> codes;
+  for (const auto &r : results) codes.push_back(r.exitCode);
+  // A fatal kernel-log line on a device under test is a measured fault on
+  // that device, whatever its copy loop concluded.
+  if (fatalOn > 0) codes.push_back(kExitFail);
+  // A device that declared itself out of scope (an integrated part with no PCIe
+  // link) beside measured ones is set aside, not allowed to turn the board into
+  // a Skip: the measured devices are judged, and the set-aside ones are counted
+  // (device_fold.h, combineDeviceOutcomes).
+  const devices::Combined outcome = devices::combineDeviceOutcomes(codes);
+  const int combined = outcome.code;
+  if (combined != kExitSkip) {
+    std::printf("devices_unjudged=%d\n", outcome.unjudged);
+    for (const auto &r : results) {
+      if (r.exitCode == kExitSkip) {
+        std::fprintf(stderr, "# device %d is not judged by this run: %s\n", r.index, r.reason.c_str());
+      }
+    }
+  }
+  if (combined == kExitPass) {
+    if (std::string why; amdras::process().Close(stdout, &why)) return wholeRun("PCIE_LINK_SOAK_FAIL", kExitFail, why);
+    std::printf("PCIE_LINK_SOAK_PASS\n");
+    return kExitPass;
+  }
+  std::string reasons;
+  for (const auto &r : results) {
+    if (r.exitCode == combined && !r.reason.empty()) {
+      reasons += (reasons.empty() ? "" : "; ") + ("device " + std::to_string(r.index) + ": " + r.reason);
+    }
+  }
+  if (combined == kExitFail && fatalOn > 0) {
+    reasons += (reasons.empty() ? "" : "; ") + std::to_string(fatalOn) + " fatal kernel-log line(s) on a device under test (" +
+               tally.FatalLabel() + ")";
+  }
+  if (reasons.empty()) reasons = "no device could be measured";
+  const char *marker = combined == kExitFail   ? "PCIE_LINK_SOAK_FAIL"
+                       : combined == kExitSkip ? "PCIE_LINK_SOAK_SKIP"
+                                               : "PCIE_LINK_SOAK_ERROR";
+  return wholeRun(marker, combined, reasons);
+}

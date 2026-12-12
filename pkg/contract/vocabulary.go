@@ -276,6 +276,33 @@ const (
 	// cannot pass as a full-memory test.
 	KindVRAMPattern TestKind = "vram-pattern"
 
+	// KindPCIeLinkSoak is a Node-scope soak of each accelerator's HOST LINK
+	// (#942): it holds host-to-device and device-to-host copies on every
+	// allocated device for its window while reading the link's current speed
+	// and width against what both ends are capable of, and the AER counters at
+	// both ends, from sysfs — every reading taken while a copy is in flight.
+	//
+	// PCIe faults (a link retraining down, a correctable-AER storm, an
+	// uncorrectable error) often appear only after sustained traffic and heat,
+	// and memory-bw measures the link once while host-health reads the
+	// counters once. The runner fails a confirmed downgrade, an uncorrectable
+	// AER error, a corrupted copy or a fatal kernel-log line on a device under
+	// test; it reports pcieBandwidthMinGBs (gate a floor calibrated per
+	// platform) and pcieAerCorrectablePerHour (gate a ceiling).
+	KindPCIeLinkSoak TestKind = "pcie-link-soak"
+	// KindGPUDirectStorage is a Node-scope GPUDirect Storage soak (#944): it
+	// writes a file from GPU memory to an NVMe (local or NVMe-oF) filesystem
+	// and reads it back into GPU memory through cuFile, verifies every word
+	// both on the device and with an independent host O_DIRECT read, and
+	// reports each device's minimum bandwidth, latency and errors.
+	//
+	// It REFUSES (Error) when the direct path is unavailable — cuFile's
+	// compatibility mode bounces through host memory, measures a memcpy, and
+	// would certify a path that is not there. cuFile is an NVIDIA
+	// redistributable, so the image ships none: the runner loads the HOST's
+	// libcufile from a hostPaths mount (runners/gpudirect-storage/README.md).
+	KindGPUDirectStorage TestKind = "gpudirect-storage"
+
 	// KindGemmSweep is a Node-scope GEMM across PRECISIONS, one execution per
 	// precision, selected by the `precision` variant axis.
 	//
@@ -318,6 +345,20 @@ const (
 	// for the worst post-ramp clock or ceiling for the peak post-ramp power to
 	// gate on. See runners/power-swing/power_swing.cu's header comment.
 	KindPowerSwing TestKind = "power-swing"
+
+	// KindP2PLinkSoak is a Node-scope soak of the GPU-to-GPU PEER LINKS
+	// (NVLink, XGMI/Infinity Fabric, or P2P over a PCIe switch) between every
+	// pair of the node's accelerators (#941). It round-robins peer copies over
+	// every directed link for the whole window, verifies every word that
+	// crosses, and reports the worst link's bandwidth floor, the spread
+	// across links and over time, and the link error counters.
+	//
+	// memory-bw measures the peer matrix once; nccl measures a collective
+	// that hides which link is slow. Neither holds the links for hours and
+	// names the one that degraded. A word arriving corrupted is a Fail; a
+	// pair with no peer path is an Error naming it. See
+	// runners/p2p-link-soak/README.md.
+	KindP2PLinkSoak TestKind = "p2p-link-soak"
 
 	// KindCPUBench is a Node-scope measurement of the HOST CPU (#542): double
 	// FMA throughput on the highest-capacity core alone and on every allowed
@@ -431,6 +472,7 @@ var BuiltInKinds = []TestKind{
 	KindRVSDiag,
 	KindThermalSoak,
 	KindPowerSwing,
+	KindP2PLinkSoak,
 	KindNCCL,
 	KindIBWriteBW,
 	KindGPUDirect,
@@ -445,6 +487,8 @@ var BuiltInKinds = []TestKind{
 	KindMemoryStress,
 	KindMemoryRetention,
 	KindVRAMPattern,
+	KindPCIeLinkSoak,
+	KindGPUDirectStorage,
 	KindCPUBench,
 	KindCPUSoak,
 	KindDiskSoak,
@@ -537,6 +581,11 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// exists specifically to find the parts that fail once they are warm.
 	KindFabricSoak: true,
 
+	// Peer copies over every NVLink/XGMI link back to back for the whole
+	// window: the link PHYs, the switches and the copy engines all run hot,
+	// and that is the condition a marginal lane fails in.
+	KindP2PLinkSoak: true,
+
 	// stressapptest for the whole window. Host RAM rather than the
 	// accelerator — which matters here rather than exempting it, because the
 	// watchdog reading this declaration judges the host CPU package too.
@@ -547,6 +596,11 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// real heat; the retention pause is a few seconds of a round, not the
 	// shape of the run.
 	KindVRAMPattern: true,
+
+	// Copies at full link rate on every device for its whole window, which is
+	// real heat in the copy engines, the host bridge and any switch between —
+	// the heat the kind exists to find link faults under.
+	KindPCIeLinkSoak: true,
 
 	// Every allowed core under FMA and then STREAM load for most of its window:
 	// the CPU package gets hot, which is what a node-local watchdog must read as
@@ -633,6 +687,7 @@ var soakKinds = map[TestKind]bool{
 	KindFabricSoak:   true,
 	KindMemoryStress: true,
 	KindCPUBench:     true,
+	KindP2PLinkSoak:  true,
 }
 
 // CanSoak reports whether spec.soak may segment this kind.

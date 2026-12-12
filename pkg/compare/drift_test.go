@@ -183,6 +183,56 @@ func TestTelemetrySeriesReadsEachDevicesPostWarmupClockAsWindowMeans(t *testing.
 	}
 }
 
+// p2pTelemetry renders p2p-link-soak's artifact the way
+// runners/p2p-link-soak/p2p_soak.h renderTelemetry does: a header, then one
+// line per (link, window).
+func p2pTelemetry(windows int, bw func(link string, w int) float64) string {
+	var b strings.Builder
+	b.WriteString("p2p_link_count=2\n")
+	b.WriteString(telemetryBegin + " application/x-ndjson-----\n")
+	fmt.Fprintf(&b, "{\"windowS\": 10.000, \"links\": 2, \"windows\": %d}\n", windows)
+	for _, l := range [][2]int{{0, 1}, {1, 0}} {
+		name := fmt.Sprintf("%d->%d", l[0], l[1])
+		for w := 0; w < windows; w++ {
+			fmt.Fprintf(&b, "{\"link\": \"%s\", \"src\": %d, \"dst\": %d, \"window\": %d, \"t\": %.1f, \"bwGBs\": %.3f}\n",
+				name, l[0], l[1], w, (float64(w)+0.5)*10, bw(name, w))
+		}
+	}
+	b.WriteString(artifactEnd + "\n")
+	b.WriteString("P2P_LINK_SOAK_PASS\n")
+	return b.String()
+}
+
+func TestTelemetrySeriesReadsEachP2PLinkAsWindowBandwidths(t *testing.T) {
+	// 0->1 holds 400 GB/s; 1->0 loses 10% across the soak.
+	log := p2pTelemetry(32, func(l string, w int) float64 {
+		if l == "1->0" {
+			return 400 - 40*float64(w)/31
+		}
+		return 400
+	})
+	ss, err := TelemetrySeries("p2p-link-soak", strings.NewReader(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ss) != 2 || ss[0].Key != "p2p-link-soak/bwGBs[link=0->1]" || ss[1].Key != "p2p-link-soak/bwGBs[link=1->0]" ||
+		len(ss[1].Values) != DriftWindows || ss[1].Metric != "p2pLinkMinBandwidthGBs" {
+		t.Fatalf("series = %+v", ss)
+	}
+	rs := Drift(ss, Options{DefaultTolerance: 0.01, Alpha: 0.05})
+	if r := driftOf(t, rs, "p2p-link-soak/bwGBs[link=0->1]"); r.Outcome != Steady {
+		t.Errorf("a held link: %+v", r)
+	}
+	if r := driftOf(t, rs, "p2p-link-soak/bwGBs[link=1->0]"); r.Outcome != Drifting || r.Cause != "falling, the worse direction" {
+		t.Errorf("a link losing 10%% over the soak: %+v", r)
+	}
+
+	broken := strings.Replace(log, "\"bwGBs\": 400.000}", "\"bwGBs\": null}", 1)
+	if _, err := TelemetrySeries("x", strings.NewReader(broken)); err == nil {
+		t.Error("a link line with no bandwidth was accepted")
+	}
+}
+
 func TestTelemetrySeriesRefusesABrokenRecord(t *testing.T) {
 	good := telemetry(1, 20, 2, func(int, int) float64 { return 2400 })
 	for name, in := range map[string]string{

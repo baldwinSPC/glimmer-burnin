@@ -223,15 +223,17 @@ func startJitter(run *burninv1alpha1.BurnInRun, testName, node string, bound tim
 
 // eligibleSince is when a test's first pods could first have been created: the
 // run's start, or the end of the latest other test, since tests run one after
-// another and the next one becomes eligible on every node at once.
-func eligibleSince(run *burninv1alpha1.BurnInRun, testName string) time.Time {
+// another and the next one becomes eligible on every node at once. same names
+// the tests that start WITH this one — itself, or every member of its
+// mixed-load stage — whose own ends must not move its start.
+func eligibleSince(run *burninv1alpha1.BurnInRun, same map[string]bool) time.Time {
 	var at time.Time
 	if run.Status.StartedAt != nil {
 		at = run.Status.StartedAt.Time
 	}
 	for i := range run.Status.Results {
 		res := &run.Status.Results[i]
-		if res.Name != testName && res.FinishedAt != nil && res.FinishedAt.After(at) {
+		if !same[res.Name] && res.FinishedAt != nil && res.FinishedAt.After(at) {
 			at = res.FinishedAt.Time
 		}
 	}
@@ -260,9 +262,23 @@ func (r *BurnInRunReconciler) gateLaunch(ctx context.Context, run *burninv1alpha
 	if err != nil {
 		return g, err
 	}
-	if shaped && s.StartJitterSeconds > 0 && attempt == 1 && !syncedTest(t) && len(nodes) > 0 {
-		due := eligibleSince(run, t.Name).Add(startJitter(run, t.Name, nodes[0], time.Duration(s.StartJitterSeconds)*time.Second))
-		if wait := due.Sub(r.now()); wait > 0 {
+	if shaped && s.StartJitterSeconds > 0 && attempt == 1 && len(nodes) > 0 {
+		// A mixed-load stage starts together: ONE draw keyed on the stage, from
+		// one eligibility instant, so every member's first pod on a node is due
+		// at the same moment. A draw per member would start the stage's loads
+		// up to startJitterSeconds apart, and the first would run that long
+		// alone. The run's ramp is the stage's shared warm-up. The stage is
+		// exempt or jittered as a whole (stageJitterExempt).
+		key, same, exempt := t.Name, map[string]bool{t.Name: true}, syncedTest(t)
+		if t.Stage != "" {
+			key = "stage/" + t.Stage
+			if p := pinnedPlanFor(ctx, run); p != nil {
+				same = stageMembers(p, t.Stage)
+				exempt = stageJitterExempt(run, p, t.Stage)
+			}
+		}
+		due := eligibleSince(run, same).Add(startJitter(run, key, nodes[0], time.Duration(s.StartJitterSeconds)*time.Second))
+		if wait := due.Sub(r.now()); wait > 0 && !exempt {
 			g.wait = wait
 			return g, nil
 		}

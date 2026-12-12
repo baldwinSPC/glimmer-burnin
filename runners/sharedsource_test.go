@@ -263,3 +263,23 @@ func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
 		}
 	}
 }
+
+// TestPCIeLinkHeaderIsSharedWithTheROCmSibling is the same promise for
+// pcie-link-soak (#942): the sysfs reading, the downgrade rule, the AER
+// deltas and the verdict are one implementation on both vendors, so the
+// fake-sysfs tests beside runners/pcie-link-soak cover the ROCm image too.
+func TestPCIeLinkHeaderIsSharedWithTheROCmSibling(t *testing.T) {
+	for _, name := range []string{"pcie_link.h", "device_fold.h"} {
+		a, err := os.ReadFile(filepath.Join("pcie-link-soak", name))
+		if err != nil {
+			t.Fatalf("pcie-link-soak/%s: %v", name, err)
+		}
+		b, err := os.ReadFile(filepath.Join("pcie-link-soak-rocm", name))
+		if err != nil {
+			t.Fatalf("pcie-link-soak-rocm/%s: %v — the ROCm sibling must carry the shared header, not its own", name, err)
+		}
+		if string(a) != string(b) {
+			t.Errorf("%s differs between pcie-link-soak and pcie-link-soak-rocm; copy the NVIDIA runner's over the other", name)
+		}
+	}
+}

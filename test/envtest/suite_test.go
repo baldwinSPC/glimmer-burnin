@@ -303,6 +303,16 @@ func (d *driver) script(testName string, s script) *driver {
 }
 
 func (d *driver) scriptFor(pod *corev1.Pod) script {
+	// "test#step" first: a pod a loop runs for a test (a node-cycle probe or
+	// action, a thermal cycle's health check) keyed by its step's last word.
+	if step := pod.Labels["burnin.glimmer.ai/cycle-step"]; step != "" {
+		if i := strings.LastIndex(step, "-"); i >= 0 {
+			step = step[i+1:]
+		}
+		if s, ok := d.scripts[pod.Labels["burnin.glimmer.ai/test"]+"#"+step]; ok {
+			return s
+		}
+	}
 	// "test@node" beats "test": a run whose nodes must answer differently.
 	if s, ok := d.scripts[pod.Labels["burnin.glimmer.ai/test"]+"@"+pod.Labels["burnin.glimmer.ai/node"]]; ok {
 		return s

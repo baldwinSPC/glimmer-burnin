@@ -1,0 +1,54 @@
+# PCIe link soak (#942): hold host-to-device and device-to-host copies on every
+# accelerator for the window while reading each link's speed and width and the
+# AER counters at both of its ends, every reading taken while a copy is in
+# flight.
+#
+# The three gates below are counters a healthy link holds at 0, safe on day
+# one. Two more belong in a fleet's profile once it has been CALIBRATED on the
+# platform, because the right numbers depend on it and this project ships no
+# guess:
+#
+#   - metric: pcieBandwidthMinGBs          # the slowest sample, either direction
+#     comparison: GreaterThanOrEqual
+#     value: "<calibrated floor>"
+#   - metric: pcieAerCorrectablePerHour    # a correctable-error storm
+#     comparison: LessThanOrEqual
+#     value: "<calibrated ceiling>"
+#
+# An integrated part (GB10, an APU) has no PCIe link between host and device
+# memory and declares a skip. The kernel-log watch needs /dev/kmsg, granted as
+# for the soak family (runners/thermal-soak/README.md); without it the run
+# still measures, and only xidEvents is omitted.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: pcie-link-soak
+spec:
+  kind: pcie-link-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    # No image is published yet for either vendor; build runners/pcie-link-soak
+    # and runners/pcie-link-soak-rocm and name them here. Both report the same
+    # metrics, so the gates below hold on either.
+    imagesByVendor:
+      - vendor: nvidia
+        image: ghcr.io/baldwinspc/glimmer-burnin-pcie-link-soak:REPLACE-ME
+      - vendor: amd
+        image: ghcr.io/baldwinspc/glimmer-burnin-pcie-link-soak-rocm:REPLACE-ME
+  thresholds:
+    - metric: pcieLinkDowngrades
+      comparison: Equal
+      value: "0"
+    - metric: pcieAerUncorrectable
+      comparison: Equal
+      value: "0"
+    - metric: pcieCopyMiscompares
+      comparison: Equal
+      value: "0"
+  resources:
+    limits:
+      # Request the whole board: the runner soaks every device it is handed,
+      # and only those, concurrently. Set this to the node's accelerator count
+      # — on an AMD fleet, amd.com/gpu instead.
+      nvidia.com/gpu: "8"

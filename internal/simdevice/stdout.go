@@ -106,6 +106,26 @@ var DeviceKinds = []DeviceKind{
 			Fold: []string{"vram_miscompares", "vram_bit_flips", "vram_faulty_ranges", "vram_coverage_pct",
 				"vram_tested_gb", "vram_pattern_rounds"}},
 	},
+	{Kind: contract.KindPCIeLinkSoak,
+		NVIDIA: &Runner{Dir: "pcie-link-soak", Source: "pcie_link_soak.cu", Marker: "PCIE_LINK_SOAK",
+			Fold: pcieLinkSoakFold},
+		AMD: &Runner{Dir: "pcie-link-soak-rocm", Source: "pcie_link_soak_rocm.cc", Marker: "PCIE_LINK_SOAK",
+			Fold: pcieLinkSoakFold},
+	},
+	{Kind: contract.KindGPUDirectStorage,
+		// NVIDIA only: the AMD equivalent (hipFile) is later work.
+		NVIDIA: &Runner{Dir: "gpudirect-storage", Source: "gpudirect_storage.cu", Marker: "GPUDIRECT_STORAGE",
+			Fold: []string{"gds_write_bandwidth_gbs", "gds_read_bandwidth_gbs", "gds_write_latency_us",
+				"gds_write_p99_latency_us", "gds_read_latency_us", "gds_read_p99_latency_us", "gds_miscompares",
+				"gds_host_miscompares", "gds_io_errors", "gds_verified_gb", "gds_passes"}},
+	},
+	{Kind: contract.KindP2PLinkSoak,
+		// The engine and its fold table are p2p_soak.h, shared byte for byte.
+		NVIDIA: &Runner{Dir: "p2p-link-soak", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold},
+		AMD:    &Runner{Dir: "p2p-link-soak-rocm", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold},
+		// Every key is a peer link's: one device has none.
+		PeerKeys: p2pLinkSoakFold,
+	},
 	{Kind: contract.KindMemoryBW,
 		// nvbandwidth iterates the devices itself, so the CUDA image has no
 		// fold table; its keys are memory_bw.cc's kCases.
@@ -117,6 +137,16 @@ var DeviceKinds = []DeviceKind{
 		PeerKeys: []string{"peer_read_bandwidth_gbs", "peer_write_bandwidth_gbs"},
 	},
 }
+
+// pcieLinkSoakFold is pcie-link-soak's kDeviceFold, the same in both images.
+var pcieLinkSoakFold = []string{"pcie_bandwidth_min_gbs", "pcie_h2d_min_gbs", "pcie_d2h_min_gbs",
+	"pcie_h2d_mean_gbs", "pcie_d2h_mean_gbs", "pcie_bandwidth_drift_pct", "pcie_copy_miscompares",
+	"pcie_link_downgrades", "pcie_link_degraded_samples", "pcie_link_samples", "pcie_aer_correctable",
+	"pcie_aer_correctable_per_hour", "pcie_aer_uncorrectable"}
+
+// p2pLinkSoakFold is p2p_soak.h's kDeviceFold.
+var p2pLinkSoakFold = []string{"p2p_link_min_bandwidth_gbs", "p2p_miscompares", "p2p_link_errors",
+	"p2p_link_uncorrected_errors"}
 
 // Runners is every image of this kind: the primary image per vendor, then Alt.
 func (k DeviceKind) Runners() []*Runner {

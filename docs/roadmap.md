@@ -107,7 +107,9 @@ scarce resource, which is time on silicon.
 | `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | in tree | — | in tree, not hardware-verified · [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | shipped (gfx1151) | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
+| `p2p-link-soak` | NVLink/XGMI peer links held for the soak, judged per directed link | Node | in tree | in tree | — | in tree, not hardware-verified · [#941] |
 | `vram-pattern` | Device memory patterns over the VRAM the soak never touches | Node | in tree | in tree | — | in tree, not hardware-verified · [#649] |
+| `pcie-link-soak` | Sustained host↔device copies with link speed/width and AER watch | Node | in tree | in tree | — | in tree, not hardware-verified · [#942] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
@@ -120,6 +122,7 @@ scarce resource, which is time on silicon.
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
 | `fabric-bw` | libfabric bandwidth and latency over any provider, plus sysfs link state | Pair | in tree | in tree | in tree | in tree (vendor-free), not yet run on hardware · [#685] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
+| `gpudirect-storage` | NVMe↔GPU memory through GPUDirect Storage, verified end to end; refuses without the direct path | Node | in tree (host libcufile) | later (hipFile) | — | in tree, not hardware-verified · [#944] |
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
@@ -344,6 +347,9 @@ version, never a re-push.
 [#764]: https://github.com/baldwinSPC/glimmer-burnin/issues/764
 [#680]: https://github.com/baldwinSPC/glimmer-burnin/issues/680
 [#649]: https://github.com/baldwinSPC/glimmer-burnin/issues/649
+[#942]: https://github.com/baldwinSPC/glimmer-burnin/issues/942
+[#944]: https://github.com/baldwinSPC/glimmer-burnin/issues/944
+[#941]: https://github.com/baldwinSPC/glimmer-burnin/issues/941
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139
 [#140]: https://github.com/baldwinSPC/glimmer-burnin/issues/140

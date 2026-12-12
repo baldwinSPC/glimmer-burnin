@@ -471,6 +471,14 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		}
 		return r.finalizeError(ctx, run, p.Sinks, err)
 	}
+	// A mixed-load stage whose members' summed requests a target cannot hold
+	// at once is refused now, while the run holds nothing (stages.go).
+	if err := r.checkStageFit(ctx, p); err != nil {
+		if !isConfigError(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finalizeError(ctx, run, p.Sinks, err)
+	}
 	// Scale-up domains: a Same-domain Pair or Group inside one domain, and no
 	// Rack or Group run taking only part of a domain.
 	if err := r.checkScaleUpDomains(ctx, p); err != nil {
@@ -808,6 +816,11 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	// manager's outbox lost — goes back into the outbox before anything else
 	// is sent, and a settled one has its marker cleared.
 	r.replayCheckpoint(ctx, run, p)
+	// The same for a Running or TestCompleted envelope still owed, and a
+	// settled one is struck off (issue #635).
+	if err := r.replayPendingDeliveries(ctx, run, p); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	pass, err := r.execute(ctx, run, p, !suspended(run))
 	if err != nil {
@@ -1077,6 +1090,14 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 				}
 				if isNodeCycle(&t.Spec) { // a loop across reboots: cycle.go
 					state, effect, err := r.advanceCycle(ctx, run, p, i, t, node, launch, busy, w)
+					if err != nil {
+						return out, err
+					}
+					apply(state, effect)
+					continue
+				}
+				if isThermalCycle(&t.Spec) { // load, cool-down, health: thermalcycle.go
+					state, effect, err := r.advanceThermalCycle(ctx, run, p, i, t, node, launch, busy, w)
 					if err != nil {
 						return out, err
 					}
@@ -1772,7 +1793,9 @@ func (r *BurnInRunReconciler) beginAttempt(
 // (faultWatchResult), which has a verdict but no ATTEMPT — no retry, no repeat,
 // no segment — and so takes the same verdict rules without the attempt
 // bookkeeping around them. A second decision point would be two answers to one
-// question, and the answer that matters is which hardware gets shipped.
+// question, and the answer that matters is which hardware gets shipped. (A
+// thermal cycle's health check reads attemptOutcome to judge its own pod, then
+// settles the soak through here.)
 func (r *BurnInRunReconciler) completeAttempt(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -1845,24 +1868,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	// attempt — a retry that then passes must not keep the gates its predecessor
 	// missed.
 	settle := func(final burninv1alpha1.RunPhase, msg string, metrics map[string]string, ev attemptEvidence) {
-		res.Phase = final
-		res.FinishedAt = &now
-		res.Message = msg
-		res.Metrics = metrics
-		res.Violations = ev.violations
-		res.NotEvaluated = ev.notEvaluated
-		res.Applied = ev.applied
-		res.Unmeasurable = ev.unmeasurable
-		// Each node's own readings from the deciding attempt, for a Pair or
-		// Group execution. Carried in memory to the BurnInResult records and
-		// never written into status (issue #121).
-		res.NodeMetrics = parsed.PerNode
-		recount(run)
-		r.verdictEvent(run, res, nodes)
-		// One completion per execution unit: the nodes are part of the event
-		// identity, or a second node's completion would dedupe away against
-		// the first's. A pair is one unit and gets one key naming both ends.
-		r.deliverTestCompleted(ctx, run, p.Sinks, res.Name+"/"+strings.Join(nodes, "+"))
+		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
 	}
 
 	switch phase {
@@ -1871,6 +1877,17 @@ func (r *BurnInRunReconciler) completeAttempt(
 			foldSegment(res, parsed)
 			publishContinuity(res)
 			if done, final, msg, aggEv := segmentVerdict(t, res, parsed); done {
+				if isThermalCycle(&t.Spec) && res.SegmentsCompleted >= res.SegmentsRequired {
+					// A thermal cycling soak (#943) still owes the last
+					// window's cool-down and health check, and the gates may
+					// read the loop's own metrics (thermalSwingMinC), which
+					// do not exist yet: concludeThermalCycle renders this same
+					// segmentVerdict once they do. AbortEarly, which fires
+					// before the last window, still settles here.
+					res.Message = fmt.Sprintf("segment %d/%d complete; the last cool-down and health check are next",
+						res.SegmentsCompleted, res.SegmentsRequired)
+					break
+				}
 				if final == burninv1alpha1.RunPassed {
 					// The one repeat a segmented test owes is the soak itself.
 					res.RepeatsCompleted = res.RepeatsRequired
@@ -1960,7 +1977,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 				res.SegmentsCompleted+1, message, res.Continuity.Interruptions, maxInterruptions(&t.Spec))
 			return
 		}
-		if res.ErrorRetries < retryOnErrorLimit(run) {
+		if res.ErrorRetries < retryLimitFor(run, t) { // a stage member: never (stages.go)
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
 			// repeat nor a segment: RepeatsCompleted and SegmentsCompleted are
@@ -2000,6 +2017,43 @@ func (r *BurnInRunReconciler) completeAttempt(
 		settle(burninv1alpha1.RunError, message, parsed.Metrics, ev)
 	}
 	recount(run)
+}
+
+// settleResult writes a terminal phase and its evidence onto a result and
+// delivers the completion. It is completeAttempt's settle, and the one other
+// caller is concludeThermalCycle, which renders the verdict completeAttempt
+// deferred for a thermal cycling soak through the same segmentVerdict.
+func (r *BurnInRunReconciler) settleResult(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	p *plan,
+	res *burninv1alpha1.TestResult,
+	nodes []string,
+	now metav1.Time,
+	final burninv1alpha1.RunPhase,
+	msg string,
+	metrics map[string]string,
+	ev attemptEvidence,
+	perNode map[string]map[string]string,
+) {
+	res.Phase = final
+	res.FinishedAt = &now
+	res.Message = msg
+	res.Metrics = metrics
+	res.Violations = ev.violations
+	res.NotEvaluated = ev.notEvaluated
+	res.Applied = ev.applied
+	res.Unmeasurable = ev.unmeasurable
+	// Each node's own readings from the deciding attempt, for a Pair or
+	// Group execution. Carried in memory to the BurnInResult records and
+	// never written into status (issue #121).
+	res.NodeMetrics = perNode
+	recount(run)
+	r.verdictEvent(run, res, nodes)
+	// One completion per execution unit: the nodes are part of the event
+	// identity, or a second node's completion would dedupe away against
+	// the first's. A pair is one unit and gets one key naming both ends.
+	r.deliverTestCompleted(ctx, run, p.Sinks, res.Name+"/"+strings.Join(nodes, "+"))
 }
 
 // foldSegment records one CLEAN segment against the soak's running aggregate.
@@ -2892,8 +2946,11 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		run.Annotations = map[string]string{}
 	}
 	run.Annotations[pendingDeliveryAnnotation] = string(phase)
-	// The verdict supersedes any checkpoint still owed.
+	// The verdict supersedes any checkpoint still owed, and every Running or
+	// TestCompleted envelope still owed: the terminal envelope carries them.
+	// The list is cleared in memory here and written with the verdict below.
 	r.dropCheckpoints(run, sinks)
+	dropPendingDeliveries(run)
 	if holds {
 		run.Annotations[terminatingAnnotation] = string(phase)
 	}

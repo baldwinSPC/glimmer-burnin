@@ -42,6 +42,10 @@ const (
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
 	powerSwingRocmDir  = "../power-swing-rocm"
+	pcieLinkDir        = "../pcie-link-soak"
+	pcieLinkRocmDir    = "../pcie-link-soak-rocm"
+	p2pLinkSoakDir     = "../p2p-link-soak"
+	p2pLinkSoakRocmDir = "../p2p-link-soak-rocm"
 	cpuBenchDir        = "../cpu-bench"
 )
 
@@ -119,7 +123,14 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
 		"power-swing-rocm":  powerSwingRocmDir,
-		"cpu-bench":         cpuBenchDir,
+		// Not soak engines, but the same window-scoped kernel-log watch (#942).
+		"pcie-link-soak":      pcieLinkDir,
+		"pcie-link-soak-rocm": pcieLinkRocmDir,
+		// Not soak_core engines, but the same kernel-log watch over their own
+		// peer-link soak window (#941).
+		"p2p-link-soak":      p2pLinkSoakDir,
+		"p2p-link-soak-rocm": p2pLinkSoakRocmDir,
+		"cpu-bench":          cpuBenchDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))

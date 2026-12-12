@@ -221,10 +221,29 @@ func (r *BurnInRunReconciler) nodeWatts(ctx context.Context, f *burninv1alpha1.F
 	return 0, false, nil
 }
 
+// facilityVerdict is what checkFacility decided about one run.
+type facilityVerdict struct {
+	// refuse is a refusal message: the run can never be counted, or can never
+	// fit, so waiting would only hold up every run behind it. Empty otherwise.
+	refuse string
+	// breach says why the run does not fit NOW, with no verdict on what to do
+	// about it: under spec.admission Queue the run waits, otherwise it is
+	// refused. Empty when the run fits.
+	breach string
+	// ahead is how many runs ahead of this one in admission order were counted.
+	ahead int
+}
+
 // checkFacility decides whether one more run fits under the facility ceilings,
 // counting every run ahead of it in admission order — the same order, and the
 // same uncached list, as the conflict check, so two runs racing for the last
-// slot cannot both take it. It returns a refusal message or "".
+// slot cannot both take it.
+//
+// Runs that are themselves still waiting count too, and that is what makes a
+// queue for facility headroom first-come first-served rather than a race: a
+// run created later counts every older waiter's load as though it were already
+// admitted, so it cannot take the headroom an older waiter is waiting for, and
+// a wide run is never starved by a stream of narrow ones.
 //
 // The message never names another run: the runs counted may belong to other
 // namespaces, and their names are not this namespace's business.
@@ -233,25 +252,41 @@ func (r *BurnInRunReconciler) checkFacility(
 	p *burninv1alpha1.BurnInPolicy,
 	run *burninv1alpha1.BurnInRun,
 	targets []string,
-) (string, error) {
+) (facilityVerdict, error) {
+	var v facilityVerdict
 	f := p.Spec.Facility
 	if f == nil || (f.MaxCordonedNodes == nil && f.MaxPowerWatts == nil) {
-		return "", nil
+		return v, nil
 	}
 
 	mine, unknown, err := r.runLoad(ctx, f, run, targets)
 	if err != nil {
-		return "", err
+		return v, err
 	}
 	if len(unknown) > 0 {
-		return fmt.Sprintf("refused: BurnInPolicy %q sets a facility power budget but gives no draw for node(s) %s, "+
+		v.refuse = fmt.Sprintf("refused: BurnInPolicy %q sets a facility power budget but gives no draw for node(s) %s, "+
 			"so this run cannot be counted against it. No node was cordoned",
-			p.Name, strings.Join(unknown, ", ")), nil
+			p.Name, strings.Join(unknown, ", "))
+		return v, nil
+	}
+	// A run over a ceiling on its own would wait forever, and every run
+	// behind it with it.
+	if c := f.MaxCordonedNodes; c != nil && mine.nodes > int(*c) {
+		v.refuse = fmt.Sprintf("refused: this run can drive %d node(s) at once, over the facility ceiling of %d in "+
+			"BurnInPolicy %q on its own, so it could never be admitted. No node was cordoned. Lower "+
+			"spec.maxConcurrentNodes and re-create the run", mine.nodes, *c, p.Name)
+		return v, nil
+	}
+	if c := f.MaxPowerWatts; c != nil && mine.watts > *c {
+		v.refuse = fmt.Sprintf("refused: this run can draw %dW at once, over the facility budget of %dW in "+
+			"BurnInPolicy %q on its own, so it could never be admitted. No node was cordoned. Lower "+
+			"spec.maxConcurrentNodes and re-create the run", mine.watts, *c, p.Name)
+		return v, nil
 	}
 
 	var runs burninv1alpha1.BurnInRunList
 	if err := r.uncached().List(ctx, &runs); err != nil {
-		return "", fmt.Errorf("list runs for facility admission: %w", err)
+		return v, fmt.Errorf("list runs for facility admission: %w", err)
 	}
 	var others facilityLoad
 	for i := range runs.Items {
@@ -261,30 +296,40 @@ func (r *BurnInRunReconciler) checkFacility(
 		}
 		load, unknownOther, err := r.runLoad(ctx, f, other, r.targetsOf(ctx, other))
 		if err != nil {
-			return "", err
+			return v, err
 		}
 		if len(unknownOther) > 0 {
-			// Fail closed: an admitted run on a node of unknown draw means the
-			// room's load is unknown, and a budget over an unknown is no budget.
-			return fmt.Sprintf("refused: BurnInPolicy %q sets a facility power budget but gives no draw for "+
-				"node(s) %s, which an already-admitted run is using, so the room's load cannot be counted",
-				p.Name, strings.Join(unknownOther, ", ")), nil
+			// Fail closed: a run ahead on a node of unknown draw means the
+			// room's load is unknown, and a budget over an unknown is no
+			// budget. It blocks admission until that run is gone.
+			v.breach = fmt.Sprintf("BurnInPolicy %q sets a facility power budget but gives no draw for "+
+				"node(s) %s, which a run ahead of this one is using, so the room's load cannot be counted",
+				p.Name, strings.Join(unknownOther, ", "))
+			v.ahead++
+			continue
+		}
+		if load.nodes > 0 {
+			v.ahead++
 		}
 		others.nodes += load.nodes
 		others.watts += load.watts
 	}
+	if v.breach != "" {
+		return v, nil
+	}
 
 	if c := f.MaxCordonedNodes; c != nil && others.nodes+mine.nodes > int(*c) {
-		return fmt.Sprintf("refused: admitting this run would have %d node(s) under burn-in at once across all runs "+
-			"(%d already admitted, %d for this run), over the facility ceiling of %d in BurnInPolicy %q. "+
-			"No node was cordoned. Re-create the run when load has come down",
-			others.nodes+mine.nodes, others.nodes, mine.nodes, *c, p.Name), nil
+		v.breach = fmt.Sprintf("admitting this run would have %d node(s) under burn-in at once across all runs "+
+			"(%d already admitted or ahead in the queue, %d for this run), over the facility ceiling of %d in "+
+			"BurnInPolicy %q", others.nodes+mine.nodes, others.nodes, mine.nodes, *c, p.Name)
+		return v, nil
 	}
 	if c := f.MaxPowerWatts; c != nil && others.watts+mine.watts > *c {
-		return fmt.Sprintf("refused: admitting this run would put %dW of burn-in load on the facility at once "+
-			"(%dW already admitted, %dW for this run), over the budget of %dW in BurnInPolicy %q. "+
-			"No node was cordoned. Re-create the run when load has come down",
-			others.watts+mine.watts, others.watts, mine.watts, *c, p.Name), nil
+		v.breach = fmt.Sprintf("admitting this run would put %dW of burn-in load on the facility at once "+
+			"(%dW already admitted or ahead in the queue, %dW for this run), over the budget of %dW in "+
+			"BurnInPolicy %q", others.watts+mine.watts, others.watts, mine.watts, *c, p.Name)
+		return v, nil
 	}
-	return "", nil
+	v.ahead = 0
+	return v, nil
 }

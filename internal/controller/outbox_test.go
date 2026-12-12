@@ -120,20 +120,24 @@ func TestOutbox_ASlowSinkDoesNotStallReconcile(t *testing.T) {
 	}
 	h.assertNoStrandedCordons()
 
-	// The sink comes back: the outbox delivers, wakes the run, and the next
-	// pass clears the marker.
+	// The sink comes back: the outbox delivers, wakes the run for each
+	// tracked delivery that settles (Running and TestCompleted are tracked
+	// too, issue #635), and a pass after the terminal one clears the marker.
 	close(release)
-	select {
-	case nn := <-woken:
-		if nn.Name != "run1" {
-			t.Errorf("woke %v, want run1", nn)
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case nn := <-woken:
+			if nn.Name != "run1" {
+				t.Errorf("woke %v, want run1", nn)
+			}
+		case <-deadline:
+			t.Fatal("the outbox never woke the run after its terminal delivery landed")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the outbox never woke the run after its terminal delivery landed")
-	}
-	h.reconcile("run1")
-	if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; pending {
-		t.Error("the terminal delivery landed but the run still says it is pending")
+		h.reconcile("run1")
+		if _, pending := h.run("run1").Annotations[pendingDeliveryAnnotation]; !pending {
+			break
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
