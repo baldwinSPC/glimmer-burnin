@@ -229,8 +229,6 @@ var conformanceMatrix = map[string]conformance{
 				"SIOCSIFFLAGS ioctl made directly",
 		},
 		gaps: map[caseID]string{
-			caseCounterUnreadable: "linkErrorsDelta is omitted when the interface's error counters cannot be read, " +
-				"but no test drives an unreadable counter; follow-up",
 			caseSIGTERM: "no SIGTERM handling; a link-flap window needs CAP_NET_ADMIN on a real non-management " +
 				"interface to reach",
 		},
@@ -328,10 +326,6 @@ var conformanceMatrix = map[string]conformance{
 				"dcgm-diag/fields_test.go:TestSampler_CounterResetIsUnmeasurableNotZero",
 			},
 			caseFaultMidWindow: {"dcgm-diag/verdict_test.go:TestVerdict_FailedSubtestIsFailNotError"},
-		},
-		gaps: map[caseID]string{
-			caseFewerDevices: "reads no device budget (BURNIN_RESOURCE_LIMITS is ignored), so a node DCGM sees " +
-				"one GPU short of its allocation is diagnosed on the survivors; follow-up",
 		},
 	},
 
@@ -974,4 +968,54 @@ func withEnv(env map[string]string, k, v string) map[string]string {
 	}
 	out[k] = v
 	return out
+}
+
+// ------------------------------------------- closed after the first pass ---
+//
+// Cases that close gaps the first matrix left open, kept in one block so the
+// rows above stay as they were.
+
+func init() {
+	// node-cycle's link-flap needs CAP_NET_ADMIN on a real non-management
+	// interface, so its unreadable counter is proven against fake links.
+	addDelegated("node-cycle", caseCounterUnreadable,
+		"node-cycle/main_test.go:TestLinkFlapOmitsAnUnreadableErrorCounter")
+
+	// dcgmi diagnoses every GPU the driver exposes, so a budget smaller than
+	// what DCGM sees is the expected shape. One it cannot read, or one larger
+	// than what DCGM sees, leaves the node unjudged.
+	addExec("dcgm-diag",
+		execCase{
+			id: caseFewerDevices, name: "allocated two GPUs, DCGM sees one",
+			env:    withEnv(dcgmEnv("{bin}/dcgmi"), "BURNIN_RESOURCE_LIMITS", "cpu=4,nvidia.com/gpu=2"),
+			setup:  fakeDcgmi("1 GPU found.", "exit 1", "exec /bin/cat {dir}/diag.json"),
+			want:   runner.VerdictError,
+			marker: `^DCGM_DIAG_ERROR: `,
+		},
+		execCase{
+			// Without the budget, an empty node known to carry a GPU would
+			// read as "should reach none" and Skip.
+			id: caseFewerDevices, name: "device budget unreadable",
+			env: withEnv(withEnv(dcgmEnv("{bin}/dcgmi"), "BURNIN_EXPECTED_ACCELERATORS", "1"),
+				"BURNIN_RESOURCE_LIMITS", "nvidia.com/gpu=one"),
+			setup:  fakeDcgmi("0 GPUs found.", "exit 1", "exec /bin/cat {dir}/diag.json"),
+			want:   runner.VerdictError,
+			marker: `^DCGM_DIAG_ERROR: BURNIN_RESOURCE_LIMITS is unusable`,
+		},
+	)
+}
+
+func addExec(dir string, cases ...execCase) {
+	row := conformanceMatrix[dir]
+	row.exec = append(row.exec, cases...)
+	conformanceMatrix[dir] = row
+}
+
+func addDelegated(dir string, id caseID, refs ...string) {
+	row := conformanceMatrix[dir]
+	if row.delegated == nil {
+		row.delegated = map[caseID][]string{}
+	}
+	row.delegated[id] = append(row.delegated[id], refs...)
+	conformanceMatrix[dir] = row
 }
