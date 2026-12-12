@@ -269,6 +269,11 @@ internal/kernsigstamp/ renders pkg/kernsig as host-health's Go copy and the soak
 runners/             per-TestKind runner images, one directory each
 config/crd|rbac|manager|samples/   generated manifests, the operator's own
                      Deployment, and examples
+internal/simdevice/  simulated nodes of every supported part for TESTS only:
+                     sysfs/procfs trees, an NVML-shaped nvidia-smi stand-in,
+                     injected faults, synthesised stdout for every
+                     device-runner kind and a container-runtime stand-in
+                     (#771). No kernel runs; no fake NVML library.
 test/envtest/        controller invariants against a real apiserver + etcd
 test/e2e/            the shipped manifests on a real kind cluster (tag `e2e`)
 ```
@@ -338,6 +343,10 @@ pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
                      fingerprint-probe carries a generated projection
                      (zz_hwcatalog.go): restamp with go run ./hack/hwcatalogstamp
                      NO Kubernetes dependency (hack/invariants).
+pkg/hwcatalog/predict/  `provenance: predicted` floors from catalog specs
+                     (`burnin predict`): at most half of peak, a measured
+                     reference may loosen and never tighten, a pass against
+                     one is "Passed (provisional thresholds)" (#767).
 pkg/kernsig/         the single table of kernel-log signatures: what a line
                      means, how bad it is, which PCI device it is about.
                      Runners carry generated copies (internal/kernsigstamp)

@@ -220,6 +220,42 @@ mirrors.
 
 ---
 
+## A suite file is trusted code
+
+`burnin run` starts privileged containers from whatever the suite names, as the
+user running it. Treat a suite file like a script: read it, and take it only
+from a source you trust. What the CLI adds is a refusal of the careless cases,
+before any container starts:
+
+- **Images.** A reference must be a plain registry reference (it cannot start
+  with `-`, so it can never be read as a runtime option) and must be pinned by
+  digest, `name@sha256:<64 hex>`. A tag is accepted only for the images this
+  project ships, or when you accept that exact reference with `--allow-image`.
+- **Signatures.** With `--cosign-key`, or `--cosign-identity` (or
+  `--cosign-identity-regexp`) plus `--cosign-issuer`, every image is checked
+  with `cosign verify` and the container runs the verified digest, not
+  whatever the tag points at a moment later. The CLI adds no dependency: it runs
+  `cosign` if it is on `PATH`, and **refuses to run** if verification was asked
+  for and it is not. See [verifying-images.md](verifying-images.md).
+- **Host mounts.** A source must be a clean absolute path under `/dev`, `/sys`,
+  `/opt` or `/mnt`, or a root you add with `--allow-host-path`, after symlinks
+  are followed. `/`, `/etc`, `/root`, `/boot`, `/proc`, `/run`, `/var/run`,
+  container-runtime state directories, any `*.sock` of a container runtime, and
+  any directory containing one of those (such as `/var`) are refused even if
+  allowed. Mounts are passed as `--mount type=bind,source=,target=`, so a path
+  cannot add runtime options.
+- **Results.** `--results-dir`, and what `report` and `sanitize` write, are
+  created `0700` with files `0600`, and a result is never written through a
+  symlink.
+
+- **Devices.** Only `/dev/kmsg`, `/dev/kfd`, `/dev/dri/renderD*` and `card*`,
+  `/dev/infiniband/*`, `/dev/nvidia*` and `/dev/nvidia-caps/*` may be passed to
+  the runtime; any other device node is refused.
+- **Pulls.** `--pull always|missing|never` (default `missing`) is passed to the
+  runtime. `never` is refused for an image not pinned by digest.
+
+---
+
 ## What the CLI does not deliver, and why
 
 `cmd/burnin/envelope_parity_test.go` holds a **ledger** — the exact list of
@@ -233,34 +269,103 @@ shrinks.
 | `Envelope.Cluster` | there is no apiserver; inventing a cluster ref would claim one that never existed |
 | `Envelope.Baseline` | a run-lifecycle mode the local engine does not have |
 | `Envelope.CancelReason` | a local run is one shot, driven by a person, cancelled by `^C` |
-| `TestResult.Segments` | see below — this one is a decision, not a gap |
 | `TestResult.Artifacts` | the artifact channel rides in a run-owned ConfigMap |
 
-### Segmented soaks run as ONE local execution, on purpose
+### Segmented soaks: one execution, unless the run is journalled
 
-`spec.soak.segmentSeconds` divides a long test into a sequence of shorter pods.
-It exists to **mitigate Kubernetes evictions**: a seven-day soak as a single
-604,800-second pod loses the whole week to one eviction or one node reboot,
-and with `retryOnErrorLimit` set the retry starts the week over from zero.
-Segmenting costs one segment instead.
+`spec.soak.segmentSeconds` divides a long test into a sequence of shorter pods
+so that an eviction or a reboot costs one segment instead of the week.
 
-A local run has no evictions to mitigate. There is no scheduler, no
-cluster-autoscaler, and no rolling manager update; the container runs until it
-exits or the person running it stops it. So `pkg/localrun` runs a segmented soak
-as **one execution for the whole duration** — asserted by
-`TestASegmentedSoakRunsAsOneLocalExecution`.
+Without `--results-dir` there is nowhere to keep what a segment established, so
+slicing would buy nothing: `pkg/localrun` runs the soak as **one execution for
+the whole duration** (`TestWithoutAJournalASoakIsStillOneExecution`).
 
-Slicing it here would buy nothing and cost something real. The segmented path's
-verdict comes from `AggregatedMetrics`, folded per metric by the `Aggregation`
-rule each name declares in `pkg/contract` — `Sum` for a windowed counter, `Last`
-for an NVML lifetime aggregate, `Min` for a floor, `Max` for a ceiling. Getting
-that wrong in the certifying direction is how a node with four remapped rows
-reads as twelve. A **second implementation of that fold** is exactly the drift
-the two-dispatcher design spends its tests preventing, and it would be written
-to serve a failure mode this path does not have.
+With `--results-dir` the run is journalled (below), and a bare host meets the
+failure segmenting exists for: an SSH session dropped, a reboot, a crash. So the
+soak runs as the operator runs it — one container per segment, each sized and
+deadlined to the segment, a segment's exit code alone deciding what that window
+means, the windows folded into the aggregate by the **same** `pkg/contract`
+fold the operator calls (`FoldMetrics`, per the `Aggregation` each metric
+declares), and the gates applied **once**, to the aggregate, after the last
+segment. A second implementation of that fold would be the drift the
+two-dispatcher design spends its tests preventing, so there is none:
+`internal/controller` calls the same function, and
+`internal/controller/soak_parity_test.go` holds the window arithmetic and the
+`spec.soak` refusals of the two paths to each other. The result carries
+`Segments` in the envelope, as the operator's does.
 
-A soak still soaks. `durationSeconds` is honoured in full; only the *pod
-lifecycle* machinery is absent.
+`spec.soak.abortEarly` is not applied here: such a soak runs to its last
+segment and reaches the same verdict later.
+
+---
+
+## Soaks that survive a dropped session and a reboot
+
+A run with `--results-dir` (and no `--role`/`--rank`) keeps a **journal** in the
+results directory from its first second:
+
+| Path | What it is |
+|---|---|
+| `journal.json` | what a resume needs: settled tests, the open test's progress, the attempt in flight. Replaced atomically — written to a temporary file, fsync'd, renamed, and the directory fsync'd — so a crash leaves the old state or the new, never half |
+| `sessions/NN/` | one per session (the run, then each resume). Every attempt's record is written once into `records/`, and the directory is **resealed after each one** |
+| `sessions/NN/CHAIN` | the hash of the previous session's `SHA256SUMS` as it was when this session continued it |
+
+**A hangup does not stop a run.** SIGHUP is ignored, a write to a terminal that
+has gone cannot kill the CLI, and the container runtime's client runs in its own
+process group so the terminal's signals never reach the container. To be free
+of the terminal altogether:
+
+```sh
+burnin run --detach -f suite.yaml --results-dir /var/lib/burnin/soak1 --max-interruptions 3
+```
+
+starts the run in a session of its own (stdin from `/dev/null`, output to
+`/var/lib/burnin/soak1.log`, or `--log FILE`) and returns once it has opened its
+journal. Under systemd instead:
+
+```sh
+systemd-run --unit burnin-soak --collect --same-dir \
+  burnin run -f suite.yaml --results-dir /var/lib/burnin/soak1 --max-interruptions 3
+journalctl -fu burnin-soak
+```
+
+**After a reboot, a crash or a stop, `burnin resume DIR` continues the run** —
+same run id, same suite and flags, from the directory the run was started in:
+
+- Tests that settled are not run again. A container the last session left
+  running is stopped by name first.
+- The attempt that was in flight is an **Error led by `HostInterrupted:`**,
+  this dispatcher's counterpart of the operator's `PodVanished`. On a soak it
+  is an *interruption*: paid for from `--max-interruptions` (the counterpart of
+  `spec.soak.maxInterruptions`) while that lasts, then from
+  `--retry-on-error`, exactly as the operator charges a pod lost to the
+  cluster, and the soak continues at the **same** segment — nothing a finished
+  segment measured is lost, nothing is counted twice. A runner's own Error is
+  never charged to the interruption budget, and a `Failed` soak is never
+  resumed past: its verdict is in the journal.
+- The soak's continuity is recorded under the operator's names —
+  `interruptions`, `lastInterruption`, `loadSeconds`, `maxLoadGapSeconds`,
+  `loadDutyPct`, `lastLoadEndedAt`, `resumedFrom`, `soakStartedAt` — on the
+  result in the journal and in every session record. A segment lost with its
+  session has no known end, so its gap is measured from when it **started**:
+  overstated, never understated.
+
+It **refuses**, changing nothing, when another session holds the directory (a
+lock the kernel drops however a session ends), when the run has finished, when
+the suite no longer resolves to the plan the run started with, when evidence an
+earlier session sealed has changed, and when **the machine's accelerators
+(vendor, device and PCI slot) or architecture differ** from the soak's start —
+continuing across that would be one verdict about two machines. A kernel or OS
+change across the reboot is recorded on the new session and allowed.
+
+**Sealing stays intact across the reboot.** Evidence from before it is sealed
+by its own session, as it was written; the resuming session records anything
+it had to seal late (a record written in the instant before the crash) and
+moves a stopped session's interim results into that session's `superseded/`.
+`burnin verify DIR` checks every session against its own seal, walks the
+`CHAIN`, and checks the top-level `SHA256SUMS` written when the run ends — so a
+pre-reboot record changed afterwards fails its session's seal, and resealing
+that session to hide it breaks the chain instead.
 
 ---
 
@@ -344,13 +449,25 @@ than reporting a fabric fault. If the test declares a `tcpSocket`
 A collective needs N machines, and none of them has to be in a cluster.
 
 ```sh
-spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --node spark-a --results-dir r/
-spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --root 10.0.0.11 --node spark-b --results-dir r/
-spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --root 10.0.0.11 --node spark-c --results-dir r/
+spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --collective-id "$ID" --node spark-a --results-dir r/
+spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --collective-id "$ID" --root 10.0.0.11 --node spark-b --results-dir r/
+spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --collective-id "$ID" --root 10.0.0.11 --node spark-c --results-dir r/
 
-# then, with every rank's ranks/rank-NN.json copied into one directory:
-$ burnin merge --results-dir merged/ --nranks 3
+# then, with each rank's whole (sealed) results directory copied here:
+$ burnin merge --results-dir a/ --results-dir b/ --results-dir c/ --nranks 3
 ```
+
+`$ID` is one string chosen once per run (for example `uuidgen`) and given to
+every rank; `--rank` without `--collective-id` is refused. `burnin merge`
+refuses a rank whose directory fails `burnin verify` (unsealed or edited), and
+records whose collective ids are missing or differ, so a record from an earlier
+run cannot be folded into this verdict. Give each rank its own results
+directory: ranks sealing one shared directory overwrite each other's seal.
+
+`--allow-unsealed` is the explicit opt-out for hand-copied `rank-NN.json` files.
+Each input that fails verification is still named in a warning, and listed in
+`merge-inputs.json` beside the merged envelope, under the merged directory's
+seal, so the result says it rests on records nobody can verify.
 
 **There is no `--role`, and that is not an omission.** Group scope has no roles.
 The contract is `BURNIN_RANK`, `BURNIN_NRANKS`, `BURNIN_ROOT_HOST` and

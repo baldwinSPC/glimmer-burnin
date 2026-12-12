@@ -25,17 +25,13 @@ func TestAGroupOnlyDeviceIsNamedUntilItsGroupIsAdded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	orig := amdDeviceNodes
-	amdDeviceNodes = func() []string { return []string{kfd, open} }
-	defer func() { amdDeviceNodes = orig }()
-
 	gid := int64(os.Getgid())
-	gaps := DeviceGroupGaps(RunSpec{GPUAccess: GPUAMD})
+	gaps := DeviceGroupGaps(RunSpec{Devices: []string{kfd, open}})
 	if len(gaps) != 1 || !strings.Contains(gaps[0], kfd) || strings.Contains(gaps[0], open) ||
 		!strings.Contains(gaps[0], "supplementalGroups: ["+strconv.FormatInt(gid, 10)+"]") {
 		t.Fatalf("gaps = %q", gaps)
 	}
-	if gaps := DeviceGroupGaps(RunSpec{GPUAccess: GPUAMD, GroupAdd: []int64{gid}}); len(gaps) != 0 {
+	if gaps := DeviceGroupGaps(RunSpec{Devices: []string{kfd, open}, GroupAdd: []int64{gid}}); len(gaps) != 0 {
 		t.Errorf("group added and still reported: %q", gaps)
 	}
 	// A CPU-only test is handed no AMD nodes, so it has nothing to report.

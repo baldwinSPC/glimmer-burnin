@@ -1,13 +1,13 @@
 # CALIBRATED from 5 run(s) on 1 node(s) (gpu-01) on 2026-12-11, replacing a predicted profile.
 # Every threshold below was derived from those measurements by this rule:
 #   floor=p5-max(k*1.4826*MAD,margin*|median|); ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0
-# Inputs: sha256:63c6aeab9fc0d0f1e5af98639f91a614ac5b3dbd9769d00c5a6e7c14afcddd23
+# Inputs: sha256:85efc82afe7f2d28203a078e60823cd159d23c70bad9c0c757658e4423828801
 # Comments in the predicted file are not carried over; its basis is in the burnin.glimmer.ai/predicted-basis annotation.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile
 metadata:
   annotations:
-    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"nvidia:0x2330","date":"2026-12-11","inputsDigest":"sha256:63c6aeab9fc0d0f1e5af98639f91a614ac5b3dbd9769d00c5a6e7c14afcddd23","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"nvidia:0x2330","date":"2026-12-11","inputsDigest":"sha256:85efc82afe7f2d28203a078e60823cd159d23c70bad9c0c757658e4423828801","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
       ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"}'
     burnin.glimmer.ai/provenance: calibrated
   name: precision
@@ -34,7 +34,7 @@ apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
   annotations:
-    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"nvidia:0x2330","date":"2026-12-11","inputsDigest":"sha256:63c6aeab9fc0d0f1e5af98639f91a614ac5b3dbd9769d00c5a6e7c14afcddd23","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"nvidia:0x2330","date":"2026-12-11","inputsDigest":"sha256:85efc82afe7f2d28203a078e60823cd159d23c70bad9c0c757658e4423828801","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
       ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"}'
     burnin.glimmer.ai/provenance: calibrated
   name: gemm

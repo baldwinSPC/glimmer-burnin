@@ -268,3 +268,39 @@ func TestOutcome_NotEvaluatedMessageIsEmptyWhenEverythingRan(t *testing.T) {
 		t.Errorf("NotEvaluatedMessage = %q, want empty", msg)
 	}
 }
+
+// A vendor-neutral alias gates on its canonical metric, and the outcome names
+// the threshold as the author wrote it.
+func TestEvaluateResolvesVendorNeutralAliases(t *testing.T) {
+	metrics := map[string]string{"smClockMHz": "1500", "xidEvents": "0"}
+	pass := Evaluate(metrics, nil, []contract.Threshold{
+		th("coreClockMHz", contract.GTE, "1400"),
+		th("acceleratorFaultEvents", contract.EQ, "0"),
+	})
+	if !pass.Passed {
+		t.Fatalf("aliases did not read their canonical values: %+v", pass.Violations)
+	}
+
+	fail := Evaluate(metrics, nil, []contract.Threshold{th("coreClockMHz", contract.GTE, "1800")})
+	if fail.Passed || len(fail.Violations) != 1 {
+		t.Fatalf("want one violation, got %+v", fail)
+	}
+	if v := fail.Violations[0]; v.Metric != "coreClockMHz" || v.Kind != KindUnsatisfied {
+		t.Errorf("violation = %+v, want the alias named and an unsatisfied comparison", v)
+	}
+
+	// The canonical name keeps working.
+	if out := Evaluate(metrics, nil, []contract.Threshold{th("smClockMHz", contract.GTE, "1400")}); !out.Passed {
+		t.Errorf("canonical name stopped working: %+v", out.Violations)
+	}
+
+	// Unmeasurable and absent resolve the same way and still fail closed.
+	out := Evaluate(map[string]string{}, unmeasured("gpuTempC"), []contract.Threshold{th("acceleratorTempC", contract.LTE, "90")})
+	if out.Passed || out.Violations[0].Kind != KindUnmeasurableRequired {
+		t.Errorf("unmeasurable canonical under an alias = %+v, want KindUnmeasurableRequired", out)
+	}
+	out = Evaluate(map[string]string{}, nil, []contract.Threshold{th("acceleratorTempC", contract.LTE, "90")})
+	if out.Passed || out.Violations[0].Kind != KindNotReported {
+		t.Errorf("absent canonical under an alias = %+v, want KindNotReported", out)
+	}
+}

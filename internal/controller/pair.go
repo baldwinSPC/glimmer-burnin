@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -292,6 +293,9 @@ func (r *BurnInRunReconciler) startPair(
 	if !launch {
 		return advancePending, none, nil
 	}
+	if paused, changed := r.pauseSegment(ctx, run, resultFor(run, t.Name, nodes[0]), nodes); paused {
+		return advancePending, advanceEffect{dirty: changed}, nil
+	}
 
 	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
@@ -302,6 +306,9 @@ func (r *BurnInRunReconciler) startPair(
 	if gateErr != nil || gate.wait > 0 {
 		return advancePending, gate.effect(), gateErr
 	}
+
+	// Admitted: a soak resumed from an earlier run opens its result now.
+	r.resumeSoak(ctx, run, t, nodes)
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {
@@ -478,6 +485,13 @@ func (r *BurnInRunReconciler) harvestPair(
 					pairRoleClient, clientNode, clientPod.Status.Phase, pendingDetail(clientPod)),
 			})
 			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{serverPod, clientPod}}, nil
+		}
+		if podStarted(clientPod) {
+			// The client prints the pair's heartbeat, as it prints its numbers.
+			if verdict, ended := r.liveVerdict(ctx, t, nodes, clientPod); ended {
+				r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, verdict)
+				return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{serverPod, clientPod}}, nil
+			}
 		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, serverPod)
 		// Checkpoint from the client, because that is where the numbers are.
@@ -727,10 +741,11 @@ func pairMessage(server, client pairSide) string {
 // pkg/verdict's job to decide what it means, not this function's.
 func missingThresholdMetric(res runner.Result, thresholds []burninv1alpha1.Threshold) bool {
 	for _, th := range thresholds {
-		if _, ok := res.Metrics[th.Metric]; ok {
+		key := contract.MeasuredKey(th.Metric, res.Metrics, res.Unmeasurable)
+		if _, ok := res.Metrics[key]; ok {
 			continue
 		}
-		if res.Unmeasurable[th.Metric] {
+		if res.Unmeasurable[key] {
 			continue
 		}
 		return true

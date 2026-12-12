@@ -274,6 +274,9 @@ func (r *BurnInRunReconciler) startGroup(
 	if !launch {
 		return advancePending, none, nil
 	}
+	if paused, changed := r.pauseSegment(ctx, run, resultFor(run, t.Name, nodes[0]), nodes); paused {
+		return advancePending, advanceEffect{dirty: changed}, nil
+	}
 
 	if !w.admits(busy, nodes) {
 		return advancePending, none, nil
@@ -284,6 +287,9 @@ func (r *BurnInRunReconciler) startGroup(
 	if gateErr != nil || gate.wait > 0 {
 		return advancePending, gate.effect(), gateErr
 	}
+
+	// Admitted: a soak resumed from an earlier run opens its result now.
+	r.resumeSoak(ctx, run, t, nodes)
 
 	svc := headlessServiceForRendezvous(run, index, attempt, t.Name)
 	if err := controllerutil.SetControllerReference(run, svc, r.Scheme); err != nil {
@@ -469,6 +475,13 @@ func (r *BurnInRunReconciler) harvestGroup(
 					len(stillRunning), len(nodes), strings.Join(stillRunning, ", ")),
 			})
 			return advanceHarvested, advanceEffect{dirty: true, kill: pods}, nil
+		}
+		if root != nil && podStarted(root) && !podTerminated(root) {
+			// The root prints the collective's heartbeat, as it reports for it.
+			if verdict, ended := r.liveVerdict(ctx, t, nodes, root); ended {
+				r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root, verdict)
+				return advanceHarvested, advanceEffect{dirty: true, kill: pods}, nil
+			}
 		}
 		_, opened := r.beginAttempt(run, t, nodes, attempt, root)
 		// Checkpoint from the root, because that is the conventional reporting
@@ -940,3 +953,9 @@ func dedupeStrings(in []string) []string {
 // combineRanks and combineNumeric moved to pkg/group, where cmd/burnin can
 // reach them: two dispatchers electing DIFFERENT values from the same rank
 // reports, under one metric name, is a fleet dashboard nobody can read.
+
+// podTerminated reports whether a pod's runner has exited.
+func podTerminated(pod *corev1.Pod) bool {
+	_, done, _, _ := podOutcome(pod)
+	return done
+}

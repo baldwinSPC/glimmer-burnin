@@ -8,7 +8,10 @@ package hwcatalog
 //
 // Units: memory in decimal GB and bandwidth in GB/s, as vendors state them;
 // link rates are bidirectional per link, which is the convention every source
-// below uses.
+// below uses. Peak throughput is dense TFLOPS per GPU; see Entry.PeakFP64Tflops
+// for when a sparse figure is halved. A precision a source does not list
+// (FP4 before Blackwell, FP64 on the workstation parts) is left unknown, not
+// recorded as zero: unknown does not mean unsupported.
 
 // Sources for the PCI IDs.
 const (
@@ -23,22 +26,30 @@ const (
 
 // Sources for NVIDIA parts.
 const (
-	srcRTX6000Ada  = "NVIDIA RTX 6000 Ada Generation datasheet (https://www.nvidia.com/content/dam/en-zz/Solutions/design-visualization/rtx-6000/proviz-print-rtx6000-datasheet-web-2504660.pdf)"
-	srcRTXProFam   = "NVIDIA RTX PRO 6000 Blackwell family page (https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000-family/)"
-	srcRTXProWS    = "NVIDIA RTX PRO 6000 Blackwell Workstation Edition page (https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000/)"
-	srcRTXProMaxQ  = "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition datasheet (https://www.nvidia.com/content/dam/en-zz/Solutions/products/workstations/professional-desktop-gpus/rtx-pro-6000-max-q/workstation-datasheet-blackwell-rtx-pro-6000-max-q-nvidia-us-5349650-web.pdf)"
-	srcRTXProSrv   = "NVIDIA RTX PRO 6000 Blackwell Server Edition page (https://www.nvidia.com/en-us/data-center/rtx-pro-6000-blackwell-server-edition/)"
-	srcH100        = "NVIDIA H100 page, specifications table (https://www.nvidia.com/en-us/data-center/h100/)"
-	srcH100PCIe    = "NVIDIA H100 PCIe GPU product brief PB-11133-001_v02 (https://www.nvidia.com/content/dam/en-zz/Solutions/gtcs22/data-center/h100/PB-11133-001_v01.pdf)"
-	srcH200        = "NVIDIA H200 page, specifications table (https://www.nvidia.com/en-us/data-center/h200/)"
-	srcHGX         = "NVIDIA HGX platform page, specifications table (https://www.nvidia.com/en-us/data-center/hgx/)"
-	srcDGXB200     = "NVIDIA DGX B200 page, specifications (https://www.nvidia.com/en-us/data-center/dgx-b200/)"
-	srcDGXB300     = "NVIDIA DGX B300 page, specifications (https://www.nvidia.com/en-us/data-center/dgx-b300/)"
-	srcGB200NVL72  = "NVIDIA GB200 NVL72 page, specifications (https://www.nvidia.com/en-us/data-center/gb200-nvl72/)"
-	srcGB300NVL72  = "NVIDIA GB300 NVL72 page, specifications (https://www.nvidia.com/en-us/data-center/gb300-nvl72/)"
-	srcDGXGBRack   = "NVIDIA DGX GB Rack Scale Systems User Guide, Hardware (https://docs.nvidia.com/dgx/dgxgb200-user-guide/hardware.html)"
-	srcDGXSpark    = "NVIDIA DGX Spark page, specifications and FAQ (https://www.nvidia.com/en-us/products/workstations/dgx-spark/)"
-	noteSM103      = "Compute capability 10.3: the native target is sm_103, not sm_100. Runner images that build only sm_100 cubins run here through CUDA's same-major binary compatibility, not natively; native sm_103 cubins are #774."
+	srcRTX6000Ada = "NVIDIA RTX 6000 Ada Generation datasheet (https://www.nvidia.com/content/dam/en-zz/Solutions/design-visualization/rtx-6000/proviz-print-rtx6000-datasheet-web-2504660.pdf)"
+	srcRTXProFam  = "NVIDIA RTX PRO 6000 Blackwell family page (https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000-family/)"
+	srcRTXProWS   = "NVIDIA RTX PRO 6000 Blackwell Workstation Edition page (https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000/)"
+	srcRTXProMaxQ = "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition datasheet (https://www.nvidia.com/content/dam/en-zz/Solutions/products/workstations/professional-desktop-gpus/rtx-pro-6000-max-q/workstation-datasheet-blackwell-rtx-pro-6000-max-q-nvidia-us-5349650-web.pdf)"
+	srcRTXProSrv  = "NVIDIA RTX PRO 6000 Blackwell Server Edition page (https://www.nvidia.com/en-us/data-center/rtx-pro-6000-blackwell-server-edition/)"
+	srcH100       = "NVIDIA H100 page, specifications table (https://www.nvidia.com/en-us/data-center/h100/)"
+	srcH100PCIe   = "NVIDIA H100 PCIe GPU product brief PB-11133-001_v02 (https://www.nvidia.com/content/dam/en-zz/Solutions/gtcs22/data-center/h100/PB-11133-001_v01.pdf)"
+	srcH200       = "NVIDIA H200 page, specifications table (https://www.nvidia.com/en-us/data-center/h200/)"
+	srcHGX        = "NVIDIA HGX platform page, specifications table (https://www.nvidia.com/en-us/data-center/hgx/)"
+	srcDGXB200    = "NVIDIA DGX B200 page, specifications (https://www.nvidia.com/en-us/data-center/dgx-b200/)"
+	srcDGXB300    = "NVIDIA DGX B300 page, specifications (https://www.nvidia.com/en-us/data-center/dgx-b300/)"
+	srcGB200NVL72 = "NVIDIA GB200 NVL72 page, specifications (https://www.nvidia.com/en-us/data-center/gb200-nvl72/)"
+	srcGB300NVL72 = "NVIDIA GB300 NVL72 page, specifications (https://www.nvidia.com/en-us/data-center/gb300-nvl72/)"
+	srcDGXGBRack  = "NVIDIA DGX GB Rack Scale Systems User Guide, Hardware (https://docs.nvidia.com/dgx/dgxgb200-user-guide/hardware.html)"
+	srcDGXSpark   = "NVIDIA DGX Spark page, specifications and FAQ (https://www.nvidia.com/en-us/products/workstations/dgx-spark/)"
+	noteSM103     = "Compute capability 10.3: the native target is sm_103, not sm_100. Runner images that build only sm_100 cubins run here through CUDA's same-major binary compatibility, not natively; native sm_103 cubins are #774."
+	// srcSparsity is the citation for halving a figure a vendor states "with
+	// sparsity" where the product's own page does not say so itself.
+	srcSparsity = "NVIDIA technical blog, Accelerating Inference with Sparsity Using the NVIDIA Ampere Architecture and NVIDIA TensorRT: " +
+		"2:4 structured sparsity lets Tensor Cores \"complete the same effective calculation in half the time\", so a with-sparsity figure is twice the dense rate " +
+		"(table 1: 312 dense vs 624 sparse FP16 TFLOPS) (https://developer.nvidia.com/blog/accelerating-inference-with-sparsity-using-ampere-and-tensorrt/)"
+	// hgxHalf and gbHalf quote the pages' own 2:1 notes.
+	hgxHalf        = "; the page's footnote: \"Specification in Sparse. Dense is 1/2 sparse spec shown.\""
+	gbHalf         = "; the page's footnote: \"Specification in sparse. Dense is one-half sparse spec shown.\""
 	noteNVL72Power = "Per-GPU power is left unknown: the NVL72 and HGX pages give only rack or system power, and the Blackwell Ultra blog's figure is the architecture's maximum, not this part's."
 )
 
@@ -51,6 +62,13 @@ const (
 	srcMI355X     = "AMD Instinct MI355X GPU brochure (https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/amd-instinct-mi355x-gpu-brochure.pdf)"
 	srcMI355XPlat = "AMD Instinct MI355X Platform brochure (https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/amd-instinct-miI355x-platform-brochure.pdf)"
 	srcROCmMI350  = "ROCm docs, AMD Instinct MI350 Series microarchitecture (https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi350.html)"
+	srcROCmMI300  = "ROCm docs, AMD Instinct MI300 Series microarchitecture, MI300X peak-performance table (https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi300.html)"
+
+	// The MI300X table gives FLOPS/clock/CU beside each peak, which is the
+	// hardware's dense rate; the MI350 table gives dense and sparse figures in
+	// separate columns. Both are read as dense without halving.
+	mi300Peak = srcROCmMI300 + ": peak TFLOPS from FLOPS/clock/CU, a dense rate"
+	mi350Peak = srcROCmMI350 + ", peak theoretical performance table: the figure beside, not the \"Sparsity\" one"
 )
 
 func ds[T comparable](v T, src string) Fact[T] {
@@ -78,6 +96,7 @@ var entries = []Entry{
 		Interconnect:        ds("none", srcRTX6000Ada+": NVIDIA NVLink: No"),
 		LinkCount:           ds(0, srcRTX6000Ada+": NVIDIA NVLink: No"),
 		AggregateLinkGBps:   ds(0, srcRTX6000Ada+": NVIDIA NVLink: No"),
+		PeakFP8Tflops:       dv(728.5, srcRTX6000Ada+": tensor performance 1457.0 TFLOPS, effective FP8 using sparsity; 1457.0 / 2 per "+srcSparsity),
 	},
 	{
 		Key: Key{VendorNVIDIA, 0x2bb1}, Model: "NVIDIA RTX PRO 6000 Blackwell Workstation Edition", IDSources: nvidiaIDs,
@@ -88,6 +107,7 @@ var entries = []Entry{
 		MaxPowerW:           ds(600, srcRTXProWS+": max power consumption 600 W"),
 		PCIeGen:             ds(5, srcRTXProFam+": PCIe Gen 5 x16"),
 		PCIeWidth:           ds(16, srcRTXProFam+": PCIe Gen 5 x16"),
+		PeakFP4Tflops:       dv(2000.0, srcRTXProWS+": 4000 AI TOPS, theoretical FP4 using sparsity; 4000 / 2 per "+srcSparsity),
 		Notes:               "No source consulted states NVLink support either way, so the interconnect is unknown.",
 	},
 	{
@@ -99,6 +119,7 @@ var entries = []Entry{
 		MaxPowerW:           ds(300, srcRTXProMaxQ+": total board power 300 W"),
 		PCIeGen:             ds(5, srcRTXProMaxQ+": PCIe 5.0 x16"),
 		PCIeWidth:           ds(16, srcRTXProMaxQ+": PCIe 5.0 x16"),
+		PeakFP4Tflops:       dv(1755.5, srcRTXProMaxQ+": 3511 AI TOPS, effective FP4 with sparsity; 3511 / 2 per "+srcSparsity),
 	},
 	{
 		Key: Key{VendorNVIDIA, 0x2bb5}, Model: "NVIDIA RTX PRO 6000 Blackwell Server Edition", IDSources: nvidiaIDs,
@@ -110,7 +131,9 @@ var entries = []Entry{
 		PCIeGen:             ds(5, srcRTXProFam+": PCIe Gen 5 x16"),
 		PCIeWidth:           ds(16, srcRTXProFam+": PCIe Gen 5 x16"),
 		Notes: "Lower memory bandwidth than the Workstation Edition (1597 vs 1792 GB/s) is what the vendor states, not a typo. " +
-			"The power limit is configurable from 400 W; the shipped default is not stated.",
+			"The power limit is configurable from 400 W; the shipped default is not stated. " +
+			"Peak TFLOPS are unknown: the page gives FP4 4 PF, FP8 2 PF, FP16/BF16 1 PF and TF32 234 TF without saying whether they are dense or with sparsity, " +
+			"and the Workstation Edition's own FP4 figure is a sparse one, so neither reading can be confirmed.",
 	},
 	{
 		Key: Key{VendorNVIDIA, 0x2331}, Model: "NVIDIA H100 PCIe", IDSources: nvidiaIDs,
@@ -128,7 +151,8 @@ var entries = []Entry{
 			Topology: ds("pairs of cards joined by three NVLink bridges, each pair under one CPU or PCIe switch", srcH100PCIe+", PCIe and NVLink topology"),
 		},
 		Notes: "The brief gives NVLink as 48 lanes at 100 Gbps; it does not state a link count, so link count and per-link rate are unknown. " +
-			"10de:2321 (H100 NVL) is a different part and is not catalogued.",
+			"10de:2321 (H100 NVL) is a different part and is not catalogued. " +
+			"Peak TFLOPS are unknown: the brief states none, and the H100 page's figures are for the SXM and NVL parts.",
 	},
 
 	// ---- NVIDIA Hopper SXM ------------------------------------------------
@@ -145,6 +169,10 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcNVLinkPage+": fourth generation, 18 links per GPU"),
 		LinkRateGBps:        dv(50, srcH100+": 900 GB/s NVLink over 18 links = 50 GB/s per link"),
 		AggregateLinkGBps:   ds(900, srcH100+", H100 SXM column: NVLink 900 GB/s"),
+		PeakFP64Tflops:      ds(34.0, srcH100+", H100 SXM column: FP64 34 teraFLOPS"),
+		PeakTF32Tflops:      dv(494.5, srcH100+", H100 SXM column: TF32 Tensor Core 989 teraFLOPS with sparsity; 989 / 2 per "+srcSparsity),
+		PeakBF16Tflops:      dv(989.5, srcH100+", H100 SXM column: BF16/FP16 Tensor Core 1,979 teraFLOPS with sparsity; 1979 / 2 per "+srcSparsity),
+		PeakFP8Tflops:       dv(1979.0, srcH100+", H100 SXM column: FP8 Tensor Core 3,958 teraFLOPS with sparsity; 3958 / 2 per "+srcSparsity),
 		Platform: Platform{
 			Name:        ds("HGX H100 / DGX H100", srcH100+", server options"),
 			GPUsPerNode: ds(8, srcH100+", server options: DGX H100 with 8 GPUs (HGX H100 with 4 or 8)"),
@@ -164,6 +192,10 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcNVLinkPage+": fourth generation, 18 links per GPU"),
 		LinkRateGBps:        dv(50, srcH200+": 900 GB/s NVLink over 18 links = 50 GB/s per link"),
 		AggregateLinkGBps:   ds(900, srcH200+", H200 SXM column: NVLink 900 GB/s"),
+		PeakFP64Tflops:      ds(34.0, srcH200+", H200 SXM column: FP64 34 TFLOPS"),
+		PeakTF32Tflops:      dv(494.5, srcH200+", H200 SXM column: TF32 Tensor Core 989 TFLOPS with sparsity; 989 / 2 per "+srcSparsity),
+		PeakBF16Tflops:      dv(989.5, srcH200+", H200 SXM column: BF16/FP16 Tensor Core 1,979 TFLOPS with sparsity; 1979 / 2 per "+srcSparsity),
+		PeakFP8Tflops:       dv(1979.0, srcH200+", H200 SXM column: FP8 Tensor Core 3,958 TFLOPS with sparsity; 3958 / 2 per "+srcSparsity),
 		Platform: Platform{
 			Name:        ds("HGX H200", srcH200+", server options"),
 			GPUsPerNode: ds(8, srcH200+", server options: HGX H200 with 4 or 8 GPUs; 8 is the reference"),
@@ -182,6 +214,11 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcNVLinkPage+": fifth generation, 18 links per GPU"),
 		LinkRateGBps:        dv(100, srcHGX+": 1.8 TB/s GPU-to-GPU over 18 links = 100 GB/s per link"),
 		AggregateLinkGBps:   ds(1800, srcHGX+", HGX B200: NVLink GPU-to-GPU bandwidth 1.8 TB/s"),
+		PeakFP64Tflops:      dv(37.0, srcHGX+", HGX B200: FP64/FP64 Tensor Core 296 TFLOPS over 8 GPUs"),
+		PeakTF32Tflops:      dv(1125.0, srcHGX+", HGX B200: TF32 Tensor Core 18 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
+		PeakBF16Tflops:      dv(2250.0, srcHGX+", HGX B200: FP16/BF16 Tensor Core 36 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
+		PeakFP8Tflops:       dv(4500.0, srcHGX+", HGX B200: FP8/FP6 Tensor Core 72 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
+		PeakFP4Tflops:       dv(9000.0, srcHGX+", HGX B200: FP4 Tensor Core 144 | 72 PFLOPS sparse | dense; 72 PFLOPS over 8 GPUs"),
 		Platform: Platform{
 			Name:        ds("HGX B200", srcHGX),
 			GPUsPerNode: ds(8, srcHGX+", HGX B200: 8x NVIDIA Blackwell SXM"),
@@ -209,6 +246,11 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcBWUltra+": NVLink 5, 18 links x 100 GB/s"),
 		LinkRateGBps:        ds(100, srcBWUltra+": NVLink 5, 18 links x 100 GB/s"),
 		AggregateLinkGBps:   ds(1800, srcHGX+", HGX B300: NVLink GPU-to-GPU bandwidth 1.8 TB/s"),
+		PeakFP64Tflops:      dv(1.25, srcHGX+", HGX B300: FP64/FP64 Tensor Core 10 TFLOPS over 8 GPUs"),
+		PeakTF32Tflops:      dv(1125.0, srcHGX+", HGX B300: TF32 Tensor Core 18 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
+		PeakBF16Tflops:      dv(2250.0, srcHGX+", HGX B300: FP16/BF16 Tensor Core 36 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
+		PeakFP8Tflops:       dv(4500.0, srcHGX+", HGX B300: FP8/FP6 Tensor Core 72 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
+		PeakFP4Tflops:       dv(13500.0, srcHGX+", HGX B300: FP4 Tensor Core 144 | 108 PFLOPS sparse | dense; 108 PFLOPS over 8 GPUs"),
 		Platform: Platform{
 			Name:        ds("HGX B300 / DGX B300", srcHGX),
 			GPUsPerNode: ds(8, srcDGXB300+": 8x NVIDIA Blackwell Ultra SXM"),
@@ -228,6 +270,11 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcNVLinkPage+": fifth generation, 18 links per GPU"),
 		LinkRateGBps:        dv(100, srcGB200NVL72+": 3.6 TB/s NVLink per superchip of 2 GPUs = 1.8 TB/s per GPU over 18 links"),
 		AggregateLinkGBps:   dv(1800, srcGB200NVL72+": 3.6 TB/s NVLink per superchip of 2 GPUs"),
+		PeakFP64Tflops:      dv(40.0, srcGB200NVL72+", superchip column: FP64/FP64 Tensor Core 80 TFLOPS per superchip of 2 GPUs"),
+		PeakTF32Tflops:      dv(1250.0, srcGB200NVL72+", superchip column: TF32 Tensor Core 5 PFLOPS sparse per 2 GPUs, halved"+gbHalf),
+		PeakBF16Tflops:      dv(2500.0, srcGB200NVL72+", superchip column: FP16/BF16 Tensor Core 10 PFLOPS sparse per 2 GPUs, halved"+gbHalf),
+		PeakFP8Tflops:       dv(5000.0, srcGB200NVL72+", superchip column: FP8/FP6 Tensor Core 20 PFLOPS sparse per 2 GPUs, halved"+gbHalf),
+		PeakFP4Tflops:       dv(10000.0, srcGB200NVL72+", superchip column: NVFP4 Tensor Core 40 | 20 PFLOPS sparse | dense; 20 PFLOPS per 2 GPUs, halved"+gbHalf),
 		Platform: Platform{
 			Name:        ds("GB200 NVL72", srcGB200NVL72),
 			GPUsPerNode: ds(4, srcDGXGBRack+": 18x 1RU compute trays, each with 2 Grace CPUs and 4 Blackwell GPUs"),
@@ -247,6 +294,11 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcBWUltra+": NVLink 5, 18 links x 100 GB/s"),
 		LinkRateGBps:        ds(100, srcBWUltra+": NVLink 5, 18 links x 100 GB/s"),
 		AggregateLinkGBps:   ds(1800, srcBWUltra+", table 1: NVLink GPU-GPU 1,800 GB/s"),
+		PeakFP64Tflops:      dv(1.39, srcGB300NVL72+": FP64 100 TFLOPS over 72 GPUs = 1.39 (rounded)"),
+		PeakTF32Tflops:      dv(1250.0, srcGB300NVL72+": TF32 Tensor Core 180 PFLOPS over 72 GPUs, stated with sparsity (\"all Tensor Core specifications are with sparsity unless otherwise noted\"); halved per "+srcSparsity),
+		PeakBF16Tflops:      dv(2500.0, srcGB300NVL72+": FP16/BF16 Tensor Core 360 PFLOPS over 72 GPUs, stated with sparsity; halved per "+srcSparsity),
+		PeakFP8Tflops:       dv(5000.0, srcGB300NVL72+": FP8/FP6 Tensor Core 720 PFLOPS over 72 GPUs, stated with sparsity; halved per "+srcSparsity),
+		PeakFP4Tflops:       dv(15000.0, srcGB300NVL72+": FP4 Tensor Core 1,440 | 1,080 PFLOPS, the second without sparsity; 1080 PFLOPS over 72 GPUs"),
 		Platform: Platform{
 			Name:        ds("GB300 NVL72", srcGB300NVL72),
 			GPUsPerNode: dv(4, srcGB300NVL72+": 72 GPUs per rack; "+srcDGXGBRack+": 18 compute trays per NVL72 rack; 72 / 18 = 4"),
@@ -266,6 +318,7 @@ var entries = []Entry{
 		MemoryType:          ds("LPDDR5X", srcDGXSpark+": coherent unified system memory"),
 		MemoryBandwidthGBps: ds(273, srcDGXSpark),
 		MaxPowerW:           ds(140, srcDGXSpark+": GB10 TDP 140 W, CPU and GPU together"),
+		PeakFP4Tflops:       dv(500.0, srcDGXSpark+": up to 1 PFLOP FP4, theoretical using the sparsity feature; 1000 / 2 per "+srcSparsity),
 		Platform: Platform{
 			Name:        ds("DGX Spark", srcDGXSpark),
 			GPUsPerNode: ds(1, srcDGXSpark+": one GB10 superchip per system"),
@@ -273,7 +326,8 @@ var entries = []Entry{
 		},
 		Notes: "Memory size is unknown per device ID: 128 GB and 64 GB (OEM) configurations share 10de:2e12. " +
 			"The GPU is on-package with the CPU, so a host PCIe link and a GPU-to-GPU interconnect do not apply and are left unknown. " +
-			"Power is the whole superchip's TDP, not a GPU board power.",
+			"Power is the whole superchip's TDP, not a GPU board power. " +
+			"Only an FP4 peak is published; the other precisions are unknown.",
 	},
 
 	// ---- AMD Instinct -------------------------------------------------------
@@ -290,6 +344,10 @@ var entries = []Entry{
 		LinkCount:           ds(7, srcMI300X+": scale-up Infinity Fabric links 7x 128 GB/s"),
 		LinkRateGBps:        ds(128, srcMI300X+": scale-up Infinity Fabric links 7x 128 GB/s"),
 		AggregateLinkGBps:   ds(896, srcMI300XPlat+": peak aggregate bidirectional Infinity Fabric bandwidth 896 GB/s"),
+		PeakFP64Tflops:      ds(81.7, mi300Peak+": vector FP64 81.7"),
+		PeakTF32Tflops:      ds(653.7, mi300Peak+": TF32 653.7"),
+		PeakBF16Tflops:      ds(1307.4, mi300Peak+": matrix BF16 (and FP16) 1307.4"),
+		PeakFP8Tflops:       ds(2614.9, mi300Peak+": matrix FP8 2614.9"),
 		Platform: Platform{
 			Name:        ds("AMD Instinct MI300X Platform (UBB 2.0)", srcMI300XPlat),
 			GPUsPerNode: ds(8, srcMI300XPlat+": 8 MI300X OAM GPUs per UBB"),
@@ -314,6 +372,7 @@ var entries = []Entry{
 			GPUsPerNode: ds(8, srcMI325X+": eight accelerators on a UBB 2.0"),
 			Topology:    ds("seven Infinity Fabric links per GPU, fully connecting eight GPUs", srcMI325X),
 		},
+		Notes: "Peak TFLOPS are unknown: the ROCm MI300 table covers only MI300X, and the MI325X data sheet could not be retrieved when they were catalogued.",
 	},
 	{
 		Key: Key{VendorAMD, 0x75a0}, Model: "AMD Instinct MI350X", IDSources: amdIDs,
@@ -328,11 +387,16 @@ var entries = []Entry{
 		LinkCount:           ds(7, srcMI350X+": scale-up Infinity Fabric links 7 x 144 GB/s"),
 		LinkRateGBps:        ds(144, srcMI350X+": scale-up Infinity Fabric links 7 x 144 GB/s"),
 		AggregateLinkGBps:   dv(1008, srcMI350X+": 7 links x 144 GB/s"),
+		PeakFP64Tflops:      ds(72.1, mi350Peak+": MI350X vector FP64 72.1 TF"),
+		PeakBF16Tflops:      ds(2300.0, mi350Peak+": MI350X matrix BF16 (and FP16) 2.3 PF"),
+		PeakFP8Tflops:       ds(4600.0, mi350Peak+": MI350X matrix OCP-FP8 4.6 PF"),
+		PeakFP4Tflops:       ds(9200.0, mi350Peak+": MI350X matrix MXFP6/MXFP4 9.2 PF"),
 		Platform: Platform{
 			Name:        ds("UBB 2.0, eight OAM modules", srcROCmMI350),
 			GPUsPerNode: ds(8, srcROCmMI350+": fully connected 8-GPU node topology"),
 			Topology:    ds("fully connected: each GPU linked directly to the other seven", srcROCmMI350),
 		},
+		Notes: "TF32 is unknown: the ROCm MI350 table lists no TF32 rate.",
 	},
 	{
 		Key: Key{VendorAMD, 0x75a3}, Model: "AMD Instinct MI355X", IDSources: amdIDs,
@@ -347,10 +411,15 @@ var entries = []Entry{
 		LinkCount:           ds(7, srcMI355X+": scale-up Infinity Fabric links 7 x 144 GB/s"),
 		LinkRateGBps:        ds(144, srcMI355X+": scale-up Infinity Fabric links 7 x 144 GB/s"),
 		AggregateLinkGBps:   dv(1008, srcMI355X+": 7 links x 144 GB/s"),
+		PeakFP64Tflops:      ds(78.6, mi350Peak+": MI355X vector FP64 78.6 TF"),
+		PeakBF16Tflops:      ds(2500.0, mi350Peak+": MI355X matrix BF16 (and FP16) 2.5 PF"),
+		PeakFP8Tflops:       ds(5000.0, mi350Peak+": MI355X matrix OCP-FP8 5.0 PF"),
+		PeakFP4Tflops:       ds(10000.0, mi350Peak+": MI355X matrix MXFP6/MXFP4 10 PF"),
 		Platform: Platform{
 			Name:        ds("AMD Instinct MI355X Platform (UBB 2.0)", srcMI355XPlat),
 			GPUsPerNode: ds(8, srcMI355XPlat+": eight GPUs on a UBB"),
 			Topology:    ds("Infinity Fabric mesh, each GPU linked directly to the other seven", srcMI355XPlat),
 		},
+		Notes: "TF32 is unknown: the ROCm MI350 table lists no TF32 rate.",
 	},
 }
