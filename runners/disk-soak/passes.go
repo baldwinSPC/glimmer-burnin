@@ -22,6 +22,7 @@ const alignment = 4096
 // unsafe is used only to read the address for that arithmetic.
 func alignedBuf(size int) []byte {
 	raw := make([]byte, size+alignment)
+	//nolint:gosec // read-only address arithmetic, see the comment above
 	off := int(uintptr(unsafe.Pointer(&raw[0])) % alignment)
 	if off != 0 {
 		off = alignment - off

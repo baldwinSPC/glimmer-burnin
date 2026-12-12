@@ -49,10 +49,16 @@ const gpuRuntime = "loads a vendor GPU runtime or tool that may write outside /t
 //
 // ReadOnlyRoot is true only for the runners whose whole process tree this
 // project builds and that were read for file writes: a Go or C++ binary, plus
-// iperf3 (which makes its buffer file under /tmp) and stressapptest.
+// iperf3 (which makes its buffer file under /tmp) and stressapptest. disk-io
+// and disk-soak write test files, but only under the directory named in their
+// *_PATH variable, a volume mounted through spec.runner.hostPaths that a
+// read-only root leaves writable; unset, they discover a mount or skip rather
+// than default to the root filesystem.
 var postures = map[contract.TestKind]Posture{
 	contract.KindCPUBench:         {ReadOnlyRoot: true, NonRoot: true},
+	contract.KindCPUSoak:          {ReadOnlyRoot: true, NonRoot: true},
 	contract.KindDiskIO:           {ReadOnlyRoot: true, NonRoot: true},
+	contract.KindDiskSoak:         {ReadOnlyRoot: true, NonRoot: true},
 	contract.KindFingerprintProbe: {ReadOnlyRoot: true, NonRoot: true},
 	contract.KindMemoryRetention:  {ReadOnlyRoot: true, NonRoot: true},
 	contract.KindMemoryStress:     {ReadOnlyRoot: true, NonRoot: true},
