@@ -195,6 +195,16 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 			Provenance: v.Provenance,
 		})
 	}
+	if s := r.Segments; s != nil {
+		// A soak the CLI journalled and ran in windows (#759): "40 of 288"
+		// must not arrive looking like "288 of 288". The CLI keeps every
+		// attempt, so nothing is truncated.
+		out.Segments = &contract.SegmentSummary{
+			Completed:      s.Completed,
+			Required:       s.Required,
+			SegmentSeconds: s.SegmentSeconds,
+		}
+	}
 	for _, n := range r.NotEvaluated {
 		out.NotEvaluated = append(out.NotEvaluated, contract.NotEvaluated{Metric: n.Metric, Reason: n.Reason})
 	}

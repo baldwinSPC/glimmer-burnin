@@ -16,8 +16,10 @@ case "$1" in
 run)
 	name=
 	prev=
+	window=
 	for a in "$@"; do
 		if [ "$prev" = --name ]; then name=$a; fi
+		case "$a" in BURNIN_DURATION_SECONDS=*) window=${a#BURNIN_DURATION_SECONDS=} ;; esac
 		prev=$a
 	done
 	: >"$state/running.$name"
@@ -31,6 +33,8 @@ run)
 		if [ "${STUB_TICKS:-0}" -gt 0 ] && [ "$n" -ge "$STUB_TICKS" ]; then
 			rm -f "$state/running.$name"
 			echo tflops=101
+			# A soak's implicit floor reads the window the runner says it ran.
+			if [ -n "$window" ]; then echo "elapsedS=$window"; fi
 			exit 0
 		fi
 		n=$((n + 1))

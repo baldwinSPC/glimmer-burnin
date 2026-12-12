@@ -64,6 +64,32 @@ FLAGS
   --sink-url        POST the envelope to this URL when the run finishes
   --sink-token-file file holding the bearer token — a file, never a flag, so the
                     credential is not in every process listing on the box
+  --detach          run in the background, in a session of its own, so a
+                    dropped SSH connection does not end it (needs --results-dir)
+  --log FILE        where a detached run writes its output
+                    (default: <results-dir>.log)
+  --max-interruptions N
+                    a soak's interruption budget: segments lost to a reboot, a
+                    crash or a stop, paid for before --retry-on-error (default 0)
+
+SOAKS THAT OUTLIVE THE SESSION
+
+  With --results-dir (and no --role or --rank) the run keeps a journal in the
+  results directory, fsync'd and replaced atomically, and a test with
+  spec.soak runs as the operator runs it: one container per segment, each
+  folded into the aggregate and sealed before the next starts. After a
+  reboot, a crash or a stop:
+
+    burnin resume DIR
+
+  continues at the next segment. The lost segment is charged as a
+  HostInterrupted interruption, the time the host sat idle is recorded as a gap
+  (continuity: maxLoadGapSeconds, loadDutyPct), and a host whose accelerators
+  or architecture changed is refused. A hangup (SIGHUP) does not stop a run.
+  To run under systemd instead of --detach:
+
+    systemd-run --unit burnin-soak --collect --same-dir \
+      burnin run -f suite.yaml --results-dir /var/lib/burnin/soak1
 
 VARIANTS
 
@@ -163,6 +189,10 @@ type runFlags struct {
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
+
+	detach           bool
+	logPath          string
+	maxInterruptions int
 }
 
 type multiFlag []string
@@ -170,7 +200,11 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
-func runRun(args []string) error {
+func runRun(args []string) error { return runRunWith(args, nil) }
+
+// runRunWith is `burnin run`, or a `burnin resume` of one: res is the journal
+// an earlier session left, re-opened and checked, or nil for a fresh run.
+func runRunWith(args []string, res *resumeRun) error {
 	var f runFlags
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -196,9 +230,26 @@ func runRun(args []string) error {
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
 	fs.BoolVar(&f.sink.insecure, "sink-insecure-skip-tls-verify", false, "development only")
 	fs.DurationVar(&f.sink.timeout, "sink-timeout", 30*time.Second, "per-attempt timeout")
+	fs.BoolVar(&f.detach, "detach", false, "run in the background, surviving the session")
+	fs.StringVar(&f.logPath, "log", "", "where a detached run writes its output")
+	fs.IntVar(&f.maxInterruptions, "max-interruptions", 0, "a soak's interruption budget")
 
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if res != nil {
+		// The directory the person named is the one being resumed, wherever
+		// the first session was told to write.
+		f.resultsDir = res.dir
+	}
+	if f.maxInterruptions < 0 {
+		return exitWith(exitError, fmt.Errorf("--max-interruptions must not be negative"))
+	}
+	if f.detach && os.Getenv(detachedEnv) == "" {
+		if f.resultsDir == "" {
+			return exitWith(exitError, fmt.Errorf("--detach needs --results-dir: a run nobody is watching must file its results somewhere"))
+		}
+		return startDetached(append([]string{"run"}, withoutDetach(args)...), f.resultsDir, f.logPath)
 	}
 	if len(f.files) == 0 {
 		fs.Usage()
@@ -287,7 +338,7 @@ func runRun(args []string) error {
 
 	for _, t := range resolved.Tests {
 		if spec, err := localrun.Translate(resolved, t); err == nil && spec.GPUAccess == localrun.GPUAMD {
-			if err := localrun.AMDPreflight(); err != nil {
+			if err := amdPreflight(); err != nil {
 				return exitWith(exitError, fmt.Errorf("%s: %w", t.Name, err))
 			}
 			break
@@ -301,6 +352,10 @@ func runRun(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A hangup is not a request to stop. An SSH session that drops sends one,
+	// and before #759 it ended the CLI while the container ran on with nobody
+	// to harvest it. A write to a terminal that is gone must not end it either.
+	survivesHangup()
 
 	fmt.Fprintf(os.Stderr, "burnin: %d test(s) on %s via %s\n", len(resolved.Tests), node, rt.Name())
 	if rz != nil && rz.Role == localrun.RoleServer {
@@ -311,9 +366,35 @@ func runRun(args []string) error {
 	// checkpoint and the final verdict carry it, so a consumer can join a
 	// soak's progress to its outcome — which is the entire point of publishing
 	// progress at all.
-	id, err := NewRunIdentity(node)
-	if err != nil {
-		return exitWith(exitError, err)
+	var id *RunIdentity
+	var journal *fileJournal
+	journalled := f.resultsDir != "" && rz == nil
+	if res != nil {
+		journal = res.j
+		if digest, err := planDigest(resolved); err != nil || digest != journal.st.PlanDigest {
+			return exitWith(exitError, fmt.Errorf("the suite no longer resolves to the plan this run started with "+
+				"(it was edited, or a variant or image changed); a soak cannot be continued under a different test"))
+		}
+		id = runIdentityOf(journal.st.Node, journal.st.RunUID, journal.st.Fingerprint)
+		if f := journal.st.InFlight; f != nil && f.Container != "" {
+			// A session that was killed outright never stopped its container;
+			// it must not burn alongside the segment that replaces it.
+			report, _ := rt.StopContainer(f.Container)
+			res.note.StoppedContainer = report
+		}
+		if err := journal.startSession(res.host, res.note); err != nil {
+			return exitWith(exitError, fmt.Errorf("opening a new session: %w", err))
+		}
+	} else {
+		if id, err = NewRunIdentity(node); err != nil {
+			return exitWith(exitError, err)
+		}
+		if journalled {
+			if journal, err = openFreshJournal(f.resultsDir, resolved, id, node, args, int32(f.maxInterruptions)); err != nil {
+				return exitWith(exitError, err)
+			}
+			defer journal.unlock()
+		}
 	}
 	// Every container carries the run's id, and one still running when the
 	// run is interrupted is stopped, with a line saying whether that was
@@ -324,13 +405,36 @@ func runRun(args []string) error {
 	hooks := Hooks(os.Stderr)
 	hooks.OnCheckpoint = checkpointHook(ctx, os.Stderr, id, resolved, sender, rz)
 
-	report, runErr := localrun.Run(ctx, resolved, rt, hooks)
+	opts := localrun.Options{MaxInterruptions: int32(f.maxInterruptions)}
+	if journal != nil {
+		opts.Journal = journal
+		opts.MaxInterruptions = journal.st.MaxInterruptions
+		if res != nil {
+			opts.Resume = journal.resumeState(res.cause, res.from)
+		}
+	}
+	report, runErr := localrun.RunWithOptions(ctx, resolved, rt, hooks, opts)
+	if journal != nil {
+		end, finished := "completed", runErr == nil && ctx.Err() == nil
+		switch {
+		case ctx.Err() != nil:
+			end = "stopped: " + stopReason()
+		case runErr != nil:
+			end = "stopped: " + runErr.Error()
+		}
+		if err := journal.endSession(end, finished); err != nil {
+			warn("the journal could not record how this session ended: %v", err)
+		}
+		if !finished {
+			fmt.Fprintf(os.Stderr, "burnin: the run is not over; continue it with: burnin resume %s\n", f.resultsDir)
+		}
+	}
 	if runErr != nil && ctx.Err() == nil {
 		return exitWith(exitError, runErr)
 	}
 
 	if f.resultsDir != "" {
-		if err := writeResults(f.resultsDir, report, rz, resolved); err != nil {
+		if err := writeResultsAs(f.resultsDir, id, report, rz, resolved); err != nil {
 			// The run happened and its verdict stands; failing to file it is
 			// worth saying loudly and is not a reason to discard the verdict.
 			warn("results were not written: %v", err)
@@ -602,6 +706,13 @@ func printSummary(rep localrun.Report) {
 		rep.Phase, rep.Summary.Passed, rep.Summary.Failed, rep.Summary.Errored, rep.Summary.Skipped)
 
 	for _, r := range rep.Results {
+		if s := r.Segments; s != nil {
+			// Whether a passing soak was a soak: how much of it burned, and how
+			// continuously.
+			c := s.Continuity
+			fmt.Printf("\n%s: %d/%d segment(s) of %ds; %d interruption(s); longest gap in load %ds; load duty %s%%\n",
+				r.Name, s.Completed, s.Required, s.SegmentSeconds, c.Interruptions, c.MaxLoadGapSeconds, orDash(c.LoadDutyPct))
+		}
 		if r.Phase == api.RunPassed || r.Phase == api.RunSkipped {
 			continue
 		}
@@ -615,6 +726,13 @@ func printSummary(rep localrun.Report) {
 			fmt.Printf("  [%s] %s — %s\n", v.Cause, v.Metric, v.Reason)
 		}
 	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // writeResults lays out a results directory.
@@ -642,6 +760,17 @@ func thresholdsByName(p localrun.Plan) map[string][]api.Threshold {
 }
 
 func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
+	id, err := NewRunIdentity(rep.Node)
+	if err != nil {
+		return err
+	}
+	return writeResultsAs(dir, id, rep, rz, p)
+}
+
+// writeResultsAs files a run's results under the identity its checkpoints and
+// its delivered verdict carry, so the filed envelope is about the SAME run —
+// across every session of a resumed one, too.
+func writeResultsAs(dir string, id *RunIdentity, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
 	if err := os.MkdirAll(filepath.Join(dir, "raw"), 0o755); err != nil {
@@ -708,7 +837,7 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 		return writeJSON(filepath.Join(dir, "sidecar", "server-record.json"), rec)
 	}
 
-	env, err := EnvelopeFor(rep)
+	env, err := id.Final(rep)
 	if err != nil {
 		return err
 	}
@@ -725,3 +854,7 @@ func writeJSON(path string, v any) error {
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
+
+// amdPreflight checks the host for AMD device nodes. A variable so a test that
+// simulates an AMD machine (internal/simdevice) can supply its own answer.
+var amdPreflight = localrun.AMDPreflight

@@ -379,6 +379,10 @@ anything that does not match starts from segment 1 with a message saying why.
 rather than `soak.resumeFrom` because what it names is a run, and a test
 definition is shared by every run that uses it.
 
+On a bare host, `burnin run --results-dir` segments a soak the same way, with
+the same fold, and `burnin resume` continues one after a reboot or a dropped
+session; see [bare-metal.md](bare-metal.md#soaks-that-survive-a-dropped-session-and-a-reboot).
+
 ---
 
 ## Reading a soak that ended badly

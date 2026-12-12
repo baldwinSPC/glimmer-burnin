@@ -154,34 +154,103 @@ shrinks.
 | `Envelope.Cluster` | there is no apiserver; inventing a cluster ref would claim one that never existed |
 | `Envelope.Baseline` | a run-lifecycle mode the local engine does not have |
 | `Envelope.CancelReason` | a local run is one shot, driven by a person, cancelled by `^C` |
-| `TestResult.Segments` | see below — this one is a decision, not a gap |
 | `TestResult.Artifacts` | the artifact channel rides in a run-owned ConfigMap |
 
-### Segmented soaks run as ONE local execution, on purpose
+### Segmented soaks: one execution, unless the run is journalled
 
-`spec.soak.segmentSeconds` divides a long test into a sequence of shorter pods.
-It exists to **mitigate Kubernetes evictions**: a seven-day soak as a single
-604,800-second pod loses the whole week to one eviction or one node reboot,
-and with `retryOnErrorLimit` set the retry starts the week over from zero.
-Segmenting costs one segment instead.
+`spec.soak.segmentSeconds` divides a long test into a sequence of shorter pods
+so that an eviction or a reboot costs one segment instead of the week.
 
-A local run has no evictions to mitigate. There is no scheduler, no
-cluster-autoscaler, and no rolling manager update; the container runs until it
-exits or the person running it stops it. So `pkg/localrun` runs a segmented soak
-as **one execution for the whole duration** — asserted by
-`TestASegmentedSoakRunsAsOneLocalExecution`.
+Without `--results-dir` there is nowhere to keep what a segment established, so
+slicing would buy nothing: `pkg/localrun` runs the soak as **one execution for
+the whole duration** (`TestWithoutAJournalASoakIsStillOneExecution`).
 
-Slicing it here would buy nothing and cost something real. The segmented path's
-verdict comes from `AggregatedMetrics`, folded per metric by the `Aggregation`
-rule each name declares in `pkg/contract` — `Sum` for a windowed counter, `Last`
-for an NVML lifetime aggregate, `Min` for a floor, `Max` for a ceiling. Getting
-that wrong in the certifying direction is how a node with four remapped rows
-reads as twelve. A **second implementation of that fold** is exactly the drift
-the two-dispatcher design spends its tests preventing, and it would be written
-to serve a failure mode this path does not have.
+With `--results-dir` the run is journalled (below), and a bare host meets the
+failure segmenting exists for: an SSH session dropped, a reboot, a crash. So the
+soak runs as the operator runs it — one container per segment, each sized and
+deadlined to the segment, a segment's exit code alone deciding what that window
+means, the windows folded into the aggregate by the **same** `pkg/contract`
+fold the operator calls (`FoldMetrics`, per the `Aggregation` each metric
+declares), and the gates applied **once**, to the aggregate, after the last
+segment. A second implementation of that fold would be the drift the
+two-dispatcher design spends its tests preventing, so there is none:
+`internal/controller` calls the same function, and
+`internal/controller/soak_parity_test.go` holds the window arithmetic and the
+`spec.soak` refusals of the two paths to each other. The result carries
+`Segments` in the envelope, as the operator's does.
 
-A soak still soaks. `durationSeconds` is honoured in full; only the *pod
-lifecycle* machinery is absent.
+`spec.soak.abortEarly` is not applied here: such a soak runs to its last
+segment and reaches the same verdict later.
+
+---
+
+## Soaks that survive a dropped session and a reboot
+
+A run with `--results-dir` (and no `--role`/`--rank`) keeps a **journal** in the
+results directory from its first second:
+
+| Path | What it is |
+|---|---|
+| `journal.json` | what a resume needs: settled tests, the open test's progress, the attempt in flight. Replaced atomically — written to a temporary file, fsync'd, renamed, and the directory fsync'd — so a crash leaves the old state or the new, never half |
+| `sessions/NN/` | one per session (the run, then each resume). Every attempt's record is written once into `records/`, and the directory is **resealed after each one** |
+| `sessions/NN/CHAIN` | the hash of the previous session's `SHA256SUMS` as it was when this session continued it |
+
+**A hangup does not stop a run.** SIGHUP is ignored, a write to a terminal that
+has gone cannot kill the CLI, and the container runtime's client runs in its own
+process group so the terminal's signals never reach the container. To be free
+of the terminal altogether:
+
+```sh
+burnin run --detach -f suite.yaml --results-dir /var/lib/burnin/soak1 --max-interruptions 3
+```
+
+starts the run in a session of its own (stdin from `/dev/null`, output to
+`/var/lib/burnin/soak1.log`, or `--log FILE`) and returns once it has opened its
+journal. Under systemd instead:
+
+```sh
+systemd-run --unit burnin-soak --collect --same-dir \
+  burnin run -f suite.yaml --results-dir /var/lib/burnin/soak1 --max-interruptions 3
+journalctl -fu burnin-soak
+```
+
+**After a reboot, a crash or a stop, `burnin resume DIR` continues the run** —
+same run id, same suite and flags, from the directory the run was started in:
+
+- Tests that settled are not run again. A container the last session left
+  running is stopped by name first.
+- The attempt that was in flight is an **Error led by `HostInterrupted:`**,
+  this dispatcher's counterpart of the operator's `PodVanished`. On a soak it
+  is an *interruption*: paid for from `--max-interruptions` (the counterpart of
+  `spec.soak.maxInterruptions`) while that lasts, then from
+  `--retry-on-error`, exactly as the operator charges a pod lost to the
+  cluster, and the soak continues at the **same** segment — nothing a finished
+  segment measured is lost, nothing is counted twice. A runner's own Error is
+  never charged to the interruption budget, and a `Failed` soak is never
+  resumed past: its verdict is in the journal.
+- The soak's continuity is recorded under the operator's names —
+  `interruptions`, `lastInterruption`, `loadSeconds`, `maxLoadGapSeconds`,
+  `loadDutyPct`, `lastLoadEndedAt`, `resumedFrom`, `soakStartedAt` — on the
+  result in the journal and in every session record. A segment lost with its
+  session has no known end, so its gap is measured from when it **started**:
+  overstated, never understated.
+
+It **refuses**, changing nothing, when another session holds the directory (a
+lock the kernel drops however a session ends), when the run has finished, when
+the suite no longer resolves to the plan the run started with, when evidence an
+earlier session sealed has changed, and when **the machine's accelerators
+(vendor, device and PCI slot) or architecture differ** from the soak's start —
+continuing across that would be one verdict about two machines. A kernel or OS
+change across the reboot is recorded on the new session and allowed.
+
+**Sealing stays intact across the reboot.** Evidence from before it is sealed
+by its own session, as it was written; the resuming session records anything
+it had to seal late (a record written in the instant before the crash) and
+moves a stopped session's interim results into that session's `superseded/`.
+`burnin verify DIR` checks every session against its own seal, walks the
+`CHAIN`, and checks the top-level `SHA256SUMS` written when the run ends — so a
+pre-reboot record changed afterwards fails its session's seal, and resealing
+that session to hide it breaks the chain instead.
 
 ---
 
