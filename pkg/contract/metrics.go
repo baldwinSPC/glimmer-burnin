@@ -885,7 +885,7 @@ var registry = map[string]Metric{
 	},
 	"ratedMemClockMHz": {
 		Name: "ratedMemClockMHz", Unit: UnitMegahertz,
-		Description:  "the part's nameplate memory clock, read back from the driver (nvmlDeviceGetMaxClockInfo, NVML_CLOCK_MEM) so memClockPct can be audited against its denominator — the same role ratedBoostClockMHz plays for sustainedClockPct; a nameplate constant identifies the SKU rather than its health, so gating on it fails a heterogeneous fleet for no hardware reason. Omitted, never fabricated, on a device whose driver does not answer the call",
+		Description:  "the part's nameplate memory clock, read back from the driver (nvmlDeviceGetMaxClockInfo, NVML_CLOCK_MEM) so memClockPct can be audited against its denominator — the same role ratedBoostClockMHz plays for sustainedClockPct (on AMD, the top level of pp_dpm_mclk); a nameplate constant identifies the SKU rather than its health, so gating on it fails a heterogeneous fleet for no hardware reason. n/a where the part has no memory clock to rate; never fabricated, and a read that fails for any other reason is a runner Error, not an omission",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -903,9 +903,9 @@ var registry = map[string]Metric{
 	},
 	"memClockPct": {
 		Name: "memClockPct", Unit: UnitPercent,
-		Description:  "device memory clock sustained under load, as a percentage of the part's rated memory clock — the memory-domain analog of sustainedClockPct, added to measure rather than assume the clockprobe README's claim that a power-delivery wedge caps only the compute clock and leaves the memory path alone (issue #301). Deliberately Evidence, not Acceptance: nobody has yet watched a wedged part's memory clock and confirmed whether it moves, so there is no floor to gate on. n/a when either the achieved or the rated memory clock could not be read from this device",
+		Description:  "device memory clock sustained under load, as a percentage of the part's rated memory clock (ratedMemClockMHz), the worst device's on a multi-device node — the memory-domain analog of sustainedClockPct, and the floor a memory-side clock pin is gated on (issue #301). Gateable, but this project ships NO default threshold: nobody has yet watched a wedged part's memory clock and confirmed whether it moves, so measure your fleet's healthy value before pinning one (docs/thresholds.md). n/a where the part has no memory clock to rate (NVML answers NOT_SUPPORTED, as on GB10's unified memory; no pp_dpm_mclk on an AMD part), so gate it RequiredIfMeasurable on a mixed fleet; a rated memory clock that cannot be read is a runner Error, and an achieved one that was never sampled is omitted and fails the gate",
 		Aggregation:  AggMin,
-		ThresholdUse: ThresholdUseEvidence,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"powerLimitCatalogPct": {
 		Name: "powerLimitCatalogPct", Unit: UnitPercent,
@@ -921,7 +921,7 @@ var registry = map[string]Metric{
 	},
 	"memClockCatalogPct": {
 		Name: "memClockCatalogPct", Unit: UnitPercent,
-		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained; memClockPct remains Evidence until someone has watched a wedged part's memory clock (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
+		Description:  "ratedMemClockMHz — the maximum memory clock the driver reports — as a percentage of the maximum memory clock the hardware catalog records for this PCI device ID. Like smClockCatalogPct it checks what the part is, not what it sustained under load, which is memClockPct (#301). n/a when the catalog has no value for this part; omitted when it could not be read",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -933,7 +933,7 @@ var registry = map[string]Metric{
 	},
 	"memAppClockDefaultPct": {
 		Name: "memAppClockDefaultPct", Unit: UnitPercent,
-		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement: memClockPct remains Evidence (#301)",
+		Description:  "the memory applications clock currently set on the device as a percentage of its default; the memory-domain analog of smAppClockDefaultPct, with the same deprecation and omission rules. A configured ceiling, not a sustained measurement; memClockPct is the sustained one (#301)",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},

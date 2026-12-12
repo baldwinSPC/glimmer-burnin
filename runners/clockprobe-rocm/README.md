@@ -44,6 +44,7 @@ The probe reads:
 | File | Meaning |
 |---|---|
 | `pp_dpm_sclk` | the DPM clock ladder; the `*`-marked level is the current clock, the **top level is the rated clock** (the judgement denominator) |
+| `pp_dpm_mclk` | the memory clock ladder, read the same way: the top level is `rated_mem_clock_mhz`, and the mean `*`-marked level under load is `mem_clock_mhz`, so `mem_clock_pct` is the memory-domain analog of `sustained_clock_pct` (#301) |
 | `gpu_busy_percent` | utilization — what makes "busy while slow" observable |
 | `hwmon/*/temp1_input` | edge temperature, millidegree C |
 | `hwmon/*/power1_average` (fallback `power1_input`) | power, microwatt |
@@ -126,6 +127,12 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   not evidence the test does not apply (#969). The power-shared APUs this
   variant targets publish a ladder. An amdgpu device visible in sysfs that HIP
   cannot use → **error** (exit 3): hardware present, unjudged.
+- `pp_dpm_mclk` present but unreadable, unparseable or with no positive level
+  → **error** (exit 3), by the same rule (#301): `memClockPct` is a gateable
+  floor, and its denominator is missing evidence. A card with **no**
+  `pp_dpm_mclk` at all, while it does expose `pp_dpm_sclk`, is the driver
+  saying there is no memory ladder: `rated_mem_clock_mhz` and `mem_clock_pct`
+  report `n/a`. Which of the two a Strix Halo APU shows is not yet measured.
 
 ## Multi-device
 

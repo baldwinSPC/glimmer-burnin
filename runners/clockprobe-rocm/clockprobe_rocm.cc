@@ -192,6 +192,8 @@ struct Samples {
 	double powerSum = 0, powerMax = 0;
 	long busyN = 0;
 	double busySum = 0;
+	long memN = 0;
+	double memSum = 0;
 };
 
 // DeviceResult is one device's whole outcome — identity, raw values for
@@ -209,6 +211,14 @@ struct DeviceResult {
 
 	double ratedMHz = 0;
 	bool ratedKnown = false;
+	// #301: the memory ladder's top (memClockPct's denominator), the mean
+	// active memory level under load, and their ratio. memClockPctNA is the
+	// driver's own statement that there is no memory ladder (no pp_dpm_mclk).
+	double ratedMemMHz = 0;
+	bool ratedMemKnown = false;
+	double memClockMHz = 0;
+	bool memClockKnown = false;
+	bool memClockPctNA = false;
 	double smClockMHz = 0;
 	double maxSmClockPct = 0;
 	long samplesTaken = 0;
@@ -315,6 +325,23 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	out->ratedKnown = true;
 	out->ratedMHz = ratedMHz;
 	if (index == 0) std::printf("dpm_level_count=%zu\n", ladder.levelsMHz.size());
+
+	// The memory ladder, under the SM ladder's rule (#969, #301): unreadable is
+	// Error. Only a card with no pp_dpm_mclk at all — the driver declaring it
+	// has no memory ladder — makes memClockPct n/a.
+	const sysfsclocks::MclkRating mclk = sysfsclocks::ReadMclkRating(*card);
+	if (mclk.state == sysfsclocks::MclkRating::Unreadable) {
+		out->exitCode = kExitError;
+		out->reason = "device " + std::to_string(index) + ": " + mclk.why +
+		             ", so memClockPct has no rated memory clock to judge against; hardware unjudged";
+		return;
+	}
+	if (mclk.state == sysfsclocks::MclkRating::Known) {
+		out->ratedMemKnown = true;
+		out->ratedMemMHz = mclk.mhz;
+	} else {
+		out->memClockPctNA = true;
+	}
 
 	float *sink = nullptr;
 	if ((hs = hipMalloc(&sink, sizeof(float))) != hipSuccess) {
@@ -468,6 +495,12 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 			s.busyN++;
 			s.busySum += *b;
 		}
+		if (out->ratedMemKnown) {
+			if (const auto m = sysfsclocks::ReadMclkCurrentMHz(*card)) {
+				s.memN++;
+				s.memSum += *m;
+			}
+		}
 	}
 	hs = hipDeviceSynchronize();
 	out->elapsedS = secondsSince();
@@ -515,6 +548,13 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 	}
 	out->busyKnown = s.busyN > 0;
 	if (out->busyKnown) out->meanBusy = s.busySum / static_cast<double>(s.busyN);
+	// No sample of an existing ladder is an omission, so a gate on
+	// memClockPct fails closed rather than passing an unmeasured part.
+	out->memClockKnown = s.memN > 0;
+	if (out->memClockKnown) {
+		out->memClockMHz = s.memSum / static_cast<double>(s.memN);
+		out->values["mem_clock_pct"] = 100.0 * out->memClockMHz / out->ratedMemMHz;
+	}
 
 	out->sustainedTflops = (static_cast<double>(launches) * blocks * threads *
 	                       static_cast<double>(iters) * 4.0) /
@@ -533,9 +573,9 @@ void runOneDevice(int index, long windowSecondsTotal, long sampleIntervalMs, dou
 		}
 		in.haveRatedSm = true;
 		in.ratedSmMHz = static_cast<unsigned>(ratedMHz + 0.5);
-		if (const auto m = sysfsclocks::ReadMclkTopMHz(*card)) {
+		if (out->ratedMemKnown) {
 			in.haveRatedMem = true;
-			in.ratedMemMHz = static_cast<unsigned>(*m + 0.5);
+			in.ratedMemMHz = static_cast<unsigned>(out->ratedMemMHz + 0.5);
 		}
 		in.expectedPowerW = gExpectedPowerW;
 		out->spec = speccheck::check(in, hwcatalog::kSpecs, gSpecFloorPct);
@@ -710,6 +750,11 @@ static int runMain() {
 		std::printf("gpu_name=%s\n", d0.name.c_str());
 		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
 		if (d0.ratedKnown) std::printf("rated_boost_clock_mhz=%.0f\n", d0.ratedMHz);
+		if (d0.ratedMemKnown) {
+			std::printf("rated_mem_clock_mhz=%.0f\n", d0.ratedMemMHz);
+		} else if (d0.memClockPctNA) {
+			std::printf("rated_mem_clock_mhz=n/a\n");
+		}
 	}
 
 	std::vector<devices::DeviceReport> reports;
@@ -724,6 +769,7 @@ static int runMain() {
 	    {"power_limit_catalog_pct", devices::Fold::Min},
 	    {"sm_clock_catalog_pct", devices::Fold::Min},
 	    {"mem_clock_catalog_pct", devices::Fold::Min},
+	    {"mem_clock_pct", devices::Fold::Min},
 	    {"power_limit_ratio_pct", devices::Fold::Min},
 	};
 	const devices::Folded folded = devices::fold(reports, kDeviceFold, "sustained_clock_pct");
@@ -736,6 +782,13 @@ static int runMain() {
 	}
 	if (auto it = folded.values.find("gpu_temp_c"); it != folded.values.end()) {
 		std::printf("gpu_temp_c=%.2f\n", it->second);
+	}
+	// #301: the worst device's memory clock as a percentage of its ladder top;
+	// n/a where device 0 has no memory ladder, nothing where it went unsampled.
+	if (auto it = folded.values.find("mem_clock_pct"); it != folded.values.end()) {
+		std::printf("mem_clock_pct=%.2f\n", it->second);
+	} else if (!results.empty() && results.front().memClockPctNA) {
+		std::printf("mem_clock_pct=n/a\n");
 	}
 	// #655: the worst device's ratios. power_limit_ratio_pct is the cap against
 	// the driver's own default (power1_cap / power1_cap_default); the catalog
@@ -775,6 +828,7 @@ static int runMain() {
 			std::printf("sm_clock_mhz=%.0f\n", d0.smClockMHz);
 			std::printf("max_sm_clock_pct=%.2f\n", d0.maxSmClockPct);
 		}
+		if (d0.memClockKnown) std::printf("mem_clock_mhz=%.0f\n", d0.memClockMHz);
 		if (d0.tempKnown) std::printf("mean_temp_under_load_c=%.1f\n", d0.meanTemp);
 		if (d0.powerKnown) {
 			std::printf("power_draw_w=%.2f\n", d0.peakPower);

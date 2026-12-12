@@ -396,6 +396,37 @@ not something a spec ratio can predict.
 The linter reports `provenance: predicted` on `Equal`/`NotEqual` as `Unsound`:
 an exact count or a zero counter is a fact, not a prediction.
 
+### A memory clock floor
+
+`clockprobe` reports `memClockPct`, the memory clock under load as a percentage
+of the part's rated memory clock (the worst device's on a multi-device node), so
+a part whose memory clock is pinned low can be gated (#301). **This project
+ships no value for it**: nobody has yet watched a wedged part's memory clock and
+confirmed whether it moves, and a guessed floor is the mistake this section
+exists to stop. Measure it with the procedure above, then pin:
+
+```yaml
+  thresholds:
+    - metric: sustainedClockPct
+      comparison: GreaterThanOrEqual
+      value: "60"
+    # memClockPct: <N> is about 90% of the median measured on <SKU> at this
+    # profile's duration, <date>, <nodes x repeats>. Not a shipped default.
+    - metric: memClockPct
+      comparison: GreaterThanOrEqual
+      value: "<N>"
+      applicability: RequiredIfMeasurable
+```
+
+`RequiredIfMeasurable` is there for unified-memory parts. GB10's NVML answers
+`NOT_SUPPORTED` for the memory clock, and an AMD card with no `pp_dpm_mclk`
+publishes no memory ladder, so the runner reports `memClockPct=n/a` and the gate
+is not evaluated there. Everywhere else it still fails closed: a rated memory
+clock that cannot be read is a runner `Error`, and an achieved clock that was
+never sampled leaves the metric absent, which fails the gate under either
+applicability. Whether a memory-side shortfall should also feed
+`pdWedgeSuspected` is a separate decision that waits on the same measurement.
+
 ### Baseline runs are refused, not laundered
 
 `spec.baseline` marks a run as measuring rather than certifying, and it rides
