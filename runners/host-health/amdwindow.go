@@ -265,5 +265,7 @@ func emitFenceInfo(out *emitter, before, after fenceSample) {
 	sort.Strings(reset)
 	out.setInt("amdgpu_fence_rings", int64(len(after.lastReset)))
 	out.setInt(keyAMDGPUFenceRingResets, int64(len(reset)))
-	setLabel(out, "amdgpu_fence_reset_rings", strings.Join(reset, ","))
+	if len(reset) > 0 {
+		out.set("amdgpu_fence_reset_rings", strings.Join(reset, ","))
+	}
 }

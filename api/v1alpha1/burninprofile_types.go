@@ -42,6 +42,22 @@ type BurnInProfileSpec struct {
 	// +kubebuilder:validation:items:MaxLength=253
 	Sinks []string `json:"sinks,omitempty"`
 
+	// FaultWatch watches every target node for the WHOLE run, not one test's
+	// window: kernel log (Xid, AER, MCE, EDAC, amdgpu RAS), PCIe AER counters,
+	// NIC and InfiniBand link state, and GPU error counters. Each fault is
+	// recorded with the time it happened and attributed to the test that was
+	// running on that node at that moment.
+	//
+	// Unset (the default) runs no watcher. When set, the operator starts one
+	// watcher pod per node as the run first puts work on it, reads it when the
+	// run ends, and records one result per node named "fault-watch" (a name
+	// the profile's own tests may then not use). The watcher is a host-health
+	// runner in its run-scoped mode, so the spec's thresholds are written in
+	// host-health's metric names (xidEvents, eccErrors, pcieReplayErrors, ...)
+	// and judged over the whole run.
+	// +optional
+	FaultWatch *FaultWatchSpec `json:"faultWatch,omitempty"`
+
 	// Order is how a run walks this profile across its targets: TestMajor
 	// (the default: each test finishes everywhere before the next starts) or
 	// NodeMajor (each node runs the whole profile before its slot goes to the
@@ -72,6 +88,29 @@ type BurnInProfileSpec struct {
 	// so the runner judges against the same declaration.
 	// +optional
 	AcceleratorModes *AcceleratorModePolicy `json:"acceleratorModes,omitempty"`
+}
+
+// FaultWatchSpec is the run-scoped watcher a profile asks for. It names a
+// BurnInTest of kind host-health (or custom, for an image that speaks the same
+// contract): the watcher is a host-health pod in every respect — image,
+// hostPaths, privilege, thresholds — except that it runs until the run ends
+// rather than for its own duration.
+//
+// There is deliberately no inline form. Embedding a whole BurnInTestSpec here
+// would copy that schema into the BurnInProfile CRD a second time and push it
+// past the client-side-apply size limit; a referenced BurnInTest is also the
+// one object an operator reviews and pins, exactly like a profile's tests.
+type FaultWatchSpec struct {
+	// TestRef names an existing BurnInTest of kind host-health.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	TestRef string `json:"testRef"`
+	// Required marks whether the watch's verdict counts towards the run's
+	// (default true), exactly as ProfileTest.required does. A watch that could
+	// not cover the run is an Error, and with required it leaves the run
+	// unjudged rather than passing it.
+	// +kubebuilder:default=true
+	Required *bool `json:"required,omitempty"`
 }
 
 // AcceleratorModePolicy lists, per mode dimension, the values a profile

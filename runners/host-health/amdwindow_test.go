@@ -204,7 +204,7 @@ func TestADisplayClassDeviceStaysSetAsideUnlessThePartPositivelyHasNoRAS(t *test
 // runner fault on their own.
 func TestAMDGPUPageFaultStormIsCountedAndGateable(t *testing.T) {
 	found := false
-	for _, s := range amdgpuSigs {
+	for _, s := range kmwAMDGPUSigs {
 		if s.class == amdgpuPageFaultClass {
 			found = true
 		}

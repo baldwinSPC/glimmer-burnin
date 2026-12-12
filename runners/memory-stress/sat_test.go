@@ -61,7 +61,7 @@ func TestParseCleanRun(t *testing.T) {
 	if res.readMBs() != 8737.85 || res.writeMBs() != 8737.85 {
 		t.Errorf("read=%v write=%v, want both 8737.85", res.readMBs(), res.writeMBs())
 	}
-	if code, reason := decide(res, nil); code != exitPass {
+	if code, reason := decide(res, nil, edacReport{}); code != exitPass {
 		t.Errorf("decide = %d (%s), want exitPass", code, reason)
 	}
 }
@@ -89,7 +89,7 @@ func TestParseHardwareFailure(t *testing.T) {
 	}
 	// stressapptest exits 1 on a hardware failure, so the wait error is present
 	// on this path too and must not turn the verdict into an Error.
-	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"))
+	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"), edacReport{})
 	if code != exitFail {
 		t.Errorf("decide = %d (%s), want exitFail", code, reason)
 	}
@@ -108,7 +108,7 @@ func TestProceduralFailureIsErrorNotFail(t *testing.T) {
 	if res.status != statusFailProcedural {
 		t.Fatalf("status = %q, want %q", res.status, statusFailProcedural)
 	}
-	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"))
+	code, reason := decide(res, errors.New("stressapptest exited with exit status 1"), edacReport{})
 	if code == exitFail {
 		t.Fatalf("a procedural failure was reported as a hardware Fail (%s) — memory nobody could test must never be condemned", reason)
 	}
@@ -125,7 +125,7 @@ func TestIncompleteRunIsError(t *testing.T) {
 	if res.completed {
 		t.Fatal("a truncated capture parsed as a completed run")
 	}
-	code, reason := decide(res, nil)
+	code, reason := decide(res, nil, edacReport{})
 	if code != exitError {
 		t.Errorf("decide = %d (%s), want exitError", code, reason)
 	}
@@ -135,7 +135,7 @@ func TestIncompleteRunIsError(t *testing.T) {
 // returned a wrong value returned a wrong value, whatever happened afterwards.
 func TestCorruptionOutranksInterruption(t *testing.T) {
 	res := satResult{sdcDetections: 1}
-	code, reason := decide(res, errors.New("the runner received terminated before the test finished"))
+	code, reason := decide(res, errors.New("the runner received terminated before the test finished"), edacReport{})
 	if code != exitFail {
 		t.Errorf("decide = %d (%s), want exitFail", code, reason)
 	}
@@ -146,7 +146,7 @@ func TestInterruptionWithoutEvidenceIsError(t *testing.T) {
 	res := feedAll(t, cleanRun)
 	res.completed = false
 	res.status = statusUnknown
-	code, reason := decide(res, errors.New("the runner received terminated before the test finished"))
+	code, reason := decide(res, errors.New("the runner received terminated before the test finished"), edacReport{})
 	if code != exitError {
 		t.Errorf("decide = %d (%s), want exitError", code, reason)
 	}
@@ -156,12 +156,12 @@ func TestInterruptionWithoutEvidenceIsError(t *testing.T) {
 // PASS. A missing measurement must never look like a clean run.
 func TestNoPassWithoutCompletionSummary(t *testing.T) {
 	res := satResult{status: statusPass} // PASS line seen, summary never printed
-	if code, _ := decide(res, nil); code != exitError {
+	if code, _ := decide(res, nil, edacReport{}); code != exitError {
 		t.Errorf("decide = %d, want exitError for a PASS with no completion summary", code)
 	}
 
 	res = satResult{completed: true} // summary seen, no final status
-	if code, _ := decide(res, nil); code != exitError {
+	if code, _ := decide(res, nil, edacReport{}); code != exitError {
 		t.Errorf("decide = %d, want exitError for a completed run with no status", code)
 	}
 }
@@ -195,7 +195,36 @@ func TestHardwareIncidentsTakeTheLargerReport(t *testing.T) {
 	if res.hardwareIncidents != 3 {
 		t.Errorf("hardwareIncidents = %d, want 3", res.hardwareIncidents)
 	}
-	if code, reason := decide(res, nil); code != exitFail {
+	if code, reason := decide(res, nil, edacReport{}); code != exitFail {
 		t.Errorf("decide = %d (%s), want exitFail — a PASS status must not outrank a reported incident", code, reason)
+	}
+}
+
+// A SIGBUS is a Fail only when the memory controllers corroborate it with an
+// uncorrected error in the same run; otherwise the node is unjudged.
+func TestDecideSIGBUS(t *testing.T) {
+	var res satResult // the tool died before printing anything
+	cases := []struct {
+		name string
+		edac edacReport
+		want int
+	}{
+		{"uncorrected error counted", edacReport{measured: true, ue: 2}, exitFail},
+		{"no uncorrected error counted", edacReport{measured: true}, exitError},
+		{"EDAC not comparable", edacReport{}, exitError},
+	}
+	for _, c := range cases {
+		code, reason := decide(res, errChildSIGBUS, c.edac)
+		if code != c.want {
+			t.Errorf("%s: decide = %d (%s), want %d", c.name, code, reason, c.want)
+		}
+		if !strings.Contains(reason, "SIGBUS") {
+			t.Errorf("%s: reason %q does not name the SIGBUS", c.name, reason)
+		}
+	}
+	// An uncorrected count alone does not turn an ordinary non-zero exit into
+	// a Fail here; that is a threshold's job (dimmUncorrectedDelta Equal 0).
+	if code, _ := decide(res, errors.New("stressapptest exited with exit status 1"), edacReport{measured: true, ue: 1}); code != exitError {
+		t.Errorf("non-SIGBUS exit with ue>0 = %d, want exitError", code)
 	}
 }
