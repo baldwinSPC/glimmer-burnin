@@ -148,6 +148,12 @@ func run() int {
 	}
 
 	ports, err := discoverPorts()
+	// errNoRDMA is the documented SKIP condition: no RDMA hardware at all, so
+	// nothing here to judge. ib-write-bw, sharing this rdma.go, skips on it too.
+	if errors.Is(err, errNoRDMA) {
+		return fin(exitSkip, "this node has no RDMA device (%s is absent or empty), so there is no "+
+			"fabric to soak", sysInfiniband)
+	}
 	if err != nil {
 		return fin(exitError, "enumerating RDMA devices: %v", err)
 	}

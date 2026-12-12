@@ -33,6 +33,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +80,15 @@ func run() int {
 		return fin(exitSkip, "%s is not readable (%v) — this runner needs the host's sysfs mounted "+
 			"read-only through spec.runner.hostPaths, and reports nothing rather than guessing without it",
 			sysfs, err)
+	}
+
+	// The root being mounted is not the same as being able to count. A tree
+	// with no readable bus/pci/devices is "could not look", and counting zero
+	// accelerators from it would certify a node nobody examined. The host is
+	// unjudged: an Error, before any count is printed.
+	if _, err := os.ReadDir(filepath.Join(sysfs, "bus", "pci", "devices")); err != nil {
+		return fin(exitError, "%s is mounted but its PCI device list is not readable (%v), so no "+
+			"device count can be taken", sysfs, err)
 	}
 
 	res := scan(sysfs)

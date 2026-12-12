@@ -280,13 +280,14 @@ func run(cfg config, w io.Writer) (code int) {
 		if !written {
 			out.writeTo(w)
 		}
-		// The stack goes out BEFORE the marker, deliberately. pkg/runner takes
-		// Result.Message from the LAST line that is not key=value, so a trace
-		// printed afterwards would overwrite the explanation with a bare stack
-		// frame — which is exactly the unreadable record #112 was filed about.
-		fmt.Fprintf(w, "%s\n", debug.Stack())
+		// The stack goes to STDERR, and before the marker. Stdout is one
+		// key=value or marker per line, and pkg/runner takes Result.Message
+		// from the LAST non-key=value stdout line, so a trace there would
+		// overwrite the explanation with a bare stack frame — the unreadable
+		// record #112 was filed about. The container log still merges both.
+		fmt.Fprintf(os.Stderr, "%s\n", debug.Stack())
 		fmt.Fprintf(w, "HOST_HEALTH_ERROR: the runner panicked during stage %q and did not finish (%s) — "+
-			"this node is UNJUDGED for host health, not healthy and not out of scope\n", st.last, panicSummary(v))
+			"this node is UNJUDGED for host health, not healthy and not out of scope\n", sanitize(st.last), sanitize(panicSummary(v)))
 	}()
 
 	st.reached(stageStart)
@@ -354,7 +355,7 @@ func run(cfg config, w io.Writer) (code int) {
 	st.reached(stageDone)
 	out.writeTo(w)
 	written = true
-	fmt.Fprintln(w, verdict)
+	fmt.Fprintln(w, sanitize(verdict))
 	return code
 }
 
@@ -558,7 +559,9 @@ func (e *emitter) set(key, value string) {
 	if _, seen := e.vals[key]; !seen {
 		e.order = append(e.order, key)
 	}
-	e.vals[key] = value
+	// flatten, not sanitize: the source details carry their remedy at the
+	// end, and a length cap would cut exactly that off.
+	e.vals[key] = flatten(value)
 }
 
 func (e *emitter) setInt(key string, v int64) { e.set(key, strconv.FormatInt(v, 10)) }
