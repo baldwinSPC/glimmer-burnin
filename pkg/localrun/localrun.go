@@ -911,11 +911,12 @@ func ViolationsFor(out verdict.Outcome) []api.Violation {
 	vs := make([]api.Violation, 0, len(out.Violations))
 	for _, v := range out.Violations {
 		vs = append(vs, api.Violation{
-			Index:  int32(v.Index),
-			Metric: v.Metric,
-			Cause:  string(v.Cause),
-			Kind:   string(v.Kind),
-			Reason: v.Reason,
+			Index:      int32(v.Index),
+			Metric:     v.Metric,
+			Cause:      string(v.Cause),
+			Kind:       string(v.Kind),
+			Reason:     v.Reason,
+			Provenance: string(v.Provenance),
 		})
 	}
 	return vs
@@ -933,6 +934,7 @@ func AppliedFor(out verdict.Outcome) []api.AppliedGate {
 			Metric:     a.Metric,
 			Comparison: string(a.Comparison),
 			Value:      a.Value,
+			Provenance: string(a.Provenance),
 		})
 	}
 	return ag

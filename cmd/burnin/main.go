@@ -54,6 +54,7 @@ COMMANDS
   sanitize   write a copy of a result that can leave the site
   rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
+  predict    print predicted thresholds for a part nobody has measured
   version    print the version
 
 Run "burnin <command> -h" for a command's flags.
@@ -93,6 +94,8 @@ func main() {
 		err = runRMA(os.Args[2:])
 	case "release":
 		err = runRelease(os.Args[2:])
+	case "predict":
+		err = runPredict(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("burnin", version)
 	case "help", "--help", "-h":

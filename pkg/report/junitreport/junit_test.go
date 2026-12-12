@@ -271,3 +271,20 @@ func TestOnlyCapturedIdentityIsEmitted(t *testing.T) {
 			"an RMA is a claim that the part has none")
 	}
 }
+
+func TestAProvisionalPassIsLabelledOnTheDashboard(t *testing.T) {
+	in := report.Input{Envelopes: []*contract.Envelope{{
+		Version: contract.Version, DeliveryID: "d-1", Reason: contract.ReasonPhaseChanged,
+		Run:   contract.RunRef{Namespace: "burnin", Name: "run1", UID: "uid-1"},
+		Phase: "Passed", SentAt: time.Unix(1750000000, 0).UTC(), ProvisionalThresholds: true,
+		Results: []contract.TestResult{{Name: "memory-bw", Phase: "Passed", Nodes: []string{"spark-a"},
+			Applied: []contract.AppliedGate{{Metric: "hostToDeviceBandwidthGBs", Value: "32", Provenance: "predicted"}}}},
+	}}}
+	outs, err := Renderer{}.Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(outs[0].Data), "provisional thresholds") {
+		t.Error("a pass against predicted gates rendered indistinguishably from one against measured gates")
+	}
+}

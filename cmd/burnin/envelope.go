@@ -158,6 +158,7 @@ func (i *RunIdentity) Final(rep localrun.Report) (contract.Envelope, error) {
 	for _, r := range rep.Results {
 		env.Results = append(env.Results, toContractResult(r))
 	}
+	env.ProvisionalThresholds = contract.AnyProvisionalThresholds(env.Results)
 	if err := env.Validate(); err != nil {
 		return contract.Envelope{}, fmt.Errorf("built an envelope the contract rejects: %w", err)
 	}
@@ -186,11 +187,12 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 	}
 	for _, v := range r.Violations {
 		out.Violations = append(out.Violations, contract.Violation{
-			Index:  v.Index,
-			Metric: v.Metric,
-			Cause:  v.Cause,
-			Kind:   v.Kind,
-			Reason: v.Reason,
+			Index:      v.Index,
+			Metric:     v.Metric,
+			Cause:      v.Cause,
+			Kind:       v.Kind,
+			Reason:     v.Reason,
+			Provenance: v.Provenance,
 		})
 	}
 	for _, n := range r.NotEvaluated {
@@ -202,6 +204,7 @@ func toContractResult(r localrun.TestResult) contract.TestResult {
 			Metric:     a.Metric,
 			Comparison: a.Comparison,
 			Value:      a.Value,
+			Provenance: a.Provenance,
 		})
 	}
 	return out

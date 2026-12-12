@@ -625,7 +625,31 @@ type Threshold struct {
 	// +kubebuilder:default=Required
 	// +optional
 	Applicability Applicability `json:"applicability,omitempty"`
+
+	// Provenance says where Value came from when it was not measured on this
+	// hardware. The only value is "predicted": a bound derived from the
+	// hardware catalog for a part nobody has captured a baseline on yet (see
+	// pkg/hwcatalog/predict). Empty means the author stands behind the number.
+	//
+	// It changes NOTHING about evaluation (a predicted gate fails closed like
+	// any other) and everything about what a pass is worth: every applied gate
+	// and violation carries it into the verdict, and a passing result that a
+	// predicted gate helped decide is reported as "Passed (provisional
+	// thresholds)". A predicted value is replaced by a measured one, never
+	// tightened in place.
+	// +kubebuilder:validation:Enum=predicted
+	// +optional
+	Provenance ThresholdProvenance `json:"provenance,omitempty"`
 }
+
+// ThresholdProvenance says where a threshold's value came from. See
+// Threshold.Provenance. A named string, so an unrecognised value from a newer
+// producer decodes rather than erroring (the open-world rule in verdictwords.go).
+type ThresholdProvenance string
+
+// ProvenancePredicted marks a value derived from catalog specifications rather
+// than measured on the part it gates.
+const ProvenancePredicted ThresholdProvenance = "predicted"
 
 // DeepCopyInto is hand-written, and deliberately not generated.
 //

@@ -307,6 +307,10 @@ pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
                      fingerprint-probe carries a generated projection
                      (zz_hwcatalog.go): restamp with go run ./hack/hwcatalogstamp
                      NO Kubernetes dependency (hack/invariants).
+pkg/hwcatalog/predict/  `provenance: predicted` floors from catalog specs
+                     (`burnin predict`): at most half of peak, a measured
+                     reference may loosen and never tighten, a pass against
+                     one is "Passed (provisional thresholds)" (#767).
 pkg/kernsig/         the single table of kernel-log signatures: what a line
                      means, how bad it is, which PCI device it is about.
                      Runners carry generated copies (internal/kernsigstamp)

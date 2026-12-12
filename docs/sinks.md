@@ -32,6 +32,11 @@ verdict should not have to pull in client-go to do it.
    each result's `applied` and `notEvaluated`. The `burnin` CLI has no baseline
    mode and sends `false`. An absent key is an operator or CLI before v0.10.4,
    which left `false` out. See [below](#baseline--a-passed-that-certifies-nothing).
+6. **Check `provisionalThresholds`.** `true` means at least one gate a result
+   satisfied was *predicted* from catalog specifications rather than measured
+   on this hardware: a `Passed` run with it set is **Passed (provisional
+   thresholds)**. `phase` is still `Passed`. Which gates were predicted is each
+   gate's `provenance`.
 
 ## What each terminal run phase means
 
@@ -71,6 +76,7 @@ the block.
   "sentAt": "2026-08-08T04:11:52.318Z",
   "phase": "Failed",
   "baseline": false,
+  "provisionalThresholds": false,
   "run": {
     "namespace": "burnin",
     "name": "node-acceptance-h9x2",
@@ -204,6 +210,7 @@ What is worth reading closely:
 | `sentAt` | When *this attempt* was built, UTC. It moves on every retry; it is not the run's clock and must not be used to order anything. |
 | `phase` | The run's phase at send time: `Pending`, `Running`, `Passed`, `Failed`, `Error`, `Cancelled`. All but the first two are terminal, as is `Skipped` — which a *result* takes and a run is not expected to, though `pkg/report` and the exporter both treat it as a run phase so a consumer should too. |
 | `baseline` | `true` means the run applied **no thresholds at all**. `false` means only that the run was not declared a baseline: read each result's `applied` and `notEvaluated` for which gates ran. Sent when false from v0.10.4, by the operator and the `burnin` CLI; earlier releases left it out. See [below](#baseline--a-passed-that-certifies-nothing). |
+| `provisionalThresholds` | `true` when at least one result's `applied[]` holds a gate with `provenance: predicted`: a bar derived from catalog specifications for a part nobody has measured (see [thresholds](./thresholds.md#before-anyone-has-measured-predicted-thresholds)). A `Passed` run with it set is reported as **Passed (provisional thresholds)**; the `phase` stays `Passed`, so a consumer that does not know the field reads an ordinary pass. Sent when false. Absent from an operator or CLI that predates it. |
 | `cancelReason` | Present only when `phase` is `Cancelled`. Distinguishes an operator-requested stop from a deadline expiry — opposite meanings about the hardware. |
 | `checkpointSequence` | Present only when `reason` is `Checkpoint`. The ordering key for a run's progress record; checkpoints can arrive out of order and this is what puts them back. |
 | `progress` | The operator's planned executions and the nodes under test: `plannedExecutions` (results the pinned plan owes: one per target node for a Node-scope test, one per Pair or Group test; repeats count once), `nodes` (the plan's targets, in plan order) and `currentNodes` (nodes with an execution in flight now, in `nodes` order; empty on a terminal delivery). Absent from an operator that does not send it, which a consumer reads as not observed, never as zero. Never sent by the `burnin` CLI. |
@@ -322,6 +329,7 @@ needs either reads the object; the envelope does not carry them.
 | `cause` | **Read this first.** Who should act. |
 | `kind` | The specific route, finer-grained than `cause`. |
 | `reason` | Human-readable detail. |
+| `provenance` | `predicted` when the bar was derived from catalog specifications rather than measured on this hardware; absent otherwise. The `cause` is unchanged: a part under a deliberately loose predicted floor is still a measurement shortfall, but the bar is a prediction. |
 
 `cause` has three values and they route to three different people:
 
@@ -351,6 +359,7 @@ there — so **switch on `cause`, and treat an unfamiliar `kind` as its stated
 | `metric` | The metric name, as written in the profile. |
 | `comparison` | The threshold's own comparison operator, as written in the profile. |
 | `value` | The threshold's own comparison value, as written in the profile. |
+| `provenance` | `predicted` when `value` was derived from catalog specifications rather than measured on this hardware; absent otherwise. Any `predicted` entry here makes the envelope's `provisionalThresholds` true. |
 
 No `reason`: the gate ran and the measurement cleared it, so there is nothing
 to explain. **Populated regardless of `phase`, unlike `violations`** — a

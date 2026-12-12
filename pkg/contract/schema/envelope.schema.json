@@ -192,6 +192,9 @@
     "progress": {
       "$ref": "#/$defs/Progress"
     },
+    "provisionalThresholds": {
+      "type": "boolean"
+    },
     "reason": {
       "enum": [
         "RunPhaseChanged",
@@ -212,6 +215,9 @@
                   "type": "integer"
                 },
                 "metric": {
+                  "type": "string"
+                },
+                "provenance": {
                   "type": "string"
                 },
                 "value": {
@@ -343,6 +349,9 @@
                 "metric": {
                   "type": "string"
                 },
+                "provenance": {
+                  "type": "string"
+                },
                 "reason": {
                   "type": "string"
                 }
@@ -386,6 +395,7 @@
   },
   "required": [
     "version",
+    "provisionalThresholds",
     "deliveryId",
     "reason",
     "sentAt",
