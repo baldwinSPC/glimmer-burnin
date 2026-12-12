@@ -189,14 +189,6 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		// Every check below (the duplicate-name check, the cluster-only
 		// warnings) then applies PER CELL, which is what makes a cell's name a
 		// result identity here as well.
-		if pt.Stage != "" {
-			// Said rather than refused: each member still runs and is still
-			// judged on its own, which is true here too. What is NOT reproduced
-			// is the combined load, and a report must not imply it was.
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: stage %q runs its members concurrently only under the operator; burnin run executes them "+
-					"one after another, so no mixed load is applied", name, pt.Stage))
-		}
 		for _, cell := range plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants) {
 			// Test name is result identity, and the operator enforces
 			// uniqueness at plan time. Enforced here too, or two results would
@@ -211,6 +203,9 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 
 			warnings = append(warnings, clusterOnlyFields(cell.Name, cell.Spec, rz)...)
 			warnings = append(warnings, unresolvableEnvWarnings(p, cell.Name, cell.Spec)...)
+			// Every cell of a staged entry joins the entry's stage, as in the
+			// operator; pkg/localrun runs the stage's members concurrently.
+			cell.Stage = pt.Stage
 			p.Tests = append(p.Tests, cell)
 		}
 	}
@@ -227,6 +222,12 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// that refuses at start and says which axis and why.
 	if err := plan.RefuseUnreachableAxes(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
+	}
+	// Mixed-load stages: refused here by the operator's rules, and each
+	// stage's combined window pinned onto its members, so the plan (and its
+	// digest) says what will run. pkg/localrun runs the members together.
+	if err := plan.PlanStages(p.Tests); err != nil {
+		return localrun.Plan{}, nil, fmt.Errorf("profile %s: %w", profile.Name, err)
 	}
 	// The CRD's capability enum (#302: SYSLOG only), which no apiserver
 	// enforces here — without this, a value the operator would never admit

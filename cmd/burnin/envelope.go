@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
@@ -158,11 +160,38 @@ func (i *RunIdentity) Final(rep localrun.Report) (contract.Envelope, error) {
 	for _, r := range rep.Results {
 		env.Results = append(env.Results, toContractResult(r))
 	}
+	for _, st := range rep.Stages {
+		env.Stages = append(env.Stages, toContractStage(st))
+	}
 	env.ProvisionalThresholds = contract.AnyProvisionalThresholds(env.Results)
 	if err := env.Validate(); err != nil {
 		return contract.Envelope{}, fmt.Errorf("built an envelope the contract rejects: %w", err)
 	}
 	return env, nil
+}
+
+// toContractStage is internal/sink's stageResult for the CLI's report: the
+// two assemblers deliver one shape (envelope_parity_test.go).
+func toContractStage(st api.StageResult) contract.StageResult {
+	at := func(t *metav1.Time) *time.Time {
+		if t == nil {
+			return nil
+		}
+		u := t.UTC()
+		return &u
+	}
+	return contract.StageResult{
+		Name:           st.Name,
+		Node:           st.Node,
+		Phase:          string(st.Phase),
+		Tests:          append([]string(nil), st.Tests...),
+		WindowSeconds:  st.WindowSeconds,
+		OverlapSeconds: st.OverlapSeconds,
+		OverlapStart:   at(st.OverlapStartedAt),
+		OverlapEnd:     at(st.OverlapEndedAt),
+		FinishedAt:     at(st.FinishedAt),
+		Message:        st.Message,
+	}
 }
 
 func toContractResult(r localrun.TestResult) contract.TestResult {
