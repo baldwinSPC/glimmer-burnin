@@ -1326,6 +1326,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_KERN_LOG_PATHS` | `spec.runner.env` |
 | `BURNIN_KMSG_AFTER_SEQ` | `spec.runner.env` |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_NODE_AGENT_SOCKET` | `spec.runner.env` |
 | `BURNIN_NVIDIA_SMI` | `spec.runner.env` |
 | `BURNIN_PROC_ROOT` | `spec.runner.env` |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |

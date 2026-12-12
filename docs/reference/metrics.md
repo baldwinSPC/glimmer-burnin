@@ -7040,7 +7040,7 @@ Emitted by: [host-health](runners.md#host-health)
 
 ### `xidSource`
 
-where the Xid scan read from: kmsg|kernlog|none. A label naming the PROVENANCE of xidEvents, and the value that matters most is the one a gate cannot express — "none" means the scan did not run, and the counters it would have produced are omitted rather than zeroed, so xidEvents already fails closed on its own
+where the Xid scan read from: agent|kmsg|kernlog|none (agent: the node agent's socket). A label naming the PROVENANCE of xidEvents, and the value that matters most is the one a gate cannot express — "none" means the scan did not run, and the counters it would have produced are omitted rather than zeroed, so xidEvents already fails closed on its own
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
