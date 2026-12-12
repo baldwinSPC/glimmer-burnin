@@ -40,8 +40,8 @@ type ifreq struct {
 func ethtoolCall(fd int, iface string, buf []byte) error {
 	var ifr ifreq
 	copy(ifr.name[:15], iface)
-	ifr.data = unsafe.Pointer(&buf[0])
-	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(&ifr)))
+	ifr.data = unsafe.Pointer(&buf[0])                                                                     //nolint:gosec // G103: SIOCETHTOOL ioctl ABI
+	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocEthtool, uintptr(unsafe.Pointer(&ifr))) //nolint:gosec // G103: SIOCETHTOOL ioctl ABI
 	if e != 0 {
 		return e
 	}
