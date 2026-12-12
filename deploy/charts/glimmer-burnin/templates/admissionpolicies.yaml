@@ -7,9 +7,15 @@ step. They are cluster-scoped and need Kubernetes 1.30+. See docs/tenancy.md.
 limits.yaml's bindings name the parameter ConfigMap in the default namespace
 glimmer-burnin-system; it is rewritten to the release namespace here, where the
 ConfigMap below (built from admissionPolicies.limits) is created.
+
+admission/param-informer-anchor.yaml keeps the apiserver's ConfigMap param
+informer alive across uninstall and reinstall; it carries
+helm.sh/resource-policy: keep, so neither uninstall nor turning
+admissionPolicies.enabled off deletes it. See the comment in that file.
 */}}
 {{ .Files.Get "admission/policies.yaml" }}
 {{ .Files.Get "admission/limits.yaml" | replace "namespace: glimmer-burnin-system" (printf "namespace: %s" .Release.Namespace) }}
+{{ .Files.Get "admission/param-informer-anchor.yaml" }}
 ---
 apiVersion: v1
 kind: ConfigMap
