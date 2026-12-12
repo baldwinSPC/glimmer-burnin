@@ -1000,10 +1000,13 @@ var registry = map[string]Metric{
 	// The memory controller's own counters (EDAC, /sys/devices/system/edac/mc),
 	// sampled before and after the memory stress. stressapptest sees only data
 	// that came back wrong; a DIMM correcting a flood of single-bit errors passes
-	// it, and these are the only witness. Both are n/a, never 0, on a node with
-	// no EDAC driver. Not MayBeUnmeasurable: the fleets this is for (EPYC, Xeon
-	// with ECC RAM) all report it, and a gate on a node that cannot is exactly
-	// the one that should fail closed.
+	// it, and these are the only witness. Both are omitted, never 0 and never
+	// n/a, on a node with no EDAC controller (an empty EDAC directory cannot
+	// tell non-ECC RAM from a driver that is not loaded) or whose counters
+	// could not be compared. Not MayBeUnmeasurable: the fleets this is for
+	// (EPYC, Xeon with ECC RAM) all report it, and a gate on a node that
+	// cannot is exactly the one that should fail closed. host-health,
+	// memory-stress and memory-retention emit them from one shared edac.go.
 	"edacCeDelta": {
 		Name: "edacCeDelta", Unit: UnitNone,
 		Description:  "corrected memory errors counted by the host memory controllers (EDAC ce_count, summed over controllers) during the run; a rising count on one DIMM predates uncorrected errors, so it is the early warning stressapptest cannot give",
@@ -1021,6 +1024,35 @@ var registry = map[string]Metric{
 	"edacControllers": {
 		Name: "edacControllers", Unit: UnitNone,
 		Description:  "number of EDAC memory controllers that were sampled; context for edacCeDelta and edacUeDelta, which cover only these",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// The worst single DIMM, from the per-DIMM EDAC counters
+	// (mc<N>/dimm<M>/dimm_{ce,ue}_count). A summed count hides which slot is
+	// failing and dilutes one bad DIMM across a whole host, so the
+	// uncorrected gate and the corrected-rate ceiling are written per DIMM.
+	// n/a when a readable EDAC driver publishes controller totals only;
+	// omitted when there is no EDAC controller at all or the per-DIMM
+	// counters could not be compared.
+	"dimmUncorrectedDelta": {
+		Name: "dimmUncorrectedDelta", Unit: UnitNone,
+		Description: "largest growth of any one DIMM's uncorrected-error count (EDAC dimm_ue_count) during the run; gate Equal 0",
+		// Sum over windows is an upper bound on any one DIMM's total, which
+		// is the safe direction for an Equal 0 gate.
+		Aggregation:  AggSum,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"dimmCorrectedPerHour": {
+		Name: "dimmCorrectedPerHour", Unit: UnitNone,
+		Description:  "largest corrected-error rate of any one DIMM during the run (EDAC dimm_ce_count growth per hour of the window between the two readings); a ceiling on it catches a DIMM correcting its way towards an uncorrected error",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"edacDimms": {
+		Name: "edacDimms", Unit: UnitNone,
+		Description:  "number of DIMMs whose EDAC counters were compared; context for dimmUncorrectedDelta and dimmCorrectedPerHour",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

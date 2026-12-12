@@ -58,9 +58,12 @@ decision**, so a failing, interrupted or erroring run still yields its evidence.
 | `duration_requested_s` | `durationRequestedS` | what `BURNIN_DURATION_SECONDS` asked for |
 | `memory_covered_pct` | `memoryCoveredPct` | the region tested, as a percentage of the node's **total** RAM. Evidence |
 | `memory_available_covered_pct` | `memoryAvailableCoveredPct` | the region tested, as a percentage of `MemAvailable`. The figure the runner's own coverage floor uses, and the one to gate on |
-| `edac_ce_delta` | `edacCeDelta` | corrected errors the host memory controllers counted during the run (EDAC `ce_count`, summed). `n/a` when the node has no EDAC controllers or the counters could not be compared. |
-| `edac_ue_delta` | `edacUeDelta` | uncorrected errors counted during the run (EDAC `ue_count`, summed); same `n/a` rule |
+| `edac_ce_delta` | `edacCeDelta` | corrected errors the host memory controllers counted during the run (EDAC `ce_count`, summed). Omitted (never `0` or `n/a`) when the node has no EDAC controller or the counters could not be compared. |
+| `edac_ue_delta` | `edacUeDelta` | uncorrected errors counted during the run (EDAC `ue_count`, summed); same omission rule |
 | `edac_controllers` | `edacControllers` | how many `mc*` controllers were sampled |
+| `dimm_uncorrected_delta` | `dimmUncorrectedDelta` | largest growth of any ONE DIMM's `dimm_ue_count`; gate `Equal 0`. `n/a` when a readable driver publishes controller totals only; omitted with no EDAC controller or when the per-DIMM counters could not be compared |
+| `dimm_corrected_per_hour` | `dimmCorrectedPerHour` | largest corrected-error rate of any one DIMM over the window between the two readings; a `LessThanOrEqual` ceiling set from your fleet's baseline. Same `n/a`/omission rule |
+| `edac_dimms` | `edacDimms` | how many DIMMs were compared |
 | `threads` | `threads` | memory copy threads used |
 | `tool`, `tool_version` | `tool`, `toolVersion` | `stressapptest` and the exact upstream ref the image was built from |
 | `sat_status` | `satStatus` | the tool's own final status: `pass`, `fail-hardware` or `fail-procedural` |
@@ -357,10 +360,33 @@ of single-bit errors passes it, so the runner also samples the kernel's EDAC
 counters under `/sys/devices/system/edac/mc` before and after the run
 (layout: kernel ABI document `Documentation/ABI/testing/sysfs-devices-edac`;
 `amd64_edac` on EPYC and `skx_edac`/`i10nm_edac` on Xeon publish it) and emits
-the growth. Per-DIMM deltas, where the driver exposes them, go to the log with
-the DIMM label. The deltas are `n/a`, never `0`, when there is nothing to read
-or a counter went backwards mid-run. They are evidence a profile can gate on
-(`edacUeDelta Equal 0`); the runner does not fail a run on them by itself.
+the growth. `ghes_edac` (firmware-first platforms, including Arm servers such
+as Grace) publishes the same layout; that path has not yet been run on Grace.
+The reading and the keys come from `edac.go`, which is shared byte for byte
+with host-health and memory-retention, so a threshold on them means the same on
+all three. Per controller (`edac_mc<N>_ce_delta`, `edac_mc<N>_ue_delta`) and,
+for slots that moved, per slot (`edac_mc<N>_dimm<M>_*`) figures are emitted too,
+and `edac_status` says `ok`, `absent`, `unreadable` or `reset`. Where the driver
+exposes per-DIMM counters, the worst DIMM is reported (`dimmUncorrectedDelta`,
+`dimmCorrectedPerHour`) and every DIMM that moved is logged with its label.
+
+The deltas are never `0` when nothing was established: with no EDAC controller
+at all they are **omitted**, not `n/a` (an empty EDAC directory cannot tell
+non-ECC RAM from a driver that is not loaded, and `n/a` is reserved for what a
+runner positively established), and they are omitted too when a counter could
+not be read or went backwards mid-run. A gate on them therefore fails closed.
+The per-DIMM pair is `n/a` only when a readable driver publishes controller
+totals only. They are evidence a profile gates on (`dimmUncorrectedDelta Equal
+0`); the runner does not fail a run on them by itself, with one exception:
+
+**SIGBUS.** On an ECC host an uncorrectable error usually ends the tool before
+it can compare anything: the machine check poisons the page and the kernel
+kills the process with SIGBUS. When stressapptest dies of SIGBUS AND the
+controllers counted an uncorrected error during the same run, the run is a
+Fail. SIGBUS without that record stays an Error (a bus error has other causes,
+and a node without EDAC cannot corroborate it). On a multi-node host a SIGBUS
+on any node's stressapptest is the error that is judged. The kernel-log
+watch's machine-check and EDAC counters (below) do not feed this decision yet.
 
 ## Kernel-log watch
 
