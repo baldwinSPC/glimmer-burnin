@@ -216,8 +216,8 @@ func describe(groups map[string][]string) string {
 }
 
 func sortedNames(m map[string]map[string][]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
+	out := make([]string, 0, len(pinnedShared))
+	for k := range pinnedShared {
 		out = append(out, k)
 	}
 	sort.Strings(out)
@@ -275,4 +275,46 @@ func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
 			t.Errorf("%s differs between vram-pattern and vram-pattern-rocm; copy the NVIDIA runner's over the other", name)
 		}
 	}
+}
+
+// pinnedShared are copies that MUST exist, byte-identical, in every runner
+// listed. The sweep above only compares files that happen to share a name, so a
+// copy renamed or deleted in one runner silently leaves it; and it skips
+// _test.go files, so the ABI test that travels with a reader is not covered.
+var pinnedShared = map[string][]string{
+	// The NVMe SMART reader (#539): disk-io's, read by host-health too.
+	"nvme.go":            {"disk-io", "host-health"},
+	"nvme_linux.go":      {"disk-io", "host-health"},
+	"nvme_other.go":      {"disk-io", "host-health"},
+	"nvme_linux_test.go": {"disk-io", "host-health"},
+}
+
+func TestPinnedSharedFilesAreIdentical(t *testing.T) {
+	for _, name := range pinnedNames() {
+		var want []byte
+		for i, r := range pinnedShared[name] {
+			got, err := os.ReadFile(filepath.Join(r, name))
+			if err != nil {
+				t.Errorf("%s/%s: %v — this copy is pinned in pinnedShared", r, name, err)
+				continue
+			}
+			if i == 0 {
+				want = got
+				continue
+			}
+			if string(got) != string(want) {
+				t.Errorf("%s/%s differs from %s/%s; the copies are pinned byte-identical",
+					r, name, pinnedShared[name][0], name)
+			}
+		}
+	}
+}
+
+func pinnedNames() []string {
+	out := make([]string, 0, len(pinnedShared))
+	for k := range pinnedShared {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
