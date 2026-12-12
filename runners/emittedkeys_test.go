@@ -70,7 +70,9 @@ var ekGoEmitterFuncs = map[string]int{
 // pkg/runner's clockprobeDiagnosticNames does.
 var unregisteredBaseline = map[string][]string{
 	"clockprobe-rocm": {
-		"dpmLevelCount", "sampleIntervalMs",
+		"apuDetected", "computeUnitCount", "contendedClockPct", "cpuUtilizationPct",
+		"dpmLevelCount", "hipCountUnit", "hipMultiprocessorCount", "powerSharedSuspected",
+		"sampleIntervalMs",
 	},
 	"compute-smoke": {
 		"elapsedMs", "forcedComputeCap", "k", "m", "maxRelError", "n",
@@ -78,38 +80,79 @@ var unregisteredBaseline = map[string][]string{
 	"compute-smoke-rocm": {
 		"builtGfxTargets", "elapsedMs", "k", "m", "n", "tolerance", "warpSize",
 	},
+	"compute-smoke-sm10x": {
+		"elapsedMs", "forcedComputeCap", "k", "m", "maxRelError", "n",
+	},
+	"cpu-soak": {
+		"heartbeatSeq",
+	},
 	"dcgm-diag": {
-		"counterBaselineReset", "dcgmVersion", "dcgmiExitCode", "diagConfigFindings", "diagExcusedSubtests",
-		"diagLevel", "diagLevelSource", "diagParams", "diagSkipReason", "diagSkippedSubtests", "diagTests",
-		"diagTimeoutS", "diagUnreadableFields", "diagWarnFindings", "eccDbeTotal", "eccSbeTotal",
-		"prunedObjects", "reason", "sampleCount", "testsNotRun", "testsRun", "testsSkipped",
+		"counterBaselineReset", "dcgmVersion", "dcgmiExitCode", "diagConfigFindings",
+		"diagExcusedSubtests", "diagLevel", "diagLevelSource", "diagParams", "diagSkipReason",
+		"diagSkippedSubtests", "diagTests", "diagTimeoutS", "diagUnreadableFields",
+		"diagWarnFindings", "eccSbeTotal", "heartbeatSeq", "prunedObjects", "reason",
+		"sampleCount", "testsNotRun", "testsRun", "testsSkipped",
+	},
+	"disk-io": {
+		"heartbeatSeq", "kernelHwErrors",
+	},
+	"disk-soak": {
+		"heartbeatSeq",
+	},
+	"fabric-bw": {
+		"heartbeatSeq",
 	},
 	"fabric-soak": {
-		"debugNeverExit",
+		"debugNeverExit", "heartbeatSeq", "kernelHwErrors",
 	},
 	"fingerprint-probe": {
-		"acceleratorCountDetail",
+		"acceleratorCountDetail", "heartbeatSeq",
 	},
 	"gemm-sweep": {
 		"forcedComputeCap",
 	},
+	"gemm-sweep-rocm": {
+		"builtGfxTargets",
+	},
 	"gpu-burn": {
-		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "matrixN", "meanTempC", "powerCapEvents",
-		"progressIntervalS", "sampleIntervalMs", "snapshotSeq", "thermalThrottleLatched",
+		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",
+		"meanTempC", "powerCapEvents", "progressIntervalS", "sampleIntervalMs", "snapshotSeq",
+		"soakMemoryFraction", "soakOperandSets", "soakWorkingSetGB", "thermalThrottleLatched",
 	},
 	"gpu-burn-rocm": {
-		"matrixN", "ratedBoostClockMhz", "smClockMhz",
+		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakMemoryFraction",
+		"soakOperandSets", "soakWorkingSetGB",
+	},
+	"gpudirect-rdma": {
+		"heartbeatSeq",
+	},
+	"gpudirect-storage": {
+		"faultsInjected", "gdsIoKib", "gdsSeed", "gdsSizeMib",
 	},
 	"host-health": {
-		"aerStatus", "amdGpus", "amdGpusWithRas", "amdRasBlocks", "amdRasUnreadable",
-		"eccCorrectedAggregate", "eccUncorrectedVolatile", "eccUncorrectedWindow", "ethLinkDownTotal",
-		"ibLinkDownTotal", "ibPorts", "ibPortsActive", "kernelHwErrors", "kernelHwErrorsPreexisting",
-		"nicAbsentReason", "nicCount", "nicLinkDownTotal", "nicStatus", "nicUp", "nvmlStatus",
-		"observationWindowS", "pcieAerCorrectable", "pcieAerCorrectableTotal", "pcieAerDevices",
-		"pcieAerFatal", "pcieAerFatalTotal", "pcieAerNonfatal", "pcieAerNonfatalTotal", "pcieReplaySource",
-		"pcieReplayTotal", "remappedRowsCorrectable", "remappedRowsFailure", "remappedRowsPending",
+		"aerStatus", "amdBadPagesFailed", "amdBadPagesPending", "amdBadPagesReserved",
+		"amdFwMismatched", "amdGpus", "amdGpusWithRas", "amdIntegratedGpusIgnored", "amdRasBlocks",
+		"amdRasCorrectedWindow", "amdRasUnreadable", "eccCorrectedAggregate",
+		"eccUncorrectedVolatile", "eccUncorrectedWindow", "ethLinkDownTotal", "faultWatchEvents",
+		"faultWatchEventsUnlisted", "faultWatchExit", "faultWatchSinceUnix",
+		"faultWatchStartedUnix", "faultWatchThroughUnix", "heartbeatSeq", "hostHealthMode",
+		"ibLinkDownTotal", "ibPorts", "ibPortsActive", "kernelHwErrors",
+		"kernelHwErrorsPreexisting", "nicAbsentReason", "nicCount", "nicLinkDownTotal",
+		"nicStatus", "nicUp", "nvidiaPciGpus", "nvmlFirstStatus", "nvmlStatus",
+		"observationWindowS", "pcieAerDevices", "pcieAerFatalTotal", "pcieAerNonfatal",
+		"pcieAerNonfatalTotal", "pcieReplaySource", "pcieReplayTotal", "remappedRowsCorrectable",
 		"remappedRowsUncorrectable", "retiredPagesDbe", "retiredPagesPending", "retiredPagesSbe",
 		"retiredPagesTotal",
+	},
+	"hpl-mxp": {
+		"heartbeatSeq", "probeDevice", "probeError", "probeFail", "probeMinMemBytes",
+		"probeNokernel", "probeVisible",
+	},
+	"hpl-mxp-rocm": {
+		"heartbeatSeq",
+	},
+	"ib-write-bw": {
+		"heartbeatSeq",
 	},
 	"memory-bw": {
 		"cudaDriverVersion", "managedTriadDevice", "managedTriadError", "managedTriadGbs",
@@ -118,35 +161,74 @@ var unregisteredBaseline = map[string][]string{
 	},
 	"memory-bw-rocm": {
 		"bufferMib", "copyPasses", "deviceMemoryTotalBytes", "passesBelowTimerResolution",
-		"transferSizeBytes", "triadElapsedS", "triadIterations",
+		"peerLinkFloorProvenance", "peerLinksFloored", "peerMatrixElapsedS", "peerPairs",
+		"peerPairsReachable", "peerPasses", "transferSizeBytes", "triadElapsedS",
+		"triadIterations",
 	},
 	"memory-retention": {
-		"holdSeconds", "patternsPlanned", "regionMb",
+		"heartbeatSeq", "holdSeconds", "kernelHwErrors", "patternsPlanned", "regionMb",
 	},
 	"memory-stress": {
-		"memoryCoveredPct", "satRunS", "satStatus", "threads", "tool", "toolVersion",
+		"heartbeatSeq", "kernelHwErrors", "satRunS", "satStatus", "threads", "tool", "toolVersion",
+	},
+	"nccl": {
+		"heartbeatSeq",
 	},
 	"nccl-rocm": {
-		"algbwGbs", "bootstrapPort", "busbwGbs", "nranks", "peakSizeBytes", "rank", "rcclVersion",
-		"readinessPort",
+		"bootstrapPort", "nranks", "peakSizeBytes", "rank", "rcclVersion", "readinessPort",
+	},
+	"node-cycle": {
+		"heartbeatSeq",
+	},
+	"pcie-link-soak": {
+		"pcieAerCorMaxPerHour", "pcieChunkMib", "pcieDowngradeSamples", "pcieSampleS",
+	},
+	"pcie-link-soak-rocm": {
+		"pcieAerCorMaxPerHour", "pcieChunkMib", "pcieDowngradeSamples", "pcieSampleS",
 	},
 	"power-swing": {
-		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "matrixN", "meanTempC", "powerCapEvents",
-		"progressIntervalS", "sampleIntervalMs", "snapshotSeq", "swingOffSeconds", "swingOnSeconds",
-		"swingRampWindowS", "thermalThrottleLatched",
+		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",
+		"meanTempC", "powerCapEvents", "progressIntervalS", "sampleIntervalMs", "snapshotSeq",
+		"soakMemoryFraction", "soakOperandSets", "soakWorkingSetGB", "swingOffSeconds",
+		"swingOnSeconds", "swingRampWindowS", "syncOnMs", "syncPeriodMs", "syncPhaseOffsetMs",
+		"syncWaitS", "thermalThrottleLatched",
+	},
+	"power-swing-rocm": {
+		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakMemoryFraction",
+		"soakOperandSets", "soakWorkingSetGB", "swingOffSeconds", "swingOnSeconds",
+		"swingRampWindowS",
+	},
+	"redfish-oob": {
+		"heartbeatSeq",
+	},
+	"rvs-diag": {
+		"diagConfig", "diagLevel", "diagLevelSource", "diagModules", "diagTests", "diagTimeoutS",
+		"heartbeatSeq", "reason", "rvsExitCode", "rvsVersion", "testsErrored", "testsNotRun",
+		"testsRun",
 	},
 	"tcp-baseline": {
-		"tcpNetNamespace",
+		"heartbeatSeq", "tcpNetNamespace",
 	},
 	"thermal-soak": {
-		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "matrixN", "meanTempC", "powerCapEvents",
-		"progressIntervalS", "sampleIntervalMs", "snapshotSeq", "tempCeilingC", "thermalThrottleLatched",
+		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",
+		"meanTempC", "powerCapEvents", "progressIntervalS", "sampleIntervalMs", "snapshotSeq",
+		"soakMemoryFraction", "soakOperandSets", "soakWorkingSetGB", "tempCeilingC",
+		"thermalThrottleLatched",
 	},
 	"thermal-soak-rocm": {
-		"matrixN", "ratedBoostClockMhz", "smClockMhz", "tempCeilingC",
+		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakMemoryFraction",
+		"soakOperandSets", "soakWorkingSetGB", "tempCeilingC", "tempCeilingClass",
+		"tempCeilingSource", "tempJunctionCeilingC", "tempMemCeilingC",
+	},
+	"vram-pattern": {
+		"faultsInjected", "retentionS", "vramFraction", "vramHeadroomMib", "vramSeed",
+	},
+	"vram-pattern-rocm": {
+		"faultsInjected", "retentionS", "vramFraction", "vramHeadroomMib", "vramSeed",
 	},
 	"xpu-diag": {
-		"attempt", "deviceId", "diagLevel", "testsFailed", "testsIncomplete", "testsPassed", "testsRun",
+		"attempt", "deviceId", "diagLevel", "heartbeatSeq", "testsFailed", "testsIncomplete",
+		"testsPassed", "testsRun",
 	},
 }
 
@@ -306,7 +388,9 @@ func ekGoPrintedKeys(path string, set map[string]bool) error {
 var (
 	// ekCxxPrintCall finds the opening of a call that writes to stdout; the
 	// format string is the run of adjacent literals that follows.
-	ekCxxPrintCall = regexp.MustCompile(`(?:\bstd::)?\b(?:printf|fprintf\s*\(\s*stdout\s*,)\s*\(?`)
+	// fprintf(out, ...) is the testable form: the emitter takes its FILE* as a
+	// parameter (p2p_soak.h, device_fold.h), and main passes stdout.
+	ekCxxPrintCall = regexp.MustCompile(`(?:\bstd::)?\b(?:printf|fprintf\s*\(\s*(?:stdout|out)\s*,)\s*\(?`)
 	ekCxxCout      = regexp.MustCompile(`std::cout\b`)
 	ekCxxLiteral   = regexp.MustCompile(`^\s*"((?:[^"\\\n]|\\.)*)"`)
 )
