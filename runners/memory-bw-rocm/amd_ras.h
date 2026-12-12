@@ -42,6 +42,14 @@
 //     its own fleet.
 //   - de is printed only for a block whose file carried a de line at both ends.
 //     Its absence elsewhere is not a zero.
+//   - ras/gpu_vram_bad_pages (one "0x%08x : 0x%08x : %1s" line per retired
+//     page, flag R reserved, P pending, F could not be reserved; the kernel's
+//     amdgpu_ras_sysfs_badpages_read) is counted, every flag alike, at both
+//     ends. Its growth is amd_bad_pages_window, host-health's key and meaning,
+//     and a page retired during the test FAILS the node like a ue rise. Every
+//     card positively without the file (no ras/, or ras/ without the list) is
+//     amd_bad_pages_window=n/a; a list unreadable or malformed at either end,
+//     a list that shrank, or cards that disagree, omits it.
 //
 // Card discovery (PodCards) prefers the render nodes the container was given
 // (/dev/dri/renderD*), so a test is not failed for a neighbouring tenant's
@@ -76,16 +84,20 @@ struct Counts {
 
 // CardRas is one card's reading: Absent when it has no ras/ directory, Value
 // when at least one block was read, Unknown otherwise. blocks holds only the
-// blocks that were read; unreadable lists the others.
+// blocks that were read; unreadable lists the others. badState is the same
+// three states for ras/gpu_vram_bad_pages, and badPages its entry count.
 struct CardRas {
 	State state = State::Unknown;
 	std::map<std::string, Counts> blocks;
 	std::vector<std::string> unreadable;
+	State badState = State::Unknown;
+	unsigned long long badPages = 0;
 };
 
 namespace detail {
 
 constexpr const char *kSuffix = "_err_count";
+constexpr const char *kBadPages = "gpu_vram_bad_pages";
 
 // ParseBlock reads one block file. ue and ce are both required; de is optional
 // but must parse when present. Anything else ("Query currently inaccessible")
@@ -117,6 +129,33 @@ inline bool ParseBlock(const std::string &body, Counts *out) {
 	}
 	if (!haveUe || !haveCe) return false;
 	*out = c;
+	return true;
+}
+
+// ParseBadPages counts the entries of a gpu_vram_bad_pages body, whatever
+// their flag: a pending or unreservable page is as much a retired page as a
+// reserved one. A line in any other shape makes the whole count unknown.
+inline bool ParseBadPages(const std::string &body, unsigned long long *out) {
+	const auto trim = [](std::string s) {
+		while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.pop_back();
+		while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(0, 1);
+		return s;
+	};
+	unsigned long long n = 0;
+	std::istringstream in(body);
+	std::string line;
+	while (std::getline(in, line)) {
+		line = trim(line);
+		if (line.empty()) continue;
+		const size_t a = line.find(':');
+		const size_t b = a == std::string::npos ? a : line.find(':', a + 1);
+		if (b == std::string::npos || line.find(':', b + 1) != std::string::npos) return false;
+		if (trim(line.substr(0, a)).compare(0, 2, "0x") != 0) return false;
+		const std::string flag = trim(line.substr(b + 1));
+		if (flag != "R" && flag != "P" && flag != "F") return false;
+		n++;
+	}
+	*out = n;
 	return true;
 }
 
@@ -175,8 +214,20 @@ inline CardRas ReadCard(const std::filesystem::path &device) {
 	if (ec) return r;
 	if (!exists) {
 		r.state = State::Absent;
+		r.badState = State::Absent;
 		return r;
 	}
+	const auto bad = ras / detail::kBadPages;
+	const bool badExists = std::filesystem::exists(bad, ec);
+	if (!ec) {
+		std::string body;
+		if (!badExists) {
+			r.badState = State::Absent;
+		} else if (amdhealth::detail::ReadAll(bad, &body) && detail::ParseBadPages(body, &r.badPages)) {
+			r.badState = State::Value;
+		}
+	}
+	ec.clear();
 	std::vector<std::pair<std::string, std::filesystem::path>> files;
 	for (std::filesystem::directory_iterator it(ras, ec), end; !ec && it != end; it.increment(ec)) {
 		const std::string name = it->path().filename().string();
@@ -200,14 +251,23 @@ inline CardRas ReadCard(const std::filesystem::path &device) {
 }
 
 // CardDelta is one card's change over a window: the blocks readable at both
-// ends whose counters did not go down.
+// ends whose counters did not go down, and the retired pages added (badState
+// Value only when the list was read at both ends and did not shrink).
 struct CardDelta {
 	State state = State::Unknown;
 	std::map<std::string, Counts> blocks;
+	State badState = State::Unknown;
+	unsigned long long badPages = 0;
 };
 
 inline CardDelta Diff(const CardRas &start, const CardRas &end) {
 	CardDelta d;
+	if (start.badState == State::Absent && end.badState == State::Absent) {
+		d.badState = State::Absent;
+	} else if (start.badState == State::Value && end.badState == State::Value && end.badPages >= start.badPages) {
+		d.badState = State::Value;
+		d.badPages = end.badPages - start.badPages;
+	}
 	if (start.state == State::Absent && end.state == State::Absent) {
 		d.state = State::Absent;
 		return d;
@@ -240,9 +300,15 @@ struct NodeBlock {
 	unsigned long long worstBad = 0, worstCe = 0;
 };
 
+// badState folds every card's: Value only when every card read its list at
+// both ends, Absent only when every card positively has none, else Unknown.
 struct NodeDelta {
 	State state = State::Unknown;
 	std::map<std::string, NodeBlock> blocks;
+	State badState = State::Unknown;
+	unsigned long long badPages = 0;
+	std::string badWorstCard;
+	unsigned long long badWorst = 0;
 };
 
 // Fold sums per-card deltas by block. A card that answered nothing adds
@@ -250,8 +316,18 @@ struct NodeDelta {
 inline NodeDelta Fold(const std::vector<std::pair<std::string, CardDelta>> &cards) {
 	NodeDelta n;
 	bool allAbsent = !cards.empty();
+	bool badAllValue = !cards.empty(), badAllAbsent = !cards.empty();
 	for (const auto &cd : cards) {
 		if (cd.second.state != State::Absent) allAbsent = false;
+		if (cd.second.badState != State::Value) badAllValue = false;
+		if (cd.second.badState != State::Absent) badAllAbsent = false;
+		if (cd.second.badState == State::Value) {
+			n.badPages += cd.second.badPages;
+			if (cd.second.badPages > n.badWorst) {
+				n.badWorst = cd.second.badPages;
+				n.badWorstCard = cd.first;
+			}
+		}
 		for (const auto &kv : cd.second.blocks) {
 			NodeBlock &nb = n.blocks[kv.first];
 			const Counts &c = kv.second;
@@ -274,6 +350,14 @@ inline NodeDelta Fold(const std::vector<std::pair<std::string, CardDelta>> &card
 	} else if (allAbsent) {
 		n.state = State::Absent;
 	}
+	if (badAllValue) {
+		n.badState = State::Value;
+	} else {
+		n.badState = badAllAbsent ? State::Absent : State::Unknown;
+		n.badPages = 0;
+		n.badWorstCard.clear();
+		n.badWorst = 0;
+	}
 	return n;
 }
 
@@ -284,10 +368,17 @@ inline std::string Key(const std::string &block, const char *what) {
 	return "amd_ras_" + block + "_" + what + "_window";
 }
 
-// Emit prints the per-block deltas and the worst card. Nothing is printed for
-// an Unknown or Absent fold: no block was read, and a per-block name cannot be
-// declared n/a for a block nobody saw.
+// Emit prints the per-block deltas and the worst card. No block key is printed
+// for an Unknown or Absent fold: no block was read, and a per-block name cannot
+// be declared n/a for a block nobody saw. The bad-page count stands apart: it
+// is printed when every card read its list, n/a when every card positively has
+// none, and omitted otherwise.
 inline void Emit(std::FILE *out, const NodeDelta &n) {
+	if (n.badState == State::Value) {
+		std::fprintf(out, "amd_bad_pages_window=%llu\n", n.badPages);
+	} else if (n.badState == State::Absent) {
+		std::fprintf(out, "amd_bad_pages_window=n/a\n");
+	}
 	if (n.state != State::Value) return;
 	std::string worst;
 	unsigned long long worstBad = 0, worstCe = 0;
@@ -318,9 +409,14 @@ inline bool Judge(const NodeDelta &n, std::string *reason) {
 		if (c.hasDe) why += " de+" + std::to_string(c.de);
 		if (!kv.second.worstCard.empty()) why += " (worst " + kv.second.worstCard + ")";
 	}
+	if (n.badState == State::Value && n.badPages > 0) {
+		if (!why.empty()) why += ", ";
+		why += "gpu_vram_bad_pages +" + std::to_string(n.badPages);
+		if (!n.badWorstCard.empty()) why += " (worst " + detail::SanitizeValue(n.badWorstCard) + ")";
+	}
 	if (why.empty()) return false;
 	if (reason != nullptr) {
-		*reason = "uncorrectable or deferred RAS errors rose during the test: " + why +
+		*reason = "uncorrectable or deferred RAS errors, or retired VRAM pages, rose during the test: " + why +
 		          " — data the part could not protect";
 	}
 	return true;

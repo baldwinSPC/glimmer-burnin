@@ -22,6 +22,9 @@ const (
 	rasReady      = "open"
 	rasFailPrefix = "RAS_WINDOW_FAIL: "
 	rasKeyPrefix  = "amd_ras_"
+	// rasBadPagesKey is the retired-page growth amd_ras.h prints beside the
+	// per-block deltas (#953), under host-health's name.
+	rasBadPagesKey = "amd_bad_pages_window"
 )
 
 // rasWindow is one open amdgpu RAS window: the helper has read every card's
@@ -58,7 +61,7 @@ func openRASWindow() (*rasWindow, error) {
 	return &rasWindow{cmd: cmd, stdin: stdin, out: out}, nil
 }
 
-// close ends the window. The per-block deltas go to stdout as metrics,
+// close ends the window. The per-block deltas and the bad-page growth go to stdout as metrics,
 // whatever the verdict; failed says a ue or de rose on a card of this pod, and
 // why says where. err means the end of the window could not be read.
 func (w *rasWindow) close() (failed bool, why string, err error) {
@@ -69,7 +72,8 @@ func (w *rasWindow) close() (failed bool, why string, err error) {
 		switch {
 		case strings.HasPrefix(line, rasFailPrefix):
 			why = strings.TrimPrefix(line, rasFailPrefix)
-		case strings.HasPrefix(line, rasKeyPrefix) && strings.Contains(line, "="):
+		case (strings.HasPrefix(line, rasKeyPrefix) || strings.HasPrefix(line, rasBadPagesKey+"=")) &&
+			strings.Contains(line, "="):
 			k, v, _ := strings.Cut(line, "=")
 			metric(k, v)
 		case line != "":
