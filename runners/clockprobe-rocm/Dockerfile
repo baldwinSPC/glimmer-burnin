@@ -70,7 +70,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY clockprobe_rocm.cc sysfs_clocks.h device_fold.h gfx_offload.h spec_check.h hwcatalog_gen.h hwmon_temp.h /src/
+COPY clockprobe_rocm.cc sysfs_clocks.h device_fold.h gfx_offload.h spec_check.h hwcatalog_gen.h hwmon_temp.h amd_health.h amd_ras.h /src/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \

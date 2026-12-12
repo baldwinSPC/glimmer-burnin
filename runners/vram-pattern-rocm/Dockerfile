@@ -39,7 +39,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY vram_pattern_rocm.cc vram_pattern.h vram_budget.h device_fold.h gfx_offload.h /src/
+COPY vram_pattern_rocm.cc vram_pattern.h vram_budget.h device_fold.h gfx_offload.h amd_health.h amd_ras.h /src/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \

@@ -48,7 +48,7 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h device_handles.h gfx_offload.h load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h thermal_ceiling.h vram_budget.h ecc_gate.h /src/
+COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h device_handles.h gfx_offload.h load_ramp.h hwmon_temp.h amd_health.h amd_ras.h hwmon_labels.h thermal_ceiling.h vram_budget.h ecc_gate.h /src/
 COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \

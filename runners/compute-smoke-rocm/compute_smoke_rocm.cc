@@ -93,6 +93,7 @@
 #include <string>
 #include <vector>
 
+#include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_gate.h"
 #include "tile_layout.h"
@@ -650,7 +651,13 @@ static int runMain() {
 	for (auto &r : results) codes.push_back(r.exitCode);
 	const int combined = devices::combineExitCodes(codes);
 
+	// RAS per block around the whole run (amd_ras.h, #953): a ue or de rise on
+	// a card this pod drove is a measured fault, so it turns a pass into a Fail.
 	if (combined == kExitPass) {
+		if (std::string why; amdras::process().Close(stdout, &why)) {
+			std::printf("WMMA_GEMM_FAIL: %s\n", why.c_str());
+			return kExitFail;
+		}
 		std::printf("WMMA_GEMM_PASS\n");
 		return kExitPass;
 	}
@@ -677,7 +684,11 @@ static int runMain() {
 // load every -rocm runner exited 139 with empty stdout.
 int main() {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
+	amdras::process().Open();
 	const int rc = runMain();
+	// The RAS deltas as evidence on every path; a no-op once the pass path
+	// has already printed and judged them.
+	amdras::process().Close(stdout, nullptr);
 	std::fflush(stdout);
 	std::fflush(stderr);
 	std::_Exit(rc);

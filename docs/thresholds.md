@@ -407,6 +407,7 @@ not evaluated, never satisfied.
 | `thermal-soak`, `power-swing` (soak mode) | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `profile-soak`, `segmented-soak`, `profile-extended`, `mixed-fleet` | NVML volatile uncorrected delta over the window, gpu-burn's rule (`ecc_gate.h`). `n/a` on GB10 |
 | `thermal-soak-rocm`, `power-swing-rocm` | `eccUncorrected` | runner exit 1 | `mixed-fleet` (power-swing) | amdgpu RAS ue + de delta, gpu-burn-rocm's rule |
 | `gpu-burn-rocm` | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `predicted-mi3*-8` | Kernel-log faults need a `/dev/kmsg` mount the predicted tests do not carry |
+| every `-rocm` runner | `amdRas<Block>UeWindow`, `amdRas<Block>DeWindow` | runner exit 1 | (runner) | Per-block amdgpu RAS delta around the whole run, or the soak window (`amd_ras.h`), on the cards the pod was given. An unreadable block is omitted, the rest still judged. `amdRas<Block>CeWindow` is recorded, and gated only by a profile's own ceiling. Soaks also re-read every 15 s and log each rise in `devlog.ndjson` |
 | `dcgm-diag` | `eccDbeTotal`, `pcieReplayErrors` | `Equal 0`, `RequiredIfMeasurable` | `node-acceptance` | DCGM counters differenced over the diag. Both read 0 on GB10 |
 | `dcgm-diag` | `remappedRows` | **opt-in** | `node-acceptance` (commented) | DCGM reports N/A on GB10, so the key is omitted there |
 | `host-health` | `kernelFatalErrors` | `Equal 0` | `node-acceptance` | Same kmsg scan as `xidEvents` |

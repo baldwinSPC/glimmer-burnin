@@ -74,6 +74,15 @@
 //                   delta reported. A card with no `ras/` directory (gfx1151's
 //                   LPDDR5X has no ECC) is `n/a`; a counter that could not be
 //                   read is omitted.
+//   amdRas<Block>   the same RAS files PER BLOCK (amd_ras.h): the ue, ce and de
+//     {Ue,Ce,De}    delta of each block over the window, summed across devices,
+//     Window        with amd_ras_worst_card. An unreadable block is omitted, the
+//                   rest still reported. Read again every kRasSnapshotS while
+//                   the soak runs, and every rise goes into devlog.ndjson as an
+//                   event ("ras.umc.ce"), so a corrected-error storm in hour
+//                   three of a long soak is placed in hour three. A rising ue
+//                   or de fails the node (Measurement::rasFail); ce is
+//                   evidence unless a profile gates it.
 //   throttleEvents  device/gpu_metrics throttle status, sampled with the other
 //   throttledSamples sysfs readings: the reason mask where the revision has one,
 //   throttleReasonsMask residency counters (MI300-class v1_6+, APU v3_0) where
@@ -128,6 +137,7 @@
 #include "load_ramp.h"
 #include "hwmon_temp.h"
 #include "amd_health.h"
+#include "amd_ras.h"
 #include "hwmon_labels.h"
 #include "kmsg/kmsg_watch.h"
 #include "vram_budget.h"
@@ -569,6 +579,11 @@ struct Measurement {
 	bool eccKnown = false;
 	unsigned long long eccErrors = 0;
 
+	// Per-block RAS (amd_ras.h): true when any block's ue or de rose on a
+	// device this soak exercised, with the blocks and card in rasReason.
+	bool rasFail = false;
+	std::string rasReason;
+
 	// Devices that ran and produced iterations but delivered no temperature /
 	// no clock sample ("0,2"), empty when every such device read one. The fold
 	// above drops a device with no value, so tempKnown/clockKnown alone cannot
@@ -686,6 +701,10 @@ struct DeviceCtx {
 	// samples in between. See amd_health.h.
 	amdhealth::RasCounts rasStart, rasEnd;
 	amdhealth::ThrottleAcc throttle;
+	// The same counters per block (amd_ras.h), at the window's ends and on the
+	// kRasSnapshotS cadence between them.
+	amdras::CardRas rasBlocksStart, rasBlocksEnd;
+	double rasLastSnapshotAt = 0;
 
 	// The INSTANTANEOUS readings of the most recent takeSample(), each valid
 	// only when its own flag says this very sample read it. The cumulative
@@ -1047,6 +1066,42 @@ struct NodeHealth {
 	bool throttleMaskKnown = true;
 };
 
+// kRasSnapshotS is how often the per-block RAS counters are re-read during the
+// soak, the NVIDIA engine's default progress interval.
+constexpr double kRasSnapshotS = 15.0;
+
+// rasCardId names a device in amd_ras_worst_card: its PCI address when the
+// sysfs card was matched, else its HIP ordinal.
+inline std::string rasCardId(const DeviceCtx &d) {
+	return d.card.pciAddress.empty() ? "device" + std::to_string(d.index) : d.card.pciAddress;
+}
+
+// snapshotRas re-reads one device's per-block counters and records every rise
+// since the window began in the devlog event stream. devlog::counter records
+// only increases, so a quiet block writes nothing.
+inline void snapshotRas(DeviceCtx *d, double now) {
+	if (!d->card.found || now - d->rasLastSnapshotAt < kRasSnapshotS) return;
+	d->rasLastSnapshotAt = now;
+	const amdras::CardDelta delta = amdras::Diff(d->rasBlocksStart, amdras::ReadCard(d->card.device));
+	for (const auto &kv : delta.blocks) {
+		const double at = devlog::wallNow();
+		devlog::process().counter(d->index, at, "ras." + kv.first + ".ue", kv.second.ue);
+		devlog::process().counter(d->index, at, "ras." + kv.first + ".ce", kv.second.ce);
+		if (kv.second.hasDe) devlog::process().counter(d->index, at, "ras." + kv.first + ".de", kv.second.de);
+	}
+}
+
+// foldRasBlocks is the per-block window delta over the devices that took part,
+// by the same rule foldNodeHealth uses for which devices count.
+inline amdras::NodeDelta foldRasBlocks(const std::vector<DeviceCtx *> &devs) {
+	std::vector<std::pair<std::string, amdras::CardDelta>> cards;
+	for (const DeviceCtx *d : devs) {
+		if (d->iterations == 0 && d->exitCode != kExitPass) continue;
+		cards.emplace_back(rasCardId(*d), amdras::Diff(d->rasBlocksStart, d->rasBlocksEnd));
+	}
+	return amdras::Fold(cards);
+}
+
 inline NodeHealth foldNodeHealth(const std::vector<DeviceCtx *> &devs) {
 	NodeHealth h;
 	std::vector<amdhealth::State> eccStates, thStates;
@@ -1160,6 +1215,7 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	} else if (!reports.empty()) {
 		noteUnsupported("eccCounters");
 	}
+	amdras::Emit(stdout, foldRasBlocks(reportable));
 	if (health.throttle == amdhealth::State::Value) {
 		std::printf("%s%ld\n", k.throttle, health.throttleEvents);
 		std::printf("throttled_samples=%ld\n", health.throttledSamples);
@@ -1297,6 +1353,8 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 
 	for (DeviceCtx *d : active) {
 		d->rasStart = d->card.found ? amdhealth::ReadRas(d->card.device) : amdhealth::RasCounts{};
+		d->rasBlocksStart = d->card.found ? amdras::ReadCard(d->card.device) : amdras::CardRas{};
+		d->rasLastSnapshotAt = nowSeconds();
 	}
 	// A device the load ramp (#761) holds back starts in the idle branch below
 	// instead, as soon as its own share of the ramp period comes round.
@@ -1419,6 +1477,7 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 				ds.smMHz = d->sclkSum - sclkSum;
 				if (ds.haveTemp || ds.havePower || ds.haveSm) devlog::process().sample(d->index, devlog::wallNow(), ds);
 				drainKernelEventsForDevlog();
+				snapshotRas(d, now);
 				// Ramp-window bookkeeping from THIS sample's instantaneous
 				// readings only: a read that failed on this tick contributes
 				// nothing rather than replaying a stale value.
@@ -1440,6 +1499,10 @@ inline void runActiveDevices(std::vector<DeviceCtx *> &active, long sampleInterv
 
 	for (DeviceCtx *d : active) {
 		d->rasEnd = d->card.found ? amdhealth::ReadRas(d->card.device) : amdhealth::RasCounts{};
+		d->rasBlocksEnd = d->card.found ? amdras::ReadCard(d->card.device) : amdras::CardRas{};
+		// The last rises, so the event stream ends where the window does.
+		d->rasLastSnapshotAt = -kRasSnapshotS;
+		snapshotRas(d, nowSeconds());
 	}
 }
 
@@ -1618,6 +1681,7 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 		const NodeHealth health = foldNodeHealth(allPtrs);
 		m.eccKnown = health.ecc == amdhealth::State::Value;
 		m.eccErrors = health.eccErrors;
+		m.rasFail = amdras::Judge(foldRasBlocks(allPtrs), &m.rasReason);
 	}
 	m.elapsedSeconds = finished - runStart;
 	if (!ctxs.empty()) m.iterations = ctxs.front().iterations;

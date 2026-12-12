@@ -1,0 +1,222 @@
+// amd_ras_test.cc — unit tests for amd_ras.h, on fake sysfs trees.
+//
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+//
+// Plain C++17, no HIP, no hardware — compiled and run by
+// runners/cxxtests_test.go. The two layouts are the block sets the kernel
+// creates for gfx942 (MI300X: umc, sdma, gfx, mmhub, pcie_bif, xgmi_wafl, ...
+// with de on umc) and gfx950 (MI355X: the same plus vcn/jpeg), written the way
+// amdgpu_ras_sysfs_read prints them. NOT captured from hardware.
+
+#include "amd_ras.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+
+namespace fs = std::filesystem;
+using namespace amdras;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char *what) {
+	if (!ok) {
+		std::printf("FAIL: %s\n", what);
+		failures++;
+	}
+}
+
+void write(const fs::path &p, const std::string &body) {
+	fs::create_directories(p.parent_path());
+	std::ofstream(p, std::ios::binary) << body;
+}
+
+std::string counts(unsigned long long ue, unsigned long long ce) {
+	return "ue: " + std::to_string(ue) + "\nce: " + std::to_string(ce) + "\n";
+}
+
+std::string countsDe(unsigned long long ue, unsigned long long ce, unsigned long long de) {
+	return counts(ue, ce) + "de: " + std::to_string(de) + "\n";
+}
+
+// card makes sysfs/class/drm/<card>/device -> devices/<pci>, bound to amdgpu,
+// with a matching renderD node, and returns the device directory.
+fs::path card(const fs::path &root, const std::string &cardName, const std::string &render,
+              const std::string &pci, bool amdgpu = true) {
+	const fs::path dev = root / "sys" / "devices" / pci;
+	fs::create_directories(dev);
+	fs::create_symlink(amdgpu ? "../../bus/pci/drivers/amdgpu" : "../../bus/pci/drivers/other", dev / "driver");
+	for (const auto &n : {cardName, render}) {
+		fs::create_directories(root / "sys" / "class" / "drm" / n);
+		fs::create_symlink(dev, root / "sys" / "class" / "drm" / n / "device");
+	}
+	write(root / "dev" / "dri" / render, "");
+	return dev;
+}
+
+void gfx942(const fs::path &dev, unsigned long long umcUe, unsigned long long umcCe, unsigned long long umcDe,
+            unsigned long long xgmiCe) {
+	write(dev / "ras" / "umc_err_count", countsDe(umcUe, umcCe, umcDe));
+	write(dev / "ras" / "sdma_err_count", counts(0, 0));
+	write(dev / "ras" / "gfx_err_count", counts(0, 0));
+	write(dev / "ras" / "mmhub_err_count", counts(0, 0));
+	write(dev / "ras" / "pcie_bif_err_count", counts(0, 0));
+	write(dev / "ras" / "xgmi_wafl_err_count", counts(0, xgmiCe));
+	write(dev / "ras" / "gpu_vram_bad_pages", "");
+}
+
+std::string capture(const NodeDelta &n) {
+	std::FILE *f = std::tmpfile();
+	Emit(f, n);
+	std::rewind(f);
+	std::string s;
+	char buf[256];
+	while (std::fgets(buf, sizeof buf, f)) s += buf;
+	std::fclose(f);
+	return s;
+}
+
+bool has(const std::string &s, const std::string &line) { return s.find(line + "\n") != std::string::npos; }
+
+}  // namespace
+
+int main() {
+	const fs::path root = fs::temp_directory_path() / ("amd_ras_test_" + std::to_string(std::rand()));
+	fs::remove_all(root);
+
+	// ── parsing ─────────────────────────────────────────────────────────────
+	{
+		Counts c;
+		check(detail::ParseBlock("ue: 1\nce: 2\n", &c) && c.ue == 1 && c.ce == 2 && !c.hasDe, "ue/ce parse");
+		check(detail::ParseBlock("ue: 1\nce: 2\nde: 3\n", &c) && c.de == 3 && c.hasDe, "de parses when present");
+		check(!detail::ParseBlock("Query currently inaccessible\n", &c), "inaccessible is not a zero");
+		check(!detail::ParseBlock("ue: 1\n", &c), "ce missing refuses");
+		check(!detail::ParseBlock("ue: x\nce: 0\n", &c), "garbage refuses");
+	}
+
+	// ── gfx942: an eight-card MI300X-shaped node, two cards visible to the pod ──
+	{
+		const fs::path r = root / "gfx942";
+		fs::path devs[8];
+		for (int i = 0; i < 8; i++) {
+			char pci[32];
+			std::snprintf(pci, sizeof pci, "0000:%02x:00.0", 0x10 + i);
+			devs[i] = card(r, "card" + std::to_string(i + 1), "renderD" + std::to_string(128 + i), pci);
+			gfx942(devs[i], 0, 0, 0, 0);
+		}
+		// The pod was given renderD129 and renderD130 only.
+		for (int i = 0; i < 8; i++)
+			if (i != 1 && i != 2) fs::remove(r / "dev" / "dri" / ("renderD" + std::to_string(128 + i)));
+
+		const auto cards = PodCards(r / "sys", r / "dev" / "dri");
+		check(cards.size() == 2, "gfx942: only the pod's render nodes are read");
+		check(cards.size() == 2 && cards[0].id == "0000:11:00.0" && cards[1].id == "0000:12:00.0",
+		      "gfx942: card id is the PCI address");
+
+		Window w;
+		w.Open(r / "sys", r / "dev" / "dri");
+		gfx942(devs[1], 0, 5, 0, 2);   // corrected only
+		gfx942(devs[2], 1, 1, 2, 0);   // uncorrectable + deferred on UMC
+		gfx942(devs[5], 9, 9, 9, 9);   // a neighbour's card: not ours
+		std::FILE *f = std::tmpfile();
+		std::string why;
+		check(w.Close(f, &why), "gfx942: a ue/de rise fails");
+		check(why.find("umc ue+1 de+2 (worst 0000:12:00.0)") != std::string::npos, "gfx942: reason names block and card");
+		std::rewind(f);
+		std::string out;
+		char buf[256];
+		while (std::fgets(buf, sizeof buf, f)) out += buf;
+		std::fclose(f);
+		check(has(out, "amd_ras_umc_ue_window=1"), "gfx942: umc ue delta");
+		check(has(out, "amd_ras_umc_ce_window=6"), "gfx942: umc ce summed across the pod's cards");
+		check(has(out, "amd_ras_umc_de_window=2"), "gfx942: umc de delta");
+		check(has(out, "amd_ras_xgmi_wafl_ce_window=2"), "gfx942: xgmi_wafl ce delta");
+		check(has(out, "amd_ras_xgmi_wafl_ue_window=0"), "gfx942: a quiet block reads 0");
+		check(out.find("amd_ras_xgmi_wafl_de_window") == std::string::npos, "gfx942: no de line, no de metric");
+		check(has(out, "amd_ras_worst_card=0000:12:00.0"), "gfx942: worst card");
+		std::string again;
+		check(w.Close(nullptr, &again) && again == why, "Close is idempotent");
+	}
+
+	// ── gfx950: corrected only passes; unreadable block omitted; counter reset omitted ──
+	{
+		const fs::path r = root / "gfx950";
+		const fs::path dev = card(r, "card0", "renderD128", "0000:05:00.0");
+		gfx942(dev, 3, 10, 1, 0);
+		write(dev / "ras" / "vcn_err_count", counts(0, 0));
+		write(dev / "ras" / "jpeg_err_count", counts(0, 0));
+		write(dev / "ras" / "mp1_err_count", counts(0, 0));
+		const CardRas start = ReadCard(dev);
+		check(start.state == State::Value && start.blocks.size() == 9, "gfx950: every block read");
+
+		gfx942(dev, 3, 14, 1, 0);
+		write(dev / "ras" / "vcn_err_count", counts(0, 1));
+		write(dev / "ras" / "jpeg_err_count", "Query currently inaccessible\n");
+		write(dev / "ras" / "mp1_err_count", counts(0, 0));
+		write(dev / "ras" / "gfx_err_count", counts(0, 0));
+		write(dev / "ras" / "sdma_err_count", "ue: 0\nce: 0\n");
+		const CardRas end = ReadCard(dev);
+		check(end.unreadable.size() == 1 && end.unreadable[0] == "jpeg", "gfx950: unreadable block listed");
+
+		const NodeDelta n = Fold({{"0000:05:00.0", Diff(start, end)}});
+		std::string why;
+		check(!Judge(n, &why), "gfx950: corrected errors alone do not fail");
+		const std::string out = capture(n);
+		check(has(out, "amd_ras_umc_ce_window=4"), "gfx950: umc ce recorded");
+		check(has(out, "amd_ras_umc_ue_window=0") && has(out, "amd_ras_umc_de_window=0"), "gfx950: old ue/de not counted");
+		check(has(out, "amd_ras_vcn_ce_window=1"), "gfx950: vcn ce recorded");
+		check(out.find("amd_ras_jpeg_") == std::string::npos, "gfx950: unreadable block omitted, not zeroed");
+
+		// A counter that went down (a reset in the window) omits that block.
+		write(dev / "ras" / "umc_err_count", countsDe(0, 0, 0));
+		const NodeDelta reset = Fold({{"x", Diff(start, ReadCard(dev))}});
+		check(reset.blocks.count("umc") == 0, "a counter that went down is omitted");
+	}
+
+	// ── no RAS at all (an APU), and a card bound to another driver ──────────
+	{
+		const fs::path r = root / "apu";
+		const fs::path dev = card(r, "card0", "renderD128", "0000:c1:00.0");
+		card(r, "card1", "renderD129", "0000:c2:00.0", /*amdgpu=*/false);
+		check(ReadCard(dev).state == State::Absent, "no ras/ is Absent");
+		const auto cards = PodCards(r / "sys", r / "dev" / "dri");
+		check(cards.size() == 1, "a card bound to another driver is skipped");
+		Window w;
+		w.Open(r / "sys", r / "dev" / "dri");
+		std::FILE *f = std::tmpfile();
+		check(!w.Close(f, nullptr), "Absent never fails");
+		check(std::ftell(f) == 0, "Absent prints nothing");
+		std::fclose(f);
+		check(Fold({{"a", Diff(CardRas{}, CardRas{})}}).state == State::Unknown, "unread is Unknown");
+	}
+
+	// ── no render nodes visible: every amdgpu card counts ───────────────────
+	{
+		const fs::path r = root / "nodri";
+		card(r, "card0", "renderD128", "0000:01:00.0");
+		card(r, "card1", "renderD129", "0000:02:00.0");
+		fs::remove_all(r / "dev");
+		check(PodCards(r / "sys", r / "dev" / "dri").size() == 2, "no render nodes falls back to every card");
+	}
+
+	// ── a block name that is not a clean key is judged but not printed ──────
+	{
+		NodeDelta n;
+		n.state = State::Value;
+		n.blocks["bad name"].sum.ue = 1;
+		check(capture(n).empty(), "unclean block name prints nothing");
+		check(Judge(n, nullptr), "unclean block name still fails");
+	}
+
+	fs::remove_all(root);
+	if (failures) {
+		std::printf("%d failure(s)\n", failures);
+		return 1;
+	}
+	std::printf("amd_ras_test: ok\n");
+	return 0;
+}

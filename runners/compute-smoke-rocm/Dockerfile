@@ -52,7 +52,7 @@ FROM ${ROCM_IMAGE} AS build
 # not built by default, matching every other -rocm runner on this ROCm line.
 ARG GPU_TARGETS="gfx1151 gfx1100 gfx942"
 
-COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h tile_layout.h device_fold.h /src/
+COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h tile_layout.h device_fold.h amd_health.h amd_ras.h /src/
 
 # BURNIN_BUILT_TARGETS bakes the offload list into the binary so it can answer
 # "what was I built for" at runtime.  That is not a convenience: archMatch
