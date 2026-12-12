@@ -125,6 +125,7 @@
 #include "devlog.h"
 #include "device_fold.h"
 #include "device_handles.h"
+#include "gemm_index.h"
 #include "gfx_offload.h"
 #include "hang_watch.h"
 #include "load_ramp.h"
@@ -166,9 +167,11 @@ constexpr int kTileK = 16;
 constexpr int kThreadTile = 4;
 constexpr int kBlockDim = 16;  // 16x16 = 256 threads
 
-constexpr int kDefaultMatrixN = 8192;
-constexpr int kMinMatrixN = 512;
-constexpr int kMaxMatrixN = 32768;
+// The matrix-order limits live in gemm_index.h beside the 64-bit offset they
+// bound, so its host-side test checks the sizes this engine really accepts.
+constexpr int kDefaultMatrixN = burnin::gemmindex::kDefaultMatrixN;
+constexpr int kMinMatrixN = burnin::gemmindex::kMinMatrixN;
+constexpr int kMaxMatrixN = burnin::gemmindex::kMaxMatrixN;
 
 constexpr long kPollMillis = 2;
 
@@ -443,6 +446,9 @@ __global__ void fillKernel(float *m, std::size_t total, unsigned int seed) {
 __global__ __launch_bounds__(kBlockDim *kBlockDim) void sgemmKernel(const float *__restrict__ a,
                                                                     const float *__restrict__ b,
                                                                     float *__restrict__ c, int n) {
+	// Every offset goes through gemmindex::elemOffset, in 64 bits: `row * n` in
+	// int overflows at n > 46340. See gemm_index.h.
+	using burnin::gemmindex::elemOffset;
 	__shared__ float as[kTileK][kTileM];
 	__shared__ float bs[kTileK][kTileN];
 
@@ -458,13 +464,13 @@ __global__ __launch_bounds__(kBlockDim *kBlockDim) void sgemmKernel(const float 
 			const int kk = tx;
 			if (kk < kTileK) {
 				const int gr = blockIdx.y * kTileM + r;
-				as[kk][r] = (gr < n && k0 + kk < n) ? a[gr * n + k0 + kk] : 0.0f;
+				as[kk][r] = (gr < n && k0 + kk < n) ? a[elemOffset(gr, k0 + kk, n)] : 0.0f;
 			}
 			const int cidx = tx * kThreadTile + i;
 			const int kb = ty;
 			if (kb < kTileK) {
 				const int gc = blockIdx.x * kTileN + cidx;
-				bs[kb][cidx] = (gc < n && k0 + kb < n) ? b[(k0 + kb) * n + gc] : 0.0f;
+				bs[kb][cidx] = (gc < n && k0 + kb < n) ? b[elemOffset(k0 + kb, gc, n)] : 0.0f;
 			}
 		}
 		__syncthreads();
@@ -480,7 +486,7 @@ __global__ __launch_bounds__(kBlockDim *kBlockDim) void sgemmKernel(const float 
 	for (int i = 0; i < kThreadTile; i++) {
 		for (int j = 0; j < kThreadTile; j++) {
 			const int r = row0 + i, cc = col0 + j;
-			if (r < n && cc < n) c[r * n + cc] = acc[i][j];
+			if (r < n && cc < n) c[elemOffset(r, cc, n)] = acc[i][j];
 		}
 	}
 }

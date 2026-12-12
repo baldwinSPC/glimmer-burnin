@@ -643,6 +643,13 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"xgmiLinksUnjudged": {
+		Name: "xgmiLinksUnjudged", Unit: UnitNone,
+		Description:       "count of ordered pairs in the ROCm peer matrix whose XGMI topology sysfs stated for one device only, so the pair may be a link but could not be judged against its per-link floor; any nonzero count already settles the runner Error. Evidence: the gate is the runner's own. Unmeasurable (n/a) when no device exposed an XGMI topology at all, where links are identified by HIP ordinal and judged by the runtime link type alone",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
 	"deviceToDeviceBandwidthGBs": {
 		Name: "deviceToDeviceBandwidthGBs", Unit: UnitGigabytesPerSecond,
 		Description:  "on-device copy bandwidth, device memory to device memory; bounded by the memory subsystem rather than by the host link",
