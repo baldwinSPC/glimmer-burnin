@@ -627,7 +627,13 @@ func runClient(cfg config, peerHost string) int {
 	}
 	prov := pre.prov
 
-	ch, err := dialPeer(peerHost, cfg.healthPort, message{Memlock: cfg.memlock, Reason: prov.Provider}, cfg.peerWait, logf)
+	// Every dial to the peer goes through the scheduled-peer allowlist
+	// (peers.go): the rendezvous names one peer, and nothing else is dialled.
+	peers, err := newPeerAllowlist(peerHost)
+	if err != nil {
+		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
+	}
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock, Reason: prov.Provider}, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}

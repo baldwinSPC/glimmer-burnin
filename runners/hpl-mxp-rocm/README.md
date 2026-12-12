@@ -79,10 +79,12 @@ Every node must have the same number of accelerators; a mismatch is exit 3.
 
 ## Offload targets
 
-`gfx908 gfx90a gfx942 gfx950` (MI100, MI200, MI300, MI350 class) — the
-Instinct members of upstream's hard-coded list (it also compiles gfx900 and
-gfx906, Vega-era parts this image does not claim; whether ROCm 7.2.3's
-rocBLAS still carries kernels for them was not checked). RDNA and
+`gfx90a gfx942 gfx950` (MI200, MI300, MI350 class) — the Instinct members
+of upstream's hard-coded list that the shared AMD thermal-ceiling table
+(`thermal-soak-rocm/thermal_ceiling.h`) has a row for. Upstream also compiles
+gfx900 and gfx906, Vega-era parts, and gfx908 (MI100), which this image does
+not claim until the table carries MI100's limits; whether ROCm 7.2.3's rocBLAS
+still carries kernels for the Vega parts was not checked. RDNA and
 the Strix Halo APU are **not** supported: upstream does not build for them,
 and whether its kernels assume a 64-wide wavefront is untested. Any part in
 the box not on the list is exit 3 before launch.

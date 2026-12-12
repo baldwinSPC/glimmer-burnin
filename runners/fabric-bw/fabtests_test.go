@@ -149,9 +149,10 @@ func TestHelloCarriesTheClientsProvider(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 	quiet := func(string, ...any) {}
+	peers := mustPeers(t, "127.0.0.1")
 	done := make(chan error, 1)
 	go func() {
-		ch, err := dialPeer("127.0.0.1", port, message{Reason: "tcp;ofi_rxm"}, 5*time.Second, quiet)
+		ch, err := dialPeer(peers, "127.0.0.1", port, message{Reason: "tcp;ofi_rxm"}, 5*time.Second, quiet)
 		if err == nil {
 			ch.Close()
 		}

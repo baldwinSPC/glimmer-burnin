@@ -120,7 +120,7 @@ var fabricFiles = []fabricFile{
 	},
 	{
 		name:     "peers.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
 		reason: "the scheduled-peer allowlist every dial goes through: the rendezvous names one peer, " +
 			"and a runner that dials anything else has been handed an address by some other route. " +
 			"One rule for every fabric runner (tcp-baseline carries the same copy, held by " +
@@ -128,7 +128,7 @@ var fabricFiles = []fabricFile{
 	},
 	{
 		name:     "peers_test.go",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir},
+		sharedBy: []string{ibWriteBWDir, gpudirectDir, ncclDir, fabricSoakDir, fabricBWDir},
 		reason:   "the tests for the above, kept with it so each runner's copy is exercised in its own build.",
 	},
 	{

@@ -49,12 +49,14 @@ ARG ROCHPLMXP_SHA=a22a9870941366c29a980fe73eadfa8b46fe86ea
 
 # The offload targets this image claims.  rocHPL-MxP's CMakeLists hard-codes
 # its own CDNA list (gfx900 through gfx950); these are its Instinct members
-# (the Vega-era gfx900/gfx906 are compiled but not claimed), and the build
-# asserts each is really in the binary.  RDNA and the Strix Halo APU are NOT here:
+# that thermal-soak-rocm/thermal_ceiling.h has a row for (the Vega-era
+# gfx900/gfx906, and gfx908 until the table carries MI100's limits, are compiled
+# but not claimed: runners/thermalceiling_test.go), and the build asserts each
+# is really in the binary.  RDNA and the Strix Halo APU are NOT here:
 # upstream does not build for them, and it is untested whether its kernels
 # assume a 64-wide wavefront.  The wrapper refuses (exit 3) on any part not
 # listed.
-ARG GPU_TARGETS="gfx908 gfx90a gfx942 gfx950"
+ARG GPU_TARGETS="gfx90a gfx942 gfx950"
 
 # ── UCX + Open MPI: the transport and launcher, built with ROCm support ──────
 #
