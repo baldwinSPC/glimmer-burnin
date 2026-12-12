@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/attest"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
@@ -30,6 +31,12 @@ type Webhook struct {
 	// Client is the HTTP client to use. Required — the caller owns timeout and
 	// TLS policy so they are configured in one place.
 	Client *http.Client
+	// Signer, when set, signs every delivered body into AttestationHeader.
+	// NewWebhook takes the process-wide one (SetEnvelopeSigner).
+	Signer attest.Signer
+	// HMACKey, when set, adds HMACHeader over every delivered body. Already
+	// resolved from its Secret; never logged and never included in Describe.
+	HMACKey []byte
 }
 
 // NewWebhook builds a Webhook with a sane client.
@@ -51,6 +58,7 @@ func NewWebhook(url, token string, insecureSkipVerify bool, timeout time.Duratio
 		URL:    url,
 		Token:  token,
 		Client: &http.Client{Timeout: timeout, Transport: transport},
+		Signer: EnvelopeSigner(),
 	}
 }
 
@@ -75,6 +83,20 @@ func (w *Webhook) Deliver(ctx context.Context, env *contract.Envelope) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(IdempotencyKeyHeader, env.DeliveryID)
+	if w.Signer != nil {
+		// Signed per attempt over these exact bytes. A failure to sign (a KMS
+		// that is briefly unreachable) is retried, and is never "solved" by
+		// sending the verdict unsigned: a receiver that requires signatures
+		// would reject it, and one that does not could not tell it apart.
+		att, err := AttestBody(body, w.Signer)
+		if err != nil {
+			return fmt.Errorf("sign envelope for %s: %w", w.Describe(), err)
+		}
+		req.Header.Set(AttestationHeader, att)
+	}
+	if len(w.HMACKey) > 0 {
+		req.Header.Set(HMACHeader, HMACBody(w.HMACKey, body))
+	}
 	if w.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+w.Token)
 	}

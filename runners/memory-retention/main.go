@@ -120,6 +120,9 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	}
 
 	em.int("region_mb", p.regionMB)
+	if sys.memAvailableBytes >= mib {
+		em.float("retention_covered_pct", 100*float64(p.regionMB)/float64(sys.memAvailableBytes/mib))
+	}
 	em.int("patterns_planned", int64(len(patternBytes)))
 	em.int("hold_seconds", int64(p.holdSeconds))
 	sizing := "auto-sized"
@@ -136,7 +139,18 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		sizing, p.regionMB, p.holdSeconds, holdSource, len(patternBytes), cfg.durationSeconds,
 		sys.limitBytes/mib, sys.memAvailableBytes/mib)
 
-	buf := make([]byte, p.regionMB*mib)
+	if p.shrunk {
+		fmt.Fprintf(stderr,
+			"memory-retention: the region was reduced to %d MiB so that filling and verifying it fits BURNIN_DURATION_SECONDS=%d; "+
+				"the coverage is in retention_covered_pct\n", p.regionMB, cfg.durationSeconds)
+	}
+	fmt.Fprintf(stderr, "memory-retention: %d worker(s), about %ds reserved to allocate, fill and verify\n", p.workers, p.reserveSeconds)
+
+	buf, release, bound, allocErr := allocRegion(p)
+	defer release()
+	if allocErr != nil {
+		fmt.Fprintf(stderr, "memory-retention: %v\n", allocErr)
+	}
 
 	locked, lockErr := lockMemory(buf)
 	em.text("retention_memory_locked", boolStr(locked))
@@ -148,6 +162,8 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	defer cleanup()
 
 	res, runErr := runTest(buf, p, stop, em, func(f string, a ...any) { fmt.Fprintf(stderr, "memory-retention: "+f+"\n", a...) })
+
+	emitNodeCoverage(em, sys, p, bound, res.patternsCompleted == len(patternBytes))
 
 	em.int("retention_patterns_completed", int64(res.patternsCompleted))
 	em.int("retention_bit_flips", res.bitFlips)
@@ -218,6 +234,8 @@ func (e *emitter) metric(name, value string) { fmt.Fprintf(e.w, "%s=%s\n", name,
 func (e *emitter) text(name, value string) { e.metric(name, value) }
 
 func (e *emitter) int(name string, value int64) { e.metric(name, fmt.Sprintf("%d", value)) }
+
+func (e *emitter) float(name string, value float64) { e.metric(name, fmt.Sprintf("%.2f", value)) }
 
 func boolStr(b bool) string {
 	if b {

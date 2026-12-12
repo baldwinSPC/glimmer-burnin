@@ -55,6 +55,9 @@ spec:
             {{- with .Values.rbac.watchNamespaces }}
             - --watch-namespaces={{ join "," . }}
             {{- end }}
+            {{- if .Values.envelopeSigning.secretName }}
+            - --envelope-signing-key=/etc/burnin/signing/{{ .Values.envelopeSigning.key }}
+            {{- end }}
             {{- with .Values.extraArgs }}{{- toYaml . | nindent 12 }}{{- end }}
           env:
             # Two things need the operator's own namespace and neither may guess
@@ -88,4 +91,21 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
           resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.envelopeSigning.secretName }}
+          volumeMounts:
+            - name: envelope-signing-key
+              mountPath: /etc/burnin/signing
+              readOnly: true
+          {{- end }}
+      {{- if .Values.envelopeSigning.secretName }}
+      volumes:
+        - name: envelope-signing-key
+          secret:
+            secretName: {{ .Values.envelopeSigning.secretName }}
+            # The default mode: the manager runs as a non-root user with no
+            # fsGroup, so a root-owned 0400 file would be unreadable to it.
+            items:
+              - key: {{ .Values.envelopeSigning.key }}
+                path: {{ .Values.envelopeSigning.key }}
+      {{- end }}
       terminationGracePeriodSeconds: 30

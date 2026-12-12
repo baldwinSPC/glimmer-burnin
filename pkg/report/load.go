@@ -51,6 +51,10 @@ func LoadDir(dir string) (Input, error) {
 		if d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".json") {
 			return nil
 		}
+		// A runner artifact, not an envelope; artifactsFromDir reads it.
+		if d.Name() == PerDeviceArtifact {
+			return nil
+		}
 		data, err := root.ReadFile(filepath.FromSlash(path))
 		if err != nil {
 			return err
@@ -68,7 +72,12 @@ func LoadDir(dir string) (Input, error) {
 	if len(envelopes) == 0 {
 		return Input{}, fmt.Errorf("no envelopes found under %s", dir)
 	}
-	return Assemble(envelopes)
+	in, err := Assemble(envelopes)
+	if err != nil {
+		return Input{}, err
+	}
+	in.Artifacts, err = artifactsFromDir(dir, in.Envelopes)
+	return in, err
 }
 
 // LoadFile reads one file, which may hold a single envelope or a JSON array of
