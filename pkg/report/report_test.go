@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -227,7 +228,7 @@ func TestAnUnknownFieldIsIgnoredButANewerMajorIsRefused(t *testing.T) {
 	if _, err := LoadDir(dir); err != nil {
 		t.Fatalf("an additive field must not stop an envelope loading: %v", err)
 	}
-	raw["schemaVersionMajor"] = contract.SchemaMajor + 1
+	raw["schemaVersion"] = "v" + strconv.Itoa(contract.SchemaMajor+1)
 	writeJSON(t, filepath.Join(dir, "future.json"), raw)
 	if _, err := LoadDir(dir); err == nil {
 		t.Fatal("an envelope from a newer schema major loaded cleanly; whatever changed meaning was misread")
@@ -284,11 +285,11 @@ func TestLoadIgnoresUnknownFieldsRefusesNewerMajor(t *testing.T) {
 	if _, err := decodeEnvelopes(doc(`,"futureField":{"x":1}`)); err != nil {
 		t.Fatalf("unknown field must be ignored: %v", err)
 	}
-	envs, err := decodeEnvelopes(doc(`,"schemaVersionMajor":99`))
+	envs, err := decodeEnvelopes(doc(`,"schemaVersion":"v99"`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Assemble(envs); err == nil || !strings.Contains(err.Error(), "schemaVersionMajor") {
+	if _, err := Assemble(envs); err == nil || !strings.Contains(err.Error(), "schemaVersion") {
 		t.Fatalf("newer major must be refused, got %v", err)
 	}
 }

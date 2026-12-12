@@ -16,8 +16,10 @@ verdict should not have to pull in client-go to do it.
 
 ## What a receiver must do, in five lines
 
-1. **Reject an envelope whose `version` you do not recognise.** Do not guess at
-   its shape.
+1. **Reject an envelope whose `version` you do not recognise, or whose
+   `schemaVersion` major is newer than yours.** Do not guess at its shape.
+   An absent `schemaVersion` is `v1`. Every envelope is a summary of the whole
+   run, never a delta: see [Versioning](#versioning-add-fields-never-repurpose-them).
 2. **Dedupe on `deliveryId`.** Delivery is at-least-once. The key is derived, not
    random, so a retry carries the same one.
 3. **Do not expect the body to be byte-identical across retries.** `sentAt`
@@ -71,6 +73,7 @@ the block.
 ```json
 {
   "version": "burnin.glimmer.ai/v1alpha1",
+  "schemaVersion": "v1",
   "deliveryId": "9f2c1ab0d5e34786b1c2a4f60e7d8931",
   "reason": "RunPhaseChanged",
   "sentAt": "2026-08-08T04:11:52.318Z",
@@ -234,6 +237,7 @@ kubectl label secret burnin-s3 burnin.glimmer.ai/sink-credential=true
 | Field | What it means to a consumer |
 |---|---|
 | `version` | The schema. Currently `burnin.glimmer.ai/v1alpha1`. Reject what you do not recognise rather than guessing. |
+| `schemaVersion` | The envelope schema major, `v1`. Refuse a major newer than the one you understand; treat an absent value as `v1` (releases before the field). It moves only on a breaking change. See [Versioning](#versioning-add-fields-never-repurpose-them). |
 | `deliveryId` | The idempotency key. Stable across retries of the same delivery — see [Idempotency](#deliveryid-and-idempotency). |
 | `reason` | Why this was sent: `RunPhaseChanged`, `TestCompleted` or `Checkpoint`. Lets you tell a progress update from a verdict without diffing state. |
 | `sentAt` | When *this attempt* was built, UTC. It moves on every retry; it is not the run's clock and must not be used to order anything. |
@@ -771,14 +775,15 @@ both read would change acceptance reporting for both.
 
 **What a consumer should do with a field it does not recognise: ignore it.** A
 new field is not a schema break and does not warrant rejecting the envelope.
-Reject on `version` alone.
+Reject on `version` and the `schemaVersion` major alone.
 
 **Compatibility rules within a version.**
 
 - Fields are only **added**. A field is never removed, renamed, retyped or
-  given a new meaning without a new `version`.
+  given a new meaning without a new `schemaVersion` major.
 - A new optional field is `omitempty` and its absence means *not observed*.
-- A reader **ignores unknown fields** and rejects on `version` alone.
+- A reader **ignores unknown fields** and rejects on `version` and the
+  `schemaVersion` major alone.
   `pkg/contract` decodes tolerantly, and `TestEnvelopeDecodeIgnoresUnknownFields`
   pins it.
 - The JSON Schema for the envelope is generated from the Go types and committed
@@ -786,15 +791,21 @@ Reject on `version` alone.
   Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
   fails when the committed copy is stale. The schema does not set
   `additionalProperties: false`, on purpose.
-- `schemaVersionMajor` is an integer, currently `1`, that increments only on a
-  breaking change. Refuse an envelope whose value is greater than the one you
-  understand; treat an absent value as `1`. `burnin report` and `burnin compare`
+- `schemaVersion` is `v1`, written as `"v<major>"`. Refuse an envelope whose
+  major is greater than the one you understand, and one whose value you cannot
+  parse; treat an absent value as `v1`. In Go, `contract.DecodeEnvelope` does
+  both (and ignores unknown fields); `contract.CheckReadable` is the same check
+  on an envelope you decoded yourself. `burnin report` and `burnin compare`
   follow exactly this rule ([reports.md](reports.md)). The string `version` is
   unchanged.
-- A `checkpoint` envelope may carry `delta`: the metrics that changed since
-  checkpoint `delta.sinceSequence`. The envelope is still sent in full, so a
-  consumer may ignore `delta`. It is absent on the first checkpoint and after an
-  operator restart; absent means "not computed", never "nothing changed".
+- **Within v1, fields are only added.** A new major is required for anything
+  else: removing, renaming or retyping a field, giving one a new meaning, or
+  changing what an envelope *is*. Adding deltas is such a change.
+- The v1 wire shape is pinned by a golden file,
+  [`pkg/contract/testdata/envelope-v1.golden.json`](../pkg/contract/testdata/envelope-v1.golden.json),
+  that sets every field. `go test ./pkg/contract` fails when the shape moves;
+  an additive change is accepted by rerunning with `-update` and reviewing the
+  diff.
 
 **What a consumer should do with a field it expected and did not get:** treat
 absence as absence, not as zero. Every optional field here is `omitempty`, and
@@ -807,6 +818,23 @@ The operator validates before it sends: an envelope missing `version`,
 breaks the naming grammar, fails locally rather than landing on your ingest
 endpoint. Shipping a malformed document to somebody else's service is worse than
 failing where the error is visible.
+
+### v1 is summary-only
+
+**Decision, 2026-12-12:** sinks get a **summary-only** envelope. Every delivery,
+one per run event (a phase change, a test completion, a checkpoint) as the
+outbox delivers it, carries the whole run as of that moment: `phase`,
+`summary`, every result, and the `stages` and `pairMatrix` folds. A consumer can
+act on any one envelope without having seen the others, which is what makes
+at-least-once delivery, out-of-order checkpoints and last-write-wins on
+`deliveryId` safe.
+
+**Deltas are deferred by decision on 2026-12-12.** An envelope that carries
+only what changed since an earlier one would be read as the whole run by every
+existing consumer, which would silently under-count. So deltas are not part of
+v1, will not be added within v1, and would come, if ever, as a new major
+(`v2`) that v1 readers refuse. A checkpoint `delta` field that main carried
+briefly before this decision was never in a release and has been removed.
 
 ---
 
