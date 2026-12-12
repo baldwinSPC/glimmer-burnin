@@ -189,6 +189,15 @@ type BurnInTestSpec struct {
 	// +optional
 	ScaleUpDomain ScaleUpDomainPolicy `json:"scaleUpDomain,omitempty"`
 
+	// PowerPercent is this test's share, in whole percent, of a node's
+	// full-load draw while it runs. Power budgets count each node at its
+	// full-load draw times the largest share any step of the run puts on it; a
+	// stage's share is its members' sum, capped at 100. Unset is 100.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	PowerPercent *int32 `json:"powerPercent,omitempty"`
+
 	// DurationSeconds bounds a single execution (0 = the kind's default).
 	//
 	// At Group scope it also buys margin for the RENDEZVOUS. Every rank's pod

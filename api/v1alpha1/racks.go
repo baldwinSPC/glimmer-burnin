@@ -55,6 +55,18 @@ func AnnotationLoadedSinceKey() string { return identity.Key("loaded-since") }
 // Deprecated: use AnnotationLoadedSinceKey(); correct only for the default label domain.
 const AnnotationLoadedSince = "burnin.glimmer.ai/loaded-since"
 
+// AnnotationLoadPercentKey is written on a NODE beside AnnotationLoadedSinceKey(),
+// and removed with it, when the run holding the node counts less than the
+// node's full-load draw: the run's largest per-step share of that draw, from
+// its tests' powerPercent. Power gates count the node at that share of its
+// draw. Absent or unreadable is 100: the whole draw.
+func AnnotationLoadPercentKey() string { return identity.Key("load-percent") }
+
+// AnnotationLoadPercent is AnnotationLoadPercentKey() under the default label domain.
+//
+// Deprecated: use AnnotationLoadPercentKey(); correct only for the default label domain.
+const AnnotationLoadPercent = "burnin.glimmer.ai/load-percent"
+
 // LabelTrayKey is a NODE label naming the tray (slot) a node occupies in its rack,
 // for example "07". It is only used to name a tray in a Rack-scope verdict;
 // a node without it is named by its node name. A compute tray is one node, so

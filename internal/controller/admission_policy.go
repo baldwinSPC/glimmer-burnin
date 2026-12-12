@@ -156,13 +156,15 @@ type facilityLoad struct {
 }
 
 // runLoad is the most a run can drive at once: its admitted concurrency over
-// its targets, and the draw of the hungriest that many of them. unknown lists
-// nodes whose draw no rule gives, when a power budget needs it.
+// its targets, and the draw of the hungriest that many of them, each counted at
+// share percent of its full-load draw (powershare.go). unknown lists nodes
+// whose draw no rule gives, when a power budget needs it.
 func (r *BurnInRunReconciler) runLoad(
 	ctx context.Context,
 	f *burninv1alpha1.FacilityPolicy,
 	run *burninv1alpha1.BurnInRun,
 	targets []string,
+	share int,
 ) (facilityLoad, []string, error) {
 	k := maxConcurrentNodes(run)
 	if len(targets) < k {
@@ -184,7 +186,7 @@ func (r *BurnInRunReconciler) runLoad(
 			unknown = append(unknown, name)
 			continue
 		}
-		watts = append(watts, w)
+		watts = append(watts, scaledWatts(w, share))
 	}
 	sort.Slice(watts, func(i, j int) bool { return watts[i] > watts[j] })
 	for i := 0; i < k && i < len(watts); i++ {
@@ -252,6 +254,7 @@ func (r *BurnInRunReconciler) checkFacility(
 	p *burninv1alpha1.BurnInPolicy,
 	run *burninv1alpha1.BurnInRun,
 	targets []string,
+	share int,
 ) (facilityVerdict, error) {
 	var v facilityVerdict
 	f := p.Spec.Facility
@@ -259,7 +262,7 @@ func (r *BurnInRunReconciler) checkFacility(
 		return v, nil
 	}
 
-	mine, unknown, err := r.runLoad(ctx, f, run, targets)
+	mine, unknown, err := r.runLoad(ctx, f, run, targets, share)
 	if err != nil {
 		return v, err
 	}
@@ -294,7 +297,9 @@ func (r *BurnInRunReconciler) checkFacility(
 		if other.UID == run.UID || !runHolds(other) || !admissionOrder(other, run) {
 			continue
 		}
-		load, unknownOther, err := r.runLoad(ctx, f, other, r.targetsOf(ctx, other))
+		// A run ahead counts at its pinned plan's share; one still waiting,
+		// with no plan yet, at the whole draw.
+		load, unknownOther, err := r.runLoad(ctx, f, other, r.targetsOf(ctx, other), runPowerPercent(ctx, other))
 		if err != nil {
 			return v, err
 		}
