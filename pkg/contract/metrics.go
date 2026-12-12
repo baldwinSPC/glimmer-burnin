@@ -3355,13 +3355,16 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	// #547. Evidence, not a gate: a soak whose clock is still moving at the end
-	// has a sustained figure that describes a transient, and a reader should
-	// know that before trusting it — but a threshold on the drift would turn a
-	// scheduling choice (how long the soak ran) into a hardware verdict.
+	// #547, RETIRED by #701: no runner source emits it any more (guarded by
+	// runners/retiredmetrics_test.go), and `burnin compare --drift` answers
+	// the question from the telemetry.jsonl artifact with a Theil-Sen slope
+	// and its interval. Still registered because images published before the
+	// retirement print it, and a stored result must keep reading as Evidence.
+	// Never a gate: a threshold on drift would turn a scheduling choice (how
+	// long the soak ran) into a hardware verdict.
 	"smClockSteadyStateDeltaPct": {
 		Name: "smClockSteadyStateDeltaPct", Unit: UnitPercent,
-		Description:  "signed split-half drift of the SM clock over the post-warm-up samples: 100·(second-half mean − first-half mean)/max. Negative is a clock still sliding when the soak ended; near zero is steady state. Evidence, not a gate",
+		Description:  "RETIRED; printed only by soak images built before it was replaced by burnin compare --drift over the telemetry.jsonl artifact. Signed split-half drift of the SM clock over the post-warm-up samples: 100·(second-half mean − first-half mean)/max. Evidence, not a gate",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -3533,11 +3536,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	// #547, fabric-soak's form: the soak family's clock drift, applied to the
-	// windows of an RDMA link. Evidence for the same reason as the clock's.
+	// #547, fabric-soak's form of the clock drift above, RETIRED with it:
+	// fabric-soak now emits its per-window bandwidth as telemetry.jsonl and
+	// `burnin compare --drift` fits the slope. Registered for older images.
 	"bandwidthSteadyStateDeltaPct": {
 		Name: "bandwidthSteadyStateDeltaPct", Unit: UnitPercent,
-		Description:  "signed split-half drift of the completed windows' bandwidth in time order. Negative is a link that slowed as it warmed; near zero is a steady link. Evidence, not a gate",
+		Description:  "RETIRED; printed only by fabric-soak images built before it was replaced by burnin compare --drift over the telemetry.jsonl artifact. Signed split-half drift of the completed windows' bandwidth in time order. Evidence, not a gate",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

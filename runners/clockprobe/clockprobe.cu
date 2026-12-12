@@ -1192,12 +1192,8 @@ int main() {
     const DeviceResult &d0 = results.front();
     std::printf("elapsed_s=%.2f\n", d0.elapsedS);
     std::printf("samples_taken=%ld\n", d0.samplesTaken);
-    // #547: signed split-half drift of the clock over the sampled window.
-    // Negative is a clock still falling when the probe ended. Evidence only.
-    double drift = 0.0;
-    if (soakseries::smClockDriftPct(d0.series, &drift)) {
-      std::printf("sm_clock_steady_state_delta_pct=%.2f\n", drift);
-    }
+    // Whether the clock settled is not printed here: `burnin compare --drift`
+    // fits it from the telemetry.jsonl artifact (soak_series.h).
     std::printf("load_launches=%ld\n", d0.loadLaunches);
     std::printf("load_threads=%.0f\n", d0.loadThreads);
     std::printf("load_iters_per_launch=%d\n", d0.loadItersPerLaunch);

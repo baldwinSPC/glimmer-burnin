@@ -701,12 +701,14 @@ sample per device, a field omitted on any sample where the driver did not
 return it, bounded to 200 KiB and thinned evenly with a header saying so. It is
 evidence about the verdict and never part of it.
 
-`smClockSteadyStateDeltaPct` (#547) is the signed split-half drift of the SM
-clock over the post-warm-up samples. Negative means the clock was still sliding
-when the soak ended, so the sustained figure describes a transient. On a GB10
-at 90 s it read −4.43 % while the soak passed, with `sustained_clock_pct`
-falling from 79.35 to 76.87 over the run. It is evidence and cannot be gated:
-how long a soak runs is a scheduling choice, not a property of the part.
+Whether the clock settled is answered from that artifact, not printed:
+`burnin compare --drift --telemetry <telemetry.jsonl>` cuts each device's
+post-warm-up SM clock into 16 window means and fits a Theil-Sen slope with its
+interval and a Holm-corrected trend test (docs/bare-metal.md). It replaced
+`smClockSteadyStateDeltaPct` (#547), the signed split-half drift this runner
+used to print (on a GB10 at 90 s it read −4.43 % while the soak passed); images
+built before that still print it. Drift is evidence and cannot be gated: how
+long a soak runs is a scheduling choice, not a property of the part.
 
 Shared byte-for-byte with gpu-burn and power-swing through `soak_series.h`,
 whose unit test lives in `runners/gpu-burn/soak_series_test.cc`.
