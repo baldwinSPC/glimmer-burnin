@@ -182,3 +182,30 @@ func TestAStatusBuiltRunCarriesTheBannerInBothFormats(t *testing.T) {
 		t.Error("banner shown for a delivered record")
 	}
 }
+
+// Test and node names are author- and cluster-supplied, and the chart markup is
+// passed to the template as trusted HTML. Every such name must reach the SVG
+// escaped: a <script> in a test or node name renders as text.
+func TestChartMarkupEscapesTestAndNodeNames(t *testing.T) {
+	const payload = `<script>alert(1)</script>`
+	i := timeAwareInput()
+	for _, e := range i.Envelopes {
+		for r := range e.Results {
+			e.Results[r].Name = "gpu-burn" + payload
+			for n := range e.Results[r].Nodes {
+				e.Results[r].Nodes[n] += payload
+			}
+		}
+	}
+	body := html(t, i)
+	svgs := regexp.MustCompile(`(?s)<svg class="(?:chart|sw)".*?</svg>`).FindAllString(body, -1)
+	if len(svgs) == 0 {
+		t.Fatal("no chart rendered; the payload was never exercised")
+	}
+	if !strings.Contains(strings.Join(svgs, ""), "&lt;script&gt;") {
+		t.Error("the payload did not reach the chart at all, so this test exercises nothing")
+	}
+	if regexp.MustCompile(`(?i)<script`).MatchString(body) {
+		t.Error("a test or node name reached the document as a live <script> element")
+	}
+}

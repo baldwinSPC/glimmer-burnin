@@ -1,0 +1,220 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: burninfacilityceilings.burnin.glimmer.ai
+spec:
+  group: burnin.glimmer.ai
+  names:
+    categories:
+    - burnin
+    kind: BurnInFacilityCeiling
+    listKind: BurnInFacilityCeilingList
+    plural: burninfacilityceilings
+    shortNames:
+    - bifc
+    singular: burninfacilityceiling
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.topologyKey
+      name: Topology
+      type: string
+    - jsonPath: .spec.maxLoadedNodes
+      name: Max Nodes
+      type: integer
+    - jsonPath: .spec.maxWatts
+      name: Max W
+      type: integer
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
+          power domain. It is optional: with none, runs are bounded only by their own
+          maxConcurrentNodes.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BurnInFacilityCeilingSpec bounds how much burn-in load the operator puts on a
+              power domain at once, ACROSS every BurnInRun in the cluster.
+
+              maxConcurrentNodes is per run, so two runs each within their own cap can
+              still load a rack past what its feed was provisioned for. A ceiling is
+              consulted before any runner pod is created, by every run: a launch that would
+              take a domain past it WAITS — the run stays Running, holds nothing new, and
+              says why in its FacilityCeiling condition — rather than exceeding it.
+
+              A node counts as loaded while any BurnInRun has a live runner pod on it or
+              still owes it a result (the gap between two segments of a soak is a pause,
+              not capacity another run may take). The count is conservative: a node is
+              loaded from the moment its pod is created until it terminates, whatever
+              phase of a duty cycle or ramp it is in.
+            properties:
+              maxLoadedNodes:
+                description: |-
+                  MaxLoadedNodes is how many nodes of one domain may be under burn-in load
+                  at the same time.
+                format: int32
+                minimum: 0
+                type: integer
+              maxWatts:
+                description: |-
+                  MaxWatts is the most burn-in draw, in whole watts, one domain may carry
+                  at once: the sum of each loaded node's watts.
+                format: int64
+                minimum: 0
+                type: integer
+              nodeSelector:
+                additionalProperties:
+                  type: string
+                description: |-
+                  NodeSelector picks the nodes this ceiling governs by label equality, as
+                  a pod's nodeSelector does. Empty governs every node.
+                type: object
+              nodeWatts:
+                description: |-
+                  NodeWatts is the draw, in whole watts, counted for a loaded node that
+                  carries no burnin.glimmer.ai/power-watts annotation of its own. Required
+                  with maxWatts.
+                format: int64
+                minimum: 0
+                type: integer
+              topologyKey:
+                description: |-
+                  TopologyKey is the node label whose value names a power domain — a rack,
+                  a row, a PDU, a zone. The limits apply to each domain separately. Empty
+                  makes every selected node one domain. A selected node without the label
+                  is never admitted: which feed it is on is exactly what the ceiling needs
+                  to know.
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: set maxLoadedNodes, maxWatts, or both
+              rule: has(self.maxLoadedNodes) || has(self.maxWatts)
+            - message: 'maxWatts needs nodeWatts: the draw assumed for a node with
+                no burnin.glimmer.ai/power-watts annotation'
+              rule: '!has(self.maxWatts) || has(self.nodeWatts)'
+        type: object
+    served: true
+    storage: true
+    subresources: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.topologyKey
+      name: Topology
+      type: string
+    - jsonPath: .spec.maxLoadedNodes
+      name: Max Nodes
+      type: integer
+    - jsonPath: .spec.maxWatts
+      name: Max W
+      type: integer
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInFacilityCeiling is a cluster-wide bound on concurrent burn-in load per
+          power domain. It is optional: with none, runs are bounded only by their own
+          maxConcurrentNodes.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BurnInFacilityCeilingSpec bounds how much burn-in load the operator puts on a
+              power domain at once, ACROSS every BurnInRun in the cluster.
+
+              maxConcurrentNodes is per run, so two runs each within their own cap can
+              still load a rack past what its feed was provisioned for. A ceiling is
+              consulted before any runner pod is created, by every run: a launch that would
+              take a domain past it WAITS — the run stays Running, holds nothing new, and
+              says why in its FacilityCeiling condition — rather than exceeding it.
+
+              A node counts as loaded while any BurnInRun has a live runner pod on it or
+              still owes it a result (the gap between two segments of a soak is a pause,
+              not capacity another run may take). The count is conservative: a node is
+              loaded from the moment its pod is created until it terminates, whatever
+              phase of a duty cycle or ramp it is in.
+            properties:
+              maxLoadedNodes:
+                description: |-
+                  MaxLoadedNodes is how many nodes of one domain may be under burn-in load
+                  at the same time.
+                format: int32
+                minimum: 0
+                type: integer
+              maxWatts:
+                description: |-
+                  MaxWatts is the most burn-in draw, in whole watts, one domain may carry
+                  at once: the sum of each loaded node's watts.
+                format: int64
+                minimum: 0
+                type: integer
+              nodeSelector:
+                additionalProperties:
+                  type: string
+                description: |-
+                  NodeSelector picks the nodes this ceiling governs by label equality, as
+                  a pod's nodeSelector does. Empty governs every node.
+                type: object
+              nodeWatts:
+                description: |-
+                  NodeWatts is the draw, in whole watts, counted for a loaded node that
+                  carries no burnin.glimmer.ai/power-watts annotation of its own. Required
+                  with maxWatts.
+                format: int64
+                minimum: 0
+                type: integer
+              topologyKey:
+                description: |-
+                  TopologyKey is the node label whose value names a power domain — a rack,
+                  a row, a PDU, a zone. The limits apply to each domain separately. Empty
+                  makes every selected node one domain. A selected node without the label
+                  is never admitted: which feed it is on is exactly what the ceiling needs
+                  to know.
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: set maxLoadedNodes, maxWatts, or both
+              rule: has(self.maxLoadedNodes) || has(self.maxWatts)
+            - message: 'maxWatts needs nodeWatts: the draw assumed for a node with
+                no burnin.glimmer.ai/power-watts annotation'
+              rule: '!has(self.maxWatts) || has(self.nodeWatts)'
+        type: object
+    served: true
+    storage: false
+    subresources: {}

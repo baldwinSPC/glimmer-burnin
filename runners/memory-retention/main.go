@@ -172,6 +172,7 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		em.int("retention_first_flip_offset", res.firstOffset)
 		em.text("retention_first_flip_pattern", fmt.Sprintf("0x%02X", res.firstOffsetPattern))
 	}
+	fmt.Fprint(stdout, res.devlogArtifact()) // #755
 
 	return decide(res, runErr)
 }

@@ -160,7 +160,7 @@ fi
 # beside each other under review (#319).
 amd64_only() {
 	case "$1" in
-	clockprobe-rocm | compute-smoke-rocm | memory-bw-rocm | nccl-rocm | thermal-soak-rocm | gpu-burn-rocm) return 0 ;;
+	clockprobe-rocm | compute-smoke-rocm | memory-bw-rocm | nccl-rocm | thermal-soak-rocm | gpu-burn-rocm | power-swing-rocm | gemm-sweep-rocm | vram-pattern-rocm) return 0 ;;
 	# Intel Data Center GPU hosts, and this Dockerfile's Level Zero .deb URLs
 	# are amd64-specific.
 	xpu-diag) return 0 ;;

@@ -1,0 +1,74 @@
+# Synchronised millisecond load steps: every GPU on a node goes idle -> full ->
+# idle on one shared grid, and the node FAILS on what that provokes — a device
+# lost or needing reset, an Xid naming a device under test, an uncorrectable
+# ECC error, the platform lowering the power cap, or a hardware slowdown /
+# power brake. See runners/power-swing/README.md, "Pulse mode".
+#
+# THIS TEST IS DESIGNED TO PROVOKE A POWER-DELIVERY FAULT. Several nodes on one
+# feed stepping in phase are a different load on a rack than several nodes at
+# steady maximum. Keep maxConcurrentNodes at 1 until the feed has been
+# qualified, then raise it deliberately.
+#
+# The power-swing image is not published or pinned yet (no hardware pass), so
+# the image below is a placeholder to replace with your own build.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: power-pulse
+spec:
+  kind: power-swing
+  scope: Node
+  durationSeconds: 300
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
+    env:
+      - name: BURNIN_POWER_SWING_MODE
+        value: pulse
+      # 20 ms: 25 load steps a second, 50 edges. Both phases must be >= 1 ms.
+      - name: BURNIN_POWER_PULSE_PERIOD_MS
+        value: "20"
+      - name: BURNIN_POWER_PULSE_DUTY_PCT
+        value: "50"
+    # /dev/kmsg is what makes pulseXidEvents producible; the same three
+    # requirements as node-acceptance.yaml's host-health test (privileged,
+    # uid 0, the mount). Without them drop the pulseXidEvents gate: it would
+    # fail closed on every node.
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # The runner already fails on each of these; the gates make the profile
+    # say so, and fail closed if the runner ever stops reporting one.
+    - metric: pulseLostDevices
+      comparison: Equal
+      value: "0"
+    - metric: pulseXidEvents
+      comparison: Equal
+      value: "0"
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    # n/a on parts that cannot report them (GB10 has no ECC subsystem visible
+    # to NVML and no power limit), hence RequiredIfMeasurable.
+    - metric: pulseEccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: pulsePowerCapDrops
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: pulseHwSlowdownEvents
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # No power or clock threshold. pulsePowerDeltaW is NVML's averaged view
+    # and a lower bound on the step; it is evidence, not a gate.
+  resources:
+    limits:
+      # A whole board: the point is every GPU stepping together. Set this to
+      # the node's GPU count.
+      nvidia.com/gpu: "8"

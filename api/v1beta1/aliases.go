@@ -14,6 +14,11 @@ import "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 // not aliased here, so a v1beta1 client never has to import v1alpha1 for a name.
 
 type (
+	AdmittedCeilings          = v1alpha1.AdmittedCeilings
+	FacilityPolicy            = v1alpha1.FacilityPolicy
+	NamespacePolicy           = v1alpha1.NamespacePolicy
+	NodePowerRule             = v1alpha1.NodePowerRule
+	BurnInPolicySpec          = v1alpha1.BurnInPolicySpec
 	Applicability             = v1alpha1.Applicability
 	AppliedGate               = v1alpha1.AppliedGate
 	ArtifactRef               = v1alpha1.ArtifactRef
@@ -82,6 +87,7 @@ type (
 	AcceleratorModePolicy     = v1alpha1.AcceleratorModePolicy
 	ManifestRef               = v1alpha1.ManifestRef
 	InventorySource           = v1alpha1.InventorySource
+	BurnInFacilityCeilingSpec = v1alpha1.BurnInFacilityCeilingSpec
 )
 
 const (
@@ -210,10 +216,15 @@ const (
 	ConditionAcceleratorModesVerified       = v1alpha1.ConditionAcceleratorModesVerified
 	ReasonModesNotRecorded                  = v1alpha1.ReasonModesNotRecorded
 	ReasonAcceleratorModeUndeclared         = v1alpha1.ReasonAcceleratorModeUndeclared
+	ReasonEvictionNotGranted                = v1alpha1.ReasonEvictionNotGranted
 	ReasonVerdictStaleHardwareChanged       = v1alpha1.ReasonVerdictStaleHardwareChanged
 	ReasonModesAccepted                     = v1alpha1.ReasonModesAccepted
 	ReasonSoftwareChanged                   = v1alpha1.ReasonSoftwareChanged
 	SinkOTLP                                = v1alpha1.SinkOTLP
 	ManifestDefaultModelKey                 = v1alpha1.ManifestDefaultModelKey
 	ConditionNodeFingerprintVerdictStale    = v1alpha1.ConditionNodeFingerprintVerdictStale
+	KindVRAMPattern                         = v1alpha1.KindVRAMPattern
+	BurnInPolicyName                        = v1alpha1.BurnInPolicyName
+	ReasonFacilityCeiling                   = v1alpha1.ReasonFacilityCeiling
+	ReasonNotPermitted                      = v1alpha1.ReasonNotPermitted
 )

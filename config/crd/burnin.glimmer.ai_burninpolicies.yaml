@@ -1,0 +1,518 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: burninpolicies.burnin.glimmer.ai
+spec:
+  group: burnin.glimmer.ai
+  names:
+    categories:
+    - burnin
+    kind: BurnInPolicy
+    listKind: BurnInPolicyList
+    plural: burninpolicies
+    singular: burninpolicy
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInPolicy is the cluster-wide policy on which namespaces may burn in which
+          nodes, and the facility ceilings on all runs together. A singleton named
+          "default".
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BurnInPolicySpec is the operator's own word on who may test what, and how
+              much of the room every run together may use.
+
+              Every BurnInRun field that bounds load — target, maxConcurrentNodes, force,
+              deadlineSeconds — is written by whoever creates the run. That is the right
+              default for a single team and the wrong one for a shared fleet: any
+              namespace could target any node, hold it cordoned for as long as a run
+              lives, set its own concurrency, and override the cross-run guard. This
+              object is cluster-scoped, so only whoever administers the cluster writes it,
+              and the operator enforces it at admission, before a run holds anything.
+
+              ABSENT MEANS UNRESTRICTED, and that is the only fail-open case: a cluster
+              that has never created a policy behaves exactly as it did before policies
+              existed. Once the policy exists, a namespace it does not list is refused.
+            properties:
+              facility:
+                description: |-
+                  Facility bounds the load of ALL admitted runs together, across every
+                  namespace. Unset means no operator-wide bound beyond the per-run ones.
+                properties:
+                  maxCordonedNodes:
+                    description: MaxCordonedNodes is the most nodes all runs together
+                      may drive at once.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  maxPowerWatts:
+                    description: |-
+                      MaxPowerWatts is the most power all runs together may draw at once, as
+                      the sum over the nodes counted in MaxCordonedNodes of what each draws at
+                      full load (NodePower, else NodePowerWatts).
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  nodePower:
+                    description: |-
+                      NodePower gives the full-load draw of the nodes each selector matches.
+                      The FIRST matching entry wins.
+                    items:
+                      description: NodePowerRule is the full-load draw of the nodes
+                        a selector matches.
+                      properties:
+                        nodeSelector:
+                          description: |-
+                            A label selector is a label query over a set of resources. The result of matchLabels and
+                            matchExpressions are ANDed. An empty label selector matches all objects. A null
+                            label selector matches no objects.
+                          properties:
+                            matchExpressions:
+                              description: matchExpressions is a list of label selector
+                                requirements. The requirements are ANDed.
+                              items:
+                                description: |-
+                                  A label selector requirement is a selector that contains values, a key, and an operator that
+                                  relates the key and values.
+                                properties:
+                                  key:
+                                    description: key is the label key that the selector
+                                      applies to.
+                                    type: string
+                                  operator:
+                                    description: |-
+                                      operator represents a key's relationship to a set of values.
+                                      Valid operators are In, NotIn, Exists and DoesNotExist.
+                                    type: string
+                                  values:
+                                    description: |-
+                                      values is an array of string values. If the operator is In or NotIn,
+                                      the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                      the values array must be empty. This array is replaced during a strategic
+                                      merge patch.
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                required:
+                                - key
+                                - operator
+                                type: object
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            matchLabels:
+                              additionalProperties:
+                                type: string
+                              description: |-
+                                matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                operator is "In", and the values array contains only "value". The requirements are ANDed.
+                              type: object
+                          type: object
+                          x-kubernetes-map-type: atomic
+                        watts:
+                          format: int64
+                          minimum: 1
+                          type: integer
+                      required:
+                      - nodeSelector
+                      - watts
+                      type: object
+                    type: array
+                  nodePowerWatts:
+                    description: |-
+                      NodePowerWatts is the full-load draw assumed for a node no NodePower
+                      entry matches. Without it, a run targeting such a node is refused while
+                      MaxPowerWatts is set: a node whose draw is unknown cannot be counted
+                      against a budget.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: maxPowerWatts needs nodePowerWatts or nodePower to know
+                    what a node draws
+                  rule: '!has(self.maxPowerWatts) || has(self.nodePowerWatts) || (has(self.nodePower)
+                    && size(self.nodePower) > 0)'
+              namespaces:
+                description: |-
+                  Namespaces lists, per namespace, which nodes its runs may target and the
+                  ceilings on what those runs may ask for. A namespace not listed here may
+                  not run burn-ins at all while this policy exists. A BurnInSchedule's runs
+                  are created in the schedule's namespace and are held to the same entry.
+                items:
+                  description: NamespacePolicy is what one namespace's runs may do.
+                  properties:
+                    allowForce:
+                      description: |-
+                        AllowForce permits spec.force in this namespace. DEFAULT false: a run
+                        that sets spec.force in a namespace without it is refused, whether or
+                        not its targets were busy, because force overrides another tenant's
+                        claim on a node.
+                      type: boolean
+                    maxConcurrentNodes:
+                      description: |-
+                        MaxConcurrentNodes is the highest spec.maxConcurrentNodes a run in this
+                        namespace may set. A run asking for more is refused rather than quietly
+                        lowered: the run's author decided how many nodes to load at once, and a
+                        different number would measure under different conditions.
+
+                        The value the run was admitted with is recorded in
+                        status.admittedCeilings and the run is held to it for its whole life, so
+                        raising spec.maxConcurrentNodes after admission does not widen it.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    maxRunSeconds:
+                      description: |-
+                        MaxRunSeconds is the longest a run in this namespace may hold its
+                        targets. A run with no spec.deadlineSeconds is given this as its
+                        deadline; a run asking for a longer one is refused. Recorded in
+                        status.admittedCeilings like MaxConcurrentNodes.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    namespace:
+                      description: Namespace is the exact name of the namespace this
+                        entry governs.
+                      minLength: 1
+                      type: string
+                    nodeSelector:
+                      description: |-
+                        NodeSelector is the set of nodes this namespace's runs may target. A run
+                        with any target outside it is refused before anything is cordoned, and
+                        the refusal names the namespace and the node. An empty selector ({})
+                        selects every node, and must be written deliberately.
+                      properties:
+                        matchExpressions:
+                          description: matchExpressions is a list of label selector
+                            requirements. The requirements are ANDed.
+                          items:
+                            description: |-
+                              A label selector requirement is a selector that contains values, a key, and an operator that
+                              relates the key and values.
+                            properties:
+                              key:
+                                description: key is the label key that the selector
+                                  applies to.
+                                type: string
+                              operator:
+                                description: |-
+                                  operator represents a key's relationship to a set of values.
+                                  Valid operators are In, NotIn, Exists and DoesNotExist.
+                                type: string
+                              values:
+                                description: |-
+                                  values is an array of string values. If the operator is In or NotIn,
+                                  the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                  the values array must be empty. This array is replaced during a strategic
+                                  merge patch.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            required:
+                            - key
+                            - operator
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        matchLabels:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                            map is equivalent to an element of matchExpressions, whose key field is "key", the
+                            operator is "In", and the values array contains only "value". The requirements are ANDed.
+                          type: object
+                      type: object
+                      x-kubernetes-map-type: atomic
+                  required:
+                  - namespace
+                  - nodeSelector
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - namespace
+                x-kubernetes-list-type: map
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: the operator reads only the BurnInPolicy named default
+          rule: self.metadata.name == 'default'
+    served: true
+    storage: true
+  - name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BurnInPolicy is the cluster-wide policy on which namespaces may burn in which
+          nodes, and the facility ceilings on all runs together. A singleton named
+          "default".
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BurnInPolicySpec is the operator's own word on who may test what, and how
+              much of the room every run together may use.
+
+              Every BurnInRun field that bounds load — target, maxConcurrentNodes, force,
+              deadlineSeconds — is written by whoever creates the run. That is the right
+              default for a single team and the wrong one for a shared fleet: any
+              namespace could target any node, hold it cordoned for as long as a run
+              lives, set its own concurrency, and override the cross-run guard. This
+              object is cluster-scoped, so only whoever administers the cluster writes it,
+              and the operator enforces it at admission, before a run holds anything.
+
+              ABSENT MEANS UNRESTRICTED, and that is the only fail-open case: a cluster
+              that has never created a policy behaves exactly as it did before policies
+              existed. Once the policy exists, a namespace it does not list is refused.
+            properties:
+              facility:
+                description: |-
+                  Facility bounds the load of ALL admitted runs together, across every
+                  namespace. Unset means no operator-wide bound beyond the per-run ones.
+                properties:
+                  maxCordonedNodes:
+                    description: MaxCordonedNodes is the most nodes all runs together
+                      may drive at once.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  maxPowerWatts:
+                    description: |-
+                      MaxPowerWatts is the most power all runs together may draw at once, as
+                      the sum over the nodes counted in MaxCordonedNodes of what each draws at
+                      full load (NodePower, else NodePowerWatts).
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  nodePower:
+                    description: |-
+                      NodePower gives the full-load draw of the nodes each selector matches.
+                      The FIRST matching entry wins.
+                    items:
+                      description: NodePowerRule is the full-load draw of the nodes
+                        a selector matches.
+                      properties:
+                        nodeSelector:
+                          description: |-
+                            A label selector is a label query over a set of resources. The result of matchLabels and
+                            matchExpressions are ANDed. An empty label selector matches all objects. A null
+                            label selector matches no objects.
+                          properties:
+                            matchExpressions:
+                              description: matchExpressions is a list of label selector
+                                requirements. The requirements are ANDed.
+                              items:
+                                description: |-
+                                  A label selector requirement is a selector that contains values, a key, and an operator that
+                                  relates the key and values.
+                                properties:
+                                  key:
+                                    description: key is the label key that the selector
+                                      applies to.
+                                    type: string
+                                  operator:
+                                    description: |-
+                                      operator represents a key's relationship to a set of values.
+                                      Valid operators are In, NotIn, Exists and DoesNotExist.
+                                    type: string
+                                  values:
+                                    description: |-
+                                      values is an array of string values. If the operator is In or NotIn,
+                                      the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                      the values array must be empty. This array is replaced during a strategic
+                                      merge patch.
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                required:
+                                - key
+                                - operator
+                                type: object
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            matchLabels:
+                              additionalProperties:
+                                type: string
+                              description: |-
+                                matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                operator is "In", and the values array contains only "value". The requirements are ANDed.
+                              type: object
+                          type: object
+                          x-kubernetes-map-type: atomic
+                        watts:
+                          format: int64
+                          minimum: 1
+                          type: integer
+                      required:
+                      - nodeSelector
+                      - watts
+                      type: object
+                    type: array
+                  nodePowerWatts:
+                    description: |-
+                      NodePowerWatts is the full-load draw assumed for a node no NodePower
+                      entry matches. Without it, a run targeting such a node is refused while
+                      MaxPowerWatts is set: a node whose draw is unknown cannot be counted
+                      against a budget.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: maxPowerWatts needs nodePowerWatts or nodePower to know
+                    what a node draws
+                  rule: '!has(self.maxPowerWatts) || has(self.nodePowerWatts) || (has(self.nodePower)
+                    && size(self.nodePower) > 0)'
+              namespaces:
+                description: |-
+                  Namespaces lists, per namespace, which nodes its runs may target and the
+                  ceilings on what those runs may ask for. A namespace not listed here may
+                  not run burn-ins at all while this policy exists. A BurnInSchedule's runs
+                  are created in the schedule's namespace and are held to the same entry.
+                items:
+                  description: NamespacePolicy is what one namespace's runs may do.
+                  properties:
+                    allowForce:
+                      description: |-
+                        AllowForce permits spec.force in this namespace. DEFAULT false: a run
+                        that sets spec.force in a namespace without it is refused, whether or
+                        not its targets were busy, because force overrides another tenant's
+                        claim on a node.
+                      type: boolean
+                    maxConcurrentNodes:
+                      description: |-
+                        MaxConcurrentNodes is the highest spec.maxConcurrentNodes a run in this
+                        namespace may set. A run asking for more is refused rather than quietly
+                        lowered: the run's author decided how many nodes to load at once, and a
+                        different number would measure under different conditions.
+
+                        The value the run was admitted with is recorded in
+                        status.admittedCeilings and the run is held to it for its whole life, so
+                        raising spec.maxConcurrentNodes after admission does not widen it.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    maxRunSeconds:
+                      description: |-
+                        MaxRunSeconds is the longest a run in this namespace may hold its
+                        targets. A run with no spec.deadlineSeconds is given this as its
+                        deadline; a run asking for a longer one is refused. Recorded in
+                        status.admittedCeilings like MaxConcurrentNodes.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    namespace:
+                      description: Namespace is the exact name of the namespace this
+                        entry governs.
+                      minLength: 1
+                      type: string
+                    nodeSelector:
+                      description: |-
+                        NodeSelector is the set of nodes this namespace's runs may target. A run
+                        with any target outside it is refused before anything is cordoned, and
+                        the refusal names the namespace and the node. An empty selector ({})
+                        selects every node, and must be written deliberately.
+                      properties:
+                        matchExpressions:
+                          description: matchExpressions is a list of label selector
+                            requirements. The requirements are ANDed.
+                          items:
+                            description: |-
+                              A label selector requirement is a selector that contains values, a key, and an operator that
+                              relates the key and values.
+                            properties:
+                              key:
+                                description: key is the label key that the selector
+                                  applies to.
+                                type: string
+                              operator:
+                                description: |-
+                                  operator represents a key's relationship to a set of values.
+                                  Valid operators are In, NotIn, Exists and DoesNotExist.
+                                type: string
+                              values:
+                                description: |-
+                                  values is an array of string values. If the operator is In or NotIn,
+                                  the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                  the values array must be empty. This array is replaced during a strategic
+                                  merge patch.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            required:
+                            - key
+                            - operator
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        matchLabels:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                            map is equivalent to an element of matchExpressions, whose key field is "key", the
+                            operator is "In", and the values array contains only "value". The requirements are ANDed.
+                          type: object
+                      type: object
+                      x-kubernetes-map-type: atomic
+                  required:
+                  - namespace
+                  - nodeSelector
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - namespace
+                x-kubernetes-list-type: map
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: the operator reads only the BurnInPolicy named default
+          rule: self.metadata.name == 'default'
+    served: true
+    storage: false

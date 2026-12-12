@@ -41,6 +41,7 @@ on:
           - memory-bw
           - memory-stress
           - memory-retention
+          - vram-pattern
           - cpu-bench
           - thermal-soak
           - gpu-burn
@@ -63,6 +64,9 @@ on:
           - nccl-rocm
           - thermal-soak-rocm
           - gpu-burn-rocm
+          - power-swing-rocm
+          - gemm-sweep-rocm
+          - vram-pattern-rocm
           # PARKED (#695) and UNVERIFIED (#172) — listed so the image CAN be built by this
           # workflow, per new-testkind-playbook.md's "every runner directory
           # can actually be published" rule. Do not actually run this

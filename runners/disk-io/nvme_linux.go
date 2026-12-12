@@ -60,15 +60,16 @@ func readSmartLog(devPath string) ([]byte, error) {
 
 	buf := make([]byte, smartLogLen)
 	cmd := nvmeAdminCmd{
-		opcode:  nvmeAdminGetLog,
-		nsid:    nvmeNsidAll,
-		addr:    uint64(uintptr(unsafe.Pointer(&buf[0]))),
+		opcode: nvmeAdminGetLog,
+		nsid:   nvmeNsidAll,
+		// G103: the NVMe admin ioctl ABI takes the buffer's address.
+		addr:    uint64(uintptr(unsafe.Pointer(&buf[0]))), //nolint:gosec // G103: ioctl ABI, see above
 		dataLen: smartLogLen,
 		// Log identifier in the low byte; the number of dwords to transfer,
 		// zero-based, in the high half.
 		cdw10: nvmeLogSmart | (smartLogLen/4-1)<<16,
 	}
-	status, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), nvmeIoctlAdminCmd, uintptr(unsafe.Pointer(&cmd)))
+	status, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), nvmeIoctlAdminCmd, uintptr(unsafe.Pointer(&cmd))) //nolint:gosec // G103: ioctl ABI
 	runtime.KeepAlive(buf)
 	runtime.KeepAlive(&cmd)
 	switch errno {

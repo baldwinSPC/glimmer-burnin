@@ -282,14 +282,15 @@ func TestNodeFingerprint_GPUCountMaterialisesOneEntryPerAccelerator(t *testing.T
 	}
 }
 
-// The vendor is read off the DNS domain that published the fact. A new
-// accelerator vendor is supported by its device plugin publishing labels, not
-// by a branch in this controller.
+// The vendor is read off the DNS domain that published the fact, through the
+// vendor-domain allowlist. A new accelerator vendor is supported by adding its
+// domain to contract.AcceleratorVendorDomains, not by a branch in this
+// controller; until then its accelerators are recorded as "unknown".
 func TestNodeFingerprint_VendorComesFromTheLabelDomain(t *testing.T) {
 	for domain, wantVendor := range map[string]string{
 		"amd.com":          "amd",
 		"tenstorrent.com":  "tenstorrent",
-		"some-new-npu.dev": "some-new-npu",
+		"some-new-npu.dev": "unknown",
 	} {
 		gpus := gpusFromLabels(map[string]string{
 			domain + "/gpu.product": "Accelerator One",
@@ -701,9 +702,9 @@ func TestNodeFingerprint_VendorSurvivesASubdomainedPublisher(t *testing.T) {
 		"nvidia.com":        "nvidia",
 		"amd.com":           "amd",
 		"tenstorrent.com":   "tenstorrent",
-		"some-new-npu.dev":  "some-new-npu",
+		"some-new-npu.dev":  "unknown",
 		"accel.habana.ai":   "habana",
-		"a.b.c.example.org": "example",
+		"a.b.c.example.org": "unknown",
 	} {
 		if got := vendorFromDomain(domain); got != want {
 			t.Errorf("vendorFromDomain(%q) = %q, want %q", domain, got, want)
@@ -785,8 +786,8 @@ func TestNodeFingerprint_LabelsWinOverAllocatable(t *testing.T) {
 	}
 }
 
-// A resource this project has never heard of is recorded with the vendor its
-// domain names, not dropped and not guessed at.
+// A resource this project has never heard of is recorded, not dropped — with
+// the vendor "unknown", because its domain is not on the vendor allowlist.
 //
 // The registry of accelerator resource NAMES is a vocabulary, not a policy:
 // every match is handled identically and the vendor still comes from the domain.
@@ -805,8 +806,8 @@ func TestNodeFingerprint_AnUnknownAcceleratorVendorIsRecordedNotDropped(t *testi
 	if len(gpus) != 2 {
 		t.Fatalf("gpus = %d, want 2 (%+v)", len(gpus), gpus)
 	}
-	if gpus[0].Vendor != "some-new-npu" {
-		t.Errorf("vendor = %q, want some-new-npu from the domain", gpus[0].Vendor)
+	if gpus[0].Vendor != "unknown" {
+		t.Errorf("vendor = %q, want unknown: some-new-npu.dev is not an allowlisted vendor domain", gpus[0].Vendor)
 	}
 }
 
@@ -829,5 +830,34 @@ func TestNodeFingerprint_OrdinaryResourcesAreNotAccelerators(t *testing.T) {
 	}
 	if gpus := gpusFrom(node); len(gpus) != 0 {
 		t.Errorf("gpus = %+v, want none — no accelerator resource is present", gpus)
+	}
+}
+
+// Whoever writes a node label chooses its domain. A domain whose first label
+// merely LOOKS like a vendor must not claim that vendor, because the vendor
+// selects the runner image.
+func TestNodeFingerprint_ALookalikeDomainDoesNotClaimAVendor(t *testing.T) {
+	for _, domain := range []string{"amd.io", "nvidia.example", "nvidia.com.example.org", "intel.co"} {
+		if got := vendorFromDomain(domain); got != "unknown" {
+			t.Errorf("vendorFromDomain(%q) = %q, want unknown", domain, got)
+		}
+	}
+
+	// A lookalike group sorts after every real vendor, so a node's real vendor
+	// still decides its image when both are present.
+	gpus := gpusFromLabels(map[string]string{
+		"nvidia.com/gpu.product": "NVIDIA GB10",
+		"nvidia.com/gpu.count":   "1",
+		"amd.io/gpu.product":     "AMD Instinct MI300X",
+		"amd.io/gpu.count":       "8",
+	})
+	fp := &burninv1alpha1.NodeFingerprint{Status: burninv1alpha1.NodeFingerprintStatus{GPUs: gpus}}
+	if got := vendorOf(fp); got != "nvidia" {
+		t.Errorf("vendorOf = %q with a lookalike amd.io label present, want nvidia", got)
+	}
+	for _, g := range gpus {
+		if g.Vendor == "amd" {
+			t.Errorf("amd.io labels produced an AMD accelerator: %+v", g)
+		}
 	}
 }

@@ -131,6 +131,7 @@ whose field-id header is checked at build time. Regenerate with
 | compute-smoke | 13.0.1 | - | - | - | - |
 | dcgm-diag | - | - | - | 4.2.3 | - |
 | fabric-soak | - | - | - | - | 4.4-0.37 |
+| gemm-sweep-rocm | - | 7.2.3 | - | - | - |
 | gemm-sweep | 13.0.1 | - | - | - | - |
 | gpu-burn-rocm | - | 7.2.3 | - | - | - |
 | gpu-burn | 13.0.1 | - | - | - | - |
@@ -140,10 +141,13 @@ whose field-id header is checked at build time. Regenerate with
 | memory-bw | 13.0.1 | - | - | - | - |
 | nccl-rocm | - | 7.14.0 | RCCL, as shipped in the ROCm image | - | - |
 | nccl | 12.9.1 | - | 2.27.7-1 | - | - |
+| power-swing-rocm | - | 7.2.3 | - | - | - |
 | power-swing | 13.0.1 | - | - | - | - |
 | rvs-diag | - | 7.2.4 | - | - | - |
 | thermal-soak-rocm | - | 7.2.3 | - | - | - |
 | thermal-soak | 13.0.1 | - | - | - | - |
+| vram-pattern-rocm | - | 7.2.3 | - | - | - |
+| vram-pattern | 13.0.1 | - | - | - | - |
 
 <!-- END runner-toolchains -->
 

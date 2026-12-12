@@ -29,6 +29,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindClockProbe, true, "holds a known, steady, clock-bound load — that is how it judges sustained clocks at all"},
 		{contract.KindFabricSoak, true, "the ib-write-bw measurement iterated over hours, to find what fails once warm"},
 		{contract.KindMemoryStress, true, "stressapptest for the whole window; host RAM, which the watchdog also judges"},
+		{contract.KindVRAMPattern, true, "streams nearly all of device memory through write and read passes for its window; the retention pause is a small part of each round"},
 		{contract.KindCPUBench, true, "every allowed core under FMA then STREAM load for most of its window"},
 		{contract.KindDCGMDiag, true, "levels 3 and 4 run targeted_stress and sm_stress for ~15 min, and the level is a runner env var this operator must not read"},
 
@@ -68,6 +69,7 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindNCCL: true, contract.KindIBWriteBW: true,
 		contract.KindGPUDirect: true, contract.KindTCPBaseline: true,
 		contract.KindMemoryRetention: true,
+		contract.KindVRAMPattern:     true,
 		contract.KindXPUDiag:         true,
 		contract.KindRVSDiag:         true,
 		contract.KindCPUBench:        true,
@@ -112,6 +114,9 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindMemoryRetention: false,
 		// A fixed diagnostic suite, like dcgm-diag: its length is not the duration.
 		contract.KindRVSDiag: false,
+		// Holds load for its window, but its rounds are a pattern sweep with no
+		// elapsed-window report yet; segmenting it is a later decision.
+		contract.KindVRAMPattern: false,
 	}
 	for _, k := range contract.BuiltInKinds {
 		w, ok := want[k]

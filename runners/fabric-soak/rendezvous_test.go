@@ -36,7 +36,7 @@ func TestAwaitPeer_LearnsThePeerFromTheAcceptedConnection(t *testing.T) {
 		got <- result{ip, err}
 	}()
 
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer: %v", err)
 	}
 
@@ -94,7 +94,7 @@ func TestAwaitPeer_DropsConnectionsWithNoHelloAndKeepsWaiting(t *testing.T) {
 		// Still waiting, as it should be.
 	}
 
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer: %v", err)
 	}
 
@@ -163,7 +163,7 @@ func TestDialPeer_RetriesUntilTheListenerAnswers(t *testing.T) {
 		_, _ = awaitPeer(tln, 5*time.Second, discardLog)
 	}()
 
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer gave up instead of retrying: %v", err)
 	}
 }
@@ -187,7 +187,7 @@ func TestTolerateProbes_KeepsAcceptingAfterTheHandshake(t *testing.T) {
 		_, _ = awaitPeer(tln, 5*time.Second, discardLog)
 		close(done)
 	}()
-	if err := dialPeer("127.0.0.1", port, 5*time.Second, discardLog); err != nil {
+	if err := dialPeer(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second, discardLog); err != nil {
 		t.Fatalf("dialPeer: %v", err)
 	}
 	<-done
