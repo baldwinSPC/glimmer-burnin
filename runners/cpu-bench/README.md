@@ -8,6 +8,11 @@ is touched.
 | `fmaSingleCoreGflops` | double FMA, 8 independent chains, on ONE core: the highest `cpu_capacity` core the pod may use |
 | `fmaAllCoreGflops` | the same kernel on every allowed core, one pinned thread each |
 | `hostStreamCopyGBs`, `…ScaleGBs`, `…AddGBs`, `…TriadGBs` | McCalpin's STREAM, one pinned thread per core, first-touch placement |
+| `fmaAvx512SingleCoreGflops`, `fmaAvx512AllCoreGflops` | the same chains over 512-bit vectors, only where cpuid reports AVX-512F (chosen at run time; the binary stays x86-64-v3). `cpuBenchIsa` reports `avx512`, `avx2` or `baseline` |
+| `numaNodes`, `fmaNode<N>Gflops`, `hostStreamTriadNode<N>GBs` | with two or more NUMA nodes (`/sys/devices/system/node/node*/cpulist`, intersected with the pod's cpuset) one pinned worker set per node, each taking an equal slice of the flat phase's window; STREAM per node is first-touch local and verified |
+| `fmaNode{Min,Max}Gflops`, `fmaNodeSpreadPct`, `hostStreamTriadNode{Min,Max}GBs`, `hostStreamTriadNodeSpreadPct` | min, max and (max-min)/max across nodes; `n/a` on a single-node part |
+| `cpuPackagePowerW` | average package power over the run from the energy counters (powercap `intel-rapl:N` `package-*` zones, else hwmon `amd_energy` `Esocket*`). `n/a` when unreadable, which is the default for an unprivileged pod |
+| `cpuPackageTempPeakC` | hottest `k10temp`/`coretemp` hwmon sensor (matched by name) sampled each second; `n/a` when none |
 | `cpuBenchThreads`, `cpuBenchPerfCore`, `streamArrayBytes` | evidence: what it ran on and at |
 
 Every figure is the median of its samples. `BURNIN_DURATION_SECONDS` (default

@@ -1,0 +1,34 @@
+<?xml version="1.0" ?>
+<!DOCTYPE nvidia_smi_log SYSTEM "nvsmi_device_v12.dtd">
+<nvidia_smi_log>
+	<timestamp>Thu Dec 10 00:00:00 2026</timestamp>
+	<driver_version>570.124.06</driver_version>
+	<cuda_version>12.8</cuda_version>
+	<attached_gpus>2</attached_gpus>
+	<gpu id="00000000:3B:00.0">
+		<product_name>Example GPU 80GB</product_name>
+		<serial>1650000000001</serial>
+		<uuid>GPU-00000000-0000-0000-0000-000000000001</uuid>
+		<vbios_version>96.00.89.00.01</vbios_version>
+		<board_part_number>692-2G520-0200-000</board_part_number>
+		<inforom_version>
+			<img_version>G520.0200.00.05</img_version>
+			<oem_object>2.1</oem_object>
+			<ecc_object>7.16</ecc_object>
+			<pwr_object>N/A</pwr_object>
+		</inforom_version>
+	</gpu>
+	<gpu id="00000000:5E:00.0">
+		<product_name>Example GPU 80GB</product_name>
+		<serial>1650000000002</serial>
+		<uuid>GPU-00000000-0000-0000-0000-000000000002</uuid>
+		<vbios_version>96.00.89.00.01</vbios_version>
+		<board_part_number>692-2G520-0200-000</board_part_number>
+		<inforom_version>
+			<img_version>G520.0200.00.04</img_version>
+			<oem_object>2.1</oem_object>
+			<ecc_object>7.16</ecc_object>
+			<pwr_object>N/A</pwr_object>
+		</inforom_version>
+	</gpu>
+</nvidia_smi_log>

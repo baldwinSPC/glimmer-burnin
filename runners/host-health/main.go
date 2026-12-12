@@ -150,6 +150,7 @@ const (
 // and policy belongs in the BurnInTest, not baked into an image a fleet pins.
 var gatedKeys = []string{
 	keyXidCount,
+	keyAMDGPUFatalCount,
 	keyECCErrors,
 	keyRowsRemappedFailure,
 	keyRowsRemappedPending,
@@ -161,9 +162,14 @@ var gatedKeys = []string{
 // them to canonical names (xid_count -> xidEvents, and so on). They are
 // constants so the gating list above cannot drift from what the probes emit.
 const (
-	keyXidCount     = "xid_count"
-	keyECCErrors    = "ecc_errors"
-	keyRowsRemapped = "rows_remapped"
+	keyXidCount = "xid_count"
+	// Classified kernel-log signatures (kernsig.go). The Xid one is evidence:
+	// xid_count already gates every Xid. The amdgpu one gates, because the
+	// amdgpu path had no gated counter for a ring timeout or a RAS fault.
+	keyXidFatalCount    = "xid_fatal_count"
+	keyAMDGPUFatalCount = "amdgpu_fatal_count"
+	keyECCErrors        = "ecc_errors"
+	keyRowsRemapped     = "rows_remapped"
 	// The two actionable row-remap states. Emitted under their own names so they
 	// can be gated without gating the lifetime total.
 	keyRowsRemappedFailure = "remapped_rows_failure"
@@ -197,6 +203,11 @@ type config struct {
 	nvidiaSMI    string
 	probeTimeout time.Duration
 
+	// acceleratorModes is the profile's BURNIN_ACCELERATOR_MODES: which MIG,
+	// CC, virtualisation and partition modes it accepts. Empty means the
+	// whole-device defaults; see accelmodes.go.
+	acceleratorModes string
+
 	// run executes an external command. Injectable so tests never fork.
 	run commandRunner
 	// now and sleep are injectable for the same reason.
@@ -216,6 +227,8 @@ func configFromEnv(start time.Time) config {
 		run:          execRunner,
 		now:          time.Now,
 		sleep:        time.Sleep,
+
+		acceleratorModes: os.Getenv(envAcceleratorModes),
 	}
 	return cfg
 }
@@ -295,6 +308,9 @@ func run(cfg config, w io.Writer) (code int) {
 	nic0 := probeNIC(cfg.sysfsRoot)
 	amd0 := probeAMD(cfg.sysfsRoot)
 
+	st.reached(stageProbeModes)
+	modes := probeModes(cfg)
+
 	// The window that was actually observed, which is not always the one that
 	// was asked for: the runner's own deadline can cut it short, and every
 	// windowed counter below is a rate over THIS interval.
@@ -319,12 +335,14 @@ func run(cfg config, w io.Writer) (code int) {
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
+	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))
 
 	// The verdict is computed before anything is written, but written last: the
 	// metrics are the evidence for it and must survive a truncated log.
 	code, verdict := decide(out)
+	code, verdict = refuseUndeclaredModes(out, code, verdict, modes, cfg.acceleratorModes)
 	out.set("node_ready", strconv.FormatBool(code == exitPass))
 
 	st.reached(stageDone)
@@ -356,6 +374,7 @@ const (
 	stageStart           = "start"
 	stageKernlogBaseline = "kernlog-baseline"
 	stageProbeFirst      = "probe-first"
+	stageProbeModes      = "probe-modes"
 	stageWindow          = "observation-window"
 	stageProbeSecond     = "probe-second"
 	stageKernlogCollect  = "kernlog-collect"
@@ -466,6 +485,39 @@ func decide(out *emitter) (int, string) {
 			" — the node is unjudged, not healthy"
 	}
 	return exitPass, "HOST_HEALTH_OK"
+}
+
+// refuseUndeclaredModes turns an observed accelerator mode the profile did not
+// declare into a refusal to judge the node.
+//
+// Only a PASS is converted. A measured fault still wins: a node with an
+// uncorrected ECC error has failed whatever mode it is in, and that fact is not
+// erased by also being in the wrong mode; an Error is already unjudged and
+// keeps its own explanation. A pass becomes exit 3, because
+// a pass recorded under MIG, a vGPU, CC or a partition the profile was not
+// written for certifies something nobody asked about. A malformed declaration
+// is the same exit for the same reason: a profile whose policy cannot be read
+// has no policy to certify against.
+func refuseUndeclaredModes(out *emitter, code int, verdict string, modes modeSample, declared string) (int, string) {
+	policy, err := parseModePolicy(declared)
+	if err != nil {
+		if code != exitPass {
+			return code, verdict
+		}
+		return exitError, "HOST_HEALTH_ERROR: " + err.Error() + " — the node is unjudged, not healthy"
+	}
+	undeclared := undeclaredModes(modes, policy)
+	if len(undeclared) == 0 {
+		return code, verdict
+	}
+	out.set(keyModesUndeclared, strings.Join(undeclared, ","))
+	if code != exitPass {
+		return code, verdict
+	}
+	return exitError, "HOST_HEALTH_ERROR: accelerator mode not declared by the profile: " +
+		strings.Join(undeclared, ", ") + " — in this mode a runner does not see the whole device, so the node " +
+		"is NOT CERTIFIED; declare the mode in " + envAcceleratorModes + " if this profile is meant for it, " +
+		"or return the node to its whole-device mode"
 }
 
 // ---------------------------------------------------------------------------

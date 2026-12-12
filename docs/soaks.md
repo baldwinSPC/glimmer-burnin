@@ -147,6 +147,34 @@ exit code counts**: `0` folds that window's metrics into
 that spends `retryOnErrorLimit`, re-runs *the same segment index*, and contributes
 nothing. **Thresholds are applied once, on the last segment, to the aggregate.**
 
+Three exceptions keep an interruption from hiding a fault or shortening the soak:
+
+- **A segment that exits `0` but reports an `elapsedS` below 95% of
+  `segmentSeconds` was interrupted, not completed.** It goes the `Error` way: no
+  segment counted, nothing folded. A runner that reports no `elapsedS` at all is
+  not judged by this; gate `elapsedS` if you need that.
+- **Faults an errored segment had already counted still count.** The windowed
+  fault counts it reported (`miscompares`, `nonfiniteCount`, `xidEvents`,
+  `kernelFatalErrors`, `deviceLost` and the other dimensionless `Sum` counters) are kept in
+  `interruptedFaults`, apart from the aggregate. They are added to it only for a
+  gate a count can break for good (`LessThanOrEqual`, or `Equal` once passed),
+  never for a floor. If that already breaks a gate, the test is `Failed` at once
+  and the retry budget is not spent; otherwise they are added again at the end.
+  An unsegmented test gets the same rule over its errored attempt's own counts.
+- **A `2` after the soak has measured is `Failed`, not `Skipped`.** The runner
+  skips when it sees no accelerator. On segment one that means the test does not
+  apply; after earlier segments measured the devices, it means they went away
+  under load. The message starts with `DevicesLostDuringSoak`.
+
+The soak runners (`thermal-soak`, `gpu-burn`, `power-swing` and their ROCm
+builds) also stop at the first fault and exit `1` rather than waiting for the
+window to end: the first wrong or non-finite element, or a device that stops
+responding after it has completed an iteration (off the bus, an uncorrectable
+ECC error). A device that fails before its first iteration is still exit `3`.
+Lost devices are counted in `deviceLost` (printed the moment it happens and again
+in the final report), so `deviceLost Equal 0` gates them even when the pod is
+ended first.
+
 How each metric combines is declared beside its name in `pkg/contract`, not by
 the profile:
 
@@ -192,7 +220,7 @@ yet never aborts anything.
 
 ### Reading a segmented soak
 
-`status.results[]` gains `segmentsRequired`, `segmentsCompleted`,
+`status.results[]` gains `segmentsRequired`, `segmentsCompleted`, `interruptedFaults`,
 `aggregatedMetrics` and `truncatedAttempts`. `segmentsCompleted` counts only
 *clean* segments, so it does not advance for an interruption. Attempts are capped
 — the first, every non-passing one, and the last 16 passing — because 288 attempt

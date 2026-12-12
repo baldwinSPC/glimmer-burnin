@@ -52,6 +52,7 @@ COMMANDS
   compare    compare a run against a baseline, or two nodes
   verify     check that a sealed results directory is unchanged
   sanitize   write a copy of a result that can leave the site
+  rma        bundle the evidence for a failing node into a sealed archive
   release    return a node a failed run held out of service
   version    print the version
 
@@ -88,6 +89,8 @@ func main() {
 		err = runVerify(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
+	case "rma":
+		err = runRMA(os.Args[2:])
 	case "release":
 		err = runRelease(os.Args[2:])
 	case "version", "--version", "-v":
