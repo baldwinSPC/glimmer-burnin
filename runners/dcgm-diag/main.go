@@ -668,13 +668,17 @@ func startHostEngine(ctx context.Context, cfg config) (func(), error) {
 //
 // A device budget (BURNIN_RESOURCE_LIMITS, budget.go) that cannot be read
 // settles the run as an Error whatever the count, and one larger than the
-// count is an Error once no expectation has made it a Fail.
+// count, or a count that could not be read while GPUs are allocated, is an
+// Error once no expectation has made it a Fail.
 func gpuCountOutcome(gpus int) (code int, marker, msg string, done bool) {
 	limits, limitsSet := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
 	if msg := unreadableBudget(limits, limitsSet); msg != "" {
 		return exitError, markerError, msg, true
 	}
 	if gpus < 0 {
+		if msg := budgetShortfall(limits, limitsSet, gpus); msg != "" {
+			return exitError, markerError, msg, true
+		}
 		return 0, "", "", false
 	}
 	short, err := acceleratorShortfallFromEnv(gpus, "nvidia.com/gpu")

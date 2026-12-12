@@ -73,9 +73,18 @@ func unreadableBudget(raw string, set bool) string {
 }
 
 // budgetShortfall is the Error message for a pod allocated more GPUs than DCGM
-// sees, or "". gpus is DCGM's count; it must be known.
+// sees, or "". gpus is DCGM's count, -1 when it could not be read: with GPUs
+// allocated, an unknown count cannot show every one of them was diagnosed.
 func budgetShortfall(raw string, set bool, gpus int) string {
-	if state, budget, _ := parseNvidiaBudget(raw, set); state == budgetEstablished && budget > gpus {
+	state, budget, _ := parseNvidiaBudget(raw, set)
+	if state != budgetEstablished || budget == 0 {
+		return ""
+	}
+	if gpus < 0 {
+		return fmt.Sprintf("this pod was allocated %d NVIDIA GPU(s) but DCGM's GPU count could not be read, "+
+			"so whether every one of them would be diagnosed cannot be established; the node is unjudged", budget)
+	}
+	if budget > gpus {
 		return fmt.Sprintf("this pod was allocated %d NVIDIA GPU(s) but DCGM sees %d; a GPU the pod was "+
 			"given is not among those DCGM would diagnose, so the node is unjudged rather than passed on "+
 			"the rest", budget, gpus)

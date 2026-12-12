@@ -983,7 +983,8 @@ func init() {
 
 	// dcgmi diagnoses every GPU the driver exposes, so a budget smaller than
 	// what DCGM sees is the expected shape. One it cannot read, or one larger
-	// than what DCGM sees, leaves the node unjudged.
+	// than what DCGM sees or with a count DCGM cannot give, leaves the node
+	// unjudged.
 	addExec("dcgm-diag",
 		execCase{
 			id: caseFewerDevices, name: "allocated two GPUs, DCGM sees one",
@@ -1001,6 +1002,15 @@ func init() {
 			setup:  fakeDcgmi("0 GPUs found.", "exit 1", "exec /bin/cat {dir}/diag.json"),
 			want:   runner.VerdictError,
 			marker: `^DCGM_DIAG_ERROR: BURNIN_RESOURCE_LIMITS is unusable`,
+		},
+		execCase{
+			// Discovery answers without a count, so nothing shows the
+			// allocated GPU was among those diagnosed.
+			id: caseFewerDevices, name: "GPU allocated, DCGM's count unreadable",
+			env:    withEnv(dcgmEnv("{bin}/dcgmi"), "BURNIN_RESOURCE_LIMITS", "nvidia.com/gpu=1"),
+			setup:  fakeDcgmi("GPU list follows.", "exit 1", "exec /bin/cat {dir}/diag.json"),
+			want:   runner.VerdictError,
+			marker: `^DCGM_DIAG_ERROR: this pod was allocated 1 NVIDIA GPU`,
 		},
 	)
 }

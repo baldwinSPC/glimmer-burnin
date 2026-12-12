@@ -43,7 +43,10 @@ func TestABudgetLargerThanWhatDCGMSeesIsAnError(t *testing.T) {
 	if code, _, _, done := gpuCountOutcome(0); !done || code != exitError {
 		t.Errorf("2 allocated, 0 seen: code=%d done=%v, want Error, not Skip", code, done)
 	}
-	for _, gpus := range []int{-1, 2, 8} {
+	if code, _, _, done := gpuCountOutcome(-1); !done || code != exitError {
+		t.Errorf("2 allocated, count unreadable: code=%d done=%v, want Error", code, done)
+	}
+	for _, gpus := range []int{2, 8} {
 		if _, _, _, done := gpuCountOutcome(gpus); done {
 			t.Errorf("2 allocated, %d seen must go on to the diagnostic", gpus)
 		}
@@ -70,5 +73,16 @@ func TestLimitsWithoutAnNvidiaResourceSkipAnEmptyNode(t *testing.T) {
 	setBudgetEnv(t, "cpu=4,memory=1Gi")
 	if code, marker, _, done := gpuCountOutcome(0); !done || code != exitSkip || marker != markerSkip {
 		t.Errorf("code=%d marker=%q done=%v, want Skip", code, marker, done)
+	}
+}
+
+// With no GPU allocated, or no budget at all, an unreadable count still
+// settles nothing and the diagnostic runs.
+func TestAnUnreadableCountWithNothingAllocatedSettlesNothing(t *testing.T) {
+	for _, limits := range []string{"cpu=4", "nvidia.com/gpu=0"} {
+		setBudgetEnv(t, limits)
+		if _, _, _, done := gpuCountOutcome(-1); done {
+			t.Errorf("limits %q: an unreadable count with nothing allocated must go on", limits)
+		}
 	}
 }
