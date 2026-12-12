@@ -101,17 +101,17 @@ int pass() {
 }
 
 int fail(const std::string &why) {
-  std::printf("MEMORY_BW_FAIL: %s\n", why.c_str());
+  std::printf("MEMORY_BW_FAIL: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitFail;
 }
 
 int skip(const std::string &why) {
-  std::printf("MEMORY_BW_SKIP: %s\n", why.c_str());
+  std::printf("MEMORY_BW_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitSkip;
 }
 
 int error(const std::string &why) {
-  std::printf("MEMORY_BW_ERROR: %s\n", why.c_str());
+  std::printf("MEMORY_BW_ERROR: %s\n", burnin::devices::sanitizeValue(why).c_str());
   return kExitError;
 }
 
@@ -780,9 +780,12 @@ int main() {
     };
     const std::string &pci = u < device.busIds.size() ? device.busIds[u] : std::string();
     std::printf("# memory-bw device %d (%s): h2d %s, d2h %s; %s\n", i,
-                pci.empty() ? "no PCI address" : pci.c_str(), figure(h2dByDevice).c_str(),
-                figure(d2hByDevice).c_str(),
-                u < health.devices().size() ? health.link(u).text().c_str() : "PCIe link unread");
+                burnin::devices::sanitizeValue(pci.empty() ? "no PCI address" : pci.c_str()).c_str(),
+                burnin::devices::sanitizeValue(figure(h2dByDevice)).c_str(),
+                burnin::devices::sanitizeValue(figure(d2hByDevice)).c_str(),
+                burnin::devices::sanitizeValue(u < health.devices().size() ? health.link(u).text().c_str()
+                                                                           : "PCIe link unread")
+                    .c_str());
   }
   // An uncorrected ECC error or a fatal Xid on a device under test during the
   // copies is a measured fact about the hardware: a Fail, ranked with a

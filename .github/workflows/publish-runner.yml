@@ -178,7 +178,7 @@ concurrency:
   group: publish-runner-${{ inputs.version }}
   cancel-in-progress: false
 
-# Five jobs, and the split is not cosmetic.
+# Five publishing jobs, and the split is not cosmetic.
 #
 # guard refuses any ref but main and a release tag before any job holds a token.
 #
@@ -224,6 +224,9 @@ concurrency:
 # says pass, names its runner, and lists exactly the digests it is about to tag.
 # Missing, failed or mismatched all mean no tag (hack/releaseworkflow/
 # runnerscan_test.go).
+#
+# A sixth job, pins, follows a VERIFIED publish only: it proposes the new
+# default pins in a pull request and merges nothing. See the job itself.
 jobs:
   # Only main and release tags may publish. workflow_dispatch offers every
   # branch, and a signature from an arbitrary branch would carry the same
@@ -1109,3 +1112,153 @@ jobs:
             echo "NOTE: a newly created GHCR package is PRIVATE. Agents pull anonymously,"
             echo "so set the package visibility to Public before rolling the agent."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The LAST step, so the record exists only when every assertion above
+      # passed for this runner. Its existence is the pins job's whole signal
+      # that this runner published: a merge leg that failed anywhere leaves no
+      # record, and its runner's default pin is not touched. The digest is the
+      # manifest list's, read back from the registry and signed above.
+      - name: Record what this runner published
+        env:
+          KIND: ${{ matrix.runner }}
+          IMAGE: ${{ matrix.image }}
+          REF: ${{ matrix.ref }}
+          DIGEST: ${{ steps.sign.outputs.list_digest }}
+          VERIFICATION: ${{ needs.prepare.outputs.verification }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUT_DIR: /tmp/published
+        run: |
+          set -euo pipefail
+          mkdir -p "${OUT_DIR}"
+          jq -n --arg runner "${KIND}" --arg image "${IMAGE}" --arg tag "${REF##*:}" \
+            --arg digest "${DIGEST}" --arg verification "${VERIFICATION}" --arg run_url "${RUN_URL}" \
+            '{runner: $runner, image: $image, tag: $tag, digest: $digest, verification: $verification, run_url: $run_url}' \
+            > "${OUT_DIR}/published.json"
+          cat "${OUT_DIR}/published.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published_${{ matrix.runner }}
+          path: /tmp/published/published.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # ── pins: propose the new default pins, for verified publishes only ────────
+  #
+  # After a VERIFIED publish, open one pull request that moves the default pins
+  # in pkg/runnerimages (and the doc tables hack/changelog and hack/docclaims
+  # hold equal to them) to the digests this run published, for exactly the
+  # runners whose merge leg recorded a publish (#1014). The rewriting is
+  # hack/runnerpins, a Go program with fixture tests and a -dry-run mode, not
+  # sed in this file.
+  #
+  # An UNVERIFIED publish opens nothing: this job does not run, and runnerpins
+  # refuses an unverified record anyway. Defaults are pinned only to
+  # hardware-verified images (TestNoDefaultIsAnUnverifiedTag), and there is no
+  # separate unverified pin set to update: a site opts in to an unverified
+  # image by naming it in spec.runner.image.
+  #
+  # Nothing changed (every published runner already pinned at that digest, or
+  # none has a default) means no pull request. An open pull request from an
+  # earlier run is UPDATED, not duplicated: its branch is reused, brought up to
+  # date with main, and its body keeps the earlier runners' rows and links.
+  # Nothing here merges: each pin is a hardware-verification claim a
+  # maintainer records in review. The workflow token is used, with exactly
+  # contents: write (the branch) and pull-requests: write (the pull request),
+  # and never --admin.
+  #
+  # A pull request opened with the workflow token does not trigger CI on its
+  # own (GitHub suppresses workflow runs caused by that token); the body says
+  # to close and reopen it. Repository settings must allow GitHub Actions to
+  # create pull requests, or the `gh pr create` below fails and says so.
+  pins:
+    needs: [guard, prepare, merge]
+    # Runs after a partial multi-runner publish as well: each runner's publish
+    # is all-or-nothing and leaves a record only if it completed, so the pins
+    # move for exactly the runners that published.
+    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.prepare.result == 'success' && needs.prepare.outputs.verification == 'hardware-verified' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: publish
+    permissions:
+      contents: write
+      pull-requests: write
+    # Two publishes of different versions may finish together; their pin
+    # updates go to the same branch, so they queue.
+    concurrency:
+      group: publish-runner-pins
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/published
+          pattern: published_*
+
+      - name: Anything to pin?
+        id: any
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/published
+          n=$(find /tmp/published -name published.json | wc -l)
+          echo "${n} runner(s) recorded a publish"
+          echo "count=${n}" >> "$GITHUB_OUTPUT"
+
+      # The pull request targets main whatever ref the publish ran from, so the
+      # tool and the files it rewrites are main's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ steps.any.outputs.count != '0' }}
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ steps.any.outputs.count != '0' }}
+        with:
+          go-version-file: go.mod
+
+      - name: Rewrite the pins and open or update the pull request
+        if: ${{ steps.any.outputs.count != '0' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: automation/runner-pins
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          pr=$(gh pr list --head "${BRANCH}" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "${pr}" ]; then
+            # Build on the open pull request so an earlier run's pins stay, and
+            # bring it up to date with main. A conflict stops here for a person.
+            git fetch origin "${BRANCH}"
+            git checkout -B "${BRANCH}" "origin/${BRANCH}"
+            git merge --no-edit origin/main
+            gh pr view "${pr}" --json body --jq .body > /tmp/prev-body.md
+          else
+            git checkout -B "${BRANCH}" origin/main
+            : > /tmp/prev-body.md
+          fi
+          git show origin/main:pkg/runnerimages/images.go > /tmp/base-images.go
+
+          go run ./hack/runnerpins -published /tmp/published \
+            -base /tmp/base-images.go -prev-body /tmp/prev-body.md -body /tmp/body.md
+
+          if git diff --quiet; then
+            echo "no default pin changed; no pull request opened or updated"
+            exit 0
+          fi
+          git add pkg/runnerimages/images.go docs/compatibility.md docs/verifying-images.md
+          runners=$(jq -r '.runner' /tmp/published/*/published.json | sort | paste -sd, -)
+          git commit -q -m "Pin default runner images to the digests just published (${runners})"
+          if [ -n "${pr}" ]; then
+            git push origin "${BRANCH}"
+            gh pr edit "${pr}" --body-file /tmp/body.md
+            echo "updated pull request #${pr}"
+          else
+            # No open pull request: a branch left by a merged or closed one is
+            # stale, and is replaced.
+            git push --force origin "${BRANCH}"
+            gh pr create --base main --head "${BRANCH}" \
+              --title "Pin default runner images to newly published digests" \
+              --body-file /tmp/body.md
+          fi

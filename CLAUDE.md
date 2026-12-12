@@ -1058,7 +1058,8 @@ the invariants; the playbook is the procedure, and it does not restate them.
   reason: a node that cannot run a test must skip cleanly, not report a failure.
 - **A SKIP MUST BE DECLARED, NOT MERELY EXITED.** Exit 2 is honoured as `Skip`
   only when stdout also carries a marker — an upper-case token ending in `_SKIP`
-  at the start of a line (`FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`).
+  at the start of a line (`FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`),
+  outside any artifact fence (a relayed tool log is evidence, not a declaration).
   Exit 2 with no marker is an **`Error`**. The reason is that an unrecovered Go
   panic exits 2, as does every Go runtime fatal error — out of memory, concurrent
   map writes, stack exhaustion — which no runner can recover from however
@@ -1168,6 +1169,16 @@ the invariants; the playbook is the procedure, and it does not restate them.
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
   with `mode=verified` (the default) only after the kernel has been verified
   on real hardware.
+- **A verified publish proposes its pins; it never merges them.** The
+  `publish-runner.yml` `pins` job runs `hack/runnerpins` after a
+  `mode=verified` run and opens (or updates) ONE pull request from
+  `automation/runner-pins` that moves the default pins, by digest, for exactly
+  the runners whose merge leg recorded a publish, plus the doc tables
+  `hack/changelog` and `hack/docclaims` hold equal to them. An unverified
+  publish opens nothing. A runner with no default is reported, not given one.
+  The reviewer records the hardware verification in the comment above each
+  pin before merging; the job token cannot merge and does not start CI (close
+  and reopen the pull request to run it).
 - **`mode=unverified` publishes an image nobody has run on hardware**, for a
   site to opt into with `spec.runner.image`. The tag is `<version>-unverified`
   (the suffix is added by `hack/publish/resolve-runners.sh`; never type it into
@@ -1221,7 +1232,10 @@ the invariants; the playbook is the procedure, and it does not restate them.
   to land silently: `runners/thermal-soak/soak_contract_test.go` for the soak
   pair (`soak_core.cuh`, and `nvml_dynamic.h`, which every CUDA runner carries
   byte-identically since #952), and `runners/ib-write-bw/fabric_contract_test.go`
-  for the fabric trio.
+  for the fabric trio. `runners/sharedsource_test.go` derives the rest from
+  filenames, one subdirectory deep (`kmsg/`), so a shared `kmsg/` header that
+  drifts fails it; every `kmsg/kmsg_watch.h` must also be listed in
+  `internal/kernsigstamp.HeaderDirs` so its `kernsig_table.h` is regenerated.
   The fabric table is TOTAL — every filename present in two or more of
   ib-write-bw/nccl/gpudirect-rdma must be declared either shared (byte-identical)
   or forked (with the reason), and a new duplicate fails until it is. nccl's

@@ -3,7 +3,7 @@
 #
 # Floors are thresholdless by design until a fleet baseline exists (#353):
 # promote five runs with `burnin baseline promote` and pin floors from what
-# they measured. The one gate below needs no baseline.
+# they measured. The gates below need no baseline.
 #
 # What to gate once you have one, per platform:
 #   fmaCoreSpreadPct (LessThanOrEqual, RequiredIfMeasurable): how far the
@@ -14,13 +14,20 @@
 #     unpopulated channel lowers the first and leaves the second unchanged; a
 #     slow channel does the reverse. Both are n/a where EDAC publishes no
 #     channel layer.
-#   cpuThrottleEventsDelta (Equal 0, RequiredIfMeasurable): thermal-throttle
-#     events during the run; n/a on AMD and Arm, which have no such counter.
 #   cpuFreqMedianOfMaxPct (GreaterThanOrEqual, RequiredIfMeasurable): the
 #     clock the loaded cores held, as a share of cpuinfo_max_freq.
-#   cpuMceUncorrected (Equal 0) and cpuMceCorrected (a ceiling): machine checks
-#     during the run. These need /dev/kmsg mounted (see the runner's README);
-#     without it they are omitted and a gate on them fails every node.
+#
+# Gated below without a baseline (#951):
+#   cpuThrottleEventsDelta (Equal 0, RequiredIfMeasurable): thermal-throttle
+#     events during the run; n/a on AMD and Arm, which have no such counter.
+#   cpuMceUncorrected (Equal 0): uncorrected machine checks in the kernel log
+#     during the run. This needs the /dev/kmsg grant below (privileged, uid 0,
+#     the mount), the same three parts as node-acceptance.yaml's host-health
+#     test; without it the count is omitted and the gate fails closed, so drop
+#     it if the grant is not acceptable.
+#   cpuMceCorrectedPerHour (a ceiling) is OPT-IN and commented out below: no
+#     fleet has measured a corrected rate yet.
+#     cpuMceSocket<N>Corrected/Uncorrected and cpuMceUnattributed say where.
 # For scale, on a DGX Spark (GB10) a Cortex-X925 core reads about 15.6 GFLOP/s
 # and STREAM triad about 130 GB/s; the all-core FMA figure is noisy on its
 # 10+10 heterogeneous clusters.
@@ -39,12 +46,34 @@ spec:
   runner:
     # No image is published yet; build runners/cpu-bench and name it here.
     image: ghcr.io/baldwinspc/glimmer-burnin-cpu-bench:REPLACE-ME
+    # The kernel log, for the machine-check gates.
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
   thresholds:
     # Every core must return the same bits for the same FMA inputs. The runner
     # already exits CPU_BENCH_FAIL on a mismatch; the gate keeps it explicit.
     - metric: fmaCoreMismatches
       comparison: Equal
       value: "0"
+    - metric: cpuThrottleEventsDelta
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: cpuMceUncorrected
+      comparison: Equal
+      value: "0"
+    # OPT-IN. Corrected machine checks per hour of the run, in log LINES (one
+    # corrected x86 event can print a bank record and an "events logged"
+    # line). No fleet baseline exists, so the gate is off and the rate is
+    # reported as evidence. Uncomment it with your own fleet's figure in place
+    # of this placeholder.
+    # - metric: cpuMceCorrectedPerHour
+    #   comparison: LessThanOrEqual
+    #   value: "120"
 ---
 # Retention: hold a pattern untouched, then read it back. Sized and time-bounded
 # for large hosts (the region is shrunk to fit the duration), bound node by node

@@ -162,7 +162,12 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "memory-stress: "+f+"\n", a...) }
 	// The memory controllers' own counters bracket the load (edac.go, shared
 	// with host-health and memory-retention).
+	// BURNIN_SYSFS_ROOT relocates the EDAC tree only (host-health's name for
+	// the same tree), so a black-box test can hand the binary a fake one.
 	sysfsRoot := filepath.Join(root, "sys")
+	if v, ok := getenv("BURNIN_SYSFS_ROOT"); ok && v != "" {
+		sysfsRoot = v
+	}
 	edacBefore := probeEDAC(sysfsRoot)
 
 	// The kernel-log watch opens at the TAIL immediately before the load and is
@@ -185,8 +190,10 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 		drainErr = watch.Drain()
 		defer watch.Close()
 	}
-	kmwEmit(func(k, v string) { em.metric(k, sanitize(v)) }, kmsgPath, watch, kmsgErr, drainErr)
-	edac := emitEDAC(em.metric, edacBefore, probeEDAC(sysfsRoot))
+	// Held until the verdict is known: hostcounters.go.
+	var host hostCounters
+	kmwEmit(host.put, kmsgPath, watch, kmsgErr, drainErr)
+	edac := emitEDAC(host.put, edacBefore, probeEDAC(sysfsRoot))
 	for _, line := range edac.notes {
 		logf("%s", line)
 	}
@@ -216,7 +223,9 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	for _, loc := range kmsgMem.Locations {
 		logf("kernel log: uncorrected memory error at %s", loc)
 	}
-	return decide(res, runErr, edac, kmsgMem, kmsgWhy)
+	code, reason := decide(res, runErr, edac, kmsgMem, kmsgWhy)
+	host.emit(em.metric, code == exitError)
+	return code, reason
 }
 
 // runStressapptest runs the tool to completion and returns what it reported,

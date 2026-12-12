@@ -279,7 +279,7 @@ var prCitation = regexp.MustCompile(`(?i)\b(?:PRs?|pull requests?)\s+(#\d+(?:(?:
 func TestCitedPullRequestsAreOpen(t *testing.T) {
 	num := regexp.MustCompile(`#(\d+)`)
 	cited := map[int]bool{}
-	for _, p := range loadPages(t) {
+	for _, p := range everyPage(t) {
 		for _, m := range prCitation.FindAllStringSubmatch(p.text, -1) {
 			for _, n := range num.FindAllStringSubmatch(m[1], -1) {
 				pr, _ := strconv.Atoi(n[1])

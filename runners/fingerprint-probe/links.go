@@ -417,10 +417,11 @@ func portLinks(sysfs string, cfg linkConfig) []kv {
 		out = append(out, kv{"ethPortCount", strconv.Itoa(len(eth))}, kv{"ethPortsDown", strconv.Itoa(down)},
 			kv{"ethPortSpeedMinGbps", minRate(eth, func(p port) bool { return p.up })})
 	}
+	var fabric []kv
 	if !ibOK {
-		out = append(out, kv{"ibPortCount", notAvailable}, kv{"ibPortsNotActive", notAvailable},
-			kv{"ibPortsNotLinkUp", notAvailable}, kv{"ibPortRateMinGbps", notAvailable},
-			kv{"ibPortWidthMin", notAvailable})
+		fabric = []kv{{"fabricLinkPortCount", notAvailable}, {"fabricLinkPortsNotActive", notAvailable},
+			{"fabricLinkPortsNotLinkUp", notAvailable}, {"fabricLinkRateMinGbps", notAvailable},
+			{"fabricLinkWidthMin", notAvailable}}
 	} else {
 		notActive, notUp := 0, 0
 		for _, p := range ib {
@@ -431,11 +432,12 @@ func portLinks(sysfs string, cfg linkConfig) []kv {
 				notUp++
 			}
 		}
-		out = append(out, kv{"ibPortCount", strconv.Itoa(len(ib))},
-			kv{"ibPortsNotActive", strconv.Itoa(notActive)}, kv{"ibPortsNotLinkUp", strconv.Itoa(notUp)},
-			kv{"ibPortRateMinGbps", minRate(ib, func(p port) bool { return p.up })},
-			kv{"ibPortWidthMin", minWidth(ib)})
+		fabric = []kv{{"fabricLinkPortCount", strconv.Itoa(len(ib))},
+			{"fabricLinkPortsNotActive", strconv.Itoa(notActive)}, {"fabricLinkPortsNotLinkUp", strconv.Itoa(notUp)},
+			{"fabricLinkRateMinGbps", minRate(ib, func(p port) bool { return p.up })},
+			{"fabricLinkWidthMin", minWidth(ib)}}
 	}
+	out = append(out, withDeprecatedIBNames(fabric, len(ib) > 0)...)
 
 	if exp := strings.TrimSpace(cfg.expectedGbps); exp != "" {
 		want, err := strconv.ParseFloat(exp, 64)
@@ -592,6 +594,43 @@ func ibPorts(sysfs string, cfg linkConfig) ([]port, bool) {
 		}
 	}
 	return out, true
+}
+
+// deprecatedIBNames maps each fabric link metric to the InfiniBand-named key it
+// was first reported under (#685). pkg/contract registers the fabricLink* names
+// and keeps the ib* names as deprecated aliases, so a threshold on either reads
+// the same value. The old keys are still reported, with the same value, on a
+// node that has InfiniBand ports, so dashboards and stored queries built on
+// them keep working; a node with none (an Ethernet fabric such as Ultra
+// Ethernet, or RoCE only) reports the neutral names alone. A test holds this
+// table to the contract's.
+var deprecatedIBNames = map[string]string{
+	"fabricLinkPortCount":          "ibPortCount",
+	"fabricLinkPortsNotActive":     "ibPortsNotActive",
+	"fabricLinkPortsNotLinkUp":     "ibPortsNotLinkUp",
+	"fabricLinkRateMinGbps":        "ibPortRateMinGbps",
+	"fabricLinkWidthMin":           "ibPortWidthMin",
+	"fabricLinkSymbolErrorsDelta":  "ibSymbolErrorsDelta",
+	"fabricLinkSymbolErrorsTotal":  "ibSymbolErrorsTotal",
+	"fabricLinkErrorRecoveryDelta": "ibLinkErrorRecoveryDelta",
+	"fabricLinkDownedDelta":        "ibLinkDownedDelta",
+	"fabricLinkRcvErrorsDelta":     "ibPortRcvErrorsDelta",
+}
+
+// withDeprecatedIBNames returns out with, when haveIB, each fabric link metric
+// repeated under its deprecated ib* name right after it.
+func withDeprecatedIBNames(out []kv, haveIB bool) []kv {
+	if !haveIB {
+		return out
+	}
+	res := make([]kv, 0, 2*len(out))
+	for _, m := range out {
+		res = append(res, m)
+		if old, ok := deprecatedIBNames[m.key]; ok {
+			res = append(res, kv{old, m.val})
+		}
+	}
+	return res
 }
 
 func mustFloat(s string) float64 {

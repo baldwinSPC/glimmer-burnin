@@ -34,9 +34,11 @@ import (
 // parameter that every caller in the runner fills with one of those. Anything
 // else printed to a writer that is not stderr is reported.
 //
-// The C++ scan is coarser, because it is textual: any `key=%s` printf whose
-// argument is not fixed text and does not pass through a sanitiser makes the
-// runner a violator. The C++ sanitiser is device_fold.h's
+// The C++ scan is coarser, because it is textual, but it judges each argument:
+// it pairs every printf verb with its argument, and any %s in value position
+// (after "key=", after a marker's ": ", or quoted mid-sentence) whose argument
+// is not fixed text and does not pass through a sanitiser makes the runner a
+// violator. The C++ sanitiser is device_fold.h's
 // burnin::devices::sanitizeValue (byte-identical in every runner); the
 // narrower amd_ras.h and mem_health.h printers apply the same rule.
 //
@@ -67,16 +69,21 @@ func TestEveryGoRunnerPrintsValuesThroughASanitiser(t *testing.T) {
 }
 
 func TestEveryCxxRunnerPrintsValuesThroughASanitiser(t *testing.T) {
-	found := map[string]bool{}
+	found, vetted := map[string]bool{}, map[string]bool{}
 	for _, dir := range runnerDirs(t) {
 		if dirHasGoSources(t, dir) {
 			continue
 		}
-		lines := unsanitisedCxxPrints(t, dir)
+		lines := unsanitisedCxxPrints(t, dir, vetted)
 		if len(lines) > 0 {
 			found[dir] = true
-			t.Logf("runners/%s prints %d unsanitised string value(s), e.g.\n    %s", dir, len(lines),
-				strings.Join(lines[:min(3, len(lines))], "\n    "))
+			t.Logf("runners/%s prints %d unsanitised string value(s):\n    %s", dir, len(lines),
+				strings.Join(lines, "\n    "))
+		}
+	}
+	for key := range cxxVettedFormats {
+		if !vetted[key] {
+			t.Errorf("cxxVettedFormats lists %q, which no longer occurs: remove it", key)
 		}
 	}
 	ratchet(t, "C++", found, knownUnsanitisedCxx,
@@ -432,12 +439,19 @@ func formatVerbs(format string) map[int]byte {
 
 // ------------------------------------------------------------------ C++ ---
 
-var (
-	cxxPrintCall = regexp.MustCompile(`\b(?:std::)?f?printf\s*\(`)
-	cxxStringVal = regexp.MustCompile(`=%(?:-?\d*)s`)
-)
+var cxxPrintCall = regexp.MustCompile(`\b(?:std::)?f?printf\s*\(`)
 
-func unsanitisedCxxPrints(t *testing.T, dir string) []string {
+// unsanitisedCxxPrints lists every printf/fprintf to stdout that prints a
+// string value which is neither fixed text nor sanitised.
+//
+// It works per argument: the format is decoded, each verb is paired with its
+// argument, and every %s that is not in key or marker-name position must be
+// fixed text (a literal, a kConstant or MACRO, a ternary between literals, the
+// runner's own `marker`) or pass through a sanitiser. That covers the reason
+// after a marker ("GEMM_SWEEP_SKIP: %s") and a value quoted mid-sentence
+// (`config_warnings=X="%s" is neither ...`), not only `key=%s`. A statement is
+// not excused because some other argument in it is sanitised.
+func unsanitisedCxxPrints(t *testing.T, dir string, vetted map[string]bool) []string {
 	t.Helper()
 	var out []string
 	for _, pat := range []string{"*.cc", "*.cu", "*.h", "*.cuh"} {
@@ -455,75 +469,214 @@ func unsanitisedCxxPrints(t *testing.T, dir string) []string {
 			}
 			text := string(src)
 			for _, loc := range cxxPrintCall.FindAllStringIndex(text, -1) {
-				end := strings.Index(text[loc[1]:], ";")
-				if end < 0 {
+				if lineIsComment(text, loc[0]) {
 					continue
 				}
-				stmt := text[loc[0] : loc[1]+end]
-				if strings.HasPrefix(strings.TrimSpace(text[loc[1]:]), "stderr") {
+				args, ok := cxxCallArgs(text[loc[1]:])
+				if !ok {
 					continue
 				}
-				if !cxxStringVal.MatchString(stmt) || onlyLiteralArgs(stmt) {
-					continue
-				}
-				if strings.Contains(strings.ToLower(stmt), "sanitiz") {
-					continue
+				if strings.Contains(text[loc[0]:loc[1]], "fprintf") {
+					if len(args) == 0 || args[0] != "stdout" && args[0] != "out" {
+						continue // stderr, or a buffer: not the runner's stdout
+					}
+					args = args[1:]
 				}
 				line := strings.Count(text[:loc[0]], "\n") + 1
-				out = append(out, fmt.Sprintf("%s:%d: %s", filepath.Base(p), line,
-					strings.Join(strings.Fields(stmt), " ")))
+				if len(args) > 0 {
+					if key := dir + "/" + filepath.Base(p) + ": " + args[0]; cxxVettedFormats[key] {
+						vetted[key] = true
+						continue
+					}
+				}
+				for _, bad := range unsafeCxxArgs(args) {
+					out = append(out, fmt.Sprintf("%s:%d: %s", filepath.Base(p), line, bad))
+				}
 			}
 		}
 	}
 	return out
 }
 
-// onlyLiteralArgs is true when everything after the format is fixed text: a
-// string literal, a kConstant or MACRO, or a ternary (or a chain of them)
-// choosing between literals, whatever its conditions name — `x == ns::kOn ?
-// "on" : "off"` included. Those cannot carry a newline the source did not put
-// there.
-var (
-	cxxStringLiteral = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-	cxxFixedArg      = regexp.MustCompile(`^(?:k[A-Z]\w*|[A-Z][A-Z0-9_]+|(?:[\w.\->()! &|=:]*\?\s*:\s*)+)$`)
-)
-
-func onlyLiteralArgs(stmt string) bool {
-	open := strings.Index(stmt, "(")
-	body := strings.TrimSpace(stmt[open+1:])
-	body = strings.TrimSuffix(strings.TrimSpace(body), ")")
-	// Drop the leading writer (stdout / out) of an fprintf.
-	if i := strings.Index(body, `"`); i > 0 {
-		body = body[i:]
-	}
-	stripped := cxxStringLiteral.ReplaceAllString(body, "")
-	for _, arg := range strings.Split(stripped, ",") {
-		arg = strings.TrimSpace(arg)
-		if arg == "" {
-			continue
-		}
-		if !cxxFixedArg.MatchString(arg) {
-			return false
-		}
-	}
-	return true
+// lineIsComment is true when the match sits after a // on its own line.
+func lineIsComment(text string, at int) bool {
+	start := strings.LastIndexByte(text[:at], '\n') + 1
+	return strings.Contains(text[start:at], "//")
 }
 
-// TestOnlyLiteralArgs pins what the C++ scan treats as fixed text, so that
-// widening it to qualified names cannot also let a runtime string through.
-func TestOnlyLiteralArgs(t *testing.T) {
-	for stmt, want := range map[string]bool{
-		`std::printf("mig_mode=%s\n", current == nvmlrt::kMigEnable ? "enabled" : "disabled")`:                 true,
-		`std::printf("pulse_sync=%s\n", barrier.enabled ? "group-barrier" : shared ? "shared-clock" : "node")`: true,
-		`std::printf("source=%s\n", kSourceName)`:                                                              true,
-		`std::printf("throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str())`:                       false,
-		`std::printf("gpu_name=%s\n", d0.name.c_str())`:                                                        false,
-		`std::printf("concurrency=%s\n", devices::concurrencyName(conc.mode))`:                                 false,
-		`std::printf("x=%s\n", ok ? "a" : ns::other)`:                                                          false,
-		`std::printf("x=%s\n", ok ? "a" : flag ? name : "b")`:                                                  false,
-	} {
-		if got := onlyLiteralArgs(stmt); got != want {
-			t.Errorf("onlyLiteralArgs(%s) = %v, want %v", stmt, got, want)
+// cxxCallArgs splits a call's argument list at top-level commas. rest starts
+// just after the opening parenthesis.
+func cxxCallArgs(rest string) ([]string, bool) {
+	var args []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(rest); i++ {
+		switch c := rest[i]; c {
+		case '"', '\'':
+			for i++; i < len(rest) && rest[i] != c; i++ {
+				if rest[i] == '\\' {
+					i++
+				}
+			}
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				args = append(args, strings.TrimSpace(rest[start:i]))
+				return args, true
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				args = append(args, strings.TrimSpace(rest[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return nil, false
+}
+
+// A fixed argument cannot carry a newline the source did not put there: a
+// kConstant or MACRO, the runner's own marker name, or a ternary (or a chain of
+// them) choosing between literals, whatever its conditions name. String
+// literals are stripped before the match.
+var (
+	cxxStringLiteral = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	cxxOnlyLiterals  = regexp.MustCompile(`^(?:\s*"(?:[^"\\]|\\.)*"\s*)+$`)
+	cxxFixedArg      = regexp.MustCompile(`^(?:k[A-Z]\w*|[A-Z][A-Z0-9_]+|marker|\w*Marker|(?:[\w.\->()! &|=:]*\?\s*:\s*)+)$`)
+	cxxVerb          = regexp.MustCompile(`%[-+ #0]*(\*|\d+)?(?:\.(\*|\d+))?(?:hh|h|ll|l|z|j|t|L)?([a-zA-Z%])`)
+	cxxSanitised     = regexp.MustCompile(`(?i)sanitiz`)
+	cxxLiteralChoice = regexp.MustCompile(`^[^?"]*\?\s*("(?:[^"\\]|\\.)*")\s*:\s*("(?:[^"\\]|\\.)*")$`)
+)
+
+// cxxVettedFormats are computed formats checked by hand, as "runner/file: the
+// format argument". Each is a fold printer's lambda whose every call passes a
+// literal "%s=%.Nf\n" with a literal key and a double, which the textual scan
+// cannot follow through the lambda. An entry that no longer occurs fails, so
+// the list cannot outlive the code it vouches for.
+var cxxVettedFormats = map[string]bool{
+	"gpudirect-storage/gpudirect_storage.cu: fmt": true,
+	"vram-pattern/vram_pattern.cu: fmt":           true,
+	"vram-pattern-rocm/vram_pattern_rocm.cc: fmt": true,
+}
+
+// cxxFixed reports whether one printf argument is fixed text.
+func cxxFixed(arg string) bool {
+	if cxxOnlyLiterals.MatchString(arg) {
+		return true
+	}
+	return cxxFixedArg.MatchString(strings.TrimSpace(cxxStringLiteral.ReplaceAllString(arg, "")))
+}
+
+// unsafeCxxArgs pairs a printf's format with its arguments and returns each
+// string argument printed in value position that is not provably safe.
+func unsafeCxxArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	if m := cxxLiteralChoice.FindStringSubmatch(args[0]); m != nil {
+		// A format chosen between two literals: each must be safe on its own.
+		var bad []string
+		for _, alt := range m[1:] {
+			bad = append(bad, unsafeCxxArgs(append([]string{alt}, args[1:]...))...)
+		}
+		return bad
+	}
+	if !cxxOnlyLiterals.MatchString(args[0]) {
+		// A computed format: nothing can be said about what it prints.
+		if len(args) > 1 && !cxxSanitised.MatchString(strings.Join(args[1:], ",")) {
+			return []string{"a non-literal format " + args[0]}
+		}
+		return nil
+	}
+	var format strings.Builder
+	for _, lit := range cxxStringLiteral.FindAllString(args[0], -1) {
+		format.WriteString(lit[1 : len(lit)-1])
+	}
+	f := format.String()
+	var bad []string
+	next := 1
+	labelEnd := -1 // where the last key-position verb ended
+	for _, m := range cxxVerb.FindAllStringSubmatchIndex(f, -1) {
+		verb := f[m[6]:m[7]]
+		if verb == "%" {
+			continue
+		}
+		// A '*' width or precision consumes an argument of its own.
+		for _, g := range [][2]int{{m[2], m[3]}, {m[4], m[5]}} {
+			if g[0] >= 0 && f[g[0]:g[1]] == "*" {
+				next++
+			}
+		}
+		arg := ""
+		if next < len(args) {
+			arg = args[next]
+		}
+		next++
+		if verb != "s" {
+			continue
+		}
+		// Key or marker-name position: a label the runner chose. That is a %s
+		// followed by "=", ":", "_", another verb or the n/a sentinel (a key
+		// prefix such as "elapsed_s=" composed with its value), or one that
+		// continues a label directly (markerPrefix then "_SKIP").
+		end := m[1]
+		if end < len(f) && strings.IndexByte("=:_%", f[end]) >= 0 ||
+			strings.HasPrefix(f[end:], "n/a") || m[0] == labelEnd {
+			labelEnd = m[1]
+			continue
+		}
+		if cxxFixed(arg) || cxxSanitised.MatchString(arg) {
+			continue
+		}
+		bad = append(bad, fmt.Sprintf("%%s printed from %s (format %q)", arg, f))
+	}
+	return bad
+}
+
+// The scan itself, on statements written to exercise each rule. A rule that
+// stops recognising an unsafe print would otherwise pass every runner.
+func TestCxxSanitiserScanJudgesEachArgument(t *testing.T) {
+	cases := []struct {
+		call   string // the text after "printf("
+		unsafe int
+	}{
+		{`"gpu_name=%s\n", d0.name.c_str());`, 1},
+		{`"gpu_name=%s\ngfx_target=%s\n", props.name, props.gcnArchName);`, 2},
+		{`"MEMORY_BW_SKIP: %s\n", why.c_str());`, 1},
+		{`"MEMORY_BW_SKIP: %s\n", burnin::devices::sanitizeValue(why).c_str());`, 0},
+		{`"%s: %s\n", marker, reasons.c_str());`, 1},
+		{`"%s: %s\n", marker, sanitizeValue(reasons).c_str());`, 0},
+		{`"%s\n", marker);`, 0},
+		{`"%s%s: %s\n", k.markerPrefix, suffix, sanitizeValue(reason).c_str());`, 0},
+		{`"POWER_SWING_%s: %s\n", suffix, reason.c_str());`, 1},
+		{`"fault: device %d: %s; the soak stops\n", d, what.c_str());`, 1},
+		{`"%s%.2f\n", k.elapsed, s);`, 0},
+		{`"%sn/a\n", k.throttle);`, 0},
+		{`"mig_mode=%s\n", current == nvmlrt::kMigEnable ? "enabled" : "disabled");`, 0},
+		{`"pulse_sync=%s\n", barrier.enabled ? "group-barrier" : shared ? "shared-clock" : "node");`, 0},
+		{`"throttle_reasons=%s\n", labels.empty() ? "none" : labels.c_str());`, 1},
+		{`"x=%s\n", ok ? "a" : ns::other);`, 1},
+		{`"x=%s\n", ok ? "a" : flag ? name : "b");`, 1},
+		{`"built_cuda_arch=%s\n", kBuiltArch);`, 0},
+		{`"nvbandwidth_ref=%s\n", NVBANDWIDTH_REF);`, 0},
+		{`"concurrency=%s\n", devices::concurrencyName(conc.mode));`, 1},
+		{`"device_count=%zu\nname=%.*s\n", n, len, buf);`, 1},
+		{"\n    \"config_warnings=X=\\\"%s\\\" is neither\"\n    \" all\\n\",\n    concEnv);", 1},
+		{`"%s=%s\n", key, sanitizeValue(value).c_str());`, 0},
+		// One sanitised argument does not excuse another in the same call.
+		{`"a=%s\nb=%s\n", sanitizeValue(x).c_str(), y.c_str());`, 1},
+		{`fmt, value);`, 1},
+		{`fmt, sanitizeValue(value).c_str());`, 0},
+	}
+	for _, c := range cases {
+		args, ok := cxxCallArgs(c.call)
+		if !ok {
+			t.Errorf("could not split %q", c.call)
+			continue
+		}
+		if got := unsafeCxxArgs(args); len(got) != c.unsafe {
+			t.Errorf("printf(%s: %d unsafe argument(s) %v, want %d", c.call, len(got), got, c.unsafe)
 		}
 	}
 }

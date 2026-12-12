@@ -31,7 +31,7 @@ func TestTheCommunityFilesExistAndSayWhatTheyMustSay(t *testing.T) {
 			// The immutability rule, which decides what a fix looks like.
 			"never re-publish",
 		},
-		"SUPPORT.md":         {"SECURITY.md", "issue"},
+		"SUPPORT.md":         {"SECURITY.md", "issue", "Question template"},
 		"MAINTAINERS.md":     {"baldwinSPC"},
 		"CONTRIBUTING.md":    {"SECURITY.md", "Signed-off-by", "immutable"},
 		"CODE_OF_CONDUCT.md": {"Contributor Covenant"},
@@ -55,6 +55,8 @@ func TestTheCommunityFilesExistAndSayWhatTheyMustSay(t *testing.T) {
 		},
 		".github/ISSUE_TEMPLATE/new-vendor.yml":      {"MEAN the same thing"},
 		".github/ISSUE_TEMPLATE/feature_request.yml": {"vendor branch in the reconciler"},
+		// The route for a question, since Discussions are not enabled.
+		".github/ISSUE_TEMPLATE/question.yml": {"Not for a security problem"},
 	}
 
 	for name, wants := range cases {
@@ -98,6 +100,27 @@ func TestNoDocumentSendsASecurityReportToAPublicIssue(t *testing.T) {
 				t.Errorf("%s: %q sends a vulnerability report to the public tracker",
 					name, strings.TrimSpace(line))
 			}
+		}
+	}
+}
+
+// Nothing a stranger reads first may send them to GitHub Discussions, which are
+// not enabled on this repository: the link is a 404, and the issue chooser
+// offered it as the only route for a question while blank issues are off.
+// Questions go through .github/ISSUE_TEMPLATE/question.yml. If Discussions are
+// ever enabled, delete this test in the same change that links them.
+func TestNothingLinksToDisabledDiscussions(t *testing.T) {
+	const discussions = "github.com/baldwinSPC/glimmer-burnin/discussions"
+	for _, name := range []string{
+		"README.md", "SUPPORT.md", "CONTRIBUTING.md", "SECURITY.md", "MAINTAINERS.md",
+		".github/ISSUE_TEMPLATE/config.yml", ".github/PULL_REQUEST_TEMPLATE.md",
+	} {
+		data, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(string(data), discussions) {
+			t.Errorf("%s links to %s, which is a 404 while Discussions are disabled", name, discussions)
 		}
 	}
 }

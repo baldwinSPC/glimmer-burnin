@@ -38,6 +38,10 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   merges the window's `node*` metrics before the verdict, so `node*` gates work
   in a cluster. With no agent, or one that is unreachable, no `node*` metric is
   merged and such a gate still fails closed.
+- A verified `publish-runner.yml` run now opens (or updates) one pull request
+  that pins the default runner images it published to their new digests,
+  through `hack/runnerpins` (fixture-tested, with `-dry-run`). Unverified
+  publishes never touch the defaults (#1014).
 
 - Node telemetry (#949): `pkg/nodetelemetry` is one sampler with one
   versioned field set, covering CPU package temperature, throttle counts,

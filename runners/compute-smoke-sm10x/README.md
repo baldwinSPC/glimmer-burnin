@@ -85,6 +85,15 @@ covers the SM10x cases specifically: B200 and B300 as `InScope` + `Covers`, a
 GB10 as `InScope` + `WrongFamily` (the `Error`), and `sm_100a` on a B300 as an
 established `Mismatch`.
 
+## Memory health (#952)
+
+The same `mem_health.h` wrap as `compute-smoke` (see its README's "Memory
+health"): ECC, the row remapper, the PCIe link and the kernel log's Xid lines
+are read before the first GEMM and after the last. An uncorrected ECC error or
+a fatal Xid on a device under test during the run fails it (exit 1). This
+image's parts all have HBM with ECC and a row remapper, so these keys are
+numbers rather than `n/a` here; that too is unverified on hardware.
+
 ## Not yet verified on hardware
 
 **This image has not been run on a B200, B300 or GB300.** The kernel was written

@@ -60,7 +60,10 @@ import (
 //     hides which slot is failing and a corrected-error ceiling is a per-DIMM
 //     question. They are n/a when a readable driver publishes no dimm<M>
 //     counters (it positively has no per-DIMM answer), and omitted when the
-//     per-DIMM counters changed shape or went backwards.
+//     per-DIMM counters changed shape or went backwards, or when any dimm<M>
+//     the driver publishes could not be read — "could not read the answer" is
+//     not "there is no answer", and the worst of the DIMMs that WERE read is
+//     not the worst DIMM.
 
 const edacMCDir = "devices/system/edac/mc"
 
@@ -80,6 +83,9 @@ type edacSample struct {
 	// labels maps the same key to the slot's silkscreen label, where the
 	// driver knows it.
 	labels map[string]string
+	// unreadable maps a slot that exists but whose counters could not be read
+	// to why, so it is never mistaken for a slot that is not there.
+	unreadable map[string]string
 	// at is when the sample was taken; two of them bound the window a
 	// corrected-error rate is computed over.
 	at time.Time
@@ -92,6 +98,7 @@ func probeEDAC(sysfsRoot string) edacSample {
 		controllers: map[string]edacCounts{},
 		detail:      map[string]edacCounts{},
 		labels:      map[string]string{},
+		unreadable:  map[string]string{},
 		at:          time.Now(),
 	}
 	base := filepath.Join(sysfsRoot, edacMCDir)
@@ -130,14 +137,16 @@ func probeEDAC(sysfsRoot string) edacSample {
 				continue
 			}
 			// Detail is on top of the controller totals; a slot whose files
-			// are missing must not discard them.
+			// are missing must not discard them. It is recorded as
+			// unreadable, never dropped as though it did not exist.
+			key := mc + "/" + name
 			sd := filepath.Join(dir, name)
 			dce, err1 := readCount(filepath.Join(sd, ceFile))
 			due, err2 := readCount(filepath.Join(sd, ueFile))
 			if err1 != nil || err2 != nil {
+				s.unreadable[key] = firstErr(err1, err2).Error()
 				continue
 			}
-			key := mc + "/" + name
 			s.detail[key] = edacCounts{dce, due}
 			if b, err := os.ReadFile(filepath.Join(sd, labelFile)); err == nil {
 				if label := strings.TrimSpace(string(b)); label != "" {
@@ -304,6 +313,11 @@ func emitEDAC(put func(key, value string), before, after edacSample) edacReport 
 // DIMM that appeared, vanished or went backwards makes "the worst DIMM" a
 // guess, so they are then not reported at all.
 func emitWorstDIMM(put func(key, value string), note func(format string, a ...any), before, after edacSample) {
+	if slots := unreadableDIMMs(before, after); len(slots) > 0 {
+		note("EDAC per-DIMM counters could not be read for %s; the per-DIMM metrics are omitted, not n/a",
+			strings.Join(slots, "; "))
+		return
+	}
 	var dimms []string
 	for _, k := range sortedNames(after.detail) {
 		if isDIMMSlot(k) {
@@ -343,6 +357,23 @@ func emitWorstDIMM(put func(key, value string), note func(format string, a ...an
 	if hours := after.at.Sub(before.at).Hours(); hours > 0 {
 		put("dimm_corrected_per_hour", strconv.FormatFloat(float64(worst.ce)/hours, 'f', 2, 64))
 	}
+}
+
+// unreadableDIMMs names every dimm<M> slot either sample found but could not
+// read, with why.
+func unreadableDIMMs(samples ...edacSample) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range samples {
+		for slot, why := range s.unreadable {
+			if isDIMMSlot(slot) && !seen[slot] {
+				seen[slot] = true
+				out = append(out, slot+" ("+why+")")
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func sortedNames(m map[string]edacCounts) []string {

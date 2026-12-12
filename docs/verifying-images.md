@@ -159,6 +159,15 @@ hardware-verified tag, and `TestNoDefaultIsAnUnverifiedTag` fails the build if
 one ever points at an `-unverified` tag. Publishing an unverified image changes
 no default.
 
+A **verified** publish proposes its new defaults: the `pins` job of
+`publish-runner.yml` opens one pull request (branch `automation/runner-pins`)
+that pins exactly the runners that run published to their new digests, or
+updates that pull request if one is already open. An **unverified** publish
+opens no pull request at all; there is no separate unverified pin set, and an
+unverified image is only ever used by naming it in `spec.runner.image`. The
+pull request is not merged automatically: each pin is a hardware-verification
+claim, recorded in review.
+
 ### Opting in
 
 To run one, name it yourself in `spec.runner.image`, preferably by digest:

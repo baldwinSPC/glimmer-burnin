@@ -21,7 +21,7 @@ break.
 
 ---
 
-## The seven objects
+## The objects
 
 | Kind | Short name | What it is for |
 |---|---|---|
@@ -33,6 +33,8 @@ break.
 | `NodeFingerprint` | `nfp` | The captured hardware identity of a node, and the drift signal against it. Created by the operator, not by you. |
 | `BurnInResult` | `bires` | The per-execution detail of one run on one node: metrics, gates, attempts, and that node's own readings from Pair and Group tests. Owned by the run, written by the operator, never read as a reason to pass. |
 | `BurnInPolicy` | — | Cluster-scoped, optional, one named `default`: which namespaces may burn in which nodes, their ceilings, and facility ceilings across all runs. Written by the cluster administrator. |
+| `BurnInFacilityCeiling` | `bifc` | Cluster-scoped, optional: how many nodes, or how many watts, of one power domain may be under burn-in load at once across every run, and how fast a domain may ramp. See [per-rack limits](#per-rack-limits). Written by the cluster administrator. |
+| `BurnInBaseline` | `bib` | What one hardware model normally measures, as a baseline-library entry with its digests. A threshold reads it through `fromBaseline` when a run's plan is pinned, and never again. |
 
 ### BurnInTest
 
@@ -92,6 +94,20 @@ breaks out of the plan as soon as one test has work in flight, so the next test
 does not start on a node while this one still owes it a result there. Two tests
 overlapping on one node would also break the concurrency interlock's meaning,
 since the cap counts nodes rather than pods.
+
+The one exception is a **mixed-load stage**: adjacent Node-scope entries that
+share a `stage` name run together on each node, as one window and one unit of
+load, and `status.stages` folds their verdicts per node. What a stage requires
+and refuses is in [running a soak](soaks.md#combined-load-several-runners-on-one-node-at-once).
+
+`faultWatch` names a `host-health` BurnInTest that watches every target node
+for the **whole run** rather than one test's window: kernel log, PCIe AER, NIC
+and InfiniBand link state, and GPU error counters. The operator starts one
+watcher pod per node when the run first puts work on it, reads it when the run
+ends, and records one result per node named `fault-watch`, judged on that
+test's thresholds. Unset, no watcher runs. `faultWatch.required` (default true)
+decides whether its verdict counts towards the run's, exactly as `required`
+does for a test.
 
 `failFast` stops scheduling further tests once a *required* test has failed.
 The tests that never ran are simply absent from `status.results`, and that

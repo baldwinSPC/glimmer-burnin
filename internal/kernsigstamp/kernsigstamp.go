@@ -32,14 +32,16 @@ var GoDirs = []string{"host-health", "memory-stress", "memory-retention", "disk-
 // HeaderName is the header's file name inside each kmsg/ directory.
 const HeaderName = "kernsig_table.h"
 
-// HeaderDirs are the kmsg/ directories (under runners/) that the generator
-// writes the header into: the six soak runners, the four link soaks, cpu-bench,
-// and vram-pattern-rocm (#953). The NVIDIA memory runners' copies (#952) are
-// held to these by runners/sharedsource_test.go.
+// HeaderDirs are the kmsg/ directories (under runners/) that carry the header,
+// the same ones that carry kmsg_watch.h: the six soak runners, the four link
+// soaks, cpu-bench, vram-pattern-rocm (#953), and the NVIDIA runners that
+// watch the kernel log around their own window through mem_health.h (#952).
 var HeaderDirs = []string{
 	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
 	"power-swing-rocm/kmsg", "pcie-link-soak/kmsg", "pcie-link-soak-rocm/kmsg", "p2p-link-soak/kmsg",
 	"p2p-link-soak-rocm/kmsg", "cpu-bench/kmsg", "vram-pattern-rocm/kmsg",
+	"vram-pattern/kmsg", "memory-bw/kmsg", "clockprobe/kmsg", "gemm-sweep/kmsg",
+	"compute-smoke/kmsg", "compute-smoke-sm10x/kmsg",
 }
 
 // MachineCheckHeaderName is the host machine-check table, carried only where a
@@ -249,9 +251,10 @@ struct MachineCheckRow {
   const char *requires_; // substring the line must contain first; "" for none
 };
 
-inline const std::vector<MachineCheckRow> &machineCheckRows() {
-  static const std::vector<MachineCheckRow> rows = {
 `)
+	b.WriteString("// Group 1 is the logical CPU of an x86 bank record, for socket attribution.\n")
+	fmt.Fprintf(&b, "inline const char *kMachineCheckCpuPattern = R\"sig(%s)sig\";\n\n", kernsig.MachineCheckCPU)
+	b.WriteString("inline const std::vector<MachineCheckRow> &machineCheckRows() {\n  static const std::vector<MachineCheckRow> rows = {\n")
 	for _, r := range kernsig.MachineChecks {
 		fmt.Fprintf(&b, "      {%q, %s, R\"sig(%s)sig\", %q},\n", r.Class, cxxSev[r.Severity], r.Pattern, r.Requires)
 	}

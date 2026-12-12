@@ -375,6 +375,29 @@ void testArtifactIsBoundedAndFenced() {
   check(a.find("\"linkGTs\": 32.0, \"linkWidth\": 16") != std::string::npos, "link state rides with the sample");
 }
 
+// elapsed_s is what a segmented soak holds to 95% of the segment, so it must
+// never claim more window than every measured device actually held.
+void testSoakElapsed() {
+  double v = -1;
+  check(!soakElapsedS({}, true, &v) && v == -1, "nothing measured claims no window");
+  check(!soakElapsedS({}, false, &v), "nothing measured claims no window, sequential either");
+  check(soakElapsedS({300.4, 299.8, 301.0}, true, &v) && v == 299.8,
+        "concurrent devices claim the shortest of their windows: " + std::to_string(v));
+  check(soakElapsedS({100.0, 100.5, 99.5}, false, &v) && v == 300.0,
+        "sequential devices claim the sum of their turns: " + std::to_string(v));
+  check(!soakElapsedS({300.0, std::nan("")}, true, &v), "an unreadable time is no claim");
+  check(!soakElapsedS({300.0, -1.0}, false, &v), "a negative time is no claim");
+}
+
+// Consecutive segments move different bytes; an unsegmented run keeps the
+// pattern every earlier image sent.
+void testPatternSeed() {
+  check(patternSeed(0, 0) == 1 && patternSeed(7, 0) == 8, "seed 0 is the original per-device pattern");
+  check(patternSeed(0, 1) != patternSeed(0, 2), "different segment seeds, different patterns");
+  check(patternSeed(0, 1) != patternSeed(1, 1), "different devices, different patterns");
+  check(patternSeed(0, 0xFFFFFFFFu) != patternSeed(0, 0), "the full 32-bit seed is used");
+}
+
 }  // namespace
 
 int main() {
@@ -395,6 +418,8 @@ int main() {
   testJudge();
   testSeries();
   testArtifactIsBoundedAndFenced();
+  testSoakElapsed();
+  testPatternSeed();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

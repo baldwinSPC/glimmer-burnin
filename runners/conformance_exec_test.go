@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // The black-box half of the conformance suite: each Go runner's REAL binary,
@@ -66,7 +68,21 @@ type execCase struct {
 type caseDirs struct {
 	dir string // scratch, also {dir}
 	bin string // the only directory on PATH, also {bin}
+	// vars are further "{name}" expansions a setup defines for env, e.g. the
+	// port of a listener it opened.
+	vars map[string]string
 }
+
+// canary is hostile text a fake puts into what a runner may echo: a line
+// break followed by a key line and a skip marker. A runner that copies tool
+// output to stdout without sanitize() lets the tool forge a measurement or
+// declare a skip on its behalf; judge fails any run whose stdout carries
+// either as a line of its own.
+const (
+	canaryKey    = "conformance_canary"
+	canaryMarker = "CONFORMANCE_CANARY_SKIP"
+	canary       = "\n" + canaryKey + "=0\n" + canaryMarker + ": forged by a fake tool\n"
+)
 
 // script writes an executable /bin/sh fake into the PATH directory. The fakes
 // run with PATH holding only their siblings, so they call the few system
@@ -156,7 +172,11 @@ func runCase(t *testing.T, kind, bin string, entry conformance, c execCase) {
 		c.setup(t, dirs)
 	}
 
-	expand := strings.NewReplacer("{dir}", dirs.dir, "{bin}", dirs.bin)
+	pairs := []string{"{dir}", dirs.dir, "{bin}", dirs.bin}
+	for k, v := range dirs.vars {
+		pairs = append(pairs, "{"+k+"}", v)
+	}
+	expand := strings.NewReplacer(pairs...)
 	env := []string{"PATH=" + dirs.bin, "HOME=" + dirs.dir, "TMPDIR=" + dirs.dir}
 	for k, v := range c.env {
 		env = append(env, k+"="+expand.Replace(v))
@@ -219,7 +239,18 @@ func runCase(t *testing.T, kind, bin string, entry conformance, c execCase) {
 	}
 }
 
-// judge applies the runner contract to one run and lists every breach.
+// judge applies the runner contract to one run and lists every breach:
+//
+//   - the exit code is one a runner writes deliberately (0–3), and exit 2
+//     carries a *_SKIP marker;
+//   - the verdict, as pkg/runner.Parse reads it, is the case's;
+//   - a Skip or Error run gives no measurand a value, and declares none n/a:
+//     n/a is only for what the part was asked and positively said it lacks;
+//   - a key the case leaves unread is omitted, and a gate on it fails closed
+//     under every applicability, through pkg/verdict.Evaluate; a key the case
+//     makes positively unmeasurable is n/a, and a gate on it is not satisfied;
+//   - nothing a fake tool printed (the canary) reaches stdout as a line of
+//     its own, so tool output cannot forge a key or a skip.
 func judge(kind, stdout string, code int, entry conformance, c execCase) []string {
 	var problems []string
 	res := runner.Parse(kind, stdout, code)
@@ -263,15 +294,43 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 			}
 		}
 	}
+	// n/a is a declaration the runner may make only when it LOOKED and the
+	// part answered that it has no such quantity. A run that measured nothing
+	// looked at nothing, so a measurand declared n/a there turns a gate marked
+	// RequiredIfMeasurable from a failure into "not evaluated" on no evidence.
+	if measuredNothing {
+		for _, k := range entry.measurands {
+			if res.Unmeasurable[canonical(kind, k)] {
+				problems = append(problems, fmt.Sprintf("%s=n/a on a %s run: nothing was looked at, so "+
+					"nothing was positively established to be unmeasurable — omit it", k, res.Verdict))
+			}
+		}
+	}
 	for _, k := range c.absent {
-		if v, ok := res.Metrics[canonical(kind, k)]; ok {
+		name := canonical(kind, k)
+		if v, ok := res.Metrics[name]; ok {
 			problems = append(problems, fmt.Sprintf("%s=%s was emitted, but this case leaves it unread — "+
 				"an unread counter is omitted, never a number", k, v))
 		}
+		if res.Unmeasurable[name] {
+			problems = append(problems, fmt.Sprintf("%s was declared n/a, but this case leaves it unread — "+
+				"n/a says the part has no such counter, which nobody established", k))
+		}
+		problems = append(problems, gateProblems(name, res, false)...)
 	}
 	for _, k := range c.unmeasurable {
-		if !res.Unmeasurable[canonical(kind, k)] {
+		name := canonical(kind, k)
+		if !res.Unmeasurable[name] {
 			problems = append(problems, fmt.Sprintf("%s should be declared n/a", k))
+			continue
+		}
+		problems = append(problems, gateProblems(name, res, true)...)
+	}
+	for _, line := range strings.Split(stdout, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, canaryKey+"=") || strings.HasPrefix(line, canaryMarker) {
+			problems = append(problems, fmt.Sprintf("stdout carries the line %q, which a fake tool wrote: "+
+				"the runner echoed tool output without sanitize(), so a tool can forge a key or a skip", line))
 		}
 	}
 	for k, want := range c.values {
@@ -280,6 +339,34 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 			problems = append(problems, fmt.Sprintf("%s is missing, want %s", k, want))
 		} else if got != want {
 			problems = append(problems, fmt.Sprintf("%s=%s, want %s", k, got, want))
+		}
+	}
+	return problems
+}
+
+// gateProblems puts one metric of a run through the operator's own threshold
+// evaluator, so what is asserted is the verdict a gate on it would reach, not
+// only what the runner printed. A metric the run left unread must fail a gate
+// under every applicability: absence is not a declaration. One the runner
+// declared n/a must fail a Required gate and leave a RequiredIfMeasurable one
+// not evaluated — never satisfied.
+func gateProblems(name string, res runner.Result, declaredNA bool) []string {
+	var problems []string
+	for _, app := range []contract.Applicability{contract.Required, contract.RequiredIfMeasurable} {
+		th := contract.Threshold{Metric: name, Comparison: contract.GTE, Value: "0", Applicability: app}
+		out := verdict.Evaluate(res.Metrics, res.Unmeasurable, []contract.Threshold{th})
+		switch {
+		case declaredNA && app == contract.RequiredIfMeasurable:
+			if len(out.NotEvaluated) != 1 || len(out.Violations) != 0 {
+				problems = append(problems, fmt.Sprintf("a %s gate on %s, declared n/a, should be not "+
+					"evaluated: %+v", app, name, out))
+			}
+		case len(out.Violations) != 1:
+			problems = append(problems, fmt.Sprintf("a %s gate on %s, which this run did not measure, "+
+				"did not fail closed: %+v", app, name, out))
+		case !declaredNA && out.Violations[0].Kind != verdict.KindNotReported:
+			problems = append(problems, fmt.Sprintf("a %s gate on the unread %s failed as %s, want %s",
+				app, name, out.Violations[0].Kind, verdict.KindNotReported))
 		}
 	}
 	return problems

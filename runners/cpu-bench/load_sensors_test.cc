@@ -8,7 +8,9 @@
 
 #include <cstdio>
 #include <fstream>
+#include <set>
 #include <sstream>
+#include <string>
 
 #include "kmsg/kmsg_watch.h"
 #include "machine_check.h"
@@ -84,6 +86,45 @@ int main() {
   CHECK(gracePowerW("testdata/load-grace", &w) && near(w, 490), "grace power %g (only the Grace Power Socket meters)", w);
   CHECK(!gracePowerW("testdata/load-grace-meter-unreadable", &w), "an unreadable meter drops the reading");
   CHECK(!gracePowerW("testdata/load-xeon-t0", &w), "no meter");
+
+  // The same sensors as one sample's Reading. n/a (kAbsent) only where none
+  // exists: an x86 host never looks for Grace sensors, so the Grace tree read
+  // as x86 is absent; a sensor that exists and cannot be read is unreadable,
+  // never a fall-through to another source or a peak over the readable rest.
+  const char *src = "none";
+  CHECK(cpuTempC("testdata/load-grace", true, &c, &src) == Reading::kOk && near(c, 52.5) && std::string(src) == "acpitz",
+        "grace temp %g from %s", c, src);
+  src = "none";
+  CHECK(cpuTempC("testdata/load-grace", false, &c, &src) == Reading::kAbsent && std::string(src) == "none",
+        "x86 host: acpitz is not a CPU sensor, n/a");
+  CHECK(cpuTempC("testdata/xeon", false, &c, &src) == Reading::kOk && near(c, 55) && std::string(src) == "hwmon", "coretemp");
+  CHECK(cpuTempC("testdata/xeon", true, &c, &src) == Reading::kOk && std::string(src) == "hwmon", "hwmon wins on arm64 too");
+  CHECK(cpuTempC("testdata/load-coretemp-unreadable", false, &c, &src) == Reading::kUnreadable,
+        "one unreadable coretemp input spoils the sample");
+  CHECK(cpuTempC("testdata/load-acpitz-unreadable", true, &c, &src) == Reading::kUnreadable, "one unreadable acpitz zone");
+  CHECK(cpuTempC("testdata/load-epyc", false, &c, &src) == Reading::kAbsent, "no sensor at all");
+  CHECK(gracePower("testdata/load-grace", &w) == Reading::kOk && near(w, 490), "grace power reading");
+  CHECK(gracePower("testdata/load-grace-meter-unreadable", &w) == Reading::kUnreadable, "grace meter unreadable");
+  CHECK(gracePower("testdata/load-xeon-t0", &w) == Reading::kAbsent, "x86 host: no Grace meter, n/a");
+
+  // A window of samples: ok only if every sample was, absent only if every
+  // sample was, otherwise omitted.
+  SampledSeries win;
+  CHECK(win.state() == Reading::kUnreadable, "no sample is not a reading");
+  win.add(Reading::kOk, 50);
+  win.add(Reading::kOk, 70);
+  CHECK(win.state() == Reading::kOk && near(win.peak(), 70) && near(win.mean(), 60), "peak %g mean %g", win.peak(), win.mean());
+  win.add(Reading::kUnreadable, 0);
+  CHECK(win.state() == Reading::kUnreadable, "one unreadable sample");
+  SampledSeries came;
+  came.add(Reading::kOk, 50);
+  came.add(Reading::kAbsent, 0);
+  CHECK(came.state() == Reading::kUnreadable, "a sensor that came and went");
+  SampledSeries gone;
+  gone.add(Reading::kAbsent, 0);
+  gone.add(Reading::kAbsent, 0);
+  CHECK(gone.state() == Reading::kAbsent, "never there");
+
   FreqSample gf = readCurFreq("testdata/load-grace", four);
   CHECK(gf.state == Reading::kOk && near(gf.mhzBySocket[0][0], 3300), "grace cppc freq");
 
@@ -98,11 +139,27 @@ int main() {
   std::stringstream ss;
   ss << in.rdbuf();
   MachineCheckTally tally;
+  tally.root = "testdata/load-xeon-t0";  // cpu0,1 on socket 0; cpu2,3 on socket 1
   const std::string rest = burnin::kmsg::VisitKmsgChunk(ss.str(), [&](const burnin::kmsg::Record &r) { tally.observe(r.msg); });
   CHECK(rest.empty(), "trailing partial record");
   CHECK(tally.corrected == 4, "corrected %ld (events logged, bank record, GHES corrected, EDAC CE)", tally.corrected);
   CHECK(tally.uncorrected == 1, "uncorrected %ld (bank record with UC set)", tally.uncorrected);
   CHECK(tally.byClass["mce_uncorrected"] == 1 && tally.byClass["ghes_corrected"] == 1, "by class");
+  // Per socket: only bank records name a CPU. CPU 3 is on socket 1; CPU 7 has
+  // no topology in the fixture, so its record is unattributed, as are events
+  // logged, GHES and EDAC.
+  CHECK(tally.correctedBySocket.size() == 1 && tally.correctedBySocket[1] == 1, "socket 1 corrected");
+  CHECK(tally.uncorrectedBySocket.empty(), "the uncorrected record's CPU has no package id");
+  CHECK(tally.unattributed == 4, "unattributed %ld", tally.unattributed);
+  std::set<int> sk = tally.sockets({0, 1});
+  CHECK(sk.size() == 2 && sk.count(0) == 1, "a clean socket the pod is on is still listed");
+  CHECK(machineCheckSocket("testdata/load-xeon-t0", "mce: [Hardware Error]: CPU 0: Machine Check Exception: 5 Bank 4: 9000000000000000") == 0,
+        "exception record on cpu0");
+  CHECK(machineCheckSocket("testdata/load-xeon-t0", "mce: [Hardware Error]: CPU 99999999: Machine Check: 0 Bank 4: 9000000000000000") == -1,
+        "an absurd cpu number");
+  double rate = 0;
+  CHECK(correctedPerHour(2, 60, &rate) && near(rate, 120), "two lines in a minute is 120/h, got %g", rate);
+  CHECK(!correctedPerHour(2, 0.5, &rate), "a sub-second window is not scaled");
 
   if (failures) return 1;
   std::printf("ok\n");

@@ -1574,8 +1574,8 @@ var registry = map[string]Metric{
 	},
 	"pcieLinkSamples": {
 		Name: "pcieLinkSamples", Unit: UnitNone,
-		Description:  "samples that read the link state, on the device with fewest — context for the downgrade count",
-		Aggregation:  AggLast,
+		Description:  "samples that read the link state, on the device with fewest — context for the downgrade count. Min across the windows of a segmented soak, as across devices: the thinnest watch any device had in any segment",
+		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"pcieAerCorrectable": {
@@ -3870,32 +3870,32 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortCount": {
-		Name: "ibPortCount", Unit: UnitNone,
+	"fabricLinkPortCount": {
+		Name: "fabricLinkPortCount", Unit: UnitNone,
 		Description:  "InfiniBand ports (link_layer InfiniBand). RoCE ports are Ethernet interfaces and counted in ethPortCount, not here",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortsNotActive": {
-		Name: "ibPortsNotActive", Unit: UnitNone,
+	"fabricLinkPortsNotActive": {
+		Name: "fabricLinkPortsNotActive", Unit: UnitNone,
 		Description:  "InfiniBand ports whose logical state is not ACTIVE (INIT, ARMED, DOWN). Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortsNotLinkUp": {
-		Name: "ibPortsNotLinkUp", Unit: UnitNone,
-		Description:  "InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which ibPortsNotActive alone does not",
+	"fabricLinkPortsNotLinkUp": {
+		Name: "fabricLinkPortsNotLinkUp", Unit: UnitNone,
+		Description:  "InfiniBand ports whose physical state is not LinkUp (Polling, Disabled, LinkErrorRecovery). Gate Equal 0; it separates a dead cable from a link up with no subnet manager, which fabricLinkPortsNotActive alone does not",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortRateMinGbps": {
-		Name: "ibPortRateMinGbps", Unit: UnitGigabitsPerSecond,
+	"fabricLinkRateMinGbps": {
+		Name: "fabricLinkRateMinGbps", Unit: UnitGigabitsPerSecond,
 		Description:  "lowest signalling rate, in Gbps, among InfiniBand ports that are ACTIVE (/sys/class/infiniband/*/ports/*/rate). A 400G port that came up at 100G reads 100. n/a when none is active. Gate GreaterThanOrEqual the rate the profile expects",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortWidthMin": {
-		Name: "ibPortWidthMin", Unit: UnitNone,
+	"fabricLinkWidthMin": {
+		Name: "fabricLinkWidthMin", Unit: UnitNone,
 		Description:  "narrowest lane count (the 4 of 4X) among ACTIVE InfiniBand ports. n/a when none is active or a rate string does not carry one. Gate GreaterThanOrEqual the width the profile expects",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -4575,7 +4575,7 @@ var registry = map[string]Metric{
 	},
 	"cpuPackagePowerW": {
 		Name: "cpuPackagePowerW", Unit: UnitWatts,
-		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled \"Grace Power Socket\" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a where neither is readable, which is the default for an unprivileged pod on x86; never 0",
+		Description:  "average CPU package power over the whole run: energy counter delta (powercap RAPL package zones, or amd_energy sockets) divided by wall time; where those are unreadable, the mean of once-a-second ACPI power meter readings labelled \"Grace Power Socket\" (NVIDIA Grace, which includes the chip's LPDDR). cpuPackagePowerSource says which. n/a only where neither EXISTS (an x86 host has no Grace meter); omitted, never 0, where one exists and could not be read for the whole run, which is the default for an unprivileged pod on x86 (energy_uj is root-only)",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -4587,7 +4587,7 @@ var registry = map[string]Metric{
 	},
 	"cpuPackageTempPeakC": {
 		Name: "cpuPackageTempPeakC", Unit: UnitCelsius,
-		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace). cpuTempSource says which. n/a where none is readable",
+		Description:  "hottest CPU temperature sampled once a second during the run, from hwmon devices named k10temp or coretemp, or on arm64 where there is neither from ACPI thermal zones of type acpitz (NVIDIA Grace; never looked for on x86). cpuTempSource says which. n/a only where no such sensor exists; omitted where one exists and some sample could not read it, as a peak over the readable rest could be lower than the truth",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -4665,6 +4665,20 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"cpuMceCorrectedPerHour": {
+		Name: "cpuMceCorrectedPerHour", Unit: UnitNone,
+		Description:  "cpuMceCorrected scaled to an hour of the run's wall time: the corrected-rate ceiling, comparable across run lengths. Lines, not events, as cpuMceCorrected (one x86 event can print two). Omitted as cpuMceCorrected, and for a run under one second",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpuMceUnattributed": {
+		Name: "cpuMceUnattributed", Unit: UnitNone,
+		Description:  "machine-check lines (corrected and uncorrected) counted in cpuMceCorrected or cpuMceUncorrected that no socket could be named for: every line but an x86 bank record (events logged, GHES, EDAC, memory_failure), and a bank record whose CPU has no readable physical_package_id. The attributed rest is printed per socket as cpuMceSocket<N>Corrected and cpuMceSocket<N>Uncorrected. Omitted as cpuMceCorrected",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"cpuMceSource": {
 		Name: "cpuMceSource", Unit: UnitNone,
 		Description:  "kmsg when cpuMceCorrected and cpuMceUncorrected were counted, none when they are omitted (stderr says why). A label",
@@ -4692,26 +4706,26 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibSymbolErrorsDelta": {
-		Name: "ibSymbolErrorsDelta", Unit: UnitNone,
+	"fabricLinkSymbolErrorsDelta": {
+		Name: "fabricLinkSymbolErrorsDelta", Unit: UnitNone,
 		Description:  "InfiniBand symbol_error added over the window, summed over ports: the signal-integrity counter of the link. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibLinkErrorRecoveryDelta": {
-		Name: "ibLinkErrorRecoveryDelta", Unit: UnitNone,
+	"fabricLinkErrorRecoveryDelta": {
+		Name: "fabricLinkErrorRecoveryDelta", Unit: UnitNone,
 		Description:  "InfiniBand link_error_recovery added over the window: the link retrained after errors. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibLinkDownedDelta": {
-		Name: "ibLinkDownedDelta", Unit: UnitNone,
+	"fabricLinkDownedDelta": {
+		Name: "fabricLinkDownedDelta", Unit: UnitNone,
 		Description:  "InfiniBand link_downed added over the window: the link dropped and came back. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
-	"ibPortRcvErrorsDelta": {
-		Name: "ibPortRcvErrorsDelta", Unit: UnitNone,
+	"fabricLinkRcvErrorsDelta": {
+		Name: "fabricLinkRcvErrorsDelta", Unit: UnitNone,
 		Description:  "InfiniBand port_rcv_errors added over the window. Over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS in spec.runner.env; n/a with no window, when any port lacks the counter, or when a counter went backwards (a driver reload), never 0. Gate Equal 0",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -4722,8 +4736,8 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
-	"ibSymbolErrorsTotal": {
-		Name: "ibSymbolErrorsTotal", Unit: UnitNone,
+	"fabricLinkSymbolErrorsTotal": {
+		Name: "fabricLinkSymbolErrorsTotal", Unit: UnitNone,
 		Description:  "symbol_error since the counters were last reset, summed over InfiniBand ports. Evidence for the same reason as ethRxCrcErrorsTotal; n/a when any port lacks the counter",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,

@@ -130,10 +130,10 @@ func phyMetrics(before, after phySnapshot, window time.Duration) []kv {
 		{"eth", "rx_crc_errors", "ethRxCrcErrorsDelta", "ethRxCrcErrorsTotal", after.ethPorts, after.ethListed},
 		{"eth", "rx_errors", "ethRxErrorsDelta", "", after.ethPorts, after.ethListed},
 		{"eth", "tx_errors", "ethTxErrorsDelta", "", after.ethPorts, after.ethListed},
-		{"ib", "symbol_error", "ibSymbolErrorsDelta", "ibSymbolErrorsTotal", after.ibPorts, after.ibListed},
-		{"ib", "link_error_recovery", "ibLinkErrorRecoveryDelta", "", after.ibPorts, after.ibListed},
-		{"ib", "link_downed", "ibLinkDownedDelta", "", after.ibPorts, after.ibListed},
-		{"ib", "port_rcv_errors", "ibPortRcvErrorsDelta", "", after.ibPorts, after.ibListed},
+		{"ib", "symbol_error", "fabricLinkSymbolErrorsDelta", "fabricLinkSymbolErrorsTotal", after.ibPorts, after.ibListed},
+		{"ib", "link_error_recovery", "fabricLinkErrorRecoveryDelta", "", after.ibPorts, after.ibListed},
+		{"ib", "link_downed", "fabricLinkDownedDelta", "", after.ibPorts, after.ibListed},
+		{"ib", "port_rcv_errors", "fabricLinkRcvErrorsDelta", "", after.ibPorts, after.ibListed},
 	}
 	for _, sp := range specs {
 		if sp.total != "" {
@@ -147,6 +147,8 @@ func phyMetrics(before, after phySnapshot, window time.Duration) []kv {
 		v, ok := sumCounter(sp.kind, sp.ports, sp.counter, before, after, true)
 		out = append(out, kv{sp.delta, u(v, ok)})
 	}
+	// The ib* names ride along only where there is an InfiniBand port to name.
+	out = withDeprecatedIBNames(out, len(after.ibPorts) > 0)
 	if haveWindow {
 		out = append(out, kv{"phyWindowS", trimFloat(window.Seconds())})
 	} else {
